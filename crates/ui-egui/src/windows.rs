@@ -30,7 +30,6 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     crate::pbr_import::window(app, ctx);
     unsaved(app, ctx);
     reset_ui(app, ctx);
-    confirm_remove_unused(app, ctx);
     crate::named_layouts::show(app, ctx);
     crate::generator_preview_window::show(app, ctx);
 }
@@ -45,32 +44,40 @@ pub(crate) fn reset_ui_keys(app: &mut TextureCraftApp, input: &mut egui::InputSt
     }
 }
 
-fn confirm_remove_unused(app: &mut TextureCraftApp, ctx: &egui::Context) {
+pub(crate) fn remove_unused_confirmation_open(app: &TextureCraftApp) -> bool {
+    app.ui.windows.confirm_remove_unused == Some(app.session.project_id)
+}
+
+pub(crate) fn confirm_remove_unused(app: &mut TextureCraftApp, ui: &mut Ui) {
+    use craft_ui::contract::overlay::Outside;
+    use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
+    use craft_ui::dialog::Dialog;
+    use craft_ui::display::Text;
+    use craft_ui::runtime::focus::Initial;
+    use craft_ui::sections::{DialogRole, FooterButton};
+
     let Some(project) = app.ui.windows.confirm_remove_unused else { return };
     if project != app.session.project_id {
         app.ui.windows.confirm_remove_unused = None;
         return;
     }
 
-    let title = tr("Remove unused resources");
-    let response = egui::Modal::new(egui::Id::unique("remove_unused_resources")).show(ctx, |ui| {
-        ui.set_max_width(360.0);
-        ui.heading(title);
-        ui.label(tr("Remove resources with no references in this project? Undo restores them."));
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let cancel = ui.button(tr("Cancel")).clicked();
-            let remove = ui.add(primary_button(ui, tr("Remove"))).clicked();
-            (remove, cancel)
+    let mut open = true;
+    let response = Dialog::prompt(tr("Remove unused resources"))
+        .overlay(|mut overlay| {
+            overlay.dismiss = overlay.dismiss.outside(Outside::Absorb);
+            overlay
         })
-        .inner
-    });
-    response.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, title));
-    let (remove, cancel) = response.inner;
-    if remove || cancel || response.should_close() {
+        .opened(Bind::bound(&mut open))
+        .initial_focus(Initial::Keep)
+        .buttons([FooterButton::new(tr("Cancel"), DialogRole::Cancel), FooterButton::new(tr("Remove"), DialogRole::Destructive)])
+        .show(ui, |ui, _| {
+            Text::new(tr("Remove resources with no references in this project? Undo restores them.")).show(ui);
+        });
+    if !open {
         app.ui.windows.confirm_remove_unused = None;
     }
-    if remove && let Some(value) = app.run("file.removeUnused", json!({})) {
+    if response.picked == Some(1) && let Some(value) = app.run("file.removeUnused", json!({})) {
         let removed = value["removed"].as_array().map_or(0, Vec::len);
         let message = match removed {
             0 => tr("No unused resources to remove.").to_owned(),
