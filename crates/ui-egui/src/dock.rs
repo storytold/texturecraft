@@ -1635,6 +1635,7 @@ pub(crate) fn mesh_map_color(map: BakedMap) -> Color32 {
         BakedMap::Height => Color32::from_gray(128),
         BakedMap::BentNormal => Color32::from_rgb(140, 170, 230),
         BakedMap::Opacity => Color32::from_gray(230),
+        BakedMap::ColorMap => Color32::from_rgb(214, 160, 110),
     }
 }
 

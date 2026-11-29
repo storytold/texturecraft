@@ -249,6 +249,8 @@ impl<'a> BakeContext<'a> {
                 }
                 BakedMap::Opacity if missed => [0.0; 3],
                 BakedMap::Opacity => [source.color(surface, source_barycentric).w; 3],
+                BakedMap::ColorMap if missed => map.neutral(),
+                BakedMap::ColorMap => source.srgb_color(surface, source_barycentric),
             };
         }
     }
