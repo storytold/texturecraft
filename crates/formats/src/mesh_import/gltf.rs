@@ -14,9 +14,10 @@ const MAX_DEPTH: usize = 64;
 const MAX_NODE_VISITS: usize = 1_000_000;
 
 /// A glTF or GLB from its bytes alone: buffers and images in other files must already be folded
-/// in as data URIs ([`super::self_contained_mesh`]).
-pub(crate) fn read(bytes: &[u8]) -> Result<RawMesh> {
-    crate::guard(KIND, || read_inner(bytes))
+/// in as data URIs ([`super::self_contained_mesh`]). `images` says which embedded material
+/// images are copied out of the parsed scene.
+pub(crate) fn read(bytes: &[u8], images: super::MaterialImages) -> Result<RawMesh> {
+    crate::guard(KIND, || read_inner(bytes, images))
 }
 
 fn limits() -> craft_mesh::Limits {
@@ -44,8 +45,15 @@ fn convert_error(e: craft_mesh::Error) -> FormatError {
     }
 }
 
-fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
+/// The parsed scene and how much of it a read extracts.
+struct ReadCtx<'a> {
+    scene: &'a craft_mesh::Scene,
+    images: super::MaterialImages,
+}
+
+fn read_inner(bytes: &[u8], images: super::MaterialImages) -> Result<RawMesh> {
     let scene = craft_mesh::gltf::read(bytes, &limits(), &mut craft_mesh::no_external).map_err(convert_error)?;
+    let ctx = ReadCtx { scene: &scene, images };
     let mut raw = RawMesh { normals: Some(Vec::new()), warnings: scene.warnings.clone(), ..RawMesh::default() };
     let mut attrs = Attrs::default();
     let mut stack: Vec<(usize, Mat4, usize)> = scene.roots.iter().rev().map(|&r| (r, Mat4::IDENTITY, 0)).collect();
@@ -81,7 +89,7 @@ fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
         {
             let part = if !node.name.is_empty() { node.name.as_str() } else { mesh.name.as_str() };
             for p in &mesh.parts {
-                add_part(&mut raw, &mut attrs, &scene, mesh, p, m, part)?;
+                add_part(&mut raw, &mut attrs, &ctx, mesh, p, m, part)?;
             }
         }
         if depth >= MAX_DEPTH {
@@ -114,12 +122,13 @@ struct Attrs {
 fn add_part(
     raw: &mut RawMesh,
     attrs: &mut Attrs,
-    scene: &craft_mesh::Scene,
+    ctx: &ReadCtx<'_>,
     mesh: &craft_mesh::Mesh,
     part: &craft_mesh::Part,
     transform: Mat4,
     part_name: &str,
 ) -> Result<()> {
+    let scene = ctx.scene;
     let tris = part.corners.as_chunks::<3>().0;
     if tris.is_empty() {
         return Ok(());
@@ -135,11 +144,16 @@ fn add_part(
         None => "Default".to_string(),
         Some(i) => scene.materials.get(i).filter(|m| !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| format!("Material_{i}")),
     };
-    if let Some(i) = part.material
+    // Only the images the caller keeps are copied out of the scene
+    if ctx.images != super::MaterialImages::Skip
+        && let Some(i) = part.material
         && attrs.seen_materials.insert(mat_name.clone())
         && let Some(mat) = scene.materials.get(i)
     {
         base_color(raw, scene, mat, &mat_name);
+        if ctx.images == super::MaterialImages::Extract {
+            pbr(raw, scene, mat, &mat_name);
+        }
     }
 
     let uv_set = mesh.uv_sets.first();
@@ -223,6 +237,49 @@ fn base_color(raw: &mut RawMesh, scene: &craft_mesh::Scene, material: &craft_mes
     if image.is_some() || factor != Vec4::ONE {
         raw.base_colors.push(super::RawBaseColor { material: name.to_string(), factor, image });
     }
+}
+
+/// Record `material`'s metallic, roughness, normal, occlusion and emissive inputs (the base
+/// color goes through [`base_color`]).
+fn pbr(raw: &mut RawMesh, scene: &craft_mesh::Scene, material: &craft_mesh::Material, name: &str) {
+    let mut read = |what: &str, tex: Option<craft_mesh::TextureRef>| -> Option<Vec<u8>> {
+        let tex = tex?;
+        if tex.uv_set != 0 {
+            raw.warnings.push(format!("the {what} texture of {name} uses UV set {}; only the first is read", tex.uv_set));
+            return None;
+        }
+        if tex.transform.is_some() {
+            raw.warnings.push(format!("the {what} texture of {name} uses a KHR_texture_transform, which is not applied"));
+        }
+        scene.images.get(tex.image).and_then(|im| im.data.clone())
+    };
+    let textures = super::MaterialTextures {
+        material: name.to_string(),
+        base_color: Vec4::from(material.base_color),
+        metallic: material.metallic,
+        roughness: material.roughness,
+        metallic_roughness_image: read("metallic/roughness", material.metallic_roughness_texture),
+        normal_image: read("normal", material.normal_texture),
+        normal_scale: material.normal_scale,
+        occlusion_image: read("occlusion", material.occlusion_texture),
+        occlusion_strength: material.occlusion_strength,
+        emissive: Vec3::from(material.emissive),
+        emissive_image: read("emissive", material.emissive_texture),
+        ..Default::default()
+    };
+    if material.base_color_texture.is_some_and(|tex| tex.transform.is_some()) {
+        raw.warnings.push(format!("the base color texture of {name} uses a KHR_texture_transform, which is not applied"));
+    }
+    if material.clearcoat_texture.is_some() || material.clearcoat_roughness_texture.is_some() {
+        raw.warnings.push(format!("the clearcoat textures of {name} are not applied"));
+    }
+    if material.sheen_color_texture.is_some() || material.sheen_roughness_texture.is_some() {
+        raw.warnings.push(format!("the sheen textures of {name} are not applied"));
+    }
+    if material.alpha_mode != craft_mesh::AlphaMode::Opaque {
+        raw.warnings.push(format!("the alpha mode of {name} is not applied"));
+    }
+    raw.materials.push(textures);
 }
 
 pub(crate) fn percent_decode(s: &str) -> Option<String> {

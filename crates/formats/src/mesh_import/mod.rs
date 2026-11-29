@@ -11,6 +11,7 @@ mod dae;
 mod external;
 mod fbx;
 mod gltf;
+mod material;
 mod mesh_uv_source;
 mod obj;
 mod ply;
@@ -33,6 +34,7 @@ use crate::{FormatError, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use external::read_mesh_file;
 pub use external::{MeshFile, self_contained_mesh};
+pub use material::{MaterialMaps, MaterialTextures};
 pub use mesh_uv_source::MeshUvSource;
 
 /// Mesh files larger than this are refused before reading.
@@ -54,6 +56,9 @@ pub struct ImportedMesh {
     pub report: MeshReport,
     /// Cameras of the file (glTF, FBX, COLLADA, USD), as orbit cameras around the mesh.
     pub cameras: Vec<texturecraft_core::Camera>,
+    /// Materials with embedded PBR textures (glTF only), by material name. The other formats
+    /// record only base colors, which stay on the high-poly bake path.
+    pub materials: Vec<MaterialTextures>,
 }
 
 /// Most entries of a zip package (usdz, an FBX with its textures).
@@ -139,6 +144,8 @@ pub(crate) struct RawMesh {
     pub cameras: Vec<RawCamera>,
     /// Materials whose base color is not plain white (glTF).
     pub base_colors: Vec<RawBaseColor>,
+    /// Materials' PBR inputs beyond the base color (glTF; the base color is in `base_colors`).
+    pub materials: Vec<MaterialTextures>,
     /// Vertex pairs (smaller first) that [`RawMesh::polygon`] added to split polygons.
     pub diagonals: HashSet<(u32, u32)>,
 }
@@ -302,20 +309,21 @@ pub fn import_mesh_bytes(file_name: &str, bytes: &[u8]) -> Result<ImportedMesh> 
 
 /// Import mesh bytes, optionally rebuilding the UV layout even when the mesh already has UVs.
 pub fn import_mesh_bytes_with_uvs(file_name: &str, bytes: &[u8], rebuild_uvs: bool) -> Result<ImportedMesh> {
-    finish(read(file_name, bytes)?, rebuild_uvs)
+    finish(read(file_name, bytes, MaterialImages::Extract)?, rebuild_uvs)
 }
 
 /// Import mesh bytes with a saved UV layout ([`corner_uvs`] of the mesh as first imported)
 /// instead of the file's UVs or the automatic unwrap, so the layout does not depend on the
 /// unwrapper of the running version.
 pub fn import_mesh_bytes_with_layout(file_name: &str, bytes: &[u8], corner_uvs: &[Vec2]) -> Result<ImportedMesh> {
-    finish_with_layout(read(file_name, bytes)?, MeshUvSource::Saved(corner_uvs))
+    finish_with_layout(read(file_name, bytes, MaterialImages::Extract)?, MeshUvSource::Saved(corner_uvs))
 }
 
 /// Read validated geometry for project open and mesh replacement, which keep the project's cameras
-/// and do not need the import dialog's UV coverage report.
+/// and do not need the import dialog's UV coverage report. The embedded material images are not
+/// copied out of the file: only the mesh is kept, so the bytes would be discarded.
 pub fn import_mesh_geometry(file_name: &str, bytes: &[u8], uv_source: MeshUvSource<'_>) -> Result<Mesh> {
-    let (mesh, _, _) = complete_mesh(read(file_name, bytes)?, uv_source)?;
+    let (mesh, _, _) = complete_mesh(read(file_name, bytes, MaterialImages::Skip)?, uv_source)?;
     Ok(mesh)
 }
 
@@ -354,7 +362,7 @@ pub struct HighPolyMesh {
 /// FBX media, usdz packages, and files [`self_contained_mesh`] folded in) come along for the
 /// color map, textures downscaled to [`BASE_COLOR_SIDE`].
 pub fn import_high_poly_bytes(file_name: &str, bytes: &[u8]) -> Result<HighPolyMesh> {
-    let mut raw = read(file_name, bytes)?;
+    let mut raw = read(file_name, bytes, MaterialImages::BaseColor)?;
     let colors = std::mem::take(&mut raw.base_colors);
     let (mut mesh, mut warnings, uvs) = geometry(raw)?;
     let n = mesh.positions.len();
@@ -433,9 +441,23 @@ fn decode_base_color(bytes: &[u8], budget: &mut u64) -> Result<(u32, u32, Vec<[u
     Ok((w, h, rgba))
 }
 
-fn read(file_name: &str, bytes: &[u8]) -> Result<RawMesh> {
+/// Which material images a read copies out of the parsed file. glTF is the only format whose
+/// reader copies them per material slot (the base color and each PBR map); the other formats
+/// move their base color textures out of the parsed file, so there is nothing extra to skip.
+/// Each caller asks only for what it keeps, so no copy is made just to be discarded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaterialImages {
+    /// The base color and the PBR maps (mesh import, which applies them as a fill layer)
+    Extract,
+    /// The base color only ([`import_high_poly_bytes`], which bakes the color map)
+    BaseColor,
+    /// None ([`import_mesh_geometry`]: project open and mesh replace keep only the mesh)
+    Skip,
+}
+
+fn read(file_name: &str, bytes: &[u8], images: MaterialImages) -> Result<RawMesh> {
     let mut raw = match extension(file_name).as_str() {
-        "gltf" | "glb" => gltf::read(bytes)?,
+        "gltf" | "glb" => gltf::read(bytes, images)?,
         "fbx" => fbx::read(bytes)?,
         "dae" => dae::read(bytes)?,
         "usd" | "usda" | "usdc" | "usdz" => usd::read(file_name, bytes)?,
@@ -525,11 +547,26 @@ pub(crate) fn finish(raw: RawMesh, rebuild_uvs: bool) -> Result<ImportedMesh> {
 fn finish_with_layout(mut raw: RawMesh, uv_source: MeshUvSource<'_>) -> Result<ImportedMesh> {
     let mut raw_cameras = std::mem::take(&mut raw.cameras);
     raw_cameras.truncate(MAX_CAMERAS);
+    let materials = material_textures(std::mem::take(&mut raw.materials), std::mem::take(&mut raw.base_colors));
     let (mesh, warnings, uvs_generated) = complete_mesh(raw, uv_source)?;
 
     let report = report(&mesh, uvs_generated, warnings);
     let cameras = orbit_cameras(&raw_cameras, &mesh);
-    Ok(ImportedMesh { mesh, report, cameras })
+    Ok(ImportedMesh { mesh, report, cameras, materials })
+}
+
+/// `materials` with their base colors merged into the matching entry, keeping those that carry
+/// at least one texture. Only glTF records PBR slots in `materials`, so a base color alone
+/// (FBX, USD, ...) makes no entry: those formats keep the plain import.
+fn material_textures(mut materials: Vec<MaterialTextures>, base_colors: Vec<RawBaseColor>) -> Vec<MaterialTextures> {
+    for c in base_colors {
+        if let Some(m) = materials.iter_mut().find(|m| m.material == c.material) {
+            m.base_color = c.factor;
+            m.base_color_image = c.image;
+        }
+    }
+    materials.retain(MaterialTextures::has_images);
+    materials
 }
 
 fn complete_mesh(raw: RawMesh, uv_source: MeshUvSource<'_>) -> Result<(Mesh, Vec<String>, bool)> {
