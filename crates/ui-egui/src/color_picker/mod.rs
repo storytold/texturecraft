@@ -18,20 +18,49 @@ fn window_id() -> egui::Id {
 }
 
 /// Records the open picker window's `face` this pass, so Escape and the popup it opened from treat it as on top of them
-pub(crate) fn remember_window(ctx: &egui::Context, face: egui::Rect) {
+pub(crate) fn remember_window(ctx: &egui::Context, face: egui::Rect, picker: egui::Id) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|data| data.insert_temp(window_id(), (face, pass)));
+    let viewport = ctx.viewport_id();
+    ctx.data_mut(|data| data.insert_temp(window_id(), (face, pass, viewport, picker)));
 }
 
 /// The picker window closed this pass
 pub(crate) fn forget_window(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.remove::<(egui::Rect, u64)>(window_id()));
+    ctx.data_mut(|data| data.remove::<(egui::Rect, u64, egui::ViewportId, egui::Id)>(window_id()));
 }
 
-/// The picker window drawn this pass or the last one, if a picker is open
+/// The picker window drawn in this viewport this pass or the last one
 pub(crate) fn open_window(ctx: &egui::Context) -> Option<egui::Rect> {
-    let (face, pass) = ctx.data(|data| data.get_temp::<(egui::Rect, u64)>(window_id()))?;
-    (pass.saturating_add(1) >= ctx.cumulative_pass_nr()).then_some(face)
+    let (face, viewport, _) = active_window(ctx)?;
+    (viewport == ctx.viewport_id()).then_some(face)
+}
+
+fn active_window(ctx: &egui::Context) -> Option<(egui::Rect, egui::ViewportId, egui::Id)> {
+    let (face, pass, viewport, picker) = ctx.data(|data| data.get_temp::<(egui::Rect, u64, egui::ViewportId, egui::Id)>(window_id()))?;
+    (pass.saturating_add(1) >= ctx.cumulative_pass_nr_for(viewport)).then_some((face, viewport, picker))
+}
+
+fn forwarded_id(picker: egui::Id) -> egui::Id {
+    picker.with("forwarded_color_paste")
+}
+
+/// A floating panel's Paste can arrive through the shared runtime instead of egui's event list.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forward_paste(ctx: &egui::Context, text: Option<&str>) -> bool {
+    let Some((_, viewport, picker)) = active_window(ctx) else {
+        return false;
+    };
+    if let Some(rgb) = text.and_then(parse_color_text) {
+        let pass = ctx.cumulative_pass_nr_for(viewport);
+        ctx.data_mut(|data| data.insert_temp(forwarded_id(picker), (rgb, pass)));
+        ctx.request_repaint_of(viewport);
+    }
+    true
+}
+
+pub(crate) fn take_forwarded_paste(ctx: &egui::Context, picker: egui::Id) -> Option<[u8; 3]> {
+    let (rgb, pass) = ctx.data_mut(|data| data.remove_temp::<([u8; 3], u64)>(forwarded_id(picker)))?;
+    (pass.saturating_add(1) >= ctx.cumulative_pass_nr()).then_some(rgb)
 }
 
 /// Set while the press that closed the picker is still held
@@ -85,6 +114,47 @@ pub(crate) fn parse_hex(text: &str) -> Option<[f32; 3]> {
     };
     let channel = |at: usize| full.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()).map(|byte| f32::from(byte) / 255.0);
     Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// Reads hex or RGB bytes from clipboard text.
+pub(crate) fn parse_color_text(text: &str) -> Option<[u8; 3]> {
+    if text.len() > 64 {
+        return None;
+    }
+    let text = text.trim();
+    if let Some(rgb) = parse_hex(text) {
+        return Some(eight_bit(rgb));
+    }
+    if text.starts_with('#') {
+        return None;
+    }
+    let rgb = if let Some(inner) = text.strip_prefix("rgb(") { inner.strip_suffix(')')? } else { text };
+    let mut parts = rgb.split([',', ' ', ';']).filter(|part| !part.is_empty());
+    let mut rgb = [0; 3];
+    for channel in &mut rgb {
+        let part = parts.next()?.trim();
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *channel = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(rgb)
+}
+
+/// Returns the last valid colour pasted this frame. The open picker owns all paste events.
+pub(crate) fn take_paste(ctx: &egui::Context) -> Option<[u8; 3]> {
+    let mut color = None;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| match event {
+            egui::Event::Paste(text) => {
+                color = parse_color_text(text).or(color);
+                false
+            }
+            egui::Event::PasteImage(_) => false,
+            _ => true,
+        });
+    });
+    color
 }
 
 #[cfg(test)]

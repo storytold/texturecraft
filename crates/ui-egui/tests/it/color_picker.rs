@@ -162,31 +162,29 @@ fn an_open_picker_takes_paste_before_the_apps_layer_shortcuts() {
     let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
     h.run_steps(4);
-    h.get_by_role_and_label(Role::Button, "Material").click();
-    h.run_steps(3);
-    let label = h.get_by_label("Base color").rect();
-    let swatch = egui::pos2(label.right() + 30.0, label.center().y);
-    h.drag_at(swatch);
-    h.drop_at(swatch);
-    h.run_steps(3);
-    assert!(h.query_by_label("Copy RGB values").is_some());
+    crate::fill_support::click_node(&mut h, Role::Tab, "Material");
+    crate::fill_support::click_node(&mut h, Role::Button, "Base color");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Hex color").is_some());
     let layers = h.state().session.doc.project.layers.len();
-    for text in ["#FF0000", "0,128,255", "not a color"] {
+    let srgb = |h: &Harness<'_, TextureCraftApp>| {
+        let color = h.state().session.tool.values[&Channel::BaseColor];
+        color.map(|v| (texturecraft_engine::texel::linear_to_srgb(v) * 255.0).round() as u8)
+    };
+    for (text, expected) in [("#FF0000", [255, 0, 0]), ("0,128,255", [0, 128, 255]), ("not a color", [0, 128, 255])] {
         h.event(egui::Event::Paste(text.into()));
         h.run_steps(3);
+        assert_eq!(srgb(&h), expected);
         assert_eq!(h.state().session.doc.project.layers.len(), layers, "paste belongs to the picker");
     }
     let image = std::sync::Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::WHITE));
     h.event(egui::Event::PasteImage(image));
     h.run_steps(3);
+    assert_eq!(srgb(&h), [0, 128, 255]);
     assert_eq!(h.state().session.doc.project.layers.len(), layers, "an image paste must not paste a layer behind the picker");
-    let color = h.state().session.tool.values[&Channel::BaseColor];
-    let srgb = color.map(|v| (texturecraft_engine::texel::linear_to_srgb(v) * 255.0).round() as u8);
-    assert_eq!(srgb, [0, 128, 255]);
 
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
-    assert!(h.query_by_label("Copy RGB values").is_none());
+    assert!(h.query_by_role_and_label(Role::TextInput, "Hex color").is_none());
     h.event(egui::Event::Paste("Layer".into()));
     h.run_steps(3);
     assert_eq!(h.state().session.doc.project.layers.len(), layers + 1, "closing the picker restores layer paste");

@@ -1,11 +1,11 @@
 //! Compact widgets matching the app's look: labelled slim sliders, icon buttons, section
 //! headers, channel toggle chips and color swatches.
 
-use craft_ui::buttons::{ButtonVisuals, IconButton, IconButtonStyle};
-use egui::{Color32, CornerRadius, Response, RichText, Sense, Stroke, Ui, vec2};
+use egui::{Color32, CornerRadius, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 
 use crate::drawn_icon::DrawnIcon;
 use crate::i18n::tr;
+use crate::press_edit::PressEdit;
 use crate::theme::Tokens;
 
 /// The drag-and-drop payload of type `T` released on `resp` this frame. Unlike
@@ -32,21 +32,28 @@ pub(crate) fn press_edit(ui: &Ui, id: egui::Id, changed: bool) -> Option<bool> {
         return None;
     }
 
-    ui.memory_mut(|memory| {
-        let edits = memory.caches.cache::<egui::cache::FramePublisher<egui::Id, u64>>();
+    // Kept in memory, not a frame cache: a floating panel in its own OS window ends a pass of its own inside ours, which would clear it every frame
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.data_mut(|data| {
         let id = id.with("pointer edit");
-        let previous = edits.get(&id).copied();
+        let previous = data.get_temp::<PressEdit>(id);
         let merge = match press {
             Some(start) => {
-                let continuing = previous == Some(start);
+                let continuing = previous.is_some_and(|previous| previous.press == start);
                 if changed || continuing {
-                    edits.set(id, start);
+                    // Only the latest press's editors can merge, so its first change forgets every editor of the older ones
+                    let latest_press = egui::Id::unique("pointer edit press");
+                    if data.get_temp::<u64>(latest_press) != Some(start) {
+                        data.remove_by_type::<PressEdit>();
+                        data.insert_temp(latest_press, start);
+                    }
+                    data.insert_temp(id, PressEdit { press: start, frame });
                 }
                 continuing
             }
 
             // A final movement still belongs to the press that ended
-            None => release_only && previous.is_some(),
+            None => release_only && previous.is_some_and(|previous| previous.frame + 1 >= frame),
         };
         changed.then_some(merge)
     })
@@ -279,6 +286,98 @@ pub fn icon_badge_dropdown_button(ui: &mut Ui, icon: &str, badge: &str, label: &
     })
 }
 
+/// The background, border and icon colour of an icon button in one interaction state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ButtonVisuals {
+    fill: Color32,
+    stroke: Stroke,
+    icon: Color32,
+}
+
+/// The look of an icon button in each state. Selection takes precedence over press and hover.
+#[derive(Clone, Copy, Debug)]
+struct IconButtonStyle {
+    normal: ButtonVisuals,
+    hovered: ButtonVisuals,
+    /// `None` keeps the hover or normal look while pressed.
+    pressed: Option<ButtonVisuals>,
+    selected: ButtonVisuals,
+    corner_radius: CornerRadius,
+    /// An inset outline while the button has keyboard focus.
+    focus_stroke: Stroke,
+}
+
+impl IconButtonStyle {
+    fn visuals(&self, selected: bool, hovered: bool, pressed: bool) -> ButtonVisuals {
+        if selected {
+            self.selected
+        } else if let Some(visuals) = self.pressed.filter(|_| pressed) {
+            visuals
+        } else if hovered {
+            self.hovered
+        } else {
+            self.normal
+        }
+    }
+}
+
+/// An icon-only button painted in TextureCraft's own colours. The label is its accessible name; the caller paints
+/// the icon, attaches a tooltip and acts on the response. Selection is the caller's.
+struct IconButton<'a> {
+    label: &'a str,
+    size: Vec2,
+    selected: bool,
+    style: &'a IconButtonStyle,
+}
+
+impl<'a> IconButton<'a> {
+    fn new(label: &'a str, size: Vec2, style: &'a IconButtonStyle) -> Self {
+        Self { label, size, selected: false, style }
+    }
+
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Paints the button and returns its response. `paint_icon` gets the button's rect and the icon tint. A
+    /// non-finite, non-positive or oversized (over 4096 points) size gives an inert zero-size response.
+    fn show(self, ui: &mut Ui, paint_icon: impl FnOnce(&Ui, Rect, Color32)) -> Response {
+        let valid = self.size.is_finite() && self.size.x > 0.0 && self.size.y > 0.0 && self.size.x <= 4096.0 && self.size.y <= 4096.0;
+        let (rect, response) = ui.allocate_exact_size(if valid { self.size } else { Vec2::ZERO }, if valid { Sense::click() } else { Sense::hover() });
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, valid && ui.is_enabled(), self.selected, self.label));
+        if !valid {
+            return response;
+        }
+        let visuals = self.style.visuals(self.selected, response.hovered(), response.is_pointer_button_down_on());
+        let stroke = bounded_stroke(visuals.stroke, rect);
+        if visuals.fill != Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, self.style.corner_radius, visuals.fill);
+        }
+        if !stroke.is_empty() {
+            ui.painter().rect_stroke(rect, self.style.corner_radius, stroke, StrokeKind::Inside);
+        }
+        paint_icon(ui, rect, visuals.icon);
+        if response.has_focus() && rect.width() > 4.0 && rect.height() > 4.0 {
+            let focus_rect = rect.shrink(2.0);
+            let stroke = bounded_stroke(self.style.focus_stroke, focus_rect);
+            if !stroke.is_empty() {
+                ui.painter().rect_stroke(focus_rect, self.style.corner_radius, stroke, StrokeKind::Inside);
+            }
+        }
+        response
+    }
+}
+
+/// `stroke` no wider than half of `rect`'s smaller side; none when its width is not positive.
+fn bounded_stroke(stroke: Stroke, rect: Rect) -> Stroke {
+    if stroke.width.is_finite() && stroke.width > 0.0 {
+        Stroke::new(stroke.width.min(rect.width().min(rect.height()) * 0.5), stroke.color)
+    } else {
+        Stroke::NONE
+    }
+}
+
 /// Transparent at rest, a hover well, and the active-tool well when pressed or selected
 fn icon_button_style(tokens: &Tokens) -> IconButtonStyle {
     let well = |fill, icon| ButtonVisuals { fill, stroke: Stroke::NONE, icon };
@@ -483,40 +582,6 @@ fn is_six_digit_hex(text: &str) -> bool {
     hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Read sRGB hex (six digits or shorthand) or RGB bytes, including `rgb(r, g, b)`.
-fn parse_color_text(text: &str) -> Option<[u8; 3]> {
-    // Match the editor's limit before inspecting or splitting clipboard text.
-    if text.len() > 64 {
-        return None;
-    }
-    let text = text.trim();
-    let hex = text.strip_prefix('#').unwrap_or(text);
-    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
-        return Some([r, g, b]);
-    }
-    if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let r = u8::from_str_radix(hex.get(0..1)?, 16).ok()? * 17;
-        let g = u8::from_str_radix(hex.get(1..2)?, 16).ok()? * 17;
-        let b = u8::from_str_radix(hex.get(2..3)?, 16).ok()? * 17;
-        return Some([r, g, b]);
-    }
-    if text.starts_with('#') {
-        return None;
-    }
-    let rgb = if let Some(inner) = text.strip_prefix("rgb(") { inner.strip_suffix(')')? } else { text };
-    let mut parts = rgb.split([',', ' ', ';']).filter(|part| !part.is_empty());
-    let mut rgb = [0; 3];
-    for channel in &mut rgb {
-        let part = parts.next()?.trim();
-        if !part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        *channel = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(rgb)
-}
-
 /// A color picker `width` wide: sRGB bytes, a Hex editor with a copy button, a saturation/value
 /// square and a hue strip. Paste applies a complete color without focusing a field.
 fn color_picker(ui: &mut Ui, id: egui::Id, c: &mut Color32, width: f32) -> bool {
@@ -527,24 +592,10 @@ fn color_picker(ui: &mut Ui, id: egui::Id, c: &mut Color32, width: f32) -> bool 
 
     // Remembered with the color it was for, so hue and saturation survive black, white and grays
     let (mut h, mut s, mut v) = ui.data(|d| d.get_temp::<(Color32, (f32, f32, f32))>(id)).filter(|(k, _)| k == c).map_or_else(|| hsv_of(srgb), |(_, hsv)| hsv);
-    let mut typed = false;
-    let mut pasted = false;
+    let paste = crate::color_picker::take_paste(ui.ctx());
+    let mut typed = paste.is_some_and(|rgb| rgb != srgb);
+    srgb = paste.unwrap_or(srgb);
     let mut dragged = false;
-    ui.input_mut(|input| {
-        // Consume invalid text and image pastes so they cannot edit a field or paste a layer.
-        input.events.retain(|event| {
-            if let egui::Event::Paste(text) = event {
-                if let Some(rgb) = parse_color_text(text) {
-                    typed |= srgb != rgb;
-                    srgb = rgb;
-                    pasted = true;
-                }
-                false
-            } else {
-                !matches!(event, egui::Event::PasteImage(_))
-            }
-        });
-    });
     ui.horizontal(|ui| {
         for (x, prefix) in srgb.iter_mut().zip(["R ", "G ", "B "]) {
             typed |= ui.add(egui::DragValue::new(x).speed(0.5).prefix(prefix)).changed();
@@ -557,7 +608,7 @@ fn color_picker(ui: &mut Ui, id: egui::Id, c: &mut Color32, width: f32) -> bool 
     let hex_of = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
     let (mut hex, mut pending) = ui
         .data(|d| d.get_temp::<(Color32, String, bool)>(hex_id))
-        .filter(|(color, _, _)| color == c && !typed && !pasted)
+        .filter(|(color, _, _)| color == c && !typed && paste.is_none())
         .map_or_else(|| (hex_of(srgb), false), |(_, text, pending)| (text, pending));
     ui.horizontal(|ui| {
         let label = ui.label(tr("Hex"));
@@ -566,7 +617,7 @@ fn color_picker(ui: &mut Ui, id: egui::Id, c: &mut Color32, width: f32) -> bool 
         let focused = ui.memory(|memory| memory.has_focus(edit.id));
         pending |= edit.changed();
         let lost_focus = edit.lost_focus();
-        let parsed = parse_color_text(&hex);
+        let parsed = crate::color_picker::parse_color_text(&hex);
         let enter = (edit.has_focus() || lost_focus) && ui.input(|input| input.key_pressed(egui::Key::Enter));
         // Escape can clear focus before the text edit runs. Discard the draft before handling blur.
         if (focused || lost_focus) && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
