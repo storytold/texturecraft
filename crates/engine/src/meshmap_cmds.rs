@@ -1,12 +1,14 @@
 //! Mesh map slots of the Texture Set Settings: use an image resource as a mesh map (baked in
-//! another app, or edited by hand) instead of baking it, or clear a slot.
+//! another app, or edited by hand) instead of baking it, or clear a slot; and a layer from the
+//! baked Color Map.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use texturecraft_compose::{ImageRes, ImageStore};
-use texturecraft_core::{BakedMap, MAX_RESOLUTION, Project, UDIM_RANGE};
+use texturecraft_core::{BakedMap, Channel, Fill, Layer, LayerKind, MAX_RESOLUTION, Project, Sampling, Source, UDIM_RANGE};
+use texturecraft_texel::to_u16;
 
 use crate::commands::{CommandSpec, always, bad, strp};
 use crate::set_cmds::ts_param;
@@ -24,7 +26,68 @@ pub fn specs() -> Vec<CommandSpec> {
             set
         ),
         cmd!("textureSet.meshMap.clear", "Clear mesh map", [], None, "{ts?, map}", always, clear),
+        cmd!(
+            "layer.add.colorMap",
+            "Add layer from color map",
+            [],
+            None,
+            "{} → {layer, image, opaque} — a fill layer on Base color from the active texture set's baked Color Map, its alpha the Opacity map: transparent where the bake reached no high poly (`opaque: true` when Opacity is not baked). The image stays in the project as a 16-bit RGBA PNG resource (`resource.export` writes it out)",
+            has_color_map,
+            add_color_map_layer
+        ),
     ]
+}
+
+/// Whether the active texture set has a baked Color Map a layer can be made from
+fn has_color_map(session: &Session) -> std::result::Result<(), String> {
+    let texture_set = session.ts();
+    let set = session.doc.project.texture_set(texture_set).map_err(|error| error.to_string())?;
+    if set.tile_grid().is_some() {
+        return Err("a UV-tiled texture set's Color Map cannot become a layer yet".into());
+    }
+    if !session.doc.baked.get(&texture_set).is_some_and(|baked| baked.maps.contains_key(&BakedMap::ColorMap)) {
+        return Err("bake the Color Map first".into());
+    }
+    Ok(())
+}
+
+fn add_color_map_layer(session: &mut Session, _: &Value) -> Result<Value> {
+    const CMD: &str = "layer.add.colorMap";
+    has_color_map(session).map_err(|reason| bad(CMD, reason))?;
+
+    let texture_set = session.ts();
+    let baked = session.doc.baked.get(&texture_set).ok_or_else(|| bad(CMD, "bake the Color Map first"))?;
+    let color = baked.maps.get(&BakedMap::ColorMap).cloned().ok_or_else(|| bad(CMD, "bake the Color Map first"))?;
+    let opacity = baked.maps.get(&BakedMap::Opacity).cloned();
+    let (width, height) = (baked.resolution, baked.height(BakedMap::ColorMap));
+    let texels = width as usize * height as usize;
+    if texels == 0 || color.len() < texels * 3 || opacity.as_ref().is_some_and(|opacity| opacity.len() < texels) {
+        return Err(bad(CMD, "the baked Color Map is incomplete: bake it again"));
+    }
+
+    // The map is stored sRGB, as the image holds it; Opacity is the alpha
+    let alpha = |texel: usize| opacity.as_ref().and_then(|opacity| opacity.get(texel)).copied().unwrap_or(1.0);
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(texels * 4).map_err(|error| bad(CMD, error.to_string()))?;
+    for (texel, [red, green, blue]) in color.as_chunks::<3>().0.iter().take(texels).enumerate() {
+        rgba.extend([*red, *green, *blue, alpha(texel)].map(|value| to_u16(value.clamp(0.0, 1.0))));
+    }
+    let (png, image) = texturecraft_formats::rgba16_resource(width, height, &rgba).map_err(|error| bad(CMD, error.to_string()))?;
+
+    let file_name = format!("{} color map.png", session.doc.project.texture_set(texture_set)?.name);
+    let layer_name = session.doc.project.next_layer_name(texture_set, "Color Map");
+    let (layer, name) = session.edit("Add color map layer", |session| {
+        let name = session.add_image_resource_bytes(&file_name, png)?;
+        let mut fill = Fill { sampling: Sampling { alpha_coverage: true, ..Sampling::default() }, ..Fill::default() };
+        fill.sources.insert(Channel::BaseColor, Source::image(name.clone()));
+        let id = session.doc.project.alloc_id();
+        let layer = crate::layer_cmds::insert_selected(session, Layer::new(id, layer_name, LayerKind::Fill(fill), &[Channel::BaseColor]))?;
+        Ok((layer, name))
+    })?;
+
+    // Cache the decoded image only after the undoable document edit succeeds
+    session.images.insert(name.clone(), crate::resource_cmds::decoded(image));
+    Ok(json!({ "layer": layer.0, "image": name, "opaque": opacity.is_none() }))
 }
 
 fn map_param(p: &Value, cmd: &str) -> Result<BakedMap> {
