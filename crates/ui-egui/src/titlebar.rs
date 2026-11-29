@@ -146,6 +146,11 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         let bar = craft_ui::shell::TitleBar::new()
             .show(ui, |ui, _| {
                 paint_icon(ui);
+                // With the menus in the system menu bar, the strip names the app after its icon.
+                #[cfg(target_os = "macos")]
+                if app.native_menu.is_some() {
+                    ui.label(egui::RichText::new(crate::os_window::name()).strong());
+                }
                 crate::menus::menu_bar(app, ui);
             })
             .output;

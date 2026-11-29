@@ -130,7 +130,7 @@ pub const UNAVAILABLE: [&str; 4] = ["ui.saveReduced", "ui.view.pythonConsole", "
 
 /// The text of a menu item: the Properties view names the tool, as "Properties - Paint", while a
 /// project is open
-fn item_label(app: &TextureCraftApp, item: &Item) -> String {
+pub(crate) fn item_label(app: &TextureCraftApp, item: &Item) -> String {
     if item.id == "ui.view.properties" && app.session.project_open {
         return format!("{} - {}", tr(item.label), tr(app.session.tool.tool.label()));
     }
@@ -302,7 +302,12 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let tk = Tokens::get(ui.ctx());
     egui::MenuBar::new().ui(ui, |ui| {
         let ctx = ui.ctx().clone();
-        for top in TOP {
+        // On macOS the menus are in the system menu bar (`native_menu`).
+        #[cfg(target_os = "macos")]
+        let tops = if app.native_menu.is_some() { &[][..] } else { &TOP[..] };
+        #[cfg(not(target_os = "macos"))]
+        let tops = &TOP[..];
+        for &top in tops {
             ui.menu_button(tr(top), |ui| {
                 ui.set_min_width(220.0);
                 let mut current_sub: Option<&str> = None;

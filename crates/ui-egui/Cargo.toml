@@ -59,6 +59,9 @@ xcap = { version = "0.9", default-features = false }
 x11rb = { version = "0.13", features = ["render"] }
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+craft-menu = { workspace = true }
+
 # build.rs: the interface faces lose their Private Use Area, where the icon font draws (the
 # versions craft-libs' craft-fonts-build subsets with).
 [build-dependencies]
@@ -95,3 +98,13 @@ egui_kittest = { version = "0.37", features = ["wgpu", "eframe"] }
 pollster = "0.4"
 image = { workspace = true }
 craft-image-codecs = { workspace = true }
+
+# The macOS menu bar as AppKit sees it (tests/mac_menu_appkit.rs, on the main thread).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+
+[[test]]
+name = "mac_menu_appkit"
+harness = false

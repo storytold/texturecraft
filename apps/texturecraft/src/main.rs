@@ -470,15 +470,20 @@ fn main() {
                 set_taskbar_icon(w);
             }
 
-            // winit's Quit ends the process without asking; this menu's asks like the close button
-            #[cfg(target_os = "macos")]
-            if let Err(e) = craft_menu::mac::install_app_menu(&cc.egui_ctx, window_name) {
-                log::warn!("the app menu could not be installed: {e}");
-            }
-
             texturecraft_ui_egui::framework::install(&cc.egui_ctx, frame_decision, backend)?;
             let frame_guard = window_frame::service(cc, matches!(title_bar, TitleBar::App(_)));
             let mut app = TextureCraftApp::new(cc, session);
+            // The menus in the system menu bar; its Quit asks about unsaved changes like the close
+            // button (winit's own Quit ends the process without asking).
+            #[cfg(target_os = "macos")]
+            {
+                app.native_menu = texturecraft_ui_egui::native_menu::install(&cc.egui_ctx, &app);
+                if app.native_menu.is_none()
+                    && let Err(e) = craft_menu::mac::install_app_menu(&cc.egui_ctx, window_name)
+                {
+                    log::warn!("the app menu could not be installed: {e}");
+                }
+            }
             app.title_bar = title_bar;
             app.set_startup_update_check(checks_for_updates_at_start(control));
             if let Some(port) = control {

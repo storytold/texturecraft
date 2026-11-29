@@ -109,6 +109,8 @@ pub mod move_on_model;
 mod name_error;
 mod named_layout;
 pub mod named_layouts;
+#[cfg(target_os = "macos")]
+pub mod native_menu;
 mod nav_button;
 pub mod nav_buttons;
 mod nav_view;
@@ -423,6 +425,9 @@ pub struct TextureCraftApp {
     /// Native file dialogs and their continuations (desktop only).
     #[cfg(not(target_arch = "wasm32"))]
     pub file_dialogs: file_dialogs::FileDialogs,
+    /// The macOS menu bar, when the desktop app installed one (the egui menus are then not drawn).
+    #[cfg(target_os = "macos")]
+    pub native_menu: Option<craft_menu::NativeMenu>,
     /// Project whose unsaved-changes dialog can still answer.
     prompt_project_id: u64,
     /// A manual save running on the desktop archive writer.
@@ -573,6 +578,8 @@ impl TextureCraftApp {
             updates_rt: updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
             file_dialogs: file_dialogs::FileDialogs::new(cc.egui_ctx.clone()),
+            #[cfg(target_os = "macos")]
+            native_menu: None,
             prompt_project_id: project_id,
             #[cfg(not(target_arch = "wasm32"))]
             save_job: None,
@@ -1446,6 +1453,8 @@ impl eframe::App for TextureCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ui_start_ms = now_ms();
+        #[cfg(target_os = "macos")]
+        native_menu::run(self, &ctx);
 
         // Baking and rendering need a project (a saved layout may start in one of them)
         if !self.session.project_open {
@@ -1503,6 +1512,8 @@ impl eframe::App for TextureCraftApp {
         toasts(self, &ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.file_dialogs.show_pending(frame);
+        #[cfg(target_os = "macos")]
+        native_menu::sync(self);
 
         // Last, so no widget's pointer replaces it: an armed eyedropper is the pointer over the whole window
         if self.picking_color.is_some() {
