@@ -26,6 +26,7 @@ fn limits() -> craft_mesh::Limits {
         max_depth: MAX_DEPTH,
         max_data_bytes: super::MAX_MESH_FILE_BYTES as usize,
         max_extras: 100_000,
+        ..craft_mesh::Limits::default()
     }
 }
 
