@@ -50,7 +50,7 @@ impl<'a> MapRenderer<'a> {
             Padding::Dilation(reach) | Padding::DilationDefault(reach) | Padding::DilationDiffusion(reach) => Some(make_padding(Some(reach))),
             Padding::Infinite => Some(make_padding(None)),
         };
-        let sampler = Sampler::new(input, options, set, block, false);
+        let sampler = Sampler::new(input, options, set, block, false, planned.iter().flat_map(PlannedFile::maps));
         Ok(MapRenderer { options, set, sampler, padding, grid, width, height, block })
     }
 

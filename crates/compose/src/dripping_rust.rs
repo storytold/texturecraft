@@ -59,11 +59,13 @@ fn build(inp: &Inputs, rust: &DrippingRustParameters, seed: u32, block: (u32, u3
     let cover: Vec<f32> = (0..width * height).map(|texel| if gbuf.covered(texel as usize) { 1.0 } else { 0.0 }).collect();
     let tile_texels = |x: u32, y: u32| block.0 as f32 * inp.block_scales.at(x, y);
 
-    // The rust from the occlusion, broken up by the Dirt generator's grunge
+    // The rust from the occlusion (area-averaged where baked larger, as the other generators
+    // read it), broken up by the Dirt generator's grunge
+    let baked = inp.baked.view((width, height), (width, height), &inp.block_scales, &[BakedMap::AmbientOcclusion]);
     let grunge = WearParameters::defaults(GeneratorKind::Dirt);
     let rust_at = |texel: u32| {
         let (x, y) = (texel % width, texel / width);
-        let occlusion = inp.baked.sample_working(BakedMap::AmbientOcclusion, x, y, (width, height), &inp.block_scales).map_or(1.0, |value| value[0]);
+        let occlusion = baked.scalar(BakedMap::AmbientOcclusion, x, y).unwrap_or(1.0);
         let base = RUST_FLOOR + RUST_GAIN * (RUST_OCCLUSION - occlusion).max(0.0).powf(RUST_POWER);
         let noise = grunge.map_or(0.0, |grunge| wear::grunge(GeneratorKind::Dirt, &grunge, seed, &texel_coords(inp, x, y)));
         base + GRUNGE_SPREAD * noise
@@ -219,6 +221,43 @@ mod tests {
     use crate::{BakedMaps, PixelStore};
 
     const RES: u32 = 256;
+
+    /// A `res²` AO bake: `ao(x)` per column.
+    fn ao_bake(res: u32, ao: impl Fn(u32) -> f32) -> BakedMaps {
+        let data = (0..res * res).map(|i| ao(i % res)).collect();
+        BakedMaps { resolution: res, maps: [(BakedMap::AmbientOcclusion, Arc::new(data))].into() }
+    }
+
+    #[test]
+    fn rust_reads_a_larger_bake_averaged_like_the_other_generators() {
+        // A flat plane filling the UV square, a 64² set, and an 8× AO bake with a dark crease in
+        // every other column: the rust grows from the average (0.5), not from the crease the
+        // nearest texel happens to fall on.
+        const SET: u32 = 64;
+        let mesh = primitives::plane(2.0, 8);
+        let gbuf = UvGBuffer::new(&mesh, 0, SET, SET);
+        let mut project = Project::new("t", "plane");
+        project.texture_sets.push(TextureSet::new("A", 0, SET));
+        let (pixels, images) = (PixelStore::default(), Default::default());
+        let field = |baked: &BakedMaps| {
+            let inputs = Inputs {
+                project: &project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked,
+                block_scales: project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                bounds: mesh.bounds(),
+            };
+            build(&inputs, &DrippingRustParameters::default(), 7, (SET, SET))
+        };
+        let averaged = field(&ao_bake(SET * 8, |x| if x % 2 == 0 { 0.0 } else { 1.0 }));
+        assert_eq!(averaged, field(&ao_bake(SET, |_| 0.5)));
+        assert_ne!(averaged, field(&ao_bake(SET, |_| 0.0)), "the nearest texel's crease");
+    }
 
     #[test]
     fn a_drip_takes_no_rust_from_past_a_ridge_lower_on_the_axis() {

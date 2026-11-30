@@ -85,7 +85,7 @@ fn rectangular_bakes_and_excluded_vertical_tiles_ignore_working_resolution() {
 
 #[test]
 fn imported_mesh_maps_display_and_export_the_entire_overridden_tile() {
-    use texturecraft_engine::compose::{DisplayKind, tile_bytes};
+    use texturecraft_engine::compose::{DisplayKind, display_view, tile_bytes};
     use texturecraft_engine::formats::export::{Dest, ExportOptions, ExportPreset, FileFormat, MapSpec, SourceRef};
 
     let mut session = session();
@@ -104,9 +104,9 @@ fn imported_mesh_maps_display_and_export_the_entire_overridden_tile() {
     assert!((baked.scalar(map, 248, 120, (256, 128)).unwrap() - 240.0 / 255.0).abs() < 0.001);
     let composite = &session.caches[0].composite;
     let corner = ((56 * 64 + 56) * 4) as usize;
-    let display = tile_bytes(composite, baked, AoMixing::Multiply, DisplayKind::Orm, 5, 1);
+    let display = tile_bytes(composite, &display_view(baked, composite), AoMixing::Multiply, DisplayKind::Orm, 5, 1);
     assert_eq!(display[corner], 240, "the viewport samples the far corner of the smaller working tile");
-    let unmixed = tile_bytes(composite, baked, AoMixing::None, DisplayKind::Orm, 5, 1);
+    let unmixed = tile_bytes(composite, &display_view(baked, composite), AoMixing::None, DisplayKind::Orm, 5, 1);
     assert!(unmixed[corner] > display[corner], "ambient occlusion mixing None leaves the baked map out of the viewport");
 
     let options = ExportOptions::new(ExportPreset {

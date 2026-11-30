@@ -18,7 +18,7 @@ use std::io::Cursor;
 use craft_image_codecs::{ChannelLayout, EncodeOptions, Format as CodecFormat, Image as CodecImage, SampleType};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use texturecraft_compose::{BakedMaps, Composite, SeamPaddingInput};
+use texturecraft_compose::{BakedMaps, BakedView, Composite, SeamPaddingInput};
 use texturecraft_core::{AoMixing, BakedMap, BlockScales, Channel, ChannelKind, NormalFormat, Project, TextureSet};
 use texturecraft_geom::glam::Vec3;
 use texturecraft_texel::{ColorSpace, linear_to_srgb};
@@ -1080,7 +1080,8 @@ enum At {
 struct Sampler<'a, Coverage = bool> {
     set: &'a TextureSet,
     comp: &'a Composite,
-    baked: &'a BakedMaps,
+    /// The set's bakes at the composite's size (area-averaged where baked larger).
+    baked: BakedView<'a>,
     coverage: &'a [Coverage],
     uncovered: Coverage,
     /// Composite width.
@@ -1107,17 +1108,27 @@ pub fn rnm(base: Vec3, detail: Vec3) -> Vec3 {
 }
 
 impl<'a, Coverage> Sampler<'a, Coverage> {
-    /// The sampler of `input`'s texture set `set`, with the given atlas block dimensions
-    fn new(input: &ExportInput<'a, Coverage>, options: &ExportOptions, set: &'a TextureSet, block: (u32, u32), uncovered: Coverage) -> Self {
+    /// The sampler of `input`'s texture set `set`, with the given atlas block dimensions, for the
+    /// preset's output maps `maps` (their baked maps are averaged down where baked larger)
+    fn new(
+        input: &ExportInput<'a, Coverage>,
+        options: &ExportOptions,
+        set: &'a TextureSet,
+        block: (u32, u32),
+        uncovered: Coverage,
+        maps: impl IntoIterator<Item = usize>,
+    ) -> Self {
+        let scales = set.block_scales();
+        let size = (input.composite.resolution, input.composite.height);
         Sampler {
             set,
             comp: input.composite,
-            baked: input.baked,
+            baked: input.baked.view(size, size, &scales, &baked_reads(set, options, maps)),
             coverage: input.coverage,
             uncovered,
             res: input.composite.resolution,
             block,
-            scales: set.block_scales(),
+            scales,
             normal_override: options.normal_format,
             project_normal: input.project.normal_format,
             dielectric_f0_scale: input.project.display.dielectric_f0_scale(),
@@ -1135,9 +1146,7 @@ impl<Coverage: PartialEq> Sampler<'_, Coverage> {
 
     fn baked(&self, m: BakedMap, at: At) -> [f32; 3] {
         match at {
-            At::Texel(x, y) if self.set.baked.contains(&m) => {
-                self.baked.sample_working(m, x, y, (self.res, self.comp.height), &self.scales).unwrap_or(m.neutral())
-            }
+            At::Texel(x, y) if self.set.baked.contains(&m) => self.baked.sample(m, x, y).unwrap_or(m.neutral()),
             _ => m.neutral(),
         }
     }
@@ -1321,6 +1330,27 @@ fn render_planned_maps_within(input: &ExportInput, options: &ExportOptions, plan
             Ok(ExportedFile { name: planned_file.name, bytes, width: map.size.0, height: map.size.1, warnings })
         })
         .collect()
+}
+
+/// The baked maps the preset's output maps `maps` read (what [`Sampler::baked`] is asked for),
+/// each once: these are the ones a [`BakedView`] averages down for an export.
+fn baked_reads(set: &TextureSet, options: &ExportOptions, maps: impl IntoIterator<Item = usize>) -> Vec<BakedMap> {
+    let mut reads: Vec<BakedMap> = maps
+        .into_iter()
+        .filter_map(|index| options.preset.maps.get(index))
+        .flat_map(|map| layout(set, map))
+        .flat_map(|(_, src)| match src {
+            SourceRef::Baked { map, .. } => vec![*map],
+            SourceRef::Virtual { map: VirtualMap::AoMixed, .. } => vec![BakedMap::AmbientOcclusion],
+            SourceRef::Channel { channel: Channel::Normal, .. } | SourceRef::Virtual { map: VirtualMap::NormalOpenGl | VirtualMap::NormalDirectX, .. } => {
+                vec![BakedMap::Normal]
+            }
+            _ => Vec::new(),
+        })
+        .collect();
+    reads.sort_unstable();
+    reads.dedup();
+    reads
 }
 
 fn tile_side(set: &TextureSet, tile: u32, block_resolution: u32) -> u32 {

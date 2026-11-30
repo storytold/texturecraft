@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use rayon::prelude::*;
-use texturecraft_engine::compose::{DisplayKind, ImageRes, all_tiles, tile_bytes};
+use texturecraft_engine::compose::{DisplayKind, ImageRes, all_tiles, display_view, tile_bytes};
 use texturecraft_engine::core::AoMixing;
 use texturecraft_engine::{Session, ViewMode};
 use texturecraft_render::displace::trace_geometry;
@@ -66,17 +66,19 @@ impl Gpu {
                 tiles = all_tiles(cache.size.0, cache.size.1);
             }
             let empty = Default::default();
-            let baked = session.doc.baked.get(&set_index).unwrap_or(&empty);
             let composite = &cache.composite;
             let ao_mixing = session.doc.project.texture_sets.get(set_index).map_or(AoMixing::Multiply, |set| set.ao_mixing);
+            let baked_map = session.doc.baked.get(&set_index).unwrap_or(&empty);
 
             // Limit live converted pixels while retaining parallel conversion within each batch
             const UPLOAD_TILES_PER_BATCH: usize = 64;
             for batch in tiles.chunks(UPLOAD_TILES_PER_BATCH) {
+                // Built per batch, so a sync without uploads builds no averaged levels.
+                let baked = display_view(baked_map, composite);
                 let bytes: Vec<_> = batch
                     .par_iter()
                     .flat_map_iter(|&(tile_x, tile_y)| DisplayKind::ALL.into_iter().map(move |kind| (kind, tile_x, tile_y)))
-                    .map(|(kind, tile_x, tile_y)| (kind, tile_x, tile_y, tile_bytes(composite, baked, ao_mixing, kind, tile_x, tile_y)))
+                    .map(|(kind, tile_x, tile_y)| (kind, tile_x, tile_y, tile_bytes(composite, &baked, ao_mixing, kind, tile_x, tile_y)))
                     .collect();
                 for (kind, tile_x, tile_y, pixels) in bytes {
                     headless.renderer.upload_tile(&headless.device, &headless.queue, set_index, kind, tile_x, tile_y, &pixels);
@@ -283,6 +285,38 @@ mod tests {
         let restored = session.import_resource_bytes("sky.hdr", sky_hdr()).unwrap();
         assert_eq!(restored, name);
         assert!(draw(&mut gpu, &mut session) == lit, "the same name can acquire an image again");
+    }
+
+    /// A bake of ambient occlusion at twice the set's size, so a display view of it averages a level.
+    fn oversized_bake(set_size: u32) -> texturecraft_engine::compose::BakedMaps {
+        let size = set_size * 2;
+        texturecraft_engine::compose::BakedMaps {
+            resolution: size,
+            maps: [(texturecraft_engine::core::BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (size * size) as usize]))].into(),
+        }
+    }
+
+    #[test]
+    fn a_sync_without_uploads_builds_no_averaged_levels() {
+        let mesh = texturecraft_engine::geom::primitives::plane(2.0, 1);
+        let mut session = Session::new_project("Test", mesh, "plane", None, 128).unwrap();
+        let Ok(mut gpu) = Gpu::new() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        // The first sync uploads every tile and drains the upload lists
+        gpu.sync(&mut session);
+        session.doc.baked.insert(0, oversized_bake(128));
+        let bake = &session.doc.baked[&0];
+        assert_eq!(bake.cached_level_count(), 0);
+
+        gpu.sync(&mut session);
+        assert_eq!(session.doc.baked[&0].cached_level_count(), 0, "nothing to upload, so no display view is built");
+
+        // With a tile to upload the view is built, and averages the oversized bake
+        session.caches[0].upload.insert((0, 0));
+        gpu.sync(&mut session);
+        assert!(session.doc.baked[&0].cached_level_count() > 0);
     }
 
     #[test]

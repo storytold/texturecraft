@@ -831,7 +831,7 @@ mod tests {
     use super::*;
     use crate::headless::Headless;
     use crate::trace::{TraceSet, Tracer};
-    use texturecraft_compose::{BakedMaps, Composite, all_tiles, tile_bytes};
+    use texturecraft_compose::{BakedMaps, Composite, all_tiles, display_view, tile_bytes};
     use texturecraft_core::Channel;
     use texturecraft_geom::{Bvh, primitives};
 
@@ -865,7 +865,7 @@ mod tests {
                     k,
                     tx,
                     ty,
-                    &tile_bytes(&composite, &BakedMaps::default(), texturecraft_core::AoMixing::Multiply, k, tx, ty),
+                    &tile_bytes(&composite, &display_view(&BakedMaps::default(), &composite), texturecraft_core::AoMixing::Multiply, k, tx, ty),
                 );
             }
         }
@@ -1099,7 +1099,7 @@ mod tests {
                     k,
                     tx,
                     ty,
-                    &tile_bytes(&composite, &BakedMaps::default(), texturecraft_core::AoMixing::Multiply, k, tx, ty),
+                    &tile_bytes(&composite, &display_view(&BakedMaps::default(), &composite), texturecraft_core::AoMixing::Multiply, k, tx, ty),
                 );
             }
         }

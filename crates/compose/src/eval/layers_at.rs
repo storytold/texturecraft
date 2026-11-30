@@ -1,7 +1,7 @@
 //! Which layers lay something down at one texel, for R + click on the model
 
 use super::{
-    Acc, BlendMode, Channel, Content, EvaluationInputs, Inputs, LayerId, NCH, NO_TRI, Node, ProjectorDepthCache, TILE, Texel, evaluation_channels,
+    Acc, BlendMode, Channel, Content, EvaluationInputs, Inputs, LayerId, NCH, NO_TRI, Node, ProjectorDepthCache, TILE, Texel, baked_view, evaluation_channels,
     evaluation_fields, mix_group, plan, prepare_generators,
 };
 
@@ -37,7 +37,8 @@ pub fn layers_at(inputs: &Inputs, projectors: &ProjectorDepthCache, (x, y): (u32
     let fields = evaluation_fields(inputs, &channels, &[(tile_x, tile_y)]);
     let nodes = plan(inputs, &set.stack, &channels, tile_x, tile_y, 0, Some(&fields));
     let offset = ((y % TILE) * TILE + x % TILE) as usize;
-    let mut texel = Texel::new(inputs, x, y, offset, 0.0);
+    let baked = baked_view(inputs);
+    let mut texel = Texel::new(inputs, &baked, x, y, offset, 0.0);
 
     let mut stack = Channel::ALL.map(Channel::default_value);
     let mut found = Vec::new();
