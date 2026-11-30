@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, msaa? (4x multisampling; false: one sample per pixel), specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -322,6 +322,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let (environment_before, rotation_before) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
+    let msaa_before = settings.msaa;
 
     if let Some(picked) = environment {
         settings.environment = picked;
@@ -374,6 +375,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     for (key, slot) in [
         ("postEffects", &mut settings.post_effects),
         ("taa", &mut settings.taa),
+        ("msaa", &mut settings.msaa),
         ("specGloss", &mut settings.spec_gloss),
         ("iorSpecular", &mut settings.ior_specular),
         ("parallax", &mut settings.parallax),
@@ -386,8 +388,10 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    // Multisampling is saved with the project, so changing it marks the project modified (as the Display panel does)
+    let saved_settings_changed = settings.msaa != msaa_before
+        || settings.ior_specular != ior_specular_before
+        || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
@@ -574,6 +578,18 @@ mod tests {
         assert_eq!((s.view, s.view_image.as_deref()), (ViewMode::Material, None), "a removed image is no longer shown");
     }
 
+    /// Multisampling is saved with the project: changing it marks the project modified (so closing
+    /// prompts for a save), and setting the value it already has does not.
+    #[test]
+    fn display_set_msaa_marks_the_project_modified_only_when_it_changes() {
+        let mut s = sphere_session();
+        s.modified = false;
+        execute(&mut s, "display.set", &json!({"msaa": true})).unwrap();
+        assert!(!s.modified, "the same value is no change");
+        execute(&mut s, "display.set", &json!({"msaa": false})).unwrap();
+        assert!(s.modified && !s.doc.project.display.msaa, "turning multisampling off is a saved change");
+    }
+
     #[test]
     fn display_set_accepts_the_names_it_reports_in_any_case() {
         let mut s = sphere_session();
@@ -608,14 +624,14 @@ mod tests {
         let r = execute(
             &mut s,
             "display.set",
-            &json!({"environment": env, "specGloss": true, "parallax": true, "displacement": true, "taa": false, "scatterColor": [2.0, 0.5, 0.25], "scatterRadius": 0.3}),
+            &json!({"environment": env, "specGloss": true, "parallax": true, "displacement": true, "taa": false, "msaa": false, "scatterColor": [2.0, 0.5, 0.25], "scatterRadius": 0.3}),
         )
         .unwrap();
 
         assert_eq!(r["environment"], json!(env));
 
         let d = &s.doc.project.display;
-        assert!(d.spec_gloss && d.parallax && d.displacement && !d.taa);
+        assert!(d.spec_gloss && d.parallax && d.displacement && !d.taa && !d.msaa);
         assert_eq!((d.scatter_color, d.scatter_radius), ([1.0, 0.5, 0.25], 0.3), "scatter settings (clamped)");
         assert_eq!(d.environment_resource(), Some(name.as_str()));
 

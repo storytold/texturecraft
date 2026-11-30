@@ -75,6 +75,7 @@ mod high_poly_job;
 mod histogram_cache;
 pub mod i18n;
 pub mod id_color_pick;
+pub mod image_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod import_resources;
 mod inactive_set_hint;
@@ -414,6 +415,9 @@ pub struct TextureCraftApp {
     styled: Option<(theme::Brightness, theme::Accent)>,
     /// Whether the window had focus last frame.
     focused: bool,
+    /// The project (`Session::project_id`) the viewport anti-aliasing preference was last
+    /// looked at; `None` before the first frame.
+    aa_project_id: Option<u64>,
     /// The outdated resources the last "changed on disk" notice named, so an unchanged set is not announced again
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) resources_notified: std::collections::BTreeSet<String>,
@@ -464,6 +468,49 @@ fn uses_wayland(ctx: &egui::Context) -> bool {
 }
 
 impl TextureCraftApp {
+    /// A new project takes the viewport anti-aliasing preference. A project opened from a file
+    /// keeps the `display.msaa` and `display.taa` it was saved with, and a changed mesh or UV
+    /// layout (a new `mesh_id` of the same project) leaves them alone: the preference never
+    /// overwrites a setting the user or an agent chose for this project.
+    pub fn apply_viewport_aa(&mut self) {
+        if self.aa_project_id != Some(self.session.project_id) {
+            self.aa_project_id = Some(self.session.project_id);
+            if self.session.path.is_none() {
+                self.set_viewport_aa(self.ui.prefs.viewport_aa);
+            }
+        }
+    }
+
+    /// Records the current project as already seeded, so [`Self::apply_viewport_aa`] keeps the AA
+    /// flags it carries. For a project opened from saved bytes, which has no file path (the browser).
+    pub(crate) fn mark_viewport_aa_seeded(&mut self) {
+        self.aa_project_id = Some(self.session.project_id);
+    }
+
+    /// Whether the viewport anti-aliases its edges (4× MSAA, what the top-bar AA toggle shows).
+    pub fn viewport_aa(&self) -> bool {
+        self.session.doc.project.display.msaa
+    }
+
+    /// The top-bar AA toggle (`ui.viewportAa`, Alt+A): switch the views' anti-aliasing (4× MSAA
+    /// and the idle temporal refinement together) and remember the choice in the preferences.
+    /// Off renders one sample per pixel: hard edges and crisp texels.
+    pub fn toggle_viewport_aa(&mut self) {
+        let on = !self.viewport_aa();
+        self.set_viewport_aa(on);
+        // Saved with the project: closing asks to save, and autosave sees the change (the Display
+        // panel does the same). Not in `set_viewport_aa`, so seeding a new project stays unmodified.
+        self.session.mark_modified();
+        self.ui.prefs.viewport_aa = on;
+    }
+
+    /// Set 4x multisampling and the idle temporal refinement together.
+    fn set_viewport_aa(&mut self, on: bool) {
+        let d = &mut self.session.doc.project.display;
+        d.msaa = on;
+        d.taa = on;
+    }
+
     /// The app around `session`, with the saved UI state (or defaults in the OS language) and the GPU viewport.
     pub fn new(cc: &eframe::CreationContext<'_>, mut session: Session) -> TextureCraftApp {
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -569,6 +616,7 @@ impl TextureCraftApp {
             autosave_notice: Default::default(),
             styled: None,
             focused: true,
+            aa_project_id: None,
             #[cfg(not(target_arch = "wasm32"))]
             resources_notified: std::collections::BTreeSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1339,6 +1387,7 @@ impl eframe::App for TextureCraftApp {
             theme::apply(ctx, style.0, style.1);
             self.styled = Some(style);
         }
+        self.apply_viewport_aa();
         self.step_camera_glide(ctx);
         self.ui.prefs.apply_resource_limits();
 

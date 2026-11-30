@@ -252,6 +252,19 @@ pub struct RenderParams {
     /// Path trace on the CPU even when a GPU is available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu: Option<bool>,
+    /// Size preset: hd (1920x1080), qhd (2560x1440), 4k (3840x2160), square-1k, square-2k.
+    /// `width`/`height` override its edges; one edge alone keeps the preset's (or the
+    /// viewport's) aspect ratio. This render stays within 2048 px a side, so qhd and 4k are
+    /// refused here unless `width`/`height` bring them under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// Render multiplier per side, 1 (default), 2 or 4; the result must stay within 2048 px.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<u32>,
+    /// Transparent background (straight alpha, only the mesh). Needs `samples` (path traced on
+    /// the CPU); the real-time viewport refuses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transparent: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -259,6 +272,23 @@ pub struct ScreenshotParams {
     /// `3d` (default) or `2d`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
+    /// With any of width, height, preset or scale the app renders the view again at that
+    /// resolution (else it returns the view as shown). Pixels; one edge keeps the aspect ratio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// hd, qhd, 4k, square-1k or square-2k.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// Render multiplier per side: 1, 2 or 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<u32>,
+    /// Asking for a transparent background is passed on to the app, which refuses it for the
+    /// real-time view with an error (only a path-traced `viewport_render` can draw one); it is
+    /// never dropped, which would return an opaque image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transparent: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -303,6 +333,13 @@ fn image_result(r: Result<Value, AutomationError>, note: &str, refit: bool) -> R
         Ok(b64) => CallToolResult::success(vec![Content::image(b64, "image/png"), Content::text(note.to_string())]),
         Err(e) => fail(e),
     })
+}
+
+/// Whether a `viewport_screenshot` reply is shrunk to [`MAX_PNG_SIDE`]: only the view as shown is.
+/// A request that names a size, preset or scale gets exactly that size, or the app's error when
+/// it is over the limit (the control protocol: never a silent downscale).
+fn screenshot_refit(p: &ScreenshotParams) -> bool {
+    p.width.is_none() && p.height.is_none() && p.preset.is_none() && p.scale.is_none()
 }
 
 fn params<T: Serialize>(p: &T) -> Value {
@@ -525,15 +562,18 @@ impl TexturecraftMcp {
     }
 
     #[tool(description = "Headless: render the 3D view (or the 2D UV view) as a PNG image, up to 2048 px a side. Camera yaw/pitch \
-        apply to this render only. In bridge mode use viewport_screenshot.")]
+        apply to this render only. Size: width/height, a preset and a render scale (1, 2, 4); transparent needs samples. \
+        In bridge mode use viewport_screenshot.")]
     async fn viewport_render(&self, Parameters(p): Parameters<RenderParams>) -> Result<CallToolResult, McpError> {
         let note = format!("render {}", params(&p));
         image_result(self.call("render", params(&p)).await, &note, false)
     }
 
-    #[tool(description = "Bridge mode: PNG of the live app's 3D or 2D viewport.")]
+    #[tool(
+        description = "Bridge mode: PNG of the live app's 3D or 2D viewport. With width/height, a preset or a render scale (1, 2, 4) the app renders the view again at that size (up to 4096 px a side; an over-limit size is an error)."
+    )]
     async fn viewport_screenshot(&self, Parameters(p): Parameters<ScreenshotParams>) -> Result<CallToolResult, McpError> {
-        image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", true)
+        image_result(self.bridge_only("viewport.screenshot", params(&p)).await, "screenshot of the app viewport", screenshot_refit(&p))
     }
 
     #[tool(description = "Bridge mode: PNG of the whole app window (downscaled to 2048 px a side at most).")]
@@ -580,6 +620,29 @@ mod tests {
         })
         .await;
         assert!(mcp.call("session.inspect", json!({})).await.is_ok());
+    }
+
+    /// A sized screenshot is not shrunk behind the caller's back; the unsized view still is.
+    #[test]
+    fn a_sized_screenshot_is_not_refitted() {
+        assert!(screenshot_refit(&ScreenshotParams::default()));
+        assert!(screenshot_refit(&ScreenshotParams { view: Some("2d".into()), ..ScreenshotParams::default() }));
+        for p in [
+            ScreenshotParams { width: Some(4096), ..ScreenshotParams::default() },
+            ScreenshotParams { height: Some(3000), ..ScreenshotParams::default() },
+            ScreenshotParams { preset: Some("4k".into()), ..ScreenshotParams::default() },
+            ScreenshotParams { scale: Some(2), ..ScreenshotParams::default() },
+        ] {
+            assert!(!screenshot_refit(&p), "{p:?}");
+        }
+    }
+
+    /// `transparent` is forwarded to the app (which refuses it) instead of being ignored.
+    #[test]
+    fn a_transparent_screenshot_request_reaches_the_app() {
+        let p: ScreenshotParams = serde_json::from_value(json!({"width": 512, "transparent": true})).unwrap();
+        assert_eq!(params(&p), json!({"width": 512, "transparent": true}));
+        assert_eq!(params(&ScreenshotParams::default()), json!({}));
     }
 
     #[test]

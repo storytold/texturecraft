@@ -398,6 +398,18 @@ impl Tracer {
 
     /// Tone-mapped sRGB pixels, row-major from the top.
     pub fn rgba8(&self, d: &TraceDisplay) -> Vec<u8> {
+        self.rgba8_with(d, false)
+    }
+
+    /// [`Tracer::rgba8`] with a transparent background: only the mesh is drawn, with straight
+    /// (not premultiplied) alpha equal to its coverage of the pixel; where nothing was hit the
+    /// pixel is fully transparent black. The studio backdrop and the environment are left out.
+    pub fn rgba8_transparent(&self, d: &TraceDisplay) -> Vec<u8> {
+        self.rgba8_with(d, true)
+    }
+
+    /// [`Tracer::rgba8`] and [`Tracer::rgba8_transparent`]: `transparent` leaves out the backdrop and the environment and writes the pixel's coverage as straight alpha.
+    fn rgba8_with(&self, d: &TraceDisplay, transparent: bool) -> Vec<u8> {
         let n = self.samples.max(1) as f32;
         let (w, h) = (self.width as f32, self.height as f32);
         let denoised = if d.denoise { self.denoise() } else { Vec::new() };
@@ -406,17 +418,24 @@ impl Tracer {
             let uv = Vec2::new(((i as u32 % self.width) as f32 + 0.5) / w, ((i as u32 / self.width) as f32 + 0.5) / h);
             let a = px.hits / n;
             let misses = n - px.hits;
-            let back = if misses > 0.0 { backdrop(uv, d).lerp(tonemap(px.env / misses, d), d.env_opacity.clamp(0.0, 1.0)) } else { backdrop(uv, d) };
+            // The backdrop and the environment are not drawn at all when transparent
+            let back = if transparent {
+                Vec3::ZERO
+            } else if misses > 0.0 {
+                backdrop(uv, d).lerp(tonemap(px.env / misses, d), d.env_opacity.clamp(0.0, 1.0))
+            } else {
+                backdrop(uv, d)
+            };
             let mean = denoised.get(i).copied().unwrap_or(px.hit / px.hits.max(1.0));
             let scene = if px.hits > 0.0 { tonemap(mean, d) } else { Vec3::ZERO };
-            let c = back.lerp(scene, a);
+            let c = if transparent { scene } else { back.lerp(scene, a) };
             for (k, v) in c.to_array().into_iter().enumerate() {
                 if let Some(o) = o.get_mut(k) {
                     *o = (texturecraft_texel::linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8;
                 }
             }
             if let Some(o) = o.get_mut(3) {
-                *o = 255;
+                *o = if transparent { (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8 } else { 255 };
             }
         });
         out
@@ -1154,6 +1173,46 @@ mod tests {
         let corner: u32 = px(0, 0).iter().map(|v| *v as u32).sum();
         assert!(center > corner + 60, "center {center} corner {corner}");
         assert!(tr.acc.iter().all(|p| p.hit.is_finite() && p.env.is_finite()));
+    }
+
+    /// A transparent render is clear where nothing was hit, equals the opaque one where the mesh covers the pixel, and has partial alpha on edges.
+    #[test]
+    fn transparent_output_keeps_the_mesh_and_drops_the_backdrop() {
+        let s = scene("Studio Soft");
+        let mut tr = Tracer::new(48, 32);
+        for _ in 0..4 {
+            tr.pass(&s, &camera(), &TraceSettings::default());
+        }
+        let d = TraceDisplay { exposure: 1.0, aces: true, env_opacity: 1.0, denoise: false, background: crate::DEFAULT_BACKGROUND };
+        let (solid, clear) = (tr.rgba8(&d), tr.rgba8_transparent(&d));
+        assert_eq!(solid.len(), clear.len());
+        let at = |img: &[u8], x: usize, y: usize| img[(y * 48 + x) * 4..(y * 48 + x) * 4 + 4].to_vec();
+        assert_eq!(at(&clear, 0, 0), vec![0, 0, 0, 0], "nothing was hit in the corner: fully transparent");
+        assert_eq!(at(&solid, 0, 0)[3], 255, "the normal output stays opaque");
+        assert_eq!(at(&clear, 24, 16)[3], 255, "the sphere's middle is fully covered");
+        assert_eq!(at(&clear, 24, 16), at(&solid, 24, 16), "fully covered pixels match the normal output");
+        assert!(clear.chunks(4).any(|p| p[3] > 0 && p[3] < 255), "antialiased edges get partial alpha");
+    }
+
+    /// Straight alpha: an edge pixel's color is the mesh's own, never blended with the backdrop
+    /// or the environment, so the same render over a red or a blue backdrop (or the environment)
+    /// gives the same transparent bytes, while the opaque renders differ on those pixels.
+    #[test]
+    fn a_partial_alpha_pixel_keeps_only_the_mesh_color() {
+        let s = scene("Studio Soft");
+        let mut tr = Tracer::new(48, 32);
+        for _ in 0..4 {
+            tr.pass(&s, &camera(), &TraceSettings::default());
+        }
+        let over = |background: [[f32; 3]; 2], env_opacity: f32| TraceDisplay { exposure: 1.0, aces: true, env_opacity, denoise: true, background };
+        let (red, blue) = (over([[1.0, 0.0, 0.0]; 2], 0.0), over([[0.0, 0.0, 1.0]; 2], 1.0));
+        let clear = tr.rgba8_transparent(&red);
+        assert_eq!(clear, tr.rgba8_transparent(&blue), "the backdrop and the environment never reach a transparent render");
+        let (solid_red, solid_blue) = (tr.rgba8(&red), tr.rgba8(&blue));
+        let edges: Vec<usize> = clear.chunks(4).enumerate().filter(|(_, p)| p[3] > 0 && p[3] < 255).map(|(i, _)| i).collect();
+        assert!(!edges.is_empty(), "the sphere has antialiased edges");
+        let blended = edges.iter().filter(|&&i| solid_red.get(i * 4..i * 4 + 3) != solid_blue.get(i * 4..i * 4 + 3)).count();
+        assert!(blended * 2 > edges.len(), "the opaque edges show the backdrop they are blended over ({blended} of {})", edges.len());
     }
 
     #[test]

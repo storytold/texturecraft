@@ -52,11 +52,14 @@ struct Work {
     display: TraceDisplay,
     max_samples: u32,
     tracer: Tracer,
+    /// Leave the backdrop out (Export image's transparent background).
+    transparent: bool,
 }
 
 impl Work {
     fn frame(&self) -> Frame {
-        Frame { width: self.tracer.width, height: self.tracer.height, rgba: self.tracer.rgba8(&self.display), samples: self.tracer.samples }
+        let rgba = if self.transparent { self.tracer.rgba8_transparent(&self.display) } else { self.tracer.rgba8(&self.display) };
+        Frame { width: self.tracer.width, height: self.tracer.height, rgba, samples: self.tracer.samples }
     }
 
     /// One more sample per pixel, or None when done.
@@ -132,7 +135,10 @@ enum Read {
 
 /// The GPU render shown in the view.
 struct GpuView {
+    /// The size traced now (smaller than `full` while the camera moves).
     size: (u32, u32),
+    /// The size the Export image settings resolve to: what a saved render must have.
+    full: (u32, u32),
     /// What [`GpuView::scene`] was built from (everything but the camera, size and settings).
     scene_key: String,
     scene: Arc<TraceScene>,
@@ -239,6 +245,9 @@ pub struct RenderView {
     texture: Option<TextureHandle>,
     motion: Motion,
     shown: Option<(u32, u32, Vec<u8>)>,
+    /// The CPU render key `shown` was traced for: it can be saved only while the job still has
+    /// that key (a changed size, transparency or camera makes it the previous render's image).
+    shown_key: Option<String>,
     samples: u32,
     elapsed: f64,
     /// The traced geometry (displaced or not) and what it was built from: changes to the display
@@ -247,6 +256,10 @@ pub struct RenderView {
     /// The traced environment and what it was built from (see [`EnvKey`]): building one takes a
     /// while, and the scene is rebuilt on every display change.
     env: Mutex<Option<(EnvKey, Arc<EnvImage>)>>,
+    /// The view size Rendering mode last resolved the Export image settings against (points, as
+    /// it traces; not the raster view's physical pixels), so the Export image window shows the
+    /// size this mode really renders at on a HiDPI screen too.
+    base: Option<[u32; 2]>,
 }
 
 /// The environment name and allocation identity of its imported image.
@@ -256,6 +269,25 @@ type EnvKey = (String, Option<Weak<ImageRes>>);
 fn render_size(rect: Rect) -> (u32, u32) {
     let scale = if cfg!(target_arch = "wasm32") { 0.5 } else { 1.0 };
     ((rect.width() * scale).max(16.0) as u32, (rect.height() * scale).max(16.0) as u32)
+}
+
+/// Why Rendering mode cannot render at the Export image size in the view `rect`, if it cannot:
+/// the size is under the minimum or over the export or GPU texture limit. [`show`] then draws
+/// this message instead of a render at some other size, and nothing is traced or saved.
+pub(crate) fn size_error(app: &TextureCraftApp, rect: Rect) -> Option<String> {
+    let (max_side, limit) = crate::image_export::gpu_limit(app);
+    let base = render_size(rect);
+    crate::image_export::resolve(&app.ui.prefs.image_export, [base.0, base.1], max_side, limit).err()
+}
+
+/// The render's resolution: the Export image settings (size, preset, render scale) applied to
+/// the view's `base` size, within `max_side`. [`show`] has already refused a request that cannot
+/// be met (see [`size_error`]); the base size here only keeps the arithmetic total.
+fn output_size(app: &TextureCraftApp, base: (u32, u32), max_side: u32) -> (u32, u32) {
+    match crate::image_export::resolve(&app.ui.prefs.image_export, [base.0, base.1], max_side.min(crate::image_export::MAX_SIDE), "export limit") {
+        Ok([w, h]) => (w, h),
+        Err(_) => base,
+    }
 }
 
 /// Build a scene while retaining unchanged geometry and the decoded environment.
@@ -327,6 +359,7 @@ fn work(app: &TextureCraftApp, size: (u32, u32)) -> Work {
         display: display(app),
         max_samples: app.ui.render.max_samples.max(1),
         tracer: Tracer::new(size.0, size.1),
+        transparent: app.ui.prefs.image_export.transparent,
     }
 }
 
@@ -357,7 +390,7 @@ fn gpu_scene_key(session: &texturecraft_engine::Session) -> String {
 
 /// What the render of scene `scene_key` depends on; a change restarts it.
 fn key(app: &TextureCraftApp, scene_key: &str, size: (u32, u32)) -> String {
-    format!("{scene_key}|{:?}|{size:?}|{:?}|{:?}", app.session.camera, app.ui.render, app.ui.prefs.background)
+    format!("{scene_key}|{:?}|{size:?}|{:?}|{:?}|{}", app.session.camera, app.ui.render, app.ui.prefs.background, app.ui.prefs.image_export.transparent)
 }
 
 fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u32)) -> Job {
@@ -392,18 +425,44 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
 
 /// Draw Rendering mode over the 3D view in `rect` (navigation is handled by the 3D view).
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
-    let on_gpu = !app.ui.render.cpu && show_gpu(app, ui, rect);
+    let (w, h) = render_size(rect);
+    app.render.base = Some([w, h]);
+    if let Some(error) = size_error(app, rect) {
+        // The settings cannot be met: say so, and keep no render of another size to save
+        drop_gpu(app);
+        app.render.job = None;
+        app.render.texture = None;
+        app.render.shown = None;
+        let tokens = Tokens::get(ui.ctx());
+        ui.painter_at(rect).rect_filled(rect, 0.0, tokens.viewport);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
+            ui.centered_and_justified(|ui| ui.label(RichText::new(error).color(tokens.danger)));
+        });
+        overlay(app, ui, rect, Status::Stopped);
+        return;
+    }
+    // The GPU tracer always resolves over the backdrop: transparent renders trace on the CPU.
+    let on_gpu = !app.ui.render.cpu && !app.ui.prefs.image_export.transparent && show_gpu(app, ui, rect);
     if !on_gpu {
         drop_gpu(app);
         show_cpu(app, ui, rect);
     }
-    overlay(app, ui, rect, on_gpu);
+    overlay(app, ui, rect, if on_gpu { Status::Gpu } else { Status::Cpu });
+}
+
+/// What the status card reports: the device tracing the render, or that nothing is traced
+/// because the Export image size cannot be met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    Gpu,
+    Cpu,
+    Stopped,
 }
 
 /// Advance the CPU render and keep the last completed image visible during restarts.
 fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     let ctx = ui.ctx().clone();
-    let size = render_size(rect);
+    let size = output_size(app, render_size(rect), crate::image_export::MAX_SIDE);
 
     // The CPU tracer reads the composites themselves: every change restarts it
     let render_key = key(app, &scene_key(&app.session, true), size);
@@ -432,11 +491,14 @@ fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
             app.render.samples = frame.samples;
             app.render.elapsed = now - job.started;
             app.render.shown = Some((frame.width, frame.height, frame.rgba));
+            app.render.shown_key = Some(job.key.clone());
         }
     }
 
     let shown = app.render.texture.as_ref().map(TextureHandle::id);
-    paint(ui, rect, shown);
+    // A retained image from before a size change is drawn at its own aspect ratio
+    let own = app.render.shown.as_ref().map_or(size, |(w, h, _)| (*w, *h));
+    paint(ui, rect, shown, own);
 }
 
 /// Whether the view shows the render image rather than the "Starting render..." placeholder.
@@ -447,13 +509,17 @@ fn show_image(has_image: bool, samples: u32) -> bool {
     has_image || samples > 0
 }
 
-/// The render, or a placeholder until its first samples.
-fn paint(ui: &Ui, rect: Rect, texture: Option<egui::TextureId>) {
+/// The render (fitted into `rect` at its own aspect ratio), or a placeholder until its first
+/// samples.
+fn paint(ui: &Ui, rect: Rect, texture: Option<egui::TextureId>, size: (u32, u32)) {
     let tk = Tokens::get(ui.ctx());
     let p = ui.painter_at(rect);
     match texture {
         Some(t) => {
-            p.image(t, rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            p.rect_filled(rect, 0.0, tk.viewport);
+            let fit = (rect.width() / size.0.max(1) as f32).min(rect.height() / size.1.max(1) as f32);
+            let shown = Rect::from_center_size(rect.center(), vec2(size.0 as f32 * fit, size.1 as f32 * fit));
+            p.image(t, shown, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
         None => {
             p.rect_filled(rect, 0.0, tk.viewport);
@@ -478,7 +544,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
-    let full = (rect.width().max(16.0) as u32, rect.height().max(16.0) as u32);
+    let full = output_size(app, (rect.width().max(16.0) as u32, rect.height().max(16.0) as u32), render_state.device.limits().max_texture_dimension_2d);
     let loading = textures_loading(&app.session);
     let moving = app.render.motion.moving(&app.session.camera, now, loading);
     if moving {
@@ -537,6 +603,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
             GpuView {
                 size,
+                full,
                 scene_key,
                 scene,
                 key: String::new(),
@@ -555,6 +622,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         }
     };
 
+    view.full = full;
     let (samples, error) = {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
         if view.key != key {
@@ -621,7 +689,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         }
     }
 
-    paint(ui, rect, show_image(view.has_image, samples).then_some(view.held.unwrap_or(view.texture)));
+    paint(ui, rect, show_image(view.has_image, samples).then_some(view.held.unwrap_or(view.texture)), size);
     app.render.gpu = Some(view);
     true
 }
@@ -655,10 +723,12 @@ fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, g: &GpuView) -> b
     let pending = !matches!(*read, Read::Idle);
     drop(read);
     match pixels {
-        Some(Some(px)) => {
+        Some(Some(px)) if (px.0, px.1) == g.full => {
             app.render.shown = Some(px);
             save(app);
         }
+        // The view shrank to its moving size between the click and the copy
+        Some(Some(_)) => app.toast(tr("Couldn't read the render back from the GPU"), true),
         Some(None) => app.toast(tr("Couldn't read the render back from the GPU"), true),
         None => {}
     }
@@ -783,10 +853,12 @@ fn drop_gpu(app: &mut TextureCraftApp) {
     }
 }
 
-/// The render status and settings card in the top-left corner.
-fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
+/// The render status and settings card in the top-left corner; `status` names the tracing device,
+/// or says the render is stopped because the Export image size cannot be met.
+fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, status: Status) {
+    let on_gpu = status == Status::Gpu;
     let tk = Tokens::get(ui.ctx());
-    let card = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(250.0, 200.0));
+    let card = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(250.0, 236.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(egui::Layout::top_down(egui::Align::Min)));
     egui::Frame::popup(child.style()).show(&mut child, |ui| {
         ui.set_width(226.0);
@@ -794,6 +866,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         let running = app.render.samples < max;
         ui.label(RichText::new(tr("RENDERING")).size(11.0).strong());
         let template = match (running, on_gpu) {
+            _ if status == Status::Stopped => n_("Stopped: the image size can't be met (Image size...)"),
             (true, true) => n_("Rendering on GPU: {n} / {max} samples, {s} s"),
             (true, false) => n_("Rendering on CPU: {n} / {max} samples, {s} s"),
             (false, true) => n_("Done on GPU: {n} / {max} samples, {s} s"),
@@ -807,12 +880,22 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         if let Some((_, e)) = app.render.gpu_error.as_ref().filter(|_| !on_gpu && !app.ui.render.cpu) {
             line.on_hover_text(trf("The GPU couldn't render this scene: {error}", &[("error", e)]));
         }
-        ui.add(egui::ProgressBar::new(app.render.samples as f32 / max as f32).desired_height(4.0));
+        let progress = if status == Status::Stopped { 0.0 } else { app.render.samples as f32 / max as f32 };
+        ui.add(egui::ProgressBar::new(progress).desired_height(4.0));
         ui.horizontal(|ui| {
             ui.label(tr("Samples"));
             ui.add(egui::DragValue::new(&mut app.ui.render.max_samples).range(1..=16384));
             ui.label(tr("Bounces"));
             ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=32));
+        });
+        ui.horizontal(|ui| {
+            let size = displayed_output_size(on_gpu, app.render.shown.as_ref().map(|(w, h, _)| (*w, *h)), app.render.gpu.as_ref().map(|g| g.size));
+            if let Some((w, h)) = size {
+                ui.label(RichText::new(trf("Output: {w} × {h} px", &[("w", &w), ("h", &h)])).size(11.0).color(tk.text_dim));
+            }
+            if ui.small_button(tr("Image size...")).on_hover_text(tr("Export image (resolution, render scale, transparency)")).clicked() {
+                app.ui.windows.image_export = true;
+            }
         });
         ui.checkbox(&mut app.ui.render.denoise, tr("Denoise")).on_hover_text(tr("Filter the remaining noise while keeping edges and texture detail"));
         if app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device)) {
@@ -820,7 +903,12 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         }
         ui.horizontal(|ui| {
             let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
-            let ready = if on_gpu { app.render.samples > 0 && !saving } else { app.render.shown.is_some() };
+            let ready = if on_gpu {
+                let traced = app.render.gpu.as_ref().map(|g| (g.size, g.full));
+                gpu_save_ready(app.render.samples, saving, traced)
+            } else {
+                cpu_save_ready(app.render.shown.is_some(), app.render.shown_key.as_deref(), app.render.job.as_ref().map(|j| j.key.as_str()))
+            };
             if ui.add_enabled(ready, egui::Button::new(tr("Save render..."))).clicked() {
                 match app.render.gpu.as_ref().filter(|_| on_gpu) {
                     Some(g) => *g.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted,
@@ -834,33 +922,39 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
     });
 }
 
+/// Whether "Save render..." can read back the GPU render: it has samples, no save is running, and
+/// the traced size (`(traced, full)`) is the full size the Export image settings ask for. While
+/// the camera moves a smaller preview is traced, and saving it would give the wrong size.
+fn gpu_save_ready(samples: u32, saving: bool, traced: Option<((u32, u32), (u32, u32))>) -> bool {
+    samples > 0 && !saving && traced.is_some_and(|(size, full)| size == full)
+}
+
+/// The output size the panel shows: the GPU render's size while the GPU renders, else the CPU
+/// preview's. `shown` can hold an older saved image of another size while the GPU runs.
+fn displayed_output_size(on_gpu: bool, shown: Option<(u32, u32)>, gpu: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    if on_gpu { gpu.or(shown) } else { shown.or(gpu) }
+}
+
+/// Whether "Save render..." can save the CPU render: an image exists and it was traced for the
+/// job's current key, not for the size, transparency or camera before the last change.
+fn cpu_save_ready(has_image: bool, shown_key: Option<&str>, job_key: Option<&str>) -> bool {
+    has_image && shown_key.is_some() && shown_key == job_key
+}
+
 /// Save the shown render as PNG.
 fn save(app: &mut TextureCraftApp) {
     let Some((w, h, rgba)) = app.render.shown.clone() else { return };
-    let Some(png) = crate::control::encode_png(w, h, rgba).map(|(_, _, png)| png) else {
-        app.toast(tr("Couldn't encode the render"), true);
-        return;
-    };
     let name = format!("{}_render.png", texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use crate::file_dialogs::{Bound, FileDialog};
-        app.ask_file(FileDialog::save().filter(tr("PNG image"), &["png"]).file_name(name), Bound::App, move |app, paths| {
-            let Some(path) = paths.first() else { return };
-            match std::fs::write(path, &png) {
-                Ok(()) => app.toast(trf("Saved {path}", &[("path", &path.display())]), false),
-                Err(e) => app.toast(trf("Couldn't save the render: {error}", &[("error", &e)]), true),
-            }
-        });
-    }
-    #[cfg(target_arch = "wasm32")]
-    match crate::web_files::download(&name, &png) {
-        Ok(()) => app.toast(trf("Downloaded {name}", &[("name", &name)]), false),
-        Err(e) => app.toast(trf("Couldn't save the render: {error}", &[("error", &e)]), true),
-    }
+    crate::image_export::save_png(app, name, w, h, rgba);
 }
 
 impl RenderView {
+    /// The view size the Export image settings were last resolved against in Rendering mode
+    /// (points, see the `base` field); `None` before Rendering mode drew a frame.
+    pub fn base_size(&self) -> Option<[u32; 2]> {
+        self.base
+    }
+
     pub fn is_active(&self) -> bool {
         self.job.is_some() || self.gpu.is_some() || self.texture.is_some()
     }
