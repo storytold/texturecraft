@@ -482,6 +482,56 @@ fn opacity_samples_a_textured_gltf_high_poly() {
 }
 
 #[test]
+fn a_texture_picked_for_a_high_poly_material_is_what_bakes_and_it_is_kept() {
+    let mut session = plane_session();
+    let low = session.mesh.as_ref().clone();
+    session.add_high_poly_bytes("painted.glb", textured_glb(&low, 0.002, &quadrants_png())).unwrap();
+
+    // The list names the material and the texture its file gives it, with nothing picked
+    let listed = execute(&mut session, "bake.highPoly.list", &json!({})).unwrap();
+    let material = &listed["highPoly"][0]["materials"][0];
+    assert_eq!((material["name"].as_str(), material["fileTexture"]["width"].as_u64(), material["picked"].is_null()), (Some("Painted"), Some(4), true));
+
+    let baked_rgb = |session: &Session, x: usize, y: usize| {
+        let color = &session.doc.baked[&0].maps[&BakedMap::ColorMap];
+        [0, 1, 2].map(|component| color[(y * 128 + x) * 3 + component])
+    };
+    let bake = |session: &mut Session| execute(session, "bake.run", &json!({ "resolution": 128, "maps": ["colorMap"], "dilation": 0 })).unwrap();
+    bake(&mut session);
+    assert!(baked_rgb(&session, 32, 32)[0] > 0.9, "the file's own red quadrant");
+
+    // An opaque blue image picked for the material replaces the file's texture, and the bake from the old one is out of date
+    let mut blue = Vec::new();
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 255, 255])).write_to(&mut std::io::Cursor::new(&mut blue), image::ImageFormat::Png).unwrap();
+    let image = session.import_resource_bytes("blue.png", blue).unwrap();
+    let wrong = execute(&mut session, "bake.highPoly.texture", &json!({ "material": "Missing", "image": image })).unwrap_err().to_string();
+    assert!(wrong.contains("Painted"), "the refusal lists the materials: {wrong}");
+    let listed = execute(&mut session, "bake.highPoly.texture", &json!({ "material": "Painted", "image": image })).unwrap();
+    assert_eq!(listed["highPoly"][0]["materials"][0]["picked"], image.as_str());
+    assert!(!session.bake_changes(0, BakedMap::ColorMap).is_empty(), "the picked texture outdates the bake");
+    bake(&mut session);
+    for (x, y) in [(32, 32), (96, 32), (32, 96), (96, 96)] {
+        let rgb = baked_rgb(&session, x, y);
+        assert!(rgb[2] > 0.9 && rgb[0] < 0.1, "texel {x},{y} is the picked blue: {rgb:?}");
+    }
+    assert!(session.doc.baked[&0].maps[&BakedMap::Opacity].iter().all(|opacity| *opacity > 0.99), "the picked image is opaque");
+
+    // The pick survives saving, follows a rename of its image, and keeps the image from being removed as unused
+    let reopened = Session::from_project_bytes(&session.to_project_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.doc.bake_meshes.high[0].base_color, session.doc.bake_meshes.high[0].base_color);
+    let renamed = execute(&mut session, "resource.rename", &json!({ "name": image, "to": "deep blue" })).unwrap()["name"].as_str().unwrap().to_string();
+    assert_eq!(session.doc.project.high_poly_textures["painted.glb"]["Painted"], renamed);
+    execute(&mut session, "file.removeUnused", &json!({})).unwrap();
+    assert!(session.doc.resources.contains_key(&renamed), "a picked texture is in use");
+
+    // Clearing the pick goes back to the file's own texture
+    execute(&mut session, "bake.highPoly.texture", &json!({ "material": "Painted" })).unwrap();
+    assert!(session.doc.project.high_poly_textures.is_empty());
+    bake(&mut session);
+    assert!(baked_rgb(&session, 32, 32)[0] > 0.9, "the file's red quadrant again");
+}
+
+#[test]
 fn the_color_map_of_a_textured_high_poly_becomes_a_see_through_layer() {
     use texturecraft_engine::core::{Channel, LayerKind, Source};
 

@@ -420,9 +420,13 @@ fn rename_references(project: &mut texturecraft_core::Project, from: &str, to: &
     if project.display.environment_resource() == Some(from) {
         project.display.environment = format!("{}{to}", texturecraft_core::project::ENV_RESOURCE_PREFIX);
     }
+
+    for picked in project.high_poly_textures.values_mut().flat_map(|picks| picks.values_mut()).filter(|picked| *picked == from) {
+        *picked = to.to_string();
+    }
 }
 
-/// Every image resource a layer, mask effect, stored path or the environment of `project` uses
+/// Every image resource a layer, mask effect, stored path, the environment or a high poly material of `project` uses
 fn project_images(project: &texturecraft_core::Project) -> Vec<String> {
     let mut used = Vec::new();
     for set in &project.texture_sets {
@@ -431,6 +435,7 @@ fn project_images(project: &texturecraft_core::Project) -> Vec<String> {
         }
     }
     used.extend(project.display.environment_resource().map(str::to_string));
+    used.extend(project.high_poly_textures.values().flat_map(|picks| picks.values().cloned()));
     used
 }
 

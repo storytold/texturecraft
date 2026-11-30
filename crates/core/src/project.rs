@@ -642,6 +642,10 @@ pub struct Project {
     /// reads them again). Resources made in the app or imported without a file path have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resource_sources: BTreeMap<String, crate::ResourceSource>,
+    /// Base color textures picked for high poly materials, by high poly file then material name: image resources that
+    /// take the place of (or add) a material's own texture in the Color Map and Opacity bakes
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub high_poly_textures: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Project {
@@ -661,6 +665,7 @@ impl Project {
             cameras: Vec::new(),
             swatches: Vec::new(),
             resource_sources: BTreeMap::new(),
+            high_poly_textures: BTreeMap::new(),
         }
     }
 

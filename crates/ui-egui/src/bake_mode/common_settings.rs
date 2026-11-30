@@ -48,6 +48,7 @@ pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, set
         sheet.sub_header(tr("High-Poly Parameters"), |sheet| {
             sheet.check(tr("Use Low Poly Mesh as High Poly Mesh"), &mut settings.high_poly.use_low_as_high);
             high_poly_scene(app, sheet);
+            high_poly_textures(app, sheet);
 
             // Keep high-poly controls visible when their input is missing
             sheet.greyed(has_high, Some(tr("These settings apply once a high poly mesh is loaded.")), |sheet| {
@@ -239,6 +240,94 @@ fn high_poly_scene(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
     }
     if answer.add {
         crate::web_files::import_bake_mesh(app, &sheet.ui.ctx().clone(), false);
+    }
+}
+
+/// One high poly material's slot: its file, its name, the size of the texture its file gives it and the image picked for it
+struct MaterialRow {
+    mesh: String,
+    material: String,
+    own: Option<(u32, u32)>,
+    picked: Option<String>,
+}
+
+/// A slot per high poly material: the image picked for it, or the texture its file gives it, which the Color Map and Opacity
+/// bakes read. A click picks one of the project's images (or a shelf image dropped on it); × goes back to the file's own
+fn high_poly_textures(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
+    const ROUNDING: u8 = 3;
+    const EMPTY_OUTLINE: f32 = 1.0;
+
+    let rows: Vec<MaterialRow> = app
+        .session
+        .doc
+        .bake_meshes
+        .high
+        .iter()
+        .flat_map(|mesh| {
+            let picks = app.session.doc.project.high_poly_textures.get(&mesh.name);
+            mesh.mesh.materials.iter().enumerate().map(move |(index, material)| {
+                let own =
+                    mesh.file_base_color.get(index).and_then(Option::as_ref).filter(|color| !color.texels.is_empty()).map(|color| (color.width, color.height));
+                MaterialRow { mesh: mesh.name.clone(), material: material.clone(), own, picked: picks.and_then(|picks| picks.get(material)).cloned() }
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+
+    sheet.dim_line(tr("Base color textures for the Color Map and Opacity bakes"));
+    let tokens = crate::theme::Tokens::get(sheet.ui.ctx());
+    let (filled, outline) = (tokens.accent, tokens.field_border);
+    for MaterialRow { mesh, material, own, picked } in rows {
+        let textured = picked.is_some() || own.is_some();
+        let thumbnail = move |painter: &egui::Painter, rect: egui::Rect| {
+            if textured {
+                painter.rect_filled(rect, egui::CornerRadius::same(ROUNDING), filled);
+            } else {
+                let stroke = egui::Stroke::new(EMPTY_OUTLINE, outline);
+                painter.rect_stroke(rect.shrink(EMPTY_OUTLINE), egui::CornerRadius::same(ROUNDING), stroke, egui::StrokeKind::Inside);
+            }
+        };
+        let label = crate::i18n::trf("{material} ({file})", &[("material", &material), ("file", &mesh)]);
+        let source = match (&picked, own) {
+            (Some(image), _) => image.clone(),
+            (None, Some((width, height))) => {
+                crate::i18n::trf("From the file, {width} × {height}", &[("width", &width.to_string()), ("height", &height.to_string())])
+            }
+            (None, None) => tr("No texture").to_owned(),
+        };
+        let slot = sheet.slot(&thumbnail, &label, &source, None, picked.is_some(), false);
+        sheet.close_card();
+        if slot.clear {
+            app.run("bake.highPoly.texture", json!({ "mesh": mesh, "material": material }));
+        }
+
+        let popup = slot.pick.id.with("high_poly_texture_picker");
+        if slot.pick.clicked() {
+            crate::resource_picker::toggle(&slot.pick.ctx, popup);
+        }
+        let tabs = || {
+            vec![crate::picker_tab::PickerTab {
+                icon: icon::SQUARES_FOUR,
+                name: tr("Resources"),
+                groups: vec![crate::picker_group::PickerGroup {
+                    header: Some(tr("Textures")),
+                    items: crate::resource_picker_item::ResourcePickerItem::textures(&app.session, None, |name| Some(name.to_owned())),
+                }],
+            }]
+        };
+        let chosen = crate::resource_picker::show(&slot.pick, popup, &mut app.thumbs, None, false, tabs);
+        let dropped = crate::dock::image_drop(sheet.ui, &slot.pick).map(Some);
+
+        // The picker's Import... tile is None
+        match chosen.or(dropped) {
+            Some(None) => crate::menus::invoke(app, &sheet.ui.ctx().clone(), "resource.import"),
+            Some(Some(image)) => {
+                app.run("bake.highPoly.texture", json!({ "mesh": mesh, "material": material, "image": image }));
+            }
+            None => {}
+        }
     }
 }
 
