@@ -374,7 +374,14 @@ pub(crate) struct ActiveStroke {
 pub(crate) type DepthCache = (OrbitCamera, (u32, u32), u64, Vec<bool>, Arc<EyeDepth>);
 
 /// The ray tree of the mesh without its hidden texture sets, with the visibility flags and mesh it was built for
-pub(crate) type ShownBvhCache = (Vec<bool>, u64, Arc<Bvh>);
+/// The mesh as the 3D view shows it while some texture set is hidden, and its ray tree once a
+/// stroke needs it, for the shown sets and mesh they were built from
+pub(crate) struct ShownGeometry {
+    pub(crate) sets: Vec<bool>,
+    pub(crate) mesh_id: u64,
+    pub(crate) mesh: Arc<Mesh>,
+    pub(crate) bvh: Option<Arc<Bvh>>,
+}
 
 /// History labels that name a layer, a path number or a smart mask: the UI translates the
 /// template and fills the value in (the control channel and `edit.history` keep the English label).
@@ -492,8 +499,8 @@ pub struct Session {
     /// The last stroke's camera visibility buffer: reused while the camera, view size, mesh and
     /// shown texture sets are unchanged, so back-to-back dabs start instantly.
     pub(crate) depth_cache: Option<DepthCache>,
-    /// The ray tree of the shown texture sets, kept while some set is hidden (see [`Session::shown_bvh`])
-    pub(crate) shown_bvh_cache: Option<ShownBvhCache>,
+    /// The shown texture sets' mesh and ray tree, kept while some set is hidden (see [`Session::shown_bvh`])
+    pub(crate) shown_geometry: Option<ShownGeometry>,
     /// Projection fill depth maps shared by this session's tile batches.
     projector_depth_cache: texturecraft_compose::ProjectorDepthCache,
     /// The polygon fill box being dragged
@@ -566,7 +573,7 @@ impl Session {
             log: crate::log::SessionLog::new(),
             log_id: next_mesh_id(),
             depth_cache: None,
-            shown_bvh_cache: None,
+            shown_geometry: None,
             projector_depth_cache: Default::default(),
             polygon_fill_drag: None,
             export_presets: Default::default(),
@@ -865,7 +872,7 @@ impl Session {
         self.mesh = tiled_mesh(&self.source, &self.doc.project);
         self.mesh_id = next_mesh_id();
         self.depth_cache = None;
-        self.shown_bvh_cache = None;
+        self.shown_geometry = None;
         self.projector_depth_cache = Default::default();
         for ts in changed {
             if let (Some(c), Some(set)) = (self.caches.get_mut(ts), self.doc.project.texture_sets.get(ts)) {

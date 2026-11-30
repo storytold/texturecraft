@@ -51,7 +51,9 @@ impl Session {
         {
             return depth.clone();
         }
-        let depth = std::sync::Arc::new(EyeDepth::render(&self.shown_mesh(), &self.camera, size.0, size.1));
+        let shown_mesh = self.shown_geometry().map(|geometry| geometry.mesh.clone());
+        let mesh = shown_mesh.unwrap_or_else(|| self.mesh.clone());
+        let depth = std::sync::Arc::new(EyeDepth::render(&mesh, &self.camera, size.0, size.1));
         self.depth_cache = Some((self.camera, size, self.mesh_id, shown, depth.clone()));
         depth
     }
@@ -59,21 +61,25 @@ impl Session {
     /// The ray tree a stroke picks and tests occlusion against: the mesh as the 3D view shows it, so the
     /// brush passes through hidden texture sets (cached until the mesh or the shown sets change)
     fn shown_bvh(&mut self) -> std::sync::Arc<Bvh> {
-        let shown = self.shown_sets();
-        if shown.iter().all(|visible| *visible) {
-            self.shown_bvh_cache = None;
-            return self.bvh.clone();
+        let Some(shown) = self.shown_geometry() else { return self.bvh.clone() };
+        shown.bvh.get_or_insert_with(|| std::sync::Arc::new(Bvh::new(&shown.mesh))).clone()
+    }
+
+    /// The shown texture sets' geometry while some set is hidden (None: the whole mesh is shown),
+    /// rebuilt only when the mesh or the shown sets change, so orbits and resizes reuse it
+    fn shown_geometry(&mut self) -> Option<&mut crate::session::ShownGeometry> {
+        let sets = self.shown_sets();
+        if sets.iter().all(|visible| *visible) {
+            self.shown_geometry = None;
+            return None;
         }
 
-        if let Some((sets, mesh, bvh)) = &self.shown_bvh_cache
-            && *sets == shown
-            && *mesh == self.mesh_id
-        {
-            return bvh.clone();
+        let fresh = self.shown_geometry.as_ref().is_some_and(|shown| shown.sets == sets && shown.mesh_id == self.mesh_id);
+        if !fresh {
+            let mesh = std::sync::Arc::new(self.shown_mesh().into_owned());
+            self.shown_geometry = Some(crate::session::ShownGeometry { sets, mesh_id: self.mesh_id, mesh, bvh: None });
         }
-        let bvh = std::sync::Arc::new(Bvh::new(&self.shown_mesh()));
-        self.shown_bvh_cache = Some((shown, self.mesh_id, bvh.clone()));
-        bvh
+        self.shown_geometry.as_mut()
     }
 
     /// The surface under viewport pixel `screen`; hidden texture sets don't stop the ray
