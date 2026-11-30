@@ -527,6 +527,8 @@ pub struct Session {
     pub quick_mask: crate::quick_mask::QuickMask,
     /// A path sublayer is being repainted from its paths (the only way to paint into one).
     pub(crate) painting_paths: bool,
+    /// A path saved before the framed brush scale is repainting: screen-space brushes use the older scale
+    pub(crate) path_pivot_scale: bool,
     /// A path sublayer as last painted, so a repaint skips the paths an edit didn't reach.
     pub(crate) path_cache: Option<crate::path_tool::PathCache>,
     /// Tiles painted since `render_paths` cleared it (the footprint of one path).
@@ -621,6 +623,7 @@ impl Session {
             resource_checks: std::collections::HashMap::new(),
             quick_mask: Default::default(),
             painting_paths: false,
+            path_pivot_scale: false,
             path_cache: None,
             path_tiles: Default::default(),
             path_draft: None,

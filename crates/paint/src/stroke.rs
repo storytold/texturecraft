@@ -88,6 +88,8 @@ pub struct Stroke {
     last_dir: Option<Vec3>,
     /// Every stamp emitted so far (for replay, inspect and tests).
     pub stamps: Vec<Stamp>,
+    /// A screen-space brush uses [`OrbitCamera::pivot_brush_scale`] (paths saved before the framed scale).
+    pub pivot_scale: bool,
 }
 
 fn rand01(n: u32, k: u32) -> f32 {
@@ -99,7 +101,18 @@ impl Stroke {
         let s = settings.sanitized();
         let (lo, hi) = mesh.bounds();
         let diag = (hi - lo).length().max(1e-4);
-        Stroke { radius: s.size * diag, settings: s, center: (lo + hi) * 0.5, last: None, dist: 0.0, lazy: None, count: 0, last_dir: None, stamps: Vec::new() }
+        Stroke {
+            radius: s.size * diag,
+            settings: s,
+            center: (lo + hi) * 0.5,
+            last: None,
+            dist: 0.0,
+            lazy: None,
+            count: 0,
+            last_dir: None,
+            stamps: Vec::new(),
+            pivot_scale: false,
+        }
     }
 
     /// Feed a pointer position (pixels) with pen pressure (1 for a mouse). Returns new stamps.
@@ -129,11 +142,13 @@ impl Stroke {
 
     /// The stamp radius at `pos` under `pressure`, scaled by its distance from the camera for a screen-space brush
     fn radius_at(&self, ctx: &PickCtx, pos: Vec3, pressure: f32) -> f32 {
-        // Keeps the screen-space scale finite with the camera on its target
-        const MIN_CAMERA_DISTANCE: f32 = 1e-4;
-
         let radius = self.radius * self.settings.pressure_size(pressure);
-        if self.settings.screen_space { radius * (pos.distance(ctx.camera.eye()) / ctx.camera.distance.max(MIN_CAMERA_DISTANCE)) } else { radius }
+        let eye_distance = pos.distance(ctx.camera.eye());
+        match (self.settings.screen_space, self.pivot_scale) {
+            (false, _) => radius,
+            (true, false) => radius * ctx.camera.screen_brush_scale(eye_distance),
+            (true, true) => radius * ctx.camera.pivot_brush_scale(eye_distance),
+        }
     }
 
     fn feed(&mut self, ctx: &PickCtx, screen: Vec2, pressure: f32, depth: u32, out: &mut Vec<Stamp>) {
