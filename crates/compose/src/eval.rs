@@ -4,44 +4,57 @@
 
 mod draw_placement;
 mod evaluation_inputs;
+mod layers_at;
 pub(crate) mod thumbnail;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use rayon::prelude::*;
 use texturecraft_core::{
-    AnisotropicKuwahara, BakedMap, Bevel, BevelSmooth, BlendMode, BlockScales, Channel, ChannelKind, ColorMatch, CompareSource, ContentsOffset,
-    CurvatureDetail, CurvatureMode, Effect, EffectKind, FLAT_CURVATURE, Fill, Filter, Filtering, Generator, GeneratorKind, HeightMask, HeightToNormal,
-    HighpassSpace, ImageInput, Layer, LayerId, LayerKind, Mask, MaskBackground, MaskOutline, MicroDetail, Mirror, NormalFormat, PreparedColorMatch,
-    PreparedGradient, Project, Projection, RepeatMode, Sampling, ShapeCrop, Source, SourceColorMode, SourceSlopeBlur, SourceWarp, StylizedShading,
-    TargetColorMode, TextureSet, TileGrid, TileTransform, WarpSourceMode, blend1, blend3, lum, mix3, per_unit, posterize, udim_at,
+    AnisotropicKuwahara, BakedMap, Bevel, BevelSmooth, BlendMode, BlockScales, Channel, ChannelFormat, ChannelKind, ColorMatch, CompareSource, ContentsOffset,
+    CurvatureDetail, CurvatureMode, Effect, EffectKind, FLAT_CURVATURE, Fill, Filter, Filtering, Generator, GeneratorGlobal, GeneratorKind,
+    GrayscaleConversionParameters, HeightMask, HeightToNormal, HeightToNormalMethod, HighpassSpace, ImageInput, KindControls, Layer, LayerId, LayerKind, Mask,
+    MaskBackground, MaskOutline, Mirror, NormalFormat, PreparedColorMatch, PreparedGradient, Project, Projection, RepeatMode, Sampling, SectionParameters,
+    ShapeCrop, Source, SourceColorMode, SourceSlopeBlur, SourceWarp, StylizedShading, TargetColorMode, TextureSet, TileGrid, TileTransform, WarpSourceMode,
+    WearParameters, blend1, blend3, lum, mix3, per_unit, posterize, udim_at,
 };
 use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Mesh, NO_TRI, Surface, UvGBuffer};
-use texturecraft_texel::{DilationMap, TILE, TILE_AREA, TileImage, from_u16, noise, to_u16, to_u16_signed};
+use texturecraft_texel::{TILE, TILE_AREA, TileImage, from_u16, noise, to_u16, to_u16_signed};
 
 use crate::ProjectorDepthCache;
 use crate::below::{Band, BelowCache, Level, StackKey};
-use crate::curvature_sizes::CurvatureSizes;
+use crate::curvature_sizes::{CurvatureSizes, LEVEL_RADII};
+use crate::dripping_rust;
 use crate::effect_histogram::EffectHistogram;
 use crate::environment_sh::EnvironmentSh;
 use crate::fill_copies::FillCopies;
 use crate::fill_copy::FillCopy;
 use crate::fill_depth::FillDepth;
 use crate::fill_place::FillPlace;
+use crate::flatten_folder_error::FlattenFolderError;
+use crate::generator_maps::GeneratorMaps;
 use crate::held_fields::HeldFields;
 use crate::mask_gray::MaskGray;
+use crate::micro_detail::AnchorHeights;
 use crate::pattern::{Coords, image_samples, mesh_frame, pattern_pixels, placement, procedural_in, world_noise};
 use crate::pattern_context::PatternContext;
 use crate::projector_cover::{framed_cover, projector_cover, projector_covers_all};
+use crate::sections;
 use crate::shape_distance::distance_filter;
 use crate::slope_texel::slope_texel;
 use crate::store::{BakedMaps, ImageRes, ImageStore, PixelStore, decode};
+use crate::texture_layer;
+use crate::three_d_distance;
+use crate::uv_border_distance;
 use crate::warp_texel::{Input, MIN_READ_WEIGHT, Sample, warp_texel};
+use crate::wear;
+use crate::wear_inputs::WearInputs;
 use draw_placement::DrawPlacement;
 use evaluation_inputs::EvaluationInputs;
+pub use layers_at::layers_at;
 
 const NCH: usize = Channel::ALL.len();
 
@@ -51,8 +64,14 @@ const COVERED: f32 = 0.9999;
 /// Largest projected step as a share of the image's longer side for non-UV projections
 const SEAM_JUMP_SHARE: f32 = 0.25;
 
+/// Narrowest extent of the mesh's bounds a position is normalised across
+const MIN_BOUNDS_EXTENT: f32 = 1e-6;
+
 /// Stack values being composited, per channel.
 type Acc = [[f32; 3]; NCH];
+
+/// What the live stroke's stencil lets through at a texel ([`Stencil::paint_world`])
+type StencilPaint = Option<(Option<[f32; 3]>, f32)>;
 
 /// How tall a baked height of 1 stands, as a fraction of a UV tile, when Baked Lighting Stylized tilts normals by its slope
 const HEIGHT_RELIEF: f32 = 1.0 / 32.0;
@@ -69,39 +88,66 @@ pub enum PaintTarget {
     Mask(LayerId),
 }
 
-/// A screen-pinned image painted through the camera (projection tool / stencil).
+/// Smallest clip w a stencil paints at and smallest half extent it divides by
+const STENCIL_EPSILON: f32 = 1e-6;
+
+/// Rec. 709 red, green and blue weights of a gray's luminance
+const REC709_LUMINANCE_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// A screen-pinned image every brush tool paints through
 #[derive(Clone, Debug)]
 pub struct Stencil {
     pub image: std::sync::Arc<crate::store::ImageRes>,
-    /// Camera view-projection captured when the stroke started.
+    /// Camera view-projection captured when the stroke started
     pub view_proj: texturecraft_geom::glam::Mat4,
-    /// Image placement in normalized device coordinates: center, half extents, rotation.
+    /// Image placement in normalized device coordinates: center, half extents, rotation
     pub center: [f32; 2],
     pub half: [f32; 2],
     pub rotation: f32,
-    /// Repeat the image beyond its bounds (otherwise nothing is painted outside it).
+    /// Repeat the image beyond its bounds (otherwise nothing is painted outside it)
     pub tile: bool,
+    /// The Projection tool paints the image's colors; every other tool paints through its gray
+    pub colors: bool,
 }
 
 impl Stencil {
-    /// Linear color and alpha of the stencil at world point `p` (None outside the image).
-    pub fn sample_world(&self, p: Vec3) -> Option<([f32; 3], f32)> {
-        let c = self.view_proj * p.extend(1.0);
-        if c.w <= 1e-6 {
+    /// Linear color and alpha of the stencil at world point `point` (None outside the image)
+    pub fn sample_world(&self, point: Vec3) -> Option<([f32; 3], f32)> {
+        let sample = self.sample_raw(point)?;
+        let rgb = [sample[0], sample[1], sample[2]];
+        let rgb = if self.image.srgb { rgb.map(texturecraft_texel::srgb_to_linear) } else { rgb };
+        Some((rgb, sample[3].clamp(0.0, 1.0)))
+    }
+
+    /// How much paint passes at world point `point` when the stencil masks a stroke: its gray times its alpha, read as stored like a brush alpha image (0 outside the image)
+    pub fn mask_world(&self, point: Vec3) -> f32 {
+        let Some([red, green, blue, alpha]) = self.sample_raw(point) else { return 0.0 };
+        let [red_weight, green_weight, blue_weight] = REC709_LUMINANCE_WEIGHTS;
+        ((red_weight * red + green_weight * green + blue_weight * blue) * alpha).clamp(0.0, 1.0)
+    }
+
+    /// The paint a stroke receives at world point `point`: the stencil's color (Projection only) and the factor scaling the stroke there, None where nothing is painted
+    pub fn paint_world(&self, point: Vec3) -> Option<(Option<[f32; 3]>, f32)> {
+        if self.colors { self.sample_world(point).map(|(color, alpha)| (Some(color), alpha)) } else { Some((None, self.mask_world(point))) }
+    }
+
+    /// The stored image value under world point `point` (None outside the image)
+    fn sample_raw(&self, point: Vec3) -> Option<[f32; 4]> {
+        let clip = self.view_proj * point.extend(1.0);
+        if clip.w <= STENCIL_EPSILON {
             return None;
         }
 
-        let (dx, dy) = (c.x / c.w - self.center[0], c.y / c.w - self.center[1]);
-        let (sn, cs) = (-self.rotation).sin_cos();
-        let lx = (dx * cs - dy * sn) / self.half[0].max(1e-6);
-        let ly = (dx * sn + dy * cs) / self.half[1].max(1e-6);
-        if !self.tile && (lx.abs() > 1.0 || ly.abs() > 1.0) {
+        let offset_x = clip.x / clip.w - self.center[0];
+        let offset_y = clip.y / clip.w - self.center[1];
+        let (sine, cosine) = (-self.rotation).sin_cos();
+        let local_x = (offset_x * cosine - offset_y * sine) / self.half[0].max(STENCIL_EPSILON);
+        let local_y = (offset_x * sine + offset_y * cosine) / self.half[1].max(STENCIL_EPSILON);
+        if !self.tile && (local_x.abs() > 1.0 || local_y.abs() > 1.0) {
             return None;
         }
 
-        let s = self.image.sample(lx * 0.5 + 0.5, 0.5 - ly * 0.5);
-        let rgb = if self.image.srgb { [s[0], s[1], s[2]].map(texturecraft_texel::srgb_to_linear) } else { [s[0], s[1], s[2]] };
-        Some((rgb, s[3].clamp(0.0, 1.0)))
+        Some(self.image.sample(local_x * 0.5 + 0.5, 0.5 - local_y * 0.5))
     }
 }
 
@@ -156,6 +202,12 @@ impl Inputs<'_> {
     /// with it, and with the tile's share of its block.
     fn tile_res(&self) -> u32 {
         self.gbuf.width / self.tile_grid().map_or(1, |g| g.cols.max(1))
+    }
+
+    /// Texels across and down an atlas block
+    fn block_size(&self) -> [u32; 2] {
+        let (cols, rows) = self.tile_grid().map_or((1, 1), |g| (g.cols.max(1), g.rows.max(1)));
+        [self.gbuf.width / cols, self.gbuf.height / rows]
     }
 
     /// The current UV tile can occupy only part of its atlas block
@@ -285,8 +337,8 @@ struct EffectPlan<'a> {
     opacity: f32,
     data: Option<Cow<'a, [u16]>>,
     preview: bool,
-    /// The curvature detail sizes a generator with detail reads.
-    curvature_sizes: Option<Arc<CurvatureSizes>>,
+    /// The detail sizes and micro details a generator reads
+    maps: GeneratorMaps,
     /// A filtered mask stage retained because an anchor above it records that stage.
     filtered_mask: Option<&'a Field>,
     /// The projector's depth map of a fill or material effect that culls by depth
@@ -425,10 +477,10 @@ enum Op {
     Halo,
     /// The shapes moved by `offset` (whole texels), box blurred and laid under them
     Shadow { offset: [i32; 2] },
-    /// Each UV tile's texels read from where `mirror` sends them in their tile (`block` texels across the set's atlas blocks)
-    Mirror { mirror: Mirror, block: u32 },
+    /// Each UV tile's texels read from where `mirror` sends them in their tile
+    Mirror { mirror: Mirror },
     /// Each UV tile's texels read from where `transform` sends them (its `affine`, worked out once), repeating round the tile or empty past it
-    Transform { transform: TileTransform, affine: ([[f32; 2]; 2], [f32; 2]), block: u32 },
+    Transform { transform: TileTransform, affine: ([[f32; 2]; 2], [f32; 2]) },
     /// A band along the edge of the shapes past a threshold, from the box blur of the shapes
     Outline(MaskOutline),
     /// Drawn from the distance to the shapes' edge (see [`distance_filter`])
@@ -485,11 +537,13 @@ fn neighbourhood_filters(effects: &[Effect], res: u32, channel: Option<Channel>)
             }
             EffectKind::Filter(Filter::HighPass { radius, space, alpha }) => Some((index, texels(*radius), Op::HighPass { space: *space, alpha: *alpha })),
             EffectKind::Filter(Filter::EdgeDetect { width }) => Some((index, texels(*width), Op::Edge)),
+
             // Three box passes ramp an edge over about twice their radius
             EffectKind::Filter(Filter::Bevel { width, .. }) => Some((index, texels(*width * 0.5), Op::Bevel)),
             EffectKind::Filter(Filter::Glow { radius, amount }) => Some((index, texels(*radius), Op::Glow(*amount))),
             EffectKind::Filter(Filter::Mosaic { size, alpha }) => Some((index, texels(*size), Op::Mosaic { alpha: *alpha })),
             EffectKind::Filter(Filter::Fxaa { alpha }) => Some((index, FXAA_SEARCH as f32 + 1.0, Op::Fxaa { alpha: *alpha })),
+
             // Both the direction search and the ellipse can reach twice the radius
             EffectKind::Filter(Filter::AnisotropicKuwahara(kuwahara)) if kuwahara.radius > 0.0 => {
                 Some((index, texels(kuwahara.radius.min(AnisotropicKuwahara::MAX_RADIUS)) * (2.0 + kuwahara.tensor_reach()) + 1.0, Op::Kuwahara(*kuwahara)))
@@ -506,15 +560,21 @@ fn neighbourhood_filters(effects: &[Effect], res: u32, channel: Option<Channel>)
             }
 
             // Use reference-resolution reach so all callers classify the same filters as stages
-            EffectKind::Generator(generator) if generator.global.blur > 0.0 || generator.resolution.can_reduce() => {
-                Some((index, texels(generator.global.blur_radius()) + generator.resolution.largest_cell(res) as f32, Op::Blur(None)))
+            EffectKind::Generator(generator)
+                if generator.applied_global().blur > 0.0 || generator.resolution.can_reduce() || sections::generator_blur_sigma(generator) > 0.0 =>
+            {
+                let section_blur = sections::generator_blur_sigma(generator);
+                let section_reach = if section_blur > 0.0 { texels(section_blur) } else { 0.0 };
+                let reach = texels(generator.applied_global().blur_radius()) + section_reach + generator.resolution.largest_cell(res) as f32;
+                Some((index, reach, Op::Blur(None)))
             }
 
             // A mirror reads anywhere in its UV tile
-            EffectKind::Filter(Filter::Mirror(mirror)) => Some((index, res as f32, Op::Mirror { mirror: *mirror, block: res })),
+            EffectKind::Filter(Filter::Mirror(mirror)) => Some((index, res as f32, Op::Mirror { mirror: *mirror })),
+
             // A transform reads anywhere in its UV tile; one that changes nothing is skipped
             EffectKind::Filter(Filter::Transform(transform)) if !transform.is_identity() => {
-                Some((index, res as f32, Op::Transform { transform: *transform, affine: transform.affine(), block: res }))
+                Some((index, res as f32, Op::Transform { transform: *transform, affine: transform.affine() }))
             }
 
             // Three box passes reach the band's width
@@ -753,15 +813,15 @@ fn gather(
                         keep_coverage(&mut acc, comps, center.get(3));
                     }
                 }
-                Op::Mirror { mirror, block } => {
-                    mirror_texel(&mirror, (x, y), (block, res), comps, orig.get((row * width + col) * comps + comps - 1), &mut acc, &sample)
+                Op::Mirror { mirror } => {
+                    mirror_texel(&mirror, (x, y), (block_size, tile_size), comps, orig.get((row * width + col) * comps + comps - 1), &mut acc, &sample)
                 }
-                Op::Transform { transform, affine, block } => transform_texel(&transform, affine, (x, y), (block, res), &mut acc, &sample),
+                Op::Transform { transform, affine } => transform_texel(&transform, affine, (x, y), (block_size, tile_size), &mut acc, &sample),
                 Op::SourceWarp(warp) => warp_texel((&warp, &warp_directions), (x, y), (res, comps), (block_size, tile_size), &mut acc, (&sample, &input)),
                 Op::SourceSlopeBlur(slope) => slope_texel(&slope, (x, y), (res, comps), (block_size, tile_size), &mut acc, (&sample, &input)),
                 Op::HeightToNormal(filter) => {
                     let center = orig.get((row * width + col) * comps..(row * width + col + 1) * comps).unwrap_or(&[]);
-                    height_to_normal_texel(&filter, (x, y), (res, center), &mut acc, &input);
+                    height_to_normal_texel(&filter, (x, y), (tile_size, center), &mut acc, &input);
                 }
                 Op::Kuwahara(kuwahara) => {
                     let radius = (kuwahara.radius.min(AnisotropicKuwahara::MAX_RADIUS) * res as f32 / FILTER_SIZE_RESOLUTION).max(MIN_FILTER_RADIUS);
@@ -902,21 +962,18 @@ fn mean_region_color(data: &[f32], fallback: [f32; 3]) -> [f32; 3] {
 fn height_to_normal_texel(
     filter: &HeightToNormal,
     (x, y): (f32, f32),
-    (res, center): (u32, &[f32]),
+    (tile_size, center): ([u32; 2], &[f32]),
     acc: &mut [f32; 5],
     height: &dyn Fn(f32, f32) -> Option<f32>,
 ) {
     let (Some(own), [red, green, blue, cov]) = (height(x, y), center) else { return };
+
     if *cov <= 0.0 {
         return;
     }
 
-    let at = |dx: f32, dy: f32| height(x + dx, y + dy).unwrap_or(own);
-
-    // Sobel gradients over the kernel's weight sum
-    let gx = (at(1.0, -1.0) + 2.0 * at(1.0, 0.0) + at(1.0, 1.0) - at(-1.0, -1.0) - 2.0 * at(-1.0, 0.0) - at(-1.0, 1.0)) / 8.0;
-    let gy = (at(-1.0, 1.0) + 2.0 * at(0.0, 1.0) + at(1.0, 1.0) - at(-1.0, -1.0) - 2.0 * at(0.0, -1.0) - at(1.0, -1.0)) / 8.0;
-    let made = filter.normal([gx, gy], res).map(|v| v * 0.5 + 0.5);
+    let slope = HeightToNormalMethod::Smooth.slope(|dx, dy| height(x + dx as f32, y + dy as f32).unwrap_or(own));
+    let made = filter.normal_for_size(slope, tile_size).map(|value| value * 0.5 + 0.5);
     let packed = if filter.overwrite { made } else { texturecraft_core::blend::rnm([red, green, blue].map(|v| v / cov), made) };
     for (slot, value) in acc.iter_mut().zip(packed) {
         *slot = value * cov;
@@ -1146,21 +1203,14 @@ fn fxaa_texel((x, y): (f32, f32), comps: usize, center: &[f32], acc: &mut [f32; 
 fn mirror_texel(
     mirror: &Mirror,
     (x, y): (f32, f32),
-    (block, res): (u32, u32),
+    (block, tile): ([u32; 2], [u32; 2]),
     comps: usize,
     alpha: Option<&f32>,
     acc: &mut [f32; 5],
     sample: &dyn Fn(f32, f32, &mut [f32; 5]),
 ) {
-    let (block, size) = (block.max(1) as f32, res.max(1) as f32);
-    let (origin_x, origin_y) = ((x / block).floor() * block, (y / block).floor() * block);
-    let (local_x, local_y) = (x - origin_x, y - origin_y);
-    if local_x >= size || local_y >= size {
-        return;
-    }
-
-    let uv = [(local_x + 0.5) / size, (local_y + 0.5) / size];
-    let line = (Mirror::DEBUG_HALF_WIDTH * size / FILTER_SIZE_RESOLUTION).max(MIN_FILTER_RADIUS) / size;
+    let Some(([origin_x, origin_y], uv, size)) = tile_local((x, y), (block, tile)) else { return };
+    let line = (Mirror::DEBUG_HALF_WIDTH * size[0] / FILTER_SIZE_RESOLUTION).max(MIN_FILTER_RADIUS) / size[0];
     if mirror.debug && mirror.on_axis(uv, line) {
         // Content stays premultiplied by its own coverage; masks are one value
         let cover = if comps == 4 { alpha.copied().unwrap_or(0.0) } else { 1.0 };
@@ -1174,30 +1224,35 @@ fn mirror_texel(
     let [u, v] = mirror.source(uv);
 
     // Whole texels, so an even mirror copies texels exactly
-    let at = |origin: f32, along: f32| origin + (along * size - 0.5).round().clamp(0.0, size - 1.0);
-    sample(at(origin_x, u), at(origin_y, v), acc);
+    let at = |origin: f32, along: f32, extent: f32| origin + (along * extent - 0.5).round().clamp(0.0, extent - 1.0);
+    sample(at(origin_x, u, size[0]), at(origin_y, v, size[1]), acc);
 }
 
-/// Transform `transform` (whose read is `affine`) at texel `(x, y)` into `acc`: bilinear between the four texels round where it reads in its UV tile (`res` texels from its `block`'s top left), each wrapped round the tile; where it does not repeat, a read past the tile counts as empty
+/// The top left of texel `(x, y)`'s UV tile (`tile` texels at its `block`'s top left), the texel centre's UV in it and the tile's size, None past the tile
+fn tile_local((x, y): (f32, f32), (block, tile): ([u32; 2], [u32; 2])) -> Option<([f32; 2], [f32; 2], [f32; 2])> {
+    let (block, size) = (block.map(|b| b.max(1) as f32), tile.map(|t| t.max(1) as f32));
+    let origin = [(x / block[0]).floor() * block[0], (y / block[1]).floor() * block[1]];
+    let local = [x - origin[0], y - origin[1]];
+    if local[0] >= size[0] || local[1] >= size[1] {
+        return None;
+    }
+
+    Some((origin, [(local[0] + 0.5) / size[0], (local[1] + 0.5) / size[1]], size))
+}
+
+/// Transform `transform` (whose read is `affine`) at texel `(x, y)` into `acc`: bilinear between the four texels round where it reads in its UV tile (`tile` texels per axis from its block's top left), each wrapped round the tile; where it does not repeat, a read past the tile counts as empty
 fn transform_texel(
     transform: &TileTransform,
     (columns, shift): ([[f32; 2]; 2], [f32; 2]),
     (x, y): (f32, f32),
-    (block, res): (u32, u32),
+    (block, tile): ([u32; 2], [u32; 2]),
     acc: &mut [f32; 5],
     sample: &dyn Fn(f32, f32, &mut [f32; 5]),
 ) {
-    let (block, size) = (block.max(1) as f32, res.max(1) as f32);
-    let (origin_x, origin_y) = ((x / block).floor() * block, (y / block).floor() * block);
-    let (local_x, local_y) = (x - origin_x, y - origin_y);
-    if local_x >= size || local_y >= size {
-        return;
-    }
-
-    let uv = [(local_x + 0.5) / size, (local_y + 0.5) / size];
+    let Some(([origin_x, origin_y], uv, size)) = tile_local((x, y), (block, tile)) else { return };
 
     // Texel space of the tile, centres at whole numbers
-    let at = [0, 1].map(|axis| (columns[0][axis] * uv[0] + columns[1][axis] * uv[1] + shift[axis]) * size - 0.5);
+    let at = [0, 1].map(|axis| (columns[0][axis] * uv[0] + columns[1][axis] * uv[1] + shift[axis]) * size[axis] - 0.5);
     if !at.iter().all(|a| a.is_finite()) {
         return;
     }
@@ -1212,7 +1267,7 @@ fn transform_texel(
         }
 
         let (cx, cy) = (base_x + dx, base_y + dy);
-        let inside = (0.0..size).contains(&cx) && (0.0..size).contains(&cy);
+        let inside = (0.0..size[0]).contains(&cx) && (0.0..size[1]).contains(&cy);
         if !repeat && !inside {
             // Empty: no value, full weight
             total[4] += k;
@@ -1221,7 +1276,7 @@ fn transform_texel(
 
         // One whole texel: the sample's own weights, so this matches its bilinear read
         let mut one = [0.0f32; 5];
-        sample(origin_x + cx.rem_euclid(size), origin_y + cy.rem_euclid(size), &mut one);
+        sample(origin_x + cx.rem_euclid(size[0]), origin_y + cy.rem_euclid(size[1]), &mut one);
         for (slot, value) in total.iter_mut().zip(one) {
             *slot += value * k;
         }
@@ -1367,6 +1422,17 @@ fn below_plan<'a>(
         return Vec::new();
     }
 
+    stack_plan_below(inp, draw, channels, (tile_x, tile_y), fields)
+}
+
+/// Plan the whole stack up to a draw, whatever the draw reads
+fn stack_plan_below<'a>(
+    inp: &EvaluationInputs<'a>,
+    draw: (LayerId, usize),
+    channels: &[Channel],
+    (tile_x, tile_y): (u32, u32),
+    fields: Option<&'a Fields>,
+) -> Vec<Node<'a>> {
     let Ok(set) = inp.project.texture_set(inp.ts) else { return Vec::new() };
     let compare_effects = layer_mask(inp.project, draw.0).into_iter().flat_map(|mask| mask.effects.iter());
     let planned = compared_channels(compare_effects, channels.to_vec());
@@ -1440,15 +1506,19 @@ fn layer_mask(p: &Project, id: LayerId) -> Option<&Mask> {
 
 /// Layers of `list` in drawing order (bottom → top, folder and instanced folder contents after
 /// their folder).
-fn draw_order(inp: &EvaluationInputs, list: &[LayerId], depth: usize, place: DrawPlacement, out: &mut Vec<(LayerId, DrawPlacement)>) {
+fn draw_order(inp: &EvaluationInputs, list: &[LayerId], depth: usize, place: DrawPlacement, visible_only: bool, out: &mut Vec<(LayerId, DrawPlacement)>) {
     if depth > texturecraft_core::project::MAX_DEPTH {
         return;
     }
 
     for id in list {
         out.push((*id, place));
+        if visible_only && !inp.project.layers.get(id).is_some_and(|layer| layer.visible) {
+            continue;
+        }
+
         if let Some(layer) = inp.project.content_layer(*id).filter(|layer| !layer.children().is_empty()) {
-            draw_order(inp, layer.children(), depth + 1, place.children(inp, *id, layer), out);
+            draw_order(inp, layer.children(), depth + 1, place.children(inp, *id, layer), visible_only, out);
         }
     }
 }
@@ -1574,11 +1644,17 @@ fn unpad(data: &[f32], comps: usize, (w, h): (usize, usize), (pad_x, pad_y): (us
 /// A neighbourhood filter's radius in whole texels and how many texels around a texel it reads
 fn filter_extent(radius: f32, op: Op, inputs: &Inputs) -> (u32, u32) {
     let longest_side = inputs.gbuf.width.max(inputs.gbuf.height);
+
     // Clamped so a hostile radius can't overflow the region arithmetic
     let radius_texels = radius.round().clamp(1.0, longest_side as f32) as u32;
 
-    // Three box passes reach three radii; the gathering filters one radius plus a bilinear texel
-    let reach = if is_box_blur(op) { 3 * radius_texels } else { radius_texels + 1 };
+    // Three box passes reach three radii and gathering filters reach one radius plus a bilinear texel
+    // Mirror and transform can read across the whole block
+    let reach = match op {
+        Op::Mirror { .. } | Op::Transform { .. } => (radius_texels + 1).max(inputs.block_size().into_iter().max().unwrap_or(0)),
+        _ if is_box_blur(op) => 3 * radius_texels,
+        _ => radius_texels + 1,
+    };
 
     // A shadow also reads the shapes it was moved from
     let moved = match op {
@@ -1593,7 +1669,7 @@ fn filter_extent(radius: f32, op: Op, inputs: &Inputs) -> (u32, u32) {
         _ => None,
     };
     let source_reach = if tiled_source.is_some_and(|source| source.mode != WarpSourceMode::DefaultNoise && source.tiling_factor() != 1.0) {
-        inputs.tile_grid().map_or(longest_side, |_| inputs.tile_res())
+        inputs.tile_grid().map_or(longest_side, |_| inputs.block_size().into_iter().max().unwrap_or(0))
     } else {
         0
     };
@@ -1646,7 +1722,7 @@ fn filter_region(
         _ => None,
     };
     let components = match job {
-        Job::Mask(_) if generator.is_some() => 2,
+        Job::Mask(_) if generator.is_some() => GENERATOR_STAGE_COMPONENTS,
         Job::Mask(_) => 1,
         Job::Content(_) => 4,
     };
@@ -1682,15 +1758,13 @@ fn filter_region(
             let height_nodes = if heights { plan_in(inputs, &[id], &[Channel::Height], tile_x, tile_y, 0, Some(below), place, None) } else { Vec::new() };
             let mut mask = None;
             let mut nodes = Vec::new();
-            let mut generator_sizes = None;
+            let mut generator_maps = GeneratorMaps::default();
             match job {
                 Job::Mask(layer_mask) => {
                     // The layer's own filtered content, for a compare of it (this mask's field is not built yet)
-                    let Some(mut mask_stack) = mask_plan(inputs, id, layer_mask, tile_x, tile_y, Some(below), place) else {
-                        continue;
-                    };
+                    let mut mask_stack = mask_plan(inputs, id, layer_mask, tile_x, tile_y, Some(below), place);
 
-                    generator_sizes = mask_stack.effects.get(index).and_then(|effect| effect.curvature_sizes.clone());
+                    generator_maps = mask_stack.effects.get(index).map(|effect| effect.maps.clone()).unwrap_or_default();
                     mask_stack.effects.truncate(index);
                     mask_stack.start = start;
                     mask = Some(mask_stack);
@@ -1715,8 +1789,9 @@ fn filter_region(
 
                 let value = match (&mask, nodes.first()) {
                     (Some(mask_stack), _) => {
-                        let ramp = generator.map_or(0.0, |(generator, _)| texel.generator_ramp(generator, generator_sizes.as_deref()));
-                        [texel.mask(mask_stack), ramp, 0.0, 0.0]
+                        let ramp = generator.map_or(0.0, |(generator, _)| texel.generator_ramp(generator, &generator_maps));
+                        let texture = generator.and_then(|(generator, _)| texel.generator_texture(generator)).unwrap_or(0.0);
+                        [texel.mask(mask_stack), ramp, texture, 0.0]
                     }
                     (None, Some(node)) => match node.chans.first().and_then(|channel_plan| texel.content(&node.content, channel_plan)) {
                         Some((color, coverage)) => [color[0] * coverage, color[1] * coverage, color[2] * coverage, coverage],
@@ -1804,7 +1879,7 @@ fn filter_region(
 
     // A smaller UV tile has fewer texels per UV unit, so its filters reach fewer texels
     let (block_size, tiled) = match inputs.tile_grid() {
-        Some(_) => ([inputs.tile_res(); 2], true),
+        Some(_) => (inputs.block_size(), true),
         None => ([inputs.gbuf.width, inputs.gbuf.height], false),
     };
     let filtered = |scale: f32| -> Vec<f32> {
@@ -1817,7 +1892,7 @@ fn filter_region(
         let scaled = neighbourhood_filters(effects, tile_resolution, channel).find(|filter| filter.0 == index);
         let scaled_radius = scaled.map_or(radius_texels, |filter| filter.1.round().clamp(1.0, radius_texels as f32) as u32);
         if !is_box_blur(op) {
-            let tile_size = if tiled { [tile_resolution; 2] } else { block_size };
+            let tile_size = if tiled { block_size.map(|side| ((side as f32 * scale).round() as u32).max(1)) } else { block_size };
             return gather(
                 op,
                 (&stack_values, &cover, &grays),
@@ -1932,7 +2007,36 @@ fn filter_region(
     Some(Field { x0: region_x, y0: region_y, w: width, h: height, comps: field_components, data: result, anchor_stages: Vec::new() })
 }
 
-/// The mask over a region after a generator at its own resolution and blur: `stack` is (stack below, generator ramp) per texel, sizes in texels per side.
+/// Where working texel (`x`, `y`) of `inp` is, for pattern evaluation (as [`Texel::coords`] sees it outside a fill copy)
+pub(crate) fn texel_coords(inp: &Inputs, x: u32, y: u32) -> Coords {
+    let gbuf = inp.gbuf;
+    let mut coords = match gbuf.surface(inp.mesh, (y * gbuf.width + x) as usize) {
+        Some(surface) => {
+            let (center, radius) = mesh_frame(inp.bounds);
+            Coords { uv: surface.uv, pos: (surface.pos - center) / radius, nrm: surface.nrm }
+        }
+        None => Coords { uv: Vec2::new((x as f32 + 0.5) / gbuf.width as f32, (y as f32 + 0.5) / gbuf.height as f32), pos: Vec3::ZERO, nrm: Vec3::Y },
+    };
+
+    // UV-tiled sets: projections see the mesh's own UVs (patterns repeat per tile)
+    if let Ok(set) = inp.project.texture_set(inp.ts)
+        && let Some(grid) = set.tile_grid()
+    {
+        coords.uv = Vec2::from(set.from_atlas(&grid, coords.uv.to_array()));
+    }
+    coords
+}
+
+/// What a generator's texture or custom grunge reads with nothing in its slot
+const EMPTY_IMAGE_SLOT: Source = Source::Uniform([0.0; 3]);
+
+/// The step Safe Rotation turns a Grayscale Conversion image by, so it keeps tiling seamlessly
+const QUARTER_TURN_DEGREES: f32 = 90.0;
+
+/// Values per texel of a generator stage's region: the stack below, the generator's ramp and its texture's gray
+const GENERATOR_STAGE_COMPONENTS: usize = 3;
+
+/// The mask over a region after a generator at its own resolution and blur: `stack` is (stack below, generator ramp, texture gray) per texel, sizes in texels per side
 fn generator_region(
     generator: &Generator,
     blend: BlendMode,
@@ -1943,7 +2047,7 @@ fn generator_region(
     (uv_tile, texture_set): (u32, u32),
 ) -> Vec<f32> {
     let (columns, rows) = (width as usize, height as usize);
-    let mut ramps: Vec<f32> = stack.par_chunks(2).map(|texel| texel.get(1).copied().unwrap_or(0.0)).collect();
+    let mut ramps: Vec<f32> = stack.par_chunks(GENERATOR_STAGE_COMPONENTS).map(|texel| texel.get(1).copied().unwrap_or(0.0)).collect();
 
     // Coarser than the UV tile: averaged over cells, then the blur around them
     let cell = generator.resolution.cell(uv_tile, texture_set) as usize;
@@ -1951,22 +2055,24 @@ fn generator_region(
         ramps = resampled_by_cells(&ramps, cover, (region_x as usize, region_y as usize, columns, rows), cell);
     }
 
-    let blur_radius = generator.global.blur_radius_at(uv_tile).round() as usize;
-    if blur_radius > 0 {
-        let mut weights = cover.to_vec();
-        blur(&mut weights, columns, rows, blur_radius);
-        let mut sums: Vec<f32> = ramps.iter().zip(cover).map(|(ramp, covered)| ramp * covered).collect();
-        blur(&mut sums, columns, rows, blur_radius);
-        ramps.par_iter_mut().zip(sums.par_iter().zip(weights.par_iter())).for_each(|(ramp, (sum, weight))| {
-            if *weight > MIN_READ_WEIGHT {
-                *ramp = sum / weight;
-            }
+    // The section controls act on the signal before the global blur, their own blur first
+    if let Some(section) = generator.section_controls() {
+        blur_over_cover(&mut ramps, cover, (columns, rows), sections::blur_radius_at(generator.kind, &section, uv_tile));
+        ramps.par_iter_mut().for_each(|signal| *signal = sections::adjusted(generator.kind, &section, *signal));
+    }
+
+    // The texture blends over the adjusted signal, before the global blur
+    if let Some(texture) = generator.texture_in_use() {
+        ramps.par_iter_mut().zip(stack.par_chunks(GENERATOR_STAGE_COMPONENTS)).for_each(|(signal, texel)| {
+            *signal = texture_layer::blended_over(texture, *signal, texel.get(2).copied().unwrap_or(0.0));
         });
     }
 
+    blur_over_cover(&mut ramps, cover, (columns, rows), generator.applied_global().blur_radius_at(uv_tile).round() as usize);
+
     // Finished and blended over the stack below, like the generator effect itself
     stack
-        .par_chunks(2)
+        .par_chunks(GENERATOR_STAGE_COMPONENTS)
         .zip(ramps.par_iter())
         .map(|(texel, ramp)| {
             let below = texel.first().copied().unwrap_or(0.0);
@@ -1974,6 +2080,23 @@ fn generator_region(
             below + (blend1(blend, below, generated) - below) * opacity
         })
         .collect()
+}
+
+/// `values` blurred by three box passes of `radius`, weighted by `cover` so uncovered texels don't bleed in
+fn blur_over_cover(values: &mut [f32], cover: &[f32], (columns, rows): (usize, usize), radius: usize) {
+    if radius == 0 {
+        return;
+    }
+
+    let mut weights = cover.to_vec();
+    blur(&mut weights, columns, rows, radius);
+    let mut sums: Vec<f32> = values.iter().zip(cover).map(|(value, covered)| value * covered).collect();
+    blur(&mut sums, columns, rows, radius);
+    values.par_iter_mut().zip(sums.par_iter().zip(weights.par_iter())).for_each(|(value, (sum, weight))| {
+        if *weight > MIN_READ_WEIGHT {
+            *value = sum / weight;
+        }
+    });
 }
 
 /// `values` averaged over `cell` × `cell` texel cells on the mesh (`cover`), read back bilinearly between cell centers.
@@ -2035,10 +2158,10 @@ fn resampled_by_cells(values: &[f32], cover: &[f32], (region_x, region_y, width,
         .collect()
 }
 
-/// A generator's (possibly blurred) ramp after balance, contrast, invert and offset
+/// A generator's (possibly blurred) ramp after balance, contrast, invert and offset (the light controls invert their shading themselves)
 fn finish_generator(generator: &Generator, ramp: f32) -> f32 {
-    let value = generator.global.apply(ramp);
-    let value = if generator.invert { 1.0 - value } else { value };
+    let value = generator.applied_global().apply(ramp);
+    let value = if generator.invert && generator.light.is_none() { 1.0 - value } else { value };
     let offset = if generator.offset.is_finite() { generator.offset } else { 0.0 };
     (value + offset).clamp(0.0, 1.0)
 }
@@ -2240,7 +2363,8 @@ fn unpremultiply(data: &mut [f32], comps: usize) {
 /// (and anchors) below it. Cheap when no layer has a blur or sharpen.
 pub fn neighbourhood_fields(inputs: &Inputs, channels: &[Channel], tiles: &[(u32, u32)]) -> Fields {
     let projectors = ProjectorDepthCache::default();
-    let inputs = EvaluationInputs::new(inputs, &projectors);
+    let mut inputs = EvaluationInputs::new(inputs, &projectors);
+    prepare_generators(&mut inputs, None);
     evaluation_fields(&inputs, &evaluation_channels(&inputs, channels.to_vec()), tiles)
 }
 
@@ -2258,18 +2382,21 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
 
     let working_width = inp.gbuf.width;
     let mut order = Vec::new();
-    draw_order(inp, list, 0, around.into(), &mut order);
+    draw_order(inp, list, 0, around.into(), false, &mut order);
     let ids: Vec<LayerId> = order.iter().map(|(id, _)| *id).collect();
     prepare_curvature_sizes(inp, &ids);
+
+    let field_mask =
+        |id, place: DrawPlacement| layer_mask(inp.project, id).filter(|mask| mask.enabled || (place.instance == 0 && inp.sampled_disabled_mask == Some(id)));
 
     // Walk backwards to find the region each Compare needs below its position in the stack
     let mut below_margin = (0u32, false);
     let margins: Vec<_> = order
         .iter()
         .rev()
-        .map(|&(id, _)| {
+        .map(|&(id, place)| {
             let mask_margin = below_margin;
-            let effects = layer_mask(inp.project, id).filter(|mask| mask.enabled).map(|mask| mask.effects.as_slice()).unwrap_or_default();
+            let effects = field_mask(id, place).map(|mask| mask.effects.as_slice()).unwrap_or_default();
             let first_reader = effects.iter().filter(|effect| effect.visible).position(|effect| effect.kind.reads_stack());
             if let Some(first_reader) = first_reader {
                 for (index, radius, op) in neighbourhood_filters(effects, inp.tile_res(), None).filter(|(index, _, _)| *index > first_reader) {
@@ -2285,7 +2412,7 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
 
     for ((id, place), (mask_margin, content_margin)) in order.into_iter().zip(margins.into_iter().rev()) {
         let Some(layer) = inp.project.content_layer(id) else { continue };
-        let mask = layer_mask(inp.project, id).filter(|mask| mask.enabled && neighbourhood(&mask.effects, working_width).is_some());
+        let mask = field_mask(id, place).filter(|mask| neighbourhood(&mask.effects, working_width).is_some());
 
         // A mask comparing its own layer needs that layer's filtered content first
         let compares_content = mask.is_some_and(|mask| mask.effects.iter().any(|effect| effect.visible && compares_this_layer(&effect.kind)));
@@ -2351,19 +2478,193 @@ fn compares_this_layer(kind: &EffectKind) -> bool {
     matches!(kind, EffectKind::Compare { left, right, .. } if *left == CompareSource::ThisLayer || *right == CompareSource::ThisLayer)
 }
 
-/// Build the curvature detail sizes every visible generator of `layers` reads, once, before tiles composite in parallel.
-fn prepare_curvature_sizes(inp: &Inputs, layers: &[LayerId]) {
+/// Build the curvature detail sizes every visible generator of `layers` reads, once, before tiles composite in parallel
+fn prepare_curvature_sizes(inp: &EvaluationInputs, layers: &[LayerId]) {
     let visible = layers.iter().filter(|id| inp.project.layers.get(id).is_some_and(|layer| layer.visible));
     let masks = visible.filter_map(|id| layer_mask(inp.project, *id)).filter(|mask| mask.enabled);
     prepare_mask_curvature_sizes(inp, masks);
 }
 
-/// Build the curvature detail sizes the visible generators of `masks` read, once, before tiles composite in parallel.
-fn prepare_mask_curvature_sizes<'a>(inp: &Inputs, masks: impl Iterator<Item = &'a Mask>) {
-    let mut needed = [false; CurvatureDetail::BLURRED_SIZES];
+/// Retain up to this many bytes of whole-map fields while planning tiles
+const EVALUATION_FIELD_BYTES: usize = 256 << 20;
+
+/// Generators whose fitted signal depends on a precomputed whole-atlas field
+fn whole_map_generator(kind: GeneratorKind) -> bool {
+    matches!(kind, GeneratorKind::UvBorderDistance | GeneratorKind::DrippingRust | GeneratorKind::UvRandomColor | GeneratorKind::UvChecker)
+}
+
+/// A requested mask beneath a hidden folder probes the visible stack before that folder
+fn requested_mask_stop(inp: &EvaluationInputs, id: LayerId) -> LayerId {
+    let mut stop = id;
+    let mut current = id;
+    for _ in 0..texturecraft_core::project::MAX_DEPTH {
+        let Some((_, Some(parent), _)) = inp.project.locate(current) else { break };
+        if inp.project.layers.get(&parent).is_some_and(|layer| !layer.visible) {
+            stop = parent;
+        }
+        current = parent;
+    }
+    stop
+}
+
+/// Prepare whole-map fields and build Micro Height maps from bottom to top
+fn prepare_generators(inp: &mut EvaluationInputs, requested_mask: Option<LayerId>) {
+    let Ok(set) = inp.project.texture_set(inp.ts) else { return };
+    let requested_stop = requested_mask.map(|id| requested_mask_stop(inp, id));
+    let mut order = Vec::new();
+    draw_order(inp, &set.stack, 0, ContentsOffset::NONE.into(), true, &mut order);
+
+    let mut anchors_below = HashMap::new();
+    let mut first_readers = HashMap::new();
+    let mut generators_by_anchor = HashMap::<_, BTreeMap<_, _>>::new();
+    let mut considered_fields = HashSet::new();
+    let mut retained_fields = HashSet::new();
+    let field_bytes = (inp.gbuf.width as usize).saturating_mul(inp.gbuf.height as usize).saturating_mul(size_of::<f32>());
+    let mut retained_bytes = 0usize;
+
+    for (index, &(id, place)) in order.iter().enumerate() {
+        let visible = inp.project.layers.get(&id).is_some_and(|layer| layer.visible);
+        let draw = (id, place.instance);
+        let masks = visible
+            .then_some((draw, id))
+            .into_iter()
+            .chain(requested_mask.filter(|_| requested_stop == Some(id) && place.instance == 0 && !visible).map(|reader| ((reader, 0), reader)));
+        for (reader_draw, reader) in masks {
+            // Clone and smudge explicitly sample disabled masks
+            let requested = reader_draw.1 == 0 && requested_mask == Some(reader);
+            let effects = layer_mask(inp.project, reader).filter(|mask| mask.enabled || requested).into_iter().flat_map(|mask| &mask.effects);
+            for effect in effects.filter(|effect| effect.visible) {
+                let EffectKind::Generator(generator) = &effect.kind else { continue };
+
+                if let Some(anchor) = micro_height_anchor(generator)
+                    && let Some(anchor_index) = anchors_below.get(&anchor)
+                {
+                    inp.anchor_readers.insert((reader_draw, anchor), *anchor_index);
+                    first_readers.entry((anchor, *anchor_index)).or_insert(draw);
+                    generators_by_anchor.entry((anchor, *anchor_index)).or_default().insert(effect.id, generator);
+                }
+
+                if whole_map_generator(generator.kind)
+                    && retained_bytes.saturating_add(field_bytes) <= EVALUATION_FIELD_BYTES
+                    && considered_fields.insert(effect.id)
+                {
+                    let maps = GeneratorMaps::of(inp, generator, &curvature_sizes_in_use(generator), None, || inp.field_identity());
+                    if let Some(field) = &maps.field
+                        && retained_fields.insert(Arc::as_ptr(field))
+                    {
+                        retained_bytes += field_bytes;
+                    }
+                    inp.whole_maps.insert(effect.id, maps);
+                }
+            }
+        }
+
+        if visible {
+            let mask_effects = layer_mask(inp.project, id).filter(|mask| mask.enabled).into_iter().flat_map(|mask| &mask.effects);
+            let content_effects = inp.project.content_layer(id).filter(|layer| !layer.is_group()).into_iter().flat_map(|layer| &layer.content_effects);
+            for effect in content_effects.chain(mask_effects).filter(|effect| effect.visible && matches!(effect.kind, EffectKind::Anchor)) {
+                anchors_below.insert(effect.id, index);
+            }
+        }
+    }
+
+    if inp.is_session_stack() {
+        inp.projectors.micro_heights.retain_readers(inp.ts, &first_readers.keys().copied().collect::<Vec<_>>());
+    }
+
+    if first_readers.is_empty() {
+        return;
+    }
+
+    let mut readers: Vec<_> = first_readers.into_iter().collect();
+    readers.sort_unstable_by_key(|((anchor, index), _)| (*index, *anchor));
+    let stack = (inp.is_session_stack() && inp.preview.is_none())
+        .then(|| StackKey::new(inp.project, inp.pixels, inp.baked, inp.images, inp.ts, &set.stack).map(Arc::new))
+        .flatten();
+
+    for ((anchor, index), draw) in readers {
+        let build = || anchor_heights(inp, draw, anchor);
+        let heights = match &stack {
+            Some(stack) => inp.projectors.micro_heights.get_or_build(inp, (anchor, index), stack, build),
+            None => Arc::new(build()),
+        };
+        if let Some(generators) = generators_by_anchor.remove(&(anchor, index)) {
+            for (id, generator) in generators {
+                let maps = GeneratorMaps::of(inp, generator, &curvature_sizes_in_use(generator), Some(heights.clone()), || inp.field_identity());
+                inp.anchor_maps.insert((id, index), maps);
+            }
+        }
+    }
+}
+
+fn micro_height_anchor(generator: &Generator) -> Option<LayerId> {
+    let micro = generator.micro_in_use().filter(|micro| micro.height)?;
+    match &micro.height_source {
+        Some(Source::Anchor { anchor, .. }) => Some(*anchor),
+        _ => None,
+    }
+}
+
+/// Anchor point `anchor`'s height over the whole texture set as layer `reader` reads it, in the working atlas's layout
+fn anchor_heights(inp: &EvaluationInputs, reader: (LayerId, usize), anchor: LayerId) -> AnchorHeights {
+    let (width, height) = (inp.gbuf.width, inp.gbuf.height);
+    let channels = evaluation_channels(inp, vec![Channel::Height]);
+    let fields = evaluation_fields(inp, &channels, &all_tiles(width, height));
+    let width_usize = width as usize;
+    let tile_side = TILE as usize;
+    let mut data = vec![0.0f32; width_usize * height as usize];
+
+    // Each tile row writes its own atlas rows
+    data.par_chunks_mut(width_usize.max(1) * tile_side).enumerate().for_each(|(tile_y, rows)| {
+        for tile_x in 0..width.div_ceil(TILE) {
+            let nodes = below_plan(inp, reader, &channels, (tile_x, tile_y as u32), Some(&fields), true);
+            let preview = inp.preview.and_then(|preview| preview.alpha.tile(tile_x, tile_y as u32));
+            for (x, y, offset) in tile_texels(inp.gbuf, tile_x, tile_y as u32) {
+                let mut texel = Texel::new(inp, x, y, offset, stroke_at(preview, offset));
+                texel.anchors_below(&nodes, reader);
+                if let Some(destination) = rows.get_mut((y as usize % tile_side) * width_usize + x as usize) {
+                    *destination = texel.anchored(anchor, Channel::Height)[0];
+                }
+            }
+        }
+    });
+    AnchorHeights::new(data, (width, height), inp.block_scales.clone())
+}
+
+/// The blurred curvature levels `generator` reads: its wear's smoothing, else its detail sizes (a replaced curvature input reads none)
+fn curvature_sizes_in_use(generator: &Generator) -> [bool; LEVEL_RADII.len()] {
+    if generator.inputs.contains_key(&BakedMap::Curvature) {
+        return [false; LEVEL_RADII.len()];
+    }
+
+    if let Some(wear) = wear_parameters(generator) {
+        return wear::levels_in_use(generator.kind, &wear);
+    }
+
+    let detail = generator.detail_in_use().as_ref().map(CurvatureDetail::blurred_sizes_in_use).unwrap_or_default();
+    std::array::from_fn(|level| detail.get(level).copied().unwrap_or(false))
+}
+
+/// The wear controls `generator` computes with: its own, Fiber Glass Edge Wear's defaults when it has none (it has no earlier model), else None
+fn wear_parameters(generator: &Generator) -> Option<WearParameters> {
+    generator.wear.or_else(|| WearParameters::defaults(generator.kind).filter(|_| generator.kind == GeneratorKind::FiberGlassEdgeWear))
+}
+
+/// Build the curvature detail sizes the visible generators of `masks` read, once, before tiles composite in parallel
+fn prepare_mask_curvature_sizes<'a>(inp: &EvaluationInputs, masks: impl Iterator<Item = &'a Mask>) {
+    let mut needed = [false; LEVEL_RADII.len()];
     for effect in masks.flat_map(|mask| &mask.effects).filter(|effect| effect.visible) {
-        if let EffectKind::Generator(Generator { detail: Some(detail), .. }) = &effect.kind {
-            for (slot, in_use) in needed.iter_mut().zip(detail.blurred_sizes_in_use()) {
+        if let EffectKind::Generator(generator) = &effect.kind {
+            if micro_height_anchor(generator).is_some() || inp.whole_maps.contains_key(&effect.id) {
+                continue;
+            }
+
+            if generator.micro_in_use().is_some() || whole_map_generator(generator.kind) {
+                GeneratorMaps::of(inp, generator, &curvature_sizes_in_use(generator), None, || inp.field_identity());
+                continue;
+            }
+
+            for (slot, in_use) in needed.iter_mut().zip(curvature_sizes_in_use(generator)) {
                 *slot |= in_use;
             }
         }
@@ -2395,7 +2696,8 @@ fn effect_plans<'a>(
     tile_x: u32,
     tile_y: u32,
     channel: Option<Channel>,
-    around: ContentsOffset,
+    place: DrawPlacement,
+    id: LayerId,
 ) -> Vec<EffectPlan<'a>> {
     effects
         .iter()
@@ -2405,14 +2707,20 @@ fn effect_plans<'a>(
                 Some(channel) => (inp.pixels.layer(effect.id, channel), PaintTarget::Layer(effect.id)),
                 None => (inp.pixels.masks.get(&effect.id), PaintTarget::Mask(effect.id)),
             };
-            let curvature_sizes = match &effect.kind {
-                EffectKind::Generator(Generator { detail: Some(detail), .. }) => CurvatureSizes::of(inp, &detail.blurred_sizes_in_use()),
-                _ => None,
+            let maps = match &effect.kind {
+                EffectKind::Generator(generator) => {
+                    let maps = micro_height_anchor(generator)
+                        .and_then(|anchor| inp.anchor_readers.get(&((id, place.instance), anchor)))
+                        .and_then(|index| inp.anchor_maps.get(&(effect.id, *index)))
+                        .or_else(|| inp.whole_maps.get(&effect.id));
+                    maps.cloned().unwrap_or_else(|| GeneratorMaps::of(inp, generator, &curvature_sizes_in_use(generator), None, || inp.field_identity()))
+                }
+                _ => GeneratorMaps::default(),
             };
             let (depth, covers_all, projection) = match &effect.kind {
                 EffectKind::Fill { projection, sampling, .. } | EffectKind::Material(Fill { projection, sampling, .. }) => {
                     let (depth, covers_all) = fill_coverage(inp, projection, *sampling);
-                    (depth, covers_all, (!around.is_none()).then(|| around.apply(projection)))
+                    (depth, covers_all, (!place.offset.is_none()).then(|| place.offset.apply(projection)))
                 }
                 _ => (None, false, None),
             };
@@ -2437,7 +2745,7 @@ fn effect_plans<'a>(
                 opacity: blend.opacity,
                 data: if effect.kind.painted() { tile_of(inp, image, tile_x, tile_y, channel) } else { None },
                 preview: previews(inp, target),
-                curvature_sizes,
+                maps,
                 filtered_mask: None,
                 depth,
                 covers_all,
@@ -2481,21 +2789,9 @@ fn tile_of<'a>(inp: &Inputs, img: Option<&'a TileImage>, tx: u32, ty: u32, chann
 }
 
 /// The plan of layer `id`'s `mask` for tile (tx, ty), its fills under the Scale and Rotation `around` of the folders holding the layer
-fn mask_plan<'a>(
-    inp: &EvaluationInputs<'a>,
-    id: LayerId,
-    mask: &'a Mask,
-    tx: u32,
-    ty: u32,
-    fields: Option<&'a Fields>,
-    place: DrawPlacement,
-) -> Option<MaskPlan<'a>> {
-    if !mask.enabled {
-        return None;
-    }
-
+fn mask_plan<'a>(inp: &EvaluationInputs<'a>, id: LayerId, mask: &'a Mask, tx: u32, ty: u32, fields: Option<&'a Fields>, place: DrawPlacement) -> MaskPlan<'a> {
     let background = if mask.background == MaskBackground::White { 1.0 } else { 0.0 };
-    let mut effects = effect_plans(inp, &mask.effects, tx, ty, None, place.offset);
+    let mut effects = effect_plans(inp, &mask.effects, tx, ty, None, place, id);
     let filtered = fields.and_then(|fields| FieldKey::mask(id, place.offset).field(fields, place.instance));
     for (index, effect) in effects.iter_mut().enumerate() {
         effect.filtered_mask = filtered.and_then(|field| field.anchor_stages.iter().find(|(stage, _)| *stage == index).map(|(_, field)| field));
@@ -2510,7 +2806,7 @@ fn mask_plan<'a>(
     } else {
         inp.project.content_layer(id).and_then(|l| plan_content(inp, id, l, &compared, tx, ty, 0, fields, false, place, None))
     };
-    Some(MaskPlan { background, effects, layer, start })
+    MaskPlan { background, effects, layer, start }
 }
 
 /// The plans of sibling layers `list` (under the Scale and Rotation of the folders holding them)
@@ -2577,7 +2873,7 @@ fn plan_node<'a>(
     }
 
     let (content, chans) = plan_content(inp, id, layer, channels, tx, ty, depth, fields, kids, place, stop)?;
-    let mask = layer_mask(inp.project, id).and_then(|m| mask_plan(inp, id, m, tx, ty, fields, place));
+    let mask = layer_mask(inp.project, id).filter(|mask| mask.enabled).map(|mask| mask_plan(inp, id, mask, tx, ty, fields, place));
 
     // Anchors in the mask record even where the layer draws nothing
     let mask_anchor = mask.as_ref().is_some_and(|m| m.effects.iter().any(|e| matches!(*e.kind, EffectKind::Anchor)));
@@ -2641,7 +2937,7 @@ fn plan_content<'a>(
             }
 
             let data = if paint { tile_of(inp, inp.pixels.layer(layer.id, *c), tx, ty, Some(*c)) } else { None };
-            let effects = if has_content_effects { effect_plans(inp, &layer.content_effects, tx, ty, Some(*c), place.offset) } else { Vec::new() };
+            let effects = if has_content_effects { effect_plans(inp, &layer.content_effects, tx, ty, Some(*c), place, id) } else { Vec::new() };
             let start = fields
                 .and_then(|fields| FieldKey::content(id, *c, place.offset).field(fields, place.instance))
                 .and_then(|field| neighbourhood_filters(&layer.content_effects, inp.tile_res(), Some(*c)).last().map(|(index, _, _)| (index, field)));
@@ -2752,6 +3048,7 @@ fn takes_symmetry(proj: &Projection, sampling: Sampling) -> bool {
 }
 
 /// Per-texel context.
+#[derive(Clone)]
 struct Texel<'a, 'b> {
     inp: &'b Inputs<'a>,
     x: u32,
@@ -2773,10 +3070,13 @@ struct Texel<'a, 'b> {
     tape: Tape<'b>,
     /// The copy of a symmetric fill being sampled: the surface point and normal it sees, and its image's flip
     copy: Option<(usize, FillCopy)>,
+    /// The live stroke's stencil sampled here once for every channel (None until a channel reads it)
+    stencil_paint: Option<StencilPaint>,
 }
 
 /// What a layer contributes (its mask, its content value and coverage per channel): evaluated
 /// (`Off`), evaluated and recorded, or replayed from a recording.
+#[derive(Clone)]
 enum Tape<'t> {
     Off,
     Record(Vec<f32>),
@@ -2808,7 +3108,22 @@ type ChannelContents = [Option<([f32; 3], f32)>; NCH];
 
 impl<'a, 'b> Texel<'a, 'b> {
     fn new(inp: &'b Inputs<'a>, x: u32, y: u32, o: usize, stroke: f32) -> Self {
-        Texel { inp, x, y, o, res: inp.gbuf.width, coords: None, stroke, stop: None, anchors: Vec::new(), below: None, lit: None, tape: Tape::Off, copy: None }
+        Texel {
+            inp,
+            x,
+            y,
+            o,
+            res: inp.gbuf.width,
+            coords: None,
+            stroke,
+            stop: None,
+            anchors: Vec::new(),
+            below: None,
+            lit: None,
+            tape: Tape::Off,
+            copy: None,
+            stencil_paint: None,
+        }
     }
 
     /// Run `f` with `tape` as this texel's tape.
@@ -2951,6 +3266,24 @@ impl<'a, 'b> Texel<'a, 'b> {
         self.surface((self.y * self.inp.gbuf.width + self.x) as usize).map(|s| s.pos)
     }
 
+    /// What the live stroke's `stencil` lets through here, sampled once for all of the texel's channels
+    fn stencil_paint(&mut self, stencil: &Stencil) -> StencilPaint {
+        let sample = |texel: &Self| texel.world().and_then(|world| stencil.paint_world(world));
+
+        // A symmetric fill's copy sees another surface point, so only the texel's own sample is kept
+        if self.copy.is_some() {
+            return sample(self);
+        }
+
+        if let Some(paint) = self.stencil_paint {
+            return paint;
+        }
+
+        let paint = sample(self);
+        self.stencil_paint = Some(paint);
+        paint
+    }
+
     /// The surface at G-buffer index `i`, as the fill copy being sampled sees it
     #[inline(always)]
     fn surface(&self, i: usize) -> Option<Surface> {
@@ -3044,9 +3377,11 @@ impl<'a, 'b> Texel<'a, 'b> {
         let (width, height) = (self.res, self.inp.gbuf.height);
         let at = |x: u32, y: u32| self.inp.baked.sample_working(BakedMap::Height, x, y, (width, height), &self.inp.block_scales).map(|h| h[0]);
         let (origin_x, origin_y, tile_width, tile_height) = if let Some(grid) = self.inp.tile_grid() {
-            let block = (width / grid.cols.max(1)).max(1);
-            let tile = ((block as f32 * self.inp.block_scales.at(self.x, self.y)).round() as u32).max(1);
-            (self.x / block * block, self.y / block * block, tile, tile)
+            let block_width = (width / grid.cols.max(1)).max(1);
+            let block_height = (height / grid.rows.max(1)).max(1);
+            let scale = self.inp.block_scales.at(self.x, self.y);
+            let tile_side = |block_side| ((block_side as f32 * scale).round() as u32).max(1);
+            (self.x / block_width * block_width, self.y / block_height * block_height, tile_side(block_width), tile_side(block_height))
         } else {
             (0, 0, width, height)
         };
@@ -3111,11 +3446,20 @@ impl<'a, 'b> Texel<'a, 'b> {
     #[inline(always)]
     fn fill_texel(&mut self, place: FillPlace, source: Option<&Source>, ch: Channel) -> ([f32; 3], f32) {
         let FillPlace { fill, projection, depth, covers_all } = place;
+        let sampling = fill.sampling;
+        let cover = if covers_all { 1.0 } else { self.cover(fill.sources.values(), projection, sampling, depth) };
+        if let Some(Source::Image { name, normal_format }) = source
+            && sampling.alpha_coverage
+            && cover > 0.0
+        {
+            let (value, alpha) = self.image_value::<true>(name, *normal_format, projection, sampling, ch.kind());
+            return (value, cover * alpha);
+        }
+
         let value = match source {
-            Some(source) => self.source(source, projection, fill.sampling, ch.kind()),
+            Some(source) => self.source(source, projection, sampling, ch.kind()),
             None => ch.default_value(),
         };
-        let cover = if covers_all { 1.0 } else { self.cover(fill.sources.values(), projection, fill.sampling, depth) };
         (value, cover)
     }
 
@@ -3147,7 +3491,8 @@ impl<'a, 'b> Texel<'a, 'b> {
         };
 
         let (coords, cover) = self.projected(proj);
-        if projector.crop == ShapeCrop::ExtendsOutside || projector.ignore_image_alpha {
+        // With per-channel alpha the caller applies image coverage
+        if projector.crop == ShapeCrop::ExtendsOutside || projector.ignore_image_alpha || sampling.alpha_coverage {
             return cover * self.tile_cover(proj, &coords, sampling);
         }
 
@@ -3224,47 +3569,59 @@ impl<'a, 'b> Texel<'a, 'b> {
                     mix3(*low, *high, amount)
                 }
             }
-            Source::Image { name, normal_format } => {
-                let Some(image) = self.inp.images.get(name) else { return [0.5; 3] };
-
-                let (coords, _) = self.projected(projection);
-                let samples = self.image_uvs(projection, &coords);
-                let footprints = match sampling.filtering {
-                    Filtering::BilinearHq => self.footprints(projection, &samples, image),
-                    Filtering::BilinearSharp | Filtering::Nearest => [1.0; 3],
-                };
-
-                // Blend projected planes in the same space when any of them reads a linear mip
-                let is_srgb_color = kind == ChannelKind::Color && image.srgb;
-                let planes = samples.into_iter().zip(footprints).filter(|((_, weight), _)| *weight > 0.0);
-                let blend_linear = is_srgb_color && planes.clone().any(|(_, footprint)| crate::store::uses_mips(footprint));
-                let mut rgb = [0.0; 3];
-                for ((uv, weight), footprint) in planes {
-                    let sampled = if blend_linear {
-                        image.sample_srgb_color(uv.x, uv.y, sampling, footprint)
-                    } else {
-                        image.sample_filtered(uv.x, uv.y, sampling, footprint)
-                    };
-
-                    for (total, value) in rgb.iter_mut().zip(sampled) {
-                        *total += value * weight;
-                    }
-                }
-
-                match kind {
-                    ChannelKind::Color if is_srgb_color && !blend_linear => rgb.map(texturecraft_texel::srgb_to_linear),
-
-                    // Normal channels are OpenGL (+Y up the image): a DirectX image's green flips
-                    ChannelKind::NormalMap if *normal_format == NormalFormat::DirectX => [rgb[0], 1.0 - rgb[1], rgb[2]],
-                    ChannelKind::Color | ChannelKind::NormalMap => rgb,
-
-                    // A one-value channel or mask reads the image's gray, so a color image works as a mask
-                    ChannelKind::Scalar => [lum(rgb); 3],
-                    ChannelKind::Signed => [lum(rgb) * 2.0 - 1.0; 3],
-                }
-            }
+            Source::Image { name, normal_format } => self.image_value::<false>(name, *normal_format, projection, sampling, kind).0,
             Source::Anchor { anchor, channel, .. } => self.anchor_value(*anchor, *channel, kind),
         }
+    }
+
+    /// Sample the image through the projection and interpret its color for the requested channel.
+    fn image_value<const WITH_ALPHA: bool>(
+        &mut self,
+        name: &str,
+        normal_format: NormalFormat,
+        projection: &Projection,
+        sampling: Sampling,
+        kind: ChannelKind,
+    ) -> ([f32; 3], f32) {
+        let Some(image) = self.inp.images.get(name) else { return ([0.5; 3], 0.0) };
+
+        let (coords, _) = self.projected(projection);
+        let samples = self.image_uvs(projection, &coords);
+        let footprints = match sampling.filtering {
+            Filtering::BilinearHq => self.footprints(projection, &samples, image),
+            Filtering::BilinearSharp | Filtering::Nearest => [1.0; 3],
+        };
+
+        // Blend projected planes in the same space when any of them reads a linear mip
+        let is_srgb_color = kind == ChannelKind::Color && image.srgb;
+        let planes = samples.into_iter().zip(footprints).filter(|((_, weight), _)| *weight > 0.0);
+        let blend_linear = is_srgb_color && planes.clone().any(|(_, footprint)| crate::store::uses_mips(footprint));
+        let mut rgb = [0.0; 3];
+        let mut alpha = 0.0;
+        for ((uv, weight), footprint) in planes {
+            let sampled =
+                if blend_linear { image.sample_srgb_color(uv.x, uv.y, sampling, footprint) } else { image.sample_filtered(uv.x, uv.y, sampling, footprint) };
+
+            for (total, value) in rgb.iter_mut().zip(sampled) {
+                *total += value * weight;
+            }
+            if WITH_ALPHA {
+                alpha += sampled[3] * weight;
+            }
+        }
+
+        let value = match kind {
+            ChannelKind::Color if is_srgb_color && !blend_linear => rgb.map(texturecraft_texel::srgb_to_linear),
+
+            // Normal channels are OpenGL so a DirectX image's green flips
+            ChannelKind::NormalMap if normal_format == NormalFormat::DirectX => [rgb[0], 1.0 - rgb[1], rgb[2]],
+            ChannelKind::Color | ChannelKind::NormalMap => rgb,
+
+            // Scalar and signed channels read the image's luminance
+            ChannelKind::Scalar => [lum(rgb); 3],
+            ChannelKind::Signed => [lum(rgb) * 2.0 - 1.0; 3],
+        };
+        (value, alpha.clamp(0.0, 1.0))
     }
 
     /// The value anchor point `anchor` recorded for `channel`, read as `kind` (colors read as gray
@@ -3276,26 +3633,84 @@ impl<'a, 'b> Texel<'a, 'b> {
         if needs_gray { [lum(value); 3] } else { value }
     }
 
-    fn generator_ramp(&mut self, generator: &Generator, curvature_sizes: Option<&CurvatureSizes>) -> f32 {
+    /// The generator's ramp at this texel, before its global blur, balance, contrast and invert (on the section controls, before those too).
+    fn generator_ramp(&mut self, generator: &Generator, maps: &GeneratorMaps) -> f32 {
+        if let Some(wear) = wear_parameters(generator) {
+            return self.wear_ramp(generator, &wear, maps);
+        }
+
+        if let Some(light) = &generator.light {
+            let normal =
+                self.generator_input_color(generator, BakedMap::WorldNormal).map_or_else(|| self.coords().nrm, |encoded| Vec3::from(encoded) * 2.0 - 1.0);
+            let position = Vec3::from(self.position_input(generator));
+            return sections::light_value(light, normal, position, generator.invert);
+        }
+
+        if let Some(section) = generator.section_controls() {
+            return self.section_signal(generator, &section, maps);
+        }
+
+        // The kinds with only their own controls: resolved once per plan, not per texel
+        let resolved;
+        let controls = match maps.controls.as_deref() {
+            Some(controls) => Some(controls),
+            None => {
+                resolved = generator.kind_controls();
+                resolved.as_ref()
+            }
+        };
+        match controls {
+            Some(KindControls::Distance(distance)) => {
+                let position = self.uniform_position_input(generator);
+                return three_d_distance::distance_value(distance, position);
+            }
+            Some(KindControls::LinearGradient(gradient)) => {
+                let position = self.uniform_position_input(generator);
+                return three_d_distance::linear_gradient_value(gradient, position);
+            }
+            Some(KindControls::BorderDistance(border)) => return uv_border_distance::border_value(border, self.field_value(maps)),
+            Some(KindControls::Grayscale(grayscale)) => return self.grayscale_conversion(grayscale),
+            Some(KindControls::DrippingRust(rust)) => return dripping_rust::rust_value(rust, self.field_value(maps)),
+            Some(KindControls::UvRandomColor(_) | KindControls::UvChecker(_)) => return self.field_value(maps),
+            None => {}
+        }
+
         let coords = self.coords();
-        let micro = generator.micro.map_or(0.0, |micro| self.micro_detail(generator.kind, micro));
+        let earlier_micro = generator.earlier_micro().map_or(0.0, |(anchor, amount)| self.earlier_micro_detail(generator.kind, anchor, amount));
+
+        // Micro details saved on the earlier model add to its curvature and occlusion inputs too
         let signal = match (generator.kind, &generator.detail) {
             (GeneratorKind::Curvature | GeneratorKind::EdgeWear, Some(detail)) => {
                 // Detail sizes are blurred copies of the mesh map, so a replaced curvature input reads at its own size only
-                let sizes = if generator.inputs.contains_key(&BakedMap::Curvature) { None } else { curvature_sizes };
-                let curvature = self.generator_input(generator, BakedMap::Curvature);
-                self.curvature_detail(detail, sizes, curvature, micro)
+                let sizes = if generator.inputs.contains_key(&BakedMap::Curvature) { None } else { maps.sizes.as_deref() };
+                let curvature = self.curvature_input(generator, maps);
+                self.curvature_detail(detail, sizes, curvature, earlier_micro)
             }
-            (GeneratorKind::EdgeWear, None) => (self.generator_input(generator, BakedMap::Curvature).unwrap_or(0.5) - 0.5) * 2.0,
-            (GeneratorKind::Curvature, None) => self.generator_input(generator, BakedMap::Curvature).unwrap_or(0.5),
-            (GeneratorKind::Dirt, _) => 1.0 - self.generator_input(generator, BakedMap::AmbientOcclusion).unwrap_or(1.0),
-            (GeneratorKind::AmbientOcclusion, _) => self.generator_input(generator, BakedMap::AmbientOcclusion).unwrap_or(1.0),
+            (GeneratorKind::EdgeWear, None) | (GeneratorKind::FiberGlassEdgeWear, _) => (self.curvature_input(generator, maps).unwrap_or(0.5) - 0.5) * 2.0,
+            (GeneratorKind::Curvature, None) => self.curvature_input(generator, maps).unwrap_or(0.5),
+            (GeneratorKind::Dirt, _) => 1.0 - self.occlusion_input(generator, maps).unwrap_or(1.0),
+            (GeneratorKind::AmbientOcclusion, _) => self.occlusion_input(generator, maps).unwrap_or(1.0),
             (GeneratorKind::ThinAreas, _) => 1.0 - self.generator_input(generator, BakedMap::Thickness).unwrap_or(1.0),
             (GeneratorKind::Position, _) => coords.pos.dot(Vec3::from(generator.direction).try_normalize().unwrap_or(Vec3::Y)) * 0.5 + 0.5,
             (GeneratorKind::Direction, _) => coords.nrm.dot(Vec3::from(generator.direction).try_normalize().unwrap_or(Vec3::Y)) * 0.5 + 0.5,
+            // World Space Normals and 3D Distance always compute with their own controls: these arms only keep the match whole
+            (GeneratorKind::WorldSpaceNormals, _) => coords.nrm.y * 0.5 + 0.5,
+            (
+                GeneratorKind::ThreeDDistance
+                | GeneratorKind::ThreeDLinearGradient
+                | GeneratorKind::UvBorderDistance
+                | GeneratorKind::GrayscaleConversion
+                | GeneratorKind::DrippingRust
+                | GeneratorKind::UvRandomColor
+                | GeneratorKind::UvChecker,
+                _,
+            ) => 0.0,
         };
-        let signal =
-            if matches!(generator.kind, GeneratorKind::Curvature | GeneratorKind::EdgeWear) && generator.detail.is_some() { signal } else { signal + micro };
+        let signal = if matches!(generator.kind, GeneratorKind::Curvature | GeneratorKind::EdgeWear) && generator.detail.is_some() {
+            signal
+        } else {
+            signal + earlier_micro
+        };
         let signal = if generator.noise_amount > 0.0 {
             let noise = world_noise(coords.pos, generator.noise_scale, generator.seed);
             if let (GeneratorKind::Curvature | GeneratorKind::EdgeWear, Some(detail)) = (generator.kind, &generator.detail) {
@@ -3316,26 +3731,218 @@ impl<'a, 'b> Texel<'a, 'b> {
         ramp * ramp * (3.0 - 2.0 * ramp)
     }
 
-    /// How a generator's micro detail moves its signal at this texel: the anchor's height (0 where
-    /// the anchor is not evaluated yet) as an edge where raised and a cavity where recessed.
-    fn micro_detail(&self, kind: GeneratorKind, micro: MicroDetail) -> f32 {
-        let height = self.anchor_value(micro.anchor, Channel::Height, ChannelKind::Signed)[0];
-        let amount = if micro.amount.is_finite() { micro.amount.clamp(0.0, 1.0) } else { 0.0 };
-        let response = height.clamp(-1.0, 1.0) * amount;
-        match kind {
-            GeneratorKind::Curvature | GeneratorKind::EdgeWear => response,
+    /// The signal a generator on its section controls adjusts at this texel: the axes of its map, its curvature or its occlusion
+    fn section_signal(&mut self, generator: &Generator, section: &SectionParameters, maps: &GeneratorMaps) -> f32 {
+        match generator.kind {
+            GeneratorKind::Curvature => {
+                let detail = generator.detail_in_use().unwrap_or_default();
+                let sizes = if generator.inputs.contains_key(&BakedMap::Curvature) { None } else { maps.sizes.as_deref() };
+                let curvature = self.curvature_input(generator, maps);
+                self.curvature_detail(&detail, sizes, curvature, 0.0)
+            }
+            GeneratorKind::AmbientOcclusion => self.occlusion_input(generator, maps).unwrap_or(1.0),
+            GeneratorKind::Position => {
+                let position = self.position_input(generator);
+                sections::axes_signal(position, &section.axes)
+            }
+            GeneratorKind::WorldSpaceNormals => {
+                let normal = self.generator_input_color(generator, BakedMap::WorldNormal).unwrap_or_else(|| (self.coords().nrm * 0.5 + 0.5).to_array());
+                sections::axes_signal(normal, &section.axes)
+            }
 
-            // Dirt gathers in dents; dents are occluded
-            GeneratorKind::Dirt => -response,
-            GeneratorKind::AmbientOcclusion => response,
-            GeneratorKind::ThinAreas | GeneratorKind::Position | GeneratorKind::Direction => 0.0,
+            // Other kinds use their own evaluator
+            GeneratorKind::EdgeWear
+            | GeneratorKind::Dirt
+            | GeneratorKind::ThinAreas
+            | GeneratorKind::Direction
+            | GeneratorKind::FiberGlassEdgeWear
+            | GeneratorKind::ThreeDDistance
+            | GeneratorKind::ThreeDLinearGradient
+            | GeneratorKind::UvBorderDistance
+            | GeneratorKind::GrayscaleConversion
+            | GeneratorKind::DrippingRust
+            | GeneratorKind::UvRandomColor
+            | GeneratorKind::UvChecker => 0.0,
         }
     }
 
-    /// The generator's value at this texel: its ramp finished by balance, contrast, invert and offset (its blur and resolution need neighbours: see [`generator_region`]).
-    fn generator(&mut self, generator: &Generator, curvature_sizes: Option<&CurvatureSizes>) -> f32 {
-        let ramp = self.generator_ramp(generator, curvature_sizes);
-        finish_generator(generator, ramp)
+    /// The image in `generator`'s Position input, else this texel's position across the mesh's bounds: the baked Position map is not read, its normalisation is a bake setting
+    fn position_input(&mut self, generator: &Generator) -> [f32; 3] {
+        match generator.inputs.get(&BakedMap::Position) {
+            Some(source) => self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap),
+            None => self.bounds_position().to_array(),
+        }
+    }
+
+    /// A generator's whole-map field at this texel (0 without one)
+    fn field_value(&self, maps: &GeneratorMaps) -> f32 {
+        let texel = (self.y * self.inp.gbuf.width + self.x) as usize;
+        maps.field.as_ref().and_then(|field| field.get(texel)).copied().unwrap_or(0.0)
+    }
+
+    /// The Grayscale Conversion generator at this texel: its image tiled and turned about the UV square's centre, made gray, balanced and contrasted
+    fn grayscale_conversion(&mut self, grayscale: &GrayscaleConversionParameters) -> f32 {
+        let degrees = if grayscale.safe_rotation { (grayscale.rotation / QUARTER_TURN_DEGREES).round() * QUARTER_TURN_DEGREES } else { grayscale.rotation };
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let centred = self.coords().uv - Vec2::splat(0.5);
+        let at = Vec2::new(centred.x * cos - centred.y * sin, centred.x * sin + centred.y * cos) * grayscale.tile + Vec2::splat(0.5);
+        let rgb = match grayscale.source.as_ref().unwrap_or(&EMPTY_IMAGE_SLOT) {
+            Source::Image { name, .. } => self.inp.images.get(name).map_or([0.0; 3], |image| {
+                let [red, green, blue, _] = image.sample(at.x, at.y);
+                [red, green, blue]
+            }),
+            other => self.source(other, &Projection::default(), Sampling::default(), ChannelKind::NormalMap),
+        };
+        let gray = grayscale.grayscale.gray(rgb).clamp(0.0, 1.0);
+        GeneratorGlobal { balance: grayscale.balance, contrast: grayscale.contrast, ..GeneratorGlobal::default() }.apply(gray)
+    }
+
+    /// The image in `generator`'s Position input, else this texel's position across the mesh's bounds scaled evenly: the longest side spans 0..1, the others centred on 0.5
+    fn uniform_position_input(&mut self, generator: &Generator) -> Vec3 {
+        if let Some(source) = generator.inputs.get(&BakedMap::Position) {
+            return Vec3::from(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap));
+        }
+
+        let (low, high) = self.inp.bounds;
+        let longest = (high - low).max_element().max(MIN_BOUNDS_EXTENT);
+        self.world().map_or(Vec3::splat(0.5), |position| (position - (low + high) * 0.5) / longest + Vec3::splat(0.5))
+    }
+
+    /// This texel's world position across the mesh's bounds, 0..1 on each axis (0 where uncovered)
+    fn bounds_position(&self) -> Vec3 {
+        let (low, high) = self.inp.bounds;
+        self.world().map_or(Vec3::ZERO, |position| ((position - low) / (high - low).max(Vec3::splat(MIN_BOUNDS_EXTENT))).clamp(Vec3::ZERO, Vec3::ONE))
+    }
+
+    /// A wear generator's value at this texel from its curvature, occlusion and grunge, before its global adjustments and invert
+    fn wear_ramp(&mut self, generator: &Generator, wear: &WearParameters, maps: &GeneratorMaps) -> f32 {
+        let curvature = self.curvature_input(generator, maps).map_or(0.0, |curvature| curvature - 0.5);
+
+        // Blurred levels are copies of the mesh map, so a replaced curvature input is read at its own size only
+        let sizes = if generator.inputs.contains_key(&BakedMap::Curvature) { None } else { maps.sizes.as_deref() };
+        let blurred_curvature = self.blurred_curvature(wear::blur_sigma(generator.kind, wear), sizes, curvature);
+
+        let occlusion = self.occlusion_input(generator, maps).unwrap_or(1.0);
+        let grunge = if wear.custom_grunge {
+            // An image not loaded yet reads mid gray, which leaves the wear as without grunge
+            let gray = self.slot_color(generator, generator.grunge.as_ref(), &wear::custom_grunge_placement(wear)).map_or(0.5, lum);
+            wear::custom_grunge(generator.kind, gray)
+        } else {
+            wear::grunge(generator.kind, wear, generator.seed, &self.coords())
+        };
+        wear::wear_value(generator.kind, wear, &WearInputs { curvature, blurred_curvature, occlusion, grunge })
+    }
+
+    /// The curvature deviation at this texel blurred to `sigma` (texels at 2K) between the two built levels around it; `curvature` without them
+    fn blurred_curvature(&self, sigma: f32, curvature_sizes: Option<&CurvatureSizes>, curvature: f32) -> f32 {
+        let Some((sizes, (baked_x, baked_y))) = curvature_sizes.zip(self.baked_curvature_texel()) else { return curvature };
+
+        let level = |index: usize| sizes.levels.get(index).and_then(Option::as_deref).map(|level| level.sample(baked_x, baked_y));
+        let (narrower, wider, weight) = wear::levels_around(sigma);
+        let narrower = narrower.map_or(Some(curvature), level);
+        match (narrower, level(wider)) {
+            (Some(narrower), Some(wider)) => narrower + (wider - narrower) * weight,
+            _ => curvature,
+        }
+    }
+
+    /// The baked curvature map's texel under this texel (None outside the baked layout)
+    fn baked_curvature_texel(&self) -> Option<(u32, u32)> {
+        let working_size = (self.res, self.inp.gbuf.height);
+        let texel_uv = [(self.x as f32 + 0.5) / working_size.0.max(1) as f32, (self.y as f32 + 0.5) / working_size.1.max(1) as f32];
+        let baked_uv = self.inp.block_scales.bake_uv(texel_uv, working_size)?;
+        let baked_size = (self.inp.baked.resolution, self.inp.baked.height(BakedMap::Curvature));
+        Some(((baked_uv[0] * baked_size.0 as f32) as u32, (baked_uv[1] * baked_size.1 as f32) as u32))
+    }
+
+    /// The generator's value at this texel: its ramp finished by balance, contrast, invert and offset (its blur and resolution need neighbours: see [`generator_region`])
+    fn generator(&mut self, generator: &Generator, maps: &GeneratorMaps) -> f32 {
+        let ramp = self.generator_ramp(generator, maps);
+        let adjusted = generator.section_controls().map_or(ramp, |section| sections::adjusted(generator.kind, &section, ramp));
+
+        // An image still loading reads black, as it does where blur or resolution compute the generator over a region
+        let textured = match generator.texture_in_use() {
+            Some(texture) => texture_layer::blended_over(texture, adjusted, self.generator_texture(generator).unwrap_or(0.0)),
+            None => adjusted,
+        };
+
+        finish_generator(generator, textured)
+    }
+
+    /// The gray of the generator's texture at this texel (None when it blends no texture)
+    fn generator_texture(&mut self, generator: &Generator) -> Option<f32> {
+        let texture = generator.texture_in_use()?;
+        let rgb = self.slot_color(generator, texture.source.as_ref(), &texture_layer::texture_placement(texture))?;
+        Some(texture_layer::texture_gray(texture, rgb))
+    }
+
+    /// The color of a generator's image slot holding `source` (None: empty, read as black) at this texel, read where `placement` puts it (None when its image isn't loaded)
+    fn slot_color(&mut self, generator: &Generator, source: Option<&Source>, placement: &texture_layer::SlotPlacement) -> Option<[f32; 3]> {
+        match source.unwrap_or(&EMPTY_IMAGE_SLOT) {
+            Source::Image { name, .. } => {
+                let image = self.inp.images.get(name)?.clone();
+                let read = |coordinates: Vec2| {
+                    let [red, green, blue, _] = image.sample(coordinates.x, coordinates.y);
+                    Vec3::new(red, green, blue)
+                };
+                let color = match placement.triplanar_contrast {
+                    Some(contrast) => {
+                        let normal = self
+                            .generator_input_color(generator, BakedMap::WorldNormal)
+                            .map_or_else(|| self.coords().nrm, |encoded| Vec3::from(encoded) * 2.0 - 1.0);
+                        let weights = texture_layer::triplanar_weights(contrast, normal);
+                        let coordinates = texture_layer::triplanar_coordinates(placement, self.bounds_position());
+                        weights.iter().zip(coordinates).fold(Vec3::ZERO, |sum, (weight, at)| sum + read(at) * *weight)
+                    }
+                    None => read(texture_layer::uv_coordinates(placement, self.coords().uv)),
+                };
+                Some(color.to_array())
+            }
+
+            // A value or an anchor reads the same wherever it is projected
+            other => Some(self.source(other, &Projection::default(), Sampling::default(), ChannelKind::NormalMap)),
+        }
+    }
+
+    /// How a micro detail saved before Micro Details moves an earlier-model generator's signal at this texel: anchor point `anchor`'s height times `amount` (0 where the anchor is not evaluated yet), an edge where raised and a cavity where recessed
+    fn earlier_micro_detail(&self, kind: GeneratorKind, anchor: LayerId, amount: f32) -> f32 {
+        let response = self.anchor_value(anchor, Channel::Height, ChannelKind::Signed)[0].clamp(-1.0, 1.0) * amount;
+        match kind {
+            GeneratorKind::Curvature | GeneratorKind::EdgeWear | GeneratorKind::AmbientOcclusion => response,
+
+            // Dirt gathers in dents
+            GeneratorKind::Dirt => -response,
+
+            // Kinds the micro detail never moved, or without an earlier model
+            GeneratorKind::FiberGlassEdgeWear
+            | GeneratorKind::ThinAreas
+            | GeneratorKind::Position
+            | GeneratorKind::Direction
+            | GeneratorKind::WorldSpaceNormals
+            | GeneratorKind::ThreeDDistance
+            | GeneratorKind::ThreeDLinearGradient
+            | GeneratorKind::UvBorderDistance
+            | GeneratorKind::GrayscaleConversion
+            | GeneratorKind::DrippingRust
+            | GeneratorKind::UvRandomColor
+            | GeneratorKind::UvChecker => 0.0,
+        }
+    }
+
+    /// The generator's curvature input at this texel with what its micro details add
+    fn curvature_input(&mut self, generator: &Generator, maps: &GeneratorMaps) -> Option<f32> {
+        let curvature = self.generator_input(generator, BakedMap::Curvature)?;
+        let working_size = (self.res, self.inp.gbuf.height);
+        let micro = maps.micro_curvature.as_ref().and_then(|micro| micro.term.at((self.x, self.y), working_size, &self.inp.block_scales));
+        Some(curvature + micro.unwrap_or(0.0))
+    }
+
+    /// The generator's occlusion input at this texel, darkened by its micro details
+    fn occlusion_input(&mut self, generator: &Generator, maps: &GeneratorMaps) -> Option<f32> {
+        let occlusion = self.generator_input(generator, BakedMap::AmbientOcclusion)?;
+        let working_size = (self.res, self.inp.gbuf.height);
+        let micro = maps.micro_occlusion.as_ref().and_then(|micro| micro.at((self.x, self.y), working_size, &self.inp.block_scales));
+        Some(occlusion * micro.unwrap_or(1.0))
     }
 
     /// Generator input `map` at this texel: what replaces the mesh map in the generator's inputs, else the mesh map (None when not baked).
@@ -3347,11 +3954,19 @@ impl<'a, 'b> Texel<'a, 'b> {
         }
     }
 
-    /// The curvature of `detail`'s mode at this texel from `curvature` (None: nothing to read), with its blurred detail sizes when given.
-    fn curvature_detail(&self, detail: &CurvatureDetail, curvature_sizes: Option<&CurvatureSizes>, curvature: Option<f32>, micro: f32) -> f32 {
+    /// Generator input `map` at this texel as three channels (an encoded normal or position): what replaces the mesh map, else the mesh map (None when not baked)
+    fn generator_input_color(&mut self, generator: &Generator, map: BakedMap) -> Option<[f32; 3]> {
+        match generator.inputs.get(&map) {
+            Some(source) => Some(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap)),
+            None => self.baked_color(map),
+        }
+    }
+
+    /// The curvature of `detail`'s mode at this texel from `curvature` (None: nothing to read), with its blurred detail sizes when given and an earlier micro detail's term (see [`Texel::earlier_micro_detail`]) as an edge where positive and a cavity where negative
+    fn curvature_detail(&self, detail: &CurvatureDetail, curvature_sizes: Option<&CurvatureSizes>, curvature: Option<f32>, earlier_micro: f32) -> f32 {
         let combine = |edges: f32, cavities: f32| {
-            let edges = 1.0 - (1.0 - edges) * (1.0 - micro.max(0.0));
-            let cavities = 1.0 - (1.0 - cavities) * (1.0 + micro.min(0.0));
+            let edges = 1.0 - (1.0 - edges) * (1.0 - earlier_micro.max(0.0));
+            let cavities = 1.0 - (1.0 - cavities) * (1.0 + earlier_micro.min(0.0));
             match detail.mode {
                 CurvatureMode::Edges => edges,
                 CurvatureMode::Cavities => cavities,
@@ -3360,15 +3975,10 @@ impl<'a, 'b> Texel<'a, 'b> {
             }
         };
 
-        // Without baked curvature, only painted micro height supplies edges or cavities
+        // Without curvature to read only an earlier micro detail supplies edges or cavities
         let Some(curvature) = curvature else { return combine(0.0, 0.0) };
+        let Some((baked_x, baked_y)) = self.baked_curvature_texel() else { return combine(0.0, 0.0) };
 
-        let working_size = (self.res, self.inp.gbuf.height);
-        let texel_uv = [(self.x as f32 + 0.5) / working_size.0.max(1) as f32, (self.y as f32 + 0.5) / working_size.1.max(1) as f32];
-        let Some(baked_uv) = self.inp.block_scales.bake_uv(texel_uv, working_size) else { return combine(0.0, 0.0) };
-
-        let baked_size = (self.inp.baked.resolution, self.inp.baked.height(BakedMap::Curvature));
-        let (baked_x, baked_y) = ((baked_uv[0] * baked_size.0 as f32) as u32, (baked_uv[1] * baked_size.1 as f32) as u32);
         let blurred = |index: usize| {
             curvature_sizes.and_then(|sizes| sizes.levels.get(index)).and_then(Option::as_deref).map_or(0.0, |level| level.sample(baked_x, baked_y))
         };
@@ -3402,7 +4012,7 @@ impl<'a, 'b> Texel<'a, 'b> {
         self.mask_effects(plan, value, skip, plan.effects.len())
     }
 
-    /// Mask effects `from..to` of `plan` over `value`, recording the anchors among them.
+    /// Mask effects `from..to` of `plan` over `value`, recording the anchors among them
     fn mask_effects(&mut self, plan: &MaskPlan, mut value: f32, from: usize, to: usize) -> f32 {
         // Avoid amplifying rounding error when unpremultiplying faint paint
         const MIN_PAINT_COVERAGE: f32 = 1e-5;
@@ -3420,10 +4030,19 @@ impl<'a, 'b> Texel<'a, 'b> {
                         Some(data) => (from_u16(data.get(self.o * 2).copied().unwrap_or(0)), from_u16(data.get(self.o * 2 + 1).copied().unwrap_or(0))),
                         None => (0.0, 0.0),
                     };
+
                     if effect.preview
                         && let Some(preview) = self.inp.preview
                     {
-                        let stroke = (self.stroke * preview.opacity).clamp(0.0, 1.0);
+                        let mut stroke = (self.stroke * preview.opacity).clamp(0.0, 1.0);
+
+                        // The stencil shapes the stroke as the commit does
+                        if let Some(stencil) = preview.stencil.as_ref()
+                            && stroke > 0.0
+                        {
+                            stroke *= self.stencil_paint(stencil).map_or(0.0, |(_, factor)| factor);
+                        }
+
                         if preview.erase {
                             painted *= 1.0 - stroke;
                             coverage *= 1.0 - stroke;
@@ -3437,6 +4056,7 @@ impl<'a, 'b> Texel<'a, 'b> {
                             coverage = stroke + coverage * (1.0 - stroke);
                         }
                     }
+
                     if coverage > 0.0 {
                         let layer_value = painted / coverage.max(MIN_PAINT_COVERAGE);
                         value += (blend1(effect.blend, value, layer_value) - value) * coverage * opacity;
@@ -3455,7 +4075,7 @@ impl<'a, 'b> Texel<'a, 'b> {
                     value += (blend1(effect.blend, value, fill) - value) * opacity * cover;
                 }
                 EffectKind::Generator(generator) => {
-                    let generated = self.generator(generator, effect.curvature_sizes.as_deref());
+                    let generated = self.generator(generator, &effect.maps);
                     value += (blend1(effect.blend, value, generated) - value) * opacity;
                 }
                 EffectKind::Levels(levels) => value += (levels.apply(value) - value) * opacity,
@@ -3776,62 +4396,66 @@ impl<'a, 'b> Texel<'a, 'b> {
         (coverage > 0.0).then_some((value, coverage.min(1.0)))
     }
 
-    /// Straight value and coverage of painted data of one channel (premultiplied values plus
-    /// coverage per texel), with the live stroke when `preview`.
-    fn painted(&mut self, data: Option<&[u16]>, c: &ChanPlan, preview: bool) -> ([f32; 3], f32) {
-        let pv = if preview { self.inp.preview } else { None };
-        let mut sa = pv.map(|p| (self.stroke * p.opacity).clamp(0.0, 1.0)).unwrap_or(0.0);
+    /// Straight value and coverage of one channel's painted data (premultiplied values plus coverage per texel), with the live stroke when `preview`
+    fn painted(&mut self, data: Option<&[u16]>, chan_plan: &ChanPlan, preview: bool) -> ([f32; 3], f32) {
+        // Coverage floor the premultiplied value is divided by
+        const MIN_COVERAGE: f32 = 1e-5;
 
-        // Projection: the stencil's alpha shapes the stroke and its color is the base color
-        let stencil = match pv.and_then(|p| p.stencil.as_ref()) {
-            Some(st) if sa > 0.0 => {
-                let s = self.world().and_then(|w| st.sample_world(w));
-                sa *= s.map(|(_, a)| a).unwrap_or(0.0);
-                s.map(|(c, _)| c)
+        let stroke_preview = if preview { self.inp.preview } else { None };
+        let mut stroke_alpha = stroke_preview.map(|stroke| (self.stroke * stroke.opacity).clamp(0.0, 1.0)).unwrap_or(0.0);
+
+        // The stencil shapes the stroke; on the Projection tool its color is the base color
+        let stencil_color = match stroke_preview.and_then(|stroke| stroke.stencil.as_ref()) {
+            Some(stencil) if stroke_alpha > 0.0 => {
+                let stencil_paint = self.stencil_paint(stencil);
+                stroke_alpha *= stencil_paint.map(|(_, factor)| factor).unwrap_or(0.0);
+                stencil_paint.and_then(|(color, _)| color)
             }
             _ => None,
         };
-        let mut val = [0.0f32; 3];
-        let mut cov = 0.0f32;
-        if let Some(d) = data {
-            let base = self.o * (c.comps + 1);
-            for (k, slot) in val.iter_mut().take(c.comps).enumerate() {
-                *slot = decode(c.kind, d.get(base + k).copied().unwrap_or(0));
+
+        let mut value = [0.0f32; 3];
+        let mut coverage = 0.0f32;
+        if let Some(texels) = data {
+            let base = self.o * (chan_plan.comps + 1);
+            for (component, slot) in value.iter_mut().take(chan_plan.comps).enumerate() {
+                *slot = decode(chan_plan.kind, texels.get(base + component).copied().unwrap_or(0));
             }
-            cov = from_u16(d.get(base + c.comps).copied().unwrap_or(0));
+            coverage = from_u16(texels.get(base + chan_plan.comps).copied().unwrap_or(0));
         }
-        if let Some(p) = pv
-            && sa > 0.0
+
+        if let Some(stroke) = stroke_preview
+            && stroke_alpha > 0.0
         {
-            if p.erase {
-                val = val.map(|v| v * (1.0 - sa));
-                cov *= 1.0 - sa;
-            } else if let Some(ch) = Channel::ALL.get(c.ch)
-                && let Some(pval) = p.values.get(ch)
+            if stroke.erase {
+                value = value.map(|component| component * (1.0 - stroke_alpha));
+                coverage *= 1.0 - stroke_alpha;
+            } else if let Some(channel) = Channel::ALL.get(chan_plan.ch)
+                && let Some(stroke_value) = stroke.values.get(channel)
             {
-                let pval = match stencil {
-                    Some(col) if *ch == Channel::BaseColor => col,
-                    _ => match p.carried.get(ch) {
-                        Some(img) => {
-                            let raw = img.get(self.x, self.y).map(|v| decode(c.kind, v));
+                let stroke_value = match stencil_color {
+                    Some(color) if *channel == Channel::BaseColor => color,
+                    _ => match stroke.carried.get(channel) {
+                        Some(carried) => {
+                            let raw = carried.get(self.x, self.y).map(|stored| decode(chan_plan.kind, stored));
                             [raw[0], raw[1], raw[2]]
                         }
-                        None => *pval,
+                        None => *stroke_value,
                     },
                 };
-                for k in 0..c.comps {
-                    val[k] = pval[k] * sa + val[k] * (1.0 - sa);
+                for component in 0..chan_plan.comps {
+                    value[component] = stroke_value[component] * stroke_alpha + value[component] * (1.0 - stroke_alpha);
                 }
-                cov = sa + cov * (1.0 - sa);
+                coverage = stroke_alpha + coverage * (1.0 - stroke_alpha);
             }
         }
-        if cov <= 0.0 {
+        if coverage <= 0.0 {
             return ([0.0; 3], 0.0);
         }
 
-        let inv = 1.0 / cov.max(1e-5);
-        let v = if c.comps == 3 { val.map(|x| x * inv) } else { [val[0] * inv; 3] };
-        (v, cov.min(1.0))
+        let inverse_coverage = 1.0 / coverage.max(MIN_COVERAGE);
+        let straight = if chan_plan.comps == 3 { value.map(|component| component * inverse_coverage) } else { [value[0] * inverse_coverage; 3] };
+        (straight, coverage.min(1.0))
     }
 
     /// Apply one content effect to a channel's straight value and coverage
@@ -3974,8 +4598,8 @@ pub fn composite_tiles_cached(inputs: &Inputs, out: &mut Composite, tiles: &[(u3
     }
 
     let projectors = ProjectorDepthCache::default();
-    let inputs = EvaluationInputs::new(inputs, &projectors);
-    composite_evaluation_tiles(&inputs, out, tiles, below);
+    let mut inputs = EvaluationInputs::new(inputs, &projectors);
+    composite_evaluation_tiles(&mut inputs, out, tiles, below);
 }
 
 /// Composite tile batches with a reusable cache for the mesh owned by the caller.
@@ -3997,14 +4621,18 @@ pub fn composite_tiles_with_projectors(
         cache.bind_mesh(mesh);
     }
 
-    let inputs = EvaluationInputs::new(inputs, projectors);
-    composite_evaluation_tiles(&inputs, out, tiles, below);
+    let mut inputs = EvaluationInputs::new(inputs, projectors).of_the_session_stack();
+    composite_evaluation_tiles(&mut inputs, out, tiles, below);
 }
 
-fn composite_evaluation_tiles(inp: &EvaluationInputs, out: &mut Composite, tiles: &[(u32, u32)], mut below: Option<&mut BelowCache>) {
+fn composite_evaluation_tiles(inp: &mut EvaluationInputs, out: &mut Composite, tiles: &[(u32, u32)], mut below: Option<&mut BelowCache>) {
     let Ok(set) = inp.project.texture_set(inp.ts) else { return };
     if (inp.gbuf.width, inp.gbuf.height) != (out.resolution, out.height) {
         return;
+    }
+
+    if !tiles.is_empty() {
+        prepare_generators(inp, None);
     }
 
     let split = below.as_deref_mut().and_then(|b| b.prepare(inp));
@@ -4124,7 +4752,7 @@ fn uses_environment(project: &Project, stack: &[LayerId], depth: usize) -> bool 
 fn has_neighbourhood(inp: &EvaluationInputs, stack: &[LayerId]) -> bool {
     let working_width = inp.gbuf.width;
     let mut order = Vec::new();
-    draw_order(inp, stack, 0, DrawPlacement::default(), &mut order);
+    draw_order(inp, stack, 0, DrawPlacement::default(), false, &mut order);
     order.into_iter().any(|(id, _)| {
         let masked = layer_mask(inp.project, id).is_some_and(|mask| mask.enabled && neighbourhood(&mask.effects, working_width).is_some());
         masked || inp.project.content_layer(id).is_some_and(|layer| !layer.is_group() && neighbourhood(&layer.content_effects, working_width).is_some())
@@ -4173,13 +4801,15 @@ fn composite_block(
     quota: usize,
     fields: &Fields,
 ) -> Vec<((u32, u32), Vec<Band>)> {
-    let channels: Vec<Channel> = inp.project.texture_set(inp.ts).map(|s| s.channel_list()).unwrap_or_default();
+    let formats: Vec<(Channel, ChannelFormat)> = inp.project.texture_set(inp.ts).map(TextureSet::formats).unwrap_or_default();
+    let channels: Vec<Channel> = formats.iter().map(|(c, _)| *c).collect();
     let (w, h) = (out.resolution, out.height);
     let split = below.map(|(_, l)| l);
     let cached = |t: (u32, u32)| below.and_then(|(b, _)| b.tile(t));
     let fresh: Vec<(u32, u32)> = tiles.iter().copied().filter(|t| cached(*t).is_none()).collect();
     let recorded: std::collections::BTreeSet<(u32, u32)> = if split.is_some() { fresh.iter().copied().take(quota).collect() } else { Default::default() };
-    let lanes: Vec<Lane> = channels.iter().map(|c| Lane { ch: c.index(), n: c.components(), signed: c.kind() == ChannelKind::Signed }).collect();
+    let lanes: Vec<Lane> =
+        formats.iter().map(|(c, f)| Lane { ch: c.index(), n: c.components(), signed: c.kind() == ChannelKind::Signed, format: *f }).collect();
     let stride: usize = lanes.iter().map(|l| l.n).sum();
     let level_count = split.map_or(0, <[Level]>::len);
     let defaults: Acc = Channel::ALL.map(Channel::default_value);
@@ -4268,7 +4898,7 @@ fn composite_block(
                         anchors.clear();
                     }
                     for (l, buf) in lanes.iter().zip(&mut channel_buffers) {
-                        let v = acc.get(l.ch).copied().unwrap_or([0.0; 3]);
+                        let v = crate::channel_store::stored(l.format, l.signed, acc.get(l.ch).copied().unwrap_or([0.0; 3]), l.n);
                         for (k, x) in v.iter().take(l.n).enumerate() {
                             let encoded = if l.signed { to_u16_signed(*x) } else { to_u16(*x) };
                             if let Some(slot) = buf.get_mut(band_offset * l.n + k) {
@@ -4285,20 +4915,26 @@ fn composite_block(
 
     // Join the bands of each tile (in parallel; uncovered tiles are freed)
     let joined: Vec<Joined> = results
-        .par_chunks(bands as usize)
+        .par_chunks_mut(bands as usize)
         .map(|parts| {
             let any = parts.iter().any(|p| p.2);
             let data = (0..channels.len())
                 .map(|k| {
                     any.then(|| {
                         let mut v = Vec::with_capacity(parts.iter().map(|p| p.0.get(k).map_or(0, Vec::len)).sum());
-                        for p in parts {
+                        for p in parts.iter() {
                             v.extend_from_slice(p.0.get(k).map_or(&[][..], Vec::as_slice));
                         }
                         std::sync::Arc::new(v)
                     })
                 })
                 .collect();
+
+            // Only replay data is needed after joining the tile
+            for (channel_buffers, _, _) in parts {
+                channel_buffers.clear();
+            }
+
             (data, any)
         })
         .collect();
@@ -4346,6 +4982,8 @@ struct Lane {
     ch: usize,
     n: usize,
     signed: bool,
+    /// What the channel is stored in
+    format: ChannelFormat,
 }
 
 /// Restore the cached stack value of slot `o` (a texel at one nesting level). Scalars are
@@ -4375,37 +5013,42 @@ fn store_below(cache: &mut [f32], lanes: &[Lane], stride: usize, o: usize, acc: 
     }
 }
 
-/// UV padding for display: fill uncovered texels in `tiles` and their neighbours from their
-/// nearest covered texel. Returns the tiles it wrote.
-pub fn pad_tiles(out: &mut Composite, dmap: &DilationMap, tiles: &[(u32, u32)]) -> std::collections::BTreeSet<(u32, u32)> {
+/// UV padding for display: fill uncovered texels in `tiles`, their neighbours and the tiles padding continues into across a seam from the covered texel `padding` gives each, returning the tiles written
+pub fn pad_tiles(out: &mut Composite, padding: &crate::PaddingMaps, tiles: &[(u32, u32)]) -> std::collections::BTreeSet<(u32, u32)> {
     let mut written = std::collections::BTreeSet::new();
     let (w, h) = (out.resolution, out.height);
-    if (dmap.width, dmap.height) != (w, h) {
+    if padding.size() != (w, h) {
         return written;
     }
 
-    let (nx, ny) = (w.div_ceil(TILE) as i64, h.div_ceil(TILE) as i64);
-    let mut set = std::collections::BTreeSet::new();
+    // The tiles and their neighbours, which padding reaches into
+    let (tiles_across, tiles_down) = (w.div_ceil(TILE) as i64, h.div_ceil(TILE) as i64);
+    let mut near_tiles = std::collections::BTreeSet::new();
     for &(tx, ty) in tiles {
         for dy in -1..=1i64 {
             for dx in -1..=1i64 {
                 let (x, y) = (tx as i64 + dx, ty as i64 + dy);
-                if x >= 0 && y >= 0 && x < nx && y < ny {
-                    set.insert((x as u32, y as u32));
+                if x >= 0 && y >= 0 && x < tiles_across && y < tiles_down {
+                    near_tiles.insert((x as u32, y as u32));
                 }
             }
         }
+
+        // Padding across a seam can continue from this tile into one far away
+        near_tiles.extend(padding.tiles_crossed_from((tx, ty)));
     }
-    let set: Vec<(u32, u32)> = set.into_iter().collect();
-    for img in out.channels.values_mut() {
+    let near_tiles: Vec<(u32, u32)> = near_tiles.into_iter().collect();
+
+    for (channel, img) in out.channels.iter_mut() {
         let comps = img.comps();
         let src: &TileImage = img;
+        let across_seams = crate::PaddingMaps::crosses_seams(*channel);
 
         // Each tile pads from the original image, so parallel writes stay independent
-        let padded: Vec<((u32, u32), Vec<u16>)> = set
+        let padded: Vec<((u32, u32), Vec<u16>)> = near_tiles
             .par_iter()
             .filter_map(|&(tx, ty)| {
-                let mut data: Option<Vec<u16>> = None;
+                let mut padded_tile: Option<Vec<u16>> = None;
                 for ly in 0..TILE {
                     for lx in 0..TILE {
                         let (x, y) = (tx * TILE + lx, ty * TILE + ly);
@@ -4413,24 +5056,25 @@ pub fn pad_tiles(out: &mut Composite, dmap: &DilationMap, tiles: &[(u32, u32)]) 
                             continue;
                         }
 
-                        let Some((sx, sy)) = dmap.source(x, y) else { continue };
+                        let Some((sx, sy)) = padding.source(across_seams, x, y) else { continue };
+
                         if (sx, sy) == (x, y) {
                             continue;
                         }
 
-                        let v = src.get(sx, sy);
-                        let d = data.get_or_insert_with(|| src.tile(tx, ty).map_or_else(|| vec![0; TILE_AREA * comps], <[u16]>::to_vec));
-                        let o = (ly * TILE + lx) as usize * comps;
-                        if let Some(px) = d.get_mut(o..o + comps) {
-                            px.copy_from_slice(&v[..comps]);
+                        let source_texel = src.get(sx, sy);
+                        let tile_data = padded_tile.get_or_insert_with(|| src.tile(tx, ty).map_or_else(|| vec![0; TILE_AREA * comps], <[u16]>::to_vec));
+                        let offset = (ly * TILE + lx) as usize * comps;
+                        if let Some(texel) = tile_data.get_mut(offset..offset + comps) {
+                            texel.copy_from_slice(&source_texel[..comps]);
                         }
                     }
                 }
-                Some(((tx, ty), data?))
+                Some(((tx, ty), padded_tile?))
             })
             .collect();
-        for ((tx, ty), d) in padded {
-            img.set_tile(tx, ty, Some(std::sync::Arc::new(d)));
+        for ((tx, ty), tile_data) in padded {
+            img.set_tile(tx, ty, Some(std::sync::Arc::new(tile_data)));
             written.insert((tx, ty));
         }
     }
@@ -4442,13 +5086,14 @@ pub fn pad_tiles(out: &mut Composite, dmap: &DilationMap, tiles: &[(u32, u32)]) 
 /// Returns None without an enabled mask
 pub fn mask_texels(inputs: &Inputs, id: LayerId) -> Option<Vec<f32>> {
     let projectors = ProjectorDepthCache::default();
-    let inputs = &EvaluationInputs::new(inputs, &projectors);
+    let inputs = &mut EvaluationInputs::new(inputs, &projectors);
     let mask = layer_mask(inputs.project, id).filter(|mask| mask.enabled)?;
     let channels = evaluation_channels(inputs, inputs.project.texture_set(inputs.ts).map(|set| set.channel_list()).unwrap_or_default());
     let (width, height) = (inputs.gbuf.width, inputs.gbuf.height);
     let coordinates = all_tiles(width, height);
 
     // A hidden layer's mask is left out of the stack's preparation
+    prepare_generators(inputs, Some(id));
     prepare_mask_curvature_sizes(inputs, std::iter::once(mask));
 
     let fields = evaluation_fields(inputs, &channels, &coordinates);
@@ -4479,13 +5124,14 @@ pub fn mask_image(inputs: &Inputs, id: LayerId, size: u32) -> Option<Vec<u8>> {
     let size = size.max(1);
     let pixel_count = usize::try_from(size.checked_mul(size)?).ok()?;
     let projectors = ProjectorDepthCache::default();
-    let inputs = &EvaluationInputs::new(inputs, &projectors);
+    let inputs = &mut EvaluationInputs::new(inputs, &projectors);
     let mask = layer_mask(inputs.project, id).filter(|mask| mask.enabled)?;
     let channels = evaluation_channels(inputs, inputs.project.texture_set(inputs.ts).map(|set| set.channel_list()).unwrap_or_default());
     let (width, height) = (inputs.gbuf.width, inputs.gbuf.height);
     let coordinates = all_tiles(width, height);
 
     // A hidden layer's mask is left out of the stack's preparation
+    prepare_generators(inputs, Some(id));
     prepare_mask_curvature_sizes(inputs, std::iter::once(mask));
 
     let fields = evaluation_fields(inputs, &channels, &coordinates);
@@ -4587,9 +5233,16 @@ pub fn mask_values(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Option
 /// Evaluate requested tiles directly into the stroke's mask image.
 pub fn mask_values_into(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)], image: &mut TileImage) -> Option<()> {
     let projectors = ProjectorDepthCache::default();
-    let inputs = &EvaluationInputs::new(inputs, &projectors);
+    let inputs = &mut EvaluationInputs::new(inputs, &projectors);
     let mask = layer_mask(inputs.project, id)?;
-    let channels = evaluation_channels(inputs, inputs.project.texture_set(inputs.ts).ok()?.channel_list());
+    inputs.sampled_disabled_mask = (!mask.enabled).then_some(id);
+    let mut channels = inputs.project.texture_set(inputs.ts).ok()?.channel_list();
+    if !mask.enabled {
+        channels = compared_channels(mask.effects.iter().filter(|effect| effect.visible && effect.kind.reads_stack()), channels);
+    }
+
+    let channels = evaluation_channels(inputs, channels);
+    prepare_generators(inputs, Some(id));
     prepare_mask_curvature_sizes(inputs, std::iter::once(mask));
 
     let fields = evaluation_fields(inputs, &channels, tiles);
@@ -4616,7 +5269,7 @@ pub fn mask_values_into(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)], imag
 /// Uncovered and out-of-range texels read zero; neighbourhood filters also evaluate surrounding texels
 pub fn mask_at(inputs: &Inputs, id: LayerId, texels: &[(u32, u32)]) -> Option<Vec<f32>> {
     let projectors = ProjectorDepthCache::default();
-    let inputs = &EvaluationInputs::new(inputs, &projectors);
+    let inputs = &mut EvaluationInputs::new(inputs, &projectors);
     let mask = layer_mask(inputs.project, id).filter(|mask| mask.enabled)?;
     let mut output = vec![0.0; texels.len()];
 
@@ -4638,6 +5291,7 @@ pub fn mask_at(inputs: &Inputs, id: LayerId, texels: &[(u32, u32)]) -> Option<Ve
     let channels = evaluation_channels(inputs, inputs.project.texture_set(inputs.ts).map(|set| set.channel_list()).unwrap_or_default());
 
     // A hidden layer's mask is left out of the stack's preparation
+    prepare_generators(inputs, Some(id));
     prepare_mask_curvature_sizes(inputs, std::iter::once(mask));
 
     // Filters and anchors can depend on texels outside the requested tiles
@@ -4675,8 +5329,6 @@ fn mask_tile<'a>(
     let plan = mask_plan(inputs, id, mask, tile_x, tile_y, Some(fields), inputs.project.contents_around(id).into());
     let anchor_stack = anchor_plan(inputs, (id, 0), channels, tile_x, tile_y, Some(fields));
     offsets.map(move |offset| {
-        let Some(plan) = plan.as_ref() else { return (offset, 0.0) };
-
         let x = tile_x * TILE + (offset % TILE as usize) as u32;
         let y = tile_y * TILE + (offset / TILE as usize) as u32;
         if x >= inputs.gbuf.width || y >= inputs.gbuf.height || inputs.gbuf.tri.get((y * inputs.gbuf.width + x) as usize).is_none_or(|tri| *tri == NO_TRI) {
@@ -4687,7 +5339,7 @@ fn mask_tile<'a>(
         if !anchor_stack.is_empty() {
             texel.anchors_below(&anchor_stack, (id, 0));
         }
-        (offset, texel.mask(plan))
+        (offset, texel.mask(&plan))
     })
 }
 
@@ -4708,7 +5360,8 @@ pub fn effect_histogram(inp: &Inputs, effect: LayerId, channel: Channel, bins: u
     let (cut, in_mask) = cut_below(inp.project, owner, effect)?;
     let cut_inp = Inputs { project: &cut, preview: None, block_scales: inp.block_scales.clone(), ..*inp };
     let projectors = ProjectorDepthCache::default();
-    let cut_inp = EvaluationInputs::new(&cut_inp, &projectors);
+    let mut cut_inp = EvaluationInputs::new(&cut_inp, &projectors);
+    prepare_generators(&mut cut_inp, in_mask.then_some(owner));
     let channels = evaluation_channels(&cut_inp, cut.texture_set(inp.ts).map(|set| set.channel_list()).unwrap_or_default());
     let tiles = histogram_tiles(inp.gbuf.width, inp.gbuf.height);
     let shared = shared_histogram_fields(&cut_inp, &channels, &tiles);
@@ -4723,7 +5376,9 @@ pub fn effect_histogram(inp: &Inputs, effect: LayerId, channel: Channel, bins: u
 
             // The mask is planned on its own: a layer with nothing drawn plans no node
             let mask = if in_mask {
-                layer_mask(&cut, owner).and_then(|mask| mask_plan(&cut_inp, owner, mask, tx, ty, Some(fields), cut.contents_around(owner).into()))
+                layer_mask(&cut, owner)
+                    .filter(|mask| mask.enabled)
+                    .map(|mask| mask_plan(&cut_inp, owner, mask, tx, ty, Some(fields), cut.contents_around(owner).into()))
             } else {
                 None
             };
@@ -4832,7 +5487,8 @@ pub fn compare_histograms(inp: &Inputs, effect: LayerId, bins: usize) -> Option<
 
     let cut_inp = Inputs { project: &cut, preview: None, block_scales: inp.block_scales.clone(), ..*inp };
     let projectors = ProjectorDepthCache::default();
-    let cut_inp = EvaluationInputs::new(&cut_inp, &projectors);
+    let mut cut_inp = EvaluationInputs::new(&cut_inp, &projectors);
+    prepare_generators(&mut cut_inp, in_mask.then_some(owner));
     let mut channels = evaluation_channels(&cut_inp, set.channel_list());
     if !channels.contains(&channel) {
         channels.push(channel);
@@ -4850,8 +5506,9 @@ pub fn compare_histograms(inp: &Inputs, effect: LayerId, bins: usize) -> Option<
             let mut sides = empty();
 
             // The mask under the compare, and (sides reading layers) the layer's content and the stack below it
-            let Some(mut mask) =
-                layer_mask(&cut, owner).and_then(|mask| mask_plan(&cut_inp, owner, mask, tx, ty, Some(fields), cut.contents_around(owner).into()))
+            let Some(mut mask) = layer_mask(&cut, owner)
+                .filter(|mask| mask.enabled)
+                .map(|mask| mask_plan(&cut_inp, owner, mask, tx, ty, Some(fields), cut.contents_around(owner).into()))
             else {
                 return sides;
             };
@@ -4906,7 +5563,8 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
     }
     let visible_inputs = Inputs { project: &solo, preview: None, block_scales: inputs.block_scales.clone(), ..*inputs };
     let projectors = ProjectorDepthCache::default();
-    let visible_inputs = EvaluationInputs::new(&visible_inputs, &projectors);
+    let mut visible_inputs = EvaluationInputs::new(&visible_inputs, &projectors);
+    prepare_generators(&mut visible_inputs, Some(id));
     let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
     let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
 
@@ -4961,11 +5619,155 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
     Some(out.into_iter().flatten().collect())
 }
 
+/// The premultiplied value and coverage (last) of a Normal layer that shows `shown` over `under`, covering at least `coverage`, with straight values inside `range` (Multiply or Overlay hide each component by a different amount, so the coverage grows where a straight value would leave it); None where it shows the stack as it is
+fn normal_over(under: &[f32; 3], shown: &[f32; 3], coverage: f32, comps: usize, (low, high): (f32, f32)) -> Option<[f32; 4]> {
+    let needed = under.iter().zip(shown).take(comps).fold(coverage, |needed, (under, shown)| {
+        let change = shown - under;
+        let room = if change > 0.0 { high - under } else { under - low };
+        if change.abs() <= f32::EPSILON || room <= 0.0 { needed } else { needed.max(change.abs() / room) }
+    });
+    let coverage = needed.min(1.0);
+    if coverage <= 0.0 {
+        return None;
+    }
+
+    // Over `under`, the layer shows its premultiplied value plus what it leaves of the stack
+    let mut premultiplied = [0.0, 0.0, 0.0, coverage];
+    for ((slot, under), shown) in premultiplied.iter_mut().zip(under).zip(shown).take(comps) {
+        *slot = shown - (1.0 - coverage) * under;
+    }
+    Some(premultiplied)
+}
+
+/// One tile of a flattened folder's mask: (tile, mask value + coverage data)
+pub type FlatMaskTile = ((u32, u32), Vec<u16>);
+
+/// How far past its channel's range a folder's result may sit as rounding noise
+const RANGE_TOLERANCE: f32 = 1e-3;
+
+/// A flattened folder: its content tiles and its mask tiles
+pub type FlattenedFolder = (Vec<FlatTile>, Vec<FlatMaskTile>);
+
+/// Flatten folder `id`: what its visible layers lay down (premultiplied value and coverage tiles per enabled channel and per channel a mask compares, as [`flatten_layer`]) without its mask or opacity, and its mask and submesh limits as mask tiles (none when it has neither)
+pub fn flatten_folder(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Result<FlattenedFolder, FlattenFolderError> {
+    let set = inputs.project.texture_set(inputs.ts).map_err(|_| FlattenFolderError::NotAFolder)?;
+    if !inputs.project.content_layer(id).is_some_and(Layer::is_group) {
+        return Err(FlattenFolderError::NotAFolder);
+    }
+
+    // Force visibility so hidden folders can be flattened
+    let mut forced_visible = inputs.project.clone();
+    if let Some(layer) = forced_visible.layers.get_mut(&id) {
+        layer.visible = true;
+    }
+    let visible_inputs = Inputs { project: &forced_visible, preview: None, block_scales: inputs.block_scales.clone(), ..*inputs };
+    let projectors = ProjectorDepthCache::default();
+    let mut visible_inputs = EvaluationInputs::new(&visible_inputs, &projectors);
+    prepare_generators(&mut visible_inputs, Some(id));
+    let planned_channels = evaluation_channels(&visible_inputs, set.channel_list());
+    let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
+
+    // None for a tile where the folder's result leaves the range its image can hold
+    let out: Option<Vec<(Vec<FlatTile>, Option<FlatMaskTile>)>> = tiles
+        .par_iter()
+        .map(|&(tx, ty)| {
+            let nodes = plan(&visible_inputs, &[id], &planned_channels, tx, ty, 0, Some(&fields));
+            let Some(node) = nodes.first() else { return Some((Vec::new(), None)) };
+            let Content::Group(children) = &node.content else { return Some((Vec::new(), None)) };
+
+            let below = stack_plan_below(&visible_inputs, (id, 0), &planned_channels, (tx, ty), Some(&fields));
+
+            // Initialize signed channels at encoded zero
+            let mut buffers: Vec<(Channel, Vec<u16>, bool)> = node
+                .chans
+                .iter()
+                .filter_map(|planned| Channel::ALL.get(planned.ch).map(|channel| (*channel, vec![0u16; TILE_AREA * (planned.comps + 1)], false)))
+                .collect();
+            for (channel, buffer, _) in &mut buffers {
+                if channel.kind() == ChannelKind::Signed {
+                    for pixel in buffer.as_chunks_mut::<2>().0 {
+                        pixel[0] = to_u16_signed(0.0);
+                    }
+                }
+            }
+
+            let masked = node.mask.is_some() || node.parts.is_some();
+            let mut mask = masked.then(|| vec![0u16; TILE_AREA * 2]);
+
+            for (x, y, offset) in tile_texels(inputs.gbuf, tx, ty) {
+                // Evaluate the lower stack once for all three probes
+                let mut over_below = Texel::new(&visible_inputs, x, y, offset, 0.0);
+                over_below.anchors_below(&below, (id, 0));
+                let stack_below = over_below.below.unwrap_or_else(|| Channel::ALL.map(Channel::default_value));
+
+                // Record mask anchors before evaluating children that read them
+                let folder_mask = over_below.node_mask(node);
+
+                // Black and white probes estimate coverage against different backgrounds
+                let over = |mut stack: Acc| {
+                    let mut texel = over_below.clone();
+                    texel.eval(children, &mut stack);
+                    stack
+                };
+                let (low, high, shown) = (over([[0.0; 3]; NCH]), over([[1.0; 3]; NCH]), over(stack_below));
+                for (planned, (channel, buffer, laid_down)) in node.chans.iter().zip(buffers.iter_mut()) {
+                    let (Some(low), Some(high), Some(shown), Some(under)) =
+                        (low.get(planned.ch), high.get(planned.ch), shown.get(planned.ch), stack_below.get(planned.ch))
+                    else {
+                        continue;
+                    };
+                    let comps = planned.comps.min(3);
+                    let hidden = low.iter().zip(high).take(comps).map(|(low, high)| 1.0 - (high - low)).sum::<f32>() / comps as f32;
+                    let range = if channel.kind() == ChannelKind::Signed { (-1.0, 1.0) } else { (0.0, 1.0) };
+                    let premultiplied = normal_over(under, shown, hidden.clamp(0.0, 1.0), comps, range);
+
+                    // Clipping matters only where the folder mask exposes the result
+                    let clipped = match premultiplied {
+                        Some(values) => {
+                            let coverage = values[3];
+                            let min = range.0 * coverage - RANGE_TOLERANCE;
+                            let max = range.1 * coverage + RANGE_TOLERANCE;
+                            values.iter().take(comps).any(|value| *value < min || *value > max)
+                        }
+                        None => shown.iter().zip(under).take(comps).any(|(shown, under)| (shown - under).abs() > RANGE_TOLERANCE),
+                    };
+                    if clipped && folder_mask > 0.0 {
+                        return None;
+                    }
+
+                    let Some(premultiplied) = premultiplied else { continue };
+
+                    *laid_down = true;
+                    let Some(pixel) = buffer.get_mut(offset * (planned.comps + 1)..(offset + 1) * (planned.comps + 1)) else { continue };
+                    let coverage = premultiplied[3];
+                    for (slot, value) in pixel.iter_mut().zip(premultiplied.iter().take(planned.comps)) {
+                        *slot = if channel.kind() == ChannelKind::Signed { to_u16_signed(*value) } else { to_u16(*value) };
+                    }
+                    if let Some(slot) = pixel.get_mut(planned.comps) {
+                        *slot = to_u16(coverage);
+                    }
+                }
+
+                if let Some(pixel) = mask.as_mut().and_then(|mask| mask.get_mut(offset * 2..offset * 2 + 2)) {
+                    pixel.copy_from_slice(&[to_u16(folder_mask), u16::MAX]);
+                }
+            }
+
+            let content = buffers.into_iter().filter(|(_, _, laid_down)| *laid_down).map(|(channel, buffer, _)| (channel, (tx, ty), buffer)).collect();
+            Some((content, mask.map(|mask| ((tx, ty), mask))))
+        })
+        .collect();
+
+    let (content, masks): (Vec<_>, Vec<_>) = out.ok_or(FlattenFolderError::ValueOutOfRange)?.into_iter().unzip();
+    Ok((content.into_iter().flatten().collect(), masks.into_iter().flatten().collect()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use texturecraft_core::{
-        ChannelBlend, CompareOp, Effect, Layer, OutputResolution, PbrValidate, Procedural, ProceduralKind, ResolutionMode, StylizedLighting, TextureSet,
+        ChannelBlend, CompareOp, Effect, Layer, MicroDetails, OutputResolution, PbrValidate, Procedural, ProceduralKind, ResolutionMode, StylizedLighting,
+        TextureSet,
     };
     use texturecraft_geom::primitives;
 
@@ -5011,6 +5813,17 @@ mod tests {
     }
 
     #[test]
+    fn a_mirror_on_a_wide_set_reflects_across_its_own_height() {
+        let mirror = Mirror { mode: texturecraft_core::MirrorMode::AxisY, ..Mirror::LIBRARY };
+        let (size, near_bottom) = ([256, 128], 120.0);
+        let read = std::cell::Cell::new(None);
+        mirror_texel(&mirror, (10.0, near_bottom), (size, size), 4, None, &mut [0.0; 5], &|x, y, _| read.set(Some((x, y))));
+        let (x, y) = read.get().unwrap();
+        assert_eq!(x, 10.0);
+        assert!(y < size[1] as f32 / 2.0, "the bottom half copies the top half: read row {y}");
+    }
+
+    #[test]
     fn a_mirrored_fill_culls_against_the_mesh_in_each_copy_view() {
         let mut fixture = fixture();
         let mut rear = primitives::plane(2.0, 1);
@@ -5046,6 +5859,52 @@ mod tests {
 
         assert!(close(composite.value(Channel::BaseColor, 16, 32), [0.5; 3]), "the occluded side stays at the channel default");
         assert!(close(composite.value(Channel::BaseColor, 48, 32), [1.0, 0.0, 0.0]), "the exposed side takes the fill");
+    }
+
+    #[test]
+    fn a_rectangular_height_filter_tilts_equally_for_equal_uv_slopes() {
+        let (width, height) = (16, 32);
+        let texels = (width * height) as usize;
+        let normals: Vec<f32> = [0.5, 0.5, 1.0, 1.0].into_iter().cycle().take(texels * 4).collect();
+        let coverage = vec![1.0; texels];
+        let heights: Vec<_> = (0..width * height).map(|index| (index % width) as f32 / width as f32 + (index / width) as f32 / height as f32).collect();
+
+        let normal = gather(
+            Op::HeightToNormal(HeightToNormal::LIBRARY),
+            (&normals, &coverage, &heights),
+            4,
+            (0, 0, width, height),
+            1.0,
+            (width, [width, height], [width, height]),
+            1.0,
+        );
+        let center = (height / 2 * width + width / 2) as usize * 4;
+        let (red, green) = (normal[center], normal[center + 1]);
+
+        assert!(red < 0.5 && green > 0.5);
+        assert!((1.0 - red - green).abs() < 1e-6, "equal UV slopes produced unequal tilt: {red}, {green}");
+    }
+
+    #[test]
+    fn baked_height_slopes_respect_rectangular_udim_blocks() {
+        let mut fixture = fixture();
+        let (block_width, block_height) = (64, 128);
+        let set = &mut fixture.project.texture_sets[0];
+        set.set_size(block_width, block_height);
+        set.uv_tiles = vec![1001, 1011];
+        let (width, height) = set.size();
+        fixture.gbuf = UvGBuffer::new(&fixture.mesh, 0, width, height);
+        fixture.baked.resolution = width;
+        let heights = (0..width * height).map(|i| (i % width) as f32 / block_width as f32 + (i / width % block_height) as f32 / block_height as f32).collect();
+        fixture.baked.maps.insert(BakedMap::Height, Arc::new(heights));
+        let images = ImageStore::default();
+        let inputs = inputs(&fixture, &images, None);
+
+        for y in [block_height - 1, block_height] {
+            let slope = Texel::new(&inputs, 10, y, 0, 0.0).height_slope();
+
+            assert_eq!(slope, Some([1.0; 2]), "slope at row {y} must stay within its rectangular tile");
+        }
     }
 
     #[test]
@@ -5656,7 +6515,7 @@ mod tests {
 
     /// An edge wear generator that marks exactly the curvature ridge (the map as baked, a hard step).
     fn ridge_generator() -> Generator {
-        Generator { level: 0.5, softness: 0.01, noise_amount: 0.0, detail: None, ..Generator::new(GeneratorKind::EdgeWear) }
+        Generator { level: 0.5, softness: 0.01, noise_amount: 0.0, detail: None, wear: None, ..Generator::new(GeneratorKind::EdgeWear) }
     }
 
     #[test]
@@ -5755,7 +6614,7 @@ mod tests {
         fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::AmbientOcclusion, Arc::new(vec![1.0; 64 * 64]))].into() };
         let layer = fill_layer(&mut fixture.project, [1.0; 3], 1.0);
         let value_with = |fixture: &mut Fixture, input: Option<f32>| -> f32 {
-            let mut generator = Generator { level: 0.5, softness: 0.1, noise_amount: 0.0, ..Generator::new(GeneratorKind::Dirt) };
+            let mut generator = Generator { level: 0.5, softness: 0.1, noise_amount: 0.0, wear: None, ..Generator::new(GeneratorKind::Dirt) };
             if let Some(value) = input {
                 generator.inputs.insert(BakedMap::AmbientOcclusion, Source::Uniform([value; 3]));
             }
@@ -5796,7 +6655,8 @@ mod tests {
         for kind in [GeneratorKind::Curvature, GeneratorKind::EdgeWear] {
             for mode in CurvatureMode::ALL {
                 let detail = CurvatureDetail { mode, weights: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
-                let generator = Generator { level: 0.5, softness: 0.5, noise_amount: 2.0, detail: Some(detail), ..Generator::new(kind) };
+                let generator =
+                    Generator { level: 0.5, softness: 0.5, noise_amount: 2.0, detail: Some(detail), wear: None, section: None, ..Generator::new(kind) };
                 let mut mask = Mask::new(MaskBackground::Black);
                 mask.effects.push(Effect::new(fixture.project.alloc_id(), EffectKind::Generator(generator)));
                 fixture.project.layer_mut(layer).unwrap().mask = Some(mask);
@@ -5902,10 +6762,59 @@ soft {soft:?}"
         out.channels.get_mut(&Channel::Roughness).unwrap().set(10, 10, &[to_u16(0.9)]);
         let mut covered = vec![false; 64 * 64];
         covered[10 * 64 + 10] = true;
-        let dmap = DilationMap::new(&covered, 64, 64, Some(4));
-        pad_tiles(&mut out, &dmap, &[(0, 0)]);
+        let padding = crate::PaddingMaps {
+            flat: texturecraft_texel::DilationMap::new(&covered, 64, 64, Some(4)),
+            crossed: Vec::new(),
+            row_starts: Vec::new(),
+            crossed_into: Default::default(),
+        };
+        pad_tiles(&mut out, &padding, &[(0, 0)]);
         assert!((out.value(Channel::Roughness, 12, 12)[0] - 0.9).abs() < 1e-3);
         assert!(out.value(Channel::Roughness, 30, 30)[0] < 0.1 || !out.channels[&Channel::Roughness].is_allocated(0, 0));
+    }
+
+    /// Two islands of one 3D edge, tiles apart: repainting the far island repads the near island's padding past the seam
+    #[test]
+    fn padding_past_a_seam_follows_a_change_to_its_other_side_tiles_away() {
+        use texturecraft_geom::{UvSeam, UvSeamSide};
+        let (width, height) = (8 * TILE, TILE);
+        let (left, right) = (4..=59u32, 404..=460u32);
+        let covered: Vec<bool> = (0..width * height).map(|i| left.contains(&(i % width)) || right.contains(&(i % width))).collect();
+        let at = |x: f32, y: f32| Vec2::new(x / width as f32, y / height as f32);
+        let seam = UvSeam {
+            sides: [
+                UvSeamSide { triangle: 0, start: at(60.0, 0.0), end: at(60.0, height as f32), interior: at(4.0, 0.0) },
+                UvSeamSide { triangle: 1, start: at(404.0, 0.0), end: at(404.0, height as f32), interior: at(460.0, 0.0) },
+            ],
+        };
+        let triangles: Vec<_> = covered
+            .iter()
+            .enumerate()
+            .map(|(pixel, covered)| if *covered { u32::from(pixel % width as usize > 400) } else { texturecraft_geom::NO_TRI })
+            .collect();
+        let mesh = texturecraft_geom::primitives::plane(1.0, 1);
+        let partition = texturecraft_geom::TrianglePartition::new(&mesh, 0, |_, _| Vec::<u32>::new());
+        let seam_input = crate::SeamPaddingInput::new(vec![seam], &triangles, partition);
+
+        let padding = crate::PaddingMaps::new(texturecraft_core::UvPaddingMode::Space3d, &covered, (width, height), Some(4), (0, 0), Some(&seam_input));
+
+        let mut out = Composite::with_size(&[Channel::Roughness], width, height);
+        let paint = |out: &mut Composite, xs: std::ops::RangeInclusive<u32>, value: f32| {
+            for y in 0..height {
+                for x in xs.clone() {
+                    out.channels.get_mut(&Channel::Roughness).unwrap().set(x, y, &[to_u16(value)]);
+                }
+            }
+        };
+        paint(&mut out, left.clone(), 0.2);
+        paint(&mut out, right.clone(), 0.2);
+        pad_tiles(&mut out, &padding, &all_tiles(width, height));
+
+        // Past the left island's seam edge, padding continues from the right island six tiles away
+        paint(&mut out, right, 0.9);
+        let written = pad_tiles(&mut out, &padding, &[(404 / TILE, 0)]);
+        assert!((out.value(Channel::Roughness, 61, 3)[0] - 0.9).abs() < 1e-3, "{:?}", out.value(Channel::Roughness, 61, 3));
+        assert!(written.contains(&(0, 0)), "the repadded tile is uploaded: {written:?}");
     }
 
     fn content_fx(f: &mut Fixture, id: LayerId, kind: EffectKind) -> LayerId {
@@ -6144,6 +7053,33 @@ soft {soft:?}"
             let label = filter.label();
             assert!((0..TILE as usize).all(|x| (edge_tile[x] - whole[x]).abs() < 1e-3), "{label}: the edge tile alone\n{edge_tile:?}\nwhole\n{whole:?}");
             assert!((0..WIDTH as usize - period).all(|x| (whole[x] - whole[x + period]).abs() < 0.02), "{label} keeps tiling: {whole:?}");
+        }
+    }
+
+    /// A set taller than wide: a mirror or transform reads anywhere down its block, so a tile composited alone near the bottom matches the whole set
+    #[test]
+    fn a_tile_alone_on_a_tall_set_reads_a_mirror_or_transform_from_the_far_end() {
+        const WIDTH: u32 = 64;
+        const HEIGHT: u32 = 256;
+        let column_of = |out: &Composite| (HEIGHT - TILE..HEIGHT).map(|y| out.value(Channel::Roughness, 20, y)[0]).collect::<Vec<f32>>();
+        let composite = |filter: &Filter, tiles: &[(u32, u32)]| {
+            let mut f = fixture();
+            f.gbuf = UvGBuffer::new(&f.mesh, 0, WIDTH, HEIGHT);
+            f.project.texture_sets[0].set_size(WIDTH, HEIGHT);
+            checker_roughness(&mut f, Some(filter.clone()));
+            let images = ImageStore::default();
+            let mut out = Composite::with_size(&f.project.texture_sets[0].channel_list(), WIDTH, HEIGHT);
+            composite_tiles(&inputs(&f, &images, None), &mut out, tiles);
+            column_of(&out)
+        };
+
+        let mirror = Filter::Mirror(Mirror { mode: texturecraft_core::MirrorMode::AxisY, ..Mirror::LIBRARY });
+        let shift = Filter::Transform(TileTransform { offset: [0.0, 0.25], ..TileTransform::LIBRARY });
+        for filter in [mirror, shift] {
+            let whole = composite(&filter, &all_tiles(WIDTH, HEIGHT));
+            let bottom_tile = composite(&filter, &[(0, HEIGHT / TILE - 1)]);
+            let label = filter.label();
+            assert!(whole.iter().zip(&bottom_tile).all(|(a, b)| (a - b).abs() < 1e-3), "{label}: the bottom tile alone\n{bottom_tile:?}\nwhole\n{whole:?}");
         }
     }
 
@@ -6804,85 +7740,519 @@ soft {soft:?}"
     }
 
     #[test]
-    fn generator_micro_detail_follows_the_anchor_height() {
+    fn a_micro_height_read_from_an_anchor_follows_its_raised_region() {
         let mut fixture = fixture();
+        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))].into() };
+        let disc = (0..64 * 64)
+            .map(|index| {
+                let (x, y) = ((index % 64) as f32 - 31.5, (index / 64) as f32 - 31.5);
+                if x * x + y * y < 100.0 { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] }
+            })
+            .collect();
+        let images: ImageStore = [("disc".to_string(), Arc::new(ImageRes::new(64, 64, disc, false)))].into();
         let low = fixture.project.alloc_id();
         let mut fill = Fill::default();
-        fill.sources.insert(Channel::Height, Source::Uniform([0.5; 3]));
+        fill.sources.insert(Channel::Height, Source::image("disc"));
         fixture.project.insert_layer(0, Layer::new(low, "Bumps", LayerKind::Fill(fill), &[Channel::Height]), None, false).unwrap();
         let anchor = content_fx(&mut fixture, low, EffectKind::Anchor);
         let top = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
-        let mut generator = Generator { level: 0.5, softness: 0.5, noise_amount: 0.0, detail: None, ..Generator::new(GeneratorKind::Curvature) };
-        let with = |fixture: &mut Fixture, generator: &Generator| {
+        let colors = |fixture: &mut Fixture, generator: &Generator| -> Vec<f32> {
             let mut mask = Mask::new(MaskBackground::Black);
             mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(generator.clone())));
             fixture.project.layer_mut(top).unwrap().mask = Some(mask);
-            run(fixture, None).value(Channel::BaseColor, 5, 5)[0]
+            let composite = run_with_images(fixture, None, &images);
+            (0..64 * 64).map(|index| composite.value(Channel::BaseColor, index % 64, index / 64)[0]).collect()
         };
+        let largest_change = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
 
-        // No curvature map: flat mid gray, so the mask is 0.5 and the base color 0.75
-        let flat = with(&mut fixture, &generator);
-        assert!((flat - 0.75).abs() < 0.02, "{flat}");
+        // Curvature on its section controls, then on the earlier model a project saved before Micro Details keeps
+        let section = Generator::new(GeneratorKind::Curvature);
+        let earlier = Generator { section: None, level: 0.5, softness: 0.5, noise_amount: 0.0, ..section.clone() };
+        for plain in [section, earlier] {
+            let off = colors(&mut fixture, &plain);
+            let read = Generator { micro: MicroDetails::of_anchor(GeneratorKind::Curvature, anchor, 1.0).map(Box::new), ..plain.clone() };
 
-        // Raised height reads as an edge
-        generator.micro = Some(MicroDetail { anchor, amount: 1.0 });
-        assert!(with(&mut fixture, &generator) > flat + 0.2);
+            let raised = colors(&mut fixture, &read);
+            assert!(largest_change(&raised, &off) > 0.05, "the raised disc's rim reads as curvature");
 
-        // Recessed height reads as a cavity; dirt gathers there
-        if let LayerKind::Fill(fill) = &mut fixture.project.layer_mut(low).unwrap().kind {
-            fill.sources.insert(Channel::Height, Source::Uniform([-0.5; 3]));
+            let mut emptied = read.clone();
+            if let Some(micro) = emptied.micro.as_mut() {
+                micro.height_source = None;
+            }
+            assert_eq!(colors(&mut fixture, &emptied), off, "without an anchor the micro details change nothing");
         }
-        assert!(with(&mut fixture, &generator) < flat - 0.2);
-        let dirt =
-            Generator { level: 0.5, softness: 0.5, noise_amount: 0.0, micro: Some(MicroDetail { anchor, amount: 1.0 }), ..Generator::new(GeneratorKind::Dirt) };
-        let plain = Generator { micro: None, ..dirt.clone() };
-        assert!(with(&mut fixture, &dirt) > with(&mut fixture, &plain) + 0.2);
+    }
 
-        // A hostile amount does nothing
-        generator.micro = Some(MicroDetail { anchor, amount: f32::NAN });
-        assert!((with(&mut fixture, &generator) - flat).abs() < 0.02);
+    /// A 64 × 64 disc of raised height in an image named "disc", and a fixture with a flat baked curvature for micro details to read beside
+    fn micro_height_fixture() -> (Fixture, ImageStore) {
+        let mut fixture = fixture();
+        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))].into() };
+        let disc = (0..64 * 64)
+            .map(|index| {
+                let (x, y) = ((index % 64) as f32 - 31.5, (index / 64) as f32 - 31.5);
+                if x * x + y * y < 100.0 { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] }
+            })
+            .collect();
+        (fixture, [("disc".to_string(), Arc::new(ImageRes::new(64, 64, disc, false)))].into())
+    }
+
+    /// A Curvature generator whose Micro Height reads anchor point `anchor`
+    fn reading_micro_height(anchor: LayerId) -> Generator {
+        Generator { micro: MicroDetails::of_anchor(GeneratorKind::Curvature, anchor, 1.0).map(Box::new), ..Generator::new(GeneratorKind::Curvature) }
+    }
+
+    /// A height fill of `source`, with an anchor point after it: the layer's id and the anchor's
+    fn anchored_height(fixture: &mut Fixture, id: LayerId, source: Source) -> (LayerId, LayerId) {
+        let mut fill = Fill::default();
+        fill.sources.insert(Channel::Height, source);
+        let layer = fixture.project.insert_layer(0, Layer::new(id, "Height", LayerKind::Fill(fill), &[Channel::Height]), None, false).unwrap();
+        (layer, content_fx(fixture, layer, EffectKind::Anchor))
+    }
+
+    fn base_color_reds(composite: &Composite) -> Vec<f32> {
+        (0..64 * 64).map(|index| composite.value(Channel::BaseColor, index % 64, index / 64)[0]).collect()
     }
 
     #[test]
-    fn curvature_modes_classify_raised_and_recessed_micro_height() {
-        let mut fixture = fixture();
-        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))].into() };
-        let lower = fixture.project.alloc_id();
-        let mut fill = Fill::default();
-        fill.sources.insert(Channel::Height, Source::Uniform([0.5; 3]));
-        fixture.project.insert_layer(0, Layer::new(lower, "Bumps", LayerKind::Fill(fill), &[Channel::Height]), None, false).unwrap();
-        let anchor = content_fx(&mut fixture, lower, EffectKind::Anchor);
+    fn micro_height_anchor_is_read_when_its_mask_is_requested_on_a_hidden_layer() {
+        let (mut fixture, images) = micro_height_fixture();
+        let height_layer = fixture.project.alloc_id();
+        let (_, anchor) = anchored_height(&mut fixture, height_layer, Source::image("disc"));
         let top = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(reading_micro_height(anchor))));
+        let layer = fixture.project.layer_mut(top).unwrap();
+        layer.mask = Some(mask);
+        layer.visible = false;
+        let sample = (28, 23);
 
-        for kind in [GeneratorKind::Curvature, GeneratorKind::EdgeWear] {
-            for (height, mode, responds) in [
-                (0.5, CurvatureMode::Edges, true),
-                (-0.5, CurvatureMode::Edges, false),
-                (0.5, CurvatureMode::Cavities, false),
-                (-0.5, CurvatureMode::Cavities, true),
-                (0.5, CurvatureMode::Both, true),
-                (-0.5, CurvatureMode::Both, true),
-            ] {
-                if let LayerKind::Fill(fill) = &mut fixture.project.layer_mut(lower).unwrap().kind {
-                    fill.sources.insert(Channel::Height, Source::Uniform([height; 3]));
-                }
-                let detail = CurvatureDetail { mode, weights: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
-                let generator = Generator {
-                    level: 0.5,
-                    softness: 0.5,
-                    noise_amount: 0.0,
-                    detail: Some(detail),
-                    micro: Some(MicroDetail { anchor, amount: 1.0 }),
-                    ..Generator::new(kind)
-                };
-                let mut mask = Mask::new(MaskBackground::Black);
-                mask.effects.push(Effect::new(fixture.project.alloc_id(), EffectKind::Generator(generator)));
-                fixture.project.layer_mut(top).unwrap().mask = Some(mask);
+        let hidden = mask_at(&inputs(&fixture, &images, None), top, &[sample]).unwrap();
+        fixture.project.layer_mut(top).unwrap().visible = true;
+        let visible = mask_at(&inputs(&fixture, &images, None), top, &[sample]).unwrap();
 
-                let value = run(&fixture, None).value(Channel::BaseColor, 5, 5)[0];
-                let expected = if responds { 0.75 } else { 0.5 };
-                assert!((value - expected).abs() < 0.02, "{kind:?} {mode:?} height {height}: {value}");
+        assert_eq!(hidden, visible, "requested masks read their anchors whether or not their layer is displayed");
+    }
+
+    #[test]
+    fn sampling_a_disabled_mask_for_painting_keeps_its_micro_height() {
+        let (mut fixture, images) = micro_height_fixture();
+        let height = fixture.project.alloc_id();
+        let (_, anchor) = anchored_height(&mut fixture, height, Source::image("disc"));
+        let reader = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(fixture.project.alloc_id(), EffectKind::Generator(reading_micro_height(anchor))));
+        fixture.project.layer_mut(reader).unwrap().mask = Some(mask);
+
+        let sample = |fixture: &Fixture| mask_values(&inputs(fixture, &images, None), reader, &[(0, 0)]).unwrap();
+        let unfiltered = sample(&fixture);
+        let blur = Effect::new(fixture.project.alloc_id(), EffectKind::Filter(Filter::Blur { radius: 8.0, wrap: false }));
+        fixture.project.layer_mut(reader).unwrap().mask.as_mut().unwrap().effects.push(blur);
+        let enabled = sample(&fixture);
+        fixture.project.layer_mut(reader).unwrap().mask.as_mut().unwrap().enabled = false;
+        let disabled = sample(&fixture);
+
+        assert!(enabled.tile(0, 0) != unfiltered.tile(0, 0), "the blur changes the anchored mask");
+        assert!(enabled.tile(0, 0).unwrap().windows(2).any(|pair| pair[0] != pair[1]));
+        assert!(enabled.tile(0, 0) == disabled.tile(0, 0), "direct sampling must read the anchored mask in either state");
+    }
+
+    #[test]
+    fn explicit_micro_height_mask_reads_lower_anchors_under_a_hidden_folder() {
+        let (mut fixture, images) = micro_height_fixture();
+        let height = fixture.project.alloc_id();
+        let (_, anchor) = anchored_height(&mut fixture, height, Source::image("disc"));
+        let folder = fixture.project.alloc_id();
+        let reader = fixture.project.alloc_id();
+        let group = LayerKind::Group { children: Vec::new(), collapsed: false, contents: Default::default(), randomized: Vec::new() };
+        fixture.project.insert_layer(0, Layer::new(folder, "Folder", group, &[Channel::BaseColor]), None, false).unwrap();
+        fixture.project.insert_layer(0, Layer::new(reader, "Reader", LayerKind::Fill(Fill::default()), &[Channel::BaseColor]), Some(folder), true).unwrap();
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(reading_micro_height(anchor))));
+        fixture.project.layer_mut(reader).unwrap().mask = Some(mask);
+        let read = |fixture: &Fixture| mask_texels(&inputs(fixture, &images, None), reader).unwrap();
+
+        assert_eq!(fixture.project.locate(reader).and_then(|(_, parent, _)| parent), Some(folder));
+        let visible = read(&fixture);
+        fixture.project.layer_mut(folder).unwrap().visible = false;
+        let hidden = read(&fixture);
+
+        assert!(hidden.iter().zip(&visible).all(|(hidden, visible)| hidden == visible), "hiding a parent preserves the requested mask's lower external anchor");
+    }
+
+    #[test]
+    fn micro_height_anchor_changes_when_its_input_image_changes() {
+        let (mut fixture, mut images) = micro_height_fixture();
+        let height_layer = fixture.project.alloc_id();
+        let (_, anchor) = anchored_height(&mut fixture, height_layer, Source::image("disc"));
+        let top = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(reading_micro_height(anchor))));
+        fixture.project.layer_mut(top).unwrap().mask = Some(mask);
+
+        let raised = mask_texels(&inputs(&fixture, &images, None), top).unwrap();
+        images.insert("disc".to_owned(), Arc::new(ImageRes::new(1, 1, vec![[0.0, 0.0, 0.0, 1.0]], false)));
+        let flattened = mask_texels(&inputs(&fixture, &images, None), top).unwrap();
+
+        assert!(raised.iter().zip(flattened).any(|(raised, flat)| (*raised - flat).abs() > 1e-4));
+    }
+
+    #[test]
+    fn a_cropped_framed_fill_applies_its_image_alpha_once_with_alpha_coverage() {
+        let mut f = fixture();
+        let mut images = ImageStore::default();
+        images.insert("half".to_owned(), Arc::new(ImageRes::new(1, 1, vec![[1.0, 1.0, 1.0, 0.5]], false)));
+        let id = fill_layer(&mut f.project, [0.0; 3], 0.5);
+        let LayerKind::Fill(fill) = &mut f.project.layer_mut(id).unwrap().kind else { panic!("fill fixture") };
+        fill.sources.insert(Channel::BaseColor, Source::image("half"));
+        fill.projection = Projection::Planar {
+            scale: 1.0,
+            axis: 1,
+            offset: [0.0; 3],
+            uv: Default::default(),
+            projector: texturecraft_core::Projector { crop: texturecraft_core::ShapeCrop::Cropped, ..Default::default() },
+            placed: Some(texturecraft_core::Decal {
+                center: [0.0; 3],
+                normal: [0.0, 1.0, 0.0],
+                up: [0.0, 0.0, -1.0],
+                size: [4.0, 4.0],
+                rotation: 0.0,
+                offset: [0.0; 2],
+                depth: 1.0,
+                symmetry: None,
+                flip: [false; 2],
+            }),
+        };
+        let plain = run_with_images(&f, None, &images).value(Channel::BaseColor, 32, 32);
+        let LayerKind::Fill(fill) = &mut f.project.layer_mut(id).unwrap().kind else { panic!("fill fixture") };
+        fill.sampling.alpha_coverage = true;
+
+        let covered = run_with_images(&f, None, &images).value(Channel::BaseColor, 32, 32);
+
+        assert!(!close(plain, Channel::BaseColor.default_value()), "the fill lands on the plane");
+        assert!(close(covered, plain), "alpha coverage {covered:?}, image alpha {plain:?}");
+    }
+
+    #[test]
+    fn micro_height_uses_the_live_stroke_and_restores_the_committed_anchor_after_cancel() {
+        let (mut fixture, images) = micro_height_fixture();
+        let painted = fixture.project.alloc_id();
+        fixture.project.insert_layer(0, Layer::new(painted, "Height paint", LayerKind::Paint, &[Channel::Height]), None, false).unwrap();
+        let anchor = content_fx(&mut fixture, painted, EffectKind::Anchor);
+        let reader = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(reading_micro_height(anchor))));
+        fixture.project.layer_mut(reader).unwrap().mask = Some(mask);
+
+        let mut alpha = TileImage::new(64, 64, 1);
+        for y in 24..40 {
+            for x in 24..40 {
+                alpha.set(x, y, &[u16::MAX]);
             }
+        }
+
+        let preview = StrokePreview {
+            target: PaintTarget::Layer(painted),
+            alpha,
+            opacity: 1.0,
+            erase: false,
+            values: [(Channel::Height, [1.0; 3])].into_iter().collect(),
+            mask_gray: MaskGray::Value(1.0),
+            stencil: None,
+            carried: BTreeMap::new(),
+            carried_mask: None,
+        };
+        let mut projectors = ProjectorDepthCache::default();
+        let mesh = Arc::new(fixture.mesh.clone());
+        let composite = |preview, projectors: &mut ProjectorDepthCache| {
+            let mut out = Composite::new(&[Channel::BaseColor], 64);
+            let inputs = Inputs { mesh: &mesh, ..inputs(&fixture, &images, preview) };
+            composite_tiles_with_projectors(&inputs, &mesh, projectors, &mut out, &[(0, 0)], None);
+            base_color_reds(&out)
+        };
+
+        let original = composite(None, &mut projectors);
+        let painted = composite(Some(&preview), &mut projectors);
+        let cancelled = composite(None, &mut projectors);
+
+        assert!(painted.iter().zip(&original).any(|(now, before)| (now - before).abs() > 0.05));
+        assert_eq!(cancelled, original);
+    }
+
+    #[test]
+    fn anchor_cache_releases_distinct_heights_when_readers_and_documents_go_away() {
+        let mut projectors = ProjectorDepthCache::default();
+        let (mut fixture, images) = micro_height_fixture();
+        let lower = fixture.project.alloc_id();
+        let (lower, first) = anchored_height(&mut fixture, lower, Source::image("disc"));
+        let second = content_fx(&mut fixture, lower, EffectKind::Anchor);
+        let third = content_fx(&mut fixture, lower, EffectKind::Anchor);
+        let reader = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        for anchor in [first, second, third] {
+            mask.effects.push(Effect::new(fixture.project.alloc_id(), EffectKind::Generator(reading_micro_height(anchor))));
+        }
+        fixture.project.layer_mut(reader).unwrap().mask = Some(mask);
+
+        let inputs = inputs(&fixture, &images, None);
+        let stack = Arc::new(StackKey::new(inputs.project, inputs.pixels, inputs.baked, inputs.images, 0, &inputs.project.texture_sets[0].stack).unwrap());
+        let build = || AnchorHeights::new(vec![0.0; 64 * 64], (64, 64), inputs.block_scales.clone());
+        let first_mesh = Arc::new(fixture.mesh.clone());
+        projectors.bind(&first_mesh);
+
+        // Keep one active evaluation alive through deletion
+        let active = projectors.micro_heights.get_or_build(&inputs, (first, 0), &stack, build);
+        let removed = Arc::downgrade(&projectors.micro_heights.get_or_build(&inputs, (second, 0), &stack, build));
+        let retained = Arc::downgrade(&projectors.micro_heights.get_or_build(&inputs, (third, 0), &stack, build));
+        projectors.micro_heights.retain_readers(0, &[(third, 0)]);
+
+        assert!(removed.upgrade().is_none());
+        assert!(retained.upgrade().is_some());
+        assert_eq!(Arc::strong_count(&active), 1);
+
+        let replacement = Arc::new(fixture.mesh.clone());
+        projectors.bind(&replacement);
+        assert!(retained.upgrade().is_none());
+
+        let closed = Arc::downgrade(&projectors.micro_heights.get_or_build(&inputs, (third, 0), &stack, build));
+        drop(projectors);
+        assert!(closed.upgrade().is_none());
+    }
+
+    #[test]
+    fn every_anchor_height_a_render_reads_stays_prepared_however_many_it_reads() {
+        const OTHER_READERS: usize = 8;
+        let colors = |others_read: bool| {
+            let (mut fixture, images) = micro_height_fixture();
+            let id = fixture.project.alloc_id();
+            let (low, first) = anchored_height(&mut fixture, id, Source::image("disc"));
+            let others: Vec<LayerId> = (0..OTHER_READERS).map(|_| content_fx(&mut fixture, low, EffectKind::Anchor)).collect();
+            let top = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+            let mut mask = Mask::new(MaskBackground::Black);
+            mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(reading_micro_height(first))));
+            fixture.project.layer_mut(top).unwrap().mask = Some(mask);
+
+            // Readers of eight more anchors on a layer of height only, drawn above
+            let id = fixture.project.alloc_id();
+            let readers =
+                fixture.project.insert_layer(0, Layer::new(id, "Readers", LayerKind::Fill(Fill::default()), &[Channel::Height]), None, false).unwrap();
+            let mut mask = Mask::new(MaskBackground::Black);
+            for (index, anchor) in others.iter().enumerate().filter(|_| others_read) {
+                mask.effects.push(Effect::new(LayerId(901 + index as u64), EffectKind::Generator(reading_micro_height(*anchor))));
+            }
+            fixture.project.layer_mut(readers).unwrap().mask = Some(mask);
+            base_color_reds(&run_with_images(&fixture, None, &images))
+        };
+
+        assert_eq!(colors(true), colors(false), "a ninth anchor read keeps the first one's height");
+    }
+
+    #[test]
+    fn an_anchor_height_holding_a_reader_of_a_lower_anchor_is_built_after_it_whatever_the_layer_ids() {
+        let colors = |top_id_first: bool, connected: bool| {
+            let (mut fixture, images) = micro_height_fixture();
+            let early = fixture.project.alloc_id();
+            let late = fixture.project.alloc_id();
+            let (top_id, middle_id) = if top_id_first { (early, late) } else { (late, early) };
+            let id = fixture.project.alloc_id();
+            let (_, lower) = anchored_height(&mut fixture, id, Source::image("disc"));
+
+            // The upper anchor records the middle layer's mask: a reader of the lower anchor
+            let middle =
+                fixture.project.insert_layer(0, Layer::new(middle_id, "Middle", LayerKind::Fill(Fill::default()), &[Channel::Height]), None, false).unwrap();
+            let upper = fixture.project.alloc_id();
+            let mut mask = Mask::new(MaskBackground::Black);
+            let generator = if connected { reading_micro_height(lower) } else { Generator::new(GeneratorKind::Curvature) };
+            mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(generator)));
+            mask.effects.push(Effect::new(upper, EffectKind::Anchor));
+            fixture.project.layer_mut(middle).unwrap().mask = Some(mask);
+
+            let mut fill = Fill::default();
+            fill.sources.insert(Channel::BaseColor, Source::Uniform([1.0; 3]));
+            let top = fixture.project.insert_layer(0, Layer::new(top_id, "Top", LayerKind::Fill(fill), &[Channel::BaseColor]), None, false).unwrap();
+            let mut mask = Mask::new(MaskBackground::Black);
+            mask.effects.push(Effect::new(LayerId(901), EffectKind::Generator(reading_micro_height(upper))));
+            fixture.project.layer_mut(top).unwrap().mask = Some(mask);
+            base_color_reds(&run_with_images(&fixture, None, &images))
+        };
+
+        let (by_draw_order, against_it) = (colors(false, true), colors(true, true));
+        let disconnected = colors(false, false);
+        let largest_change = by_draw_order.iter().zip(&against_it).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(largest_change < 1e-4, "{largest_change}");
+        assert!(by_draw_order.iter().zip(disconnected).any(|(connected, disconnected)| (*connected - disconnected).abs() > 1e-4));
+    }
+
+    #[test]
+    fn a_histogram_below_a_reader_leaves_the_anchor_heights_it_reads() {
+        let (mut fixture, images) = micro_height_fixture();
+        let id = fixture.project.alloc_id();
+        let (low, anchor) = anchored_height(&mut fixture, id, Source::image("disc"));
+        let levels = content_fx(&mut fixture, low, EffectKind::Levels(Default::default()));
+        let top = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(reading_micro_height(anchor))));
+        fixture.project.layer_mut(top).unwrap().mask = Some(mask);
+        let anchors = ProjectorDepthCache::default();
+        let evaluation = inputs(&fixture, &images, None);
+        let mut session = EvaluationInputs::new(&evaluation, &anchors).of_the_session_stack();
+        prepare_generators(&mut session, None);
+
+        // The histogram evaluates the stack cut below the levels
+        effect_histogram(&inputs(&fixture, &images, None), levels, Channel::Height, 16);
+
+        let stack = StackKey::new(&fixture.project, &fixture.pixels, &fixture.baked, &images, 0, &fixture.project.texture_sets[0].stack)
+            .expect("the plane's stack has a key");
+        let builds = std::cell::Cell::new(0);
+        anchors.micro_heights.get_or_build(&evaluation, (anchor, 0), &Arc::new(stack), || {
+            builds.set(builds.get() + 1);
+            AnchorHeights::new(vec![0.0; 64 * 64], (64, 64), fixture.project.texture_sets[0].block_scales())
+        });
+        assert_eq!(builds.get(), 0, "the render's heights are still prepared");
+    }
+
+    #[test]
+    fn anchor_heights_are_built_again_at_another_working_size() {
+        let (mut fixture, images) = micro_height_fixture();
+        let id = fixture.project.alloc_id();
+        let (_, anchor) = anchored_height(&mut fixture, id, Source::image("disc"));
+        let stack = Arc::new(
+            StackKey::new(&fixture.project, &fixture.pixels, &fixture.baked, &images, 0, &fixture.project.texture_sets[0].stack)
+                .expect("the plane's stack has a key"),
+        );
+        let cache = ProjectorDepthCache::default();
+        let cache = &cache.micro_heights;
+        let builds = std::cell::Cell::new(0);
+        let build = |size: (u32, u32)| {
+            builds.set(builds.get() + 1);
+            AnchorHeights::new(vec![0.0; (size.0 * size.1) as usize], size, fixture.project.texture_sets[0].block_scales())
+        };
+        let half = UvGBuffer::new(&fixture.mesh, 0, 32, 32);
+        let inputs_at = |gbuf| Inputs { gbuf, ..inputs(&fixture, &images, None) };
+
+        cache.get_or_build(&inputs_at(&fixture.gbuf), (anchor, 0), &stack, || build((64, 64)));
+        cache.get_or_build(&inputs_at(&fixture.gbuf), (anchor, 0), &stack, || build((64, 64)));
+        assert_eq!(builds.get(), 1, "the same stack and size reuse them");
+
+        cache.get_or_build(&inputs_at(&half), (anchor, 0), &stack, || build((32, 32)));
+        assert_eq!(builds.get(), 2, "a smaller working atlas builds them again");
+    }
+
+    /// A field build that counts each call in `builds`
+    fn counted_build(builds: &std::cell::Cell<usize>) -> impl FnOnce((u32, u32)) -> Vec<f32> + '_ {
+        move |_| {
+            builds.set(builds.get() + 1);
+            vec![0.0; 4]
+        }
+    }
+
+    #[test]
+    fn a_whole_map_field_is_built_again_when_its_mesh_map_is_read_at_another_bake_size() {
+        let cache = crate::field_cache::FieldCache::new();
+        let builds = std::cell::Cell::new(0);
+        let mut fixture = fixture();
+        let occlusion = Arc::new(vec![0.5; 16]);
+        let images = ImageStore::default();
+        for resolution in [4, 4, 8] {
+            fixture.baked = BakedMaps { resolution, maps: [(BakedMap::AmbientOcclusion, occlusion.clone())].into() };
+            let inputs = inputs(&fixture, &images, None);
+            cache.get_or_build(&inputs, crate::field_cache::field_identity(&inputs), &[BakedMap::AmbientOcclusion], Vec::new(), counted_build(&builds));
+        }
+
+        assert_eq!(builds.get(), 2, "4 × 4 reuses its field; the same map read as 8 × 2 builds another");
+    }
+
+    #[test]
+    fn a_whole_map_field_is_built_again_after_any_texel_of_its_coverage_changes() {
+        let cache = crate::field_cache::FieldCache::new();
+        let builds = std::cell::Cell::new(0);
+        let mut fixture = fixture();
+        let images = ImageStore::default();
+        let build_on = |fixture: &Fixture| {
+            let inputs = inputs(fixture, &images, None);
+            cache.get_or_build(&inputs, crate::field_cache::field_identity(&inputs), &[], Vec::new(), counted_build(&builds));
+        };
+        build_on(&fixture);
+        build_on(&fixture);
+
+        // The second texel, in place: the same allocation, one triangle different
+        fixture.gbuf.tri[1] = if fixture.gbuf.tri[1] == NO_TRI { 0 } else { NO_TRI };
+        build_on(&fixture);
+
+        assert_eq!(builds.get(), 2);
+    }
+
+    #[test]
+    fn uv_checkers_follow_in_place_mesh_edits() {
+        let mut fixture = fixture();
+        let images = ImageStore::default();
+        let checker = texturecraft_core::UvCheckerParameters { random_colors: false, border_width: 0.0, grid_tile: 1, grid_opacity: 0.0, ..Default::default() };
+        let render = |fixture: &Fixture| {
+            let inputs = inputs(fixture, &images, None);
+            let projectors = ProjectorDepthCache::default();
+            let evaluation = EvaluationInputs::new(&inputs, &projectors);
+            crate::uv_islands::checker_field(&evaluation, evaluation.field_identity(), &checker, 42)
+        };
+        let first = render(&fixture);
+
+        for uv in &mut fixture.mesh.uvs {
+            uv.x += 0.25;
+        }
+        let edited = render(&fixture);
+
+        let fresh = crate::uv_islands::checker_field(&inputs(&fixture, &images, None), 0, &checker, 42);
+        assert_eq!(edited.as_slice(), fresh.as_slice(), "the edited pixels match a cold build");
+
+        assert!(first.iter().zip(edited.iter()).any(|(first, edited)| first != edited), "moving UVs changes the checker pattern");
+    }
+
+    #[test]
+    fn a_whole_map_field_read_again_outlives_fields_built_before_it() {
+        let fields_kept = crate::field_cache::CACHE_ENTRIES as u32;
+        let cache = crate::field_cache::FieldCache::new();
+        let builds = std::cell::Cell::new(0);
+        let fixture = fixture();
+        let images = ImageStore::default();
+        let inputs = inputs(&fixture, &images, None);
+        let coverage = crate::field_cache::field_identity(&inputs);
+        let field = |settings: u32| {
+            cache.get_or_build(&inputs, coverage, &[], vec![settings], counted_build(&builds));
+        };
+        (0..fields_kept).for_each(field);
+        field(0);
+        field(fields_kept);
+        let built = builds.get();
+        field(0);
+
+        assert_eq!(builds.get(), built, "the field read again stays when a newer one pushes the oldest out");
+    }
+
+    #[test]
+    fn a_micro_detail_saved_before_micro_details_renders_as_saved_on_the_earlier_model() {
+        const SAVED_AMOUNT: f32 = 0.25;
+        const FLAT_CURVATURE: f32 = 0.4;
+        let colors = |height: f32, curvature: f32, micro: bool| -> Vec<f32> {
+            let mut fixture = fixture();
+            fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![curvature; 64 * 64]))].into() };
+            let low = fixture.project.alloc_id();
+            let mut fill = Fill::default();
+            fill.sources.insert(Channel::Height, Source::Uniform([height; 3]));
+            fixture.project.insert_layer(0, Layer::new(low, "Flat", LayerKind::Fill(fill), &[Channel::Height]), None, false).unwrap();
+            let anchor = content_fx(&mut fixture, low, EffectKind::Anchor);
+            let top = fill_layer(&mut fixture.project, [1.0; 3], 0.5);
+            let earlier = Generator { section: None, detail: None, level: 0.5, softness: 0.5, noise_amount: 0.0, ..Generator::new(GeneratorKind::Curvature) };
+            let micro = MicroDetails::of_anchor(GeneratorKind::Curvature, anchor, SAVED_AMOUNT).filter(|_| micro).map(Box::new);
+            let mut mask = Mask::new(MaskBackground::Black);
+            mask.effects.push(Effect::new(LayerId(900), EffectKind::Generator(Generator { micro, ..earlier })));
+            fixture.project.layer_mut(top).unwrap().mask = Some(mask);
+            base_color_reds(&run(&fixture, None))
+        };
+
+        // The saved micro detail added the anchor's height times its amount to the curvature signal, even where the height is flat
+        for height in [0.0, 0.3, 0.6, 1.0] {
+            let saved = colors(0.0, FLAT_CURVATURE + height * SAVED_AMOUNT, false);
+            let loaded = colors(height, FLAT_CURVATURE, true);
+            let largest_change = saved.iter().zip(&loaded).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(largest_change < 1e-3, "height {height}: {largest_change}");
         }
     }
 
