@@ -36,100 +36,7 @@ const TAG_COLORS: [Color32; 8] = [
 ];
 
 pub(crate) fn texture_set_list(app: &mut TextureCraftApp, ui: &mut Ui) {
-    // The empty state lists nothing
-    if !app.session.project_open {
-        return;
-    }
-
-    let tk = Tokens::get(ui.ctx());
-    let sets: Vec<(String, String, bool)> = app
-        .session
-        .doc
-        .project
-        .texture_sets
-        .iter()
-        .map(|t| {
-            let res = t.resolution;
-            let size = match t.uv_tiles.len() {
-                0 => format!("{res}x{res}"),
-                n => format!("{res}x{res}, {n} UDIM"),
-            };
-            (t.name.clone(), size, t.visible)
-        })
-        .collect();
-    let active = app.session.ts();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.menu_button(RichText::new(ic::EYE).size(14.0), |ui| {
-            for (label, mode) in [(tr("Show all"), "showAll"), (tr("Hide all"), "hideAll"), (tr("Invert show/hide"), "invert")] {
-                if ui.button(label).clicked() {
-                    app.run("textureSet.visibility", json!({ "mode": mode }));
-                    ui.close();
-                }
-            }
-        })
-        .response
-        .on_hover_text(tr("Show or hide texture sets"));
-        let solo = sets.iter().enumerate().all(|(i, s)| s.2 == (i == active));
-        if icon_button(ui, ic::FRAME_CORNERS, tr("Focus: show only the active texture set"), solo && sets.len() > 1, 22.0).clicked() {
-            app.run("textureSet.visibility", json!({ "mode": "solo" }));
-        }
-    });
-    egui::ScrollArea::vertical().id_salt("ts_scroll").show(ui, |ui| {
-        for (i, (name, size, visible)) in sets.into_iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &name));
-            ui.ctx().accesskit_node_builder(resp.id, |node| node.set_selected(i == active));
-
-            let p = ui.painter();
-            let bg = if i == active {
-                tk.row_selected
-            } else if resp.hovered() {
-                tk.row_hover
-            } else {
-                tk.panel
-            };
-            p.rect_filled(rect, 2.0, bg);
-            if i == active {
-                p.rect_stroke(rect, 2.0, Stroke::new(1.0, tk.accent), egui::StrokeKind::Inside);
-            }
-            if resp.has_focus() {
-                p.rect_stroke(rect.shrink(2.0), 2.0, Stroke::new(1.0, tk.text_strong), egui::StrokeKind::Inside);
-            }
-
-            let eye = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(16.0, 16.0));
-            let eye_resp = ui.interact(eye, ui.scope_id().with(("ts_eye", i)), Sense::click()).on_hover_text(tr("Show or hide the texture set"));
-            p.text(eye.center(), egui::Align2::CENTER_CENTER, if visible { ic::EYE } else { ic::EYE_SLASH }, egui::FontId::proportional(13.0), tk.text);
-
-            if ui.is_enabled() && (resp.contains_pointer() || eye_resp.contains_pointer()) {
-                app.next_hovered_texture_set = Some((app.session.project_id, i));
-            }
-
-            // Narrow panels drop the shader label, then the resolution, before cutting the name
-            let cy = rect.center().y;
-            let mut right = rect.right() - 6.0;
-            if rect.width() >= 260.0 {
-                let g = p.layout_no_wrap(tr("Main shader").into(), egui::FontId::proportional(11.0), tk.text_dim);
-                right -= g.size().x;
-                p.galley(pos2(right, cy - g.size().y * 0.5), g, tk.text_dim);
-                right -= 10.0;
-            }
-            if rect.width() >= 170.0 {
-                let g = p.layout_no_wrap(size, egui::FontId::proportional(11.0), tk.text_dim);
-                let x = (rect.left() + rect.width() * 0.48).min(right - g.size().x);
-                p.galley(pos2(x, cy - g.size().y * 0.5), g, tk.text_dim);
-                right = x - 8.0;
-            }
-            let color = if i == active { tk.text_strong } else { tk.text };
-            let g = elided(p, name, 12.0, color, right - rect.left() - 26.0);
-            p.galley(pos2(rect.left() + 26.0, cy - g.size().y * 0.5), g, color);
-            if eye_resp.clicked() {
-                app.run("textureSet.visible", json!({"ts": i}));
-            } else if resp.clicked() {
-                app.run("textureSet.select", json!({"ts": i}));
-            }
-        }
-    });
+    crate::texture_set_list::show(app, ui);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -308,7 +215,7 @@ const SELECTED_LAYER_TINT: f32 = 0.3;
 const EYE_CHIP_INSET: f32 = 1.0;
 const EYE_CHIP_ROUNDING: f32 = 4.0;
 /// An effect thumbnail's corner rounding and border, the strike across a hidden effect's, and the line marking where a drag drops.
-const THUMBNAIL_ROUNDING: f32 = 2.0;
+pub(crate) const THUMBNAIL_ROUNDING: f32 = 2.0;
 const THUMBNAIL_BORDER_WIDTH: f32 = 1.0;
 const HIDDEN_STRIKE_WIDTH: f32 = 1.5;
 const DROP_LINE_WIDTH: f32 = 2.0;
@@ -373,6 +280,8 @@ const EFFECT_ROW_SHADES: [f32; 2] = [0.2, 0.5];
 /// Width of the blend mode and opacity pair at the right of an effect row (a gap between them), and of its opacity part.
 const EFFECT_BLEND_WIDTH: f32 = 82.0;
 const EFFECT_OPACITY_WIDTH: f32 = 36.0;
+/// Width of the column at an effect row's right end holding its remove cross
+const EFFECT_REMOVE_WIDTH: f32 = 17.0;
 /// Hover tint of alternating layer rows
 const ALTERNATE_LAYER_SHADE: f32 = 0.45;
 /// Maximum layer-tree nesting shown by the dock
@@ -402,7 +311,8 @@ fn layer_name_layout(rect: Rect, left: f32) -> (Rect, bool) {
 
 /// Preserve the effect eye, preview and a readable name before spending space on nesting.
 fn effect_row_indent(width: f32, level: usize, preview: f32) -> f32 {
-    (level as f32 * INDENT).min((width - ROW_LEFT_PADDING - EYE_COLUMN_WIDTH - preview - THUMBNAIL_GAP - MIN_NAME_WIDTH - ROW_RIGHT_PADDING).max(0.0))
+    let remove_column = ROW_CONTROL_GAP + EFFECT_REMOVE_WIDTH + ROW_RIGHT_PADDING;
+    (level as f32 * INDENT).min((width - ROW_LEFT_PADDING - EYE_COLUMN_WIDTH - preview - THUMBNAIL_GAP - MIN_NAME_WIDTH - remove_column).max(0.0))
 }
 
 /// X of the centre of the eye column at indent `level` in a row spanning from `left`.
@@ -493,6 +403,10 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row_height));
     let row = ui.interact(rect, ui.scope_id().with(("layer_row", layer.id.0)), Sense::click_and_drag());
     row.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, highlighted, &layer.name));
+    if app.layer_panel.reveal == Some(layer.id) {
+        app.layer_panel.reveal = None;
+        row.scroll_to_me(None);
+    }
 
     let painter = ui.painter().clone();
 
@@ -1017,7 +931,7 @@ fn blend_controls(
     (picked, field.changed().then_some((percent / 100.0, merge)))
 }
 
-/// Effect `effect` of `stack` (a layer's content or, with `in_mask`, mask effects) at indent `level`.
+/// Effect `effect` of `stack` (a layer's content or, with `in_mask`, mask effects) at indent `level`
 #[allow(clippy::too_many_arguments)]
 fn effect_row(
     app: &mut TextureCraftApp,
@@ -1076,11 +990,20 @@ fn effect_row(
         painter.line_segment([thumbnail.left_bottom(), thumbnail.right_top()], Stroke::new(HIDDEN_STRIKE_WIDTH, tokens.text_dim));
     }
 
-    // Hide blend controls when the name needs the room
+    // Keep the remove hitbox clear of the overlay scrollbar
+    let remove =
+        Rect::from_min_max(pos2(rect.right() - ROW_CONTROL_GAP - EFFECT_REMOVE_WIDTH, rect.top()), pos2(rect.right() - ROW_CONTROL_GAP, rect.bottom()));
+    let remove_hit = Rect::from_min_max(remove.min, pos2(remove.right().min(rect.right() - ui.spacing().scroll.bar_width), remove.bottom()));
+    let remove_response = ui.interact(remove_hit, ui.scope_id().with(("eff_remove", effect_id.0)), Sense::click()).on_hover_text(tr("Remove effect"));
+    remove_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, trf("Remove effect {name}", &[("name", &effect.name)])));
+    let remove_color = if remove_response.hovered() { tokens.text } else { tokens.text_dim };
+    painter.text(remove.center(), egui::Align2::CENTER_CENTER, ic::X, egui::FontId::proportional(EYE_FONT_SIZE), remove_color);
+
+    // Show blending controls only when the name has room
     let name_left = thumbnail.right() + THUMBNAIL_GAP;
-    let controls_left = rect.right() - ROW_CONTROL_GAP - EFFECT_BLEND_WIDTH;
+    let controls_left = remove.left() - ROW_CONTROL_GAP - EFFECT_BLEND_WIDTH;
     let show_blend = controls_left - ROW_CONTROL_GAP - name_left >= MIN_NAME_WIDTH;
-    let name_right = if show_blend { controls_left - ROW_CONTROL_GAP } else { rect.right() - ROW_RIGHT_PADDING };
+    let name_right = if show_blend { controls_left - ROW_CONTROL_GAP } else { remove.left() - ROW_RIGHT_PADDING };
     let name_color = if visible { tokens.text } else { tokens.text_dim };
     let renaming = app.ui.rename.as_ref().is_some_and(|(id, _)| *id == effect_id.0);
     if renaming {
@@ -1115,6 +1038,9 @@ fn effect_row(
 
     if eye_response.clicked() {
         app.run("effect.set", json!({"effect": effect_id.0, "visible": !visible}));
+    } else if remove_response.clicked() {
+        app.run("effect.remove", json!({"effect": effect_id.0}));
+        return;
     } else if row.double_clicked() && !renaming {
         app.ui.rename = Some((effect_id.0, effect.name.clone()));
     } else if row.clicked() {
@@ -1171,6 +1097,23 @@ fn effect_row(
                 app.run("layer.select", json!({"layer": layer.id.0, "target": effect_id.0}));
                 app.run(command, json!({"effect": effect_id.0}));
                 ui.close();
+            }
+        }
+
+        // Rows list the stack top first and index 0 is its bottom, so up is one index higher
+        ui.separator();
+        if let Some(index) = position(effect_id.0) {
+            let top = stack.len() - 1;
+            for (label, to, enabled) in [
+                (tr("Move up"), index + 1, index < top),
+                (tr("Move down"), index.saturating_sub(1), index > 0),
+                (tr("Move to top"), top, index < top),
+                (tr("Move to bottom"), 0, index > 0),
+            ] {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    app.run("effect.move", json!({"effect": effect_id.0, "index": to}));
+                    ui.close();
+                }
             }
         }
 
@@ -1409,6 +1352,7 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     run(app, ui, tr("Add white mask"), "mask.add.white", json!({"layer": layer_id}), layer.mask.is_none());
     run(app, ui, tr("Add black mask"), "mask.add.black", json!({"layer": layer_id}), layer.mask.is_none());
     run(app, ui, tr("Add mask with color selection"), "mask.add.colorSelection", json!({"layer": layer_id}), true);
+    run(app, ui, tr("Add mask with height combination"), "mask.add.heightCombination", json!({"layer": layer_id}), true);
     if !content_thumbnail {
         ui.separator();
         mask_management_menu(app, ui, layer, false);
@@ -1418,7 +1362,8 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     ui.separator();
     solo_menu(app, ui, layer.id);
     ui.separator();
-    run(app, ui, tr("Flatten layer"), "layer.flatten", json!({"layer": layer_id}), !layer.is_group());
+    let flatten = if layer.is_group() { tr("Flatten folder") } else { tr("Flatten layer") };
+    run(app, ui, flatten, "layer.flatten", json!({"layer": layer_id}), true);
     #[cfg(not(target_arch = "wasm32"))]
     if ui.button(tr("Create smart material")).clicked() {
         let file = crate::library_dir().join(format!("{}.tcmat", texturecraft_engine::formats::sanitize_resource_name(&layer.name)));
@@ -1522,170 +1467,8 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
 // ---------------------------------------------------------------------------------------------
 // Texture set settings
 
-/// Size of a channel's remove button, and of the room Base color keeps for one
-const CHANNEL_REMOVE_SIZE: f32 = 18.0;
-
-/// The sizes a texture set and each of its UV tiles can take
-const TEXTURE_SET_RESOLUTIONS: [u32; 6] = [256, 512, 1024, 2048, 4096, 8192];
-
-/// Air between the General properties grid's columns and rows
-const GENERAL_GRID_SPACING: egui::Vec2 = vec2(8.0, 6.0);
-
-/// Air above the Channels and Mesh maps captions
-const SECTION_GAP: f32 = 8.0;
-
-/// Air between the channel list and the height and normal settings
-const CHANNEL_SETTINGS_GAP: f32 = 6.0;
-
-/// Range of the Height to normal strength slider
-const HEIGHT_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=10.0;
-
-/// A mesh map row's colour square, its corner radius, the size of its file name and of its menu's dots
-const MESH_MAP_SWATCH_SIZE: f32 = 26.0;
-const MESH_MAP_SWATCH_RADIUS: f32 = 2.0;
-const MESH_MAP_FILE_TEXT_SIZE: f32 = 10.5;
-const MESH_MAP_MENU_ICON_SIZE: f32 = 13.0;
-
 pub(crate) fn texture_set_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    let set_index = app.session.ts();
-    let Some(set) = app.session.doc.project.texture_sets.get(set_index).cloned() else { return };
-    egui::ScrollArea::vertical().id_salt("tss").show(ui, |ui| {
-        ui.label(caption(tr("General properties")));
-        egui::Grid::new("tss_grid").num_columns(2).spacing(GENERAL_GRID_SPACING).show(ui, |ui| {
-            ui.label(tr("Name"));
-            ui.label(RichText::new(&set.name).color(tokens.text_strong));
-            ui.end_row();
-
-            ui.label(tr("Size"));
-            egui::ComboBox::from_id_salt("ts_size").selected_text(format!("{}", set.resolution)).show_ui(ui, |ui| {
-                for resolution in TEXTURE_SET_RESOLUTIONS {
-                    if ui.selectable_label(resolution == set.resolution, format!("{resolution}")).clicked() {
-                        app.start_resize(set_index, resolution);
-                    }
-                }
-            });
-            ui.end_row();
-
-            ui.label(tr("UV tiles (UDIM)"));
-            let mut tiled = !set.uv_tiles.is_empty();
-            if ui.checkbox(&mut tiled, "").changed() {
-                app.run("textureSet.uvTiles", json!({"ts": set_index, "enabled": tiled}));
-            }
-            ui.end_row();
-
-            // Each tile's own size
-            for &udim in &set.uv_tiles {
-                let tile_resolution = set.tile_resolution(udim);
-                ui.label(RichText::new(format!("   {udim}")).color(tokens.text_dim));
-                egui::ComboBox::from_id_salt(("ts_tile", udim)).selected_text(format!("{tile_resolution}")).show_ui(ui, |ui| {
-                    for resolution in TEXTURE_SET_RESOLUTIONS {
-                        if ui.selectable_label(resolution == tile_resolution, format!("{resolution}")).clicked() {
-                            app.run("textureSet.tile.resolution", json!({"ts": set_index, "tile": udim, "resolution": resolution}));
-                        }
-                    }
-                });
-                ui.end_row();
-            }
-
-            ui.label(tr("Shader instance"));
-            ui.label(tr("Main shader"));
-            ui.end_row();
-        });
-
-        ui.add_space(SECTION_GAP);
-        ui.horizontal(|ui| {
-            ui.label(caption(tr("Channels")));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(tr("Add channel"), |ui| {
-                    for channel in Channel::ALL {
-                        if !set.has_channel(channel) && ui.button(tr(channel.label())).clicked() {
-                            app.run("textureSet.channel.add", json!({"ts": set_index, "channel": channel.id()}));
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
-
-        for (channel, format) in &set.channels {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(channel.label())).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Base color can't be removed: its × room stays, so every format ends on one column
-                    if *channel == Channel::BaseColor {
-                        ui.allocate_exact_size(vec2(CHANNEL_REMOVE_SIZE, CHANNEL_REMOVE_SIZE), Sense::hover());
-                    } else if icon_button(ui, ic::X, tr("Remove channel"), false, CHANNEL_REMOVE_SIZE).clicked() {
-                        app.run("textureSet.channel.remove", json!({"ts": set_index, "channel": channel.id()}));
-                    }
-                    ui.label(RichText::new(format.label()).color(tokens.text_dim));
-                });
-            });
-        }
-
-        ui.add_space(CHANNEL_SETTINGS_GAP);
-        let mut height_strength = set.height_strength;
-        if let Some(merge) = slider_edit(ui, tr("Height to normal strength"), &mut height_strength, HEIGHT_STRENGTH_RANGE, 2) {
-            app.run("textureSet.settings", json!({"ts": set_index, "heightStrength": height_strength, "merge": merge}));
-        }
-
-        let directx = app.session.doc.project.normal_format == texturecraft_engine::core::NormalFormat::DirectX;
-        combo(ui, tr("Normal map format"), if directx { "DirectX" } else { "OpenGL" }, |ui| {
-            for (id, label, on) in [("openGl", "OpenGL", !directx), ("directX", "DirectX", directx)] {
-                if ui.selectable_label(on, label).clicked() && !on {
-                    app.run("textureSet.settings", json!({"ts": set_index, "normalFormat": id}));
-                }
-            }
-        })
-        .on_hover_text(tr(
-            "For the whole project: how normal map images set as mesh maps are read (set them again after a change), and the default for export",
-        ));
-
-        ui.add_space(SECTION_GAP);
-        ui.horizontal(|ui| {
-            ui.label(caption(tr("Mesh maps")));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tr("Bake Mesh Maps")).clicked() {
-                    app.ui.mode = crate::state::Mode::Baking;
-                }
-            });
-        });
-        for map in BakedMap::ALL {
-            let present = app.session.doc.baked.get(&set_index).is_some_and(|baked| baked.maps.contains_key(&map));
-            let row = ui.horizontal(|ui| {
-                let (swatch, _) = ui.allocate_exact_size(vec2(MESH_MAP_SWATCH_SIZE, MESH_MAP_SWATCH_SIZE), Sense::hover());
-                ui.painter().rect_filled(swatch, MESH_MAP_SWATCH_RADIUS, if present { mesh_map_color(map) } else { tokens.button });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(tr(crate::i18n::baked_map_label(map))).strong());
-                    ui.label(
-                        RichText::new(if present { format!("{}_{}", set.name, map.id()) } else { tr("Missing (bake to create)").into() })
-                            .size(MESH_MAP_FILE_TEXT_SIZE)
-                            .color(tokens.text_dim),
-                    );
-                });
-
-                // An image resource instead of a bake, or no map
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button(RichText::new(ic::DOTS_THREE).size(MESH_MAP_MENU_ICON_SIZE), |ui| {
-                        if let Some(name) = image_menu(app, ui) {
-                            app.run("textureSet.meshMap.set", json!({"ts": set_index, "map": map.id(), "image": name}));
-                        }
-                        ui.separator();
-                        if ui.add_enabled(present, egui::Button::new(tr("Clear"))).clicked() {
-                            app.run("textureSet.meshMap.clear", json!({"ts": set_index, "map": map.id()}));
-                            ui.close();
-                        }
-                    });
-                });
-            });
-
-            // A shelf image dropped on the row becomes this mesh map
-            let response = row.response.interact(Sense::hover()).on_hover_text(tr("Drop an image from the Assets panel here to use it as this mesh map"));
-            if let Some(name) = image_drop(ui, &response) {
-                app.run("textureSet.meshMap.set", json!({"ts": set_index, "map": map.id(), "image": name}));
-            }
-        }
-    });
+    crate::texture_set_settings::show(app, ui);
 }
 
 /// Menu listing the decoded image resources with a name filter and thumbnails, then Import...: the
@@ -2960,11 +2743,13 @@ mod layer_layout_tests {
             for level in 0..=14 {
                 for preview in [18.0, 21.6, 28.0] {
                     let indent = effect_row_indent(width, level, preview);
-                    let eye_right = 7.0 + indent + 16.0;
-                    let preview_left = 7.0 + indent + 22.0;
-                    let name_left = preview_left + preview + 8.0;
+                    let eye_right = ROW_LEFT_PADDING + indent + EYE_SIZE;
+                    let preview_left = ROW_LEFT_PADDING + indent + EYE_COLUMN_WIDTH;
+                    let name_left = preview_left + preview + THUMBNAIL_GAP;
+                    let name_end = width - ROW_CONTROL_GAP - EFFECT_REMOVE_WIDTH - ROW_RIGHT_PADDING;
+
                     assert!(eye_right < preview_left);
-                    assert!(name_left + 20.0 <= width - 6.0 + 0.001);
+                    assert!(name_left + MIN_NAME_WIDTH <= name_end + 0.001, "width {width}, level {level}, preview {preview}");
                 }
             }
         }

@@ -1222,12 +1222,7 @@ fn panel_header_snapshots() {
         save(&mut harness, &output_dir, &format!("panel-header-{name}"));
     }
     harness.state_mut().ui.prefs.brightness = Brightness::MediumDark;
-    let close = harness
-        .get_all_by_label("Close Panel")
-        .map(|node| node.rect())
-        .filter(|rect| rect.min.x > 1200.0)
-        .max_by(|a, b| a.min.y.total_cmp(&b.min.y))
-        .expect("the Properties header's close button");
+    let close = harness.get_by_role_and_label(egui::Role::Button, "Close Properties - Fill").rect();
     harness.hover_at(close.center());
     save(&mut harness, &output_dir, "panel-header-close-hovered");
 }
@@ -1301,12 +1296,7 @@ fn default_layout_snapshots() {
         save(&mut harness, &output_dir, &format!("default-layout-{name}"));
     }
     harness.state_mut().ui.prefs.brightness = Brightness::MediumDark;
-    let properties_close = harness
-        .get_all_by_label("Close Panel")
-        .map(|node| node.rect())
-        .filter(|rect| rect.min.x > 1200.0)
-        .max_by(|a, b| a.min.y.total_cmp(&b.min.y))
-        .expect("the Properties header's close button");
+    let properties_close = harness.get_by_role_and_label(egui::Role::Button, "Close Properties - Fill").rect();
     harness.hover_at(egui::pos2(properties_close.center().x - 120.0, properties_close.min.y - 6.0));
     save(&mut harness, &output_dir, "default-layout-split-hovered");
 }
@@ -3517,20 +3507,6 @@ fn paint_tool_properties_snapshots() {
     tool.brush = default_brush;
     tool.values = default_values;
 
-    // The top bar has labels of the same names: Properties is the rightmost
-    let in_properties = |harness: &Harness<'_, TextureCraftApp>, label: &str| {
-        harness.get_all_by_label(label).map(|node| node.rect().center()).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
-    };
-
-    harness.get_all_by_label("Particles").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().scroll_to_me();
-    harness.run_steps(3);
-    let at = in_properties(&harness, "Particles");
-    harness.hover_at(at);
-    for pressed in [true, false] {
-        harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        harness.run_steps(2);
-    }
-
     let themes = std::env::var_os("TC_UI_THEMES").is_some();
     let shoot = |harness: &mut Harness<'_, TextureCraftApp>, name: &str| {
         save(harness, &output_dir, name);
@@ -3573,7 +3549,7 @@ fn paint_tool_properties_snapshots() {
     open(&mut harness, egui::Role::ComboBox, "Tangent | Wrap");
     shoot(&mut harness, "paint-alignment-open");
     close(&mut harness);
-    harness.get_all_by_label("Particles").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().scroll_to_me();
+    harness.get_by_role_and_label(egui::Role::Slider, "Stamp depth").scroll_to_me();
     harness.run_steps(6);
     shoot(&mut harness, "paint-brush-scrolled");
 
