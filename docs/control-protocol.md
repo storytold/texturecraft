@@ -190,6 +190,12 @@ through `tool.brush` too and come back with it: `angleFade` (`[from, to]` in deg
 `minSize`. Setting `sizePressure` to `false` removes pen-pressure scaling. In 3D, `jitterSize`
 still varies stamp size independently.
 
+`tool.variant.{cloneRelative, cloneAbsolute, pathAlong, pathFilled}` select a tool in one of the
+variants the tool shelf lists (aligned / fixed clone source, the Path tool painting along its
+curve / filling it); `tool.variants` returns the variant each of those tools is in. While a
+`tool.path` outline is closed and filled, it stays closed after `commit` or `clear`, so the next
+path fills too (`fill: false` or `closed: false` ends that).
+
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets
 (at first every set shares them). Each set keeps its own enabled mesh-map checkboxes and Include in

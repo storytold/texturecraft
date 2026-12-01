@@ -163,10 +163,12 @@ pub(crate) fn host_canvas(ctx: &egui::Context, id: egui::Id) {
     craft_ui::runtime::focus::host_canvas(ctx, id, KEYS);
 }
 
-/// The widget that has the keyboard, the 3D and 2D views left out: a focused view leaves the keyboard to
-/// TextureCraft's shortcuts, as with nothing focused.
+/// The widget that has the keyboard; the 3D and 2D views and a click-focused shelf tool leave keys to the shortcuts, so they count as none
 pub(crate) fn focused_widget(ctx: &egui::Context) -> Option<egui::Id> {
     use crate::viewport::{view_2d_id, view_3d_id};
+    if crate::tool_variant_menu::click_focused(ctx) {
+        return None;
+    }
     ctx.memory(|memory| memory.focused()).filter(|focused| ![view_3d_id(), view_2d_id()].contains(focused))
 }
 

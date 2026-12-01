@@ -26,6 +26,8 @@ use crate::{Document, EngineError, Result, Session, cmd};
 
 /// Control points kept at most.
 pub const MAX_PATH_POINTS: usize = 4096;
+/// Control points an outline needs to enclose an area
+pub(crate) const MIN_AREA_POINTS: usize = 3;
 /// Bytes of tiles the path cache's snapshots may hold (plus the edited path's); the oldest go
 /// first.
 const CACHE_BYTES: usize = 256 << 20;
@@ -123,16 +125,23 @@ impl PathState {
         self.selected
     }
 
+    /// Whether a new path paints a preview: it has points, and a filled outline has enough to enclose an area
+    fn has_preview(&self) -> bool {
+        !(self.points.is_empty() || self.closed && self.fill && self.points.len() < MIN_AREA_POINTS)
+    }
+
     /// The same curve (points, open or closed, filled, view) as `other`
     fn same_curve(&self, other: &PathState) -> bool {
         (&self.points, self.corner_flags(), self.closed, self.fill, self.uv) == (&other.points, other.corner_flags(), other.closed, other.fill, other.uv)
     }
 
-    /// Empty the tool for the next path: no points, open, nothing selected or edited
+    /// Empty the tool for the next path: no points, open unless it was filling, nothing selected or edited
     pub fn clear(&mut self) {
         self.points.clear();
         self.corners.clear();
-        self.closed = false;
+
+        // Filling is a tool mode (Filled path): a filled outline stays closed for the next path
+        self.closed = self.closed && self.fill;
         self.selected = None;
         self.editing = None;
         self.edited = false;
@@ -148,7 +157,9 @@ impl PathState {
                 self.corners.remove(i);
             }
         }
-        if self.closed && self.points.len() < 3 {
+
+        // A filled path keeps its mode below three points, so adding them back fills again
+        if self.closed && !self.fill && self.points.len() < MIN_AREA_POINTS {
             self.closed = false;
         }
     }
@@ -289,7 +300,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "tool.path",
             "Path",
             ["Tools"],
-            Some("7"),
+            Some("3"),
             "{points?: [[x,y],...] viewport pixels on the mesh | uvPoints?: [[u,v],...], corners?: [bool,...] up to one per point (true: the curve turns sharply there; missing entries are smooth; applies to supplied points or the current curve), viewport?: [w,h], closed?, fill?, commit?: bool, clear?: bool} — selects the Path tool and edits its curve; commit adds the path to the selected path sublayer (or a new one), painted with the current brush or filled when closed and filled. While a stored path is edited (path.edit), changes repaint it at once",
             always,
             path
@@ -685,8 +696,9 @@ impl Session {
             return Ok(false);
         }
 
+        // Borrowed: this runs every frame, and a clone would copy the stored points and paint settings
         let stored = match self.tool.path.editing {
-            Some((effect_id, index)) => match self.paths(effect_id).and_then(|paths| paths.get(index)).cloned() {
+            Some((effect_id, index)) => match self.paths(effect_id).and_then(|paths| paths.get(index)) {
                 Some(shape) => Some((effect_id, index, shape)),
                 None => {
                     self.stop_path_edit();
@@ -701,7 +713,7 @@ impl Session {
         }
 
         if self.tool.path.points.is_empty() {
-            if let Some((effect, index, _)) = stored {
+            if let Some((effect_id, index, _)) = stored {
                 if self.path_draft.is_some() {
                     self.cancel_path();
                 } else {
@@ -709,10 +721,10 @@ impl Session {
                         &crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string()),
                         self.tool.path.edited,
                         |session| {
-                            if let Some(Effect { kind: EffectKind::Path(paths), .. }) = session.doc.project.effect_mut(effect) {
+                            if let Some(Effect { kind: EffectKind::Path(paths), .. }) = session.doc.project.effect_mut(effect_id) {
                                 paths.remove(index);
                             }
-                            session.render_paths(effect)
+                            session.render_paths(effect_id)
                         },
                     )?;
                     self.cancel_path();
@@ -724,18 +736,28 @@ impl Session {
         }
 
         let path = &self.tool.path;
-        if path.closed && path.fill && path.points.len() < 3 {
-            return Ok(false);
+        if !path.has_preview() {
+            // Display settings changed during the preview are not undo steps, so they outlive it
+            if let Some(draft) = &mut self.path_draft {
+                draft.base.project.display = self.doc.project.display.clone();
+            }
+
+            // Nothing fills yet, so the preview goes, and the tool must not keep pointing at it
+            let removed = self.remove_draft_preview();
+            if removed {
+                self.tool.path.editing = None;
+            }
+            return Ok(removed);
         }
 
-        let Some((eid, index, stored)) = stored else { return self.start_path_draft(viewport) };
+        let Some((effect_id, index, stored)) = stored else { return self.start_path_draft(viewport) };
 
-        if self.same_as_stored(&stored) {
+        if self.same_as_stored(stored) {
             return Ok(false);
         }
 
         let shape = self.path_shape(self.camera, viewport);
-        let (painted, before) = self.repaint_path(eid, index, shape)?;
+        let (painted, before) = self.repaint_path(effect_id, index, shape)?;
         match &mut self.path_draft {
             Some(draft) => draft.painted = painted,
             None => {
@@ -839,6 +861,12 @@ impl Session {
 
         self.path_checkpoint();
         self.tool.path.remove_selected();
+
+        // A stored path opens instead, so it stays paintable; a new path's preview also counts as edited, so the draft tells them apart
+        let stored = self.tool.path.editing.is_some() && self.path_draft.is_none();
+        if stored && self.tool.path.points.len() < MIN_AREA_POINTS {
+            self.tool.path.closed = false;
+        }
     }
 
     /// Make a point a corner or smooth again, with point undo; false when nothing changed
@@ -901,8 +929,12 @@ impl Session {
             return 0;
         }
 
-        let (point_steps, clears_path) = self.path_steps_before_document(true);
-        let cancel_draft = self.path_draft.is_some() && !clears_path;
+        let (point_steps, clears_path, restored) = self.path_steps_before_document(true);
+
+        // Undoing a new path's points can add or remove its preview, which decides whether there is one left to cancel
+        let stored = self.tool.path.editing.is_some() && self.path_draft.is_none();
+        let preview_remains = restored.filter(|_| !stored).map_or(self.path_draft.is_some(), PathState::has_preview);
+        let cancel_draft = preview_remains && !clears_path;
         document_steps.saturating_add(point_steps).saturating_add(usize::from(cancel_draft))
     }
 
@@ -916,10 +948,10 @@ impl Session {
         document_steps.saturating_add(self.path_steps_before_document(false).0)
     }
 
-    /// Count pending point steps and whether their last step clears the path
-    fn path_steps_before_document(&self, back: bool) -> (usize, bool) {
+    /// Count pending point steps, whether their last step clears the path, and the curve that step restores
+    fn path_steps_before_document(&self, back: bool) -> (usize, bool, Option<&PathState>) {
         if self.tool.tool != Tool::Path {
-            return (0, false);
+            return (0, false, None);
         }
 
         let states = if back { &self.path_steps.0 } else { &self.path_steps.1 };
@@ -934,13 +966,13 @@ impl Session {
 
             // Restoring an empty curve cancels the draft and clears point history in the same step
             if state.points.is_empty() {
-                return (steps, true);
+                return (steps, true, Some(state));
             }
 
             current = state;
         }
 
-        (steps, false)
+        (steps, false, (steps > 0).then_some(current))
     }
 
     /// Undo (`back`) or redo a point change and repaint before returning; failure preserves the curve and history
@@ -993,14 +1025,21 @@ impl Session {
 
     /// Stop editing a stored path (its changes are already applied) and clear the tool; a new path's preview is removed
     pub fn stop_path_edit(&mut self) {
-        if let Some(draft) = self.path_draft.take() {
-            let preview = std::mem::replace(&mut self.doc, draft.base);
-            self.changed_without_history(&preview);
-        }
+        self.remove_draft_preview();
         if self.tool.path.editing.is_some() {
             self.tool.path.clear();
         }
         self.path_steps = Default::default();
+    }
+
+    /// Take a new path's preview out of the document; false without one
+    fn remove_draft_preview(&mut self) -> bool {
+        let Some(draft) = self.path_draft.take() else { return false };
+
+        let preview = std::mem::replace(&mut self.doc, draft.base);
+        self.changed_without_history(&preview);
+        self.leave_missing_target(&preview);
+        true
     }
 
     /// The selected path sublayer, or a new one on the selected paint layer's content or mask
@@ -1258,7 +1297,7 @@ impl Session {
             return Err(EngineError::Other("the path has no points: click the surface to add some".into()));
         }
 
-        if fill && pts.len() < 3 {
+        if fill && pts.len() < MIN_AREA_POINTS {
             return Err(EngineError::Other("a filled path needs at least three points".into()));
         }
 

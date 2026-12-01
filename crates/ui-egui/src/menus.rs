@@ -5,6 +5,7 @@
 use egui::{Key, Modifiers, class::HasClasses as _};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
+use texturecraft_engine::tool_variant::ToolVariant;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -193,8 +194,11 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
         return app.session.project_open || !ui_needs_project(id);
     }
 
-    // Scripts may pick any tool, but the shelf and its shortcuts offer only those that can act
-    let tool = id.strip_prefix("tool.").and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id));
+    // Scripts may pick any tool, but the shelf and its shortcuts offer only those that can act, in any of their variants
+    let tool = id
+        .strip_prefix("tool.")
+        .and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id))
+        .or_else(|| ToolVariant::from_command_id(id).map(ToolVariant::tool));
     if tool.is_some_and(|tool| !app.session.tool_usable(tool)) {
         return false;
     }
@@ -297,6 +301,9 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 }
 
+/// The least width of a menu's list, in points
+const MENU_WIDTH: f32 = 220.0;
+
 /// The menus, then the mode label at the right of `ui` (the strip `titlebar::show` lays out).
 pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let tk = Tokens::get(ui.ctx());
@@ -304,7 +311,7 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         for top in TOP {
             ui.menu_button(tr(top), |ui| {
-                ui.set_min_width(220.0);
+                ui.set_min_width(MENU_WIDTH);
                 let mut current_sub: Option<&str> = None;
                 let items: Vec<Item> = CATALOG.iter().filter(|i| i.menu == top).copied().collect();
                 for item in &items {
@@ -353,6 +360,15 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             ui.label(egui::RichText::new(mode).size(11.0).color(tk.text_dim));
         });
     });
+}
+
+/// The Window > Views entries as a list of their own
+pub(crate) fn view_items(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
+    ui.set_min_width(MENU_WIDTH);
+    let ctx = ui.ctx().clone();
+    for item in CATALOG.iter().filter(|item| item.menu == "Window" && item.sub == Some("Views")) {
+        menu_item(app, &ctx, ui, item);
+    }
 }
 
 /// The check mark an item shows: view items, toolbars and Hide UI (None: not checkable)
@@ -502,6 +518,7 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let picker_open = crate::color_picker::open_window(ctx).is_some();
 
     let nothing_focused = !crate::framework::widget_has_keyboard(ctx);
+    let shelf_has_alt_down = crate::tool_variant_menu::click_focused(ctx);
 
     // A dialog closes on Escape itself
     let modal_open = ctx.memory(|memory| memory.top_modal_layer().is_some());
@@ -532,7 +549,20 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             set_list_keys = (input.consume_key(Modifiers::NONE, Key::F2), menu);
         }
 
+        // A shelf tool a click focused keeps Alt+Down for its variants (`tool_variant_menu::click_focused`)
+        let shelf_keys: Vec<_> = if shelf_has_alt_down {
+            // Only the chord the shelf reads (`consume_key(ALT, ArrowDown)`): Ctrl+Alt+Down stays with its shortcut
+            let (alt_down, rest) = input
+                .events
+                .drain(..)
+                .partition(|event| matches!(event, egui::Event::Key { key: Key::ArrowDown, modifiers, .. } if modifiers.matches_logically(Modifiers::ALT)));
+            input.events = rest;
+            alt_down
+        } else {
+            Vec::new()
+        };
         let commands = app.bindings.dispatch(input);
+        input.events.extend(shelf_keys);
         for copy in copies {
             if !input.events.contains(&copy) {
                 input.events.push(copy);

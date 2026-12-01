@@ -22,10 +22,10 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("tool.paint", "Paint", ["Tools"], Some("1"), "{}", always, |s, _| set_tool(s, Tool::Paint)),
         cmd!("tool.eraser", "Eraser", ["Tools"], Some("2"), "{}", always, |s, _| set_tool(s, Tool::Eraser)),
-        cmd!("tool.projection", "Projection", ["Tools"], Some("3"), "{}", always, |s, _| set_tool(s, Tool::Projection)),
-        cmd!("tool.polygonFill", "Polygon fill", ["Tools"], Some("4"), "{}", always, |s, _| set_tool(s, Tool::PolygonFill)),
-        cmd!("tool.smudge", "Smudge", ["Tools"], Some("5"), "{}", always, |s, _| set_tool(s, Tool::Smudge)),
-        cmd!("tool.clone", "Clone", ["Tools"], Some("6"), "{}", always, |s, _| set_tool(s, Tool::Clone)),
+        cmd!("tool.projection", "Projection", ["Tools"], Some("4"), "{}", always, |s, _| set_tool(s, Tool::Projection)),
+        cmd!("tool.polygonFill", "Polygon fill", ["Tools"], Some("5"), "{}", always, |s, _| set_tool(s, Tool::PolygonFill)),
+        cmd!("tool.smudge", "Smudge", ["Tools"], Some("6"), "{}", always, |s, _| set_tool(s, Tool::Smudge)),
+        cmd!("tool.clone", "Clone", ["Tools"], Some("7"), "{}", always, |s, _| set_tool(s, Tool::Clone)),
         cmd!("tool.colorPicker", "Material picker", ["Tools"], Some("P"), "{}", always, |s, _| set_tool(s, Tool::ColorPicker)),
         cmd!(
             "tool.geometryMask",

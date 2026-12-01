@@ -3697,3 +3697,142 @@ fn export_window_snapshots() {
     harness.state_mut().ui.export.tab = 2;
     save(&mut harness, &output_dir, &format!("ep-list-{theme}"));
 }
+
+/// The shelf button of the tool named `name`, with or without its shortcut after it
+fn shelf_button(harness: &Harness<'_, TextureCraftApp>, name: &str) -> egui::Rect {
+    let named = |label: &str| label == name || label.strip_prefix(name).is_some_and(|rest| rest.starts_with(" ("));
+    harness.get_all_by_role(egui::Role::Button).find(|node| node.accesskit_node().label().is_some_and(|label| named(&label))).unwrap().rect()
+}
+
+/// A press and release at `position`, each in its own frame, as a hand clicks
+fn click_at(harness: &mut Harness<'_, TextureCraftApp>, position: egui::Pos2) {
+    harness.hover_at(position);
+    harness.run_steps(1);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        harness.run_steps(1);
+    }
+    harness.run_steps(2);
+}
+
+/// Opens a shelf button's variant menu: one click selects its tool if another is in hand, the next opens the menu
+fn open_variants(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
+    let named = |label: &str| label == name || label.strip_prefix(name).is_some_and(|rest| rest.starts_with(" ("));
+    let button = harness.get_all_by_role(egui::Role::Button).find(|node| node.accesskit_node().label().is_some_and(|label| named(&label))).unwrap();
+    let (rect, selected) = (button.rect(), button.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True));
+    if !selected {
+        click_at(harness, rect.center());
+    }
+    click_at(harness, rect.center());
+}
+
+/// The corner arrow of a shelf button: a point inside its lower-right corner
+fn arrow_of(button: egui::Rect) -> egui::Pos2 {
+    const ARROW_INSET_POINTS: f32 = 3.0;
+    button.right_bottom() - egui::vec2(ARROW_INSET_POINTS, ARROW_INSET_POINTS)
+}
+
+/// The shelf's variant arrows, menus, picked and greyed badges, the Baking shelf, the smallest window and the Views list; `TC_UI_THEMES` adds dark and light
+#[test]
+#[ignore]
+fn tool_variant_snapshots() {
+    // Enough frames for egui's tooltip delay to pass
+    const TOOLTIP_FRAMES: usize = 60;
+
+    let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&output_dir).unwrap();
+
+    let mut themes = vec![(Brightness::MediumDark, "medium")];
+    if std::env::var_os("TC_UI_THEMES").is_some() {
+        themes.extend([(Brightness::Dark, "dark"), (Brightness::Light, "light")]);
+    }
+    for (brightness, theme) in themes {
+        let session = texturecraft_engine::sample_session(256, 64).unwrap();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1600.0, 960.0))
+            .with_pixels_per_point(1.0)
+            .wgpu()
+            .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+            .build_eframe(|cc| TextureCraftApp::new(cc, session));
+        harness.state_mut().ui.prefs.language = "en".into();
+        harness.state_mut().ui.prefs.brightness = brightness;
+        harness.run_steps(4);
+        let shot = |harness: &mut Harness<'_, TextureCraftApp>, name: &str| save_with_pointer(harness, &output_dir, &format!("variants-{name}-{theme}"));
+
+        harness.hover_at(AWAY_FROM_TILES);
+        shot(&mut harness, "shelf");
+        let clone = shelf_button(&harness, "Clone");
+        harness.hover_at(arrow_of(clone));
+        shot(&mut harness, "arrow-hover");
+
+        // Each tool's menu with its second row hovered
+        for (tool, hovered) in [("Clone", "Clone (absolute source)"), ("Path", "Filled path")] {
+            open_variants(&mut harness, tool);
+            let row = harness.get_by_role_and_label(egui::Role::RadioButton, hovered).rect();
+            harness.hover_at(row.center());
+            shot(&mut harness, &format!("menu-{}", tool.to_lowercase()));
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(3);
+        }
+
+        // The absolute clone source picked: the shelf shows its icon, lit and with its tooltip
+        open_variants(&mut harness, "Clone");
+        harness.get_by_role_and_label(egui::Role::RadioButton, "Clone (absolute source)").click();
+        harness.run_steps(3);
+        harness.hover_at(clone.center());
+        harness.run_steps(TOOLTIP_FRAMES);
+        shot(&mut harness, "clone-picked");
+        harness.hover_at(AWAY_FROM_TILES);
+        harness.run_steps(3);
+
+        // The other variant picked: both badges at rest
+        open_variants(&mut harness, "Path");
+        harness.get_by_role_and_label(egui::Role::RadioButton, "Filled path").click();
+        harness.run_steps(3);
+        harness.hover_at(AWAY_FROM_TILES);
+        shot(&mut harness, "all-variants");
+
+        // The top bar, wide enough to show all its controls: Filled path stands for the path Fill button
+        harness.set_size(egui::vec2(2600.0, 960.0));
+        for tool in [texturecraft_engine::Tool::Clone, texturecraft_engine::Tool::Path] {
+            harness.state_mut().session.tool.tool = tool;
+            harness.run_steps(4);
+            shot(&mut harness, &format!("topbar-{}", tool.id()));
+        }
+        harness.set_size(egui::vec2(1600.0, 960.0));
+        harness.run_steps(4);
+
+        // Painting tools can't act on a fill layer's content: their buttons grey out with the badges
+        let session = &mut harness.state_mut().session;
+        let fill = texturecraft_engine::execute(session, "layer.add.fill", &serde_json::json!({})).unwrap()["layer"].as_u64().unwrap();
+        texturecraft_engine::execute(session, "layer.select", &serde_json::json!({"layer": fill, "target": "content"})).unwrap();
+        shot(&mut harness, "disabled");
+
+        harness.state_mut().ui.mode = Mode::Baking;
+        shot(&mut harness, "baking");
+        harness.state_mut().ui.mode = Mode::Painting;
+
+        // The smallest window: the Path menu stays on screen
+        harness.set_size(egui::vec2(1280.0, 720.0));
+        harness.run_steps(4);
+        open_variants(&mut harness, "Path");
+        shot(&mut harness, "menu-small-window");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+
+        // A right click on the shelf: the Views list
+        let paint = shelf_button(&harness, "Paint");
+        for pressed in [true, false] {
+            harness.hover_at(paint.center());
+            harness.event(egui::Event::PointerButton {
+                pos: paint.center(),
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run_steps(1);
+        }
+        harness.run_steps(3);
+        shot(&mut harness, "views-list");
+    }
+}

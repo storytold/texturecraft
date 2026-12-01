@@ -1252,20 +1252,25 @@ impl Session {
         // Layers picked together belong to the stack they were picked in
         self.multi.clear();
         self.invalidate_changed(other);
+        self.leave_missing_target(other);
+    }
 
-        // An undone add or duplicate takes the selected effect away
+    /// Move the selection off an effect or mask that `other` had and the current document does not
+    pub(crate) fn leave_missing_target(&mut self, other: &Document) {
+        // An undone add or duplicate, or a removed path preview, takes the selected effect away
         if let StackTarget::Effect(effect_id) = self.target
             && self.doc.project.effect(effect_id).is_none()
         {
-            let previous_project = &other.project;
-            let content = previous_project
+            let previous = &other.project;
+            let was_content = previous
                 .effect(effect_id)
-                .and_then(|(owner, _)| previous_project.layers.get(&owner))
+                .and_then(|(owner, _)| previous.layers.get(&owner))
                 .is_some_and(|layer| layer.content_effects.iter().any(|effect| effect.id == effect_id));
-            self.target = if content { StackTarget::Content } else { StackTarget::Mask };
+            self.target = if was_content { StackTarget::Content } else { StackTarget::Mask };
         }
 
-        let has_mask = self.selected_layer().and_then(|lid| self.doc.project.layer(self.doc.project.mask_owner(lid)).ok()).is_some_and(|l| l.mask.is_some());
+        let has_mask =
+            self.selected_layer().and_then(|id| self.doc.project.layer(self.doc.project.mask_owner(id)).ok()).is_some_and(|layer| layer.mask.is_some());
         if self.target == StackTarget::Mask && !has_mask {
             self.target = StackTarget::Content;
         }

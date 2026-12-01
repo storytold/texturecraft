@@ -68,8 +68,8 @@ fn a_fill_layer_greys_the_paint_tools_and_shows_its_own_properties() {
     select_fill_content(&mut harness, Tool::PolygonFill);
 
     assert!(shelf_button_disabled(&harness, "Paint (1)"));
-    assert!(shelf_button_disabled(&harness, "Polygon fill (4)"));
-    assert!(!shelf_button_selected(&harness, "Polygon fill (4)"), "the equipped tool doesn't show as selected while greyed");
+    assert!(shelf_button_disabled(&harness, "Polygon fill (5)"));
+    assert!(!shelf_button_selected(&harness, "Polygon fill (5)"), "the equipped tool doesn't show as selected while greyed");
     assert!(!shelf_button_disabled(&harness, "Geometry mask (8)"));
     assert!(shows_text(&harness, "Properties - Fill"), "a fill layer shows its fill whatever the tool");
     assert!(!shows_text(&harness, "Size"), "a tool that can't act leaves the top bar");
@@ -155,7 +155,7 @@ fn bake_painting_turns_on_the_shelf_paint_tool() {
     assert!(harness.state().ui.bake_paint_brush.on, "the high poly allows bake painting");
     assert!(!shelf_button_disabled(&harness, "Paint (1)"), "Paint is the bake brush while it paints");
     assert!(shelf_button_disabled(&harness, "Eraser (2)"));
-    assert!(shelf_button_disabled(&harness, "Polygon fill (4)"));
+    assert!(shelf_button_disabled(&harness, "Polygon fill (5)"));
 }
 
 #[test]
@@ -174,10 +174,10 @@ fn baking_keeps_three_greyed_tools_and_rendering_none() {
     harness.state_mut().ui.mode = Mode::Baking;
     harness.run_steps(4);
 
-    for label in ["Paint (1)", "Eraser (2)", "Polygon fill (4)"] {
+    for label in ["Paint (1)", "Eraser (2)", "Polygon fill (5)"] {
         assert!(shelf_button_disabled(&harness, label), "{label}");
     }
-    assert!(harness.query_by_label("Path (7)").is_none());
+    assert!(harness.query_by_label("Path (3)").is_none());
 
     harness.state_mut().ui.mode = Mode::Rendering;
     harness.run_steps(4);
@@ -291,8 +291,8 @@ fn clone_and_smudge_are_offered_for_a_layer_mask() {
     session.tool.tool = Tool::Smudge;
     harness.run_steps(4);
 
-    assert!(!shelf_button_disabled(&harness, "Smudge (5)"));
-    assert!(!shelf_button_disabled(&harness, "Clone (6)"));
-    assert!(shelf_button_selected(&harness, "Smudge (5)"));
+    assert!(!shelf_button_disabled(&harness, "Smudge (6)"));
+    assert!(!shelf_button_disabled(&harness, "Clone (7)"));
+    assert!(shelf_button_selected(&harness, "Smudge (6)"));
     assert!(shows_text(&harness, "Size"), "the brush controls stay in the top bar");
 }
