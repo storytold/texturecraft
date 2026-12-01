@@ -246,6 +246,7 @@ impl Session {
             resources: BTreeMap::new(),
             graphs: pf.graphs,
             strokes: pf.strokes,
+            painted_regions: Default::default(),
         };
 
         let label = src.project.texture_sets.first().map(|t| t.name.clone()).unwrap_or_default();

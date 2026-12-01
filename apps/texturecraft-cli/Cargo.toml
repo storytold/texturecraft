@@ -6,6 +6,14 @@ edition.workspace = true
 license.workspace = true
 build = "build.rs"
 
+[lib]
+name = "texturecraft_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "texturecraft-cli"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 
@@ -17,9 +25,13 @@ serde_json = { workspace = true }
 # Free memory, to size how many projects `import <folder> --jobs` converts at once.
 sysinfo = { workspace = true }
 tokio = { workspace = true }
+thiserror = { workspace = true }
+clap = { workspace = true }
 
 [dev-dependencies]
 image = { workspace = true }
+clap_complete = { workspace = true }
+clap_mangen = { workspace = true }
 
 [build-dependencies]
 winresource = "0.1"

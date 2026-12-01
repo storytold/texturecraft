@@ -7,8 +7,8 @@
 //! [`stencil`] on the view; [`commit`] blends the finished stroke into layer pixels. Clone and smudge
 //! strokes carry channel values ([`pickup`]) instead of painting the tool's material.
 //! [`path`] samples the Path tool's curves and lasso coverage, and curves on the mesh that strokes follow; [`ribbon`]
-//! lays a brush's shape along such a curve as a band; [`particles`] runs the particle
-//! brush; [`alphas`] is the built-in library of procedural brush alphas and [`presets`] the built-in
+//! lays a brush's shape along such a curve as a band; [`particles`] runs the particles of recorded strokes for
+//! their replay. [`alphas`] is the built-in library of procedural brush alphas and [`presets`] the built-in
 //! brush presets; [`text`] draws text for text alphas and decals.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -31,9 +31,7 @@ pub mod text;
 pub mod visibility;
 
 pub use alpha_params::AlphaParams;
-pub use brush::{
-    Alignment, BrushAlpha, BrushSettings, FULL_TURN_DEGREES, MAX_RADIAL_COPIES, Particles, Shape, StampBlending, Symmetry, image_alpha, pressure_scale,
-};
+pub use brush::{Alignment, BrushAlpha, BrushSettings, FULL_TURN_DEGREES, MAX_RADIAL_COPIES, Shape, StampBlending, Symmetry, image_alpha, pressure_scale};
 pub use commit::{ChannelTexels, CommitSource, Staging, TexelFn, commit_coverage, commit_layer, commit_layer_texels, commit_mask, commit_mask_texels};
 pub use jitter::SeededJitter;
 pub use path::{CurveSpot, Lasso, SpaceCurve, SpacePiece, spline, spline_segments, spline_segments_with_corners, spline_with_corners};

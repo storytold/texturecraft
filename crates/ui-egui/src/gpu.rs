@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use rayon::prelude::*;
 use texturecraft_engine::compose::{DisplayKind, ImageRes, display_tile_bytes, kinds_for};
-use texturecraft_engine::core::{BakedMap, Channel, LayerId};
+use texturecraft_engine::core::{AoMixing, BakedMap, Channel, LayerId};
 use texturecraft_engine::geom::{Mesh, glam::Vec2};
 use texturecraft_engine::session::ReleasedDab;
 use texturecraft_engine::{Session, ViewMode};
@@ -35,6 +35,12 @@ use texturecraft_render::gpu_quick_mask::{QuickMaskAlpha, QuickMaskOverlay};
 use crate::bake_scene::{BakeSceneLink, CageUpload};
 use crate::i18n::n_;
 
+mod composite_submission;
+#[cfg(not(target_arch = "wasm32"))]
+mod underlay;
+
+use composite_submission::CompositeSubmission;
+
 /// Content shown through the aux texture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AuxView {
@@ -51,14 +57,25 @@ pub enum AuxView {
 /// A texture set's texels across and down, and its mesh material.
 pub type SetLayout = ((u32, u32), usize);
 
-/// A viewport composite belongs to one document state and display size.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CompositeKey {
-    mesh: u64,
-    revision: u64,
-    size: (u32, u32),
-    shift: u32,
-}
+mod composite_key;
+mod composite_work;
+#[cfg(not(target_arch = "wasm32"))]
+mod device_stroke;
+mod lit_environment;
+mod mask_preview;
+mod set_compositor;
+#[cfg(not(target_arch = "wasm32"))]
+mod viewport_brush_device;
+
+use composite_key::CompositeKey;
+use composite_work::CompositeWork;
+#[cfg(not(target_arch = "wasm32"))]
+use device_stroke::DeviceStroke;
+use lit_environment::LitEnvironment;
+use mask_preview::MaskPreview;
+use set_compositor::SetCompositor;
+#[cfg(not(target_arch = "wasm32"))]
+use viewport_brush_device::ViewportBrushDevice;
 
 /// The low poly's hard edges without a UV seam (vertex pairs) per material
 pub type MissingSeamEdges = Vec<Vec<(u32, u32)>>;
@@ -80,9 +97,7 @@ pub struct SceneSync {
     cpu_texture_sets: Vec<usize>,
     resized_sets: Vec<(usize, Arc<AtomicBool>)>,
     ready_cpu_sets: Vec<usize>,
-    /// Texture set, program, its compositor's failure flag and its pending flag (pipelines still
-    /// compiling: `SetCompositor::pending`)
-    composites: Vec<(usize, CompositeProgram, Arc<AtomicBool>, Arc<AtomicBool>)>,
+    composites: Vec<CompositeSubmission>,
     /// Programs whose pipelines the GPU starts compiling ahead (the project's sets at load)
     prewarm: Vec<CompositeProgram>,
     composite_work: Option<CompositeWork>,
@@ -105,18 +120,6 @@ pub struct SceneSync {
     pub bake_cage_count: Option<usize>,
     /// The low poly's hard edges without a UV seam per material, for mesh id
     pub missing_seams: Option<(u64, MissingSeamEdges)>,
-}
-
-/// Counts a frame's queued composite until submission completes or the frame is dropped.
-struct CompositeWork {
-    in_flight: Arc<AtomicUsize>,
-    started: Option<f64>,
-}
-
-impl Drop for CompositeWork {
-    fn drop(&mut self) {
-        self.in_flight.fetch_sub(1, Ordering::AcqRel);
-    }
 }
 
 impl SceneSync {
@@ -146,7 +149,7 @@ impl SceneSync {
         self.sets.is_some()
             || self.cleared_overviews.contains(&ts)
             || self.overview.as_ref().is_some_and(|(set, _)| *set == ts)
-            || self.composites.iter().any(|(set, program, _, _)| *set == ts && !program.is_mask_preview())
+            || self.composites.iter().any(|submission| submission.ts == ts && !submission.program.is_mask_preview())
             || self.tiles.iter().any(|(set, kind, ..)| *set == ts && *kind == DisplayKind::BaseColor)
     }
 
@@ -184,7 +187,7 @@ impl SceneSync {
         }
         let mut errors = Vec::new();
         let mut waiting = false;
-        for (ts, program, failed, pending) in &self.composites {
+        for CompositeSubmission { ts, program, failed, pending, underlay_drawn } in &self.composites {
             let mut timing = (reports.is_some() && !program.is_neutral() && !program.is_mask_preview()).then(CompositeTiming::default);
             match renderer.composite_on_gpu_timed(device, queue, *ts, program, timing.as_mut()) {
                 // Its pipelines still compile: the set keeps its last result, and plans again
@@ -197,6 +200,9 @@ impl SceneSync {
                     errors.push((*ts, error));
                 }
                 Ok(()) => {
+                    if let Some(drawn) = underlay_drawn {
+                        drawn.store(true, Ordering::Release);
+                    }
                     if let (Some(timing), Some(reports)) = (timing, reports) {
                         reports
                             .lock()
@@ -245,58 +251,6 @@ pub struct GpuState {
     pub ctx: egui::Context,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-struct BrushDevice(egui_wgpu::RenderState);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl brush_device::BrushDevice for BrushDevice {
-    fn start(&self, surface: brush_device::BrushSurface) -> Result<Box<dyn brush_device::DeviceStroke>, String> {
-        let mut renderer = self.0.renderer.write();
-        let gpu = renderer.callback_resources.get_mut::<GpuState>().ok_or("GPU renderer unavailable")?;
-        DeviceStroke::start(&mut gpu.renderer, &self.0.device, &self.0.queue, surface)
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-struct DeviceStroke(GpuBrushStroke);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl DeviceStroke {
-    fn start(
-        renderer: &mut Renderer,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface: brush_device::BrushSurface,
-    ) -> Result<Box<dyn brush_device::DeviceStroke>, String> {
-        let brush_device::BrushSurface { mesh, bvh, uv, material, depth, settings, alpha_image, stencil, limit } = surface;
-        let stroke = renderer.start_gpu_brush(device, queue, BrushInput { mesh, bvh, uv, material, depth, settings, alpha_image, stencil, limit })?;
-        Ok(Box::new(Self(stroke)))
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl brush_device::DeviceStroke for DeviceStroke {
-    fn append_world(&mut self, stamps: &[Stamp]) -> Result<brush_device::BrushTiles, String> {
-        self.0.append_world(stamps)
-    }
-
-    fn append_uv(&mut self, stamps: &[UvStamp]) -> Result<brush_device::BrushTiles, String> {
-        self.0.append_uv(stamps)
-    }
-
-    fn read_alpha(&self, tiles: &brush_device::BrushTiles) -> Result<TileImage, String> {
-        self.0.read_alpha(tiles)
-    }
-
-    fn read_projection(&self, tiles: &brush_device::BrushTiles) -> Result<brush_device::ProjectedTiles, String> {
-        self.0.read_projection(tiles)
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        &self.0
-    }
-}
-
 /// Problems the GPU side hands to the UI, which shows them as toasts.
 #[derive(Default)]
 pub struct GpuReports {
@@ -314,105 +268,6 @@ const PIPELINE_POLL: std::time::Duration = std::time::Duration::from_millis(30);
 const GPU_COMPOSITE_ERROR: &str = n_("GPU compositing reported a device error. See the app log for details.");
 const NO_COVERED_TEXELS: &str = n_("The texture set has no covered UV texels.");
 
-#[cfg(not(target_arch = "wasm32"))]
-struct GraphPreparation {
-    key: CompositeKey,
-    cancel: texturecraft_engine::compose::graphs::Cancel,
-    worker: std::thread::JoinHandle<texturecraft_engine::compose::GraphStore>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl GraphPreparation {
-    fn start(session: &Session, ts: usize, key: CompositeKey) -> Result<Self, &'static str> {
-        use texturecraft_engine::compose::{Inputs, graphs::Cancel};
-
-        let cancel = Cancel::new();
-        let graphs = session.doc.graphs.for_resize(cancel.clone(), ts);
-        let project = session.doc.project.clone();
-        let gbuf = Arc::clone(&session.caches[ts].gbuf);
-        let mesh = session.mesh.clone();
-        let pixels = session.doc.pixels.clone();
-        let baked = session.doc.baked.get(&ts).cloned().unwrap_or_default();
-        let images = session.images.clone();
-        let warm_saved_uses = !session.modified;
-        let worker = std::thread::Builder::new()
-            .name("viewport graph preparation".to_owned())
-            .spawn(move || {
-                if let Some(set) = project.texture_sets.get(ts) {
-                    let inputs = Inputs {
-                        project: &project,
-                        ts,
-                        mesh: &mesh,
-                        gbuf: &gbuf,
-                        pixels: &pixels,
-                        baked: &baked,
-                        block_scales: set.block_scales(),
-                        preview: None,
-                        images: &images,
-                        graphs: &graphs,
-                        bounds: mesh.bounds(),
-                    };
-                    if warm_saved_uses {
-                        graphs.warm_saved_uses(ts);
-                    }
-                    if !warm_saved_uses || CompositeProgram::try_compile_saved_inputs(&inputs, None).is_err() {
-                        texturecraft_engine::compose::eval::prepare_texture_set_graphs(&inputs);
-                    }
-                }
-                graphs
-            })
-            .map_err(|_| n_("Could not start graph preparation."))?;
-        Ok(Self { key, cancel, worker })
-    }
-}
-
-#[derive(Default)]
-struct SetCompositor {
-    current: Option<CompositeKey>,
-    stroke: Option<u64>,
-    rejected: Option<(CompositeKey, &'static str)>,
-    failed_key: Option<CompositeKey>,
-    failed: Arc<AtomicBool>,
-    reason: &'static str,
-    neutral: bool,
-    logged_status: Option<(&'static str, &'static str)>,
-    graph_key: Option<CompositeKey>,
-    #[cfg(not(target_arch = "wasm32"))]
-    graph_job: Option<GraphPreparation>,
-    /// The environment the current program lights with, when it reads it (P6's Baked Lighting
-    /// Environment): a turned or changed environment compiles the program again
-    environment: Option<LitEnvironment>,
-    /// The GPU reported the program's pipelines still compiling: keep the last result (no CPU
-    /// fallback) and plan the program again
-    pending: Arc<AtomicBool>,
-}
-
-/// The viewport environment a program read its diffuse light from: name, rotation bits and the
-/// identity of an imported environment image (a re-imported resource differs)
-#[derive(Debug, PartialEq)]
-struct LitEnvironment {
-    name: String,
-    rotation: u32,
-    image: usize,
-}
-
-impl LitEnvironment {
-    fn of(session: &Session) -> Self {
-        let display = &session.doc.project.display;
-        Self { name: display.environment.clone(), rotation: display.env_rotation.to_bits(), image: Self::image(session) }
-    }
-
-    fn image(session: &Session) -> usize {
-        let display = &session.doc.project.display;
-        display.environment_resource().and_then(|name| session.images.get(name)).map_or(0, |image| Arc::as_ptr(image) as usize)
-    }
-
-    fn matches(&self, session: &Session) -> bool {
-        let display = &session.doc.project.display;
-        self.name == display.environment && self.rotation == display.env_rotation.to_bits() && self.image == Self::image(session)
-    }
-}
-
 /// The project the GPU compositor compiles for the view: while a layer is soloed, the material
 /// from its isolated copy (`compose::solo_project`, as the CPU compositor draws it); the mask view
 /// reads the document's own mask, as the CPU's `mask_image` does. The stroke lines of
@@ -421,236 +276,6 @@ fn view_project(session: &Session, mask_view: bool) -> Cow<'_, texturecraft_engi
     let solo = session.solo.filter(|_| !mask_view);
     let soloed = solo.and_then(|solo| texturecraft_engine::compose::solo_project(&session.doc.project, solo.layer, solo.ignore_mask));
     soloed.map_or(Cow::Borrowed(&session.doc.project), Cow::Owned)
-}
-
-impl SetCompositor {
-    fn uses_gpu(&self) -> bool {
-        self.current.is_some() && !self.failed.load(Ordering::Acquire)
-    }
-
-    fn reset_view(&mut self) {
-        let graph_key = self.graph_key.take();
-        #[cfg(not(target_arch = "wasm32"))]
-        let graph_job = self.graph_job.take();
-        *self = Self::default();
-        self.graph_key = graph_key;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.graph_job = graph_job;
-        }
-    }
-
-    fn graph_pending(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.graph_job.is_some()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn poll_graphs(&mut self, session: &Session, ts: usize, key: CompositeKey) -> Result<bool, &'static str> {
-        let Some(job) = &self.graph_job else { return Ok(false) };
-        if job.key != key {
-            job.cancel.cancel();
-        }
-        if !job.worker.is_finished() {
-            return Ok(true);
-        }
-        let Some(job) = self.graph_job.take() else { return Ok(false) };
-        let result = job.worker.join().map_err(|_| n_("Graph preparation stopped unexpectedly."))?;
-        if job.key == key {
-            session.doc.graphs.accept_resize(&result, ts);
-            self.graph_key = Some(key);
-            // A recomputed graph may change even pixels far outside a brush dab.
-            self.stroke = None;
-        }
-        Ok(false)
-    }
-
-    fn plan(
-        &mut self,
-        session: &Session,
-        ts: usize,
-        shift: u32,
-        global_reason: &'static str,
-        mask: Option<LayerId>,
-    ) -> Result<Option<CompositeProgram>, &'static str> {
-        let cache = session.caches.get(ts).ok_or(n_("The texture set is missing."))?;
-        let key = CompositeKey { mesh: session.mesh_id, revision: cache.material_revision, size: cache.size, shift };
-        let graph_key = CompositeKey { shift: 0, ..key };
-        if self.failed.load(Ordering::Acquire) {
-            self.failed_key = self.current;
-            self.failed = Arc::default();
-            self.stroke = None;
-        }
-        if !global_reason.is_empty() {
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(job) = self.graph_job.take() {
-                job.cancel.cancel();
-            }
-            return Err(global_reason);
-        }
-        if self.failed_key == Some(key) {
-            return Err(GPU_COMPOSITE_ERROR);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.poll_graphs(session, ts, graph_key)? {
-            return Ok(None);
-        }
-        let edits_view = !session.quick_mask.editing && mask.is_none_or(|id| session.stroke_mask_owner() == Some(session.doc.project.mask_owner(id)));
-        let uncovered = mask.is_none() && cache.covered_tiles.is_empty();
-
-        // A set fed by another set's stroke that is rejected for its material or coverage shows the stroke on release
-        let fed = session.stroke_texture_set() != Some(ts);
-        let fed_rejected = fed && (uncovered || self.rejected.is_some_and(|(rejected, _)| rejected == key));
-        let stroke = session.pending_display_stroke(ts).filter(|_| edits_view && !fed_rejected);
-        if edits_view && session.stroke_texture_set() == Some(ts) && stroke.is_none() {
-            return Err(n_("This painting tool uses CPU compositing."));
-        }
-
-        if uncovered {
-            return Err(NO_COVERED_TEXELS);
-        }
-        let stroke_id = stroke.map(|(id, _)| id);
-        // A program lit by the environment is current only while the environment stays as it was
-        let waited = self.pending.swap(false, Ordering::AcqRel);
-        let current = self.current == Some(key) && !waited && self.environment.as_ref().is_none_or(|lit| lit.matches(session));
-        let unchanged_stroke = self.stroke == stroke_id;
-        if current && unchanged_stroke && stroke.is_none_or(|(_, tiles)| tiles.is_empty()) {
-            return Ok(None);
-        }
-        if stroke.is_none()
-            && let Some((_, reason)) = self.rejected.filter(|(rejected, _)| *rejected == key)
-        {
-            return Err(reason);
-        }
-        let changed_tiles = if current
-            && (unchanged_stroke || self.stroke.is_none())
-            && let Some((_, tiles)) = stroke
-        {
-            Some(tiles)
-        } else if stroke.is_none()
-            // Only over a preview the renderer accepted: a pending one never wrote its tiles
-            && !waited
-            && let Some(previous_id) = self.stroke
-            && let Some(previous) = self.current.filter(|old| old.mesh == key.mesh && old.size == key.size && old.shift == key.shift)
-        {
-            session.finished_display_stroke(ts, previous_id, previous.revision)
-        } else {
-            None
-        };
-        let pad = mask.is_none() && !cache.dilation.fully_covered();
-        let region = changed_tiles
-            .and_then(|tiles| CompositeRegion::from_tiles(tiles.iter().copied()))
-            .map(|r| if pad { r.expanded(texturecraft_engine::texel::TILE) } else { r });
-        if changed_tiles.is_some() && region.is_none() {
-            self.current = Some(key);
-            self.stroke = stroke_id;
-            return Ok(None);
-        }
-        let preview = stroke.and_then(|_| {
-            // A GPU neighbourhood stage can read earlier, still uncommitted CPU dabs well
-            // outside the changed output. Keep all sparse stroke tiles available in that case.
-            let project = &session.doc.project;
-            let anchors = project
-                .texture_sets
-                .get(ts)
-                .is_some_and(|set| project.render_tree(&set.stack).iter().any(|layer| project.layers.get(layer).is_some_and(|layer| layer.reads_anchor())));
-            let bounds = if session.device_stroke().is_none() && (anchors || texturecraft_engine::compose::stack_reads_neighbours(project, ts)) {
-                None
-            } else {
-                region.map(|r| r.expanded(texturecraft_engine::texel::TILE).bounds())
-            };
-            session.display_stroke_pixels(ts, bounds)
-        });
-        let pixels = preview.as_ref().unwrap_or(&session.doc.pixels);
-        #[cfg(not(target_arch = "wasm32"))]
-        // The stroke's coverage serves every set it feeds, in the same texels
-        let brush = if let Some(brush) = session.device_stroke().filter(|_| stroke.is_some()) {
-            let coverage = brush.stroke.as_any().downcast_ref::<GpuBrushStroke>().ok_or(n_("This painting tool uses CPU compositing."))?;
-            let target = match brush.target {
-                PaintTarget::Layer(layer) if brush.erase => {
-                    // The channels the commit erases; their values are unused
-                    let channels = texturecraft_engine::paint::commit::commit_channels(&session.doc.pixels, layer, brush.values, true);
-                    LiveBrushTarget::Layer { layer, values: channels.into_iter().map(|channel| (channel, [0.0; 3])).collect() }
-                }
-                PaintTarget::Layer(layer) => LiveBrushTarget::Layer { layer, values: brush.values.clone() },
-                PaintTarget::Mask(effect) => LiveBrushTarget::Mask { effect, value: brush.mask_value, image: brush.mask_image.map(str::to_owned) },
-            };
-            Some(LiveBrush { target, opacity: brush.opacity, erase: brush.erase, alpha: coverage.view(), stencil: coverage.stencil() })
-        } else {
-            None
-        };
-        #[cfg(target_arch = "wasm32")]
-        let brush = None;
-        let project = view_project(session, mask.is_some());
-        let empty = Default::default();
-        let baked = session.doc.baked.get(&ts).unwrap_or(&empty);
-        let mut graphs = CompositeGraphs::new(&session.doc.graphs, baked, &session.images, cache.size).resident_only();
-        if self.graph_key.is_some_and(|previous| previous != graph_key && previous.mesh == graph_key.mesh && previous.size == graph_key.size) {
-            graphs = graphs.without_stack_results();
-        }
-        if !session.modified && self.graph_key.is_none_or(|previous| previous == graph_key) {
-            graphs = graphs.saved_snapshot();
-        }
-        let graphs = Some(graphs);
-        let program = match mask {
-            Some(owner) => CompositeProgram::try_compile_mask_preview_with_graphs(&project, pixels, ts, owner, region, brush, graphs),
-            None => CompositeProgram::try_compile_with_graphs(&project, pixels, ts, region, brush, graphs),
-        };
-        let mut program = match program {
-            Ok(program) => program,
-            #[cfg(not(target_arch = "wasm32"))]
-            Err(GRAPH_OUTPUT_PENDING) if self.graph_key != Some(graph_key) => {
-                self.graph_job = Some(GraphPreparation::start(session, ts, graph_key)?);
-                return Ok(None);
-            }
-            Err(reason) => {
-                if stroke_id.is_none() {
-                    self.rejected = Some((key, reason));
-                }
-                return Err(reason);
-            }
-        };
-        if pad && let Some(padding) = cache.dilation.mixed_coverage() {
-            program.set_coverage(padding, texturecraft_engine::session::DISPLAY_PADDING);
-        }
-        if let Err(reason) = program.set_surface_inputs(&session.mesh, &cache.gbuf, session.doc.baked.get(&ts)) {
-            if stroke_id.is_none() {
-                self.rejected = Some((key, reason));
-            }
-            return Err(reason);
-        }
-        program.set_tile_images(&session.images);
-        self.environment = program.environment().map(|_| LitEnvironment::of(session));
-        self.neutral = program.is_neutral();
-        if !current {
-            self.failed = Arc::default();
-        }
-        self.current = Some(key);
-        self.graph_key = Some(graph_key);
-        self.stroke = stroke_id;
-        Ok(Some(program))
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for SetCompositor {
-    fn drop(&mut self) {
-        if let Some(job) = &self.graph_job {
-            job.cancel.cancel();
-        }
-    }
-}
-
-struct MaskPreview {
-    ts: usize,
-    layer: LayerId,
-    compositor: SetCompositor,
 }
 
 /// UI-side bookkeeping of what the GPU already has.
@@ -688,11 +313,14 @@ pub struct GpuLink {
     active_overviews: BTreeSet<usize>,
     resized_sets: BTreeMap<usize, (u64, Arc<AtomicBool>)>,
     gpu_composite_enabled: bool,
+    /// Why the adapter never composites on the GPU (None: it may), shown as the status reason
+    composite_refusal: Option<&'static str>,
     #[cfg(not(target_arch = "wasm32"))]
     brush_device: Option<Arc<dyn brush_device::BrushDevice>>,
     pub(crate) prefer_gpu_layers: bool,
     pub(crate) material_start_preview: bool,
     compositors: Vec<SetCompositor>,
+    underlay_budget: u64,
     mask_preview: Option<MaskPreview>,
     quick_mask_failed: Arc<AtomicBool>,
     gpu_composite_in_flight: Arc<AtomicUsize>,
@@ -715,6 +343,35 @@ const UPLOAD_CHUNK: usize = 64;
 /// display kind, measured at ~5.5 µs on a desktop GPU), counted against the frame budget.
 const UPLOAD_MS_PER_TILE: f64 = 0.006;
 
+/// Environment variable that lets the GPU compositor run on Direct3D 12 with the default (FXC)
+/// compiler, to test that path.
+const DX12_OVERRIDE_ENV: &str = "TEXTURECRAFT_GPU_COMPOSITE_DX12";
+
+/// wgpu's variable that picks the Direct3D 12 shader compiler.
+const DX12_COMPILER_ENV: &str = "WGPU_DX12_COMPILER";
+
+/// Whether Direct3D 12 may run the GPU compositor: the override variable is `1`, or `WGPU_DX12_COMPILER`
+/// selects DXC (case-insensitive, like wgpu reads it), which compiles the compositor shader far faster than FXC.
+fn dx12_composite_allowed(override_value: Option<&str>, compiler: Option<&str>) -> bool {
+    override_value == Some("1") || compiler.is_some_and(|name| matches!(name.to_lowercase().as_str(), "dxc" | "dynamicdxc" | "staticdxc"))
+}
+
+/// Why the GPU compositor stays off on an adapter (None: it may run). Software and GL adapters
+/// always use the CPU path. Direct3D 12 does too unless `dx12_override`: its FXC compile of the
+/// compositor shader took minutes (about 320 s for the sample project's first material, where the
+/// CPU compositor needs about 10 s), so the GPU path stays off there unless asked for.
+fn gpu_composite_refusal(backend: wgpu::Backend, device_type: wgpu::DeviceType, dx12_override: bool) -> Option<&'static str> {
+    if device_type == wgpu::DeviceType::Cpu || backend == wgpu::Backend::Gl {
+        Some(n_("Software and GL adapters composite layers on the CPU."))
+    } else if backend == wgpu::Backend::Dx12 && !dx12_override {
+        Some(n_(
+            "Direct3D 12 with the default shader compiler compiles the compositor shader too slowly, so layers composite on the CPU. Set WGPU_DX12_COMPILER=Dxc or TEXTURECRAFT_GPU_COMPOSITE_DX12=1 to use the GPU anyway.",
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
     let reset = Arc::new(AtomicBool::new(false));
     let recreated = Arc::new(Mutex::new(BTreeMap::new()));
@@ -734,10 +391,16 @@ pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
         wake.request_repaint();
     }));
     let mut renderer = Renderer::new(&rs.device, &rs.queue, rs.target_format);
+
     // New composite pipelines compile on worker threads; the viewport keeps its last result
     renderer.set_asynchronous_compile(!cfg!(test));
     rs.renderer.write().callback_resources.insert(GpuState { renderer, recreated: recreated.clone(), reports: reports.clone(), ctx: ctx.clone() });
     let info = rs.adapter.get_info();
+    let dx12_override = dx12_composite_allowed(std::env::var(DX12_OVERRIDE_ENV).ok().as_deref(), std::env::var(DX12_COMPILER_ENV).ok().as_deref());
+    let composite_refusal = gpu_composite_refusal(info.backend, info.device_type, dx12_override);
+    if let Some(reason) = composite_refusal {
+        log::info!("GPU compositing is off on {} ({:?}): {reason}", info.name, info.backend);
+    }
     GpuLink {
         reset,
         recreated,
@@ -758,14 +421,15 @@ pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
         active_overviews: BTreeSet::new(),
         resized_sets: BTreeMap::new(),
         gpu_composite_enabled: !cfg!(target_arch = "wasm32")
-            && info.device_type != wgpu::DeviceType::Cpu
-            && info.backend != wgpu::Backend::Gl
+            && composite_refusal.is_none()
             && std::env::var("TEXTURECRAFT_GPU_COMPOSITE").as_deref() != Ok("0"),
+        composite_refusal,
         #[cfg(not(target_arch = "wasm32"))]
-        brush_device: Some(Arc::new(BrushDevice(rs.clone()))),
+        brush_device: Some(Arc::new(ViewportBrushDevice(rs.clone()))),
         prefer_gpu_layers: true,
         material_start_preview: true,
         compositors: Vec::new(),
+        underlay_budget: CompositeProgram::material_underlay_limit(&rs.device.limits()),
         mask_preview: None,
         quick_mask_failed: Arc::default(),
         gpu_composite_in_flight: Arc::default(),
@@ -803,11 +467,13 @@ impl GpuLink {
         if !self.gpu_composite_enabled || !self.prefer_gpu_layers {
             return None;
         }
+
         let cache = session.caches.get(ts)?;
         let backend = || Some(brush_device::BrushBackend { device: self.brush_device.clone()?, surface: Arc::downgrade(&cache.gbuf) });
         if session.quick_mask.editing {
             return (!self.quick_mask_failed.load(Ordering::Acquire)).then(backend).flatten();
         }
+
         let state = match session.view {
             ViewMode::Mask(layer) => {
                 let preview = self.mask_preview.as_ref().filter(|preview| preview.ts == ts && preview.layer == layer)?;
@@ -823,14 +489,23 @@ impl GpuLink {
                 if !mask_selected {
                     return None;
                 }
+
                 &preview.compositor
             }
             _ => self.compositors.get(ts)?,
         };
         let key = CompositeKey { mesh: session.mesh_id, revision: cache.material_revision, size: cache.size, shift: self.shift };
-        if !state.uses_gpu() || state.current != Some(key) {
+        if !state.uses_gpu()
+            || state.current != Some(key)
+            || state.underlay.as_ref().is_some_and(|underlay| {
+                !underlay.matches_selection(session, session.selected_layer())
+                    || !underlay.matches_environment(session)
+                    || !state.underlay_drawn.as_ref().is_some_and(|drawn| drawn.load(Ordering::Acquire))
+            })
+        {
             return None;
         }
+
         backend()
     }
 
@@ -858,6 +533,11 @@ impl GpuLink {
 
     /// CPU display work can stay deferred while the current detail textures are GPU-resident.
     pub(crate) fn display_pending(&self, session: &Session) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.compositors.iter().any(|state| state.underlay.as_ref().is_some_and(underlay::Underlay::pending)) {
+            return true;
+        }
+
         self.cpu_sets(session).any(|cache| !cache.dirty.is_empty() || !cache.settle.is_empty() || !cache.upload.is_empty())
     }
 
@@ -880,17 +560,22 @@ impl GpuLink {
             if compositor.uses_gpu() {
                 return (n_("Mask: GPU"), n_("The graphics card composes the displayed mask."));
             }
+
             let reason = if compositor.failed.load(Ordering::Acquire) { GPU_COMPOSITE_ERROR } else { compositor.reason };
             return (n_("Mask: CPU"), reason);
         }
         if self.compositors.iter().any(SetCompositor::graph_pending) {
             return (n_("Preparing layers"), n_("Computing the imported graph inputs."));
         }
+
         let cpu = self.compositors.iter().find(|set| !set.uses_gpu());
         let uses_gpu = self.compositors.iter().any(|set| set.uses_gpu() && !set.neutral);
         let reason =
             cpu.map_or(n_("Waiting for the first material update"), |set| if set.failed.load(Ordering::Acquire) { GPU_COMPOSITE_ERROR } else { set.reason });
         match (uses_gpu, cpu) {
+            (true, None) if self.compositors.iter().any(SetCompositor::uses_underlay) => {
+                (n_("Layers: GPU + CPU"), n_("The GPU composites over cached material from the CPU."))
+            }
             (true, None) => (n_("Layers: GPU"), n_("The graphics card composes the material.")),
             (true, Some(_)) => (n_("Layers: GPU + CPU"), reason),
             (false, None) if !self.compositors.is_empty() => (n_("Layers: idle"), n_("No layers need compositing.")),
@@ -902,7 +587,7 @@ impl GpuLink {
         if !self.prefer_gpu_layers {
             n_("CPU is selected for layer compositing in Settings.")
         } else if !self.gpu_composite_enabled {
-            n_("GPU compositing is unavailable on this device.")
+            self.composite_refusal.unwrap_or(n_("GPU compositing is unavailable on this device."))
         } else if interactive {
             n_("The active view composites no layers.")
         } else {
@@ -916,10 +601,10 @@ impl GpuLink {
         let mut submitted_stroke = false;
         let mut cpu_changed = false;
         for (ts, state) in self.compositors.iter_mut().enumerate() {
-            let reason = match state.plan(session, ts, shift, global_reason, None) {
+            let reason = match state.plan(session, ts, shift, global_reason, None, self.underlay_budget) {
                 Ok(program) => {
                     if let Some(program) = program {
-                        out.composites.push((ts, program, state.failed.clone(), state.pending.clone()));
+                        out.composites.push(state.submission(ts, program));
                         submitted_stroke |= session.pending_display_stroke(ts).is_some();
                         self.sent.entry(ts).or_default().extend(DisplayKind::ALL);
                     }
@@ -946,6 +631,8 @@ impl GpuLink {
                 ("preparing", "imported graph inputs")
             } else if !reason.is_empty() {
                 ("CPU", reason)
+            } else if state.uses_underlay() {
+                ("GPU + CPU", "layer compositor with a cached CPU material")
             } else if state.neutral {
                 ("idle", "no layers need compositing")
             } else {
@@ -972,10 +659,12 @@ impl GpuLink {
             out.compositor_changed |= self.mask_preview.take().is_some();
             return false;
         };
+
         let Some((ts, _, _)) = session.doc.project.locate(layer) else {
             self.mask_preview = None;
             return false;
         };
+
         if self.mask_preview.as_ref().is_none_or(|preview| preview.ts != ts || preview.layer != layer) {
             self.mask_preview = Some(MaskPreview { ts, layer, compositor: SetCompositor::default() });
             out.compositor_changed = true;
@@ -983,19 +672,19 @@ impl GpuLink {
         let global_reason = self.gpu_composite_reason(baking);
         let Some(preview) = self.mask_preview.as_mut() else { return false };
         let state = &mut preview.compositor;
-        let reason = match state.plan(session, ts, shift, global_reason, Some(layer)) {
+        let reason = match state.plan(session, ts, shift, global_reason, Some(layer), 0) {
             Ok(program) => {
                 if let Some(program) = program {
-                    out.composites.push((ts, program, state.failed.clone(), state.pending.clone()));
+                    out.composites.push(state.submission(ts, program));
                     if session.stroke_mask_owner() == Some(session.doc.project.mask_owner(layer)) {
                         session.clear_display_stroke_tiles();
                     }
-                    // Aux now holds GPU pixels instead of the prior CPU upload.
+
+                    // Aux now holds GPU pixels instead of the prior CPU upload
                     self.aux.remove(&ts);
                 }
-                // A material view that is re-opened mid-stroke must rebuild from the
-                // complete coverage, since this view acknowledged the recent tiles: every set
-                // the stroke feeds (an instance of the layer too), not only the ones that saw it
+
+                // Reopening a view mid-stroke needs the full coverage of each dependent set
                 for (ts, material) in self.compositors.iter_mut().enumerate() {
                     if material.stroke.is_some() || session.stroke_texture_set() == Some(ts) || session.pending_display_stroke(ts).is_some() {
                         if material.current.take().is_some() {
@@ -1088,8 +777,8 @@ impl GpuLink {
                 if resend || out.mesh.is_some() || self.shift != shift || self.sets.get(ts) != Some(layout) || self.resized_sets.contains_key(&ts) {
                     self.compositors[ts].reset_view();
                     let Some(cache) = session.caches.get_mut(ts) else { continue };
-                    // The renderer may recreate these textures. Dirty tiles will enter the
-                    // upload queue after composition; sending them now sends blank pixels.
+
+                    // Replaced textures can receive dirty tiles only after recomposition
                     cache.queue_ready_uploads();
                     self.pending_overviews.remove(&ts);
                     if self.material_start_preview && cache.dirty.len() >= UPLOAD_CHUNK {
@@ -1106,6 +795,7 @@ impl GpuLink {
             self.quick_mask_failed = Arc::default();
 
             out.sets = Some((sets.clone(), session.mesh.materials.len().max(1), shift));
+
             // Start compiling each set's pipelines now, so the first composites do not wait
             out.prewarm = (0..sets.len()).filter_map(|ts| CompositeProgram::compile(&session.doc.project, &session.doc.pixels, ts)).collect();
             self.sets = sets;
@@ -1151,7 +841,7 @@ impl GpuLink {
         if !gpu_mask {
             self.plan_gpu_composites(session, shift, interactive, gpu_quick_mask, &mut out, start_ms);
         }
-        if out.composites.iter().any(|(_, program, _, _)| !program.is_neutral()) {
+        if out.composites.iter().any(|submission| !submission.program.is_neutral()) {
             self.gpu_composite_in_flight.fetch_add(1, Ordering::AcqRel);
             out.composite_work = Some(CompositeWork { in_flight: self.gpu_composite_in_flight.clone(), started: out.compositor_changed.then_some(start_ms) });
         }
@@ -1168,7 +858,8 @@ impl GpuLink {
         #[cfg(not(target_arch = "wasm32"))]
         let padding_pending = {
             let mut not_ready = padding_pending;
-            // Start at most one dense map at a time, with the active material first.
+
+            // Start at most one dense map at a time, with the active material first
             let first = active.min(count);
             let (before, from_active) = session.caches.split_at_mut(first);
             let candidates = (first..count)
@@ -1176,14 +867,18 @@ impl GpuLink {
                 .chain((0..first).zip(before))
                 .filter(|(ts, cache)| uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()));
             for (ts, cache) in candidates {
-                if !cache.dilation.is_ready() && (!not_ready.is_empty() || !cache.dilation.prepare_on_worker()) {
+                if !cache.dilation.is_ready() {
+                    if not_ready.is_empty() {
+                        cache.dilation.prepare_on_worker();
+                    }
                     not_ready.insert(ts);
                 }
             }
             self.cpu_padding_pending = !not_ready.is_empty();
             not_ready
         };
-        // At most one small full-atlas evaluation per frame, active material first.
+
+        // At most one small full-atlas evaluation per frame, active material first
         let next_overview = if gpu_mask {
             None
         } else if self.pending_overviews.remove(&active) {
@@ -1207,8 +902,8 @@ impl GpuLink {
         }
         let first = self.upload_cursor.take().filter(|&set| set < count && out.mesh.is_none()).unwrap_or(active);
         let rotation = (first..count).chain(0..first.min(count));
-        // While painting, share the first chunk with the next waiting set. An overloaded
-        // frame still submits at most one chunk in total, independent of material count.
+
+        // An overloaded frame shares one upload chunk across all waiting materials
         let boost = uses_cpu(active)
             && (session.stroke_active() || demand.focused())
             && active != first
@@ -1220,8 +915,10 @@ impl GpuLink {
             if cache.upload.is_empty() || self.pending_overviews.contains(&texture_set) {
                 continue;
             }
+
             let empty = Default::default();
             let baked = session.doc.baked.get(&texture_set).unwrap_or(&empty);
+            let ao_mixing = session.doc.project.texture_sets.get(texture_set).map_or(AoMixing::Multiply, |set| set.ao_mixing);
             let channels: Vec<Channel> = cache.composite.channels.keys().copied().collect();
             let sent = self.sent.entry(texture_set).or_default();
             let kinds: Vec<DisplayKind> =
@@ -1237,13 +934,14 @@ impl GpuLink {
                 let bytes: Vec<_> = chunk
                     .par_iter()
                     .flat_map_iter(|&(x, y)| kinds.iter().map(move |&kind| (kind, x, y)))
-                    .map(|(kind, x, y)| (texture_set, kind, x, y, display_tile_bytes(composite, baked, kind, x, y, out.tile_shift)))
+                    .map(|(kind, x, y)| (texture_set, kind, x, y, display_tile_bytes(composite, baked, ao_mixing, kind, x, y, out.tile_shift)))
                     .collect();
                 queued += bytes.len();
                 out.tiles.extend(bytes);
                 if boosted {
                     break;
                 }
+
                 chunk_size = UPLOAD_CHUNK;
                 if time_left_ms(queued) < MIN_SLICE_MS {
                     self.upload_cursor = Some((texture_set + 1) % count);
@@ -1351,6 +1049,7 @@ impl GpuLink {
                             if let Some(device) = stroke.device.and_then(|stroke| stroke.as_any().downcast_ref::<GpuBrushStroke>()) {
                                 return (QuickMaskAlpha::Gpu(device.view()), stroke.opacity, stroke.erase);
                             }
+
                             (QuickMaskAlpha::Cpu(stroke.alpha.clone()), stroke.opacity, stroke.erase)
                         });
                         out.quick_masks.push((
@@ -1438,7 +1137,7 @@ fn record_recreated_uploads(recreated: &mut BTreeMap<usize, BTreeSet<DisplayKind
         return;
     }
 
-    for (ts, program, failed, pending) in &sync.composites {
+    for CompositeSubmission { ts, program, failed, pending, .. } in &sync.composites {
         if !program.is_mask_preview()
             && !failed.load(Ordering::Acquire)
             && !pending.load(Ordering::Acquire)
@@ -1507,10 +1206,9 @@ impl CallbackTrait for ViewCallback {
             if waiting {
                 gpu.ctx.request_repaint_after(PIPELINE_POLL);
             }
-            let submitted = sync
-                .composites
-                .iter()
-                .any(|(_, program, failed, pending)| !program.is_neutral() && !failed.load(Ordering::Acquire) && !pending.load(Ordering::Acquire));
+            let submitted = sync.composites.iter().any(|CompositeSubmission { program, failed, pending, .. }| {
+                !program.is_neutral() && !failed.load(Ordering::Acquire) && !pending.load(Ordering::Acquire)
+            });
             if !errors.is_empty() {
                 let mut reports = gpu.reports.lock().unwrap_or_else(PoisonError::into_inner);
                 reports
@@ -1621,14 +1319,45 @@ pub(crate) mod tests {
     use texturecraft_render::headless::Headless;
 
     #[cfg(not(target_arch = "wasm32"))]
-    struct HeadlessBrush(Mutex<Headless>);
-
+    mod headless_brush;
     #[cfg(not(target_arch = "wasm32"))]
-    impl brush_device::BrushDevice for HeadlessBrush {
-        fn start(&self, surface: brush_device::BrushSurface) -> Result<Box<dyn brush_device::DeviceStroke>, String> {
-            let Headless { renderer, device, queue, .. } = &mut *self.0.lock().unwrap();
-            DeviceStroke::start(renderer, device, queue, surface)
-        }
+    use headless_brush::HeadlessBrush;
+
+    /// The GPU compositor is refused on Direct3D 12 (its FXC shader compile takes minutes) unless
+    /// the override is set, and stays refused on software and GL adapters either way.
+    #[test]
+    fn gpu_composite_is_refused_on_dx12_unless_overridden() {
+        use wgpu::{Backend, DeviceType};
+        let refusal = |backend, device_type, dx12_override| gpu_composite_refusal(backend, device_type, dx12_override);
+        assert!(refusal(Backend::Dx12, DeviceType::DiscreteGpu, false).is_some_and(|reason| reason.contains("TEXTURECRAFT_GPU_COMPOSITE_DX12")));
+        assert_eq!(refusal(Backend::Dx12, DeviceType::DiscreteGpu, true), None);
+        assert_eq!(refusal(Backend::Vulkan, DeviceType::DiscreteGpu, false), None);
+        assert_eq!(refusal(Backend::Metal, DeviceType::IntegratedGpu, false), None);
+        assert!(refusal(Backend::Vulkan, DeviceType::Cpu, true).is_some(), "software adapters stay on the CPU path");
+        assert!(refusal(Backend::Gl, DeviceType::DiscreteGpu, true).is_some(), "GL stays on the CPU path");
+    }
+
+    /// `WGPU_DX12_COMPILER=Dxc` (any case, any DXC spelling wgpu accepts) lifts the Direct3D 12 refusal like the
+    /// override does; FXC, unknown values and an override other than `1` do not.
+    #[test]
+    fn dx12_composite_is_allowed_by_dxc_or_the_override() {
+        assert!(dx12_composite_allowed(Some("1"), None));
+        assert!(dx12_composite_allowed(None, Some("Dxc")));
+        assert!(dx12_composite_allowed(None, Some("DynamicDxc")));
+        assert!(dx12_composite_allowed(None, Some("staticdxc")));
+        assert!(!dx12_composite_allowed(None, Some("fxc")));
+        assert!(!dx12_composite_allowed(None, Some("auto")));
+        assert!(!dx12_composite_allowed(Some("0"), None));
+        assert!(!dx12_composite_allowed(None, None));
+    }
+
+    /// The status text names the refusal (here Direct3D 12) instead of the generic "unavailable" sentence.
+    #[test]
+    fn the_status_names_why_the_gpu_compositor_is_off() {
+        let mut gpu = link();
+        assert_eq!(gpu.gpu_composite_reason(false), "GPU compositing is unavailable on this device.");
+        gpu.composite_refusal = gpu_composite_refusal(wgpu::Backend::Dx12, wgpu::DeviceType::DiscreteGpu, false);
+        assert!(gpu.gpu_composite_reason(false).contains("WGPU_DX12_COMPILER=Dxc"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1715,11 +1444,13 @@ pub(crate) mod tests {
             active_overviews: BTreeSet::new(),
             resized_sets: BTreeMap::new(),
             gpu_composite_enabled: false,
+            composite_refusal: None,
             #[cfg(not(target_arch = "wasm32"))]
             brush_device: None,
             prefer_gpu_layers: true,
             material_start_preview: true,
             compositors: Vec::new(),
+            underlay_budget: 0,
             mask_preview: None,
             quick_mask_failed: Arc::default(),
             gpu_composite_in_flight: Arc::default(),
@@ -1964,7 +1695,8 @@ pub(crate) mod tests {
         s.update();
         let all = texturecraft_engine::compose::all_tiles(1024, 1024);
         let mut gpu = link();
-        // The zoomed square spans four by four tiles at the lower right of the atlas.
+
+        // The zoomed square spans four by four tiles at the lower right of the atlas
         let bounds = crate::viewport::visible_uv_bounds([512, 512], (1024, 1024), 4.0 / 0.92, [-3.0, 3.0], 0.0);
         let out = gpu.sync_view(&mut s, None, None, 0, FRAME_BUDGET_MS, Some(bounds));
         let coords: BTreeSet<_> = out.tiles.iter().map(|t| (t.2, t.3)).collect();
@@ -2031,10 +1763,11 @@ pub(crate) mod tests {
         for shift in 0..=TILE.ilog2() {
             s.caches[0].upload = [(1, 0)].into();
             let scene = gpu.sync(&mut s, None, None, shift, 0.0);
-            // Changing the display scale recreates the set, including the other ready tiles.
+
+            // Changing the display scale recreates the set, including the other ready tiles
             assert_eq!(scene.tiles.iter().filter(|(_, _, x, y, _)| (*x, *y) == (1, 0)).count(), DisplayKind::ALL.len());
             for (_, kind, x, y, bytes) in &scene.tiles {
-                let full = tile_bytes(&s.caches[0].composite, &Default::default(), *kind, *x, *y);
+                let full = tile_bytes(&s.caches[0].composite, &Default::default(), AoMixing::Multiply, *kind, *x, *y);
                 let step = 1usize << shift;
                 let stride = kind.bytes_per_texel();
                 let rows = full.chunks_exact(TILE as usize * stride).step_by(step);
@@ -2052,8 +1785,8 @@ pub(crate) mod tests {
         let update = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
         assert!(update.overview.is_none());
         assert!(!update.tiles.is_empty());
-        // The CPU may already have computed every tile, but the upload budget still
-        // leaves part of the material for a later frame.
+
+        // The upload budget may defer tiles the CPU has already computed
         assert!(link.display_pending(&session));
 
         link.material_start_preview = true;
@@ -2114,6 +1847,7 @@ pub(crate) mod tests {
                 if ready {
                     break;
                 }
+
                 assert!(frames < 2048);
             }
             println!("{size}: whole material visible on first rendered frame, detail finished after {frames} syncs");
@@ -2192,13 +1926,71 @@ pub(crate) mod tests {
         assert_eq!(link.compositor_status().0, "Layers: GPU");
         assert_eq!(session.memory().geometry, geometry_bytes);
 
-        // A device error still enables the dense padding only on the CPU path.
-        scene.composites[0].2.store(true, Ordering::Release);
+        // A device error still enables the dense padding only on the CPU path
+        scene.composites[0].failed.store(true, Ordering::Release);
         let scene = link.sync(&mut session, None, None, 0, 0.0);
         assert!(scene.composites.is_empty());
         assert_eq!(link.compositor_status().0, "Layers: CPU");
         assert!(session.log.iter().any(|entry| entry.message.contains(GPU_COMPOSITE_ERROR)));
         assert!(session.memory().geometry > geometry_bytes, "only the CPU path allocates the dense padding map");
+    }
+
+    #[test]
+    fn seam_padding_falls_back_per_set_and_switching_to_island_padding_retries_gpu() {
+        let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+        let mut state = SetCompositor::default();
+        execute(&mut session, "layer.add.fill", &json!({"ts":1,"color":[1.0,0.0,0.0]})).unwrap();
+
+        let initial = state.plan(&session, 1, 0, "", None, 0);
+
+        assert!(matches!(initial, Err(reason) if reason.contains("UV seams")));
+
+        execute(&mut session, "textureSet.settings", &json!({"ts":1,"uvPadding":"2d"})).unwrap();
+
+        assert!(state.plan(&session, 1, 0, "", None, 0).unwrap().is_some());
+    }
+
+    /// A set that falls back to the CPU for its seam padding no longer keeps preparing a material underlay for a paint layer.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_set_rejected_for_seam_padding_drops_its_underlay() {
+        let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"ts":1,"color":[1.0,0.0,0.0]})).unwrap();
+        let layer = session.selected_layer().unwrap();
+        let cache = &session.caches[1];
+        let key = CompositeKey { mesh: session.mesh_id, revision: cache.material_revision, size: cache.size, shift: 0 };
+        let mut state = SetCompositor::default();
+        underlay::Underlay::material(&mut state.underlay, &session, 1, (layer, 0), key, 1 << 20);
+        assert!(state.underlay.is_some(), "the test needs a prepared underlay");
+
+        let rejected = state.plan(&session, 1, 0, "", None, 1 << 20);
+
+        assert!(matches!(rejected, Err(reason) if reason.contains("UV seams")));
+        assert!(state.underlay.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn changing_ao_mixing_updates_the_gpu_display() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let mut session = Session::new_project("ao mixing", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        session.doc.baked.entry(0).or_default().maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.25].into()));
+        session.doc.baked.get_mut(&0).unwrap().resolution = 1;
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        let mut ambient = |session: &mut Session| {
+            let scene = link.sync(session, None, None, 0, 0.0);
+            assert_eq!(scene.composites.len(), 1);
+            let (_, errors, _) = scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            read_display(&gpu, gpu.renderer.display_textures()[0][DisplayKind::Orm as usize], 64, 64)[0]
+        };
+        let multiplied = ambient(&mut session);
+
+        execute(&mut session, "textureSet.settings", &json!({"aoMixing":"none"})).unwrap();
+        let unmixed = ambient(&mut session);
+
+        assert!(unmixed > multiplied, "baked AO should darken the display only in Multiply mode");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2210,6 +2002,7 @@ pub(crate) mod tests {
         let mut original = Session::new_project("multi-material", primitives::material_ball(), "builtin:material_ball", None, 2048).unwrap();
         assert_eq!(original.caches.len(), 2);
         for (ts, color) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into_iter().enumerate() {
+            execute(&mut original, "textureSet.settings", &json!({"ts":ts,"uvPadding":"2d"})).unwrap();
             execute(&mut original, "textureSet.select", &json!({"ts":ts})).unwrap();
             execute(&mut original, "layer.add.fill", &json!({"color":color})).unwrap();
         }
@@ -2225,7 +2018,7 @@ pub(crate) mod tests {
             }
             let scene = link.sync(&mut session, None, None, 0, 0.0);
             let expected: &[usize] = if size == 2048 { &[0, 1] } else { &[0] };
-            assert_eq!(scene.composites.iter().map(|(ts, _, _, _)| *ts).collect::<Vec<_>>(), expected);
+            assert_eq!(scene.composites.iter().map(|submission| submission.ts).collect::<Vec<_>>(), expected);
             assert!(scene.tiles.is_empty());
             assert!(scene.overview.is_none());
             let (recreated, errors, _) = scene.apply_display(&mut headless.renderer, &headless.device, &headless.queue);
@@ -2251,11 +2044,11 @@ pub(crate) mod tests {
         execute(&mut session, "effect.add.filter", &json!({"target":"content","filter":"blur","radius":8})).unwrap();
         let scene = link.sync(&mut session, None, None, 0, 0.0);
         assert_eq!(scene.composites.len(), 1);
-        assert_eq!(scene.composites[0].0, 1, "only the blurred set needs to be recomposited");
+        assert_eq!(scene.composites[0].ts, 1, "only the blurred set needs to be recomposited");
         assert_eq!(link.compositor_status().0, "Layers: GPU");
 
-        // A failed GPU submission for the second set leaves the first on the GPU.
-        scene.composites[0].2.store(true, Ordering::Release);
+        // A failed GPU submission for the second set leaves the first on the GPU
+        scene.composites[0].failed.store(true, Ordering::Release);
         let _ = session.caches[1].dilation.source(0, 0);
         let before = session.caches[0].revision;
         let scene = link.sync(&mut session, None, None, 0, 0.0);
@@ -2274,7 +2067,7 @@ pub(crate) mod tests {
         for material in texturecraft_engine::materials::MATERIALS {
             let mut session = Session::new_project("Material shelf", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
             if material.id == "moss" {
-                // Adding sheen must keep an existing stack on the GPU.
+                // Adding sheen must keep an existing stack on the GPU
                 for _ in 0..32 {
                     execute(&mut session, "layer.add.fill", &json!({"color": [0.12, 0.19, 0.06]})).unwrap();
                 }
@@ -2284,6 +2077,7 @@ pub(crate) mod tests {
             link.gpu_composite_enabled = true;
             let update = link.sync(&mut session, None, None, 0, 0.0);
             let (status, reason) = link.compositor_status();
+
             // Planned on the GPU is what counts here; each GPU path's pixels are its oracle tests'
             if status != "Layers: GPU" || update.composites.len() != 1 || !update.tiles.is_empty() {
                 rejected.push(format!("{}: {status} ({reason})", material.id));
@@ -2302,7 +2096,10 @@ pub(crate) mod tests {
         let expected_status = if mask { "Mask: GPU" } else { "Layers: GPU" };
         let (status, reason) = link.compositor_status();
         let uses_expected_route = status == expected_status
-            && update.composites.iter().any(|(set, program, _, _)| *set == ts && program.is_mask_preview() == mask && !program.is_neutral())
+            && update
+                .composites
+                .iter()
+                .any(|submission| submission.ts == ts && submission.program.is_mask_preview() == mask && !submission.program.is_neutral())
             && update.tiles.is_empty()
             && update.aux.iter().all(|(set, ..)| *set != ts);
         if uses_expected_route { Ok(()) } else { Err(format!("{status} ({reason}); expected a non-neutral {expected_status} update")) }
@@ -2322,7 +2119,10 @@ pub(crate) mod tests {
         link.gpu_composite_enabled = true;
         session.view = ViewMode::Mask(layer);
         let update = link.sync(session, Some(AuxView::Mask(layer)), None, 0, 0.0);
-        let planned = update.composites.iter().any(|(set, program, _, _)| *set == session.ts() && program.is_mask_preview() && !program.is_neutral());
+        let planned = update
+            .composites
+            .iter()
+            .any(|submission| submission.ts == session.ts() && submission.program.is_mask_preview() && !submission.program.is_neutral());
         assert!(planned && link.compositor_status().0 == "Mask: GPU", "{label}: {:?}", link.compositor_status());
         if let Some((mesh, id)) = &update.mesh {
             gpu.renderer.set_mesh(&gpu.device, &gpu.queue, mesh, *id);
@@ -2378,9 +2178,15 @@ pub(crate) mod tests {
         assert_submitted_mask_view_matches_the_cpu(&mut session, layer, "earlier-model Dirt generator");
     }
 
-    /// Every built-in material, smart mask and default generator on the baked sample composites on
-    /// the GPU (material, and mask view for the masks), with nothing left to the CPU. Their
-    /// pixels are each GPU path's oracle tests' (render crate), not this sweep's.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_island_padding(session: &mut Session) {
+        for set in 0..session.set_count() {
+            execute(session, "textureSet.settings", &json!({"ts": set, "uvPadding": "2d"})).unwrap();
+        }
+    }
+
+    /// Checks material and mask routing on the baked sample with GPU-supported island padding.
+    /// Default generators that require the CPU must report the reason in the mask view.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn builtin_library_and_default_generators_composite_on_the_gpu_on_the_baked_sample() {
@@ -2388,6 +2194,8 @@ pub(crate) mod tests {
 
         const SIZE: u32 = 256;
         let mut session = texturecraft_engine::sample_session(SIZE, SIZE).unwrap();
+        set_island_padding(&mut session);
+
         execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 1.0], "roughness": 0.123})).unwrap();
         let mut link = link();
         link.gpu_composite_enabled = true;
@@ -2402,20 +2210,13 @@ pub(crate) mod tests {
             session.undo().unwrap();
         }
 
-        // The pedestal has edges, cavities and differently oriented faces.
+        // The pedestal has edges, cavities and differently oriented faces
         session.active_set = 1;
         execute(&mut session, "material.apply", &json!({"material": "gold_polished"})).unwrap();
         let layer = session.selected_layer().unwrap();
-        // `on_gpu`: the mask composes on the GPU, else on the CPU, saying why
-        let mut check_mask = |session: &mut Session, name: &str, on_gpu: bool| {
-            if !on_gpu {
-                session.view = ViewMode::Mask(layer);
-                link.sync(session, Some(AuxView::Mask(layer)), None, 0, 0.0);
-                if link.compositor_status() != ("Mask: CPU", "A mask generator uses CPU compositing.") {
-                    failures.push(format!("{name}: {:?}, expected the CPU", link.compositor_status()));
-                }
-                return;
-            }
+
+        // The mask composes on the GPU, in the material and in the mask view
+        let mut check_mask = |session: &mut Session, name: &str| {
             session.view = ViewMode::Material;
             if let Err(reason) = plan_library_preview(&mut link, session, None) {
                 failures.push(format!("{name} on the material: {reason}"));
@@ -2427,19 +2228,28 @@ pub(crate) mod tests {
         };
         for mask in SMART_MASKS {
             execute(&mut session, "mask.smart.apply", &json!({"name": mask.id, "layer": layer.0})).unwrap();
-            check_mask(&mut session, mask.id, true);
+            check_mask(&mut session, mask.id);
         }
-        // A default generator on the earlier model (ThinAreas) composes on the GPU; the others start
-        // on the reference app's controls, which compose on the CPU
+
+        // Every default generator composes on the GPU
         for generator in GeneratorKind::ALL {
             execute(&mut session, "mask.remove", &json!({"layer": layer.0})).unwrap();
             execute(&mut session, "mask.add.black", &json!({"layer": layer.0})).unwrap();
             let name = format!("{generator:?}");
             execute(&mut session, "effect.add.generator", &json!({"target": "mask", "layer": layer.0, "generator": name})).unwrap();
-            let effects = &session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects;
-            let on_gpu = matches!(&effects.last().unwrap().kind, texturecraft_engine::core::EffectKind::Generator(added) if added.on_earlier_model());
-            check_mask(&mut session, &name, on_gpu);
+            check_mask(&mut session, &name);
         }
+
+        // A generator the GPU does not evaluate as the CPU does (a wear level that is not a number) composes on the CPU, saying why
+        let effects = &mut session.doc.project.layer_mut(layer).unwrap().mask.as_mut().unwrap().effects;
+        if let Some(texturecraft_engine::core::EffectKind::Generator(generator)) = effects.last_mut().map(|effect| &mut effect.kind) {
+            *generator = texturecraft_engine::core::Generator::new(GeneratorKind::Dirt);
+            generator.wear.as_mut().unwrap().level = f32::NAN;
+        }
+        session.touched();
+        session.view = ViewMode::Mask(layer);
+        link.sync(&mut session, Some(AuxView::Mask(layer)), None, 0, 0.0);
+        assert_eq!(link.compositor_status(), ("Mask: CPU", "A mask generator uses CPU compositing."));
 
         assert!(failures.is_empty(), "GPU library sweep errors: {failures:#?}");
     }
@@ -2463,7 +2273,7 @@ pub(crate) mod tests {
 
             let (width, height, bytes) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][kind as usize]).unwrap();
             assert_eq!((width, height), (128, 128), "{material}: full-resolution material texture");
-            let cpu = display_tile_bytes(&session.caches[0].composite, &Default::default(), kind, 0, 0, 0);
+            let cpu = display_tile_bytes(&session.caches[0].composite, &Default::default(), AoMixing::Multiply, kind, 0, 0, 0);
             for (x, y) in [(9, 7), (12, 21), (33, 55), (47, 15)] {
                 let actual = &bytes[(y * width as usize + x) * 4..][..4];
                 let expected = &cpu[(y * 64 + x) * 4..][..4];
@@ -2516,9 +2326,10 @@ pub(crate) mod tests {
             if kind == DisplayKind::BaseColor {
                 continue;
             }
+
             let (width, height, actual) = Readback::blocking(&gpu.device, &gpu.queue, textures[0][kind as usize]).unwrap();
             assert_eq!((width, height), (128, 128), "{kind:?}");
-            let expected = display_tile_bytes(&session.caches[0].composite, &Default::default(), kind, 0, 0, 0);
+            let expected = display_tile_bytes(&session.caches[0].composite, &Default::default(), AoMixing::Multiply, kind, 0, 0, 0);
             let stride = kind.bytes_per_texel();
             let (x, y) = (9, 15);
             let actual = &actual[(y * width as usize + x) * stride..][..stride];
@@ -2534,18 +2345,21 @@ pub(crate) mod tests {
 
         let mut session = Session::closed().unwrap();
         execute(&mut session, "project.sample", &json!({})).unwrap();
+        set_island_padding(&mut session);
+
         assert_eq!(session.caches.len(), 2);
         let mut link = link();
         link.gpu_composite_enabled = true;
         link.material_start_preview = false;
         let mut headless = Headless::for_tests().ok();
         let opened = std::time::Instant::now();
+
         // The sample's own size; the resolution change below exercises the resize
         {
             let size = 2048;
             let started = std::time::Instant::now();
             let update = link.sync(&mut session, None, None, 0, 0.0);
-            let planned: Vec<_> = update.composites.iter().map(|(ts, _, _, _)| *ts).collect();
+            let planned: Vec<_> = update.composites.iter().map(|submission| submission.ts).collect();
             assert_eq!(planned, [0, 1], "{}", link.compositor_status().1);
             assert!(update.tiles.is_empty());
             assert_eq!(link.compositor_status().0, "Layers: GPU");
@@ -2574,7 +2388,7 @@ pub(crate) mod tests {
                 execute(&mut session, "textureSet.resolution", &json!({"ts":ts,"resolution":128})).unwrap();
             }
 
-            // Compare a few baked and generated sample pixels at 128².
+            // Compare a few baked and generated sample pixels at 128²
             let update = link.sync(&mut session, None, None, 0, 0.0);
             let (_, errors, _) = update.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
             assert!(errors.is_empty(), "{errors:?}");
@@ -2593,8 +2407,10 @@ pub(crate) mod tests {
                 for (map, kind) in DisplayKind::ALL.into_iter().take(3).enumerate() {
                     let (width, _, bytes) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[ts][map]).unwrap();
                     assert_eq!(width, 128);
-                    let cpu: BTreeMap<_, _> =
-                        tiles.into_iter().map(|(x, y)| ((x, y), display_tile_bytes(&cache.composite, session.baked(ts).unwrap(), kind, x, y, 0))).collect();
+                    let cpu: BTreeMap<_, _> = tiles
+                        .into_iter()
+                        .map(|(x, y)| ((x, y), display_tile_bytes(&cache.composite, session.baked(ts).unwrap(), AoMixing::Multiply, kind, x, y, 0)))
+                        .collect();
                     let stride = kind.bytes_per_texel();
                     let compare = |i: usize| {
                         let (x, y) = (i % 128, i / 128);
@@ -2630,8 +2446,11 @@ pub(crate) mod tests {
         if name.contains("llvmpipe") || name.contains("lavapipe") || name.contains("warp") || gpu.device.limits().max_texture_dimension_2d < 8192 {
             return;
         }
+
         let mut session = Session::closed().unwrap();
         execute(&mut session, "project.sample", &json!({})).unwrap();
+        set_island_padding(&mut session);
+
         let layer = *session.doc.project.texture_sets[0].stack.last().unwrap();
         let paint = session.doc.pixels.layer_mut(layer, Channel::BaseColor, (2048, 2048));
         let red = Arc::new([65535, 0, 0, 65535].repeat(TILE_AREA));
@@ -2665,7 +2484,7 @@ pub(crate) mod tests {
             use std::time::Instant;
             let started = Instant::now();
             let update = link.sync(&mut session, None, None, 0, 0.0);
-            assert_eq!(update.composites.iter().map(|(ts, ..)| *ts).collect::<Vec<_>>(), [0], "{}", link.compositor_status().1);
+            assert_eq!(update.composites.iter().map(|submission| submission.ts).collect::<Vec<_>>(), [0], "{}", link.compositor_status().1);
             assert!(update.tiles.is_empty());
             let (reset, errors, _) = update.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
             assert!(errors.is_empty(), "{errors:?}");
@@ -2795,8 +2614,7 @@ pub(crate) mod tests {
             mask
         };
 
-        // Two plain fills (solo is about what the stack draws, not about patterns) with a half
-        // mask on the first, a folder holding a masked fill and an instance of the first fill
+        // Exercise solo selection across a masked fill, folder and instance
         let build = || {
             let mut session = Session::new_project("Solo", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
             for color in [[0.7, 0.5, 0.4], [0.35, 0.6, 0.75]] {
@@ -2857,7 +2675,7 @@ pub(crate) mod tests {
         let mut link = link();
         link.gpu_composite_enabled = true;
         let first = link.sync(&mut session, None, None, 0, 0.0);
-        let failed = first.composites[0].2.clone();
+        let failed = first.composites[0].failed.clone();
         failed.store(true, Ordering::Release);
         for _ in 0..2 {
             assert!(link.sync(&mut session, None, None, 0, 0.0).composites.is_empty());
@@ -2876,7 +2694,7 @@ pub(crate) mod tests {
     fn gpu_brush_previews_empty_layer_and_survives_switch_to_cpu() {
         use texturecraft_render::readback::Readback;
 
-        let Ok(gpu) = Headless::for_tests() else { return };
+        let Some(gpu) = Headless::for_required_tests() else { return };
         let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
         let mut s = Session::new_project("GPU brush", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
         let layer = s.selected_layer().unwrap();
@@ -2931,6 +2749,63 @@ pub(crate) mod tests {
         s.end_stroke().unwrap();
         assert_eq!(s.doc.pixels.layer(layer, Channel::BaseColor).unwrap().get(64, 64), pixel);
         assert_eq!(display_at_center(link.sync(&mut s, None, None, 0, 0.0)), painted);
+
+        use texturecraft_engine::core::{LayerKind, Procedural, ProceduralKind, Projection, Source};
+
+        let mut s = Session::new_project("CPU underlay", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        execute(&mut s, "layer.add.fill", &json!({"color": [0.0, 0.0, 1.0]})).unwrap();
+        let lower = s.selected_layer().unwrap();
+        let LayerKind::Fill(fill) = &mut s.doc.project.layers.get_mut(&lower).unwrap().kind else {
+            panic!("expected a fill layer");
+        };
+        let blue = [0.0, 0.0, 1.0];
+        // The shader's coordinate guard leaves this high-frequency fill on the CPU.
+        fill.projection = Projection::Uv { scale: [32_768.0; 2], rotation: 0.0, offset: [0.0; 2] };
+        fill.sources
+            .insert(Channel::BaseColor, Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: blue, high: blue, ramp: Vec::new() });
+        execute(&mut s, "layer.add.paint", &json!({})).unwrap();
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "solo": true, "color": [1.0, 0.0, 0.0]})).unwrap();
+        assert!(CompositeProgram::try_compile_with_brush(&s.doc.project, &s.doc.pixels, 0, None, None).is_err(), "the complete stack must fall back");
+
+        let mut link = self::link();
+        link.gpu_composite_enabled = true;
+        link.brush_device = Some(brush.clone());
+        let fallback = link.sync(&mut s, None, None, 0, 0.0);
+        assert!(fallback.composites.is_empty() && link.brush_device(&s).is_none());
+        let apply = |frame: SceneSync| {
+            let Headless { renderer, device, queue, .. } = &mut *brush.0.lock().unwrap();
+            let (_, errors, _) = frame.apply_display(renderer, device, queue);
+            assert!(errors.is_empty(), "{errors:?}");
+        };
+        apply(fallback);
+        link.underlay_budget = CompositeProgram::material_underlay_limit(&brush.0.lock().unwrap().device.limits());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let background = loop {
+            let frame = link.sync(&mut s, None, None, 0, 0.0);
+            if !frame.composites.is_empty() {
+                assert!(link.brush_device(&s).is_none(), "a queued hybrid composite cannot preview a device stroke yet");
+                drop(frame);
+                let retry = link.sync(&mut s, None, None, 0, 0.0);
+                assert!(!retry.composites.is_empty(), "a dropped hybrid frame needs to be submitted again");
+                break display_at_center(retry);
+            }
+            apply(frame);
+            assert!(std::time::Instant::now() < deadline && link.display_pending(&s), "selection must warm the underlay");
+            std::thread::yield_now();
+        };
+        assert_eq!(background, [0, 0, 255, 255]);
+        let cached = link.compositors[0].underlay.as_ref().unwrap().ready().unwrap();
+
+        s.brush_device = link.brush_device(&s);
+        s.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
+        assert!(s.device_stroke().is_some(), "a lower CPU layer cannot move this stroke off the device");
+        let frame = link.sync(&mut s, None, None, 0, 0.0);
+        assert!(!frame.composites.is_empty() && frame.tiles.is_empty());
+        let live = display_at_center(frame);
+        assert_ne!(live, background);
+        s.end_stroke().unwrap();
+        assert_eq!(display_at_center(link.sync(&mut s, None, None, 0, 0.0)), live);
+        assert!(Arc::ptr_eq(&cached, &link.compositors[0].underlay.as_ref().unwrap().ready().unwrap()));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2980,7 +2855,7 @@ pub(crate) mod tests {
 
         let display = |scene: SceneSync, mask_view: bool, dispatch: bool| {
             assert_eq!(scene.composites.len(), usize::from(dispatch), "unexpected GPU program count");
-            if let Some((_, program, _, _)) = scene.composites.first() {
+            if let Some(CompositeSubmission { program, .. }) = scene.composites.first() {
                 assert_eq!(program.is_mask_preview(), mask_view);
             }
             assert!(scene.tiles.is_empty() && scene.aux.is_empty(), "the active set does not upload CPU pixels");
@@ -3029,7 +2904,7 @@ pub(crate) mod tests {
             let final_pixel = display(link.sync(&mut s, aux, None, 0, 0.0), mask_view, true);
             assert!(final_pixel.iter().zip(gray).all(|(a, b)| a.abs_diff(b) <= 1), "{final_pixel:?} vs {gray:?}");
             if mask_view {
-                // The material display must still compose when leaving the independent mask view.
+                // The material display must still compose when leaving the independent mask view
                 s.view = ViewMode::Material;
                 assert_ne!(Some(display(link.sync(&mut s, None, None, 0, 0.0), false, true)), original_material);
             } else {
@@ -3080,6 +2955,7 @@ pub(crate) mod tests {
             assert!(s.device_stroke().is_some(), "mask view {mask_view}: the image stroke runs on the device");
             let live = display(&mut link, &mut s, aux);
             assert!(s.doc.pixels.masks.is_empty(), "live GPU painting keeps the document untouched");
+
             // Changing the gray mid-stroke leaves the stroke's image
             execute(&mut s, "tool.material", &json!({"maskImage": null, "maskValue": 0.0})).unwrap();
             s.end_stroke().unwrap();
@@ -3260,34 +3136,6 @@ pub(crate) mod tests {
         assert!(covered > 0 && differing * 1000 <= covered, "{differing}/{covered} texels differ");
     }
 
-    /// An Eraser stroke with particles stays off the GPU brush; Paint with particles keeps it.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn a_particle_eraser_stroke_stays_off_the_gpu_brush() {
-        let Ok(gpu) = Headless::for_tests() else { return };
-        let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
-        let mut s = Session::new_project("Particle eraser", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
-        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "solo": true, "color": [0.9, 0.3, 0.1]})).unwrap();
-        s.stroke_uv_points(&[Vec2::splat(0.5)]).unwrap();
-        let mut link = link();
-        link.gpu_composite_enabled = true;
-        link.brush_device = Some(brush.clone());
-        link.sync(&mut s, None, None, 0, 0.0);
-        execute(&mut s, "tool.brush", &json!({"particles": {"enabled": true}})).unwrap();
-
-        s.brush_device = link.brush_device(&s);
-        assert!(s.brush_device.is_some(), "the material composites on the GPU");
-        s.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
-        assert!(s.device_stroke().is_some(), "Paint with particles keeps the GPU brush");
-        s.cancel_stroke();
-        execute(&mut s, "tool.eraser", &json!({})).unwrap();
-        s.brush_device = link.brush_device(&s);
-        s.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
-
-        assert!(s.device_stroke().is_none(), "an Eraser with particles rasterises on the CPU");
-        s.end_stroke().unwrap();
-    }
-
     /// A stroke with symmetry runs on the GPU brush in the 2D and the 3D view: its mirrored copy
     /// shows live where the release commits it.
     #[cfg(not(target_arch = "wasm32"))]
@@ -3350,6 +3198,10 @@ pub(crate) mod tests {
         let Ok(gpu) = Headless::for_tests() else { return };
         let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
         let mut s = Session::new_project("GPU instance stroke", primitives::material_ball(), "builtin:material_ball", None, SIZE).unwrap();
+        for ts in 0..s.caches.len() {
+            execute(&mut s, "textureSet.settings", &json!({"ts":ts,"uvPadding":"2d"})).unwrap();
+        }
+
         let paint = s.selected_layer().unwrap();
         execute(&mut s, "layer.instance", &json!({"layer": paint.0, "ts": 1})).unwrap();
         execute(&mut s, "textureSet.select", &json!({"ts": 0})).unwrap();
@@ -3510,7 +3362,7 @@ pub(crate) mod tests {
             read_pixel(gpu, gpu.renderer.aux_texture(0).unwrap(), 32, 32)
         };
         let mut attempted = link.sync(&mut s, aux, None, 0, 0.0);
-        let (_, _, failed, _) = attempted.composites.pop().expect("material was queued for GPU composition");
+        let CompositeSubmission { failed, .. } = attempted.composites.pop().expect("material was queued for GPU composition");
         assert!(attempted.composites.is_empty());
         failed.store(true, Ordering::Release);
         display(&attempted);
@@ -3520,7 +3372,8 @@ pub(crate) mod tests {
         assert_eq!(link.compositor_status().0, "Layers: CPU");
         assert!(!first.quick_masks.is_empty());
         assert!(first.tiles.iter().any(|(_, kind, ..)| *kind == DisplayKind::BaseColor));
-        // Simulate a frame where CPU composition finished but the BaseColor upload remains queued.
+
+        // Simulate a frame where CPU composition finished but the BaseColor upload remains queued
         first.tiles.retain(|(_, kind, ..)| *kind != DisplayKind::BaseColor);
         let before = display(&first);
         let revision = (s.caches[0].revision, s.caches[0].material_revision, s.quick_mask.revision);
@@ -3545,7 +3398,7 @@ pub(crate) mod tests {
         assert!(s.quick_mask_stroke(0).is_some_and(|stroke| stroke.device.is_some()));
         display(&live);
 
-        // The explicit CPU preference still materializes coverage before the CPU overlay.
+        // The explicit CPU preference still materializes coverage before the CPU overlay
         link.prefer_gpu_layers = false;
         let fallback = link.sync(&mut s, aux, None, 0, 0.0);
         assert!(fallback.release_quick_mask && fallback.quick_masks.is_empty() && !fallback.aux.is_empty());
@@ -3695,7 +3548,8 @@ pub(crate) mod tests {
         if mask_view {
             session.view = ViewMode::Mask(layer);
         }
-        // Three authored sRGB bands with distinct colors and alpha, away from sample boundaries.
+
+        // Three authored sRGB bands with distinct colors and alpha, away from sample boundaries
         let stencil = image::RgbaImage::from_fn(24, 24, |x, _| {
             image::Rgba(match x / 8 {
                 0 => [241, 107, 35, 0],
@@ -3739,7 +3593,7 @@ pub(crate) mod tests {
             link.brush_device = Some(brush.clone());
             let display = |scene: SceneSync| {
                 assert_eq!(scene.composites.len(), 1);
-                assert_eq!(scene.composites[0].1.is_mask_preview(), mask_view);
+                assert_eq!(scene.composites[0].program.is_mask_preview(), mask_view);
                 assert!(scene.tiles.is_empty() && scene.aux.is_empty());
                 let gpu = &mut *brush.0.lock().unwrap();
                 if let Some((mesh, id)) = &scene.mesh {
@@ -3809,7 +3663,15 @@ pub(crate) mod tests {
                 } else {
                     uvs.map(|uv| {
                         let (x, y) = texel(uv, size);
-                        let tile = display_tile_bytes(&cpu.caches[0].composite, &Default::default(), DisplayKind::BaseColor, x / TILE, y / TILE, 0);
+                        let tile = display_tile_bytes(
+                            &cpu.caches[0].composite,
+                            &Default::default(),
+                            AoMixing::Multiply,
+                            DisplayKind::BaseColor,
+                            x / TILE,
+                            y / TILE,
+                            0,
+                        );
                         let i = ((y % TILE * TILE + x % TILE) * 4) as usize;
                         tile[i..i + 4].try_into().unwrap()
                     })
@@ -3918,6 +3780,7 @@ pub(crate) mod tests {
                     if (red && r.saturating_sub(g) > 64) || (!red && g.saturating_sub(r) > 64) {
                         break;
                     }
+
                     assert!(count < 6, "brush pixel must change, got {r}, {g} at pass {pass}");
                 }
                 if pass >= 4 {

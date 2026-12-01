@@ -11,6 +11,7 @@
 pub mod add_mask_cmds;
 mod anchored_micro_edit;
 pub mod bake;
+pub mod bake_log_cmds;
 pub mod bake_preview;
 pub mod brush_device;
 pub mod brush_preset_cmds;
@@ -21,6 +22,7 @@ pub mod decal_cmds;
 pub mod distance_params;
 pub mod effect_blending_cmds;
 pub mod effect_clipboard;
+mod effect_step;
 pub mod file_cmds;
 pub mod fill_alpha;
 pub mod fill_hit_test;
@@ -42,6 +44,7 @@ pub mod inspect;
 pub mod instance_cmds;
 pub mod layer_cmds;
 pub mod layer_ops;
+mod layer_pick;
 pub mod layer_selection;
 pub mod link_cmds;
 pub mod lock_cmds;
@@ -59,6 +62,7 @@ pub use material_overview::MaterialOverview;
 mod material_preview_pixel;
 pub mod materials;
 pub mod materialx_cmds;
+mod mesh_map_sampler;
 pub mod meshmap_cmds;
 mod meshmap_file_name;
 pub mod meshmap_import_cmds;
@@ -76,6 +80,7 @@ mod stencil_look;
 mod stroke_replay;
 // Mesh reimport reads files on native targets only
 mod display_padding;
+mod display_seam_geometry;
 #[cfg(not(target_arch = "wasm32"))]
 mod preserve;
 pub mod preset_cmds;
@@ -84,12 +89,22 @@ mod procedural_params;
 pub mod project_cmds;
 pub mod quick_mask;
 mod resize_view;
+// Reloading resource files reads paths on native targets only
+#[cfg(not(target_arch = "wasm32"))]
+mod reloaded_file;
+// Remembered file comparisons exist on native targets only
+#[cfg(not(target_arch = "wasm32"))]
+mod resource_check;
 pub mod resource_cmds;
 pub use resize_view::{ResizeProgress, ResizeStage};
+pub mod resource_state;
+pub mod resource_status;
+pub mod resource_update_cmds;
 pub mod result_cache;
 pub mod session;
 mod session_log;
 pub mod set_cmds;
+pub mod shader_parameters;
 pub mod smart_masks;
 mod solo;
 pub mod stroke_records;
@@ -119,6 +134,8 @@ pub use fill_mode::FillMode;
 pub use log::{LogEntry, LogLevel, SessionLog};
 pub use path_tool::PathState;
 pub use project_cmds::sample_session;
+pub use resource_state::ResourceState;
+pub use resource_status::ResourceStatus;
 pub use session::{
     CloneFrom, CloneSource, Document, HISTORY_TEMPLATES, NORMAL_HEIGHT_MESH_LABEL, Session, SetCache, StackTarget, StencilLook, StencilState, Tool, ToolState,
     ViewMode, history_label, stroke_template,
@@ -144,6 +161,8 @@ pub enum EngineError {
     BadParams { cmd: String, msg: String },
     #[error(transparent)]
     Core(#[from] texturecraft_core::CoreError),
+    #[error("bake failed: bake cancelled")]
+    BakeCancelled,
     #[error("{0}")]
     Other(String),
 }

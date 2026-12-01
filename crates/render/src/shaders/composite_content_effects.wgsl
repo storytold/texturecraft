@@ -29,8 +29,8 @@ fn layer_content_from(layer: Operation, texel: LayerTexel, count: u32, previous:
         skip = previous_field(start, count);
     }
     var content = vec4(0.0);
-    // The layer's own source (paint or fill) and its fill and paint effects go through one
-    // base_content call: the driver inlines each call site, and a fill can be large (P1)
+
+    // Share the base-content call site to avoid duplicating the inlined fill
     var base = true;
     if skip != 0u {
         let field = layer.spatial.x + layers[start + skip - 1u].spatial.x;
@@ -53,10 +53,12 @@ fn layer_content_from(layer: Operation, texel: LayerTexel, count: u32, previous:
         if !base && i >= count {
             break;
         }
+
         var effect = layer;
         if !base {
             effect = layers[start + i];
         }
+
         // A package effect's image input through the same base_content call, before the effect
         let fetch = !base && !fetched && is_extended_effect(effect.ids.y) && effect.effects.w != 0u;
         if base || fetch || is_fill_opcode(effect.ids.y) {
@@ -70,6 +72,7 @@ fn layer_content_from(layer: Operation, texel: LayerTexel, count: u32, previous:
                 fetched = true;
                 continue;
             }
+
             if base {
                 base = false;
                 content = source;
@@ -90,6 +93,7 @@ fn layer_content_from(layer: Operation, texel: LayerTexel, count: u32, previous:
                 if content.a <= 0.0 && layer.spatial.w == 0u {
                     return vec4(0.0);
                 }
+
                 continue;
             }
             // A graph effect that reads the stack keeps the layer's coverage

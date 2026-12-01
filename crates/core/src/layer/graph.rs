@@ -170,6 +170,22 @@ impl GraphRef {
     }
 
     /// The graphs this one reads through its inputs, itself first, down to [`MAX_GRAPH_NESTING`].
+    /// The image inputs of this graph and of the graphs nested in it, to rename them
+    pub fn images_mut(&mut self) -> Vec<&mut String> {
+        fn walk<'a>(graph: &'a mut GraphRef, depth: usize, out: &mut Vec<&'a mut String>) {
+            for input in graph.inputs.values_mut() {
+                match input {
+                    GraphInput::Image(name) => out.push(name),
+                    GraphInput::Nested(inner) if depth < MAX_GRAPH_NESTING => walk(inner, depth + 1, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, 0, &mut out);
+        out
+    }
+
     pub fn graphs(&self) -> Vec<&GraphRef> {
         let mut out = vec![self];
         let mut at = 0;
