@@ -25,6 +25,13 @@ pub struct TextImage {
     pub coverage: Vec<u8>,
 }
 
+/// Whether face `index` of `font` has a glyph for every visible character of `text`.
+pub fn covers(font: &[u8], index: u32, text: &str) -> bool {
+    let Ok(font) = FontRef::from_index(font, index) else { return false };
+    let charmap = font.charmap();
+    text.chars().filter(|c| !c.is_whitespace() && !c.is_control()).all(|c| charmap.map(c).is_some())
+}
+
 /// Draw `text` (one or more lines) with face `index` of `font` at `px` texels per em, cropped to
 /// the ink with a margin of a tenth of an em.
 pub fn render_text(font: &[u8], index: u32, text: &str, px: f32) -> Result<TextImage, String> {

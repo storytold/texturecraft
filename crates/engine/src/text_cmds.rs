@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use texturecraft_formats::sanitize_resource_name;
-use texturecraft_paint::text::render_text;
+use texturecraft_paint::text::{covers, render_text};
 
 use crate::commands::{CommandSpec, always, bad, color_param, f32p, strp};
 use crate::{Result, Session, cmd};
@@ -59,6 +59,9 @@ fn built_in() -> [(&'static str, &'static [u8]); 2] {
 /// Families tried, in order, when no font is asked for.
 #[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_FAMILIES: [&str; 6] = ["Arial", "Segoe UI", "Helvetica", "Liberation Sans", "DejaVu Sans", "Noto Sans"];
+/// Families tried after [`DEFAULT_FAMILIES`] when those lack a glyph the text needs: faces with Thai letters.
+#[cfg(not(target_arch = "wasm32"))]
+const THAI_FAMILIES: [&str; 5] = ["Leelawadee UI", "Tahoma", "Noto Sans Thai", "Thonburi", "Sarabun"];
 /// Largest font file read.
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_FONT_BYTES: u64 = 128 << 20;
@@ -90,8 +93,9 @@ fn fonts() -> Value {
 }
 
 /// The bytes and face index of `family` in `style` (a regular face when the style is missing),
-/// or the first default family installed, else the built-in font.
-fn font_bytes(family: Option<&str>, style: Option<&str>) -> Result<(std::borrow::Cow<'static, [u8]>, u32)> {
+/// or the first default family installed, else the built-in font. With no family asked for, a default family
+/// that lacks a glyph of `text` gives way to the first of [`THAI_FAMILIES`] that has them all.
+fn font_bytes(family: Option<&str>, style: Option<&str>, text: &str) -> Result<(std::borrow::Cow<'static, [u8]>, u32)> {
     let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let built_in = built_in();
     if let Some((_, bytes)) = built_in.iter().find(|(name, _)| family.is_some_and(|f| is(f, name))) {
@@ -110,12 +114,24 @@ fn font_bytes(family: Option<&str>, style: Option<&str>) -> Result<(std::borrow:
             Some(f) => Some(pick(f).ok_or_else(|| bad("resource.text", format!("no font family `{f}` (see text.fonts)")))?),
             None => DEFAULT_FAMILIES.iter().find_map(|f| pick(f)),
         };
-        if let Some(face) = face {
+        let load = |face: &texturecraft_formats::fonts::FontFace| -> Result<Vec<u8>> {
             let size = std::fs::metadata(&face.path).map(|m| m.len()).unwrap_or(u64::MAX);
             if size > MAX_FONT_BYTES {
                 return Err(bad("resource.text", format!("{} is too large", face.path.display())));
             }
-            let bytes = std::fs::read(&face.path).map_err(|e| bad("resource.text", format!("cannot read {}: {e}", face.path.display())))?;
+            std::fs::read(&face.path).map_err(|e| bad("resource.text", format!("cannot read {}: {e}", face.path.display())))
+        };
+        if let Some(face) = face {
+            let bytes = load(face)?;
+            if family.is_none() && !covers(&bytes, face.index, text) {
+                for thai in THAI_FAMILIES.iter().filter_map(|f| pick(f)) {
+                    if let Ok(thai_bytes) = load(thai)
+                        && covers(&thai_bytes, thai.index, text)
+                    {
+                        return Ok((std::borrow::Cow::Owned(thai_bytes), thai.index));
+                    }
+                }
+            }
             return Ok((std::borrow::Cow::Owned(bytes), face.index));
         }
     }
@@ -135,7 +151,7 @@ fn add_text(session: &mut Session, params: &Value) -> Result<Value> {
 
     let command = "resource.text";
     let text = strp(params, "text").ok_or_else(|| bad(command, "`text` is required"))?;
-    let (font, face_index) = font_bytes(strp(params, "font"), strp(params, "style"))?;
+    let (font, face_index) = font_bytes(strp(params, "font"), strp(params, "style"), text)?;
     let texels_per_em = f32p(params, "size").unwrap_or(DEFAULT_TEXELS_PER_EM).clamp(MIN_TEXELS_PER_EM, MAX_TEXELS_PER_EM);
 
     let image = render_text(&font, face_index, text, texels_per_em).map_err(|error| bad(command, error))?;
@@ -161,6 +177,18 @@ fn add_text(session: &mut Session, params: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn default_font_draws_thai_when_a_thai_face_is_installed() {
+        use texturecraft_paint::text::covers;
+
+        let thai = "ภาษาไทย";
+        let Some(face) = super::installed().iter().find(|f| super::THAI_FAMILIES.iter().any(|t| t.eq_ignore_ascii_case(&f.family))) else { return };
+        let (bytes, index) = super::font_bytes(None, None, thai).unwrap();
+
+        assert!(covers(&bytes, index, thai), "the default font for Thai text should cover it ({} is installed)", face.family);
+    }
 
     #[test]
     fn text_resource_name_keeps_the_label_across_a_slash() {
