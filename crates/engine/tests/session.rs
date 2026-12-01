@@ -1036,6 +1036,214 @@ fn a_live_paint_stroke_shows_through_the_stencil_on_every_channel_it_paints() {
     }
 }
 
+/// Projecting while a stroke is open is refused: the stroke would otherwise swallow the
+/// projection into its own undo step (or drop it when it paints nothing).
+#[test]
+fn project_whole_image_is_refused_while_a_stroke_is_active() {
+    let mut s = session();
+    let mut png = Vec::new();
+    let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([255, 0, 0, 255]));
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let name = s.import_resource_bytes("solid.png", png).unwrap();
+    execute(&mut s, "tool.stencil", &json!({"image": name, "scale": 1.0})).unwrap();
+    s.begin_stroke(Vec2::new(BLACK_DAB_X, DAB_Y), s.viewport, 1.0).unwrap();
+    assert!(s.stroke_active());
+    let error = execute(&mut s, "tool.stencil.project", &Value::Null).unwrap_err().to_string();
+    assert!(error.contains("stroke"), "{error}");
+    assert!(s.stroke_active(), "the refused call leaves the stroke open");
+}
+
+#[test]
+fn project_whole_image_bakes_the_stencil_from_the_camera() {
+    let mut s = session();
+    let split = |s: &mut Session, file: &str| {
+        let mut png = Vec::new();
+        let img = image::RgbaImage::from_fn(16, 16, |x, _| if x < 8 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 255, 0, 255]) });
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        s.import_resource_bytes(file, png).unwrap()
+    };
+    // No stencil, or one whose image is gone: an error, never a panic.
+    assert!(execute(&mut s, "tool.stencil.project", &Value::Null).is_err());
+    let gone = split(&mut s, "gone.png");
+    execute(&mut s, "tool.stencil", &json!({"image": gone})).unwrap();
+    s.images.remove(&gone);
+    assert!(execute(&mut s, "tool.stencil.project", &Value::Null).is_err());
+    let name = split(&mut s, "split.png");
+    execute(&mut s, "tool.stencil", &json!({"image": name, "scale": 1.0, "baseColorOnly": true})).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.9, "enabled": true})).unwrap();
+    s.update();
+    let vp = s.viewport;
+    let at = |s: &Session, x: f32, c: Channel| {
+        let hit = s.pick(texturecraft_engine::geom::glam::Vec2::new(x, 200.0), vp).unwrap();
+        s.caches[0].composite.value(c, (hit.uv.x * 256.0) as u32, (hit.uv.y * 256.0) as u32)
+    };
+    let rough = at(&s, 150.0, Channel::Roughness)[0];
+    let r = execute(&mut s, "tool.stencil.project", &json!({"angleFade": [70, 85]})).unwrap();
+    assert!(r["tiles"].as_u64().unwrap() > 0);
+    s.update();
+    let (left, right) = (at(&s, 150.0, Channel::BaseColor), at(&s, 250.0, Channel::BaseColor));
+    assert!(left[0] > 0.8 && left[1] < 0.2, "left {left:?}");
+    assert!(right[1] > 0.8 && right[0] < 0.2, "right {right:?}");
+    // Base color only: the roughness enabled in the tool stays as it was.
+    assert_eq!(at(&s, 150.0, Channel::Roughness)[0], rough, "roughness untouched");
+    // One undo step takes it back.
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+    assert!(at(&s, 150.0, Channel::BaseColor)[0] < 0.8, "undo restores");
+    // All channels: the stencil alpha now carries the tool's roughness too.
+    execute(&mut s, "tool.stencil", &json!({"baseColorOnly": false})).unwrap();
+    execute(&mut s, "tool.stencil.project", &Value::Null).unwrap();
+    s.update();
+    assert!((at(&s, 150.0, Channel::Roughness)[0] - 0.9).abs() < 0.05);
+}
+
+/// Imports the stencil tests' picture, red on its left half and green on its right, and returns its resource name
+fn import_split_picture(s: &mut Session) -> String {
+    let mut png = Vec::new();
+    let img = image::RgbaImage::from_fn(16, 16, |x, _| if x < 8 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 255, 0, 255]) });
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    s.import_resource_bytes("split.png", png).unwrap()
+}
+
+/// A project with the split picture as a full-height stencil
+fn session_with_stencil() -> Session {
+    let mut s = session();
+    let name = import_split_picture(&mut s);
+    execute(&mut s, "tool.stencil", &json!({"image": name, "scale": 1.0})).unwrap();
+    s
+}
+
+/// How many base color texels differ clearly from the untouched mid gray (the texture is updated first)
+fn painted_texels(s: &mut Session) -> usize {
+    s.update();
+    let value = |x: u32, y: u32| s.caches[0].composite.value(Channel::BaseColor, x, y);
+    (0..TEXTURE_SIZE).flat_map(|y| (0..TEXTURE_SIZE).map(move |x| (x, y))).filter(|&(x, y)| value(x, y).iter().any(|c| (c - 0.5).abs() > 0.2)).count()
+}
+
+/// Projects with `params`, counts the painted texels and takes the step back
+fn projected_texels(s: &mut Session, params: Value) -> usize {
+    execute(s, "tool.stencil.project", &params).unwrap();
+    let painted = painted_texels(s);
+    execute(s, "edit.undo", &Value::Null).unwrap();
+    painted
+}
+
+#[test]
+fn project_whole_image_refuses_bad_params_and_changes_nothing() {
+    let mut s = session_with_stencil();
+    let steps = s.undo_label().map(str::to_owned);
+    for bad in [
+        json!({"angleFade": ["x", null]}),
+        json!({"angleFade": [80, 10]}),
+        json!({"angleFade": [0, 95]}),
+        json!({"angleFade": [-1, 5]}),
+        json!({"angleFade": [1]}),
+        json!({"angleFade": [1, 2, 3]}),
+        json!({"angleFade": "wide"}),
+        json!({"angleFade": {"from": 1, "to": 2}}),
+        json!({"backfaceCulling": "yes"}),
+        json!({"occlusion": 1}),
+        json!({"viewport": [0, 0]}),
+        json!({"viewport": [800, "600"]}),
+    ] {
+        let error = execute(&mut s, "tool.stencil.project", &bad).unwrap_err();
+        assert!(error.to_string().contains("tool.stencil.project"), "{bad}: {error}");
+        assert_eq!(painted_texels(&mut s), 0, "{bad} painted before it was refused");
+    }
+    assert_eq!(s.undo_label().map(str::to_owned), steps, "a refused projection records no step");
+    // Equal bounds are a hard edge, not an error; nulls mean the defaults.
+    execute(&mut s, "tool.stencil.project", &json!({"angleFade": [70, 70], "backfaceCulling": null})).unwrap();
+}
+
+#[test]
+fn the_stencil_reports_base_color_only_under_the_name_it_is_set_by() {
+    let mut s = session_with_stencil();
+    let off = execute(&mut s, "tool.stencil", &Value::Null).unwrap();
+    assert_eq!(off["baseColorOnly"], json!(false), "{off}");
+    let on = execute(&mut s, "tool.stencil", &json!({"baseColorOnly": true})).unwrap();
+    assert_eq!(on["baseColorOnly"], json!(true), "{on}");
+    // A saved stencil with the field's old spelling, or without it, still reads.
+    let old_spelling: texturecraft_engine::session::StencilState = serde_json::from_value(json!({
+        "image": "a.png", "center": [0.0, 0.0], "scale": 1.0, "rotation": 0.0, "tile": false, "opacity": 0.5, "base_color_only": true
+    }))
+    .unwrap();
+    assert!(old_spelling.base_color_only);
+    let none: texturecraft_engine::session::StencilState =
+        serde_json::from_value(json!({"image": "a.png", "center": [0.0, 0.0], "scale": 1.0, "rotation": 0.0, "tile": false, "opacity": 0.5})).unwrap();
+    assert!(!none.base_color_only);
+}
+
+#[test]
+fn project_whole_image_params_change_what_is_painted() {
+    let mut s = session_with_stencil();
+    let default = projected_texels(&mut s, json!({}));
+    assert!(default > 1000, "the front of the ball takes the picture: {default}");
+    // Culling off reaches the back faces too; occlusion keeps the ones behind the front clean.
+    let everything = projected_texels(&mut s, json!({"backfaceCulling": false, "occlusion": false}));
+    let unhidden = projected_texels(&mut s, json!({"backfaceCulling": false}));
+    assert!(everything > unhidden && unhidden >= default, "{everything} > {unhidden} >= {default}");
+    // A wide fade keeps more of the turning-away surface at full strength than a narrow one.
+    let narrow = projected_texels(&mut s, json!({"angleFade": [0, 10]}));
+    let wide = projected_texels(&mut s, json!({"angleFade": [80, 90]}));
+    assert!(wide > narrow, "{wide} > {narrow}");
+}
+
+#[test]
+fn project_whole_image_with_zero_opacity_leaves_the_document_unchanged() {
+    let mut s = session_with_stencil();
+    execute(&mut s, "layer.add.fill", &json!({"color": "#ffffff"})).unwrap();
+    s.target = texturecraft_engine::StackTarget::Mask;
+    execute(&mut s, "tool.brush", &json!({"opacity": 0})).unwrap();
+    let (before, steps) = (s.doc.project.clone(), s.history_labels().len());
+    let error = execute(&mut s, "tool.stencil.project", &Value::Null).unwrap_err();
+    assert!(error.to_string().contains("opacity"), "{error}");
+    assert!(s.doc.project == before, "no mask or paint effect is left behind");
+    assert_eq!(s.history_labels().len(), steps, "no undo step is recorded");
+}
+
+#[test]
+fn project_whole_image_into_a_mask_paints_the_images_gray() {
+    let mut s = session_with_stencil();
+    execute(&mut s, "layer.add.fill", &json!({"color": "#ffffff"})).unwrap();
+    execute(&mut s, "mask.add.black", &Value::Null).unwrap();
+    s.update();
+    let vp = s.viewport;
+    let at = |s: &Session, x: f32| {
+        let hit = s.pick(Vec2::new(x, DAB_Y), vp).unwrap();
+        s.caches[0].composite.value(Channel::BaseColor, (hit.uv.x * TEXTURE_SIZE as f32) as u32, (hit.uv.y * TEXTURE_SIZE as f32) as u32)[0]
+    };
+    let hidden = at(&s, BLACK_DAB_X);
+    execute(&mut s, "tool.stencil.project", &Value::Null).unwrap();
+    s.update();
+    // The red half is dark gray, the green half bright: the white fill shows through more on the right.
+    let (left, right) = (at(&s, BLACK_DAB_X), at(&s, 250.0));
+    assert!(left > hidden + 0.05 && right > left + 0.1, "hidden {hidden}, left {left}, right {right}");
+}
+
+#[test]
+fn projection_strokes_paint_the_base_color_alone_when_asked() {
+    let mut s = session_with_stencil();
+    execute(&mut s, "tool.projection", &Value::Null).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.9})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"size": 6, "hardness": 90})).unwrap();
+    s.update();
+    let vp = s.viewport;
+    let roughness = |s: &Session| {
+        let hit = s.pick(Vec2::new(BLACK_DAB_X, DAB_Y), vp).unwrap();
+        s.caches[0].composite.value(Channel::Roughness, (hit.uv.x * TEXTURE_SIZE as f32) as u32, (hit.uv.y * TEXTURE_SIZE as f32) as u32)[0]
+    };
+    let before = roughness(&s);
+    execute(&mut s, "tool.stencil", &json!({"baseColorOnly": true})).unwrap();
+    execute(&mut s, "tool.stroke", &json!({"points": [[BLACK_DAB_X, DAB_Y]]})).unwrap();
+    s.update();
+    assert_eq!(roughness(&s), before, "the stroke left the roughness alone");
+    execute(&mut s, "tool.stencil", &json!({"baseColorOnly": false})).unwrap();
+    execute(&mut s, "tool.stroke", &json!({"points": [[BLACK_DAB_X, DAB_Y]]})).unwrap();
+    s.update();
+    assert!((roughness(&s) - 0.9).abs() < 0.05, "without it the stroke paints the tool's roughness too: {}", roughness(&s));
+}
+
 #[test]
 fn smart_materials_save_and_load_with_pixels() {
     let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();

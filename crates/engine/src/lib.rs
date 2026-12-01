@@ -71,6 +71,7 @@ pub mod pbr_cmds;
 mod polygon_fill;
 mod polygon_fill_drag;
 mod polygon_fill_mirror;
+pub mod project_image_cmds;
 mod stencil_look;
 // Mesh reimport reads files on native targets only
 mod display_padding;
