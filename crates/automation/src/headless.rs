@@ -196,7 +196,7 @@ impl Headless {
     fn load_project(&self, path: &str) -> Result<Session, AutomationError> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.trusted() {
-            return Ok(file_cmds::open_path(path)?);
+            return file_cmds::open_path(path).map_err(|e| AutomationError::Io(format!("cannot read {path}: {e}")));
         }
         Ok(Session::from_project_bytes(&self.read(path)?)?)
     }
