@@ -117,7 +117,7 @@ fn channels(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, ts: usize,
         crate::channel_manager::ChannelManager::open(app, &manage, ts);
     }
     for (channel, format) in set.formats() {
-        let (picked, remove) = channel_row(sheet, channel, format);
+        let (picked, remove) = channel_row(sheet, channel, format, set.channel_names.get(&channel).map(String::as_str));
         if let Some(picked) = picked {
             app.run("textureSet.channel.format", json!({"ts": ts, "channel": channel.id(), "format": picked.label()}));
         }
@@ -168,8 +168,9 @@ fn channels(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, ts: usize,
     }
 }
 
-/// A channel: its name, its format with the gear that lists the formats, and × (Base color stays); returns the format picked and whether × was clicked
-fn channel_row(sheet: &mut PropertySheet<'_>, channel: Channel, format: ChannelFormat) -> (Option<ChannelFormat>, bool) {
+/// A channel: its name (with the set's own name for it first), its format with the gear that lists the formats, and ×
+/// (Base color stays); returns the format picked and whether × was clicked
+fn channel_row(sheet: &mut PropertySheet<'_>, channel: Channel, format: ChannelFormat, named: Option<&str>) -> (Option<ChannelFormat>, bool) {
     sheet.embed(|ui| {
         if ui.available_width() < 2.0 * GLYPH_BUTTON + GLYPH_GAP {
             return (None, false);
@@ -205,11 +206,15 @@ fn channel_row(sheet: &mut PropertySheet<'_>, channel: Channel, format: ChannelF
         let painter = ui.painter().clone();
         let format_at = pos2(gear.left() - FORMAT_GAP, rect.center().y);
         let format_rect = painter.text(format_at, Align2::RIGHT_CENTER, format.label(), FontId::proportional(CHANNEL_TEXT_SIZE), tokens.text_dim);
-        let name_rect = painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, name, semibold(CHANNEL_TEXT_SIZE), tokens.text);
+        let shown = match named {
+            Some(own) => format!("{own} ({name})"),
+            None => name.to_string(),
+        };
+        let name_rect = painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, &shown, semibold(CHANNEL_TEXT_SIZE), tokens.text);
         painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, tokens.separator));
 
         // The drawn name and format read as labels
-        for (salt, text_rect, text) in [("tss_channel_name", name_rect, name), ("tss_channel_format", format_rect, format.label())] {
+        for (salt, text_rect, text) in [("tss_channel_name", name_rect, shown.as_str()), ("tss_channel_format", format_rect, format.label())] {
             let label = ui.interact(text_rect, ui.scope_id().with((salt, channel.id())), Sense::hover());
             label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
         }

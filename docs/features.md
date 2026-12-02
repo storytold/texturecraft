@@ -34,7 +34,9 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   everything outside it while you paint.
 - **Every channel at once:** base color, metallic, roughness, height, normal, emissive, opacity,
   ambient occlusion and specular level, plus clear coat, sheen, anisotropy, subsurface scattering
-  and transmission, each toggled per stroke in the brush's material properties.
+  and transmission, each toggled per stroke in the brush's material properties. The **user
+  channels** (User0 to User31) hold free grey data (masks or packed maps for other engines) and
+  can be named per texture set.
 
 ## Layers, masks and smart materials
 

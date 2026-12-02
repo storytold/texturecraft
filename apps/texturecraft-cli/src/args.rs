@@ -58,6 +58,30 @@ pub(crate) enum Command {
     /// as large as a 1024 one.
     #[command(after_help = INPUTS)]
     New(NewArgs),
+    /// Convert a project file of the reference app and save it (file.importProject)
+    ///
+    /// One-way; the original is only read. Prints what the import found per texture set.
+    /// --original-correction adds a locked layer holding the original's result where the layers do
+    /// not reproduce it. --result-cache keeps graph renders in <DIR> and reuses them in later imports
+    /// (at most --result-cache-gb GB, default 20). --census translates the layer stacks only (no
+    /// strokes replayed, graphs cooked or result measured; OUT.TCRAFT not needed, nothing saved) and
+    /// prints every locked layer and placeholder with its reasons. With a folder as INPUT, every
+    /// project file below it is converted and saved under the same relative path in the OUT folder,
+    /// one result line per project; --jobs converts up to n at once (default 1) within a memory
+    /// budget, and the command fails when any project failed.
+    Import(ImportArgs),
+    /// Compare an imported project with the results stored in the file it came from (import.verify)
+    ///
+    /// Per texture set and channel on the mesh's texels, with a grade per channel. Without
+    /// IMPORTED.TCRAFT the file is imported first (the import flags apply). --table prints a table
+    /// instead of JSON. Fails when a counted channel is below the pass bar.
+    Verify(VerifyArgs),
+    /// Render a graph text file on the CPU: one PNG per output (<OUT DIR>/<output>.png)
+    ///
+    /// --size overrides the graph's size (1-8192); --output picks outputs (repeatable); --seed sets
+    /// the graph's random seed offset; --param sets an exposed parameter by label or an input value
+    /// by name (repeatable); --timeout cancels the render after that many seconds.
+    Graph(GraphArgs),
     /// MCP server on stdio: headless, or bridged to `texturecraft --control <port>`
     ///
     /// Headless, file access is only below the roots.
@@ -152,6 +176,130 @@ pub(crate) struct ExportArgs {
     /// Texture size
     #[arg(long, value_name = "PX", value_parser = positive)]
     pub(crate) size: Option<u32>,
+    /// First composite the project in frames of this budget as the desktop app's viewport does, and
+    /// print the frames and the time to the first full composite
+    #[arg(long, value_name = "MS", value_parser = positive_f64)]
+    pub(crate) frame_budget_ms: Option<f64>,
+    /// Stop the frames after so many seconds (without exporting)
+    #[arg(long, value_name = "S", requires = "frame_budget_ms", value_parser = positive_f64)]
+    pub(crate) frame_limit_s: Option<f64>,
+    #[command(flatten)]
+    pub(crate) budget: RenderBudgetArgs,
+}
+
+/// The memory graph renders running at once may take.
+#[derive(Args, Debug, Default)]
+pub(crate) struct RenderBudgetArgs {
+    /// Cap the memory graph renders running at once may take, in GB (default half the machine's RAM)
+    #[arg(long, value_name = "GB", value_parser = positive_f64)]
+    pub(crate) render_budget_gb: Option<f64>,
+}
+
+/// The import flags `import` and `verify` share.
+#[derive(Args, Debug, Default)]
+pub(crate) struct ImportFlags {
+    /// A locked correction layer on stacks that are not reproduced, holding the original's result on the texels the layers miss
+    #[arg(long)]
+    pub(crate) original_correction: bool,
+    /// Replace a few filter graphs by close built-in filters
+    #[arg(long)]
+    pub(crate) native_filters: bool,
+    /// Cap texture set resolutions
+    #[arg(long, value_name = "PX", value_parser = positive)]
+    pub(crate) max_resolution: Option<u32>,
+    /// Do not replay brush strokes with TextureCraft's brush
+    #[arg(long)]
+    pub(crate) no_replay: bool,
+    /// Run the project's compiled graphs decompiled, or keep them as locked placeholders (default decompile)
+    #[arg(long, value_name = "MODE", value_parser = ["decompile", "keep"])]
+    pub(crate) graphs: Option<String>,
+    #[command(flatten)]
+    pub(crate) budget: RenderBudgetArgs,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct ImportArgs {
+    /// A project file of the reference app, or a folder of them
+    #[arg(value_name = "INPUT")]
+    pub(crate) input: PathBuf,
+    /// The .tcraft to save (a folder when INPUT is one); not needed with --census
+    #[arg(value_name = "OUT.TCRAFT", required_unless_present = "census")]
+    pub(crate) output: Option<PathBuf>,
+    #[command(flatten)]
+    pub(crate) flags: ImportFlags,
+    /// Show the original's stored result on top of stacks that are not reproduced
+    #[arg(long)]
+    pub(crate) original_on_top: bool,
+    /// Do not compare each stack with the stored result
+    #[arg(long)]
+    pub(crate) no_measure: bool,
+    /// Keep graph renders in this folder and reuse them in later imports
+    #[arg(long, value_name = "DIR")]
+    pub(crate) result_cache: Option<PathBuf>,
+    /// Most GB the result cache keeps (default 20)
+    #[arg(long, value_name = "N", value_parser = positive_f64)]
+    pub(crate) result_cache_gb: Option<f64>,
+    /// Translate the layer stacks only and print every locked layer and placeholder
+    #[arg(long)]
+    pub(crate) census: bool,
+    /// Projects converted at once when INPUT is a folder
+    #[arg(long, value_name = "N", value_parser = positive)]
+    pub(crate) jobs: Option<u32>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct VerifyArgs {
+    /// The project file of the reference app
+    #[arg(value_name = "PROJECT")]
+    pub(crate) original: PathBuf,
+    /// The imported project; without it the file is imported first
+    #[arg(value_name = "IMPORTED.TCRAFT")]
+    pub(crate) imported: Option<PathBuf>,
+    /// Only this texture set
+    #[arg(long, value_name = "NAME")]
+    pub(crate) set: Option<String>,
+    /// Texels left out next to island borders (0-16)
+    #[arg(long, value_name = "TEXELS")]
+    pub(crate) border: Option<u32>,
+    /// Print a table instead of JSON
+    #[arg(long)]
+    pub(crate) table: bool,
+    #[command(flatten)]
+    pub(crate) flags: ImportFlags,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct GraphArgs {
+    #[arg(value_name = "GRAPH.TCGRAPH")]
+    pub(crate) input: PathBuf,
+    #[arg(value_name = "OUT DIR")]
+    pub(crate) dir: PathBuf,
+    /// Render at this size instead of the graph's (1-8192)
+    #[arg(long, value_name = "PX", value_parser = clap::value_parser!(u32).range(1..=8192))]
+    pub(crate) size: Option<u32>,
+    /// Only this output (repeatable)
+    #[arg(long, value_name = "NAME")]
+    pub(crate) output: Vec<String>,
+    /// The graph's random seed offset
+    #[arg(long, value_name = "N")]
+    pub(crate) seed: Option<u32>,
+    /// An exposed parameter by label or an input value by name: <name>=<v>[,<v>...] (repeatable)
+    #[arg(long, value_name = "NAME=V")]
+    pub(crate) param: Vec<String>,
+    /// Bits per PNG channel
+    #[arg(long, value_name = "BITS", value_parser = ["8", "16"])]
+    pub(crate) depth: Option<String>,
+    /// Cancel the render after so many seconds
+    #[arg(long, value_name = "S", value_parser = positive_f64)]
+    pub(crate) timeout: Option<f64>,
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+#[error("`{0}` is not a number above zero")]
+pub(crate) struct NotPositiveNumber(String);
+
+fn positive_f64(s: &str) -> Result<f64, NotPositiveNumber> {
+    s.parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0).ok_or_else(|| NotPositiveNumber(s.to_string()))
 }
 
 #[derive(Args, Debug)]

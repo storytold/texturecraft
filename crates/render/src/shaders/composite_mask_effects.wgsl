@@ -50,14 +50,17 @@ fn layer_mask(layer: Operation, texel: LayerTexel, count: u32) -> f32 {
             if fetch {
                 read = layers[e.effects.w - 1u];
             }
+            // A mask reads a fill's value without its image's alpha
+            fill_alpha = false;
             let sampled = base_content(read, texel);
+            fill_alpha = true;
             if fetch {
                 effect_input_cache = sampled;
                 stay = true;
                 continue;
             }
 
-            result = blend_scalar(u32(e.balance.z), mask, sampled.x);
+            result = layer_blended_scalar(u32(e.balance.z), mask, sampled.x, true);
             weight *= sampled.a;
         } else if enable_generators && e.ids.y >= 40u && e.ids.y < 48u {
             var ramp: f32;
@@ -69,22 +72,22 @@ fn layer_mask(layer: Operation, texel: LayerTexel, count: u32) -> f32 {
             if e.spatial.z != 0u {
                 // A generator's region is stored as mask values before later effects read it
                 mask = clamp(mask, 0.0, 1.0);
-                result = blend_scalar(u32(e.balance.z), mask, finish_generator(e, ramp));
+                result = layer_blended_scalar(u32(e.balance.z), mask, finish_generator(e, ramp), true);
                 mask = clamp(lerp(mask, result, weight), 0.0, 1.0);
                 continue;
             }
 
-            result = blend_scalar(u32(e.balance.z), mask, finish_generator(e, ramp));
+            result = layer_blended_scalar(u32(e.balance.z), mask, finish_generator(e, ramp), true);
         } else if is_extended_effect(e.ids.y) {
             result = extended_mask_effect(e, mask, texel);
         } else if e.ids.y == COLOR_SELECTION_OPCODE {
             if (e.ext.z & SOFT_MASK_EFFECT) != 0u {
                 // Output, soft edge and background; a transparent background covers only the selection
                 let selected = stack_color_selection(e, texel);
-                result = blend_scalar(u32(e.balance.z), mask, selected.x);
+                result = layer_blended_scalar(u32(e.balance.z), mask, selected.x, true);
                 weight *= selected.y;
             } else {
-                result = blend_scalar(u32(e.balance.z), mask, color_selection(e, texel.pixel));
+                result = layer_blended_scalar(u32(e.balance.z), mask, color_selection(e, texel.pixel), true);
             }
         } else if e.ids.y == 37u {
             // A comparison blends its pass or fail into the mask like a fill
@@ -92,7 +95,7 @@ fn layer_mask(layer: Operation, texel: LayerTexel, count: u32) -> f32 {
             if (e.ext.z & SOFT_MASK_EFFECT) != 0u {
                 compared = stack_soft_compare(e, mask);
             }
-            result = blend_scalar(u32(e.balance.z), mask, compared);
+            result = layer_blended_scalar(u32(e.balance.z), mask, compared, true);
         } else {
             result = scalar_filter(e, mask);
         }

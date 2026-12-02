@@ -51,6 +51,7 @@ pub(crate) fn assert_matches_cpu(gpu: &mut Headless, case: &OracleCase, toleranc
     let gbuf = Arc::new(UvGBuffer::new(case.mesh, set.material, width, height));
     let channels: Vec<Channel> = set.channels.iter().map(|&(channel, _)| channel).collect();
     let inputs = Inputs {
+        graphs: texturecraft_compose::GraphStore::empty(),
         project: case.project,
         ts: case.ts,
         mesh: case.mesh,

@@ -209,6 +209,9 @@ pub struct Prefs {
     /// Settings > Preview options > Local cache directory (desktop). Empty or relative uses the
     /// app's default cache directory. Stored only until TextureCraft has a preview cache.
     pub local_cache_directory: String,
+    /// Percent of the machine's RAM graph renders running at once may take (imports, composites, exports; 1 to
+    /// 100): a render waits while the others leave no room for its estimated peak.
+    pub render_ram_percent: u8,
 }
 
 /// The orbit speed the built-in navigation runs at.
@@ -248,6 +251,7 @@ impl Default for Prefs {
             save_preprocessed_scene_files: true,
             live_preview_baking: true,
             local_cache_directory: String::new(),
+            render_ram_percent: texturecraft_engine::compose::graphs::budget::DEFAULT_PERCENT,
         }
     }
 }
@@ -264,6 +268,13 @@ impl Prefs {
         #[cfg(not(target_arch = "wasm32"))]
         texturecraft_engine::formats::set_save_resources(self.reserved_cores as usize, self.save_ram_percent);
         texturecraft_engine::bake::set_gpu_raytracing(self.gpu_raytracing);
+    }
+
+    /// Set the graph memory budget at startup or when its preference changes.
+    pub fn apply_graph_budget(&self) {
+        use texturecraft_engine::compose::graphs::budget;
+
+        budget::set_limit(Some(budget::limit_for_percent(self.render_ram_percent)));
     }
 
     /// Size the shared worker pool to `work_threads` (0 keeps one thread per logical CPU). Only

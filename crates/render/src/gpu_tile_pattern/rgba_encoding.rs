@@ -5,6 +5,8 @@ pub(super) enum RgbaEncoding {
     Bytes = 1,
     Shorts = 2,
     Floats = 4,
+    Gray16 = 5,
+    GrayFloat = 6,
 }
 
 impl RgbaEncoding {
@@ -22,6 +24,10 @@ impl RgbaEncoding {
         }
     }
 
+    pub(super) fn planes(self) -> usize {
+        if matches!(self, Self::Gray16 | Self::GrayFloat) { 1 } else { self as usize }
+    }
+
     pub(super) fn word(self, [r, g, b, a]: [f32; 4], lane: usize) -> u32 {
         match self {
             Self::Bytes => {
@@ -34,6 +40,8 @@ impl RgbaEncoding {
                 short(low) | (short(high) << 16)
             }
             Self::Floats => [r, g, b, a][lane].to_bits(),
+            Self::Gray16 => (r * 65535.0).round() as u32,
+            Self::GrayFloat => r.to_bits(),
         }
     }
 }

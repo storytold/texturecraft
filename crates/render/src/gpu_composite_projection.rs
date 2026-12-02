@@ -179,7 +179,7 @@ pub(super) fn place_image(projection: &Projection, _sampling: Sampling, op: &mut
         }
 
         // Framed projections read everything from P1's side table
-        Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } => {}
+        Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } | Projection::Placed(_) => {}
         Projection::Planar { scale, axis, offset, .. } => {
             op.projection = [offset[0], offset[1], offset[2], *scale];
             op.procedural[3] = 2 + u32::from((*axis).min(2));
@@ -213,7 +213,7 @@ pub(super) fn place_procedural(projection: &Projection, _sampling: Sampling, op:
             }
         }
         Projection::UvTile => op.procedural[3] = UV_TILE_PROJECTION,
-        Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } => {}
+        Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } | Projection::Placed(_) => {}
         Projection::Triplanar { scale, offset, .. } | Projection::Planar { scale, offset, .. } => {
             let frequency = *scale * op.uv[2];
             if offset.iter().any(|o| frequency.abs() + o.abs() > MAX_PATTERN_COORDINATE) {
@@ -300,7 +300,7 @@ fn built_in(projection: &Projection, sampling: Sampling, op: &Operation) -> bool
         }
         Projection::Planar { uv, projector, .. } => filtering && uv.is_default() && projector.is_default(),
         Projection::Cylindrical { uv, projector, angle, .. } => filtering && uv.is_default() && projector.is_default() && *angle == FULL_TURN_DEGREES,
-        Projection::Warp { .. } => false,
+        Projection::Warp { .. } | Projection::Placed(_) => false,
     }
 }
 
@@ -318,7 +318,7 @@ fn pattern_reach(projection: &Projection, pattern_scale: f32) -> f32 {
             scale.iter().zip(offset).map(|(scale, offset)| (scale.abs() * 2.0 + offset.abs()) * pattern_scale).fold(0.0, f32::max)
         }
         Projection::UvTile => pattern_scale,
-        Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } => 0.0,
+        Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } | Projection::Placed(_) => 0.0,
         Projection::Triplanar { scale, offset, .. } | Projection::Planar { scale, offset, .. } => {
             placed((scale * pattern_scale).abs() * position + largest(offset))
         }
@@ -345,6 +345,7 @@ fn selector(projection: &Projection) -> u32 {
         Projection::Cylindrical { axis: 2, .. } => 8,
         Projection::Cylindrical { .. } => 7,
         Projection::Warp { .. } => WARP_PROJECTION,
+        Projection::Placed(_) => 0,
     }
 }
 
@@ -356,6 +357,7 @@ fn projector_of(projection: &Projection) -> Option<&Projector> {
         | Projection::Spherical { projector, .. }
         | Projection::Cylindrical { projector, .. }
         | Projection::Warp { projector, .. } => Some(projector),
+        Projection::Placed(_) => None,
     }
 }
 
@@ -367,6 +369,7 @@ fn uv_transform_of(projection: &Projection) -> Option<&UvTransform> {
         | Projection::Spherical { uv, .. }
         | Projection::Cylindrical { uv, .. }
         | Projection::Warp { uv, .. } => Some(uv),
+        Projection::Placed(_) => None,
     }
 }
 
@@ -455,6 +458,8 @@ fn side_table(projection: &Projection, sampling: Sampling, flags: &mut u32) -> O
             put_frame(&mut words, frame, warp_reach(frame.size, *depth), flags)?;
             put(&mut words, SLOT_WARP_CORNERS, corners.as_flattened())?;
         }
+        // Placed projections never reach the side table (the compositor routes them to the placed path)
+        Projection::Placed(_) => return None,
     }
 
     if let Some(uv) = uv_transform_of(projection).filter(|uv| !uv.is_default()) {
@@ -1491,6 +1496,7 @@ mod tests {
                 let channels: Vec<Channel> = set.channels.iter().map(|&(channel, _)| channel).collect();
                 let baked = BakedMaps::default();
                 let inputs = Inputs {
+                    graphs: texturecraft_compose::GraphStore::empty(),
                     project: &project,
                     ts: 0,
                     mesh: &mesh,

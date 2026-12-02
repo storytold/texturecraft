@@ -57,7 +57,7 @@ fn shows(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
 }
 
 fn width_of(h: &Harness<'_, TextureCraftApp>, name: &str) -> u32 {
-    h.state().session.images[name].width
+    h.state().session.images.get(name).unwrap().width
 }
 
 #[test]

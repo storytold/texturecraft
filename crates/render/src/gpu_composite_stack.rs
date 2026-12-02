@@ -144,7 +144,7 @@ pub(super) fn read_layers(op: &mut Operation, left: CompareSource, right: Compar
         CompareSource::ThisLayer => THIS_LAYER_SIDE,
     };
     let kind = match channel.kind() {
-        ChannelKind::Color => COLOR_KIND,
+        ChannelKind::Color | ChannelKind::Data => COLOR_KIND,
         ChannelKind::Scalar => SCALAR_KIND,
         ChannelKind::Signed => SIGNED_KIND,
         ChannelKind::NormalMap => NORMAL_MAP_KIND,
@@ -675,7 +675,7 @@ mod tests {
                 if boundary { [[0.390625; 3], [0.390626, 0.375, 0.375], [0.359375; 3]] } else { [[0.38; 3], [0.42, 0.375, 0.375], [0.37; 3]] };
             let colors =
                 [[0.40101, 0.69217, 0.05289], at, past, [0.21875, 0.78125, 0.09375], [0.1, 0.9, 0.2], [0.8, 0.1, 0.9], below, [0.0; 3], [0.3, 0.6, 0.1]];
-            BakedMaps { resolution: 3, maps: BTreeMap::from([(BakedMap::Id, Arc::new(colors.into_iter().flatten().collect()))]) }
+            BakedMaps { resolution: 3, maps: BTreeMap::from([(BakedMap::Id, Arc::new(colors.into_iter().flatten().collect::<Vec<f32>>().into()))]) }
         };
         let (boundary, clear) = (ids(true), ids(false));
         let selection = |colors: Vec<[f32; 3]>, output, hardness, background, blend, opacity| {

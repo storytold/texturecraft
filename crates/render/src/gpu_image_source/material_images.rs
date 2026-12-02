@@ -2,17 +2,23 @@ use super::{
     Arc, AtlasMips, Decal, DecalSource, FillGrids, FillSymmetry, Filtering, ImageRes, ImageStore, ImageUse, Mesh, Projection, RawPlane, Sampling, Source,
     TileImageAtlas, Vec3, decal_words, depth_grids, mesh_frame, missing_entry, unplaced_decal_words,
 };
+use super::{
+    ColorImage, Cooked, Falloff, MaterialSource, PlacedProjection, TileImage, VolumeSource, WarpGrid, WarpSurface, append_warp, flat_regular_grid,
+    normalized_hardness, volume_words, warp,
+};
 
 #[derive(Debug, Default)]
 pub(crate) struct MaterialImages {
-    /// Each registered image with what it is read for
-    pub(super) names: Vec<(String, ImageUse)>,
+    /// Each registered image with what it is read for, or an imported graph's cooked output
+    pub(super) sources: Vec<MaterialSource>,
+    /// The decoded image of each named source (`set_images`)
     pub(super) images: Vec<Option<Arc<ImageRes>>>,
     /// The atlas's colour images, each image and chain once (`set_images`), and each registered
-    /// image's entry among them
+    /// image's entry among them; the cooked graph outputs follow them in the atlas
     pub(super) atlas: Vec<(Arc<ImageRes>, AtlasMips)>,
     pub(super) entries: Vec<Option<usize>>,
     pub(super) decals: Vec<DecalSource>,
+    pub(super) volumes: Vec<VolumeSource>,
     /// The composited mesh's centre and radius (`set_surface`): P1's band uniform turns positions
     /// in mesh radii back into world positions with them
     pub(super) mesh_frame: Option<(Vec3, f32)>,
@@ -26,12 +32,36 @@ pub(crate) struct MaterialImages {
 
 impl MaterialImages {
     pub(crate) fn register_image(&mut self, name: &str, usage: ImageUse) -> u32 {
-        if let Some(index) = self.names.iter().position(|(existing, existing_usage)| existing == name && *existing_usage == usage) {
+        if let Some(index) = self
+            .sources
+            .iter()
+            .position(|source| matches!(source, MaterialSource::Named(existing, existing_usage) if existing == name && *existing_usage == usage))
+        {
             return index as u32;
         }
 
-        let index = self.names.len() as u32;
-        self.names.push((name.to_owned(), usage));
+        let index = self.sources.len() as u32;
+        self.sources.push(MaterialSource::Named(name.to_owned(), usage));
+        index
+    }
+
+    pub(crate) fn register_graph(&mut self, key: &Arc<str>, (name, image): (&str, &TileImage), cooked: &Cooked, mipmapped: bool) -> u32 {
+        for (index, source) in self.sources.iter_mut().enumerate() {
+            if let MaterialSource::Graph { key: existing_key, name: existing_name, levels, .. } = source
+                && existing_key == key
+                && existing_name == name
+            {
+                if mipmapped && levels.is_none() {
+                    *levels = cooked.output_mips(name);
+                }
+                return index as u32;
+            }
+        }
+
+        let index = self.sources.len() as u32;
+        let srgb = !cooked.is_linear(Some(name));
+        let levels = mipmapped.then(|| cooked.output_mips(name)).flatten();
+        self.sources.push(MaterialSource::Graph { key: key.clone(), name: name.to_owned(), image: image.clone(), srgb, levels });
         index
     }
 
@@ -62,8 +92,33 @@ impl MaterialImages {
         self.depths.push((projection.clone(), sampling.symmetry.on.then_some(sampling.symmetry), directory_word));
     }
 
+    pub(crate) fn register_triplanar(&mut self, placed: &PlacedProjection, hardness: f32) -> u32 {
+        let edge = 0.5 + 0.5 * normalized_hardness(hardness);
+        self.register_volume(placed, [edge, 0.0, 0.0], None)
+    }
+
+    pub(crate) fn register_warp(&mut self, placed: &PlacedProjection, grid: &WarpGrid, depth: Falloff) -> Option<u32> {
+        let surface = if flat_regular_grid(grid) { None } else { Some(warp::surface_for(grid).ok()?) };
+        let reach = if grid.depth.is_finite() { grid.depth.max(0.0) } else { 0.0 };
+        Some(self.register_volume(placed, [reach, f32::from(u8::from(depth.on)), normalized_hardness(depth.hardness)], surface))
+    }
+
+    fn register_volume(&mut self, placed: &PlacedProjection, settings: [f32; 3], warp: Option<Arc<WarpSurface>>) -> u32 {
+        let source = VolumeSource { volume: placed.volume, image: placed.image, settings, warp };
+        if let Some(index) = self.volumes.iter().position(|existing| *existing == source) {
+            return index as u32;
+        }
+        let index = self.volumes.len() as u32;
+        self.volumes.push(source);
+        index
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.decals.is_empty() && self.depths.is_empty()
+        self.sources.is_empty() && self.decals.is_empty() && self.volumes.is_empty() && self.depths.is_empty()
+    }
+
+    pub(crate) fn has_curved_warp(&self) -> bool {
+        self.volumes.iter().any(|volume| volume.warp.is_some())
     }
 
     /// Resolve the registered images and lay out the atlas's colour images: each image once per
@@ -71,14 +126,21 @@ impl MaterialImages {
     /// sRGB colour read). An alpha read takes any chain the image already has, and a read of the
     /// image's own texels any entry at all.
     pub(crate) fn set_images(&mut self, images: &ImageStore) {
-        self.images = self.names.iter().map(|(name, _)| images.get(name).cloned()).collect();
+        self.images = self
+            .sources
+            .iter()
+            .map(|source| match source {
+                MaterialSource::Named(name, _) => images.get(name).cloned(),
+                MaterialSource::Graph { .. } => None,
+            })
+            .collect();
         self.atlas.clear();
-        self.entries = vec![None; self.names.len()];
+        self.entries = vec![None; self.sources.len()];
 
         // The chains first, then the reads an existing entry may serve
         for pass in 0..3 {
-            for (slot, ((_, usage), image)) in self.names.iter().zip(&self.images).enumerate() {
-                let Some(image) = image else { continue };
+            for (slot, (source, image)) in self.sources.iter().zip(&self.images).enumerate() {
+                let (MaterialSource::Named(_, usage), Some(image)) = (source, image) else { continue };
                 let mips = match (pass, usage) {
                     (0, ImageUse::Mipmapped) => AtlasMips::Stored,
                     (0, ImageUse::MipmappedColor) => AtlasMips::LinearColor,
@@ -106,9 +168,17 @@ impl MaterialImages {
         }
     }
 
-    /// The colour images for the atlas with the halved levels each holds (see [`Self::set_images`]).
-    pub(crate) fn atlas_images(&self) -> impl Iterator<Item = (&Arc<ImageRes>, AtlasMips)> {
-        self.atlas.iter().map(|(image, mips)| (image, *mips))
+    /// The colour images for the atlas with the halved levels each holds, then the cooked graph outputs
+    pub(crate) fn atlas_images(&self) -> impl Iterator<Item = (ColorImage<'_>, AtlasMips)> {
+        let authored = self.atlas.iter().map(|(image, mips)| (ColorImage::Authored(image), *mips));
+        authored.chain(self.sources.iter().filter_map(|source| match source {
+            MaterialSource::Graph { key, name, image, srgb, levels } => {
+                let levels = levels.as_deref().map_or(&[][..], Vec::as_slice);
+                let mips = if levels.is_empty() { AtlasMips::None } else { AtlasMips::Stored };
+                Some((ColorImage::Cooked { key, name, image, srgb: *srgb, levels }, mips))
+            }
+            MaterialSource::Named(..) => None,
+        }))
     }
 
     /// Exact-f32 planes for the atlas: the projector depth grids built in [`Self::set_surface`].
@@ -150,11 +220,24 @@ impl MaterialImages {
         self.mesh_frame
     }
 
-    pub(crate) fn append_words(&self, words: &mut Vec<u32>, atlas: Option<&TileImageAtlas>, mesh: Option<&Mesh>) -> (Vec<u32>, Vec<u32>) {
-        let entry_offsets: Vec<u32> =
-            atlas.map_or_else(Vec::new, |atlas| self.atlas.iter().enumerate().map(|(index, (image, _))| atlas.append_rgba(words, index, image.srgb)).collect());
-        let image_offsets: Vec<_> = (0..self.names.len())
-            .map(|slot| self.entries.get(slot).copied().flatten().and_then(|entry| entry_offsets.get(entry).copied()).unwrap_or(u32::MAX))
+    pub(crate) fn append_words(&self, words: &mut Vec<u32>, atlas: Option<&TileImageAtlas>, mesh: Option<&Mesh>) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+        let entry_offsets: Vec<u32> = atlas
+            .map_or_else(Vec::new, |atlas| self.atlas_images().enumerate().map(|(index, (image, _))| atlas.append_rgba(words, index, image.srgb())).collect());
+        let mut graphs = self.atlas.len();
+        let image_offsets: Vec<_> = self
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(slot, source)| {
+                let entry = match source {
+                    MaterialSource::Named(..) => self.entries.get(slot).copied().flatten(),
+                    MaterialSource::Graph { .. } => {
+                        graphs += 1;
+                        Some(graphs - 1)
+                    }
+                };
+                entry.and_then(|entry| entry_offsets.get(entry).copied()).unwrap_or(u32::MAX)
+            })
             .collect();
         let normalization = mesh.map(|mesh| {
             let (lo, hi) = mesh.bounds();
@@ -170,8 +253,23 @@ impl MaterialImages {
                 offset
             })
             .collect();
+        let volume_offsets = self
+            .volumes
+            .iter()
+            .map(|source| {
+                let offset = words.len() as u32;
+                let start = words.len();
+                words.extend(mesh.map_or([0; 24], |mesh| volume_words(source, mesh)));
+                if let Some(warp) = &source.warp {
+                    let data = words.len() as u32;
+                    words[start + 22] = data;
+                    append_warp(words, warp);
+                }
+                offset
+            })
+            .collect();
         self.append_depth_directories(words, atlas);
-        (image_offsets, decal_offsets)
+        (image_offsets, decal_offsets, volume_offsets)
     }
 
     /// Each depth-culled fill's directory (its copy count, then one entry per copy) after the

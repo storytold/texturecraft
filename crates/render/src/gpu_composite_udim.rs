@@ -37,6 +37,7 @@ pub(super) const WGSL: &str = include_str!("shaders/composite_udim.wgsl");
 /// A classic set's coordinates, bakes and stage slots, for programs without a UV tile atlas or
 /// baked maps of different heights.
 pub(super) const WGSL_STUB: &str = "
+fn udim_block_resolution() -> u32 { return params.source.x; }
 fn udim_mesh_uv(uv: vec2<f32>) -> vec2<f32> { return uv; }
 fn udim_value_uv(layer: Operation, uv: vec2<f32>) -> vec2<f32> { return uv; }
 fn udim_mesh_uv_step(pixel: vec2<u32>) -> vec2<f32> { return 1.0 / vec2<f32>(params.source.xy); }
@@ -366,8 +367,8 @@ mod tests {
         let (uniform, _, pixels, owner, _) = painted(false, &stack);
         let (scaled, ..) = painted(true, &stack);
         let mut baked = BakedMaps { resolution: 4, ..Default::default() };
-        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16]));
-        baked.maps.insert(BakedMap::Curvature, Arc::new(vec![0.4; 8]));
+        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16].into()));
+        baked.maps.insert(BakedMap::Curvature, Arc::new(vec![0.4; 8].into()));
 
         let uniform_program = CompositeProgram::try_compile_region(&uniform, &pixels, 0, None).unwrap();
         let scaled_program = CompositeProgram::try_compile_region(&scaled, &pixels, 0, None).unwrap();
@@ -615,10 +616,10 @@ mod tests {
         let wave = |(u, v): (f32, f32)| 0.5 + 0.15 * (u * std::f32::consts::TAU * 3.0).sin() * (v * std::f32::consts::TAU * 2.0).cos();
         let tilted = |(u, v): (f32, f32)| [0.5 + 0.2 * (v * std::f32::consts::TAU).sin(), 0.85, 0.5 + 0.2 * (u * std::f32::consts::TAU).cos()];
         let maps = BTreeMap::from([
-            (BakedMap::AmbientOcclusion, Arc::new(texels.clone().map(|index| 0.35 + 0.6 * at(index).0 * at(index).1).collect::<Vec<_>>())),
-            (BakedMap::Curvature, Arc::new(texels.clone().map(|index| 0.21 + 0.6 * at(index).0).collect::<Vec<_>>())),
-            (BakedMap::Height, Arc::new(texels.clone().map(|index| wave(at(index))).collect::<Vec<_>>())),
-            (BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| tilted(at(index))).collect::<Vec<_>>())),
+            (BakedMap::AmbientOcclusion, Arc::new(texels.clone().map(|index| 0.35 + 0.6 * at(index).0 * at(index).1).collect::<Vec<_>>().into())),
+            (BakedMap::Curvature, Arc::new(texels.clone().map(|index| 0.21 + 0.6 * at(index).0).collect::<Vec<_>>().into())),
+            (BakedMap::Height, Arc::new(texels.clone().map(|index| wave(at(index))).collect::<Vec<_>>().into())),
+            (BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| tilted(at(index))).collect::<Vec<_>>().into())),
         ]);
         BakedMaps { resolution: BAKE_SIDE as u32, maps }
     }
@@ -665,8 +666,10 @@ mod tests {
     #[test]
     fn baked_maps_of_different_heights_match_the_cpu() {
         let Some(mut gpu) = headless() else { return };
-        let ramp = |side: usize, height: usize, value: fn(f32, f32) -> f32| -> Arc<Vec<f32>> {
-            Arc::new((0..side * height).map(|index| value((index % side) as f32 / side as f32, (index / side) as f32 / height as f32)).collect())
+        let ramp = |side: usize, height: usize, value: fn(f32, f32) -> f32| -> Arc<texturecraft_compose::Texels> {
+            Arc::new(
+                (0..side * height).map(|index| value((index % side) as f32 / side as f32, (index / side) as f32 / height as f32)).collect::<Vec<f32>>().into(),
+            )
         };
 
         // A width and heights whose texels the working texels never meet at an edge
@@ -677,7 +680,7 @@ mod tests {
 
         // Steps of the GPU's 10-bit baked normal (1 / 1022), so both sides read the same normal
         let normals: Vec<f32> = (0..48 * 7).flat_map(|index| [(511 + 2 * (index % 48)) as f32 / 1022.0, 562.0 / 1022.0, 1.0]).collect();
-        baked.maps.insert(BakedMap::Normal, Arc::new(normals));
+        baked.maps.insert(BakedMap::Normal, Arc::new(normals.into()));
         let images = ImageStore::default();
 
         for udim in [false, true] {
@@ -734,7 +737,7 @@ mod tests {
                 0.5 + 0.04 * ((x as f32 * (0.05 + 0.02 * block)) + y as f32 * 0.031).sin() + 0.02 * (block - 1.5)
             })
             .collect();
-        let baked = BakedMaps { resolution: BAKE_SIDE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature))]) };
+        let baked = BakedMaps { resolution: BAKE_SIDE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature.into()))]) };
         let (pixels, images) = (PixelStore::default(), ImageStore::default());
 
         for scaled in [false, true] {
@@ -767,11 +770,12 @@ mod tests {
         let Some(mut gpu) = headless() else { return };
         const BAKE_SIDE: u32 = 512;
         const OCCLUSION_ROWS: u32 = 384;
-        let wave = |rows: u32, phase: f32| -> Arc<Vec<f32>> {
+        let wave = |rows: u32, phase: f32| -> Arc<texturecraft_compose::Texels> {
             Arc::new(
                 (0..BAKE_SIDE * rows)
                     .map(|index| 0.5 + 0.2 * ((index % BAKE_SIDE) as f32 * 0.07 + phase).sin() * ((index / BAKE_SIDE) as f32 * 0.05).cos())
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
             )
         };
         let baked = BakedMaps {
@@ -850,7 +854,7 @@ mod tests {
         const ID_SIDE: usize = 48;
         let palette = [[0.8, 0.1, 0.2], [0.1, 0.7, 0.3], [0.2, 0.3, 0.9]];
         let ids: Vec<f32> = (0..ID_SIDE * ID_SIDE).flat_map(|index| palette[(index % ID_SIDE / 5 + index / ID_SIDE / 7) % 3]).collect();
-        let baked = BakedMaps { resolution: ID_SIDE as u32, maps: BTreeMap::from([(BakedMap::Id, Arc::new(ids))]) };
+        let baked = BakedMaps { resolution: ID_SIDE as u32, maps: BTreeMap::from([(BakedMap::Id, Arc::new(ids.into()))]) };
         let images = ImageStore::default();
         let mut soft = ColorSelection::new(vec![palette[0], palette[2]], 1.0 / 64.0);
         soft.hardness = 0.5;
@@ -958,6 +962,7 @@ mod tests {
         };
         let set = &project.texture_sets[0];
         let inputs = Inputs {
+            graphs: texturecraft_compose::GraphStore::empty(),
             project,
             ts: 0,
             mesh,

@@ -93,6 +93,13 @@ pub(crate) fn copy_tree(src: &Document, id: LayerId, s: &mut Document, ts: usize
         }
     }
 
+    // the texts of the graphs the layer runs travel with it
+    for key in layer.graphs().into_iter().flat_map(|g| g.text_keys()) {
+        if let Some(text) = src.graphs.texts.get(key) {
+            s.graphs.texts.entry(key.to_string()).or_insert_with(|| text.clone());
+        }
+    }
+
     if let LayerKind::Group { children, .. } = &mut copy.kind {
         children.clear();
     }
@@ -403,7 +410,7 @@ fn channel_images(tiles: Vec<FlatTile>, size: (u32, u32)) -> Result<Vec<(Channel
                     };
                     let rgb = match channel.kind() {
                         ChannelKind::Color => [0, 1, 2].map(|i| linear_to_srgb(straight(i))),
-                        ChannelKind::NormalMap => [0, 1, 2].map(straight),
+                        ChannelKind::NormalMap | ChannelKind::Data => [0, 1, 2].map(straight),
                         ChannelKind::Scalar => [straight(0); 3],
 
                         // A fill reads a signed channel's image gray as -1..1

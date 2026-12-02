@@ -9,16 +9,33 @@ use texturecraft_texel::TILE;
 use crate::Session;
 
 /// Packed display maps, sampled across the entire atlas before full-size tiles arrive.
+#[derive(Clone)]
 pub struct MaterialOverview {
     pub size: (u32, u32),
     pub maps: Vec<(DisplayKind, Vec<u8>)>,
+}
+
+impl MaterialOverview {
+    /// Saved material channels have already been evaluated by the source application.
+    pub(crate) fn from_stored(composite: &Composite) -> Self {
+        let size = (composite.resolution, composite.height);
+        let channels: Vec<_> = composite.channels.keys().copied().collect();
+        let maps = pack_overview(composite, &BakedMaps::default(), AoMixing::default(), &channels, &all_tiles(size.0, size.1));
+        Self { size, maps }
+    }
 }
 
 impl Session {
     /// Evaluate the ordinary material stack on a small UV grid, sharing its source pixels,
     /// images and bakes. This never enters a paint, undo or export cache.
     pub fn material_overview(&self, ts: usize, max_edge: u32) -> Option<MaterialOverview> {
-        let set = self.doc.project.texture_sets.get(ts)?;
+        let project = self.solo_view();
+        let project = project.as_ref().unwrap_or(&self.doc.project);
+        let set = project.texture_sets.get(ts)?;
+        // A small overview must not replace the graph cooks used by the full-size composite.
+        if project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| !layer.graphs().is_empty()) {
+            return None;
+        }
         let (w, h) = set.size();
         let limit = max_edge.clamp(TILE, 256);
         let mut step = 1;
@@ -43,10 +60,9 @@ impl Session {
         let empty = BakedMaps::default();
         let baked = self.doc.baked.get(&ts).unwrap_or(&empty);
         let channels = set.channel_list();
-        let project = self.solo_view();
         let scales = set.block_scales().at_reduced_resolution(step);
         let inputs = Inputs {
-            project: project.as_ref().unwrap_or(&self.doc.project),
+            project,
             ts,
             mesh: &self.mesh,
             gbuf: &gbuf,
@@ -55,6 +71,7 @@ impl Session {
             block_scales: scales.clone(),
             preview: None,
             images: &self.images,
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: self.mesh.bounds(),
         };
         let mut composite = Composite { block_scales: scales, ..Composite::with_size(&channels, width, height) };

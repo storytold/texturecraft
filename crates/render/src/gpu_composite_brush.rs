@@ -164,6 +164,7 @@ mod tests {
                 carried_mask: None,
             };
             let inputs = Inputs {
+                graphs: texturecraft_compose::GraphStore::empty(),
                 project: &project,
                 ts: 0,
                 mesh: &mesh,
@@ -278,6 +279,7 @@ mod tests {
             carried_mask: None,
         };
         let inputs = Inputs {
+            graphs: texturecraft_compose::GraphStore::empty(),
             project: &project,
             ts: 0,
             mesh: &mesh,

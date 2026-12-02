@@ -322,6 +322,8 @@ impl Session {
                 stroke_replays: Default::default(),
                 baked: project_file.baked,
                 resources,
+                graphs: project_file.graphs,
+                strokes: project_file.strokes,
                 painted_regions: Default::default(),
             },
             mesh,
@@ -368,6 +370,8 @@ impl Session {
             bake_paint: BTreeMap::new(),
             thumbnail: None,
             resources,
+            graphs: self.doc.graphs.clone(),
+            strokes: self.doc.strokes.clone(),
             warnings: Vec::new(),
         }
     }
@@ -457,12 +461,13 @@ impl Session {
             texturecraft_formats::export::check_psd_batch(set, options, plans, &mut psd_bytes).map_err(fe)?;
         }
 
-        if self.solo.is_none() {
-            self.update();
-        }
-
         let mut out = Vec::new();
         for (set_index, options, plans) in pending {
+            // one set at a time: the others composite when they are exported or shown
+            if self.solo.is_none() {
+                self.update_only(&[set_index]);
+            }
+
             let files = self.with_export_input(
                 set_index,
                 &mesh_name,
@@ -989,9 +994,33 @@ fn export_textures(session: &mut Session, params: &Value) -> Result<Value> {
         written.extend(write_materialx(session, &sets, &mut textures, dir, &mut taken_names, &mut warnings, &mut udim_patterns)?);
         written
     } else if taken_names.is_empty() {
-        let files = session.export_files(&sets, &options)?;
-        warnings.extend(files.iter().flat_map(|file| file.warnings.iter().cloned()));
-        texturecraft_formats::write_files(&files, dir).map_err(fe)?
+        // A name an earlier set exports is planned once, for that set
+        let mesh_name = stem_of(session.doc.project.mesh.trim_start_matches("builtin:"));
+        let planned: BTreeMap<_, _> = texturecraft_formats::export::list_set_outputs(&session.doc.project, &sets, &mesh_name, &options)
+            .map_err(fe)?
+            .into_iter()
+            .map(|(set, file)| (file.name, (set, file.warnings)))
+            .collect();
+
+        // set by set, each one's files written before the next is composited
+        let mut written = Vec::new();
+        for &set in &sets {
+            let files = session.render_export_files(&[set], &options, |set, mut plans| {
+                plans.retain_mut(|plan| {
+                    let Some((_, planned_warnings)) = planned.get(&plan.name).filter(|(owner, _)| *owner == set) else { return false };
+                    for warning in planned_warnings {
+                        if !plan.warnings.contains(warning) {
+                            plan.warnings.push(warning.clone());
+                        }
+                    }
+                    true
+                });
+                plans
+            })?;
+            warnings.extend(files.iter().flat_map(|file| file.warnings.iter().cloned()));
+            written.extend(texturecraft_formats::write_files(&files, dir).map_err(fe)?);
+        }
+        written
     } else {
         let files = session.render_export_files(&sets, &options, |set, mut plans| {
             reserve_export_names(set, &mut plans, &mut taken_names, &reserved_patterns, &mut warnings, false);

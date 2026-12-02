@@ -47,15 +47,15 @@ fn turning_on_project_resources_reads_a_changed_image_file_again_every_minute() 
     let path = std::env::temp_dir().join(format!("texturecraft-auto-update-{}.png", std::process::id()));
     std::fs::write(&path, grey_png(0.2)).unwrap();
     let name = harness.state_mut().run("resource.import", json!({"path": path.to_str().unwrap()})).unwrap()["name"].as_str().unwrap().to_string();
-    let before = harness.state().session.images[&name].rgba.clone();
+    let before = harness.state().session.images.get(&name).unwrap().rgba.clone();
     rewrite(&path, &grey_png(0.8));
 
     pass_a_minute(&mut harness);
-    let while_off = harness.state().session.images[&name].rgba.clone();
+    let while_off = harness.state().session.images.get(&name).unwrap().rgba.clone();
     harness.get_by_label("Resources used in project").click();
     harness.run_steps(2);
     pass_a_minute(&mut harness);
-    let after = harness.state().session.images[&name].rgba.clone();
+    let after = harness.state().session.images.get(&name).unwrap().rgba.clone();
     std::fs::remove_file(path).unwrap();
 
     assert_eq!(while_off, before, "nothing is read again while automatic updates are off");
@@ -82,7 +82,7 @@ fn an_automatic_update_waits_for_the_stroke_under_way_to_end() {
     let path = std::env::temp_dir().join(format!("texturecraft-auto-update-stroke-{}.png", std::process::id()));
     std::fs::write(&path, grey_png(0.2)).unwrap();
     let name = harness.state_mut().run("resource.import", json!({"path": path.to_str().unwrap()})).unwrap()["name"].as_str().unwrap().to_string();
-    let before = harness.state().session.images[&name].rgba.clone();
+    let before = harness.state().session.images.get(&name).unwrap().rgba.clone();
     harness.get_by_label("Resources used in project").click();
     harness.run_steps(2);
     rewrite(&path, &grey_png(0.8));
@@ -90,10 +90,10 @@ fn an_automatic_update_waits_for_the_stroke_under_way_to_end() {
     let steps_before_stroke = harness.state().session.history_labels().len();
     harness.state_mut().session.begin_stroke_uv(texturecraft_engine::geom::glam::Vec2::splat(0.5), 1.0).unwrap();
     pass_a_minute(&mut harness);
-    let during_stroke = harness.state().session.images[&name].rgba.clone();
+    let during_stroke = harness.state().session.images.get(&name).unwrap().rgba.clone();
     harness.state_mut().session.end_stroke().unwrap();
     harness.run_steps(2);
-    let after_stroke = harness.state().session.images[&name].rgba.clone();
+    let after_stroke = harness.state().session.images.get(&name).unwrap().rgba.clone();
     std::fs::remove_file(path).unwrap();
 
     assert_eq!(during_stroke, before, "nothing is read again while a stroke is under way");

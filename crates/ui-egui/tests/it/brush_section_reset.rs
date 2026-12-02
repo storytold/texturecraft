@@ -22,7 +22,7 @@ const SECTIONS: [(&str, &str, bool, SectionReset); 5] = [
     ("Size", "Minimum Size (%)", true, |brush, defaults| {
         (brush.size, brush.size_pressure, brush.min_size, brush.spacing) = (defaults.size, defaults.size_pressure, defaults.min_size, defaults.spacing)
     }),
-    ("Opacity", "Stroke opacity", true, |brush, defaults| (brush.flow, brush.opacity) = (defaults.flow, defaults.opacity)),
+    ("Opacity", "Stroke opacity", true, |brush, defaults| (brush.flow, brush.opacity, brush.min_flow) = (defaults.flow, defaults.opacity, defaults.min_flow)),
     ("Orientation", "Follow Path", true, |brush, defaults| (brush.angle, brush.follow_path) = (defaults.angle, defaults.follow_path)),
     ("Jitter", "Size Jitter", true, |brush, defaults| {
         (brush.jitter_size, brush.jitter_angle, brush.jitter_flow, brush.jitter_position) =
@@ -40,6 +40,7 @@ fn changed_brush() -> BrushSettings {
         size: 0.1,
         min_size: 0.5,
         size_pressure: false,
+        min_flow: 0.5,
         screen_space: true,
         flow: 0.5,
         opacity: 0.6,

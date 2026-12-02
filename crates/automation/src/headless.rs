@@ -185,10 +185,36 @@ impl Headless {
         if ext_of(path) != PROJECT_EXT {
             return self.import_mesh(path, None, None);
         }
-        let mut next = Session::from_project_bytes(&self.read(path)?)?;
+        let mut next = self.load_project(path)?;
         next.path = Some(path.to_string());
         next.modified = false;
         Ok(self.replace(next))
+    }
+
+    /// The project in `path`. A trusted local file is read entry by entry from disk, so a project of any size opens
+    /// without a whole-file copy in memory (an imported Doll.spp is 3.4 GB); other access reads it whole, capped.
+    fn load_project(&self, path: &str) -> Result<Session, AutomationError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.trusted() {
+            return file_cmds::open_path(path).map_err(|e| AutomationError::Io(format!("cannot read {path}: {e}")));
+        }
+        Ok(Session::from_project_bytes(&self.read(path)?)?)
+    }
+
+    /// Writes the project to `path`: a trusted local file streams to disk (atomically, as [`Headless::write`]), so
+    /// saving never holds the whole file in memory; other access writes it as one buffer.
+    fn write_project(&self, path: &str) -> Result<bool, AutomationError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.trusted() {
+            let pf = self.session.project_file();
+            let io_error = |e: texturecraft_engine::formats::FormatError| AutomationError::Io(format!("cannot write {path}: {e}"));
+            return texturecraft_engine::formats::RamReservation::for_save()
+                .and_then(|mut reservation| reservation.save_reporting(Path::new(path), &pf, None))
+                .map_err(io_error);
+        }
+        let (bytes, replay_omitted) = self.session.to_project_bytes_reporting()?;
+        self.write(path, &bytes)?;
+        Ok(replay_omitted)
     }
 
     /// A new project from a mesh file: one texture set per material.
@@ -284,13 +310,7 @@ impl Headless {
             Some(p) => format!("{p}.{PROJECT_EXT}"),
             None => return Err(bad("the project has no file yet: give `path`")),
         };
-
-        let replay_omitted = {
-            let (bytes, replay_omitted) = self.session.to_project_bytes_reporting()?;
-            self.write(&target, &bytes)?;
-            replay_omitted
-        };
-
+        let replay_omitted = self.write_project(&target)?;
         self.session.path = Some(target.clone());
         self.session.modified = false;
 
@@ -321,19 +341,40 @@ impl Headless {
             ],
         };
         let shader_sets = shader_parameters_param(&self.session.doc.project, params, &sets, "textures.export")?;
-
-        let files = self.session.export_files(&sets, &options)?;
-        let sidecar = shader_sets.map(|sets| shader_parameters_sidecar(&self.session.doc.project, &sets, &files));
         self.create_dir_all(dir)?;
         let mut written = Vec::new();
-        let mut warnings = Vec::new();
-        for file in files {
-            let path = join(dir, &file.name);
-            self.write(&path, &file.bytes)?;
-            written.push(path);
-            warnings.extend(file.warnings);
+        let mut warnings: Vec<String> = Vec::new();
+        // the files written so far, by name only: the shader settings file must not take one of their names
+        let mut exported = Vec::new();
+        // set by set, each one's files written before the next is composited: a large project's maps are never all
+        // held at once
+        let mut taken = std::collections::HashSet::new();
+        for ts in &sets {
+            for f in self.session.export_files(&[*ts], &options)? {
+                // the first set to name a file keeps it, whatever the case of the later one
+                if !taken.insert(f.name.to_lowercase()) {
+                    warnings.push(format!(
+                        "\"{}\" of a later texture set has the name of a file an earlier texture set exports, so it was not written; add $textureSet to the template's file names or rename a texture set",
+                        f.name
+                    ));
+                    warnings.extend(f.warnings);
+                    continue;
+                }
+                let path = join(dir, &f.name);
+                self.write(&path, &f.bytes)?;
+                written.push(path);
+                warnings.extend(f.warnings);
+                exported.push(texturecraft_engine::formats::ExportedFile {
+                    name: f.name,
+                    bytes: Vec::new(),
+                    width: f.width,
+                    height: f.height,
+                    warnings: Vec::new(),
+                });
+            }
         }
 
+        let sidecar = shader_sets.map(|sets| shader_parameters_sidecar(&self.session.doc.project, &sets, &exported));
         if let Some(sidecar) = sidecar {
             let result = sidecar.and_then(|file| {
                 let path = join(dir, &file.name);
@@ -345,7 +386,6 @@ impl Headless {
                 Err(error) => warnings.push(format!("The shader settings file was not written: {error}")),
             }
         }
-
         Ok(json!({ "files": written, "warnings": warnings }))
     }
 

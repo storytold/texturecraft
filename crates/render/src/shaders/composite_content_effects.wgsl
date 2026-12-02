@@ -4,7 +4,9 @@ fn content_over(content: vec4<f32>, source: vec4<f32>, effect: Operation, channe
     var blended = source.rgb;
     if content.a > 0.0 {
         let mode = u32(effect.balance.z);
-        if channel == 0u || (channel >= 7u && channel <= 11u) {
+        if measured_blend {
+            blended = layer_blended_color(mode, content.rgb, source.rgb, channel);
+        } else if group_color_slot(channel) {
             blended = blend_rgb(mode, content.rgb, source.rgb);
         } else {
             blended = vec3(blend_scalar(mode, content.x, source.x));
@@ -16,6 +18,10 @@ fn content_over(content: vec4<f32>, source: vec4<f32>, effect: Operation, channe
 }
 
 fn layer_content(layer: Operation, texel: LayerTexel, count: u32) -> vec4<f32> {
+    return layer_content_from(layer, texel, count, vec4(0.0), false);
+}
+
+fn layer_content_from(layer: Operation, texel: LayerTexel, count: u32, previous: vec4<f32>, passthrough: bool) -> vec4<f32> {
     let start = params.program.x + layer.effects.z;
     var skip = 0u;
     preceding_field = 0xffffffffu;
@@ -60,7 +66,7 @@ fn layer_content(layer: Operation, texel: LayerTexel, count: u32) -> vec4<f32> {
             if fetch {
                 read = layers[effect.effects.w - 1u];
             }
-            let source = base_content(read, texel);
+            var source = base_content(read, texel);
             if fetch {
                 effect_input_cache = source;
                 fetched = true;
@@ -70,13 +76,30 @@ fn layer_content(layer: Operation, texel: LayerTexel, count: u32) -> vec4<f32> {
             if base {
                 base = false;
                 content = source;
+                if passthrough {
+                    // A pass-through layer lays its source over the stack beneath it
+                    if measured_blend {
+                        let empty = empty_channel(layer.ids.x);
+                        var straight = empty;
+                        if previous.a > 0.0 { straight = (previous.rgb - empty * (1.0 - previous.a)) / previous.a; }
+                        var addition = layer;
+                        addition.low.w = 1.0;
+                        addition.balance.z = 0.0;
+                        content = content_over(vec4(straight, previous.a), content, addition, layer.ids.x);
+                    } else {
+                        content = vec4(mix(previous.rgb, content.rgb, clamp(content.a, 0.0, 1.0)), 1.0);
+                    }
+                }
                 if content.a <= 0.0 && layer.spatial.w == 0u {
                     return vec4(0.0);
                 }
 
                 continue;
             }
-
+            // A graph effect that reads the stack keeps the layer's coverage
+            if effect.ids.y == IMAGE_SOURCE_OPCODE && is_graph_image(effect.ids.w) && effect.procedural.x == 1u {
+                source.a = content.a;
+            }
             content = content_over(content, source, effect, layer.ids.x);
         } else if is_extended_effect(effect.ids.y) {
             content = extended_content_effect(effect, content, layer.ids.x, texel);

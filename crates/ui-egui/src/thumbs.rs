@@ -67,7 +67,7 @@ pub struct Thumbs {
     /// Separates cached pixels and late completions when an image allocation is replaced
     generator_images_epoch: u64,
     /// Each texture set's ID mesh map preview, with the map it shows (a rebake's new map replaces it)
-    id_maps: HashMap<usize, (Weak<Vec<f32>>, TextureHandle)>,
+    id_maps: HashMap<usize, (Weak<texturecraft_engine::compose::Texels>, TextureHandle)>,
     /// (frame, thumbnails rendered in it)
     budget: (u64, usize),
     /// Renders the orb thumbnails and the big previews
@@ -798,7 +798,7 @@ mod tests {
         let mut thumbs = Thumbs::default();
         thumbs.budget = (context.cumulative_pass_nr(), PER_FRAME);
 
-        assert!(thumbs.saved_brush(&context, &path, &ImageStore::new()).is_none());
+        assert!(thumbs.saved_brush(&context, &path, &ImageStore::default()).is_none());
         assert!(thumbs.saved_brush_previews.is_empty(), "a deferred thumbnail has not read its file");
 
         std::fs::remove_file(&path).unwrap();
@@ -810,7 +810,7 @@ mod tests {
             std::env::temp_dir().join(format!("texturecraft-brush-preview-{}-{}.tcbrush", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
         std::fs::write(&path, serde_json::to_vec(&BrushSettings::default()).unwrap()).unwrap();
         let mut thumbs = Thumbs::default();
-        let images = ImageStore::new();
+        let images = ImageStore::default();
 
         assert!(matches!(thumbs.saved_brush_preview(&path, &images), ShelfPreview::SavedBrush { settings: Some(_), .. }));
         std::fs::remove_file(&path).unwrap();
@@ -830,7 +830,7 @@ mod tests {
         let brush = BrushSettings { size: 0.07, ..BrushSettings::default() };
         let path = crate::shelf_preview::session_brush_path("Session brush");
 
-        assert!(thumbs.session_brush(&context, "Session brush", &brush, &ImageStore::new()).is_some());
+        assert!(thumbs.session_brush(&context, "Session brush", &brush, &ImageStore::default()).is_some());
         assert!(matches!(thumbs.saved_brush_previews.get(&path), Some((Some(settings), _, _)) if settings.size == brush.size));
 
         thumbs.forget_saved_files();
@@ -843,8 +843,8 @@ mod tests {
         let mut thumbs = Thumbs::default();
         thumbs.budget = (context.cumulative_pass_nr(), PER_FRAME);
 
-        assert!(thumbs.session_brush(&context, "First deferred", &BrushSettings::default(), &ImageStore::new()).is_none());
-        assert!(thumbs.session_brush(&context, "Second deferred", &BrushSettings::default(), &ImageStore::new()).is_none());
+        assert!(thumbs.session_brush(&context, "First deferred", &BrushSettings::default(), &ImageStore::default()).is_none());
+        assert!(thumbs.session_brush(&context, "Second deferred", &BrushSettings::default(), &ImageStore::default()).is_none());
         assert!(thumbs.saved_brush_previews.is_empty());
     }
 
@@ -879,7 +879,7 @@ mod tests {
         assert!(other_weak.upgrade().is_some(), "the project still owns its current image");
         eprintln!(
             "saved brush cache after first replacement: 0 of {IMAGE_BYTES} old image bytes retained, {} current image strong owners",
-            Arc::strong_count(&images["alpha.png"])
+            Arc::strong_count(images.get("alpha.png").unwrap())
         );
 
         let replacement = Arc::new(ImageRes::new(IMAGE_SIDE, IMAGE_SIDE, vec![[0.0; 4]; IMAGE_TEXELS], false));
@@ -912,13 +912,13 @@ mod tests {
     fn removing_resources_releases_their_previews() {
         let context = egui::Context::default();
         let mut thumbs = Thumbs::default();
-        let mut images = ImageStore::new();
+        let mut images = ImageStore::default();
         for index in 0..3 {
             let name = format!("image-{index}");
             images.insert(name, Arc::new(ImageRes::new(2, 2, vec![[index as f32; 4]; 4], false)));
         }
 
-        for (name, image) in &images {
+        for (name, image) in images.iter() {
             drop(thumbs.image(&context, name, image));
         }
         let cached_pixel_bytes = |thumbs: &Thumbs| thumbs.images.values().map(|(_, texture)| texture.size()[0] * texture.size()[1] * 4).sum::<usize>();
@@ -937,12 +937,12 @@ mod tests {
         assert!(thumbs.images.contains_key("image-2"));
 
         images.insert("image-3".into(), Arc::new(ImageRes::new(2, 2, vec![[0.7; 4]; 4], false)));
-        drop(thumbs.image(&context, "image-3", &images["image-3"]));
+        drop(thumbs.image(&context, "image-3", images.get("image-3").unwrap()));
         thumbs.sync_images(&images, 2);
 
         assert_eq!(thumbs.images.len(), 2);
 
-        images.clear();
+        images = ImageStore::default();
         thumbs.sync_images(&images, 3);
         eprintln!("cached previews after clearing resources: {}", thumbs.images.len());
         assert!(thumbs.images.is_empty());
@@ -950,7 +950,7 @@ mod tests {
 
     /// A 2 × 2 ID map of one red, in a map of its own
     fn id_map() -> BakedMaps {
-        BakedMaps { resolution: 2, maps: BTreeMap::from([(BakedMap::Id, Arc::new([1.0, 0.0, 0.0].repeat(4)))]) }
+        BakedMaps { resolution: 2, maps: BTreeMap::from([(BakedMap::Id, Arc::new([1.0, 0.0, 0.0].repeat(4).into()))]) }
     }
 
     #[test]

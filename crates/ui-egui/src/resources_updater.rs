@@ -425,7 +425,7 @@ mod tests {
 
         // A notice about another project does nothing
         ToastAction::UpdateResources { project: app.session.project_id + 1 }.run(app);
-        assert_eq!(app.session.images[&name].width, 4);
+        assert_eq!(app.session.images.get(&name).unwrap().width, 4);
 
         harness.run_steps(2);
         let message = harness.get_by_label("1 resource changed on disk");
@@ -436,7 +436,7 @@ mod tests {
         harness.run_steps(2);
 
         let app = harness.state();
-        assert_eq!(app.session.images[&name].width, 8, "the notice's button updated the resource");
+        assert_eq!(app.session.images.get(&name).unwrap().width, 8, "the notice's button updated the resource");
         assert_eq!(app.session.history_labels().last().map(String::as_str), Some("Update resources"));
     }
 }

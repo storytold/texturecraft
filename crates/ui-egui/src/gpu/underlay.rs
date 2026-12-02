@@ -67,6 +67,7 @@ impl Underlay {
                 let pixels = session.doc.pixels.clone();
                 let baked = baked.clone();
                 let images = session.images.clone();
+                let graphs = session.doc.graphs.clone();
                 let block_scales = set.block_scales();
                 let size = cache.size;
                 let (send, receive) = mpsc::sync_channel(1);
@@ -99,6 +100,7 @@ impl Underlay {
                         block_scales,
                         preview: None,
                         images: &images,
+                        graphs: &graphs,
                         bounds: mesh.bounds(),
                     };
 

@@ -503,6 +503,7 @@ mod tests {
         pixels.masks.insert(mask_paint, mask_pixels);
 
         let inputs = Inputs {
+            graphs: texturecraft_compose::GraphStore::empty(),
             project: &cpu_project,
             ts: 0,
             mesh: &mesh,
@@ -630,6 +631,7 @@ mod tests {
             }
             pixels.masks.insert(mask_paint, mask_pixels);
             let inputs = Inputs {
+                graphs: texturecraft_compose::GraphStore::empty(),
                 project: &cpu_project,
                 ts: 0,
                 mesh: &mesh,
@@ -1025,9 +1027,9 @@ mod tests {
         // Exercise both bake row blocks and the fallback for missing height
         let texels = (SIZE * SIZE) as usize;
         let mut baked = BakedMaps { resolution: SIZE, ..Default::default() };
-        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; texels]));
+        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; texels].into()));
         let without_height = baked.clone();
-        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; texels]));
+        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; texels].into()));
         for (selector, maps, expected) in [(7, &baked, 0.4), (8, &baked, 0.7), (7, &without_height, 0.25), (8, &without_height, 0.7)] {
             let mut program = build(selector, 0.0, 0.0);
             inputs(&plane, &mut program, Some(maps));
@@ -1102,8 +1104,8 @@ mod tests {
         use texturecraft_core::{BakedMap, Effect, PbrValidate};
 
         let mut baked = BakedMaps { resolution: 4, ..Default::default() };
-        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16]));
-        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; 16]));
+        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16].into()));
+        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; 16].into()));
         let plain = super::super::BakedInputs::new(&baked, false).unwrap().unwrap();
         assert!(plain.blocks() == 1 && plain.uniform_words() == [0, 0] && plain.rows.iter().all(Option::is_none));
         let rows = super::super::BakedInputs::new(&baked, true).unwrap().unwrap();

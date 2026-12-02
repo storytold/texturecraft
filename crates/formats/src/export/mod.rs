@@ -19,7 +19,8 @@ use craft_image_codecs::{ChannelLayout, EncodeOptions, Format as CodecFormat, Im
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, Composite, SeamPaddingInput};
-use texturecraft_core::{AoMixing, BakedMap, BlockScales, Channel, ChannelKind, NormalFormat, Project, TextureSet};
+use texturecraft_core::rules::MEASURED_SLOPE;
+use texturecraft_core::{AoMixing, BakedMap, BlockScales, Channel, ChannelKind, HeightNormal, NormalFormat, Project, TextureSet};
 use texturecraft_geom::glam::Vec3;
 use texturecraft_texel::{ColorSpace, linear_to_srgb};
 
@@ -1093,6 +1094,8 @@ struct Sampler<'a, Coverage = bool> {
     normal_override: Option<NormalFormat>,
     project_normal: NormalFormat,
     dielectric_f0_scale: f32,
+    /// How the height channel turns into normals (the project's rules).
+    height_rule: HeightNormal,
 }
 
 fn unpack(v: [f32; 3]) -> Vec3 {
@@ -1121,6 +1124,7 @@ impl<'a, Coverage> Sampler<'a, Coverage> {
             normal_override: options.normal_format,
             project_normal: input.project.normal_format,
             dielectric_f0_scale: input.project.display.dielectric_f0_scale(),
+            height_rule: input.project.rules.height_normal,
         }
     }
 }
@@ -1146,7 +1150,8 @@ impl<Coverage: PartialEq> Sampler<'_, Coverage> {
         self.coverage.get((y as usize) * self.res as usize + x as usize).is_some_and(|sample| sample != &self.uncovered)
     }
 
-    /// Normal from the height channel (the set's height to normal method; uncovered neighbours repeat the centre)
+    /// Normal from the height channel (the set's height to normal method, or the project's measured filter and slope;
+    /// uncovered neighbours repeat the centre)
     fn height_normal(&self, x: u32, y: u32) -> Vec3 {
         let center = self.channel(Channel::Height, At::Texel(x, y))[0];
 
@@ -1158,6 +1163,12 @@ impl<Coverage: PartialEq> Sampler<'_, Coverage> {
             let sy = (y as i64 + dy as i64).clamp(y0, y0 + block_height as i64 - 1) as u32;
             if self.covered(sx, sy) { self.channel(Channel::Height, At::Texel(sx, sy))[0] } else { center }
         };
+        if let Some((gx, gy)) = self.height_rule.gradient(|dx, dy| h(dx as i32, dy as i32)) {
+            // measured: MEASURED_SLOPE per unit of height per UV unit
+            let strength = self.set.height_strength * self.scales.at(x, y) * MEASURED_SLOPE;
+            let (scale_x, scale_y) = (strength * block_width as f32, strength * block_height as f32);
+            return Vec3::new(-gx * scale_x, gy * scale_y, 1.0).try_normalize().unwrap_or(Vec3::Z);
+        }
         let [gx, gy] = self.set.height_to_normal.slope(h);
 
         // Slopes per texel become slopes across the tile along each side
@@ -1168,13 +1179,17 @@ impl<Coverage: PartialEq> Sampler<'_, Coverage> {
         Vec3::new(-gx * scale_x, gy * scale_y, 1.0).try_normalize().unwrap_or(Vec3::Z)
     }
 
-    /// The final tangent-space normal (OpenGL): baked normal ⊕ (height ⊕ normal channel).
+    /// The final tangent-space normal (OpenGL): baked normal ⊕ (height ⊕ normal channel), or under the measured
+    /// height rule (baked normal ⊕ height) ⊕ normal channel.
     fn final_normal(&self, at: At) -> Vec3 {
         let At::Texel(x, y) = at else { return Vec3::Z };
 
         let base = if self.set.baked.contains(&BakedMap::Normal) { unpack(self.baked(BakedMap::Normal, at)) } else { Vec3::Z };
         let mut detail = if self.set.has_channel(Channel::Normal) { unpack(self.channel(Channel::Normal, at)) } else { Vec3::Z };
         if self.set.height_in_normal() && self.set.has_channel(Channel::Height) && self.set.height_strength != 0.0 {
+            if self.height_rule.is_measured() {
+                return rnm(rnm(base, self.height_normal(x, y)), detail);
+            }
             detail = rnm(self.height_normal(x, y), detail);
         }
         rnm(base, detail)

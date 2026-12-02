@@ -12,11 +12,60 @@ use texturecraft_texel::DilationMap;
 use crate::display_seam_geometry::DisplaySeamGeometry;
 use crate::session::DISPLAY_PADDING;
 
+/// The set's UV surface lookup, built on first use and shared with display padding.
+pub struct UvLookup(Arc<UvLookupInner>);
+
+enum UvLookupInner {
+    Ready(Arc<UvGBuffer>),
+    Lazy { mesh: Arc<Mesh>, material: usize, size: (u32, u32), value: OnceLock<Arc<UvGBuffer>> },
+}
+
+impl UvLookup {
+    pub(crate) fn lazy(mesh: Arc<Mesh>, material: usize, size: (u32, u32), seed: Option<Arc<UvGBuffer>>) -> Self {
+        let value = seed.map(OnceLock::from).unwrap_or_default();
+        Self(Arc::new(UvLookupInner::Lazy { mesh, material, size, value }))
+    }
+
+    fn share(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+
+    pub(crate) fn evicted(&self) -> Self {
+        match self.0.as_ref() {
+            UvLookupInner::Ready(_) => self.share(),
+            UvLookupInner::Lazy { mesh, material, size, .. } => Self::lazy(Arc::clone(mesh), *material, *size, None),
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        let gbuf = match self.0.as_ref() {
+            UvLookupInner::Ready(value) => Some(value),
+            UvLookupInner::Lazy { value, .. } => value.get(),
+        };
+        gbuf.map_or(0, |g| Self::raster_bytes(g))
+    }
+
+    pub(crate) fn raster_bytes(gbuf: &UvGBuffer) -> usize {
+        gbuf.tri.capacity() * size_of::<u32>() + gbuf.bary.capacity() * size_of::<[f32; 2]>()
+    }
+}
+
+impl Deref for UvLookup {
+    type Target = Arc<UvGBuffer>;
+
+    fn deref(&self) -> &Self::Target {
+        match self.0.as_ref() {
+            UvLookupInner::Ready(gbuf) => gbuf,
+            UvLookupInner::Lazy { mesh, material, size: (w, h), value } => value.get_or_init(|| Arc::new(UvGBuffer::new(mesh, *material, *w, *h))),
+        }
+    }
+}
+
 /// The viewport's padding map. Reading the dense map explicitly also works for uniform UVs.
 pub struct DisplayPadding {
     dense: Arc<OnceLock<PaddingMaps>>,
     size: (u32, u32),
-    mixed: Option<Arc<UvGBuffer>>,
+    mixed: Option<UvLookup>,
     block: (u32, u32),
     seam_geometry: Option<Arc<DisplaySeamGeometry>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -30,15 +79,20 @@ pub struct DisplayPadding {
 
 impl DisplayPadding {
     pub(crate) fn new(mesh: &Arc<Mesh>, set: &TextureSet, gbuf: &Arc<UvGBuffer>, has_coverage: bool, block: (u32, u32)) -> Self {
-        let size = (gbuf.width, gbuf.height);
+        let lookup = UvLookup(Arc::new(UvLookupInner::Ready(Arc::clone(gbuf))));
+        Self::with_lookup(mesh, set, &lookup, gbuf, has_coverage, block)
+    }
+
+    pub(crate) fn with_lookup(mesh: &Arc<Mesh>, set: &TextureSet, lookup: &UvLookup, coverage: &UvGBuffer, has_coverage: bool, block: (u32, u32)) -> Self {
+        let size = (coverage.width, coverage.height);
         let uniform = if !has_coverage {
             Some(false)
-        } else if !gbuf.tri.contains(&NO_TRI) {
+        } else if !coverage.tri.contains(&NO_TRI) {
             Some(true)
         } else {
             None
         };
-        let mixed = uniform.is_none().then(|| Arc::clone(gbuf));
+        let mixed = uniform.is_none().then(|| lookup.share());
         let seam_geometry =
             if mixed.is_some() && set.uv_padding == UvPaddingMode::Space3d { DisplaySeamGeometry::new(mesh, set.material).map(Arc::new) } else { None };
 
@@ -96,7 +150,7 @@ impl DisplayPadding {
 
     /// Share the UV coverage so GPU display can calculate padding without the CPU map.
     pub fn mixed_coverage(&self) -> Option<Arc<UvGBuffer>> {
-        self.mixed.clone()
+        self.mixed.as_ref().map(|lookup| Arc::clone(lookup))
     }
 
     /// Whether applying CPU viewport padding can proceed without waiting for the dense map.
@@ -126,7 +180,7 @@ impl DisplayPadding {
         }
 
         let Some(gbuf) = self.mixed.as_ref() else { return };
-        let (gbuf, dense, block) = (Arc::downgrade(gbuf), Arc::downgrade(&self.dense), self.block);
+        let (gbuf, dense, block) = (Arc::downgrade(&**gbuf), Arc::downgrade(&self.dense), self.block);
         let seam_geometry = self.seam_geometry.as_ref().map(Arc::downgrade);
         let failed = Arc::clone(&self.worker_failed);
         self.worker_started = true;
@@ -148,6 +202,17 @@ impl DisplayPadding {
 
     pub(crate) fn bytes(&self) -> usize {
         self.dense.get().map_or(0, PaddingMaps::bytes)
+    }
+
+    pub(crate) fn evict(&mut self, lookup: &UvLookup) {
+        if self.mixed.is_some() {
+            self.mixed = Some(lookup.share());
+        }
+        self.dense = Arc::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.worker_started = false;
+        }
     }
 
     pub(crate) fn maps(&self) -> &PaddingMaps {

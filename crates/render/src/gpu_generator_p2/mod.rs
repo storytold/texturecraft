@@ -441,7 +441,7 @@ pub(super) fn compile_captures(
 
     for anchor in anchors {
         let captured = capture_project(project, ts, anchor)?;
-        let mut program = CompositeProgram::compile_with_capture_budget(&captured, pixels, ts, 0, None, None, remaining)?;
+        let mut program = CompositeProgram::compile_with_capture_budget(&captured, pixels, ts, 0, None, None, None, remaining)?;
         program.micro.capture = true;
         program.display_outputs |= display_bit(DisplayKind::Height);
         plan.captures.push(MicroCapture { anchor, program: Box::new(program) });
@@ -542,7 +542,7 @@ pub(super) fn compose_captures(
         let targets: Vec<&wgpu::Texture> = textures.iter().collect();
 
         // A cache key of its own beside the set's, so the set's caches keep theirs
-        compositor.compose(gpu, &capture.program, (usize::MAX - ts, size, 0, None), &targets, &mut None)?;
+        compositor.compose(gpu, &capture.program, (usize::MAX - ts, size, 0, None), &targets, &mut None, None)?;
         let height = textures.get(DisplayKind::Height as usize).ok_or("The micro anchor height capture is missing.")?;
         heights.push((capture.anchor, height.create_view(&Default::default())));
     }

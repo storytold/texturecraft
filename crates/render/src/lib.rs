@@ -38,6 +38,7 @@ mod high_poly_gpu;
 pub mod ibl;
 pub mod material_underlay;
 pub mod mesh_maps;
+mod mesh_parts;
 mod mips_dirty;
 mod missing_seam_gpu;
 pub mod neutral_material;
@@ -52,6 +53,8 @@ pub mod trace;
 pub use bake_overlay::BakeOverlay;
 pub use bake_visualization::BakeVisualization;
 pub use cage_geometry::CageGeometry;
+#[cfg(not(target_arch = "wasm32"))]
+pub use craft_material_graph_wgpu as gpu_graph;
 pub use neutral_material::NeutralMaterial;
 pub use overlay_quad::OverlayQuad;
 pub use renderer::{

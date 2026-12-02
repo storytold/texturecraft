@@ -7,7 +7,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod args;
+mod batch_import;
 mod error;
+mod graph;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -21,7 +23,8 @@ use texturecraft_automation::{AuthorizedWorkspace, BridgeClient, Filesystem, Hea
 use texturecraft_engine::formats::{MeshReport, import_mesh, import_mesh_bytes, mesh_report};
 
 use args::{
-    BakeArgs, BatchArgs, Cli, Command, CommandsArgs, ExportArgs, InfoArgs, McpArgs, NewArgs, RenderArgs, RootArgs, RunArgs, ServeArgs, is_project, parse,
+    BakeArgs, BatchArgs, Cli, Command, CommandsArgs, ExportArgs, ImportArgs, ImportFlags, InfoArgs, McpArgs, NewArgs, RenderArgs, RenderBudgetArgs, RootArgs,
+    RunArgs, ServeArgs, VerifyArgs, is_project, parse,
 };
 use error::{CliError, unicode};
 
@@ -100,6 +103,9 @@ fn dispatch(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         Command::Export(a) => export(&a, out, err),
         Command::Render(a) => render(&a, err),
         Command::New(a) => new(&a, err),
+        Command::Import(a) => import(&a, out, err),
+        Command::Verify(a) => verify(&a, out),
+        Command::Graph(a) => graph::render(&a, out, err),
         Command::Mcp(a) => mcp(&a),
         Command::Serve(a) => serve(&a, err),
     }
@@ -258,7 +264,13 @@ fn export(a: &ExportArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<()
     if let Some(v) = a.size {
         p["size"] = json!(v);
     }
+    render_budget(&a.budget);
     let mut h = open(&a.input, None)?;
+    if let Some(budget) = a.frame_budget_ms
+        && !frames(&mut h, budget, a.frame_limit_s, err)
+    {
+        return Ok(());
+    }
     let r = h.export(&p)?;
     for w in r["warnings"].as_array().into_iter().flatten() {
         outln!(err, "warning: {}", w.as_str().unwrap_or_default());
@@ -266,7 +278,153 @@ fn export(a: &ExportArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<()
     for f in r["files"].as_array().into_iter().flatten() {
         outln!(out, "{}", f.as_str().unwrap_or_default());
     }
+    // what the composites cost in graph renders (none for a project whose stored cooks still match)
+    if let Ok(i) = h.command_run("project.inspect", json!({})) {
+        outln!(err, "graphs: {}", i["graphs"]);
+    }
     Ok(())
+}
+
+/// Composite `h`'s project in frames of `budget_ms` as the desktop app's viewport does, printing each frame and the time
+/// to the first full composite. False when `limit_s` seconds passed first.
+fn frames(h: &mut Headless, budget_ms: f64, limit_s: Option<f64>, err: &mut dyn Write) -> bool {
+    let t0 = std::time::Instant::now();
+    let clock = move || t0.elapsed().as_secs_f64() * 1000.0;
+    let (mut frame, mut longest) = (0usize, 0.0f64);
+    let total = h.session.pending_tiles();
+    loop {
+        let pending = h.session.pending_tiles();
+        if pending == 0 {
+            outln!(err, "frames: {frame} frames, {total} tiles, first full composite in {:.1} s, longest frame {longest:.0} ms", clock() / 1000.0);
+            return true;
+        }
+        if limit_s.is_some_and(|l| clock() >= l * 1000.0) {
+            outln!(err, "frames: stopped after {frame} frames and {:.1} s, {} of {total} tiles left, longest frame {longest:.0} ms", clock() / 1000.0, pending);
+            return false;
+        }
+        let f0 = clock();
+        h.session.update_for(budget_ms, clock);
+        let took = clock() - f0;
+        longest = longest.max(took);
+        frame += 1;
+        outln!(err, "frame {frame}: {took:.0} ms, tiles pending {pending} -> {}", h.session.pending_tiles());
+    }
+}
+
+/// `--render-budget-gb`: caps the memory graph renders running at once may take.
+fn render_budget(a: &RenderBudgetArgs) {
+    if let Some(gb) = a.render_budget_gb {
+        texturecraft_engine::compose::graphs::budget::set_limit(Some((gb * (1u64 << 30) as f64) as u64));
+    }
+}
+
+/// `file.importProject` params from the import flags; `import` is None for `verify`, which takes the shared flags only.
+fn import_params(flags: &ImportFlags, import: Option<&ImportArgs>, input: &Path) -> Result<Value, CliError> {
+    let mut p = json!({
+        "path": unicode(input)?,
+        "originalOnTop": import.is_some_and(|a| a.original_on_top),
+        "originalCorrection": flags.original_correction,
+        "nativeFilters": flags.native_filters,
+        "measure": !import.is_some_and(|a| a.no_measure),
+    });
+    if let Some(r) = flags.max_resolution {
+        p["maxResolution"] = json!(r);
+    }
+    if let Some(g) = &flags.graphs {
+        p["graphs"] = json!(g);
+    }
+    if flags.no_replay {
+        p["replayStrokes"] = json!(false);
+    }
+    if let Some(a) = import {
+        if a.census {
+            p["translateOnly"] = json!(true);
+            p["measure"] = json!(false);
+        }
+        if let Some(dir) = &a.result_cache {
+            p["resultCache"] = json!(unicode(dir)?);
+        }
+        if let Some(gb) = a.result_cache_gb {
+            p["resultCacheGb"] = json!(gb);
+        }
+    }
+    Ok(p)
+}
+
+fn import(a: &ImportArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
+    render_budget(&a.flags.budget);
+    if a.census {
+        return census(a, out);
+    }
+    let Some(target) = a.output.as_deref() else {
+        return Err(CliError::Message("missing OUT.TCRAFT".into()));
+    };
+    if a.input.is_dir() {
+        return import_folder(a, target);
+    }
+    let p = import_params(&a.flags, Some(a), &a.input)?;
+    let mut h = open(Path::new("builtin:cube"), Some(128))?;
+    let reply = h.command_run("file.importProject", p)?;
+    print(out, &json!({"file": unicode(&a.input)?, "import": reply.get("import").cloned().unwrap_or(Value::Null)}));
+    save(&mut h, target, err)
+}
+
+/// `import <project file> --census`: the layer stacks translated only (nothing replayed, cooked or measured, nothing
+/// saved); prints the import summary and every locked layer and placeholder with its reasons.
+fn census(a: &ImportArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let p = import_params(&a.flags, Some(a), &a.input)?;
+    let mut h = open(Path::new("builtin:cube"), Some(128))?;
+    let reply = h.command_run("file.importProject", p)?;
+    let locks = h.inspect().get("locks").cloned().unwrap_or(Value::Null);
+    print(out, &json!({"file": unicode(&a.input)?, "import": reply.get("import").cloned().unwrap_or(Value::Null), "locks": locks}));
+    Ok(())
+}
+
+/// `import <folder> <out folder>`: every project below the folder ([`batch_import`]).
+fn import_folder(a: &ImportArgs, out: &Path) -> Result<(), CliError> {
+    let jobs = a.jobs.map_or(1, |j| j as usize);
+    if !(1..=batch_import::MAX_JOBS).contains(&jobs) {
+        return Err(CliError::Message(format!("--jobs must be 1 to {}", batch_import::MAX_JOBS)));
+    }
+    import_params(&a.flags, Some(a), &a.input)?;
+    batch_import::convert_folder(&a.input, out, jobs, |file, target| {
+        let p = import_params(&a.flags, Some(a), file).map_err(|e| e.to_string())?;
+        let mut h = open(Path::new("builtin:cube"), Some(128)).map_err(|e| e.to_string())?;
+        let reply = h.command_run("file.importProject", p).map_err(|e| e.to_string())?;
+        h.save(Some(&target.display().to_string())).map_err(|e| e.to_string())?;
+        Ok(reply.get("import").cloned().unwrap_or(Value::Null))
+    })?;
+    Ok(())
+}
+
+fn verify(a: &VerifyArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    render_budget(&a.flags.budget);
+    let mut h = match &a.imported {
+        Some(imported) => open(imported, None)?,
+        None => {
+            let mut h = open(Path::new("builtin:cube"), Some(128))?;
+            h.command_run("file.importProject", import_params(&a.flags, None, &a.original)?)?;
+            h
+        }
+    };
+    let mut p = json!({"path": unicode(&a.original)?});
+    if let Some(set) = &a.set {
+        p["set"] = json!(set);
+    }
+    if let Some(b) = a.border {
+        p["border"] = json!(b);
+    }
+    let mut reply = h.command_run("import.verify", p)?;
+    let passes = reply.get("passes").and_then(Value::as_bool).unwrap_or(false);
+    if a.table {
+        let _ = write!(out, "{}", reply.get("text").and_then(Value::as_str).unwrap_or_default());
+    } else {
+        if let Some(o) = reply.as_object_mut() {
+            o.remove("text");
+        }
+        print(out, &reply);
+    }
+    if passes { Ok(()) } else { Err(CliError::Message("below the pass bar (or nothing compared)".into())) }
 }
 
 fn render(a: &RenderArgs, err: &mut dyn Write) -> Result<(), CliError> {

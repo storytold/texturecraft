@@ -41,7 +41,8 @@ const BORDER_BLUR_PLANES: usize = 3;
 const TAPS_PER_VECTOR: usize = 2;
 
 /// The fields built last: their mesh, coverage and occlusion bake, requests, material and UV tile layout, and their array view
-type Built = (Weak<Mesh>, Weak<UvGBuffer>, Option<(Weak<Vec<f32>>, u32, u32)>, Vec<FieldRequest>, usize, Option<UdimLayout>, wgpu::TextureView);
+type Built =
+    (Weak<Mesh>, Weak<UvGBuffer>, Option<(Weak<texturecraft_compose::Texels>, u32, u32)>, Vec<FieldRequest>, usize, Option<UdimLayout>, wgpu::TextureView);
 
 /// The compositor's whole-map field builder: its kernels once a program needs them, an empty
 /// array for programs without fields, and the fields built last for each texture set's material
@@ -209,7 +210,8 @@ impl GeneratorFieldsGpu {
         // The occlusion bake's first component, read nearest as BakedMaps::sample_working reads it
         let (occlusion, bake) = match &plan.occlusion {
             Some((map, width, height)) if (*width).max(*height) <= limits.max_texture_dimension_2d => {
-                let values = map.get(..(*width as usize * *height as usize)).ok_or("The occlusion bake is shorter than its size.")?;
+                let texels = map.to_f32();
+                let values = texels.get(..(*width as usize * *height as usize)).ok_or("The occlusion bake is shorter than its size.")?;
                 let texture = plane(device, "tc_generator_field_occlusion", (*width, *height), 1);
                 queue.write_texture(
                     texture.as_image_copy(),

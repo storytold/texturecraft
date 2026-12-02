@@ -1,11 +1,17 @@
 //! Settings and authored images for the GPU Tile Generator. Placement and random draws
 //! are constant per cell. The shader evaluates shapes and blends at each material texel.
 
+use crate::gpu_composite::{CompositeTiming, time_composite};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
-use texturecraft_compose::{ImageRes, ImageStore, TileLayout, prepare_tile_layout};
+use texturecraft_compose::{
+    ImageRes, ImageStore, TileLayout,
+    graphs::{Mip, MipPixels},
+    prepare_tile_layout,
+};
 use texturecraft_core::{TileBlending, TileGenerator, TileShape};
+use texturecraft_texel::{TILE, TileImage};
 
 pub(crate) const TILE_GENERATOR_OPCODE: u32 = 80;
 const NO_IMAGE: u32 = u32::MAX;
@@ -38,6 +44,83 @@ pub(crate) use tile_image_atlas::TileImageAtlas;
 use tile_pattern::TilePattern;
 pub(crate) use tile_patterns::TilePatterns;
 
+#[derive(Clone, Copy)]
+pub(crate) enum ColorImage<'a> {
+    Authored(&'a Arc<ImageRes>),
+    Cooked { key: &'a Arc<str>, name: &'a str, image: &'a TileImage, srgb: bool, levels: &'a [Mip] },
+}
+
+impl<'a> ColorImage<'a> {
+    fn size(self) -> [u32; 2] {
+        match self {
+            Self::Authored(image) => [image.width, image.height],
+            Self::Cooked { image, .. } => [image.width(), image.height()],
+        }
+        .map(|side| side.max(1))
+    }
+
+    pub(crate) fn srgb(self) -> bool {
+        match self {
+            Self::Authored(image) => image.srgb,
+            Self::Cooked { srgb, .. } => srgb,
+        }
+    }
+
+    /// The image and the requested halved levels, each with its own encoding
+    fn parts(self, mips: AtlasMips) -> Vec<ColorPart<'a>> {
+        match self {
+            Self::Authored(image) => std::iter::once((image.rgba.as_slice(), self.size()))
+                .chain(levels_of(image, mips))
+                .map(|(texels, size)| (PartTexels::Rgba(texels), size, RgbaEncoding::for_texels(texels)))
+                .collect(),
+            Self::Cooked { image, levels, .. } => {
+                let encoding = if image.comps() == 1 { RgbaEncoding::Gray16 } else { RgbaEncoding::Shorts };
+                let base = (PartTexels::Cooked(image), self.size(), encoding);
+
+                std::iter::once(base)
+                    .chain(levels.iter().map(|level| {
+                        let (texels, encoding) = match level.pixels() {
+                            MipPixels::Grey(texels) => (PartTexels::Gray(texels), RgbaEncoding::GrayFloat),
+                            MipPixels::Rgba(texels) => (PartTexels::Rgba(texels), RgbaEncoding::Floats),
+                        };
+                        (texels, level.size(), encoding)
+                    }))
+                    .collect()
+            }
+        }
+    }
+}
+
+enum AtlasIdentity {
+    Authored(Weak<ImageRes>),
+    Cooked(Arc<str>, String),
+}
+
+impl AtlasIdentity {
+    fn of(image: ColorImage<'_>) -> Self {
+        match image {
+            ColorImage::Authored(image) => Self::Authored(Arc::downgrade(image)),
+            ColorImage::Cooked { key, name, .. } => Self::Cooked(key.clone(), name.to_owned()),
+        }
+    }
+
+    fn matches(&self, image: ColorImage<'_>) -> bool {
+        match (self, image) {
+            (Self::Authored(old), ColorImage::Authored(new)) => old.ptr_eq(&Arc::downgrade(new)),
+            (Self::Cooked(k, n), ColorImage::Cooked { key, name, .. }) => k == key && n == name,
+            _ => false,
+        }
+    }
+
+    fn is_live(&self) -> bool {
+        match self {
+            Self::Authored(image) => image.strong_count() != 0,
+            // A cooked image can be evicted from host memory while its atlas is still useful.
+            Self::Cooked(..) => true,
+        }
+    }
+}
+
 /// Upper bound on cell visits and periodic copies per sample in tile_generator.wgsl.
 fn placement_work(layout: &TileLayout) -> u64 {
     let cells = |reach: f32, count: u32| ((reach * 2.0).ceil() + 2.0).min(count as f32) as u64;
@@ -49,7 +132,63 @@ fn placement_work(layout: &TileLayout) -> u64 {
 }
 
 /// The texels, size and encoding of a colour image or one of its halved levels.
-type ColorPart<'a> = (&'a [[f32; 4]], [u32; 2], RgbaEncoding);
+type ColorPart<'a> = (PartTexels<'a>, [u32; 2], RgbaEncoding);
+
+/// The texels of one colour atlas entry: authored RGBA, or a cooked graph output's stored tiles
+#[derive(Clone, Copy)]
+enum PartTexels<'a> {
+    Rgba(&'a [[f32; 4]]),
+    Gray(&'a [f32]),
+    Cooked(&'a TileImage),
+}
+
+impl PartTexels<'_> {
+    fn pack_rows(self, encoding: RgbaEncoding, lane: usize, top: u32, rows: u32, width: u32, words: &mut Vec<u32>) {
+        let width = width as usize;
+        match self {
+            Self::Rgba(texels) => {
+                let first = top as usize * width;
+                let end = first + rows as usize * width;
+                words.extend((first..end).map(|index| encoding.word(texels.get(index).copied().unwrap_or_default(), lane)));
+            }
+            Self::Gray(texels) => {
+                let first = top as usize * width;
+                let end = first + rows as usize * width;
+                words.extend(texels[first..end].iter().map(|value| value.to_bits()));
+            }
+            Self::Cooked(image) => {
+                let side = TILE as usize;
+                let components = image.comps();
+                words.resize(rows as usize * width, 0);
+                // A graph has 64×64 stored tiles. Read each tile once per band and
+                // write directly to the upload rows, without expanding the image to floats.
+                for (tx, left) in (0..width).step_by(side).enumerate() {
+                    for (ty, output_top) in (top..top + rows).step_by(side).enumerate() {
+                        let Some(tile) = image.tile(tx as u32, top / TILE + ty as u32) else { continue };
+                        let row_count = (top + rows - output_top).min(TILE) as usize;
+                        let row_width = side.min(width - left);
+                        for r in 0..row_count {
+                            let local = ((output_top % TILE) as usize + r) * side * components;
+                            let at = ((output_top - top) as usize + r) * width + left;
+                            let Some(source) = tile.get(local..local + row_width * components) else { continue };
+                            let destination = &mut words[at..at + row_width];
+                            if components == 1 {
+                                destination.iter_mut().zip(source).for_each(|(dst, val)| *dst = u32::from(*val));
+                            } else {
+                                let offset = lane * 2;
+                                destination.iter_mut().zip(source.chunks_exact(components)).for_each(|(dst, texel)| {
+                                    let low = u32::from(texel.get(offset).copied().unwrap_or(0));
+                                    let high = u32::from(texel.get(offset + 1).copied().unwrap_or(0));
+                                    *dst = low | (high << 16);
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// The halved levels `mips` asks for, as texels and size.
 fn levels_of(image: &ImageRes, mips: AtlasMips) -> Vec<(&[[f32; 4]], [u32; 2])> {
@@ -151,10 +290,10 @@ mod tests {
         let Some(gpu) = crate::gpu_composite::oracle::headless() else { return };
         let image = Arc::new(ImageRes::new(8, 4, (0..32).map(|i| [i as f32 / 31.0, 0.5, 0.25, 1.0]).collect(), true));
         let bytes = Arc::new(ImageRes::new(2, 2, vec![[1.0, 0.0, 0.0, 1.0]; 4], true));
-        let plain = [(&image, AtlasMips::None), (&bytes, AtlasMips::None)];
-        let atlas = TileImageAtlas::new(&gpu.device, &gpu.queue, &[], &plain, &[]).unwrap();
+        let plain = [(ColorImage::Authored(&image), AtlasMips::None), (ColorImage::Authored(&bytes), AtlasMips::None)];
+        let atlas = TileImageAtlas::new(&gpu.device, &gpu.queue, &[], &plain, &[], None).unwrap();
         assert!(atlas.matches(&[], &plain, &[]));
-        for (index, (image, _)) in plain.iter().enumerate() {
+        for (index, image) in [&image, &bytes].into_iter().enumerate() {
             let mut words = Vec::new();
             atlas.append_rgba(&mut words, index, true);
             let region = &atlas.color[index];
@@ -163,10 +302,10 @@ mod tests {
             assert_eq!(words, old, "image {index}");
         }
 
-        let with_mips = [(&image, AtlasMips::LinearColor), (&bytes, AtlasMips::None)];
+        let with_mips = [(ColorImage::Authored(&image), AtlasMips::LinearColor), (ColorImage::Authored(&bytes), AtlasMips::None)];
         assert!(!atlas.matches(&[], &with_mips, &[]));
         let plane = RawPlane { size: [3, 2], texels: Arc::new(vec![0.5, -1.0, f32::NEG_INFINITY, 2.0, 3.0, 4.0]) };
-        let atlas = TileImageAtlas::new(&gpu.device, &gpu.queue, &[], &with_mips, std::slice::from_ref(&plane)).unwrap();
+        let atlas = TileImageAtlas::new(&gpu.device, &gpu.queue, &[], &with_mips, std::slice::from_ref(&plane), None).unwrap();
         assert!(atlas.matches(&[], &with_mips, std::slice::from_ref(&plane)));
         assert!(!atlas.matches(&[], &with_mips, &[RawPlane { texels: Arc::new(plane.texels.to_vec()), ..plane.clone() }]));
         let mut words = Vec::new();

@@ -37,6 +37,7 @@ struct Params {
     id_bake: vec4<u32>,
     // Channel, start of anchor owner's draws, content cut, mask preview draw
     anchor: vec4<u32>,
+    // The anchor channel's default value in xyz, the unit channels' bit mask in w (u32 bits)
     anchor_default: vec4<f32>,
     // The field stride includes any optional input words
     // Wrapping field origins use signed coordinates
@@ -80,8 +81,34 @@ const MIX_BAKED_AO: u32 = 16u;
 const IMAGE_SOURCE_OPCODE: u32 = 14u;
 const DECAL_PROJECTION: u32 = 9u;
 const UV_TILE_PROJECTION: u32 = 10u;
+// Placed projections of imported fills (gpu_image_source.rs)
+const PLACED_UV_PROJECTION: u32 = 11u;
+const PLACED_TRIPLANAR_PROJECTION: u32 = 12u;
+const PLACED_WARP_PROJECTION: u32 = 13u;
+const PASSTHROUGH_STACK: u32 = 0x80000000u;
+override enable_placed_uv: bool = false;
 const SPATIAL_FILTER_OPCODE: u32 = 36u;
 const COLOR_SELECTION_OPCODE: u32 = 38u;
+
+struct GraphSurfaceAxes {
+    across: vec3<f32>,
+    down: vec3<f32>,
+    length: f32,
+}
+
+struct GraphTap {
+    uv: vec2<f32>,
+    footprint: f32,
+    span: vec2<f32>,
+    probes: u32,
+}
+
+struct WarpHit {
+    uv: vec2<f32>,
+    depth: f32,
+    image_per_grid: f32,
+    valid: bool,
+}
 
 struct Surface {
     position: vec3<f32>,
@@ -89,9 +116,10 @@ struct Surface {
     valid: bool,
     // Interpolate and normalize tangent xyz but keep the first vertex's bitangent sign
     tangent: vec4<f32>,
+    triangle: u32,
 }
 
-const NO_SURFACE = Surface(vec3(0.0), vec3(0.0, 1.0, 0.0), false, vec4(1.0, 0.0, 0.0, 1.0));
+const NO_SURFACE = Surface(vec3(0.0), vec3(0.0, 1.0, 0.0), false, vec4(1.0, 0.0, 0.0, 1.0), 0xffffffffu);
 
 // The tangent of vertex `vertex` from the block after the vertices
 fn surface_tangent(vertex: u32) -> vec4<f32> {
@@ -147,7 +175,7 @@ fn surface_at(pixel: vec2<u32>) -> Surface {
     let tangent = ta.xyz * w + surface_tangent(hit.x * 3u + 1u).xyz * weight.x + surface_tangent(hit.x * 3u + 2u).xyz * weight.y;
     let length_squared = dot(tangent, tangent);
     let direction = select(any_orthonormal(unit), tangent * inverseSqrt(length_squared), length_squared > 0.0 && length_squared < 3.4e38);
-    return Surface(position, unit, true, vec4(direction, select(1.0, -1.0, ta.w < 0.0)));
+    return Surface(position, unit, true, vec4(direction, select(1.0, -1.0, ta.w < 0.0)), hit.x);
 }
 
 // A zero block height selects the entire bake texture
@@ -283,15 +311,77 @@ fn value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec3<f32> {
     return procedural_value(layer, uv, surface);
 }
 
+fn transformed_uv(layer: Operation, uv: vec2<f32>) -> vec2<f32> {
+    let rotation = layer.projection.xy;
+    let rotated = vec2(uv.x * rotation.x - uv.y * rotation.y, uv.x * rotation.y + uv.y * rotation.x);
+    return rotated * layer.projection.zw + layer.uv.xy;
+}
+
+fn placed_uv_covered(uv: vec2<f32>, repeat: vec2<bool>) -> bool {
+    return all(select(uv >= vec2(0.0), vec2(true), repeat))
+        && all(select(uv <= vec2(1.0), vec2(true), repeat));
+}
+
+fn placed_uv_value(layer: Operation, uv: vec2<f32>, with_alpha: bool) -> vec4<f32> {
+    var projected_uv = uv;
+    if layer.ids.y == IMAGE_SOURCE_OPCODE && is_graph_image(layer.ids.w) {
+        projected_uv = udim_mesh_uv(uv);
+    }
+    let point = transformed_uv(layer, projected_uv);
+    let repeat = (vec2(layer.procedural.z) & vec2(1u, 2u)) != vec2(0u);
+    if !placed_uv_covered(point, repeat) {
+        return vec4(0.0);
+    }
+    if enable_authored_images && layer.ids.y == IMAGE_SOURCE_OPCODE {
+        let footprint = graph_uv_footprint(layer);
+        let sample = authored_image_placed(layer, point, repeat, footprint);
+        return vec4(sample.rgb, select(1.0, sample.a, with_alpha));
+    }
+    return vec4(layer.low.rgb, 1.0);
+}
+
 fn fill_value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec4<f32> {
+    return fill_sample(layer, uv, surface, false);
+}
+
+// Whether base_content reads an imported image's alpha as coverage (cleared for masks)
+var<private> fill_alpha: bool = true;
+
+// The image kinds of an imported graph's cooked output (GRAPH_IMAGE_* in gpu_composite.rs)
+fn is_graph_image(kind: u32) -> bool {
+    return kind >= 8u && kind <= 12u;
+}
+
+// A fill's value and coverage; `content` reads the coverage of imported images and graphs
+fn fill_sample(layer: Operation, uv: vec2<f32>, surface: Surface, content: bool) -> vec4<f32> {
     // P8: a reduced pattern's texels per repeat follow the UV tile at the texel
     let placed = udim_placed(layer, uv);
+    let imported = measured_blend || is_graph_image(placed.ids.w);
 
+    // Placed projections of imported fills
+    if enable_authored_images && placed.procedural.w == PLACED_WARP_PROJECTION {
+        return authored_image_warp(placed, surface, content);
+    }
+    if enable_authored_images && placed.procedural.w == PLACED_TRIPLANAR_PROJECTION {
+        return authored_image_triplanar(placed, surface, content && imported);
+    }
+    if enable_placed_uv && placed.procedural.w == PLACED_UV_PROJECTION {
+        return placed_uv_value(placed, uv, content);
+    }
     // P1 (composite_projection.wgsl) evaluates fills that carry projection or sampling flags
     if placed.ext.y != 0u {
         return projection_fill_value(placed, uv, surface);
     }
 
+    if content && enable_authored_images && placed.ids.y == IMAGE_SOURCE_OPCODE && imported && placed.procedural.w != DECAL_PROJECTION {
+        // A 1:1 graph cook already spans the working atlas
+        var projected_uv = uv;
+        if is_graph_image(placed.ids.w) && placed.procedural.w == 0u
+            && (any(placed.projection != vec4(1.0, 0.0, 1.0, 1.0)) || any(placed.uv.xy != vec2(0.0))) {
+            projected_uv = udim_mesh_uv(uv);
+        }
+        return authored_image_content(placed, projected_uv, surface);
+    }
     if !enable_authored_images || placed.procedural.w != DECAL_PROJECTION {
         // P8: the mesh's own UV on a UV tile atlas, so projections repeat per tile
         return vec4(value(placed, udim_value_uv(placed, uv), surface), 1.0);
@@ -606,6 +696,7 @@ fn overlay(a: f32, b: f32) -> f32 {
 
 // Keep uncommon blend math out of the inlined basic pipeline
 override enable_extended_blend_modes: bool = false;
+override measured_blend: bool = false;
 
 fn blend_scalar(mode: u32, a: f32, b: f32) -> f32 {
     switch mode {
@@ -624,7 +715,7 @@ fn blend_scalar(mode: u32, a: f32, b: f32) -> f32 {
             case 10u: { return b - a; }
             case 11u: { return abs(a - b); }
             case 12u: { return a + b - 2.0 * a * b; }
-            case 13u: { return a + 2.0 * b - 1.0; }
+            case 13u, 30u: { return a + 2.0 * b - 1.0; }
             case 14u: { return overlay(a, b); }
             case 15u: { return 1.0 - (1.0 - a) * (1.0 - b); }
             case 16u: { return a + b - 1.0; }
@@ -728,7 +819,7 @@ fn base_content(layer: Operation, texel: LayerTexel) -> vec4<f32> {
         return painted(layer, texel.pixel, texel.projected);
     }
 
-    return fill_value(layer, texel.uv, texel.surface);
+    return fill_sample(layer, texel.uv, texel.surface, fill_alpha);
 }
 
 fn geometry_allows(offset: u32, triangle: u32) -> bool {
@@ -897,6 +988,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         triangle = textureLoad(surface_uv, vec2<i32>(pixel), 0).x;
     }
     var group_depth = 0u;
+    var coverage: array<f32, DISPLAY_CHANNELS>;
 
     // Share the mask call site to avoid inlining a separate copy for each mask
     var first = 0u;
@@ -910,12 +1002,13 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         let group = composite_groups && layer.ids.y == BEGIN_GROUP;
         if composite_groups && layer.ids.y == END_GROUP {
             group_depth -= 1u;
-            let mixed = mix_group_parent(group_depth, index, layer.ids.z, MaterialValues(base, normal, scalars, lobe_colors, lobe_values));
+            let mixed = mix_group_parent(group_depth, index, layer.ids.z, MaterialValues(base, normal, scalars, lobe_colors, lobe_values, coverage));
             base = mixed.base;
             normal = mixed.normal;
             scalars = mixed.scalars;
             lobe_colors = mixed.lobe_colors;
             lobe_values = mixed.lobe_values;
+            if measured_blend { coverage = mixed.coverage; }
             continue;
         }
 
@@ -945,7 +1038,15 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
                     continue;
                 }
 
-                save_group_parent(group_depth, index, mask, MaterialValues(base, normal, scalars, lobe_colors, lobe_values));
+                let inner = save_group_parent(group_depth, index, layer.ids.z, mask, MaterialValues(base, normal, scalars, lobe_colors, lobe_values, coverage));
+                if measured_blend {
+                    base = inner.base;
+                    normal = inner.normal;
+                    scalars = inner.scalars;
+                    lobe_colors = inner.lobe_colors;
+                    lobe_values = inner.lobe_values;
+                    coverage = inner.coverage;
+                }
                 group_depth += 1u;
                 continue;
             }
@@ -958,13 +1059,42 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             weight *= mask_value;
         }
         if weight <= 0.0 { continue; }
-        let content = layer_content(layer, texel, layer.effects.w);
+        let destination = layer.ids.x;
+        let passthrough = (layer.constraints.y & PASSTHROUGH_STACK) != 0u;
+        var before = vec3(0.0);
+        if measured_blend || passthrough {
+            before = material_value(MaterialValues(base, normal, scalars, lobe_colors, lobe_values, coverage), destination);
+        }
+        let previous = vec4(before, select(1.0, coverage[destination], measured_blend));
+        let content = layer_content_from(layer, texel, layer.effects.w, previous, passthrough);
+        if measured_blend {
+            if content.a <= 0.0 && !passthrough { continue; }
+            var after: vec4<f32>;
+            if passthrough {
+                let shown = content.rgb * content.a + empty_channel(destination) * (1.0 - content.a);
+                after = measured_over(2u, previous, vec4(shown, content.a), weight, destination);
+            } else {
+                after = measured_over(mode, previous, content, weight, destination);
+            }
+            coverage[destination] = after.a;
+            if destination == 0u {
+                base = after.rgb;
+            } else if destination == 7u {
+                normal = after.rgb;
+            } else if destination >= 12u {
+                lobe_values[destination - 12u] = after.x;
+            } else if destination >= 8u {
+                lobe_colors[destination - 8u] = after.rgb;
+            } else {
+                scalars[destination - 1u] = after.x;
+            }
+            continue;
+        }
         weight *= select(content.a, 1.0, mode == 2u && content.a > 0.0);
         if weight <= 0.0 { continue; }
         let source = content.rgb;
-        let destination = layer.ids.x;
 
-        // FXC tries to unroll the layer loop if its local array writes use dynamic indices
+        // FXC tries to unroll the layer loop if its local array writes use dynamic indices.
         if destination == 0u {
             base += (blend_rgb(mode, base, source) - base) * weight;
         } else if destination == 7u {

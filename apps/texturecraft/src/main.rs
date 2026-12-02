@@ -116,8 +116,15 @@ fn parse_args_from<I: IntoIterator<Item = String>>(it: I) -> Result<Option<Args>
     Ok(Some(args))
 }
 
+/// A project file of the reference app: it opens behind the import's notice, not as the first session.
+fn to_convert(args: &Args) -> Option<String> {
+    let f = args.file.as_ref()?;
+    let ext = std::path::Path::new(f).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    (ext == texturecraft_engine::import_cmds::PROJECT_EXT).then(|| f.clone())
+}
+
 fn initial_session(args: &Args) -> Session {
-    if let Some(path) = &args.file {
+    if let Some(path) = args.file.as_ref().filter(|_| to_convert(args).is_none()) {
         match texturecraft_engine::file_cmds::open_path(path) {
             Ok(session) => return session,
             Err(error) => eprintln!("texturecraft: could not open {path}: {error}"),
@@ -395,7 +402,9 @@ fn main() {
     // The worker pool's size can only be set before its first job
     prefs.apply_work_threads();
     prefs.apply_resource_limits();
+    prefs.apply_graph_budget();
     let session = initial_session(&args);
+    let convert = to_convert(&args);
 
     // Xwayland can forward pen input as pointer events on Wayland desktops
     #[cfg(target_os = "linux")]
@@ -485,6 +494,9 @@ fn main() {
             let mut app = TextureCraftApp::new(cc, session);
             app.title_bar = title_bar;
             app.set_startup_update_check(checks_for_updates_at_start(control));
+            if let Some(f) = convert {
+                texturecraft_ui_egui::import_ui::ask(&mut app, texturecraft_engine::import_cmds::ImportTask::path(f));
+            }
             if let Some(port) = control {
                 app.control = Some(control_server::start(port, cc.egui_ctx.clone()));
             }

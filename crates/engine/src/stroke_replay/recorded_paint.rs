@@ -86,6 +86,8 @@ impl RecordedPaint {
                     backface_culling: self.settings.backface_culling,
                     angle_fade: self.settings.angle_fade,
                     shape,
+                    facing: texturecraft_paint::Facing::Front,
+                    reach: texturecraft_paint::Reach::Plane,
                 };
                 for dab in &world.dabs {
                     if progress.cancel.load(Relaxed) {

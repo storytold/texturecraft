@@ -499,15 +499,15 @@ mod tests {
         let at = |index: usize| ((index % LIT_BAKE_SIZE) as f32 / LIT_BAKE_SIZE as f32, (index / LIT_BAKE_SIZE) as f32 / LIT_BAKE_SIZE as f32);
         let texels = 0..LIT_BAKE_SIZE * LIT_BAKE_SIZE;
         let mut maps = BTreeMap::new();
-        maps.insert(BakedMap::AmbientOcclusion, Arc::new(texels.clone().map(|index| 0.35 + 0.6 * at(index).0 * at(index).1).collect::<Vec<_>>()));
-        maps.insert(BakedMap::Curvature, Arc::new(texels.clone().map(|index| 0.21 + 0.6 * at(index).0).collect::<Vec<_>>()));
+        maps.insert(BakedMap::AmbientOcclusion, Arc::new(texels.clone().map(|index| 0.35 + 0.6 * at(index).0 * at(index).1).collect::<Vec<_>>().into()));
+        maps.insert(BakedMap::Curvature, Arc::new(texels.clone().map(|index| 0.21 + 0.6 * at(index).0).collect::<Vec<_>>().into()));
         if height {
             let wave = |(u, v): (f32, f32)| 0.5 + 0.15 * (u * TAU * 2.0).sin() * (v * TAU).cos();
-            maps.insert(BakedMap::Height, Arc::new(texels.clone().map(|index| wave(at(index))).collect::<Vec<_>>()));
+            maps.insert(BakedMap::Height, Arc::new(texels.clone().map(|index| wave(at(index))).collect::<Vec<_>>().into()));
         }
         if world_normal {
             let packed = |(u, v): (f32, f32)| if u < 0.1 { [0.5; 3] } else { [0.5 + 0.25 * (v * TAU).sin(), 0.85, 0.5 + 0.25 * (u * TAU).cos()] };
-            maps.insert(BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| packed(at(index))).collect::<Vec<_>>()));
+            maps.insert(BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| packed(at(index))).collect::<Vec<_>>().into()));
         }
         texturecraft_compose::BakedMaps { resolution: LIT_BAKE_SIZE as u32, maps }
     }
@@ -893,6 +893,7 @@ mod tests {
                 });
                 let set = &project.texture_sets[0];
                 let inputs = Inputs {
+                    graphs: texturecraft_compose::GraphStore::empty(),
                     project: &project,
                     ts: 0,
                     mesh: &mesh,

@@ -8,9 +8,10 @@ use super::{
     LOOKUP_WORDS, LateEnvironment, LayerId, LayerKind, LiveBrush, MaterialImages, Mesh, NO_TRI, NOOP_EFFECT_OPCODE, Operation, PaintInputs, PixelStore,
     ProceduralInputs, Project, Source, StackWork, TILE_GENERATOR_OPCODE, TileImage, TilePatterns, UvGBuffer, Zeroable, bind_generator_sources,
     bind_input_sources, bind_tile_source, blend_code, blends_per_channel, channel_filter, channel_slot, compile_mask, content_depends_on_channel,
-    content_deposit, content_filter, content_paint, display_bit, fill_projection, groups, needs_surface, packages, placed, register_decal, source_operation,
-    sparse_channel, stack, udim,
+    content_deposit, content_filter, content_paint, display_bit, fill_projection, groups, needs_surface, packages, placed, register_decal, sparse_channel,
+    stack, udim,
 };
+use super::{ChannelFormat, ChannelKind, CompositeGraphs, DISPLAY_CHANNELS, Inputs, PASSTHROUGH_STACK, source_operation_checked};
 
 #[derive(Debug)]
 pub struct CompositeProgram {
@@ -35,6 +36,8 @@ pub struct CompositeProgram {
     pub(super) id_bake: Option<IdBake>,
     pub(super) display_outputs: u32,
     pub(super) glossiness: bool,
+    pub(super) measured_blend: bool,
+    pub(super) unit_channels: u32,
     pub(super) mix_baked_ao: bool,
     pub(super) mask_preview: bool,
     pub(super) mask_layer: u32,
@@ -186,6 +189,11 @@ impl CompositeProgram {
         if self.mask_preview || ((partly_covered || !self.filters.stages.is_empty() || !self.geometry.parts.is_empty()) && self.coverage.is_none()) {
             self.set_coverage(gbuf.clone(), 0);
         }
+        self.set_baked_inputs(baked)
+    }
+
+    /// Resolve baked maps independently of the viewport's geometry and image inputs.
+    pub fn set_baked_inputs(&mut self, baked: Option<&BakedMaps>) -> Result<(), &'static str> {
         self.baked = baked.map(|baked| BakedInputs::new(baked, self.bake_rows)).transpose()?.flatten();
         self.id_bake = baked.filter(|_| self.operations.iter().any(|op| op.ids[1] == COLOR_SELECTION_OPCODE && op.procedural[2] != 0)).and_then(IdBake::new);
         if !self.mask_preview && self.baked.as_ref().is_some_and(|baked| baked.maps[1].is_some()) {
@@ -216,7 +224,37 @@ impl CompositeProgram {
         region: Option<CompositeRegion>,
         brush: Option<LiveBrush>,
     ) -> Result<Self, &'static str> {
-        Self::try_compile_above(project, pixels, ts, 0, region, brush)
+        Self::try_compile_with_graphs(project, pixels, ts, region, brush, None)
+    }
+
+    pub fn try_compile_inputs(inputs: &Inputs<'_>, region: Option<CompositeRegion>) -> Result<Self, &'static str> {
+        Self::try_compile_prepared_inputs(inputs, region, false)
+    }
+
+    /// Plan the initial view of an unchanged saved document using its archived cook table.
+    pub fn try_compile_saved_inputs(inputs: &Inputs<'_>, region: Option<CompositeRegion>) -> Result<Self, &'static str> {
+        Self::try_compile_prepared_inputs(inputs, region, true)
+    }
+
+    fn try_compile_prepared_inputs(inputs: &Inputs<'_>, region: Option<CompositeRegion>, saved: bool) -> Result<Self, &'static str> {
+        let mut graphs = CompositeGraphs::new(inputs.graphs, inputs.baked, inputs.images, (inputs.gbuf.width, inputs.gbuf.height));
+        if saved {
+            graphs = graphs.saved_snapshot();
+        }
+        let mut program = Self::try_compile_with_graphs(inputs.project, inputs.pixels, inputs.ts, region, None, Some(graphs))?;
+        program.set_baked_inputs(Some(inputs.baked))?;
+        Ok(program)
+    }
+
+    pub fn try_compile_with_graphs(
+        project: &Project,
+        pixels: &PixelStore,
+        ts: usize,
+        region: Option<CompositeRegion>,
+        brush: Option<LiveBrush>,
+        graphs: Option<CompositeGraphs<'_>>,
+    ) -> Result<Self, &'static str> {
+        Self::try_compile_above_with_graphs(project, pixels, ts, 0, region, brush, graphs)
     }
 
     /// Compile the draws after a root-level CPU material boundary.
@@ -228,10 +266,24 @@ impl CompositeProgram {
         region: Option<CompositeRegion>,
         brush: Option<LiveBrush>,
     ) -> Result<Self, &'static str> {
-        let mut remaining = generator_p2::MAX_CAPTURE_PROGRAMS;
-        Self::compile_with_capture_budget(project, pixels, ts, first_layer, region, brush, &mut remaining)
+        Self::try_compile_above_with_graphs(project, pixels, ts, first_layer, region, brush, None)
     }
 
+    /// [`Self::try_compile_above`] with the cooked outputs of the set's imported graphs
+    fn try_compile_above_with_graphs(
+        project: &Project,
+        pixels: &PixelStore,
+        ts: usize,
+        first_layer: usize,
+        region: Option<CompositeRegion>,
+        brush: Option<LiveBrush>,
+        graphs: Option<CompositeGraphs<'_>>,
+    ) -> Result<Self, &'static str> {
+        let mut remaining = generator_p2::MAX_CAPTURE_PROGRAMS;
+        Self::compile_with_capture_budget(project, pixels, ts, first_layer, region, brush, graphs, &mut remaining)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_with_capture_budget(
         project: &Project,
         pixels: &PixelStore,
@@ -239,25 +291,52 @@ impl CompositeProgram {
         first_layer: usize,
         region: Option<CompositeRegion>,
         brush: Option<LiveBrush>,
+        graphs: Option<CompositeGraphs<'_>>,
         remaining: &mut usize,
     ) -> Result<Self, &'static str> {
         let set = project.texture_sets.get(ts).ok_or("The texture set is missing.")?;
         let stack = set.stack.get(first_layer..).ok_or("The CPU material boundary is outside the layer stack.")?;
 
         packages::check_set(set, false)?;
+        // User data stays in the document and its CPU composites for export. The viewport
+        // material only consumes the native display slots in the shader.
+        let display_channels = || set.channels.iter().copied().filter(|(channel, _)| channel.is_shaded());
+        let measured_blend = project.rules.blend.is_measured();
+        let unit_channels = if measured_blend {
+            display_channels()
+                .filter(|(channel, format)| {
+                    channel.kind() != ChannelKind::Signed
+                        && !matches!(format, ChannelFormat::L16F | ChannelFormat::Rgb16F | ChannelFormat::L32F | ChannelFormat::Rgb32F)
+                })
+                .fold(0, |mask, (channel, _)| mask | (1 << channel_slot(channel)))
+        } else {
+            0
+        };
         if let Some(brush) = &brush {
             brush.validate(set.size())?;
+        }
+        // Imported invisible layers can still publish anchors. Check the tree up front so
+        // visibility cannot silently drop a value needed by a measured stack.
+        if measured_blend
+            && project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| {
+                let fill = matches!(&layer.kind, LayerKind::Fill(fill) if fill.sources.values().any(|source| source.anchor().is_some()));
+                let effects = layer.mask.iter().flat_map(|mask| &mask.effects).chain(&layer.content_effects);
+                fill || effects.into_iter().any(|effect| !matches!(effect.kind, EffectKind::Graph { .. }) && !effect.kind.anchors_read().is_empty())
+            })
+        {
+            return Err("Measured anchor reads use CPU compositing.");
         }
         let mut operations: Vec<Operation> = Vec::new();
         let mut paint = PaintInputs::default();
         let mut tile_patterns = TilePatterns::default();
         let mut effects = Vec::new();
-        let mut procedural = ProceduralInputs::new(set.resolution);
+        let mut procedural = ProceduralInputs::with_graphs(ts, set.resolution, graphs);
 
         // P8: a UV tile atlas's block, its tile scales and the set's own resolution
         let layout = udim::UdimLayout::of(set);
         udim::prepare(layout.as_ref(), &mut procedural);
         let mut geometry = GeometryMasks::default();
+        let set_tiles = if set.uv_tiles.is_empty() { vec![1001] } else { set.uv_tiles.clone() };
         let mut groups = GroupPlan::default();
         let mut group_depth = 0;
         let mut mask_layers = Vec::new();
@@ -284,7 +363,11 @@ impl CompositeProgram {
             }
 
             let Some(layer) = project.content_layer(id) else { continue };
-            let geometry_mask = geometry.register(inherited_geometry, own.geometry_mask.as_deref());
+            // Every texel of a set without UV tiles is in tile 1001
+            if own.geometry_mask.as_ref().is_some_and(|mask| set_tiles.iter().any(|&tile| !mask.includes_tile(tile))) {
+                return Err("UV tile restrictions use CPU compositing.");
+            }
+            let geometry_mask = geometry.register(inherited_geometry, own.geometry_mask.as_ref().and_then(|mask| mask.parts()));
             let mask = project.layers.get(&project.mask_owner(id)).and_then(|owner| owner.mask.as_ref()).filter(|m| m.enabled);
             let reads_below_cut = |effect: &Effect| effect.visible && (effect.reads(None) || effect.kind.reads_stack());
             let mask_reads_below_cut = || first_layer != 0 && mask.is_some_and(|mask| mask.effects.iter().any(reads_below_cut));
@@ -298,8 +381,12 @@ impl CompositeProgram {
 
                 // Keep the group boundary when anchors escape its geometry restriction
                 if mask.is_none()
-                    && set.channels.iter().all(|&(channel, _)| {
-                        layer.blend(channel).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity.is_finite() && blend.opacity >= 1.0)
+                    && display_channels().all(|(channel, _)| {
+                        layer.blend(channel).is_some_and(|blend| {
+                            (if measured_blend { blend.mode == BlendMode::Passthrough } else { blend.mode != BlendMode::Disable })
+                                && blend.opacity.is_finite()
+                                && blend.opacity >= 1.0
+                        })
                     })
                     && (geometry_mask == 0 || !groups::children_publish_anchors(project, children, depth + 1))
                 {
@@ -307,18 +394,28 @@ impl CompositeProgram {
                     continue;
                 }
 
-                let mut weights = [0.0f32; Channel::ALL.len()];
-                for &(channel, _) in &set.channels {
+                let mut weights = [0.0f32; DISPLAY_CHANNELS];
+                let mut modes = [1; DISPLAY_CHANNELS];
+                for (channel, _) in display_channels() {
                     if let Some(blend) = layer.blend(channel).filter(|blend| blend.mode != BlendMode::Disable) {
                         if !blend.opacity.is_finite() {
                             return Err("A group has an invalid opacity.");
                         }
 
-                        weights[channel_slot(channel) as usize] = blend.opacity.clamp(0.0, 1.0);
+                        let slot = channel_slot(channel) as usize;
+                        weights[slot] = blend.opacity.clamp(0.0, 1.0);
+                        if measured_blend {
+                            modes[slot] = if blend.mode == BlendMode::Passthrough {
+                                groups::PASSTHROUGH_GROUP
+                            } else {
+                                blend_code(blend.mode).ok_or("The folder blend mode uses CPU compositing.")?
+                            };
+                        }
                     }
                 }
                 if weights.iter().all(|&opacity| opacity == 0.0)
                     && mask.is_none_or(|mask| !mask.effects.iter().any(|effect| effect.visible && matches!(effect.kind, EffectKind::Anchor)))
+                    && !groups::children_publish_anchors(project, children, depth + 1)
                 {
                     continue;
                 }
@@ -349,6 +446,9 @@ impl CompositeProgram {
                     .and_then(|len| LOOKUP_WORDS.checked_add(len))
                     .ok_or("The GPU group settings are too large.")?;
                 procedural.ramp_words.extend(weights.map(f32::to_bits));
+                if measured_blend {
+                    procedural.ramp_words.extend(modes);
+                }
                 let open = operations.len();
                 let mut op = Operation {
                     ids: [0, BEGIN_GROUP, weight_offset, 0],
@@ -398,7 +498,7 @@ impl CompositeProgram {
                 // A filter laid on each channel apart is lowered once per channel of the set
                 let channel_ops = if blends_per_channel(effect) && !content_depends_on_channel(effect) {
                     let mut ops = BTreeMap::new();
-                    for &(channel, _) in &set.channels {
+                    for (channel, _) in display_channels() {
                         let first_input = procedural.input_sources.len();
                         let op = channel_filter(effect, channel, &mut procedural).ok_or("A layer effect uses CPU compositing.")?;
                         stack::bind_input_tiles(effect, &mut procedural.input_sources[first_input..], &mut tile_patterns);
@@ -449,7 +549,7 @@ impl CompositeProgram {
             };
             let first_op = operations.len();
             let mut height_op = 0;
-            for &(channel, _) in &set.channels {
+            for (channel, _) in display_channels() {
                 if mask_background == 0.0 && mask_count == 0 {
                     break;
                 }
@@ -468,6 +568,14 @@ impl CompositeProgram {
                 } else {
                     (None, None)
                 };
+                let passthrough = blend.mode == BlendMode::Passthrough && layer.content_effects.iter().any(|effect| effect.visible);
+                if passthrough
+                    && layer.content_effects.iter().any(|effect| {
+                        effect.visible && effect.acts_on(channel) && matches!(&effect.kind, EffectKind::Filter(filter) if filter.is_neighbourhood())
+                    })
+                {
+                    return Err("A neighbourhood filter reads the layer stack beneath it.");
+                }
                 let content_start = if per_channel { effects.len() as u32 } else { shared_content };
                 let mut adds_coverage = false;
                 for (effect, shared_stage, shared_template, channel_ops) in &templates {
@@ -489,7 +597,7 @@ impl CompositeProgram {
                     };
                     effects.push(op);
                 }
-                if fill.is_none() && painted.is_none() && brush_value.is_none() && !adds_coverage {
+                if fill.is_none() && painted.is_none() && brush_value.is_none() && !adds_coverage && !passthrough {
                     if per_channel {
                         effects.truncate(content_start as usize);
                     }
@@ -506,7 +614,8 @@ impl CompositeProgram {
                 let slot = channel_slot(channel);
 
                 // Neutral fills can reset a channel only after its first contribution
-                if !non_default[slot as usize]
+                if !measured_blend
+                    && !non_default[slot as usize]
                     && painted.is_none()
                     && brush_value.is_none()
                     && content_count == 0
@@ -520,8 +629,17 @@ impl CompositeProgram {
                 let mut op = if fill.is_none() {
                     content_paint(layer.id, channel, painted, brush_value, stencil_pigment, &mut paint)
                 } else {
-                    fill.and_then(|fill| source_operation(source, &placed(around, &fill.projection), fill.sampling, default, channel.kind(), &mut procedural))
-                        .ok_or("A fill source or projection uses CPU compositing.")?
+                    let fill = fill.ok_or("A fill has no projection.")?;
+                    source_operation_checked(
+                        source,
+                        &placed(around, &fill.projection),
+                        fill.sampling,
+                        default,
+                        channel.kind(),
+                        (layer.id, Some(channel)),
+                        &mut procedural,
+                    )
+                    .map_err(|reason| reason.unwrap_or("A fill source or projection uses CPU compositing."))?
                 };
                 if let Some(decal) = decal {
                     op.uv[0] = decal as f32;
@@ -530,9 +648,10 @@ impl CompositeProgram {
                 op.ids[0] = slot;
                 op.low[3] = blend.opacity.min(1.0);
                 op.balance[1] = mask_background;
-                op.balance[2] = blend_code(blend.mode) as f32;
+                op.balance[2] = blend_code(blend.mode).ok_or("The layer blend mode uses CPU compositing.")? as f32;
                 op.effects = [mask_start, mask_count, content_start, content_count];
                 op.spatial[3] = u32::from(adds_coverage);
+                op.constraints[1] = if passthrough { PASSTHROUGH_STACK } else { 0 };
                 if height_params[0] != 0 && channel == Channel::Height {
                     height_op = operations.len() as u32 + 1;
                 }
@@ -546,7 +665,7 @@ impl CompositeProgram {
                 height_op = height.map_or(0, |index| (first_op + index) as u32 + 1);
             }
             for op in &mut operations[first_op..] {
-                op.constraints = [geometry_mask, height_op, height_params[0], height_params[1]];
+                op.constraints = [geometry_mask, height_op | op.constraints[1], height_params[0], height_params[1]];
             }
             if first_op != operations.len() {
                 mask_layers.push((id, around, first_op as u32));
@@ -591,7 +710,7 @@ impl CompositeProgram {
                 display_outputs |= display_bit(DisplayKind::of_channel(channel));
             }
         }
-        groups.finish(&operations);
+        groups.finish(&operations, measured_blend);
         let layer_count = operations.len() as u32;
         if !operations.iter().any(|op| op.constraints[0] != 0) {
             geometry.parts.clear();
@@ -636,6 +755,8 @@ impl CompositeProgram {
             id_bake: None,
             display_outputs,
             glossiness: set.has_channel(Channel::Glossiness),
+            measured_blend,
+            unit_channels,
             mix_baked_ao: set.ao_mixing == texturecraft_core::AoMixing::Multiply,
             mask_preview: false,
             mask_layer: 0,
@@ -659,11 +780,24 @@ impl CompositeProgram {
         region: Option<CompositeRegion>,
         brush: Option<LiveBrush>,
     ) -> Result<Self, &'static str> {
+        Self::try_compile_mask_preview_with_graphs(project, pixels, ts, owner, region, brush, None)
+    }
+
+    pub fn try_compile_mask_preview_with_graphs(
+        project: &Project,
+        pixels: &PixelStore,
+        ts: usize,
+        owner: LayerId,
+        region: Option<CompositeRegion>,
+        brush: Option<LiveBrush>,
+        graphs: Option<CompositeGraphs<'_>>,
+    ) -> Result<Self, &'static str> {
         let set = project.texture_sets.get(ts).ok_or("The texture set is missing.")?;
         packages::check_set(set, true)?;
 
         // The folders around the requested layer (an instance's own, as the CPU places it) re-place its mask fills
         let requested = owner;
+        let measured_blend = project.rules.blend.is_measured();
         let owner = project.mask_owner(owner);
         let around = project.contents_around(requested);
         let mask = project.layers.get(&owner).and_then(|layer| layer.mask.as_ref()).filter(|mask| mask.enabled);
@@ -675,7 +809,7 @@ impl CompositeProgram {
         };
         if mask.effects.iter().any(|effect| effect.visible && reads_below(effect)) {
             // The material program draws the owner once per placement: show the draw where the requested layer sits
-            let mut program = Self::try_compile_with_brush(project, pixels, ts, region, brush)?;
+            let mut program = Self::try_compile_with_graphs(project, pixels, ts, region, brush, graphs)?;
             let draw = program.mask_layers.iter().rev().find(|&&(id, offset, _)| (id == requested || id == owner) && offset == around);
             program.mask_layer = draw.ok_or("The mask's GPU anchor stack is missing.")?.2;
             program.mask_preview = true;
@@ -688,7 +822,7 @@ impl CompositeProgram {
         }
         let mut operations = vec![Operation::zeroed()];
         let mut paint = PaintInputs::default();
-        let mut procedural = ProceduralInputs::new(set.resolution);
+        let mut procedural = ProceduralInputs::with_graphs(ts, set.resolution, graphs);
 
         // P8: a UV tile atlas's block, its tile scales and the set's own resolution
         let layout = udim::UdimLayout::of(set);
@@ -733,6 +867,8 @@ impl CompositeProgram {
             // Reuse the first four-byte display slot for linear grayscale
             display_outputs: display_bit(DisplayKind::BaseColor),
             glossiness: false,
+            measured_blend,
+            unit_channels: 0,
             mix_baked_ao: false,
             mask_preview: true,
             mask_layer: 0,

@@ -287,7 +287,7 @@ impl Session {
 
     /// Store `output`, recording what its maps were baked from when known (see [`Session::record_bake_sources`])
     fn store_bake(&mut self, texture_set: usize, output: BakeOutput, recorded: Option<(&BTreeMap<BakedMap, BakeSource>, u64)>) -> Result<()> {
-        let maps = output.maps.into_iter().map(|(map, pixels)| (map, Arc::new(pixels))).collect();
+        let maps = output.maps.into_iter().map(|(map, pixels)| (map, Arc::new(texturecraft_compose::Texels::new(pixels)))).collect();
         self.store_bake_maps(texture_set, output.resolution, output.height, maps, recorded)
     }
 
@@ -296,7 +296,7 @@ impl Session {
         texture_set: usize,
         resolution: u32,
         height: u32,
-        maps: BTreeMap<BakedMap, Arc<Vec<f32>>>,
+        maps: BTreeMap<BakedMap, Arc<texturecraft_compose::Texels>>,
         recorded: Option<(&BTreeMap<BakedMap, BakeSource>, u64)>,
     ) -> Result<()> {
         let stored: Vec<BakedMap> = maps.keys().copied().collect();

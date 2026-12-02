@@ -1,5 +1,8 @@
+#[cfg(not(target_arch = "wasm32"))]
+use super::Duration;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use super::PRE_PASS_CHUNK_WINDOWS;
+use super::{CompositeTiming, PLACED_TRIPLANAR_PROJECTION, PLACED_WARP_PROJECTION, time_composite};
 use super::{FIRST_GENERATOR, MaterialUnderlay, generator_p2, generator_p3a, p3b};
 
 use super::{
@@ -54,7 +57,37 @@ pub(crate) struct GpuCompositor {
     pub(super) update_bytes: [u64; 2],
 }
 
+/// Lets an import worker prepare material pipelines without borrowing the viewport renderer.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct CompositePipelineWarmup {
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    pipelines: Arc<std::sync::Mutex<CompositePipelines>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CompositePipelineWarmup {
+    /// Compile the program's pipelines on worker threads and wait for them, locking the cache only to look
+    pub fn prepare(&self, program: &CompositeProgram) -> Result<(), String> {
+        if program.is_neutral() {
+            return Ok(());
+        }
+        loop {
+            let ready = self.pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&self.device, &self.layout, program, true)?;
+            if ready.is_some() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 impl GpuCompositor {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn warmup(&self, device: &wgpu::Device) -> CompositePipelineWarmup {
+        CompositePipelineWarmup { device: device.clone(), layout: self.pipeline_layout.clone(), pipelines: self.pipelines.clone() }
+    }
+
     pub(crate) fn supports(device: &wgpu::Device) -> bool {
         let limits = device.limits();
         limits.max_storage_buffers_per_shader_stage >= 6
@@ -401,12 +434,14 @@ impl GpuCompositor {
         self.id_bakes.remove(&ts);
         let texture = input_texture(device, "tc_composite_id_bake", (width, packed_height), 1, wgpu::TextureFormat::Rgba32Uint);
         let row_words = width as usize * 4;
-        let word_count = width as usize * height as usize * 3;
+        let mut remaining = width as usize * height as usize * 3;
         let mut tail_row = Vec::new();
         let mut pending = 0;
-        for (band, source) in id_bake.data[..word_count].chunks(row_words * ROWS as usize).enumerate() {
+        let mut top = 0;
+        id_bake.data.try_for_chunks(row_words * ROWS as usize, |source| {
+            let source = &source[..source.len().min(remaining)];
+            remaining -= source.len();
             let rows = source.len() / row_words;
-            let top = band as u32 * ROWS;
             let (full, tail) = source.split_at(rows * row_words);
             if rows > 0 {
                 let full: &[[f32; 4]] = bytemuck::cast_slice(full);
@@ -427,7 +462,9 @@ impl GpuCompositor {
                 let _ = submission;
                 pending = 0;
             }
-        }
+            top += rows as u32;
+            Ok::<_, String>(())
+        })?;
         let view = texture.create_view(&Default::default());
         self.id_bakes.insert(ts, IdBakeCache { size: id_bake.size, data, view: view.clone() });
         Ok(Some(view))
@@ -485,7 +522,7 @@ impl GpuCompositor {
         }
 
         let mut texels = Vec::new();
-        let value = |map: usize, i: usize, fallback: f32| baked.maps[map].as_ref().and_then(|data| data.get(i).copied()).unwrap_or(fallback);
+        let value = |map: usize, i: usize, fallback: f32| baked.maps[map].as_ref().and_then(|data| data.get(i)).unwrap_or(fallback);
         for top in (0..size.1).step_by(ROWS as usize) {
             let end = (top + ROWS).min(size.1);
             let indices = top as usize * size.0 as usize..end as usize * size.0 as usize;
@@ -506,7 +543,7 @@ impl GpuCompositor {
             // Height in x, the stored world normal in yzw; zeros where a map is not baked
             let row = |map: usize, i: usize, component: usize| {
                 let components = BAKE_ROW_MAPS[map].components();
-                baked.rows[map].as_ref().and_then(|data| data.get(i * components + component).copied()).unwrap_or(0.0).to_bits()
+                baked.rows[map].as_ref().and_then(|data| data.get(i * components + component)).unwrap_or(0.0).to_bits()
             };
             for top in (0..size.1).step_by(ROWS as usize) {
                 let end = (top + ROWS).min(size.1);
@@ -631,6 +668,7 @@ impl GpuCompositor {
         queue: &wgpu::Queue,
         ts: usize,
         program: &CompositeProgram,
+        timing: Option<&mut CompositeTiming>,
     ) -> Result<Option<&TileImageAtlas>, String> {
         let gray: Vec<_> = program.tile_patterns.image_sources().collect();
         let color: Vec<_> = program.material_images.atlas_images().collect();
@@ -642,7 +680,7 @@ impl GpuCompositor {
 
         if self.tile_images.get(&ts).is_none_or(|atlas| !atlas.matches(&gray, &color, raw)) {
             self.tile_images.remove(&ts);
-            let atlas = TileImageAtlas::new(device, queue, &gray, &color, raw)?;
+            let atlas = TileImageAtlas::new(device, queue, &gray, &color, raw, timing)?;
             self.tile_images.insert(ts, atlas);
         }
         Ok(self.tile_images.get(&ts))
@@ -657,6 +695,7 @@ impl GpuCompositor {
         target: (usize, (u32, u32), u32, Option<CompositeRegion>),
         textures: &[&wgpu::Texture],
         submitted: &mut Option<CompositeRegion>,
+        mut timing: Option<&mut CompositeTiming>,
     ) -> Result<(), String> {
         let (device, queue) = gpu;
         let (ts, source_size, shift, region) = target;
@@ -718,14 +757,22 @@ impl GpuCompositor {
             if tile_work == 0 {
                 band_rows = height.min(256);
             }
-            let shared = self.shared_test_kernels;
-            self.filter_gpu.get_or_insert_with(|| NeighbourhoodGpu::for_device(device, shared));
         }
-        let (pipeline, prepare) = self.pipelines().get(device, &self.pipeline_layout, program, self.asynchronous)?.ok_or(GPU_PIPELINES_PENDING)?;
-        let coverage = self.coverage_buffer(device, program.coverage.as_ref().map(|(map, _)| map))?;
-        let (surface, vertices) = self.surface_inputs(device, queue, program)?;
-        let baked = self.baked_input(device, queue, ts, program.baked.as_ref())?;
-        let curvature = self.curvature_inputs(device, queue, ts, program, &baked)?;
+        let (pipeline, prepare) = time_composite(timing.as_deref_mut().map(|t| &mut t.pipelines), || {
+            if filtered {
+                let shared = self.shared_test_kernels;
+                self.filter_gpu.get_or_insert_with(|| NeighbourhoodGpu::for_device(device, shared));
+            }
+            self.pipelines().get(device, &self.pipeline_layout, program, self.asynchronous)
+        })?
+        .ok_or(GPU_PIPELINES_PENDING)?;
+        let (coverage, surface, vertices, baked, curvature) = time_composite(timing.as_deref_mut().map(|t| &mut t.scene_inputs), || -> Result<_, String> {
+            let coverage = self.coverage_buffer(device, program.coverage.as_ref().map(|(map, _)| map))?;
+            let (surface, vertices) = self.surface_inputs(device, queue, program)?;
+            let baked = self.baked_input(device, queue, ts, program.baked.as_ref())?;
+            let curvature = self.curvature_inputs(device, queue, ts, program, &baked)?;
+            Ok((coverage, surface, vertices, baked, curvature))
+        })?;
 
         // P2: a generator's micro details, texture or grunge need P2's bindings, which come with the curvature levels
         let reads_p2 = program.operations.iter().any(|op| (FIRST_GENERATOR..generator_p3a::GENERATOR_KIND_OPCODE).contains(&op.ids[1]) && op.uv[3] != 0.0);
@@ -858,7 +905,7 @@ impl GpuCompositor {
             }
         };
         self.update_bytes = [size, 0];
-        let atlas = self.tile_atlas(device, queue, ts, program)?;
+        let atlas = self.tile_atlas(device, queue, ts, program, timing.as_deref_mut())?;
         let tile_images = atlas.map(|atlas| atlas.view.clone());
         let (operations, lookup) =
             if program.tile_patterns.is_empty() && program.ramp_words.is_empty() && program.geometry.words.is_empty() && program.material_images.is_empty() {
@@ -870,7 +917,7 @@ impl GpuCompositor {
                 words.extend(&program.geometry.words);
                 let offsets = program.tile_patterns.append_words(&mut words, atlas);
                 let mesh = program.surface.as_ref().map(|(mesh, _)| mesh.as_ref());
-                let (images, decals) = program.material_images.append_words(&mut words, atlas, mesh);
+                let (images, decals, volumes) = program.material_images.append_words(&mut words, atlas, mesh);
 
                 // Side-table words that name an image hold its record offset (`pack_image`)
                 for &(word, image) in &program.image_words {
@@ -886,7 +933,7 @@ impl GpuCompositor {
                 let limits = device.limits();
 
                 // The operation stores the offset as an exactly represented float
-                if ((!offsets.is_empty() || !decals.is_empty()) && words.len() >= 1 << 24)
+                if ((!offsets.is_empty() || !decals.is_empty() || !volumes.is_empty()) && words.len() >= 1 << 24)
                     || (words.len() * 4) as u64 > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size)
                 {
                     return Err("Procedural settings exceed the GPU parameter buffer limit.".into());
@@ -905,11 +952,17 @@ impl GpuCompositor {
                 for op in &mut operations {
                     if op.ids[1] == IMAGE_SOURCE_OPCODE {
                         op.ids[2] = *images.get(op.ids[2] as usize).ok_or("An image source has no binding.")?;
+                        if let Some(alpha) = op.procedural[1].checked_sub(1) {
+                            op.procedural[1] = images.get(alpha as usize).and_then(|offset| offset.checked_add(1)).unwrap_or(0);
+                        }
                     }
 
                     // Placed planars and warps (the first of P1's selectors) read their frame record
                     if op.procedural[3] == DECAL_PROJECTION || op.procedural[3] == packages::PROJECTION_SELECTORS.start {
                         op.uv[0] = *decals.get(op.uv[0] as usize).ok_or("A decal has no frame.")? as f32;
+                    }
+                    if matches!(op.procedural[3], PLACED_TRIPLANAR_PROJECTION | PLACED_WARP_PROJECTION) {
+                        op.uv[0] = *volumes.get(op.uv[0] as usize).ok_or("A placed volume projection has no frame.")? as f32;
                     }
                 }
                 let lookup = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -988,7 +1041,8 @@ impl GpuCompositor {
                     0,
                     0,
                     0,
-                    0,
+                    // The unit channels' bit mask in `anchor_default.w` (composite_measured.wgsl)
+                    program.unit_channels,
                 ]);
 
                 // The prepare pass sets the third layout word to its input operation
@@ -1235,10 +1289,12 @@ impl GpuCompositor {
         }
         for (chunk, window, words) in windows {
             let bytes = (words * 4) as u64;
-            window.pack(&program.paint, words, &mut packed);
+            time_composite(timing.as_deref_mut().map(|t| &mut t.packing), || window.pack(&program.paint, words, &mut packed));
             let [paint_x, paint_y, paint_columns, paint_rows] = window.params();
             if pending_bytes + bytes > (max_words * 4) as u64 {
-                device.poll(wgpu::PollType::Wait { submission_index: last_submission.take(), timeout: None }).map_err(|e| e.to_string())?;
+                time_composite(timing.as_deref_mut().map(|t| &mut t.upload_wait), || {
+                    device.poll(wgpu::PollType::Wait { submission_index: last_submission.take(), timeout: None }).map_err(|e| e.to_string())
+                })?;
                 pending_bytes = 0;
             }
             let upload_size = bytes.next_power_of_two().min((max_words * 4) as u64);
@@ -1251,7 +1307,7 @@ impl GpuCompositor {
                 }));
             }
             let paint = self.paint_upload.as_ref().ok_or("paint upload buffer is missing")?;
-            queue.write_buffer(paint, 0, bytemuck::cast_slice(&packed));
+            time_composite(timing.as_deref_mut().map(|t| &mut t.upload), || queue.write_buffer(paint, 0, bytemuck::cast_slice(&packed)));
             let mut encoder = make_encoder();
             let mut work = 0u64;
             let mut bounds: Option<CompositeRegion> = None;
@@ -1449,7 +1505,7 @@ mod tests {
     fn baked_input_is_refused_above_its_byte_budget() {
         let Some(gpu) = Headless::for_required_tests() else { return };
         const SIDE: u32 = 64;
-        let baked = BakedMaps { resolution: SIDE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (SIDE * SIDE) as usize]))]) };
+        let baked = BakedMaps { resolution: SIDE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (SIDE * SIDE) as usize].into()))]) };
         let mut project = Project::new("Baked budget", "builtin:plane");
         project.texture_sets.push(TextureSet::new("Plane", 0, SIDE));
         let mesh = Arc::new(primitives::plane(1.0, 1));

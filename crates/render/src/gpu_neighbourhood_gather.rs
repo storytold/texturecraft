@@ -1425,6 +1425,7 @@ mod tests {
                 program.set_surface_inputs(&mesh, &gbuf, None).unwrap();
                 let gpu_ms = gpu_time(&mut gpu, &program, side);
                 let inputs = Inputs {
+                    graphs: texturecraft_compose::GraphStore::empty(),
                     project: &project,
                     ts: 0,
                     mesh: &mesh,

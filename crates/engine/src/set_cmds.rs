@@ -5,13 +5,14 @@ use texturecraft_core::{AoMixing, Channel, ChannelBlend, ChannelFormat, HeightTo
 
 use std::sync::Arc;
 
+use texturecraft_compose::{BakedMaps, GraphStore, ImageStore, Inputs};
 use texturecraft_geom::{Bvh, Mesh};
 use web_time::Instant;
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, f32p, normal_format_param, strp, u64p};
 use crate::session::{Document, SetCache, StackTarget, check_resolution};
 use crate::stroke_replay::ReplayScene;
-use crate::{Result, Session, cmd};
+use crate::{ResizeProgress, Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -35,7 +36,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             resolution
         ),
-        cmd!("textureSet.channel.add", "Add channel", [], None, "{ts?, channel}", always, |s, p| channel(s, p, true)),
+        cmd!(
+            "textureSet.channel.add",
+            "Add channel",
+            [],
+            None,
+            "{ts?, channel, name?: what the set calls it (user channels; on a present channel it renames it, \"\" clears)}",
+            always,
+            |s, p| channel(s, p, true)
+        ),
         cmd!("textureSet.channel.remove", "Remove channel", [], None, "{ts?, channel}", always, |s, p| channel(s, p, false)),
         cmd!("textureSet.channels", "Add or remove channels", [], None, "{ts?, add?: [channel], remove?: [channel], allSets?}", always, channels),
         cmd!("textureSet.channel.format", "Set channel format", [], None, "{ts?, channel, format}", always, channel_format),
@@ -153,7 +162,11 @@ pub struct ResizeTask {
     height: u32,
     doc: Document,
     mesh: Arc<Mesh>,
+    source: Arc<Mesh>,
     bvh: Arc<Bvh>,
+    images: ImageStore,
+    solo: Option<crate::Solo>,
+    lookup_budget: usize,
     project_id: u64,
     /// The revision and mesh used to calculate this result.
     from: (u64, u64),
@@ -166,12 +179,16 @@ pub struct ResizeOutput {
     height: u32,
     deferred_replay_targets: usize,
     doc: Document,
-    /// The set's new caches (None when its UV tile layout moved: the session rebuilds them).
-    cache: Option<SetCache>,
+    cache: SetCache,
+    /// The replacement atlas mesh if the UV tile layout moved.
+    mesh: Option<Arc<Mesh>>,
+    graphs: Option<GraphStore>,
     log: crate::log::SessionLog,
     project_id: u64,
     from: (u64, u64),
 }
+
+type Resampled = Option<std::result::Result<texturecraft_texel::TileImage, String>>;
 
 impl ResizeTask {
     /// Repaint recorded strokes at the new size, resample the other images, and build the set's
@@ -185,10 +202,36 @@ impl ResizeTask {
     pub fn run_with_resampler(
         self,
         progress: &texturecraft_bake::Progress,
-        mut accelerate: impl FnMut(&texturecraft_texel::TileImage, (u32, u32), &[u16]) -> Option<std::result::Result<texturecraft_texel::TileImage, String>>,
+        accelerate: impl FnMut(&texturecraft_texel::TileImage, (u32, u32), &[u16]) -> Resampled,
+    ) -> Result<ResizeOutput> {
+        self.run_inner(progress, accelerate, None::<(&ResizeProgress, fn(&Inputs) -> bool)>)
+    }
+
+    /// Prepare the new view and its graph results before replacing the document shown by the front end.
+    pub fn run_for_view(
+        self,
+        progress: &ResizeProgress,
+        accelerate: impl FnMut(&texturecraft_texel::TileImage, (u32, u32), &[u16]) -> Resampled,
+        gpu_can_compose: impl FnOnce(&Inputs) -> bool,
+    ) -> Result<ResizeOutput> {
+        self.run_inner(&progress.paint, accelerate, Some((progress, gpu_can_compose)))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn run_for_browser(self, progress: &ResizeProgress) -> Result<ResizeOutput> {
+        let output = self.run(&progress.paint)?;
+        progress.ready();
+        Ok(output)
+    }
+
+    fn run_inner(
+        self,
+        progress: &texturecraft_bake::Progress,
+        mut accelerate: impl FnMut(&texturecraft_texel::TileImage, (u32, u32), &[u16]) -> Resampled,
+        view: Option<(&ResizeProgress, impl FnOnce(&Inputs) -> bool)>,
     ) -> Result<ResizeOutput> {
         let start = Instant::now();
-        let ResizeTask { ts, resolution, height, mut doc, mesh, bvh, project_id, from } = self;
+        let ResizeTask { ts, resolution, height, mut doc, mesh, source, bvh, images, solo, lookup_budget, project_id, from } = self;
         let set = doc.project.texture_set_mut(ts)?;
         let old = set.clone();
         set.set_size(resolution, height);
@@ -254,10 +297,12 @@ impl ResizeTask {
         progress.done.store(3_000, std::sync::atomic::Ordering::Relaxed);
         let resampled = Instant::now();
         let set = doc.project.texture_set(ts)?;
-        let cache = (crate::session::uv_layout(&old) == crate::session::uv_layout(set)).then(|| SetCache::new(&mesh, set));
+        let new_mesh = (crate::session::uv_layout(&old) != crate::session::uv_layout(set)).then(|| crate::session::tiled_mesh(&source, &doc.project));
+        let display_mesh = new_mesh.as_ref().unwrap_or(&mesh);
+        let mut cache = SetCache::new(display_mesh, set, if replay.is_empty() { lookup_budget } else { usize::MAX });
         let cache_built = Instant::now();
         let deferred_replay_targets = replay.deferred_count();
-        if let Some(cache) = &cache {
+        if !replay.is_empty() {
             let replayed = replay.run(&mut doc.pixels, &mut doc.stroke_replays, &cache.gbuf, &scene, progress)?;
             if deferred_replay_targets > 0 {
                 log.warn("Paint", format!("{deferred_replay_targets} paint targets exceeded the resize replay budget. Their raster pixels were resampled and their paint operations were retained."));
@@ -265,8 +310,6 @@ impl ResizeTask {
             if replayed > 0 {
                 log.performance(format!("Replayed {replayed} recorded paint strokes in {} ms", cache_built.elapsed().as_millis()));
             }
-        } else if !replay.is_empty() {
-            return Err(crate::EngineError::Other("The new texture layout cannot replay these paint strokes".into()));
         }
         if cancelled() {
             return Err(crate::EngineError::Other("Texture set resize was cancelled".into()));
@@ -277,7 +320,7 @@ impl ResizeTask {
             log.performance(format!("GPU paint resize used CPU fallback: {reason}"));
         }
         log.performance(format!(
-            "Resize of texture set {} from {} × {} to {} × {}: paint resampling {} ms (GPU {} images in {} ms including transfers), CPU UV cache {}",
+            "Resize of texture set {} from {} × {} to {} × {}: paint resampling {} ms (GPU {} images in {} ms including transfers), CPU UV cache {} ms",
             ts + 1,
             old.resolution,
             old.height(),
@@ -286,9 +329,56 @@ impl ResizeTask {
             resampled.duration_since(start).as_millis(),
             gpu_images,
             gpu_ms,
-            if cache.is_some() { format!("{} ms", cache_built.duration_since(resampled).as_millis()) } else { "rebuilt on apply".into() }
+            cache_built.duration_since(resampled).as_millis(),
         ));
-        Ok(ResizeOutput { ts, resolution, height, deferred_replay_targets, doc, cache, log, project_id, from })
+
+        let mut graphs = None;
+        if let Some((progress, gpu_can_compose)) = view {
+            let started = Instant::now();
+            let view_project = solo.and_then(|solo| texturecraft_compose::solo_project(&doc.project, solo.layer, solo.ignore_mask));
+            let project = view_project.as_ref().unwrap_or(&doc.project);
+            let set = project.texture_set(ts)?;
+            let count = project.render_tree(&set.stack).into_iter().filter_map(|id| project.layers.get(&id)).map(|layer| layer.graphs().len()).sum();
+            let prepared = doc.graphs.for_resize(progress.graphs_cancel.clone(), ts);
+            let empty = BakedMaps::default();
+            let gbuf = cache.gbuf().clone();
+            let inputs = Inputs {
+                project,
+                ts,
+                mesh: display_mesh,
+                gbuf: &gbuf,
+                pixels: &doc.pixels,
+                baked: doc.baked.get(&ts).unwrap_or(&empty),
+                block_scales: cache.composite.block_scales.clone(),
+                preview: None,
+                images: &images,
+                graphs: &prepared,
+                bounds: display_mesh.bounds(),
+            };
+            if count > 0 {
+                progress.graphs(&prepared, count);
+                texturecraft_compose::eval::prepare_texture_set_graphs(&inputs);
+            }
+            progress.check()?;
+            let prepared_display = !gpu_can_compose(&inputs);
+            if prepared_display {
+                crate::resize_view::prepare_cpu_view(progress, &inputs, &mut cache)?;
+            }
+            progress.check()?;
+            prepared.park_old_resize_results(crate::session::COOK_BUDGET);
+            progress.check()?;
+            progress.ready();
+            log.performance(format!(
+                "Resize view for texture set {} at {resolution}: {} in {} ms, {} graph renders, {} cached graph results",
+                ts + 1,
+                if prepared_display { "CPU view prepared" } else { "GPU inputs prepared" },
+                started.elapsed().as_millis(),
+                prepared.renders(),
+                prepared.resize_cache_hits(),
+            ));
+            graphs = Some(prepared);
+        }
+        Ok(ResizeOutput { ts, resolution, height, deferred_replay_targets, doc, cache, mesh: new_mesh, graphs, log, project_id, from })
     }
 }
 
@@ -320,7 +410,11 @@ impl Session {
             height,
             doc: self.doc.clone(),
             mesh: self.mesh.clone(),
+            source: self.source.clone(),
             bvh: self.bvh.clone(),
+            images: self.images.clone(),
+            solo: self.solo,
+            lookup_budget: self.lookup_budget_for(ts),
             project_id: self.project_id,
             from: (self.revision, self.mesh_id),
         })
@@ -341,12 +435,17 @@ impl Session {
             out = self.resize_task_to(ts, width, height)?.run(&texturecraft_bake::Progress::new())?;
         }
 
-        let ResizeOutput { ts, resolution, height, deferred_replay_targets, doc, cache, log, .. } = out;
+        let ResizeOutput { ts, resolution, height, deferred_replay_targets, doc, mut cache, mesh, graphs, log, .. } = out;
+        if let Some(graphs) = graphs {
+            doc.graphs.accept_resize(&graphs, ts);
+        }
         let before = std::mem::replace(&mut self.doc, doc);
 
         // Install the new caches before adding history to avoid rebuilding them
-        if let (Some(c), Some(slot)) = (cache, self.caches.get_mut(ts)) {
-            let old = std::mem::replace(slot, c);
+        if let Some(slot) = self.caches.get_mut(ts) {
+            cache.revision = slot.revision.wrapping_add(1);
+            cache.material_revision = slot.material_revision.wrapping_add(1);
+            let old = std::mem::replace(slot, cache);
 
             // Release large caches without blocking the UI
             #[cfg(not(target_arch = "wasm32"))]
@@ -355,22 +454,37 @@ impl Session {
             drop(old);
         }
         self.log.append(log);
-        self.push_history("Texture set size", before);
+        self.record_resize(before, ts, mesh);
+        self.trim_lookups(self.ts());
         Ok(json!({ "ts": ts, "resolution": resolution, "height": height, "deferredReplayTargets": deferred_replay_targets }))
     }
 }
 
+/// Longest channel name kept, in characters.
+const MAX_CHANNEL_NAME: usize = 256;
+
 fn channel(s: &mut Session, p: &Value, add: bool) -> Result<Value> {
     let ts = ts_param(s, p, "textureSet.channel")?;
     let c = channel_param("textureSet.channel", p, "channel")?.ok_or_else(|| bad("textureSet.channel", "`channel` is required"))?;
+    let name = strp(p, "name").map(|n| n.trim().chars().take(MAX_CHANNEL_NAME).collect::<String>());
     s.edit(if add { "Add channel" } else { "Remove channel" }, |s| {
         if add {
-            return add_channel(s, ts, c);
+            add_channel(s, ts, c)?;
+            if let Some(name) = name {
+                let set = s.doc.project.texture_set_mut(ts)?;
+                match name.is_empty() {
+                    true => set.channel_names.remove(&c),
+                    false => set.channel_names.insert(c, name),
+                };
+            }
+            return Ok(());
         }
         if c == Channel::BaseColor {
             return Err(bad("textureSet.channel.remove", "base color can't be removed"));
         }
-        s.doc.project.texture_set_mut(ts)?.channels.retain(|(x, _)| *x != c);
+        let set = s.doc.project.texture_set_mut(ts)?;
+        set.channels.retain(|(x, _)| *x != c);
+        set.channel_names.remove(&c);
         Ok(())
     })?;
     Ok(Value::Null)
@@ -706,6 +820,29 @@ mod tests {
         assert_eq!(run(json!({"mode": "invert"})).unwrap(), json!([false, true]));
         assert_eq!(run(json!({"mode": "showAll"})).unwrap(), json!([true, true]));
         assert!(run(json!({"mode": "sideways"})).is_err() && run(json!({"mode": "solo", "ts": 9})).is_err());
+    }
+
+    #[test]
+    fn user_channels_are_added_named_renamed_and_removed() {
+        let mut s = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut run = |id: &str, p: Value| crate::execute(&mut s, id, &p);
+        run("layer.add.fill", json!({})).unwrap();
+        run("textureSet.channel.add", json!({"channel": "user2", "name": "  Wetness  "})).unwrap();
+        let info = run("textureSet.inspect", json!({})).unwrap();
+        let user = info["channels"].as_array().unwrap().iter().find(|c| c["channel"] == "user2").cloned().unwrap();
+        assert_eq!((user["name"].as_str(), user["format"].as_str()), (Some("Wetness"), Some("L16")));
+        // a present channel is renamed; "" clears the name
+        run("textureSet.channel.add", json!({"channel": "User 2", "name": "Dirt"})).unwrap();
+        assert_eq!(run("textureSet.inspect", json!({})).unwrap()["channels"].to_string().matches("Dirt").count(), 1);
+        run("textureSet.channel.add", json!({"channel": "user2", "name": ""})).unwrap();
+        assert!(!run("textureSet.inspect", json!({})).unwrap()["channels"].to_string().contains("\"name\""));
+        // the layers get the channel; uncovered it shows 0 (black)
+        let layers = run("project.inspect", json!({})).unwrap().to_string();
+        assert!(layers.contains("user2"), "{layers}");
+        run("textureSet.channel.add", json!({"channel": "user2", "name": "x".repeat(10_000)})).unwrap();
+        run("textureSet.channel.remove", json!({"channel": "user2"})).unwrap();
+        assert!(s.doc.project.texture_sets[0].channel_names.is_empty() && !s.doc.project.texture_sets[0].has_channel(Channel::User2));
+        assert_eq!(Channel::User2.default_value(), [0.0; 3]);
     }
 
     #[test]

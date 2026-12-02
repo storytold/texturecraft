@@ -1,10 +1,11 @@
 use super::{
-    Arc, AtlasMips, ColorPart, IMAGE_ROWS, ImageRegion, ImageRes, MAX_ATLAS_BYTES, MAX_COLOR_ATLAS_BYTES, MAX_PENDING_UPLOAD_BYTES, RawPlane, RgbaEncoding,
-    RgbaLevel, RgbaRegion, Weak, arrange_images, atlas_texture, levels_of,
+    Arc, AtlasMips, ColorPart, IMAGE_ROWS, ImageRegion, ImageRes, MAX_ATLAS_BYTES, MAX_COLOR_ATLAS_BYTES, MAX_PENDING_UPLOAD_BYTES, RawPlane, RgbaLevel,
+    RgbaRegion, Weak, arrange_images, atlas_texture,
 };
+use super::{AtlasIdentity, ColorImage, CompositeTiming, time_composite};
 
 pub(crate) struct TileImageAtlas {
-    pub(super) images: Vec<Weak<ImageRes>>,
+    pub(super) images: Vec<AtlasIdentity>,
     pub(super) regions: Vec<ImageRegion>,
     pub(super) color: Vec<RgbaRegion>,
     pub(super) color_mips: Vec<AtlasMips>,
@@ -13,17 +14,21 @@ pub(crate) struct TileImageAtlas {
 }
 
 impl TileImageAtlas {
-    pub(crate) fn matches(&self, gray: &[&Arc<ImageRes>], color: &[(&Arc<ImageRes>, AtlasMips)], raw: &[RawPlane]) -> bool {
+    pub(crate) fn matches(&self, gray: &[&Arc<ImageRes>], color: &[(ColorImage<'_>, AtlasMips)], raw: &[RawPlane]) -> bool {
         self.regions.len() == gray.len()
             && self.color.len() == color.len()
-            && self.images.iter().zip(gray.iter().copied().chain(color.iter().map(|(image, _)| *image))).all(|(old, new)| old.ptr_eq(&Arc::downgrade(new)))
+            && self
+                .images
+                .iter()
+                .zip(gray.iter().map(|&image| ColorImage::Authored(image)).chain(color.iter().map(|&(image, _)| image)))
+                .all(|(old, new)| old.matches(new))
             && self.color_mips.iter().eq(color.iter().map(|(_, mips)| mips))
             && self.raw.len() == raw.len()
             && self.raw.iter().zip(raw).all(|((old, region), new)| old.ptr_eq(&Arc::downgrade(&new.texels)) && region.size == new.size)
     }
 
     pub(crate) fn is_live(&self) -> bool {
-        self.images.iter().all(|image| image.strong_count() != 0) && self.raw.iter().all(|(texels, _)| texels.strong_count() != 0)
+        self.images.iter().all(AtlasIdentity::is_live) && self.raw.iter().all(|(texels, _)| texels.strong_count() != 0)
     }
 
     pub(crate) fn empty_view(device: &wgpu::Device) -> wgpu::TextureView {
@@ -73,26 +78,19 @@ impl TileImageAtlas {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         gray: &[&Arc<ImageRes>],
-        color: &[(&Arc<ImageRes>, AtlasMips)],
+        color: &[(ColorImage<'_>, AtlasMips)],
         raw: &[RawPlane],
+        mut timing: Option<&mut CompositeTiming>,
     ) -> Result<Self, String> {
         let limits = device.limits();
         let size = |image: &Arc<ImageRes>| [image.width.max(1), image.height.max(1)];
 
         // Per colour image: the image, then each level, with its encoding
-        let color_parts: Vec<Vec<ColorPart>> = color
-            .iter()
-            .map(|&(image, mips)| {
-                std::iter::once((image.rgba.as_slice(), size(image)))
-                    .chain(levels_of(image, mips))
-                    .map(|(texels, size)| (texels, size, RgbaEncoding::for_texels(texels)))
-                    .collect()
-            })
-            .collect();
+        let color_parts: Vec<Vec<ColorPart>> = color.iter().map(|&(image, mips)| image.parts(mips)).collect();
         let sizes: Vec<_> = gray
             .iter()
             .map(|image| size(image))
-            .chain(color_parts.iter().flatten().flat_map(|&(_, size, encoding)| std::iter::repeat_n(size, encoding as usize)))
+            .chain(color_parts.iter().flatten().flat_map(|&(_, size, encoding)| std::iter::repeat_n(size, encoding.planes())))
             .chain(raw.iter().map(|plane| plane.size.map(|side| side.max(1))))
             .collect();
         let budget = if color.is_empty() && raw.is_empty() { MAX_ATLAS_BYTES } else { MAX_COLOR_ATLAS_BYTES };
@@ -101,27 +99,30 @@ impl TileImageAtlas {
         let texture = atlas_texture(device, extent[0], extent[1], extent[2]);
         let mut pixels = Vec::new();
         let mut pending = 0;
-        let mut upload = |region: &ImageRegion, word: &dyn Fn(usize) -> u32| -> Result<(), String> {
+        type PackRows<'a> = &'a mut dyn FnMut(u32, u32, u32, &mut Vec<u32>);
+        let mut upload = |region: &ImageRegion, pack: PackRows<'_>| -> Result<(), String> {
             let [width, height] = region.size;
             for top in (0..height).step_by(IMAGE_ROWS) {
                 let rows = (height - top).min(IMAGE_ROWS as u32);
-                let first = top as usize * width as usize;
-                let n = rows as usize * width as usize;
                 pixels.clear();
-                pixels.extend((first..first + n).map(word));
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        origin: wgpu::Origin3d { x: region.origin[0], y: region.origin[1] + top, z: region.origin[2] },
-                        ..texture.as_image_copy()
-                    },
-                    bytemuck::cast_slice(&pixels),
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
-                    wgpu::Extent3d { width, height: rows, depth_or_array_layers: 1 },
-                );
+                time_composite(timing.as_deref_mut().map(|t| &mut t.packing), || pack(top, rows, width, &mut pixels));
+                time_composite(timing.as_deref_mut().map(|t| &mut t.upload), || {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            origin: wgpu::Origin3d { x: region.origin[0], y: region.origin[1] + top, z: region.origin[2] },
+                            ..texture.as_image_copy()
+                        },
+                        bytemuck::cast_slice(&pixels),
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+                        wgpu::Extent3d { width, height: rows, depth_or_array_layers: 1 },
+                    );
+                });
                 pending += u64::from(width) * u64::from(rows) * 4;
                 if pending >= MAX_PENDING_UPLOAD_BYTES {
-                    let submission = queue.submit([]);
-                    device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None }).map_err(|error| error.to_string())?;
+                    time_composite(timing.as_deref_mut().map(|t| &mut t.upload_wait), || {
+                        let submission = queue.submit([]);
+                        device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None }).map_err(|error| error.to_string())
+                    })?;
                     pending = 0;
                 }
             }
@@ -129,19 +130,23 @@ impl TileImageAtlas {
         };
         let (gray_regions, mut remaining) = regions.split_at(gray.len());
         for (image, region) in gray.iter().zip(gray_regions) {
-            upload(region, &|index| {
-                let sample = image.rgba.get(index).copied().unwrap_or_default();
-                ((sample[0] + sample[1] + sample[2]) / 3.0).to_bits()
+            upload(region, &mut |top, rows, width, words| {
+                let first = top as usize * width as usize;
+                let end = first + rows as usize * width as usize;
+                words.extend((first..end).map(|index| {
+                    let [r, g, b, _] = image.rgba.get(index).copied().unwrap_or_default();
+                    ((r + g + b) / 3.0).to_bits()
+                }));
             })?;
         }
         let mut color_layout = Vec::new();
         for parts in &color_parts {
             let mut uploaded = Vec::new();
             for &(texels, size, encoding) in parts {
-                let (planes, rest) = remaining.split_at(encoding as usize);
+                let (planes, rest) = remaining.split_at(encoding.planes());
                 remaining = rest;
                 for (lane, plane) in planes.iter().enumerate() {
-                    upload(plane, &|index| encoding.word(texels.get(index).copied().unwrap_or_default(), lane))?;
+                    upload(plane, &mut |top, rows, width, words| texels.pack_rows(encoding, lane, top, rows, width, words))?;
                 }
                 uploaded.push(RgbaLevel { size, encoding, planes: planes.to_vec() });
             }
@@ -151,12 +156,16 @@ impl TileImageAtlas {
         }
         let mut raw_layout = Vec::new();
         for (plane, region) in raw.iter().zip(remaining) {
-            upload(region, &|index| plane.texels.get(index).copied().unwrap_or_default().to_bits())?;
+            upload(region, &mut |top, rows, width, words| {
+                let first = top as usize * width as usize;
+                let end = first + rows as usize * width as usize;
+                words.extend((first..end).map(|index| plane.texels.get(index).copied().unwrap_or_default().to_bits()));
+            })?;
             raw_layout.push((Arc::downgrade(&plane.texels), *region));
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         Ok(Self {
-            images: gray.iter().copied().chain(color.iter().map(|(image, _)| *image)).map(Arc::downgrade).collect(),
+            images: gray.iter().map(|&image| ColorImage::Authored(image)).chain(color.iter().map(|&(image, _)| image)).map(AtlasIdentity::of).collect(),
             regions: gray_regions.to_vec(),
             color: color_layout,
             color_mips: color.iter().map(|&(_, mips)| mips).collect(),

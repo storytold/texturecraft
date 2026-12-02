@@ -84,20 +84,20 @@ fn a_changed_file_is_outdated_and_update_replaces_its_pixels_as_one_undo_step() 
     assert_eq!(updated["updated"], json!([name]));
     assert_eq!(s.history_labels().len(), steps + 1, "one undo step");
     assert_eq!(status_of(&mut s, &name), ResourceStatus::UpToDate);
-    assert_eq!(s.images[&name].width, 8, "the new pixels are decoded");
+    assert_eq!(s.images.get(&name).unwrap().width, 8, "the new pixels are decoded");
     assert_ne!(after, before, "the fill using the resource recomposited");
 
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     s.update();
 
-    assert_eq!(s.images[&name].width, 4, "undo brings back the old pixels under the same name");
+    assert_eq!(s.images.get(&name).unwrap().width, 4, "undo brings back the old pixels under the same name");
     assert_eq!(base_colors(&s), before);
     assert_eq!(status_of(&mut s, &name), ResourceStatus::Outdated, "the file on disk is still the new one");
 
     execute(&mut s, "edit.redo", &Value::Null).unwrap();
     s.update();
 
-    assert_eq!(s.images[&name].width, 8);
+    assert_eq!(s.images.get(&name).unwrap().width, 8);
     assert_eq!(base_colors(&s), after);
 }
 
@@ -207,7 +207,7 @@ fn a_missing_file_is_reported_and_updating_it_changes_nothing() {
     assert!(state.error.is_some(), "the reason is shown");
     assert!(error.to_string().contains("nothing was updated"), "{error}");
     assert_eq!(s.history_labels().len(), steps);
-    assert_eq!(s.images[&name].width, 4, "the resource keeps its pixels");
+    assert_eq!(s.images.get(&name).unwrap().width, 4, "the resource keeps its pixels");
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn an_unreadable_file_fails_alone_while_the_others_update() {
 
     assert_eq!(result["updated"], json!([kept_name]));
     assert_eq!(result["failed"][0]["name"], json!(gone_name));
-    assert_eq!(s.images[&kept_name].width, 8);
+    assert_eq!(s.images.get(&kept_name).unwrap().width, 8);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn relink_reads_another_file_and_follows_it_from_then_on() {
     s.update();
 
     assert_eq!(s.history_labels().len(), steps + 1, "one undo step");
-    assert_eq!(s.images[&name].width, 8, "the resource keeps its name and takes the new file's pixels");
+    assert_eq!(s.images.get(&name).unwrap().width, 8, "the resource keeps its name and takes the new file's pixels");
     assert_ne!(base_colors(&s), before);
     assert!(s.doc.project.resource_sources[&name].path.ends_with("second.png"));
 
@@ -315,7 +315,7 @@ fn ball() -> Session {
 }
 
 fn ambient_occlusion(s: &Session) -> Vec<f32> {
-    s.doc.baked[&0].maps[&BakedMap::AmbientOcclusion].as_ref().clone()
+    s.doc.baked[&0].maps[&BakedMap::AmbientOcclusion].to_f32().into_owned()
 }
 
 #[test]
@@ -424,7 +424,7 @@ fn updating_duplicate_names_replaces_each_image_once_and_releases_old_pixels() {
         write_png(path, 4, RED);
         import(&mut session, path)
     });
-    let old_pixels = names.each_ref().map(|name| Arc::downgrade(&session.images[name]));
+    let old_pixels = names.each_ref().map(|name| Arc::downgrade(session.images.get(name).unwrap()));
     for file in &files {
         write_png(file, 8, GREEN);
     }
@@ -434,7 +434,7 @@ fn updating_duplicate_names_replaces_each_image_once_and_releases_old_pixels() {
     assert_eq!(result["updated"], json!(names));
     assert!(old_pixels.iter().all(|pixels| pixels.upgrade().is_none()), "history keeps the encoded bytes, so replaced decoded images can drop");
     for name in names {
-        assert_eq!(session.images[&name].width, 8);
+        assert_eq!(session.images.get(&name).unwrap().width, 8);
     }
 }
 
@@ -541,7 +541,7 @@ fn a_rejected_update_restores_all_previously_decoded_images() {
     assert!(result.unwrap_err().to_string().contains("would draw itself"));
     assert_eq!(session.history_labels().len(), steps);
     for name in names {
-        assert_eq!(session.images[&name].width, 4);
+        assert_eq!(session.images.get(&name).unwrap().width, 4);
         assert_eq!(status_of(&mut session, &name), ResourceStatus::Outdated);
     }
 }

@@ -70,7 +70,7 @@ pub(crate) const STAGE_NORMAL_MAP: u32 = 4;
 pub(crate) fn stage_context(channel: Option<ChannelKind>) -> u32 {
     match channel {
         None => STAGE_MASK,
-        Some(ChannelKind::Color) => STAGE_COLOR,
+        Some(ChannelKind::Color | ChannelKind::Data) => STAGE_COLOR,
         Some(ChannelKind::Scalar) => STAGE_SCALAR,
         Some(ChannelKind::Signed) => STAGE_SIGNED,
         Some(ChannelKind::NormalMap) => STAGE_NORMAL_MAP,

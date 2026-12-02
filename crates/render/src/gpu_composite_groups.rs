@@ -4,6 +4,7 @@ use super::{Operation, channel_slot};
 
 pub(super) const BEGIN_GROUP: u32 = 200;
 pub(super) const END_GROUP: u32 = 201;
+pub(super) const PASSTHROUGH_GROUP: u32 = u32::MAX;
 
 #[path = "composite_group/group_plan.rs"]
 mod group_plan;
