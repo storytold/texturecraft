@@ -827,19 +827,19 @@ mod tests {
         run("textureSet.channel.add", json!({"channel": "user2", "name": "  Wetness  "})).unwrap();
         let info = run("textureSet.inspect", json!({})).unwrap();
         let user = info["channels"].as_array().unwrap().iter().find(|c| c["channel"] == "user2").cloned().unwrap();
-        assert_eq!((user["name"].as_str(), user["format"].as_str()), (Some("Wetness"), Some("RGB8")));
+        assert_eq!((user["name"].as_str(), user["format"].as_str()), (Some("Wetness"), Some("L16")));
         // a present channel is renamed; "" clears the name
         run("textureSet.channel.add", json!({"channel": "User 2", "name": "Dirt"})).unwrap();
         assert_eq!(run("textureSet.inspect", json!({})).unwrap()["channels"].to_string().matches("Dirt").count(), 1);
         run("textureSet.channel.add", json!({"channel": "user2", "name": ""})).unwrap();
         assert!(!run("textureSet.inspect", json!({})).unwrap()["channels"].to_string().contains("\"name\""));
-        // the layers get the channel; uncovered it shows white
+        // the layers get the channel; uncovered it shows 0 (black)
         let layers = run("project.inspect", json!({})).unwrap().to_string();
         assert!(layers.contains("user2"), "{layers}");
         run("textureSet.channel.add", json!({"channel": "user2", "name": "x".repeat(10_000)})).unwrap();
         run("textureSet.channel.remove", json!({"channel": "user2"})).unwrap();
         assert!(s.doc.project.texture_sets[0].channel_names.is_empty() && !s.doc.project.texture_sets[0].has_channel(Channel::User2));
-        assert_eq!(Channel::User2.default_value(), [1.0; 3]);
+        assert_eq!(Channel::User2.default_value(), [0.0; 3]);
     }
 
     #[test]

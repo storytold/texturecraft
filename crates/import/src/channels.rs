@@ -117,8 +117,9 @@ pub fn project_channel_name(bit: u64) -> String {
     }
 }
 
-/// TextureCraft's storage format for a channel declared with the file's `DataChannel.format` (when known). User
-/// channels hold three components whatever their format, so theirs is kept as declared (grey or RGB).
+/// TextureCraft's storage format for a channel declared with the file's `DataChannel.format` (when known): its depth, in
+/// the grey or colour format the channel holds (user channels are grey). A three-component data channel keeps the
+/// declared format as it is.
 pub fn channel_format(channel: Channel, project_format: Option<u64>) -> ChannelFormat {
     if channel.kind() == ChannelKind::Data {
         return match project_format {
@@ -274,10 +275,10 @@ mod tests {
         assert_eq!(channel_format(Channel::Metallic, Some(99)), ChannelFormat::L8);
         assert_eq!(channel_format(Channel::Roughness, Some(7)), ChannelFormat::L32F);
         assert_eq!(channel_format(Channel::SheenColor, Some(4)), ChannelFormat::Rgb16);
-        // user channels keep their declared format, grey or RGB (they always hold three components)
-        assert_eq!(channel_format(Channel::User0, Some(4)), ChannelFormat::Rgb16);
+        // user channels are grey: they keep the declared depth in its grey format, RGB or not
+        assert_eq!(channel_format(Channel::User0, Some(4)), ChannelFormat::L16);
         assert_eq!(channel_format(Channel::User1, Some(1)), ChannelFormat::L8);
-        assert_eq!(channel_format(Channel::User2, None), ChannelFormat::Rgb8);
+        assert_eq!(channel_format(Channel::User2, None), ChannelFormat::L8);
     }
 
     #[test]
@@ -298,9 +299,10 @@ mod tests {
         assert_eq!(uncovered_default(Channel::BaseColor, Some(2)), [0.5; 3]);
         assert_eq!(uniform_value(Channel::Roughness, [0.2, 0.8, 0.5]), [0.5; 3]);
         assert_eq!(uniform_value(Channel::BaseColor, [0.2, 0.8, 0.5]), [0.2, 0.8, 0.5]);
-        // measured: a user channel shows its uniform value as stored and white where nothing covers it
-        assert_eq!(uniform_value(Channel::User0, [0.894, 0.106, 0.698]), [0.894, 0.106, 0.698]);
-        assert_eq!(uncovered_default(Channel::User7, Some(SHADER_MODEL_CURRENT)), [1.0; 3]);
-        assert_eq!(uncovered_default(Channel::User7, None), [1.0; 3]);
+        // a user channel is grey: its uniform value is the mean of the three stored components, 0 where nothing covers it
+        let mean = uniform_value(Channel::User0, [0.894, 0.106, 0.698]);
+        assert!(mean.iter().all(|v| (v - (0.894 + 0.106 + 0.698) / 3.0).abs() < 1e-6), "{mean:?}");
+        assert_eq!(uncovered_default(Channel::User7, Some(SHADER_MODEL_CURRENT)), [0.0; 3]);
+        assert_eq!(uncovered_default(Channel::User7, None), [0.0; 3]);
     }
 }

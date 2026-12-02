@@ -274,13 +274,14 @@ fn user_channels_round_trip_with_their_names_and_pixels() {
     if let Some(layer) = s.pf.project.layers.get_mut(&s.paint) {
         layer.channels.insert(Channel::User3, Default::default());
     }
-    s.pf.pixels.layer_mut(s.paint, Channel::User3, (128, 128)).set(5, 6, &[100, 200, 300, 65535]);
+    // a grey channel: one value and its coverage per texel
+    s.pf.pixels.layer_mut(s.paint, Channel::User3, (128, 128)).set(5, 6, &[300, 65535]);
     let back = load_project_bytes(&save_project_bytes(&s.pf).unwrap()).unwrap();
     assert!(back.warnings.is_empty(), "{:?}", back.warnings);
     assert_same(&s.pf, &back);
     assert_eq!(back.project.texture_sets[0].channel_label(Channel::User3), "Wetness");
-    assert_eq!(back.project.texture_sets[0].channel_label(Channel::User4), "User 4");
-    assert_eq!(back.pixels.layer(s.paint, Channel::User3).unwrap().get(5, 6), [100, 200, 300, 65535]);
+    assert_eq!(back.project.texture_sets[0].channel_label(Channel::User4), "User4");
+    assert_eq!(back.pixels.layer(s.paint, Channel::User3).unwrap().get(5, 6), [300, 65535, 0, 0]);
 }
 
 #[test]

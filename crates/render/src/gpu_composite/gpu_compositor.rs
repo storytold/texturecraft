@@ -1,6 +1,8 @@
+#[cfg(not(target_arch = "wasm32"))]
+use super::Duration;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use super::PRE_PASS_CHUNK_WINDOWS;
-use super::{CompositeTiming, Duration, PLACED_TRIPLANAR_PROJECTION, PLACED_WARP_PROJECTION, time_composite};
+use super::{CompositeTiming, PLACED_TRIPLANAR_PROJECTION, PLACED_WARP_PROJECTION, time_composite};
 use super::{FIRST_GENERATOR, MaterialUnderlay, generator_p2, generator_p3a, p3b};
 
 use super::{

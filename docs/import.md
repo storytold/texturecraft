@@ -154,8 +154,12 @@ original" paint layer on top of a set's layers that holds the stored result only
 fills in masks are kept by the file as hits (clicks and rectangles with their camera), not triangles: the import resolves
 them on the set's mesh (`import::polygon_fill`) and lays the picked triangles into a mask paint effect, as TextureCraft's
 polygon fill tool does. The mesh is kept as binary glTF; nothing else of the original file is kept. User channels 0–7 map
-onto TextureCraft's user channels with their names (later ones, which the file numbers past the
-eighth, are reported). A set the original paints per UV tile imports as one texture over UV 0..1 with a
+onto TextureCraft's user channels User0–User7 with their names (later ones, which the file numbers past the
+eighth, are reported). TextureCraft's user channels are grey (one value, 0 where nothing covers them), so an RGB user
+channel of the file becomes grey by the rule every grey channel of the import follows: a uniform value takes the mean of
+its three stored components, an image (a fill or a replayed brush image) its luminance. The declared format keeps its depth in the grey
+format (an RGB16 channel becomes L16). A set with a user channel composites on the CPU, since user channels have no
+viewport slot. A set the original paints per UV tile imports as one texture over UV 0..1 with a
 note in the report: where the file keeps each tile's pixels has not been seen yet.
 
 The import runs as an `engine::import_cmds::ImportTask` reporting to an `ImportProgress`: a fraction, the step (reading

@@ -729,17 +729,17 @@ mod tests {
     }
 
     #[test]
-    fn user_channels_are_white_linear_data() {
+    fn user_channels_are_grey_scalars_starting_at_zero() {
         assert_eq!(Channel::USER.len(), 8);
         for (n, c) in Channel::USER.into_iter().enumerate() {
             assert_eq!((Channel::user(n), c.user_index()), (Some(c), Some(n)));
             assert_eq!(c.id(), format!("user{n}"));
-            assert_eq!((c.kind(), c.components(), c.default_value()), (ChannelKind::Data, 3, [1.0; 3]));
-            assert!(Channel::ALL.contains(&c));
+            assert_eq!((c.kind(), c.components(), c.default_value()), (ChannelKind::Scalar, 1, [0.0; 3]));
+            assert!(Channel::ALL.contains(&c) && !c.is_shaded());
         }
         assert_eq!((Channel::user(8), Channel::BaseColor.user_index()), (None, None));
         assert_eq!(Channel::parse("User 3"), Some(Channel::User3));
-        assert_eq!(ChannelFormat::default_for(Channel::User0), ChannelFormat::Rgb8);
+        assert_eq!(ChannelFormat::default_for(Channel::User0), ChannelFormat::L8);
         // old files never name them; new ones round-trip as plain strings (also as map keys)
         let json = serde_json::to_string(&std::collections::BTreeMap::from([(Channel::User5, 1)])).unwrap();
         assert_eq!(json, r#"{"User5":1}"#);

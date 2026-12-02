@@ -85,8 +85,9 @@ fn table() -> Vec<Row> {
 
 /// Where the importer keeps its own value on purpose: (channel, shader model current) → TextureCraft's value.
 fn kept_on_purpose(channel: Channel, current: bool) -> bool {
-    // Emissive has no separate strength in TextureCraft; scatter weight is not a radius scale.
-    current && matches!(channel, Channel::Emissive | Channel::ScatterWeight)
+    // Emissive has no separate strength in TextureCraft; scatter weight is not a radius scale. TextureCraft's user
+    // channels are grey and start at 0 where nothing covers them, where the original shows white.
+    (current && matches!(channel, Channel::Emissive | Channel::ScatterWeight)) || channel.user_index().is_some()
 }
 
 #[test]

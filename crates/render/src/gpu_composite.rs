@@ -1436,7 +1436,7 @@ mod procedural_tests {
     use texturecraft_texel::{srgb_lut, to_u16};
 
     #[test]
-    fn user_channels_do_not_change_the_native_display_program() {
+    fn user_channels_send_the_set_to_the_cpu_compositor() {
         let mut project = Project::new("Custom channel outside the viewport material", "builtin:plane");
         project.rules.blend = texturecraft_core::BlendRules::Measured;
         let mut set = TextureSet::new("Plane", 0, TILE);
@@ -1457,17 +1457,16 @@ mod procedural_tests {
         let layer = Layer::new(id, "Fill", LayerKind::Fill(fill), &channels);
         project.insert_layer(0, layer, Some(folder), true).unwrap();
 
+        // A user channel has no viewport slot: the set composites on the CPU (`packages::check_set`)
         let pixels = PixelStore::default();
-        let program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
-        assert!(!program.is_neutral());
         assert!(project.texture_sets[0].has_channel(Channel::User0));
         assert!(project.layers[&id].blend(Channel::User0).is_some());
+        assert!(CompositeProgram::try_compile_region(&project, &pixels, 0, None).is_err(), "a set with a user channel stays off the GPU program");
 
+        // Without it the same stack compiles to a GPU program
         project.texture_sets[0].channels.retain(|(channel, _)| *channel != Channel::User0);
-        let reference = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
-        assert_eq!(bytemuck::cast_slice::<_, u8>(&program.operations), bytemuck::cast_slice::<_, u8>(&reference.operations));
-        assert_eq!(program.ramp_words, reference.ramp_words);
-        assert_eq!(program.display_outputs, reference.display_outputs);
+        let program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
+        assert!(!program.is_neutral());
     }
 
     #[test]
