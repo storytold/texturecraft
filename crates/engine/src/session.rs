@@ -658,6 +658,8 @@ pub struct Session {
     pub quick_mask: crate::quick_mask::QuickMask,
     /// A path sublayer is being repainted from its paths (the only way to paint into one).
     pub(crate) painting_paths: bool,
+    /// Materials excluded by the stored path being repainted
+    pub(crate) path_hidden_materials: BTreeSet<usize>,
     /// A path sublayer as last painted, so a repaint skips the paths an edit didn't reach.
     pub(crate) path_cache: Option<crate::path_tool::PathCache>,
     /// Tiles painted since `render_paths` cleared it (the footprint of one path).
@@ -682,7 +684,7 @@ pub struct Session {
     /// Changes when the session and its log are replaced, including mesh reimport.
     pub log_id: u64,
     /// Reuses the visible geometry and camera depth across 3D strokes.
-    pub(crate) stroke_visibility: Option<crate::painting::StrokeVisibility>,
+    pub(crate) stroke_visibility: Option<crate::stroke_visibility::StrokeVisibility>,
     /// Projection fill depth maps shared by this session's tile batches.
     pub(crate) projector_depth_cache: texturecraft_compose::ProjectorDepthCache,
     /// The polygon fill box being dragged
@@ -768,6 +770,7 @@ impl Session {
             resource_checks: std::collections::HashMap::new(),
             quick_mask: Default::default(),
             painting_paths: false,
+            path_hidden_materials: BTreeSet::new(),
             path_cache: None,
             path_tiles: Default::default(),
             path_draft: None,

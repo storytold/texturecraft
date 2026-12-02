@@ -13,6 +13,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod alpha_control;
+mod alpha_option;
 pub mod alpha_params;
 pub mod alphas;
 pub mod brush;
@@ -24,6 +26,7 @@ pub mod pickup;
 pub mod presets;
 pub mod raster;
 pub mod ribbon;
+mod stamp_blending;
 pub mod stamp_source;
 pub mod stencil;
 pub mod stroke;

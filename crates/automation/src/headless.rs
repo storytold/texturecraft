@@ -203,13 +203,18 @@ impl Headless {
 
     /// Writes the project to `path`: a trusted local file streams to disk (atomically, as [`Headless::write`]), so
     /// saving never holds the whole file in memory; other access writes it as one buffer.
-    fn write_project(&self, path: &str) -> Result<(), AutomationError> {
+    fn write_project(&self, path: &str) -> Result<bool, AutomationError> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.trusted() {
             let pf = self.session.project_file();
-            return texturecraft_engine::formats::save_project(Path::new(path), &pf).map_err(|e| AutomationError::Io(format!("cannot write {path}: {e}")));
+            let io_error = |e: texturecraft_engine::formats::FormatError| AutomationError::Io(format!("cannot write {path}: {e}"));
+            return texturecraft_engine::formats::RamReservation::for_save()
+                .and_then(|mut reservation| reservation.save_reporting(Path::new(path), &pf, None))
+                .map_err(io_error);
         }
-        self.write(path, &self.session.to_project_bytes()?)
+        let (bytes, replay_omitted) = self.session.to_project_bytes_reporting()?;
+        self.write(path, &bytes)?;
+        Ok(replay_omitted)
     }
 
     /// A new project from a mesh file: one texture set per material.
@@ -296,17 +301,24 @@ impl Headless {
     }
 
     /// Save as `.tcraft` to `path`, or to the project's own file.
+    /// The reply includes a warning if oversized stroke replay data was omitted.
     pub fn save(&mut self, path: Option<&str>) -> Result<Value, AutomationError> {
         self.require_project()?;
+
         let target = match path.or(self.session.path.as_deref()) {
             Some(p) if ext_of(p) == PROJECT_EXT => p.to_string(),
             Some(p) => format!("{p}.{PROJECT_EXT}"),
             None => return Err(bad("the project has no file yet: give `path`")),
         };
-        self.write_project(&target)?;
+        let replay_omitted = self.write_project(&target)?;
         self.session.path = Some(target.clone());
         self.session.modified = false;
-        Ok(json!({ "path": target }))
+
+        let mut reply = json!({ "path": target });
+        if replay_omitted {
+            reply["warning"] = json!(file_cmds::REPLAY_OMITTED_WARNING);
+        }
+        Ok(reply)
     }
 
     /// Export textures to `dir` (`file.exportTextures` params: preset, ts, format, padding, size…).

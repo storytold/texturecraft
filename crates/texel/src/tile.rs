@@ -1,6 +1,9 @@
 //! Sparse, copy-on-write tiled images of `u16` components.
 
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
+
+pub use crate::tile_identity::TileIdentity;
+use crate::tile_identity::TileOrigin;
 
 /// Tile edge in texels.
 pub const TILE: u32 = 64;
@@ -12,19 +15,9 @@ pub type TileData = Arc<Vec<u16>>;
 
 /// Reads an image's tiles again (from the file it was opened from): `tiles_x × tiles_y` slots, row by row. `None` when
 /// they cannot be read any more.
-type TileSlots = Vec<Option<TileData>>;
-type ReadTiles = dyn Fn() -> Option<TileSlots> + Send + Sync;
+pub(crate) type TileSlots = Vec<Option<TileData>>;
+pub(crate) type ReadTiles = dyn Fn() -> Option<TileSlots> + Send + Sync;
 pub type TileSource = Arc<ReadTiles>;
-
-/// Identity of the current pixels without retaining the shared table or lazy source.
-#[derive(Clone, Debug)]
-pub struct TileIdentity(TileOrigin);
-
-#[derive(Clone, Debug)]
-enum TileOrigin {
-    Table(Weak<OnceLock<TileSlots>>),
-    Source(Weak<ReadTiles>),
-}
 
 /// An image split into 64×64 tiles; unallocated tiles read as zero. Cloning shares any
 /// resident table. A write detaches the table and the changed tiles.
