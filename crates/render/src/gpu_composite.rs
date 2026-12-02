@@ -968,7 +968,7 @@ fn source_operation(
             }
         }
         Some(Source::Anchor { anchor, channel: read_channel, ramp }) => {
-            if read_channel.user_index().is_some() {
+            if !read_channel.is_shaded() {
                 return None;
             }
             let (reference, is_mask) = inputs.anchors.read(*anchor, *read_channel);
