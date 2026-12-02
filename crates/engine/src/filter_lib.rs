@@ -17,7 +17,7 @@ use texturecraft_core::{
     WarpMode, WarpSource, WarpSourceMode,
 };
 
-use crate::commands::{CommandSpec, always, bad, boolp, color_of, color_param, f32p, has_layer, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, boolp, color_of, color_param, f32p, has_layer, numbers_param, strp, u64p};
 use crate::filter_about::FilterAbout;
 use crate::layer_cmds::FULL_TURN_DEGREES;
 use crate::{Result, Session, cmd};
@@ -893,10 +893,12 @@ pub(crate) fn apply(p: &Value, filter: &mut Filter, cmd: &str) -> Result<()> {
             }
         }
         Filter::ColorBalance { shadows, midtones, highlights } => {
-            for (key, slot) in [("shadows", shadows), ("midtones", midtones), ("highlights", highlights)] {
-                if let Some(given) = p.get(key).filter(|given| !given.is_null()) {
-                    let offsets = color_of(given).ok_or_else(|| bad(cmd, format!("`{key}` must be [r, g, b] offsets in -1..1")))?;
-                    *slot = offsets.map(|x| x.clamp(-1.0, 1.0));
+            // Offsets, not colors: three numbers each, all read before any is set
+            let form = "[r, g, b] offsets in -1..1";
+            let offsets = [numbers_param(cmd, p, "shadows", form)?, numbers_param(cmd, p, "midtones", form)?, numbers_param(cmd, p, "highlights", form)?];
+            for (slot, offset) in [shadows, midtones, highlights].into_iter().zip(offsets) {
+                if let Some(v) = offset {
+                    *slot = v.map(|x: f32| x.clamp(-1.0, 1.0));
                 }
             }
         }
@@ -1082,6 +1084,24 @@ pub(crate) fn apply(p: &Value, filter: &mut Filter, cmd: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Color balance offsets are three numbers each, and a bad one leaves the filter as it was, also
+    /// after a good offset earlier in the same call.
+    #[test]
+    fn a_bad_offset_changes_nothing_in_the_filter() {
+        let rows = [
+            ("a hex colour", json!({"shadows": "#ffffff"}), "`shadows`"),
+            ("one number", json!({"midtones": 0.1}), "`midtones`"),
+            ("good shadows, short highlights", json!({"shadows": [0.1, 0, 0], "highlights": [0, 1]}), "`highlights`"),
+        ];
+        for (name, params, key) in rows {
+            let Ok(EffectKind::Filter(before)) = build("colorBalance", &Value::Null) else { panic!("colorBalance does not build") };
+            let mut filter = before.clone();
+            let error = apply(&params, &mut filter, "effect.set").unwrap_err();
+            assert!(error.to_string().contains(key), "{name}: {error}");
+            assert_eq!(filter, before, "{name}");
+        }
+    }
 
     #[test]
     fn every_filter_builds_and_finds_by_id_or_label() {

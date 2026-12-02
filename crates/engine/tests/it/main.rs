@@ -67,6 +67,7 @@ mod path_perf;
 mod path_tool;
 mod pbr_import;
 mod perf;
+mod point_params;
 mod polygon_fill;
 mod project_recovery;
 mod rebuilt_uv_layout;
