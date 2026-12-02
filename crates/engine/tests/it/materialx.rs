@@ -7,8 +7,9 @@ use texturecraft_engine::{Session, execute};
 const OPENPBR: &str = "OpenPBR (separate maps)";
 const DEFAULT: &str = "Document channels + Normal + AO (No Alpha)";
 
-/// The preset lists every channel but the normal map and the ambient occlusion first, then the normal map
-const NORMAL_MAP: usize = texturecraft_engine::core::Channel::ALL.len() - 2;
+/// The preset lists every shaded channel but the normal map and the ambient occlusion first, then the normal map,
+/// the ambient occlusion and the unshaded channels
+const NORMAL_MAP: usize = texturecraft_engine::core::Channel::SHADED_COUNT - 2;
 
 /// A scratch folder that is removed when it goes out of scope, so a failing test leaves nothing behind.
 struct Scratch(std::path::PathBuf);
