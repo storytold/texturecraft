@@ -57,6 +57,7 @@ mod slope_texel;
 mod slot_placement;
 mod soft_box;
 pub mod solo;
+pub mod stencil_tile;
 pub mod store;
 mod texel_edge;
 mod texture_layer;
@@ -91,6 +92,7 @@ pub use pattern_context::PatternContext;
 pub use projector_depth_cache::ProjectorDepthCache;
 pub use seam_padding_input::SeamPaddingInput;
 pub use solo::solo_project;
+pub use stencil_tile::StencilTile;
 pub use store::{BakedMaps, ImageRes, ImageStore, PixelStore};
 
 /// The raw distance transforms of the distance filters (Bevel, Bevel Smooth, Directional
