@@ -533,6 +533,9 @@ fn compile_mask(
     effects: &mut Vec<Operation>,
 ) -> Result<f32, &'static str> {
     let Some(mask) = mask else { return Ok(1.0) };
+    if mask.gamma_corrected {
+        return Err("A gamma corrected mask uses CPU compositing.");
+    }
     for effect in mask.effects.iter().filter(|e| e.visible) {
         let mut op = match &effect.kind {
             EffectKind::Fill { source, projection, sampling } => {
@@ -1262,6 +1265,23 @@ mod procedural_tests {
         assert_eq!(compile(&project).err(), Some(boundary), "an inherited mask can read the anchor");
         project.layer_mut(instance).unwrap().mask = Some(Mask::new(MaskBackground::White));
         assert!(compile(&project).is_ok(), "the instance mask replaces the source mask");
+    }
+
+    #[test]
+    fn a_gamma_corrected_mask_uses_cpu_compositing() {
+        let mut project = Project::new("Gamma mask", "builtin:plane");
+        let mut set = TextureSet::new("Plane", 0, TILE);
+        set.channels.retain(|&(channel, _)| channel == Channel::BaseColor);
+        project.texture_sets.push(set);
+        let id = project.alloc_id();
+        let mut layer = Layer::new(id, "Fill", LayerKind::Fill(Fill::default()), &[Channel::BaseColor]);
+        layer.mask = Some(Mask::new(MaskBackground::White));
+        project.insert_layer(0, layer, None, false).unwrap();
+        let compile = |project: &Project| CompositeProgram::try_compile_region(project, &PixelStore::default(), 0, None).err();
+        assert_eq!(compile(&project), None, "a plain mask draws on the GPU");
+
+        project.layer_mut(id).unwrap().mask.as_mut().unwrap().gamma_corrected = true;
+        assert_eq!(compile(&project), Some("A gamma corrected mask uses CPU compositing."));
     }
 
     #[test]

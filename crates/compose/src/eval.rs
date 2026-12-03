@@ -373,6 +373,8 @@ impl EffectPlan<'_> {
 
 struct MaskPlan<'a> {
     background: f32,
+    /// The mask's values are gamma encoded: the result is converted to linear.
+    gamma_corrected: bool,
     effects: Vec<EffectPlan<'a>>,
     /// The layer's own content in the channels its compare effects read (planned only when one reads the stack)
     layer: Option<(Content<'a>, Vec<ChanPlan<'a>>)>,
@@ -2869,7 +2871,7 @@ fn mask_plan<'a>(inp: &EvaluationInputs<'a>, id: LayerId, mask: &'a Mask, tx: u3
     } else {
         inp.project.content_layer(id).and_then(|l| plan_content(inp, id, l, &compared, tx, ty, 0, fields, false, place, None))
     };
-    MaskPlan { background, effects, layer, start }
+    MaskPlan { background, gamma_corrected: mask.gamma_corrected, effects, layer, start }
 }
 
 /// The plans of sibling layers `list` (under the Scale and Rotation of the folders holding them)
@@ -4072,7 +4074,8 @@ impl<'a, 'b> Texel<'a, 'b> {
         if let Some(last) = plan.effects.iter().take(skip).rposition(|e| matches!(*e.kind, EffectKind::Anchor)) {
             self.mask_effects(plan, plan.background, 0, last + 1);
         }
-        self.mask_effects(plan, value, skip, plan.effects.len())
+        let value = self.mask_effects(plan, value, skip, plan.effects.len());
+        if plan.gamma_corrected { texturecraft_texel::srgb_to_linear(value) } else { value }
     }
 
     /// Mask effects `from..to` of `plan` over `value`, recording the anchors among them

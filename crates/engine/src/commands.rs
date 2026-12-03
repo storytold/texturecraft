@@ -122,6 +122,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::generator_pick::specs());
         v.extend(crate::mask_export::specs());
         v.extend(crate::add_mask_cmds::specs());
+        v.extend(crate::layer_channels::specs());
         v.extend(crate::color_selection_cmds::specs());
         v.extend(crate::effect_clipboard::specs());
         v.extend(crate::effect_blending_cmds::specs());

@@ -38,6 +38,7 @@ pub mod generator_pick;
 pub mod id_mask_view;
 pub mod inspect;
 pub mod instance_cmds;
+pub mod layer_channels;
 pub mod layer_cmds;
 pub mod layer_ops;
 mod layer_pick;

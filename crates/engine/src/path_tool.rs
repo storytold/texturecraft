@@ -1029,6 +1029,9 @@ impl Session {
         }
 
         let selected = self.selected_layer().ok_or_else(|| EngineError::Other("select a layer to add the path to".into()))?;
+        if let Some(locked) = self.locked_error(selected) {
+            return Err(locked);
+        }
         let project = &self.doc.project;
         let mask = match self.target {
             StackTarget::Effect(effect) => match project.effect(effect) {
@@ -1043,6 +1046,9 @@ impl Session {
 
         // An instance's content and (unless it has its own) mask belong to its source
         let owner = if mask { project.mask_owner(selected) } else { project.content_layer(selected).map_or(selected, |layer| layer.id) };
+        if let Some(locked) = self.locked_error(owner) {
+            return Err(locked);
+        }
         let path_id = self.doc.project.alloc_id();
         let layer = self.doc.project.layer_mut(owner)?;
         let path = Effect::new(path_id, EffectKind::Path(Vec::new()));
