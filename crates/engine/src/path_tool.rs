@@ -453,13 +453,22 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
 }
 
-/// Reverse the Path tool's curve as one undoable point edit
+/// Reverse the Path tool's curve as one undoable point edit; when the repaint fails the curve, its point history and the revision stay as they were
 fn path_reverse(s: &mut Session, _p: &Value) -> Result<Value> {
+    let before = (s.tool.path.clone(), s.path_steps.clone());
     let reversed = s.reverse_path();
     if reversed {
-        s.revision = s.revision.wrapping_add(1);
-        if s.path_live()? {
-            s.update();
+        match s.path_live() {
+            Ok(repainted) => {
+                s.revision = s.revision.wrapping_add(1);
+                if repainted {
+                    s.update();
+                }
+            }
+            Err(error) => {
+                (s.tool.path, s.path_steps) = before;
+                return Err(error);
+            }
         }
     }
 

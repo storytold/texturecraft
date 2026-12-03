@@ -834,6 +834,43 @@ fn reversing_a_path_is_one_undo_step() {
     assert_eq!(s.paths(effect).unwrap()[0], reversed);
 }
 
+/// A repaint error must not leave the curve reversed: no point change, no checkpoint, no revision bump, and a retry reverses once
+#[test]
+fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {
+    use texturecraft_engine::core::{EffectKind, LayerId};
+
+    let mut s = session(wall());
+    let report = execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true})).unwrap();
+    let effect = LayerId(report["committed"]["effect"].as_u64().unwrap());
+    execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.8], [0.8, 0.8]], "commit": true})).unwrap();
+    let paint = s.paths(effect).unwrap()[1].paint.clone();
+    execute(&mut s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+    s.select_path_point(0);
+
+    // A bad path above the edited one makes the repaint fail
+    let EffectKind::Path(paths) = &mut s.doc.project.effect_mut(effect).unwrap().kind else { panic!("path sublayer") };
+    paths[1].paint = Value::Null;
+    let before = s.doc.clone();
+    let path = s.tool.path.clone();
+    let undo_steps = s.history_undo_steps(s.history_labels().len());
+    let revision = s.revision;
+
+    let error = execute(&mut s, "path.reverse", &json!({})).unwrap_err();
+
+    assert!(error.to_string().contains("unreadable path settings"), "{error}");
+    assert_eq!(s.tool.path, path, "the curve is not reversed");
+    assert_eq!(s.history_undo_steps(s.history_labels().len()), undo_steps, "no point checkpoint is left behind");
+    assert_eq!(s.revision, revision);
+    assert_eq!(s.doc.project, before.project);
+    assert_eq!(s.doc.pixels.layers, before.pixels.layers);
+
+    // Once the repaint works again, one reversal flips the curve and a second one flips it back
+    let EffectKind::Path(paths) = &mut s.doc.project.effect_mut(effect).unwrap().kind else { panic!("path sublayer") };
+    paths[1].paint = paint;
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0].points, vec![[0.8, 0.5, 0.0], [0.2, 0.5, 0.0]]);
+}
+
 /// A closed path keeps its first point as the start of the stroke and runs the loop the other way
 #[test]
 fn reversing_a_closed_path_keeps_its_start_point() {
