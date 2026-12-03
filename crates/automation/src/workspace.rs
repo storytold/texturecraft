@@ -20,30 +20,36 @@ pub const MAX_READ_BYTES: u64 = texturecraft_engine::formats::mesh_import::MAX_M
 /// Separate read and write directory capabilities. A missing authority fails closed.
 #[derive(Clone, Default)]
 pub struct AuthorizedWorkspace {
-    read: Option<Arc<Dir>>,
+    read: Vec<Arc<Dir>>,
     write: Option<Arc<Dir>>,
 }
 
 impl AuthorizedWorkspace {
     pub fn new(read_root: Option<&Path>, write_root: Option<&Path>) -> Result<Self, AutomationError> {
-        Ok(Self { read: open_root(read_root, "read")?, write: open_root(write_root, "write")? })
+        Self::with_read_roots(read_root, write_root)
     }
 
-    /// Read one regular file below the read root.
+    /// Open ordered read roots and an optional write root. Every root is checked at launch.
+    pub fn with_read_roots<'a>(read_roots: impl IntoIterator<Item = &'a Path>, write_root: Option<&Path>) -> Result<Self, AutomationError> {
+        let read = read_roots.into_iter().map(|path| open_dir(path, "read")).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { read, write: open_root(write_root, "write")? })
+    }
+
+    /// Read one regular file below the read roots, searched in launch order.
     pub fn read(&self, path: &str) -> Result<Vec<u8>, AutomationError> {
         let rel = relative_path(path)?;
-        let root = self.read.as_ref().ok_or_else(|| denied("read"))?;
-        let file = root.open(&rel).map_err(|e| file_error("read", path, e))?;
-        let meta = file.metadata().map_err(|e| file_error("read", path, e))?;
-        if !meta.is_file() {
-            return Err(bad(format!("not a regular file: `{path}`")));
+        let mut not_found = None;
+        for root in &self.read {
+            match root.open(&rel) {
+                Ok(file) => return read_regular_file(file, path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => not_found = Some(e),
+                Err(e) => return Err(file_error("read", path, e)),
+            }
         }
-        if meta.len() > MAX_READ_BYTES {
-            return Err(bad(format!("`{path}` is {} bytes (limit {MAX_READ_BYTES})", meta.len())));
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_READ_BYTES).read_to_end(&mut bytes).map_err(|e| file_error("read", path, e))?;
-        Ok(bytes)
+        Err(match not_found {
+            Some(e) => file_error("read", path, e),
+            None => denied("read"),
+        })
     }
 
     /// Create or replace one file below the write root: a temporary file beside the target,
@@ -77,14 +83,30 @@ impl AuthorizedWorkspace {
     }
 }
 
-fn open_root(path: Option<&Path>, authority: &str) -> Result<Option<Arc<Dir>>, AutomationError> {
-    let Some(path) = path else { return Ok(None) };
+fn read_regular_file(file: cap_std::fs::File, path: &str) -> Result<Vec<u8>, AutomationError> {
+    let meta = file.metadata().map_err(|e| file_error("read", path, e))?;
+    if !meta.is_file() {
+        return Err(bad(format!("not a regular file: `{path}`")));
+    }
+    if meta.len() > MAX_READ_BYTES {
+        return Err(bad(format!("`{path}` is {} bytes (limit {MAX_READ_BYTES})", meta.len())));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_READ_BYTES).read_to_end(&mut bytes).map_err(|e| file_error("read", path, e))?;
+    Ok(bytes)
+}
+
+fn open_dir(path: &Path, authority: &str) -> Result<Arc<Dir>, AutomationError> {
     if path.as_os_str().is_empty() {
         return Err(bad(format!("the automation {authority} root is empty")));
     }
     let dir =
         Dir::open_ambient_dir(path, ambient_authority()).map_err(|e| AutomationError::Io(format!("cannot open {authority} root `{}`: {e}", path.display())))?;
-    Ok(Some(Arc::new(dir)))
+    Ok(Arc::new(dir))
+}
+
+fn open_root(path: Option<&Path>, authority: &str) -> Result<Option<Arc<Dir>>, AutomationError> {
+    path.map(|path| open_dir(path, authority)).transpose()
 }
 
 /// Validate an untrusted path before any I/O (cap-std then confines resolution to the root).
@@ -210,6 +232,29 @@ mod tests {
         assert!(ro.write("w.txt", b"x").is_err());
         let none = AuthorizedWorkspace::default();
         assert!(none.read("r.txt").is_err());
+    }
+
+    #[test]
+    fn read_roots_search_in_launch_order_and_stop_on_non_not_found_errors() {
+        let base = std::env::temp_dir().join(format!("tc-ws-{}-multi-read", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (first, second, missing) = (base.join("first"), base.join("second"), base.join("missing"));
+        std::fs::create_dir_all(first.join("dir_or_file")).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(first.join("only-first.txt"), b"first").unwrap();
+        std::fs::write(second.join("only-second.txt"), b"second").unwrap();
+        std::fs::write(first.join("shared.txt"), b"from-first").unwrap();
+        std::fs::write(second.join("shared.txt"), b"from-second").unwrap();
+        std::fs::write(second.join("dir_or_file"), b"regular-in-second").unwrap();
+
+        let ws = AuthorizedWorkspace::with_read_roots([first.as_path(), second.as_path(), first.as_path()], None).unwrap();
+        assert_eq!(ws.read("only-first.txt").unwrap(), b"first");
+        assert_eq!(ws.read("only-second.txt").unwrap(), b"second");
+        assert_eq!(ws.read("shared.txt").unwrap(), b"from-first");
+        assert!(ws.read("absent.txt").is_err());
+        assert!(ws.read("dir_or_file").is_err(), "non-file in first root must not fall through to second root");
+        assert!(AuthorizedWorkspace::with_read_roots([first.as_path(), missing.as_path()], None).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]

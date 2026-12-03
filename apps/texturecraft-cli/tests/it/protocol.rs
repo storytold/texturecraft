@@ -116,3 +116,104 @@ fn a_token_in_the_environment_does_not_require_bridge() {
     assert_eq!(output.status.code(), Some(2), "{err}");
     assert!(err.contains("--token") && err.contains("--bridge"), "{err}");
 }
+
+#[test]
+fn mcp_and_serve_search_repeated_read_roots_in_launch_order() {
+    let base = std::env::temp_dir().join(format!("tc-multi-roots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (first, second, out_dir, missing) = (base.join("first"), base.join("second"), base.join("out"), base.join("missing"));
+    for dir in [&first, &second, &out_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let png = image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]));
+    png.save(first.join("in-first.png")).unwrap();
+    png.save(second.join("in-second.png")).unwrap();
+    // Same relative path in both roots: launch order picks `first` (valid PNG) over `second` (corrupt bytes).
+    png.save(first.join("shared.png")).unwrap();
+    std::fs::write(second.join("shared.png"), b"not a png").unwrap();
+
+    let mut child = binary()
+        .args([
+            "mcp",
+            "--automation-read-root",
+            first.to_str().unwrap(),
+            "--automation-read-root",
+            second.to_str().unwrap(),
+            "--automation-write-root",
+            out_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for line in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"resource_import","arguments":{"path":"in-first.png"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"resource_import","arguments":{"path":"in-second.png"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"resource_import","arguments":{"path":"shared.png"}}}"#,
+        ] {
+            writeln!(stdin, "{line}").unwrap();
+        }
+    }
+    let mcp_out = child.wait_with_output().unwrap();
+    assert!(mcp_out.status.success(), "{}", String::from_utf8_lossy(&mcp_out.stderr));
+    let replies: Vec<serde_json::Value> = String::from_utf8(mcp_out.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    for id in [2, 3, 4] {
+        let reply = replies.iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("missing reply id {id}: {replies:?}"));
+        assert_ne!(reply["result"]["isError"], true, "id {id} failed: {reply}");
+    }
+
+    // Mixed `--read-root` + `--automation-read-root` also works in `serve`, including duplicate roots.
+    let mut serve = binary()
+        .args([
+            "serve",
+            "--read-root",
+            first.to_str().unwrap(),
+            "--automation-read-root",
+            second.to_str().unwrap(),
+            "--read-root",
+            first.to_str().unwrap(),
+            "--write-root",
+            out_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = serve.stdin.take().unwrap();
+        writeln!(stdin, r#"{{"id":1,"method":"resource.import","params":{{"path":"in-first.png"}}}}"#).unwrap();
+        writeln!(stdin, r#"{{"id":2,"method":"resource.import","params":{{"path":"in-second.png"}}}}"#).unwrap();
+        writeln!(stdin, r#"{{"id":3,"method":"resource.import","params":{{"path":"shared.png"}}}}"#).unwrap();
+    }
+    let serve_out = serve.wait_with_output().unwrap();
+    assert!(serve_out.status.success(), "{}", String::from_utf8_lossy(&serve_out.stderr));
+    for line in String::from_utf8(serve_out.stdout).unwrap().lines() {
+        let reply: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+
+    // A missing repeated read root fails at launch before serving requests.
+    let bad = binary()
+        .args([
+            "mcp",
+            "--automation-read-root",
+            first.to_str().unwrap(),
+            "--automation-read-root",
+            missing.to_str().unwrap(),
+            "--automation-write-root",
+            out_dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("cannot open read root"), "{}", String::from_utf8_lossy(&bad.stderr));
+
+    let _ = std::fs::remove_dir_all(&base);
+}

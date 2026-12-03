@@ -311,10 +311,10 @@ fn new(a: &NewArgs, err: &mut dyn Write) -> Result<(), CliError> {
 
 /// File access for servers: none without roots, else only below them
 fn workspace(roots: &RootArgs) -> Result<Filesystem, CliError> {
-    if roots.read_root.is_none() && roots.write_root.is_none() {
+    if roots.read_root.is_empty() && roots.write_root.is_none() {
         return Ok(Filesystem::Denied);
     }
-    Ok(Filesystem::Workspace(AuthorizedWorkspace::new(roots.read_root.as_deref(), roots.write_root.as_deref())?))
+    Ok(Filesystem::Workspace(AuthorizedWorkspace::with_read_roots(roots.read_root.iter().map(AsRef::as_ref), roots.write_root.as_deref())?))
 }
 
 fn mcp(a: &McpArgs) -> Result<(), CliError> {

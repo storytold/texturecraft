@@ -475,7 +475,7 @@ A `prefs` object without `language` sets the system language (`""`), the default
 
 - **Headless** (default): an in-process session that starts on the material ball (1024).
   Files are reachable only below the roots given at launch, as forward-slash paths relative to
-  them: `--read-root <dir>` for `project_open` / `mesh_import` / `mesh_reimport` / `bake_mesh_add`,
+  them: `--read-root <dir>` (repeatable; searched in launch order) for `project_open` / `mesh_import` / `mesh_reimport` / `bake_mesh_add`,
   `--write-root <dir>` for `project_save` / `material_save` / `textures_export` / `mesh_export`
   (`--automation-read-root` / `--automation-write-root`, as in the other crafting apps, are the
   same flags). Headless mcp refuses to start unless both roots are set; file access is only
