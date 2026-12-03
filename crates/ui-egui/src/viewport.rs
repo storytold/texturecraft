@@ -1298,7 +1298,7 @@ fn stencil_overlay(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) {
     let tint = Color32::from_white_alpha((stencil.opacity * f32::from(u8::MAX)) as u8);
     let painter = ui.painter_at(rect);
     let [top_left, top_right, bottom_right, bottom_left] =
-        crate::stencil_sheet::paint_stencil(&painter, rect, texture.id(), stencil, image_aspect, tint, false);
+        crate::stencil_sheet::paint_stencil(&painter, rect, texture.id(), stencil, image_aspect, tint, stencil.tile);
 
     let outline = [top_left, top_right, bottom_right, bottom_left, top_left];
     let outline_stroke = Stroke::new(STENCIL_OUTLINE_STROKE, Color32::from_white_alpha(STENCIL_OUTLINE_ALPHA));

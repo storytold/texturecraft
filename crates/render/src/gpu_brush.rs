@@ -142,6 +142,7 @@ mod tests {
 
     #[test]
     fn gpu_projection_readback_matches_screen_stencil_sampling() {
+        use texturecraft_compose::StencilTile;
         use texturecraft_geom::glam::Vec4;
 
         let Ok(mut gpu) = crate::headless::Headless::new() else { return };
@@ -149,7 +150,7 @@ mod tests {
         let mesh = Arc::new(texturecraft_geom::primitives::plane(1.0, 1));
         let uv = Arc::new(UvGBuffer::new(&mesh, 0, SIZE, SIZE));
         let bvh = Arc::new(Bvh::new(&mesh));
-        for (tile, srgb) in [(false, true), (true, false)] {
+        for (tile, srgb) in [(StencilTile::None, true), (StencilTile::Horizontal, false), (StencilTile::Vertical, true), (StencilTile::Both, false)] {
             let stencil = Stencil {
                 image: Arc::new(ImageRes::new(2, 2, vec![[0.3, 0.2, 0.1, 0.0], [0.0, 0.8, 1.4, 0.4], [0.9, 0.6, 0.1, 0.8], [0.04, 0.3, 0.5, 1.0]], srgb)),
                 view_proj: Mat4::from_cols(Vec4::X, Vec4::Z, Vec4::Y, Vec4::W),
@@ -200,7 +201,7 @@ mod tests {
                 }
             }
             assert!(sampled > 0 && skipped > 0);
-            assert!(tile || clipped > 0);
+            assert!(tile == StencilTile::Both || clipped > 0);
         }
     }
 

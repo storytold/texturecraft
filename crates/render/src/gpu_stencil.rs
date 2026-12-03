@@ -42,7 +42,7 @@ impl GpuStencil {
         let placement = Placement {
             view_proj: (stencil.view_proj * world).to_cols_array_2d(),
             center_half: [x, y, w.max(1e-6), h.max(1e-6)],
-            rotation_flags: [sin, cos, u32::from(stencil.tile) as f32, u32::from(stencil.image.srgb) as f32],
+            rotation_flags: [sin, cos, stencil.tile.bits() as f32, u32::from(stencil.image.srgb) as f32],
         };
         Self::from_placement(device, image, placement)
     }
