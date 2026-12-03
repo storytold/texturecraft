@@ -238,7 +238,9 @@ impl Stroke {
             return;
         }
         self.last_dir = Some(seg / len);
-        let mut t = step - self.dist;
+
+        // A step shrunk at a UV density seam stamps at the previous hit, never behind it
+        let mut t = step - self.dist.min(step);
         let mut emitted = 0;
         while t <= len && emitted < 4096 {
             let p = last.pos + seg * (t / len);
@@ -680,9 +682,8 @@ mod tests {
         assert!(bitangent.distance(mirrored_bitangent) < 1e-2, "{bitangent} vs {mirrored_bitangent}");
     }
 
-    #[test]
-    fn texture_size_measures_each_stamp_on_its_own_triangle() {
-        // Two unit planes side by side, the right one with twice the UV per unit: half the stamp radius there
+    /// Two unit planes side by side, the right one with twice the UV per unit (half the texture-size stamp radius), seen from above
+    fn uv_density_seam() -> (Mesh, Bvh, OrbitCamera) {
         let mut mesh = primitives::plane(1.0, 1);
         mesh.positions.iter_mut().for_each(|position| position.x -= 0.5);
         let mut right_plane = primitives::plane(1.0, 1);
@@ -692,12 +693,21 @@ mod tests {
         let bvh = Bvh::new(&mesh);
         let mut camera = OrbitCamera { yaw: 0.03, pitch: 1.4, ..OrbitCamera::default() };
         camera.frame(Vec3::new(-1.0, 0.0, -0.5), Vec3::new(1.0, 0.0, 0.5));
+        (mesh, bvh, camera)
+    }
+
+    /// The pixel showing the point at `x` on the seam planes' center line
+    fn seam_screen(camera: &OrbitCamera, viewport: Vec2, x: f32) -> Vec2 {
+        let ndc = camera.project(Vec3::new(x, 0.0, 0.0), 1.0).unwrap();
+        Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y)
+    }
+
+    #[test]
+    fn texture_size_measures_each_stamp_on_its_own_triangle() {
+        let (mesh, bvh, camera) = uv_density_seam();
         let viewport = Vec2::new(400.0, 400.0);
         let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
-        let screen = |x: f32| {
-            let ndc = camera.project(Vec3::new(x, 0.0, 0.0), 1.0).unwrap();
-            Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y)
-        };
+        let screen = |x: f32| seam_screen(&camera, viewport, x);
         let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, ..BrushSettings::default() };
 
         // One pointer move across the seam, ending on the right plane
@@ -709,6 +719,25 @@ mod tests {
         assert!(!left_stamps.is_empty() && !right_stamps.is_empty(), "{} stamps left, {} right of the seam", left_stamps.len(), right_stamps.len());
         assert!(left_stamps.iter().all(|stamp| (stamp.radius - 0.04).abs() < 1e-4), "{left_stamps:?}");
         assert!(right_stamps.iter().all(|stamp| (stamp.radius - 0.02).abs() < 1e-4), "{right_stamps:?}");
+    }
+
+    #[test]
+    fn texture_size_never_stamps_behind_the_previous_hit_when_the_step_shrinks_at_a_seam() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::new(400.0, 400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let screen = |x: f32| seam_screen(&camera, viewport, x);
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, spacing: 1.0, ..BrushSettings::default() };
+
+        // Steps of 0.08 left and 0.04 right: stop 0.07 after the first stamp, then cross the seam
+        let mut stroke = Stroke::new(&settings, &mesh);
+        stroke.add(&ctx, screen(-0.1), 1.0);
+        assert!(stroke.add(&ctx, screen(-0.03), 1.0).is_empty());
+        let previous_hit_x = stroke.last.unwrap().pos.x;
+        let stamps = stroke.add(&ctx, screen(0.01), 1.0);
+
+        assert!(!stamps.is_empty());
+        assert!(stamps.iter().all(|stamp| stamp.center.x >= previous_hit_x - 1e-5), "previous hit at {previous_hit_x}, stamps {stamps:?}");
     }
 
     #[test]
