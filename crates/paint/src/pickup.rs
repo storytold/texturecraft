@@ -52,6 +52,9 @@ pub struct Pickup {
     /// Smudge with symmetry: each copy drags its own trail (see [`Pickup::isolate_copies`]).
     isolated: bool,
     lanes: Vec<Lane>,
+    /// Smudge coverage of the stroke's earlier parts (see [`Pickup::carry_coverage`]): what a stamp samples as already carried
+    /// besides the stroke canvas's own alpha, which starts empty again with each part.
+    carried_coverage: Option<TileImage>,
     /// Per-stamp scratch: texels that receive values, and the values read for them.
     reads: Vec<(u32, u32, f32)>,
     read_values: Vec<[f32; 3]>,
@@ -82,6 +85,7 @@ impl Pickup {
             prev: None,
             isolated: false,
             lanes: Vec::new(),
+            carried_coverage: None,
             reads: Vec::new(),
             read_values: Vec::new(),
         }
@@ -199,6 +203,24 @@ impl Pickup {
         self.isolated = true;
     }
 
+    /// A stroke continues on a fresh canvas whose alpha starts empty (so what an earlier part wrote is not written again):
+    /// keep the alpha `part` of the part that ended, so a smudge stamp still finds the paint that part carried there.
+    /// Smudge with symmetry keeps this per copy in its lanes already.
+    pub fn carry_coverage(&mut self, part: &TileImage, blending: StampBlending) {
+        if self.isolated || !matches!(self.mode, PickupMode::Smudge { .. }) {
+            return;
+        }
+
+        let carried = self.carried_coverage.get_or_insert_with(|| TileImage::new(part.width(), part.height(), 1));
+        for (tile_x, tile_y) in part.allocated().collect::<Vec<_>>() {
+            let Some(from) = part.tile(tile_x, tile_y) else { continue };
+            let Some(into) = carried.tile_mut(tile_x, tile_y, &[0]) else { continue };
+            for (slot, &value) in into.iter_mut().zip(from) {
+                *slot = to_u16(blending.accumulate(from_u16(*slot), from_u16(value)));
+            }
+        }
+    }
+
     /// Blend one stamp's texels `(x, y, alpha)` (stamp center `center` in texels, `source` the
     /// symmetry copy it belongs to, None for the stroke itself) into the stroke `alpha` and the
     /// carried values. False when nothing was deposited: the first smudge stamp only picks up.
@@ -249,7 +271,13 @@ impl Pickup {
                 Some(l) => (&l.alpha, &l.values),
                 None => (&*alpha, &self.values),
             };
-            let m = if smudge { from_u16(seen_alpha.get(sx, sy)[0]) } else { 0.0 };
+            let mut m = if smudge { from_u16(seen_alpha.get(sx, sy)[0]) } else { 0.0 };
+            if smudge
+                && lane.is_none()
+                && let Some(earlier) = &self.carried_coverage
+            {
+                m = blending.accumulate(from_u16(earlier.get(sx, sy)[0]), m);
+            }
             for c in self.values.keys() {
                 let base = self.source.value(*c, sx, sy);
                 let v = match seen_values.get(c) {

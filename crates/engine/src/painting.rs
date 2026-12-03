@@ -499,9 +499,15 @@ impl Session {
 
         // The rest of the stroke keeps the quick mask limit and what clone and smudge carry
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
-        let mut canvas = StrokeCanvas::new(size.0, size.1).with_stamp_blending(stroke.stroke.settings.stamp_blending);
+        let blending = stroke.stroke.settings.stamp_blending;
+        let mut canvas = StrokeCanvas::new(size.0, size.1).with_stamp_blending(blending);
         canvas.limit = stroke.canvas.limit.take();
         canvas.pickup = stroke.canvas.pickup.take();
+
+        // A smudge keeps sampling the paint the finished part carried, though the new canvas starts empty
+        if let Some(pickup) = canvas.pickup.as_mut() {
+            pickup.carry_coverage(&stroke.canvas.alpha, blending);
+        }
         stroke.canvas = canvas;
         stroke.staging = Staging::default();
         stroke.segment_first_stamp = stroke.stroke.stamps.len();
@@ -676,12 +682,15 @@ impl Session {
     }
 
     /// Where a resumed 3D stroke starts, in viewport pixels: the last stroke's end as the camera sees it now.
-    /// None when another part of the mesh hides the end from this camera: the stroke then starts at the pointer, as a stroke without the resume key does.
+    /// None when the end is outside the viewport or another part of the mesh hides it from this camera: the stroke then starts at the pointer, as a stroke without the resume key does.
     fn resume_start(&self, viewport: Vec2) -> Option<Vec2> {
         let StrokeEndPoint::Surface(end) = self.resumed_end()? else { return None };
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
         let ndc = self.camera.project(end, aspect)?;
         let screen = Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y);
+        if !(0.0..viewport.x).contains(&screen.x) || !(0.0..viewport.y).contains(&screen.y) {
+            return None;
+        }
 
         // The surface the stroke would start on at that pixel must be the end itself, not something in front of it
         let eye = self.camera.eye();

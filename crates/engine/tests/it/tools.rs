@@ -349,6 +349,22 @@ fn a_stroke_is_not_resumed_when_the_model_hides_where_the_last_one_ended() {
     assert!(!red(color_at(&s, 200.0, 200.0)), "it does not run in from the hidden end, over the surface in front of it");
 }
 
+#[test]
+fn a_stroke_is_not_resumed_from_an_end_outside_the_viewport() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 270.0, 200.0);
+    s.stroke_hold = StrokeHold { resume: true, ..Default::default() };
+
+    // In a narrower view the saved end is still on the front of the ball, but right of the view
+    let narrow = Vec2::new(100.0, 400.0);
+    s.begin_stroke(Vec2::new(50.0, 200.0), narrow, 1.0).unwrap();
+    s.end_stroke().unwrap();
+    s.update();
+
+    assert!(!red(color_at(&s, 235.0, 200.0)), "no paint runs in from the end that was out of view");
+}
+
 /// Base color of the composite at texture coordinates `uv`
 fn color_at_uv(s: &Session, uv: [f32; 2]) -> [f32; 3] {
     s.caches[0].composite.value(Channel::BaseColor, (uv[0] * RES) as u32, (uv[1] * RES) as u32)
@@ -458,6 +474,39 @@ fn the_stroke_opacity_applies_once_where_the_parts_on_either_side_of_the_ignore_
         let (once, switched) = (color_at(&one_part, x, 200.0), color_at(&two_parts, x, 200.0));
         assert!(once[0] > 0.0 && once[0] < 0.9, "half opacity at {x}: {once:?}");
         assert!(once.iter().zip(switched).all(|(a, b)| (a - b).abs() < 0.002), "at {x}: {switched:?} painted as {once:?}");
+    }
+}
+
+#[test]
+fn a_smudge_keeps_dragging_the_paint_it_carried_when_the_ignore_stencil_key_changes_mid_stroke() {
+    let smudge = |switch: bool| {
+        let mut s = session();
+        paint_red(&mut s, 24.0);
+        dab(&mut s, 160.0, 200.0);
+        let stencil = flat_stencil(&mut s, [255, 255, 255, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        execute(&mut s, "tool.smudge", &Value::Null).unwrap();
+        execute(&mut s, "tool.brush", &json!({"size": 10, "smudgeStrength": 100, "spacing": 5})).unwrap();
+
+        // The white stencil lets everything through, so the switch alone must not change what the stroke drags
+        s.begin_stroke(Vec2::new(160.0, 200.0), s.viewport, 1.0).unwrap();
+        for x in (162..=200).step_by(2) {
+            s.continue_stroke(Vec2::new(x as f32, 200.0), 1.0);
+        }
+        s.stroke_hold.ignore_stencil = switch;
+        for x in (202..=260).step_by(2) {
+            s.continue_stroke(Vec2::new(x as f32, 200.0), 1.0);
+        }
+        s.end_stroke().unwrap();
+        s.update();
+        s
+    };
+    let (one_part, two_parts) = (smudge(false), smudge(true));
+
+    for x in [205.0, 215.0, 230.0] {
+        let (once, switched) = (color_at(&one_part, x, 200.0), color_at(&two_parts, x, 200.0));
+        assert!(once[0] - once[1] > 0.1, "the stroke drags red to {x}: {once:?}");
+        assert!(once.iter().zip(switched).all(|(a, b)| (a - b).abs() < 0.02), "at {x}: {switched:?} smudged as {once:?}");
     }
 }
 
