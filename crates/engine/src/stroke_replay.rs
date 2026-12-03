@@ -250,6 +250,56 @@ mod tests {
         }
     }
 
+    /// A UV-aligned stamp on a mirrored UV island has a mirrored frame; reopened and replayed, it paints as the live stroke did
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_reopened_uv_aligned_stamp_on_a_mirrored_island_replays_as_painted() {
+        let mut mesh = primitives::plane(1.0, 1);
+        mesh.uvs.iter_mut().for_each(|uv| uv.x = 1.0 - uv.x);
+        let viewport = Vec2::splat(500.0);
+        let paint = |resolution: u32| {
+            let mut session = Session::new_project("Mirrored island", mesh.clone(), "builtin:plane", None, resolution).unwrap();
+            execute(&mut session, "layer.add.paint", &json!({})).unwrap();
+            execute(&mut session, "tool.material", &json!({"channel": "baseColor", "solo": true, "color": [1.0, 0.0, 0.0]})).unwrap();
+
+            // A narrow square turned inside the stamp shows on the texture which way its frame faces
+            let brush = json!({"alignment": "uv", "alpha": "square", "alphaSizeY": 30, "alphaRotation": 30, "size": 30, "hardness": 100});
+            execute(&mut session, "tool.brush", &brush).unwrap();
+            session.stroke_points(&[viewport * 0.5], viewport).unwrap();
+            session
+        };
+        let live = paint(256);
+        let mut reopened = paint(128);
+        let target = |session: &Session| (session.selected_layer().unwrap(), Channel::BaseColor);
+        let empty = crate::layer_ops::empty_texel(Channel::BaseColor);
+        let resampled = reopened.doc.pixels.layers[&target(&reopened)].resampled(256, 256, &empty);
+
+        let replays = &reopened.doc.stroke_replays;
+        let dab = replays.0.targets.values().flat_map(|target| target.operations.iter()).find_map(|operation| match &operation.placement {
+            super::PaintPlacement::World { world } => world.dabs.first().copied(),
+            _ => None,
+        });
+        let dab = dab.expect("the stroke is recorded");
+        assert!(dab.bitangent.dot(dab.normal.cross(dab.tangent)) < 0.0, "the mirrored island gives the stamp a mirrored frame");
+
+        let data = replays.archive(&reopened.doc.project, &reopened.doc.pixels, &reopened.mesh).unwrap();
+        let (packed, ignored) = super::StrokeReplays::load(&data, &reopened.doc.project, &reopened.doc.pixels, &reopened.mesh);
+        assert!(!ignored);
+        assert_close(&packed, &reopened.doc.stroke_replays);
+
+        reopened.doc.stroke_replays = packed;
+        execute(&mut reopened, "textureSet.resolution", &json!({"resolution": 256})).unwrap();
+
+        let (live_image, replayed_image) = (&live.doc.pixels.layers[&target(&live)], &reopened.doc.pixels.layers[&target(&reopened)]);
+        let texels = || (0..256).flat_map(|y| (0..256).map(move |x| (x, y)));
+        let painted = texels().filter(|&(x, y)| live_image.get(x, y)[0] > u16::MAX / 2).count();
+        let differing = texels().filter(|&(x, y)| live_image.get(x, y)[0].abs_diff(replayed_image.get(x, y)[0]) > u16::MAX / 2).count();
+
+        assert!(*replayed_image != resampled, "the stamp is painted again at 256, not resampled");
+        assert!(painted > 100, "the stamp covers {painted} texels");
+        assert!(differing * 50 < painted, "{differing} of {painted} painted texels differ after the replay");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn rebound_world_strokes_use_the_replacement_archive_fingerprint() {
