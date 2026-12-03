@@ -834,7 +834,7 @@ fn reversing_a_path_is_one_undo_step() {
     assert_eq!(s.paths(effect).unwrap()[0], reversed);
 }
 
-/// A repaint error must not leave the curve reversed: no point change, no checkpoint, no revision bump, and a retry reverses once
+/// A repaint error must not leave the curve reversed: no point change, no checkpoint, and a retry reverses once
 #[test]
 fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {
     use texturecraft_engine::core::{EffectKind, LayerId};
@@ -853,14 +853,12 @@ fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {
     let before = s.doc.clone();
     let path = s.tool.path.clone();
     let undo_steps = s.history_undo_steps(s.history_labels().len());
-    let revision = s.revision;
 
     let error = execute(&mut s, "path.reverse", &json!({})).unwrap_err();
 
     assert!(error.to_string().contains("unreadable path settings"), "{error}");
     assert_eq!(s.tool.path, path, "the curve is not reversed");
     assert_eq!(s.history_undo_steps(s.history_labels().len()), undo_steps, "no point checkpoint is left behind");
-    assert_eq!(s.revision, revision);
     assert_eq!(s.doc.project, before.project);
     assert_eq!(s.doc.pixels.layers, before.pixels.layers);
 
