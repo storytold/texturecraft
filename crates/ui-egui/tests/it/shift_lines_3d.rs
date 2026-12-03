@@ -157,3 +157,19 @@ fn holding_the_resume_key_over_the_3d_view_resumes_the_next_stroke() {
 
     assert!(!harness.state().session.stroke_hold.resume, "released, the next stroke starts at the pointer");
 }
+
+/// A hold key bound with Alt (here Alt+G) is held while Alt and its key are down: its Alt does not navigate, so the view still paints. Alt alone does not hold it.
+#[test]
+fn a_resume_key_bound_with_alt_is_held_with_alt_down() {
+    let mut harness = view_3d_app();
+    harness.state_mut().ui.keymap.insert(texturecraft_ui_egui::keymap::RESUME_STROKE_ID.into(), "Alt+G".into());
+
+    harness.event(Event::ModifiersChanged(Modifiers::ALT));
+    harness.run_steps(1);
+    assert!(!harness.state().session.stroke_hold.resume, "Alt alone is navigation");
+
+    harness.event(Event::Key { key: Key::G, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
+    harness.run_steps(1);
+
+    assert!(harness.state().session.stroke_hold.resume, "Alt+G holds Resume previous stroke, so the view paints under Alt");
+}

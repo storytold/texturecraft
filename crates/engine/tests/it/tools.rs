@@ -334,6 +334,21 @@ fn a_stroke_that_leaves_the_mesh_is_resumed_from_its_last_point_on_the_mesh() {
     assert!(!red(color_at(&s, 200.0, 225.0)), "not from the stroke before it");
 }
 
+#[test]
+fn a_stroke_is_not_resumed_when_the_model_hides_where_the_last_one_ended() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 200.0, 200.0);
+
+    // Seen from the other side, the saved end is behind the ball: its pixel shows the far side
+    s.camera.yaw = std::f32::consts::PI;
+    s.update();
+    execute(&mut s, "tool.stroke", &json!({"points": [[260.0, 200.0]], "resume": true})).unwrap();
+
+    assert!(red(color_at(&s, 260.0, 200.0)), "the stroke paints where the pointer is");
+    assert!(!red(color_at(&s, 230.0, 200.0)), "it does not run in from the hidden end, over the surface in front of it");
+}
+
 /// Base color of the composite at texture coordinates `uv`
 fn color_at_uv(s: &Session, uv: [f32; 2]) -> [f32; 3] {
     s.caches[0].composite.value(Channel::BaseColor, (uv[0] * RES) as u32, (uv[1] * RES) as u32)

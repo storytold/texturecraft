@@ -831,6 +831,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let size = rect.size();
     app.session.viewport = Vec2::new(size.x.max(MIN_CAMERA_VIEWPORT), size.y.max(MIN_CAMERA_VIEWPORT));
     let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
+    let alt = navigation_alt(app, ui, alt);
     let local = |pointer: egui::Pos2| Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
     let adjusting = brush_drag(app, ui, &response);
     let ctrl = ui.input(|input| input.modifiers.ctrl);
@@ -1284,9 +1285,19 @@ fn bake_visualization(app: &TextureCraftApp) -> Option<texturecraft_render::Bake
     Some(visualization)
 }
 
+/// Whether a hold key of painting is read now: in painting mode, outside a text field
+fn hold_keys_listening(app: &TextureCraftApp, ui: &Ui) -> bool {
+    app.ui.mode == crate::state::Mode::Painting && !crate::framework::widget_has_keyboard(ui.ctx())
+}
+
+/// Whether Alt is down for navigating: a hold key bound with Alt (as Alt+G) takes its Alt for itself, so that press paints
+fn navigation_alt(app: &TextureCraftApp, ui: &Ui, alt: bool) -> bool {
+    alt && !(hold_keys_listening(app, ui) && ui.input(|input| crate::keymap::alt_of_held_chord(input, &app.ui.keymap)))
+}
+
 /// Which hold keys of painting are down over a view in painting mode, outside a text field
 fn update_stroke_hold(app: &mut TextureCraftApp, ui: &Ui) {
-    let listening = app.ui.mode == crate::state::Mode::Painting && !crate::framework::widget_has_keyboard(ui.ctx());
+    let listening = hold_keys_listening(app, ui);
     app.session.stroke_hold = texturecraft_engine::StrokeHold {
         resume: listening && ui.input(|input| crate::keymap::held(input, &app.ui.keymap, crate::keymap::RESUME_STROKE_ID)),
         ignore_stencil: listening && ui.input(|input| crate::keymap::held(input, &app.ui.keymap, crate::keymap::IGNORE_STENCIL_ID)),
@@ -2293,6 +2304,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let response = view_widget(ui, rect, view_2d_id(), Sense::click_and_drag());
     let size = rect.size();
     let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
+    let alt = navigation_alt(app, ui, alt);
     let ctrl = ui.input(|input| input.modifiers.ctrl);
     let adjusting = brush_drag(app, ui, &response);
     frame_uv_view_on_request(app, size);

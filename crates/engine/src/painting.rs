@@ -25,6 +25,9 @@ use crate::{EngineError, Result};
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
 
+/// How much nearer to the camera than the end of the last stroke a surface at its pixel may be, as a fraction of the distance, before it counts as hiding that end
+const RESUME_HIDDEN_DEPTH: f32 = 0.01;
+
 /// Brush size floor for the pattern scale
 const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
 
@@ -522,12 +525,17 @@ impl Session {
     }
 
     /// Where a resumed 3D stroke starts, in viewport pixels: the last stroke's end as the camera sees it now.
+    /// None when another part of the mesh hides the end from this camera: the stroke then starts at the pointer, as a stroke without the resume key does.
     fn resume_start(&self, viewport: Vec2) -> Option<Vec2> {
         let StrokeEndPoint::Surface(end) = self.resumed_end()? else { return None };
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
         let ndc = self.camera.project(end, aspect)?;
+        let screen = Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y);
 
-        Some(Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y))
+        // The surface the stroke would start on at that pixel must be the end itself, not something in front of it
+        let eye = self.camera.eye();
+        let shown = self.pick(screen, viewport)?;
+        (shown.pos.distance(eye) >= end.distance(eye) * (1.0 - RESUME_HIDDEN_DEPTH)).then_some(screen)
     }
 
     /// Where a resumed 2D view stroke starts: the end of the last stroke in the 2D view.

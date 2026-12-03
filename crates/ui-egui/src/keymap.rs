@@ -78,6 +78,14 @@ pub(crate) fn held(input: &egui::InputState, keymap: &Keymap, id: &str) -> bool 
     input.key_down(shortcut.logical_key) && (shortcut.modifiers.is_none() || input.modifiers.matches_logically(shortcut.modifiers))
 }
 
+/// Whether a hold key bound with Alt (as Alt+G) is down in `input`: its Alt belongs to that key, not to the Alt navigation
+pub(crate) fn alt_of_held_chord(input: &egui::InputState, keymap: &Keymap) -> bool {
+    HOLD_ACTIONS.iter().any(|action| {
+        let alt = shortcut_of(keymap, action.id).and_then(parse).is_some_and(|chord| chord.to_egui_shortcut().modifiers.alt);
+        alt && held(input, keymap, action.id)
+    })
+}
+
 fn unavailable_before(id: &str) -> impl Iterator<Item = &'static Binding> + '_ {
     let reference = if id == "file.reimportMesh" { REFERENCE_ACTIONS.as_slice() } else { &[] };
     reference.iter().chain(NOT_AVAILABLE_ACTIONS.iter().filter(move |(before, _)| *before == id).map(|(_, row)| row))
