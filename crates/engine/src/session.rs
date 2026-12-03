@@ -635,8 +635,8 @@ pub struct Session {
     pub(crate) painting_paths: bool,
     /// Materials excluded by the stored path being repainted
     pub(crate) path_hidden_materials: BTreeSet<usize>,
-    /// Names of the mesh parts excluded by the stored path being repainted
-    pub(crate) path_hidden_parts: BTreeSet<String>,
+    /// The mesh parts (material and name) excluded by the stored path being repainted
+    pub(crate) path_hidden_parts: BTreeSet<crate::excluded_geometry::PartKey>,
     /// A path sublayer as last painted, so a repaint skips the paths an edit didn't reach.
     pub(crate) path_cache: Option<crate::path_tool::PathCache>,
     /// Tiles painted since `render_paths` cleared it (the footprint of one path).

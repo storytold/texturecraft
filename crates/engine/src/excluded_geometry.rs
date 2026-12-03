@@ -32,6 +32,14 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "on": on }))
 }
 
+/// A mesh part as a stored stroke or path names it: its material and its name, which stay the same part when a reimport reorders the parts
+pub(crate) type PartKey = (usize, String);
+
+/// Whether `part` is one of the parts named in `hidden`
+pub(crate) fn part_is_hidden(hidden: &BTreeSet<PartKey>, part: &texturecraft_geom::SubMesh) -> bool {
+    hidden.iter().any(|(material, name)| *material == part.material && *name == part.name)
+}
+
 /// The part (index into `mesh.submeshes`) holding triangle `triangle`, the first one as [`Mesh::material_of`] finds it
 pub(crate) fn part_of(mesh: &Mesh, triangle: usize) -> Option<usize> {
     let first = triangle.saturating_mul(3) as u32;
@@ -66,9 +74,9 @@ impl Session {
             .collect()
     }
 
-    /// The names of [`Session::hidden_parts`]: what a stored stroke or path keeps, because a part keeps its name when a reimport reorders the parts
-    pub(crate) fn hidden_part_names(&self) -> BTreeSet<String> {
-        self.hidden_parts().into_iter().filter_map(|part| self.mesh.submeshes.get(part)).map(|part| part.name.clone()).collect()
+    /// [`Session::hidden_parts`] as what a stored stroke or path keeps: each part's material and name, which stay the same part when a reimport reorders the parts
+    pub(crate) fn hidden_part_keys(&self) -> BTreeSet<PartKey> {
+        self.hidden_parts().into_iter().filter_map(|part| self.mesh.submeshes.get(part)).map(|part| (part.material, part.name.clone())).collect()
     }
 
     /// Which triangles the 3D view shows while painting: not those of hidden texture sets or of
@@ -90,5 +98,22 @@ impl Session {
             sets.iter().rfind(|set| set.material == material).is_none_or(|set| set.visible)
                 && part_of(&self.mesh, triangle as usize).is_none_or(|part| !hidden_parts.contains(&part))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use texturecraft_geom::SubMesh;
+
+    use super::*;
+
+    /// Two parts of one name in different materials are two parts: hiding one leaves the other
+    #[test]
+    fn a_hidden_part_is_named_by_material_and_name() {
+        let part = |material| SubMesh { name: "Body".into(), material, start: 0, count: 3 };
+        let hidden = BTreeSet::from([(0, "Body".to_string())]);
+
+        assert!(part_is_hidden(&hidden, &part(0)));
+        assert!(!part_is_hidden(&hidden, &part(1)));
     }
 }

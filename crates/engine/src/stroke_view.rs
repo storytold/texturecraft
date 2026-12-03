@@ -5,31 +5,33 @@ use serde::{Deserialize, Serialize};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, glam::Vec2};
 use texturecraft_paint::EyeDepth;
 
+use crate::excluded_geometry::{PartKey, part_is_hidden};
+
 /// The view inputs used to classify occlusion when a world-space brush stroke began.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct StrokeView {
     pub(crate) camera: OrbitCamera,
     pub(crate) size: (u32, u32),
     hidden_materials: BTreeSet<usize>,
-    /// Names of the mesh parts hidden by Hide/ignore excluded geometry (a name stays the same part when a reimport reorders the parts); older strokes were painted with every part
+    /// The mesh parts (material and name) hidden by Hide/ignore excluded geometry; a part keeps both when a reimport reorders the parts. Older strokes were painted with every part
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    hidden_parts: BTreeSet<String>,
+    hidden_parts: BTreeSet<PartKey>,
 }
 
 /// Material and part lookup in mesh order, with the same first range taking priority as `Mesh::material_of`.
-fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<String>) -> Vec<bool> {
+fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<PartKey>) -> Vec<bool> {
     let mut shown = vec![!hidden_materials.contains(&0); mesh.triangle_count()];
     for submesh in mesh.submeshes.iter().rev() {
         let start = submesh.start.div_ceil(3) as usize;
         let end = (submesh.start.saturating_add(submesh.count).div_ceil(3) as usize).min(shown.len());
         if let Some(range) = shown.get_mut(start..end) {
-            range.fill(!hidden_materials.contains(&submesh.material) && !hidden_parts.contains(&submesh.name));
+            range.fill(!hidden_materials.contains(&submesh.material) && !part_is_hidden(hidden_parts, submesh));
         }
     }
     shown
 }
 
-pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<String>) -> Arc<Bvh> {
+pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<PartKey>) -> Arc<Bvh> {
     if hidden_materials.is_empty() && hidden_parts.is_empty() {
         return full_bvh.clone();
     }
@@ -48,8 +50,8 @@ impl StrokeView {
         Self { camera, size, hidden_materials, hidden_parts: BTreeSet::new() }
     }
 
-    /// This view with the mesh parts named `hidden_parts` left out as well
-    pub(crate) fn hiding_parts(self, hidden_parts: BTreeSet<String>) -> Self {
+    /// This view with the mesh parts `hidden_parts` left out as well
+    pub(crate) fn hiding_parts(self, hidden_parts: BTreeSet<PartKey>) -> Self {
         Self { hidden_parts, ..self }
     }
 

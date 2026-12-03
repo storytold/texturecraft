@@ -18,6 +18,7 @@ use texturecraft_geom::{OrbitCamera, surface_at};
 use texturecraft_paint::{BrushSettings, Lasso, PickCtx, fill_coverage, pick, pick_filtered, spline_segments_with_corners, spline_with_corners};
 use texturecraft_texel::TileImage;
 
+use crate::excluded_geometry::{PartKey, part_is_hidden};
 use crate::commands::{CommandSpec, always, bad, boolp, has_layer, u64p};
 use crate::path_draft::PathDraft;
 use crate::session::{StackTarget, Tool};
@@ -285,9 +286,9 @@ struct PathPaint {
     // Older paths were painted with every material available
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden_materials: BTreeSet<usize>,
-    // Names of the mesh parts Hide/ignore excluded geometry left out (a name stays the same part when a reimport reorders the parts); older paths were painted with every part
+    // The mesh parts (material and name) Hide/ignore excluded geometry left out; a part keeps both when a reimport reorders the parts. Older paths were painted with every part
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    hidden_parts: BTreeSet<String>,
+    hidden_parts: BTreeSet<PartKey>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -595,7 +596,7 @@ impl Session {
     }
 
     /// The Path tool's curve with the current brush and material, as painted from `camera` with the hidden materials and mesh parts ([`Session::path_visibility`]).
-    fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, (hidden_materials, hidden_parts): (BTreeSet<usize>, BTreeSet<String>)) -> PathShape {
+    fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, (hidden_materials, hidden_parts): (BTreeSet<usize>, BTreeSet<PartKey>)) -> PathShape {
         let (t, path) = (&self.tool, &self.tool.path);
         let paint = PathPaint {
             brush: t.brush.clone(),
@@ -677,7 +678,7 @@ impl Session {
     }
 
     /// The materials and mesh parts a 3D path leaves out: a stored path's own, else the ones hidden now
-    fn path_visibility(&self, stored: Option<&PathShape>) -> (BTreeSet<usize>, BTreeSet<String>) {
+    fn path_visibility(&self, stored: Option<&PathShape>) -> (BTreeSet<usize>, BTreeSet<PartKey>) {
         if self.tool.path.uv {
             return (BTreeSet::new(), BTreeSet::new());
         }
@@ -686,7 +687,7 @@ impl Session {
             return (paint.hidden_materials, paint.hidden_parts);
         }
 
-        (StrokeView::hidden_materials(&self.doc.project.texture_sets), self.hidden_part_names())
+        (StrokeView::hidden_materials(&self.doc.project.texture_sets), self.hidden_part_keys())
     }
 
     /// Compare curve and typed paint settings through the stored camera and viewport
@@ -1250,7 +1251,7 @@ impl Session {
 
     /// [`Session::path_surface`] for a curve with corner points (`corners` as [`PathState::corners`])
     pub fn path_surface_with_corners(&self, points: &[Vec3], corners: &[bool], closed: bool, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
-        let hidden = (StrokeView::hidden_materials(&self.doc.project.texture_sets), self.hidden_part_names());
+        let hidden = (StrokeView::hidden_materials(&self.doc.project.texture_sets), self.hidden_part_keys());
         self.path_surface_with_visibility(points, corners, closed, camera, viewport, &hidden)
     }
 
@@ -1261,7 +1262,7 @@ impl Session {
         closed: bool,
         camera: OrbitCamera,
         viewport: Vec2,
-        (hidden_materials, hidden_parts): &(BTreeSet<usize>, BTreeSet<String>),
+        (hidden_materials, hidden_parts): &(BTreeSet<usize>, BTreeSet<PartKey>),
     ) -> Vec<Vec<Option<Vec3>>> {
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
         let Some(screen) = points.iter().map(|p| camera.project(*p, aspect).map(|n| to_pixels(n.truncate(), viewport))).collect::<Option<Vec<_>>>() else {
@@ -1275,7 +1276,7 @@ impl Session {
             } else {
                 pick_filtered(&ctx, point, &|triangle| {
                     !hidden_materials.contains(&self.mesh.material_of(triangle as usize).unwrap_or(0))
-                        && crate::excluded_geometry::part_of(&self.mesh, triangle as usize).and_then(|part| self.mesh.submeshes.get(part)).is_none_or(|part| !hidden_parts.contains(&part.name))
+                        && crate::excluded_geometry::part_of(&self.mesh, triangle as usize).and_then(|part| self.mesh.submeshes.get(part)).is_none_or(|part| !part_is_hidden(hidden_parts, part))
                 })
             }
             .map(|hit| hit.pos)
