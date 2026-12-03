@@ -11,25 +11,25 @@ pub(crate) struct StrokeView {
     pub(crate) camera: OrbitCamera,
     pub(crate) size: (u32, u32),
     hidden_materials: BTreeSet<usize>,
-    /// Mesh parts (indices into `Mesh::submeshes`) hidden by Hide/ignore excluded geometry; older strokes were painted with every part
+    /// Names of the mesh parts hidden by Hide/ignore excluded geometry (a name stays the same part when a reimport reorders the parts); older strokes were painted with every part
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    hidden_parts: BTreeSet<usize>,
+    hidden_parts: BTreeSet<String>,
 }
 
 /// Material and part lookup in mesh order, with the same first range taking priority as `Mesh::material_of`.
-fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<usize>) -> Vec<bool> {
+fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<String>) -> Vec<bool> {
     let mut shown = vec![!hidden_materials.contains(&0); mesh.triangle_count()];
-    for (part, submesh) in mesh.submeshes.iter().enumerate().rev() {
+    for submesh in mesh.submeshes.iter().rev() {
         let start = submesh.start.div_ceil(3) as usize;
         let end = (submesh.start.saturating_add(submesh.count).div_ceil(3) as usize).min(shown.len());
         if let Some(range) = shown.get_mut(start..end) {
-            range.fill(!hidden_materials.contains(&submesh.material) && !hidden_parts.contains(&part));
+            range.fill(!hidden_materials.contains(&submesh.material) && !hidden_parts.contains(&submesh.name));
         }
     }
     shown
 }
 
-pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<usize>) -> Arc<Bvh> {
+pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<String>) -> Arc<Bvh> {
     if hidden_materials.is_empty() && hidden_parts.is_empty() {
         return full_bvh.clone();
     }
@@ -48,8 +48,8 @@ impl StrokeView {
         Self { camera, size, hidden_materials, hidden_parts: BTreeSet::new() }
     }
 
-    /// This view with mesh parts `hidden_parts` (indices into `Mesh::submeshes`) left out as well
-    pub(crate) fn hiding_parts(self, hidden_parts: BTreeSet<usize>) -> Self {
+    /// This view with the mesh parts named `hidden_parts` left out as well
+    pub(crate) fn hiding_parts(self, hidden_parts: BTreeSet<String>) -> Self {
         Self { hidden_parts, ..self }
     }
 

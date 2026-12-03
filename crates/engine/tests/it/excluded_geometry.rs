@@ -49,3 +49,79 @@ fn hiding_excluded_geometry_paints_through_to_the_part_behind() {
     execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": true})).unwrap();
     assert_eq!(s.pick(point, s.viewport).unwrap().tri, 1, "the folder's geometry mask hides Near for the layer inside it");
 }
+
+/// Near (z 0.5) in front of Far (z -0.5), two parts of one texture set, listed in this order or reversed
+fn parts_obj(far_first: bool) -> String {
+    let near = ("Near", 0.5, ["0 0", "0.5 0", "0 0.5"]);
+    let far = ("Far", -0.5, ["0.5 0.5", "1 0.5", "0.5 1"]);
+    let order = if far_first { [far, near] } else { [near, far] };
+    let mut obj = String::new();
+    for (n, (name, z, uvs)) in order.into_iter().enumerate() {
+        obj += &format!("o {name}\nv 0 0 {z}\nv 1 0 {z}\nv 0 1 {z}\n");
+        uvs.iter().for_each(|uv| obj += &format!("vt {uv}\n"));
+        obj += &format!("f {a}/{a} {b}/{b} {c}/{c}\n", a = n * 3 + 1, b = n * 3 + 2, c = n * 3 + 3);
+    }
+    obj
+}
+
+/// A session over [`parts_obj`] looking down -Z, with the screen point over the triangles and a layer that shows on Far only
+fn parts_session(far_first: bool) -> (Session, Vec2) {
+    let mut s = Session::from_mesh_bytes("parts.obj", parts_obj(far_first).as_bytes(), 256, "parts").unwrap();
+    s.viewport = Vec2::new(400.0, 400.0);
+    (s.camera.yaw, s.camera.pitch) = (0.0, 0.0);
+    let (lo, hi) = s.mesh.bounds();
+    s.camera.frame(lo, hi);
+    let n = s.camera.project(Vec3::new(0.25, 0.25, 0.0), 1.0).unwrap();
+    let layer = execute(&mut s, "layer.add.paint", &Value::Null).unwrap()["layer"].clone();
+    execute(&mut s, "layer.set", &json!({"layer": layer, "geometryMask": ["Far"]})).unwrap();
+    (s, Vec2::new((n.x + 1.0) * 200.0, (1.0 - n.y) * 200.0))
+}
+
+/// The Render and Bake views draw the excluded part, so a focus pick there (`everyPart`) reaches the part in front; the default pick goes through it
+#[test]
+fn focus_pick_reaches_the_excluded_part_only_when_the_view_draws_it() {
+    let (mut s, point) = parts_session(false);
+    execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": true})).unwrap();
+    let focus = |s: &mut Session, params: Value| {
+        let mut params = params;
+        params["x"] = json!(point.x);
+        params["y"] = json!(point.y);
+        execute(s, "viewport.focusAt", &params).unwrap()["focusDistance"].as_f64().unwrap()
+    };
+
+    let through = focus(&mut s, json!({}));
+    let near = focus(&mut s, json!({"everyPart": true}));
+    assert!(near < through - 0.5, "the focus lands on Near ({near}) in front of Far ({through})");
+}
+
+/// A stored path keeps its excluded part by name, so a reimport that lists the parts in another order still paints through the same part
+#[test]
+fn a_stored_path_keeps_its_hidden_part_when_a_reimport_reorders_the_parts() {
+    use texturecraft_engine::core::{Channel, LayerId};
+    use texturecraft_engine::formats::MeshFile;
+
+    let (mut s, point) = parts_session(false);
+    execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": true})).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"size": 5, "hardness": 100})).unwrap();
+    let far_uv = s.pick(point, s.viewport).unwrap().uv;
+    let near_uv = s.pick_with(point, s.viewport, false).unwrap().uv;
+    let report = execute(&mut s, "tool.path", &json!({"points": [[point.x, point.y], [point.x + 2.0, point.y]], "commit": true})).unwrap();
+    let effect = LayerId(report["committed"]["effect"].as_u64().unwrap());
+
+    s.reimport_mesh(Some(MeshFile { name: "parts.obj".into(), bytes: parts_obj(true).into_bytes(), warnings: Vec::new() }), false).unwrap();
+    assert_eq!(s.mesh.submeshes[0].name, "Far", "the reimported mesh lists Far first");
+
+    // Repaint the stored path in green from its stored view
+    execute(&mut s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 1.0, 0.0]})).unwrap();
+    assert!(s.path_live().unwrap());
+    s.update();
+    let (w, h) = s.caches[0].size;
+    let green_at = |uv: Vec2| {
+        let c = s.caches[0].composite.value(Channel::BaseColor, (uv.x * w as f32) as u32, (uv.y * h as f32) as u32);
+        c[1] > 0.85 && c[0] < 0.15
+    };
+    assert!(green_at(far_uv), "the repaint still goes through Near to Far");
+    assert!(!green_at(near_uv), "Near stays unpainted");
+}

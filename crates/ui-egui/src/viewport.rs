@@ -1007,7 +1007,9 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             && let Some(pointer) = response.interact_pointer_pos()
         {
             let (at, viewport) = (local(pointer), app.session.viewport);
-            app.run("viewport.focusAt", json!({"x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y]}));
+            // The Render and Bake views draw the parts Hide/ignore excluded geometry hides, so the focus lands on what they show
+            let every_part = app.ui.mode != crate::state::Mode::Painting;
+            app.run("viewport.focusAt", json!({"x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y], "everyPart": every_part}));
             set_focus_picking(ui.ctx(), false);
         }
     }

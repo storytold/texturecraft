@@ -32,8 +32,13 @@ const PROJECTION_READBACK_BATCH: usize = 128;
 
 impl Session {
     pub fn pick(&self, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
+        self.pick_with(screen, viewport, true)
+    }
+
+    /// [`Session::pick`], with `hide_parts` false to hit the parts Hide/ignore excluded geometry hides too, as the Render and Bake views show them
+    pub fn pick_with(&self, screen: Vec2, viewport: Vec2, hide_parts: bool) -> Option<SurfaceHit> {
         let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport };
-        match self.shown_triangles() {
+        match self.shown_triangles_with(hide_parts) {
             None => pick(&ctx, screen),
             Some(shown) => pick_filtered(&ctx, screen, &shown),
         }

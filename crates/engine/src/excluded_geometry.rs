@@ -66,11 +66,21 @@ impl Session {
             .collect()
     }
 
+    /// The names of [`Session::hidden_parts`]: what a stored stroke or path keeps, because a part keeps its name when a reimport reorders the parts
+    pub(crate) fn hidden_part_names(&self) -> BTreeSet<String> {
+        self.hidden_parts().into_iter().filter_map(|part| self.mesh.submeshes.get(part)).map(|part| part.name.clone()).collect()
+    }
+
     /// Which triangles the 3D view shows while painting: not those of hidden texture sets or of
     /// [`Session::hidden_parts`]. None when it shows every triangle.
     pub fn shown_triangles(&self) -> Option<impl Fn(u32) -> bool + '_> {
+        self.shown_triangles_with(true)
+    }
+
+    /// [`Session::shown_triangles`], with `hide_parts` false for a view that draws the parts of [`Session::hidden_parts`] too (the Render and Bake modes)
+    pub(crate) fn shown_triangles_with(&self, hide_parts: bool) -> Option<impl Fn(u32) -> bool + '_> {
         let sets = &self.doc.project.texture_sets;
-        let hidden_parts = self.hidden_parts();
+        let hidden_parts = if hide_parts { self.hidden_parts() } else { BTreeSet::new() };
         if sets.iter().all(|set| set.visible) && hidden_parts.is_empty() {
             return None;
         }

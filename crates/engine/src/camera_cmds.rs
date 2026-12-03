@@ -8,7 +8,7 @@ use texturecraft_core::Camera;
 use texturecraft_geom::OrbitCamera;
 use texturecraft_geom::glam::{Quat, Vec2, Vec3};
 
-use crate::commands::{CommandSpec, always, bad, f32p, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp, u64p};
 use crate::tool_cmds::viewport_of;
 use crate::{Result, Session, cmd};
 
@@ -102,7 +102,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_cameras,
             |s, _| step_camera(s, -1)
         ),
-        cmd!("viewport.focusAt", "Focus depth of field here", [], None, "{x, y (viewport pixels), viewport?: [w, h]}", always, focus_at),
+        cmd!("viewport.focusAt", "Focus depth of field here", [], None, "{x, y (viewport pixels), viewport?: [w, h], everyPart?: also hit the parts Hide/ignore excluded geometry hides, as the Render and Bake views show them}", always, focus_at),
     ]
 }
 
@@ -357,7 +357,8 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
 fn focus_at(s: &mut Session, p: &Value) -> Result<Value> {
     let (Some(x), Some(y)) = (f32p(p, "x"), f32p(p, "y")) else { return Err(bad("viewport.focusAt", "`x` and `y` (viewport pixels) are required")) };
     let vp = viewport_of(s, p);
-    let hit = s.pick(Vec2::new(x, y), vp).ok_or_else(|| bad("viewport.focusAt", "no mesh under that point"))?;
+    // The Render and Bake views draw the parts Hide/ignore excluded geometry hides, so a pick there passes `everyPart`
+    let hit = s.pick_with(Vec2::new(x, y), vp, !boolp(p, "everyPart").unwrap_or(false)).ok_or_else(|| bad("viewport.focusAt", "no mesh under that point"))?;
     let depth = (hit.pos - s.camera.eye()).dot(s.camera.forward()).max(1e-4);
     s.doc.project.display.dof.focus_distance = depth;
     s.revision = s.revision.wrapping_add(1);
