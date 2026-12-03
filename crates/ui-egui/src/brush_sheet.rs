@@ -178,13 +178,15 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
 fn projection_rows(sheet: &mut PropertySheet<'_>, brush: &mut BrushSettings, tokens: &Tokens) {
     let alignment_name = |alignment: Alignment| {
         match alignment {
-            Alignment::Tangent => tr("Tangent | Wrap"),
             Alignment::Camera => tr("Camera"),
+            Alignment::Tangent => tr("Tangent | Wrap"),
+            Alignment::Planar => tr("Tangent | Planar"),
+            Alignment::Uv => tr("UV"),
         }
         .to_owned()
     };
     let picture = |painter: &Painter, rect: Rect, alignment: Alignment| alignment_picture(painter, rect, alignment, tokens);
-    let (picked, _) = sheet.dropdown(tr("Alignment"), brush.alignment, &[Alignment::Tangent, Alignment::Camera], alignment_name, Some(&picture));
+    let (picked, _) = sheet.dropdown(tr("Alignment"), brush.alignment, &Alignment::ALL, alignment_name, Some(&picture));
     if let Some(alignment) = picked {
         brush.alignment = alignment;
     }

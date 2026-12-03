@@ -89,7 +89,11 @@ const ALIGNMENT_INSET: f32 = 2.0;
 /// The middle share of the surface the stamp covers
 const STAMP_SPAN_SHARE: f32 = 0.6;
 
-/// How an Alignment lays the stamp on a curved surface: bent along it (Tangent | Wrap) or flat towards the view (Camera)
+/// Where a Tangent | Planar stroke starts across the surface, as a share of its half width
+const PLANAR_START_SHARE: f32 = -0.3;
+
+/// How an Alignment lays the stamp on a curved surface: bent along it (Tangent | Wrap), flat on the tangent where the stroke
+/// starts (Tangent | Planar), flat towards the view (Camera) or laid out flat in the texture under the surface (UV)
 pub(crate) fn alignment_picture(painter: &Painter, rect: Rect, alignment: Alignment, tokens: &Tokens) {
     let rect = rect.shrink(ALIGNMENT_INSET);
     let bulge = rect.height() * SURFACE_BULGE_SHARE;
@@ -107,6 +111,14 @@ pub(crate) fn alignment_picture(painter: &Painter, rect: Rect, alignment: Alignm
             let top = surface_y(0.0) - lift;
             vec![pos2(point(-STAMP_SPAN_SHARE, 0.0).x, top), pos2(point(STAMP_SPAN_SHARE, 0.0).x, top)]
         }
+        Alignment::Planar => {
+            let start = point(PLANAR_START_SHARE, lift);
+            let half_span = STAMP_SPAN_SHARE * rect.width() * 0.5;
+            // The surface's slope at the start, in points down per point right
+            let slope = 4.0 * bulge * PLANAR_START_SHARE / rect.width();
+            vec![pos2(start.x - half_span, start.y - slope * half_span), pos2(start.x + half_span, start.y + slope * half_span)]
+        }
+        Alignment::Uv => vec![pos2(point(-STAMP_SPAN_SHARE, 0.0).x, rect.bottom()), pos2(point(STAMP_SPAN_SHARE, 0.0).x, rect.bottom())],
     };
     painter.add(Shape::line(stamp, Stroke::new(TICK_WIDTH, tokens.accent)));
 }

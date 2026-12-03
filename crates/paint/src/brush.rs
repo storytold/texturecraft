@@ -22,6 +22,29 @@ pub enum Alignment {
     Tangent,
     /// Facing the camera (stable on noisy geometry).
     Camera,
+    /// Flat on the tangent plane where the stroke starts, kept for the whole stroke.
+    Planar,
+    /// Along the surface, turned to the texture's UV axes instead of the camera.
+    Uv,
+}
+
+impl Alignment {
+    /// The modes in the order the brush settings list them
+    pub const ALL: [Alignment; 4] = [Alignment::Camera, Alignment::Tangent, Alignment::Planar, Alignment::Uv];
+
+    /// The id `tool.brush` takes and reports
+    pub fn id(self) -> &'static str {
+        match self {
+            Alignment::Camera => "camera",
+            Alignment::Tangent => "tangent",
+            Alignment::Planar => "planar",
+            Alignment::Uv => "uv",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Alignment> {
+        Alignment::ALL.into_iter().find(|alignment| alignment.id() == id)
+    }
 }
 
 /// The stamp shape (multiplied by the hardness falloff).

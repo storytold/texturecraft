@@ -103,6 +103,8 @@ pub struct Stroke {
     lazy: Option<Vec2>,
     count: u32,
     last_dir: Option<Vec3>,
+    /// The surface normal where the stroke started, which a Planar stroke keeps
+    plane_normal: Option<Vec3>,
     /// Every stamp emitted so far (for replay, inspect and tests).
     pub stamps: Vec<Stamp>,
 }
@@ -111,12 +113,41 @@ fn rand01(n: u32, k: u32) -> f32 {
     pcg3d(n, k, 0x5EED)[0] as f32 / u32::MAX as f32
 }
 
+/// The texture's up direction (towards smaller v, as the 2D view shows it) on triangle `triangle`, in world space
+fn uv_up(mesh: &Mesh, triangle: u32) -> Option<Vec3> {
+    let [a, b, c] = mesh.tri(triangle as usize)?;
+    let (position_a, position_b, position_c) = (*mesh.positions.get(a)?, *mesh.positions.get(b)?, *mesh.positions.get(c)?);
+    let (uv_a, uv_b, uv_c) = (*mesh.uvs.get(a)?, *mesh.uvs.get(b)?, *mesh.uvs.get(c)?);
+    let (edge_b, edge_c) = (position_b - position_a, position_c - position_a);
+    let (uv_edge_b, uv_edge_c) = (uv_b - uv_a, uv_c - uv_a);
+
+    // Solve the edges for the direction of growing v; only the determinant's sign matters for tiny UV triangles
+    let determinant = uv_edge_b.x * uv_edge_c.y - uv_edge_c.x * uv_edge_b.y;
+    if determinant == 0.0 {
+        return None;
+    }
+
+    let along_v = (edge_c * uv_edge_b.x - edge_b * uv_edge_c.x) * determinant.signum();
+    (-along_v).try_normalize()
+}
+
 impl Stroke {
     pub fn new(settings: &BrushSettings, mesh: &Mesh) -> Stroke {
         let s = settings.sanitized();
         let (lo, hi) = mesh.bounds();
         let diag = (hi - lo).length().max(1e-4);
-        Stroke { radius: s.size * diag, settings: s, center: (lo + hi) * 0.5, last: None, dist: 0.0, lazy: None, count: 0, last_dir: None, stamps: Vec::new() }
+        Stroke {
+            radius: s.size * diag,
+            settings: s,
+            center: (lo + hi) * 0.5,
+            last: None,
+            dist: 0.0,
+            lazy: None,
+            count: 0,
+            last_dir: None,
+            plane_normal: None,
+            stamps: Vec::new(),
+        }
     }
 
     /// Feed a pointer position (pixels) with pen pressure (1 for a mouse). Returns new stamps.
@@ -216,17 +247,22 @@ impl Stroke {
             }
         };
 
-        // Frame: the normal, and an up direction from the camera or the stroke's path
+        // Frame: the normal, and an up direction from the camera, the texture or the stroke's path
         let normal = match settings.alignment {
-            Alignment::Tangent => hit.nrm,
+            Alignment::Tangent | Alignment::Uv => hit.nrm,
             Alignment::Camera => -ctx.camera.forward(),
+            Alignment::Planar => *self.plane_normal.get_or_insert(hit.nrm),
         };
         let camera_up = {
             let forward = ctx.camera.forward();
             let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
             right.cross(forward)
         };
-        let up_source = if settings.follow_path { self.last_dir.unwrap_or(camera_up) } else { camera_up };
+        let base_up = match settings.alignment {
+            Alignment::Uv => uv_up(ctx.mesh, hit.tri).unwrap_or(camera_up),
+            Alignment::Tangent | Alignment::Camera | Alignment::Planar => camera_up,
+        };
+        let up_source = if settings.follow_path { self.last_dir.unwrap_or(base_up) } else { base_up };
         let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
         let unturned_tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
 
@@ -346,6 +382,39 @@ mod tests {
         assert_eq!(st.len(), 1);
         assert!((st[0].center.length() - 1.0).abs() < 0.01);
         assert!((st[0].tangent.dot(st[0].normal)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn planar_keeps_the_start_plane_and_uv_turns_to_the_texture_axes() {
+        let (mut mesh, bvh, camera) = ctx_parts();
+
+        // Swapped UVs put the texture's up along the sphere's latitudes, across the camera's up
+        mesh.uvs.iter_mut().for_each(|uv| *uv = Vec2::new(uv.y, uv.x));
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
+        let stroke_stamps = |alignment: Alignment| {
+            let mut stroke = Stroke::new(&BrushSettings { alignment, ..BrushSettings::default() }, &mesh);
+            for step in 0..=40 {
+                stroke.add(&ctx, Vec2::new(150.0 + step as f32 * 2.5, 200.0), 1.0);
+            }
+            stroke.stamps
+        };
+        let north_alignment = |stamp: &Stamp| stamp.bitangent.dot((Vec3::Y - stamp.normal * stamp.normal.dot(Vec3::Y)).normalize()).abs();
+
+        let wrapped = stroke_stamps(Alignment::Tangent);
+        let planar = stroke_stamps(Alignment::Planar);
+        let uv = stroke_stamps(Alignment::Uv);
+        assert!(wrapped.len() > 2 && planar.len() == wrapped.len() && uv.len() == wrapped.len(), "{} {} {}", wrapped.len(), planar.len(), uv.len());
+
+        // Wrap turns with the curved surface; Planar keeps the first stamp's plane
+        let (first, last) = (wrapped[0].normal, wrapped[wrapped.len() - 1].normal);
+        assert!(first.dot(last) < 0.95, "the stroke crosses a curve: {first} {last}");
+        assert!(planar.iter().all(|stamp| stamp.normal == planar[0].normal));
+        assert_eq!(planar[0].normal, first, "the plane is the surface's where the stroke starts");
+
+        // The camera's up runs along the meridians; the texture's up runs across them, towards smaller v
+        let texture_up = |stamp: &Stamp| stamp.bitangent.dot(stamp.normal.cross(Vec3::Y).normalize());
+        assert!(wrapped.iter().all(|stamp| north_alignment(stamp) > 0.9));
+        assert!(uv.iter().all(|stamp| texture_up(stamp) > 0.9), "{:?}", uv.iter().map(texture_up).collect::<Vec<_>>());
     }
 
     #[test]
