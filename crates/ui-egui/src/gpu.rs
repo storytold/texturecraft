@@ -3493,6 +3493,64 @@ pub(crate) mod tests {
         }
     }
 
+    /// Resume previous stroke and Ignore stencil mask also hold for strokes the GPU brush paints
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_held_stroke_keys_work_on_the_gpu_brush() {
+        use texturecraft_engine::StrokeHold;
+
+        /// Texture size of the test plane
+        const SIZE: u32 = 128;
+
+        let Some(gpu) = Headless::for_required_tests() else { return };
+        let mut s = Session::new_project("GPU hold keys", primitives::plane(1.0, 1), "builtin:plane", None, SIZE).unwrap();
+        s.camera.set_angles(0.0, 1.45);
+        s.camera.ortho = true;
+        s.camera.distance = 1.8;
+        s.viewport = Vec2::splat(400.0);
+        let layer = s.selected_layer().unwrap();
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "solo": true, "color": [1.0, 0.0, 0.0]})).unwrap();
+        execute(&mut s, "tool.brush", &json!({"size": 4, "hardness": 100})).unwrap();
+        let mut black = Vec::new();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut black), image::ImageFormat::Png).unwrap();
+        let stencil = s.import_resource_bytes("black.png", black).unwrap();
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        link.brush_device = Some(brush.clone());
+
+        let painted = |s: &Session, screen: Vec2| {
+            let uv = s.pick(screen, s.viewport).unwrap().uv * SIZE as f32;
+            s.doc.pixels.layer(layer, Channel::BaseColor).is_some_and(|image| image.get(uv.x as u32, uv.y as u32)[3] > 0)
+        };
+        let mut stroke = |s: &mut Session, screen: Vec2, hold: StrokeHold| {
+            // The layers show on the GPU before its brush takes the stroke
+            let scene = link.sync(s, None, None, 0, 0.0);
+            {
+                let Headless { renderer, device, queue, .. } = &mut *brush.0.lock().unwrap();
+                let (_, errors, _) = scene.apply_display(renderer, device, queue);
+                assert!(errors.is_empty(), "{errors:?}");
+            }
+
+            s.brush_device = link.brush_device(s);
+            s.stroke_hold = hold;
+            s.begin_stroke(screen, s.viewport, 1.0).unwrap();
+            assert!(s.device_stroke().is_some(), "the GPU brush paints the stroke");
+            s.end_stroke().unwrap();
+        };
+        let (start, end) = (Vec2::new(150.0, 200.0), Vec2::new(250.0, 200.0));
+
+        stroke(&mut s, start, StrokeHold { ignore_stencil: true, ..Default::default() });
+
+        assert!(painted(&s, start), "the black stencil is left out");
+        assert!(!painted(&s, (start + end) * 0.5), "the first stroke is a single dab");
+
+        stroke(&mut s, end, StrokeHold { resume: true, ignore_stencil: true });
+
+        assert!(painted(&s, (start + end) * 0.5), "the resumed stroke runs on from where the last one ended");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn projection_session(size: u32, mask_view: bool) -> (Session, LayerId) {
         let mut session = Session::new_project("GPU projection", primitives::plane(1.0, 1), "builtin:plane", None, size).unwrap();
