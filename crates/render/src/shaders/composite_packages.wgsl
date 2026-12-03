@@ -2,6 +2,8 @@
 
 const FIRST_EXTENDED_EFFECT: u32 = 128u;
 const END_EXTENDED_EFFECT: u32 = 192u;
+// Reserved just past the packages' effects: a gamma corrected mask's sRGB decode (MASK_SRGB_DECODE_OPCODE in gpu_composite_packages.rs)
+const MASK_SRGB_DECODE_OPCODE: u32 = 192u;
 const POINT_OPCODES_START: u32 = 128u;
 const POINT_OPCODES_END: u32 = 144u;
 const STACK_OPCODES_START: u32 = 144u;

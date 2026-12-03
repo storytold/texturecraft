@@ -403,6 +403,9 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row_height));
     let row = ui.interact(rect, ui.scope_id().with(("layer_row", layer.id.0)), Sense::click_and_drag());
     row.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, highlighted, &layer.name));
+    if layer.locked {
+        ui.ctx().accesskit_node_builder(row.id, |node| node.set_description(tr("Locked")));
+    }
     if app.layer_panel.reveal == Some(layer.id) {
         app.layer_panel.reveal = None;
         row.scroll_to_me(None);
@@ -612,10 +615,11 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     x = mask_rect.right() + THUMBNAIL_GAP;
 
     // Name (or rename editor) with the quieter subtitle under it
-    let (name_rect, show_blend) = layer_name_layout(rect, x);
-    // A locked layer shows a lock at the right end of the name; a click unlocks it
-    let mut name_rect = name_rect;
-    if layer.locked && name_rect.width() >= MIN_NAME_WIDTH + LOCK_ICON_SIZE {
+    let (mut name_rect, show_blend) = layer_name_layout(rect, x);
+
+    // A locked layer shows a lock at the right end of the name, which gives way first when the
+    // row is narrow; a click unlocks it
+    if layer.locked && name_rect.width() >= LOCK_ICON_SIZE {
         let lock = Rect::from_center_size(
             pos2(name_rect.right() - LOCK_ICON_SIZE * 0.5, rect.center().y - NAME_LINE_GAP - LOCK_ICON_SIZE * 0.5),
             vec2(LOCK_ICON_SIZE, LOCK_ICON_SIZE),
@@ -629,6 +633,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
             app.run("layer.lock", json!({"layer": layer.id.0, "locked": false}));
         }
     }
+
     let show_name = name_rect.width() >= MIN_NAME_WIDTH;
     if !show_name {
         row.clone().on_hover_text(&layer.name);

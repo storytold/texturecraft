@@ -73,14 +73,26 @@ fn a_locked_layer_refuses_strokes_on_its_mask_and_an_instance_of_it_too() {
     let layer = add(&mut s, "layer.add.paint", json!({"name": "Paint"}));
     execute(&mut s, "mask.add.black", &Value::Null).unwrap();
     execute(&mut s, "layer.lock", &json!({"layer": layer.0, "locked": true})).unwrap();
-    assert!(stroke(&mut s).is_err(), "the mask of a locked layer is locked");
+    assert!(stroke(&mut s).is_err_and(|error| error.to_string().contains("locked")), "the mask of a locked layer is locked");
 
     // An instance paints its source's mask
     execute(&mut s, "layer.lock", &json!({"layer": layer.0, "locked": false})).unwrap();
     let instance = add(&mut s, "layer.instance", json!({"layer": layer.0}));
     execute(&mut s, "layer.select", &json!({"layer": instance.0, "target": "mask"})).unwrap();
     execute(&mut s, "layer.lock", &json!({"layer": layer.0, "locked": true})).unwrap();
-    assert!(stroke(&mut s).is_err(), "painting the instance paints the locked source");
+    assert!(stroke(&mut s).is_err_and(|error| error.to_string().contains("locked")), "painting the instance paints the locked source");
+}
+
+#[test]
+fn a_locked_folder_refuses_strokes_on_the_layers_in_it() {
+    let mut s = session();
+    let layer = add(&mut s, "layer.add.paint", json!({"name": "Paint"}));
+    let folder = add(&mut s, "layer.group", json!({"layer": layer.0}));
+    execute(&mut s, "layer.lock", &json!({"layer": folder.0})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": layer.0})).unwrap();
+    assert!(!s.doc.project.layer(layer).unwrap().locked, "the layer itself is not locked");
+    let error = stroke(&mut s).expect_err("a stroke on a layer in a locked folder is refused");
+    assert!(error.to_string().contains("locked"), "{error}");
 }
 
 #[test]
@@ -158,8 +170,18 @@ fn export_channels_writes_the_layer_alone_one_file_per_channel() {
     let color = image::open(dir.join("wall_baseColor.png")).unwrap().into_rgb16();
     assert_eq!(color.dimensions(), (RESOLUTION, RESOLUTION));
     let g = &s.caches[0].gbuf;
+    let width = g.width;
     let covered = (0..g.width * g.height).find(|&i| g.tri[i as usize] != texturecraft_engine::geom::NO_TRI).unwrap();
-    let pixel = color.get_pixel(covered % g.width, covered / g.width).0;
+    let pixel = color.get_pixel(covered % width, covered / width).0;
+    assert!(pixel[0] > 60000 && pixel[1] < 1000 && pixel[2] < 1000, "{pixel:?}");
+
+    // A folder writes its own composite alone, one file per channel: the red layer it holds
+    // under the green one
+    let folder = add(&mut s, "layer.group", json!({"layer": layer.0}));
+    let done = execute(&mut s, "layer.exportChannels", &json!({"layer": folder.0, "path": dir.join("folder.png").display().to_string()})).unwrap();
+    assert_eq!(done["files"].as_array().unwrap().len(), s.doc.project.layer(folder).unwrap().channels.len(), "{done}");
+    let color = image::open(dir.join("folder_baseColor.png")).unwrap().into_rgb16();
+    let pixel = color.get_pixel(covered % width, covered / width).0;
     assert!(pixel[0] > 60000 && pixel[1] < 1000 && pixel[2] < 1000, "{pixel:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

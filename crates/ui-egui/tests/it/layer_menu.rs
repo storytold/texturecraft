@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::core::LayerId;
 use texturecraft_engine::geom::primitives;
@@ -60,6 +60,8 @@ fn lock_layer_locks_the_row_and_its_lock_icon_unlocks() {
     h.get_by_label("Lock layer").click();
     h.run_steps(3);
     assert!(layer(&h, id).locked);
+    let row = h.get_by_role_and_label(egui::accesskit::Role::ListItem, LAYER).accesskit_node().description();
+    assert_eq!(row.as_deref(), Some("Locked"), "the row says it is locked");
 
     h.get_by_label("Unlock layer").click();
     h.run_steps(3);

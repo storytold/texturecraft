@@ -541,8 +541,8 @@ fn scalar_filter(op: Operation, x: f32) -> f32 {
             return select(0.0, 1.0, passes);
         }
 
-        case 192u: {
-            // A gamma corrected mask (MASK_SRGB_DECODE_OPCODE): sRGB to linear as texturecraft_texel::srgb_to_linear
+        case MASK_SRGB_DECODE_OPCODE: {
+            // A gamma corrected mask: sRGB to linear as texturecraft_texel::srgb_to_linear
             let v = clamp(x, 0.0, 1.0);
             return select(pow((v + 0.055) / 1.055, 2.4), v / 12.92, v <= 0.04045);
         }

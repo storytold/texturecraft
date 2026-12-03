@@ -74,8 +74,6 @@ const NEIGHBOURHOOD_OPCODE: u32 = 36;
 const COMPARE_OPCODE: u32 = 37;
 const COLOR_SELECTION_OPCODE: u32 = 38;
 const NOOP_EFFECT_OPCODE: u32 = 39;
-/// The last mask operation of a gamma corrected mask: the mask value from sRGB to linear
-const MASK_SRGB_DECODE_OPCODE: u32 = 192;
 const UV_TILE_PROJECTION: u32 = 10;
 const MASK_STAGE: u32 = 1 << 31;
 const GENERATOR_STAGE: u32 = 1 << 30;
@@ -647,7 +645,7 @@ fn compile_mask(
     // A gamma corrected mask decodes its finished value from sRGB, after every effect and anchor
     // (the black and white backgrounds alone decode to themselves)
     if mask.gamma_corrected && effects.len() > first {
-        effects.push(Operation { ids: [0, MASK_SRGB_DECODE_OPCODE, 0, 0], low: [0.0, 0.0, 0.0, 1.0], ..Operation::zeroed() });
+        effects.push(Operation { ids: [0, packages::MASK_SRGB_DECODE_OPCODE, 0, 0], low: [0.0, 0.0, 0.0, 1.0], ..Operation::zeroed() });
     }
     Ok(if mask.background == MaskBackground::White { 1.0 } else { 0.0 })
 }

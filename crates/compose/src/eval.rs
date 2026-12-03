@@ -5587,7 +5587,9 @@ fn cut_below(project: &Project, owner: LayerId, effect: LayerId) -> Option<(Proj
     layer.visible = true;
     let in_mask = match layer.mask.as_mut().and_then(|mask| mask.effects.iter().position(|entry| entry.id == effect).map(|index| (mask, index))) {
         Some((mask, effect_index)) => {
+            // The effect reads the mask values before a gamma corrected mask's final decode
             mask.enabled = true;
+            mask.gamma_corrected = false;
             mask.effects.truncate(effect_index);
             true
         }

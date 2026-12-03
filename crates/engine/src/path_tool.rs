@@ -442,6 +442,7 @@ fn path_ref(s: &Session, cmd: &str, p: &Value) -> Result<(LayerId, usize, PathSh
 fn edit_path(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.edit";
     let (eid, index, shape) = path_ref(s, CMD, p)?;
+    s.check_path_unlocked(eid)?;
     let paint = read_paint(&shape)?;
 
     s.finish_path()?;
@@ -461,6 +462,7 @@ fn edit_path(s: &mut Session, p: &Value) -> Result<Value> {
 fn remove_path(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.remove";
     let (eid, index, _) = path_ref(s, CMD, p)?;
+    s.check_path_unlocked(eid)?;
     s.edit("Remove path", |s| {
         if let Some(Effect { kind: EffectKind::Path(shapes), .. }) = s.doc.project.effect_mut(eid)
             && index < shapes.len()
@@ -724,6 +726,7 @@ impl Session {
                 if self.path_draft.is_some() {
                     self.cancel_path();
                 } else {
+                    self.check_path_unlocked(effect)?;
                     self.edit_merging(
                         &crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string()),
                         self.tool.path.edited,
@@ -1094,6 +1097,7 @@ impl Session {
     /// Replace path `index` of sublayer `eid` (append when out of range) and repaint the
     /// sublayer. Returns what painting that path reported, with the sublayer and index.
     fn put_path(&mut self, eid: LayerId, index: usize, shape: PathShape) -> Result<Value> {
+        self.check_path_unlocked(eid)?;
         let index = match self.doc.project.effect_mut(eid) {
             Some(Effect { kind: EffectKind::Path(shapes), .. }) => match shapes.get_mut(index) {
                 Some(slot) => {

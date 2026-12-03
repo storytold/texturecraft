@@ -57,17 +57,21 @@ impl Session {
     /// Resolve what a stroke on the selected layer paints into, creating the mask paint effect
     /// when painting a mask. Must run inside the stroke's history snapshot.
     fn paint_target(&mut self) -> Result<PaintTarget> {
-        let id = self.selected_layer().ok_or_else(|| EngineError::Other("select a layer to paint on".into()))?;
-        if let Some(locked) = self.locked_error(id) {
-            return Err(locked);
-        }
+        let selected = self.selected_layer().ok_or_else(|| EngineError::Other("select a layer to paint on".into()))?;
 
         // Painting an instance paints its source unless its own mask overrides the mask
         let p = &self.doc.project;
-        let id = if self.target == StackTarget::Mask { p.mask_owner(id) } else { p.content_layer(id).map_or(id, |l| l.id) };
+        let id = if self.target == StackTarget::Mask { p.mask_owner(selected) } else { p.content_layer(selected).map_or(selected, |l| l.id) };
 
-        // An instance paints its source: a locked source refuses too
-        if let Some(locked) = self.locked_error(id) {
+        // A locked layer, or a layer in a locked folder, refuses paint: the selected layer and the
+        // layer receiving the paint (an instance's source, or the selected effect's owner). A path
+        // repaint targets its own sublayer whatever is selected, so only that owner counts there.
+        let receiver = match self.target {
+            StackTarget::Effect(e) => p.effect(e).map_or(id, |(owner, _)| owner),
+            _ => id,
+        };
+        let receivers = if self.painting_paths { vec![receiver] } else { vec![selected, receiver] };
+        if let Some(locked) = receivers.into_iter().find_map(|layer| self.locked_error(layer)) {
             return Err(locked);
         }
         match self.target {

@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use texturecraft_core::LayerId;
+use texturecraft_core::project::MAX_DEPTH;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands::strp;
@@ -16,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Lock layer",
             ["Layers"],
             None,
-            "{layer?, locked?: bool (default: toggle)} → {locked}. A locked layer refuses paint strokes and fills on its content and its mask (the quick mask is not part of the layer); everything else still edits it",
+            "{layer?, locked?: bool (default: toggle)} → {locked}. A locked layer refuses paint strokes, fills, new paths and path edits or removals on its content and its mask, and so do the layers in a locked folder (the quick mask is not part of the layer); everything else still edits it",
             has_layer,
             lock
         ),
@@ -68,10 +69,33 @@ fn gamma_corrected(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 impl Session {
-    /// The error a paint stroke on layer `id` gets when the layer is locked.
+    /// The error a paint stroke on layer `id` gets when the layer, or a folder holding it, is
+    /// locked.
     pub(crate) fn locked_error(&self, id: LayerId) -> Option<EngineError> {
-        let layer = self.doc.project.layers.get(&id).filter(|l| l.locked)?;
-        Some(EngineError::Other(format!("\"{}\" is locked: unlock it to paint on it", layer.name)))
+        let project = &self.doc.project;
+        let mut at = Some(id);
+        for _ in 0..=MAX_DEPTH {
+            let current = at?;
+            if let Some(layer) = project.layers.get(&current).filter(|l| l.locked) {
+                let text = if current == id {
+                    format!("\"{}\" is locked: unlock it to paint on it", layer.name)
+                } else {
+                    format!("the folder \"{}\" is locked: unlock it to paint on the layers in it", layer.name)
+                };
+                return Some(EngineError::Other(text));
+            }
+            at = project.locate(current).and_then(|(_, parent, _)| parent);
+        }
+        None
+    }
+
+    /// Refuse an edit of the paths of path sublayer `effect` when the layer holding it is locked.
+    pub(crate) fn check_path_unlocked(&self, effect: LayerId) -> Result<()> {
+        let owner = self.doc.project.effect(effect).map(|(owner, _)| owner);
+        match owner.and_then(|owner| self.locked_error(owner)) {
+            Some(locked) => Err(locked),
+            None => Ok(()),
+        }
     }
 }
 
@@ -130,6 +154,7 @@ fn render_alone(s: &mut Session, ts: usize, id: LayerId, opts: &texturecraft_for
     use texturecraft_compose::{BakedMaps, Composite, Inputs, composite_tiles, solo_project};
     use texturecraft_formats::ExportInput;
 
+    // The layer alone, over the current composite inputs
     s.update();
     let view = solo_project(&s.doc.project, id, false).ok_or_else(|| bad("layer.exportChannels", "the layer is not in a stack"))?;
     let cache = s.caches.get(ts).ok_or_else(|| EngineError::Other(format!("no texture set {ts}")))?;
@@ -147,10 +172,14 @@ fn render_alone(s: &mut Session, ts: usize, id: LayerId, opts: &texturecraft_for
         images: &s.images,
         bounds: s.mesh.bounds(),
     };
+
+    // Composite the covered tiles and pad them like a texture export
     let set = view.texture_set(ts).map_err(|e| EngineError::Other(e.to_string()))?;
     let mut composite = Composite { block_scales: inputs.block_scales.clone(), ..Composite::with_size(&set.channel_list(), cache.size.0, cache.size.1) };
     composite_tiles(&inputs, &mut composite, &cache.covered_tiles);
     cache.dilation.apply_to_tiles(&mut composite, &cache.covered_tiles);
+
+    // One file per map, named after the mesh
     let coverage = cache.gbuf.coverage_mask();
     let seams = crate::session::padding_seams(&s.mesh, set, &cache.gbuf);
     let mesh_name =
