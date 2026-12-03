@@ -1267,6 +1267,15 @@ fn export_channels_files(app: &mut TextureCraftApp, layer: &Layer) {
             let Some(path) = paths.first() else { return };
             let Some(done) = app.run("layer.exportChannels", json!({"layer": lid, "path": path.display().to_string()})) else { return };
             let count = done.get("files").and_then(Value::as_array).map_or(0, Vec::len);
+
+            // The export's warnings go to the log, each once, as the texture export does
+            let mut shown: Vec<&str> = Vec::new();
+            for warning in done.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                if !shown.contains(&warning) {
+                    shown.push(warning);
+                    app.session.log.warn("MapExporter", warning);
+                }
+            }
             app.toast(trf("Saved {count} channel images", &[("count", &count)]), false);
         },
     );

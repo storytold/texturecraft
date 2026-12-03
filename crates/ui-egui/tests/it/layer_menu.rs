@@ -97,3 +97,25 @@ fn export_channels_writes_one_image_per_channel_where_the_dialog_answered() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn export_channels_logs_the_warnings_the_export_returns() {
+    let (mut h, _) = harness(false);
+    let file = temp_file("warnings", "wall.pgm");
+    let answer = file.clone();
+    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
+    open_menu(&mut h);
+    h.get_by_label("Export channels to files").click();
+    h.run_steps(4);
+
+    let warnings: Vec<String> = h
+        .state()
+        .session
+        .log
+        .iter()
+        .filter(|entry| entry.source == "MapExporter" && entry.level == texturecraft_engine::LogLevel::Warning)
+        .map(|entry| entry.message.clone())
+        .collect();
+    assert!(warnings.iter().any(|warning| warning.contains("luminance")), "the export's warning reaches the log: {warnings:?}");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}

@@ -1808,6 +1808,9 @@ fn filter_region(
 
                     generator_maps = mask_stack.effects.get(index).map(|effect| effect.maps.clone()).unwrap_or_default();
                     mask_stack.effects.truncate(index);
+
+                    // The filter reads the mask values before a gamma corrected mask's final decode; the finished mask decodes the filtered field once
+                    mask_stack.gamma_corrected = false;
                     mask_stack.start = start;
                     mask = Some(mask_stack);
                 }

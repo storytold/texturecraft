@@ -45,6 +45,11 @@ pub fn specs() -> Vec<CommandSpec> {
 fn lock(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, "layer.lock", p)?;
     let now = boolp(p, "locked").unwrap_or(!s.doc.project.layer(id)?.locked);
+
+    // A stroke under way finishes first: it commits without looking at the lock, and cancelling it restores the document from before the lock
+    if s.stroke_active() && now != s.doc.project.layer(id)?.locked {
+        s.end_stroke()?;
+    }
     let label = if now { "Lock layer" } else { "Unlock layer" };
     s.edit(label, |s| {
         s.doc.project.layer_mut(id)?.locked = now;
@@ -115,8 +120,8 @@ fn export_channels(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let stem = path.file_stem().and_then(|n| n.to_str()).map(sanitize_file_stem).unwrap_or_else(|| "layer".into());
 
-    // One map per channel the layer holds
-    let layer = s.doc.project.layer(id)?;
+    // One map per channel the layer draws: an instance holds none of its own and draws its source's
+    let layer = s.doc.project.content_layer(id).ok_or_else(|| bad("layer.exportChannels", "the layer has no content to export"))?;
     let maps: Vec<MapSpec> = layer
         .channels
         .keys()

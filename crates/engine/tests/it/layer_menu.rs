@@ -139,6 +139,43 @@ fn a_gamma_corrected_mask_converts_its_grey_values_to_linear() {
     assert_eq!(undone.values, plain.values, "plain grey values again");
 }
 
+#[test]
+fn a_gamma_corrected_mask_is_converted_once_after_a_neighbourhood_filter() {
+    let mut s = session();
+    let layer = add(&mut s, "layer.add.fill", json!({"color": [1.0, 1.0, 1.0]}));
+    execute(&mut s, "mask.add.black", &Value::Null).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"value": 0.5})).unwrap();
+    execute(&mut s, "effect.add.filter", &json!({"target": "mask", "filter": "blur", "radius": 2})).unwrap();
+    execute(&mut s, "mask.gammaCorrected", &json!({"layer": layer.0})).unwrap();
+    s.update();
+
+    // The blurred 0.5 reads as 0.5 inside the island, which then converts once, not before and after the blur
+    let level = s.mask_bitmaps(layer, false).unwrap().remove(0).values.iter().copied().fold(0.0f32, f32::max);
+    let expected = texturecraft_engine::texel::srgb_to_linear(0.5);
+    assert!((level - expected).abs() < 1e-3, "{level} vs {expected}");
+}
+
+#[test]
+fn locking_while_a_stroke_is_active_finishes_the_stroke_and_keeps_the_lock() {
+    let mut s = session();
+    let layer = add(&mut s, "layer.add.paint", json!({"name": "Paint"}));
+    execute(&mut s, "tool.material", &json!({"material": "copper"})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"size": 60, "hardness": 100})).unwrap();
+    let blank = base_colors(&s);
+    let viewport = s.viewport;
+    s.begin_stroke(Vec2::new(150.0, 200.0), viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(250.0, 200.0), 1.0);
+
+    execute(&mut s, "layer.lock", &json!({"layer": layer.0})).unwrap();
+    assert!(!s.stroke_active(), "the stroke ended before the lock");
+
+    // Cancelling (Esc, quick mask) finds no stroke whose snapshot would remove the lock
+    s.cancel_stroke();
+    assert!(s.doc.project.layer(layer).unwrap().locked, "still locked");
+    s.update();
+    assert_ne!(base_colors(&s), blank, "the stroke that began before the lock was kept");
+}
+
 fn temp_dir(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("texturecraft-layer-channels-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -183,6 +220,24 @@ fn export_channels_writes_the_layer_alone_one_file_per_channel() {
     let color = image::open(dir.join("folder_baseColor.png")).unwrap().into_rgb16();
     let pixel = color.get_pixel(covered % width, covered / width).0;
     assert!(pixel[0] > 60000 && pixel[1] < 1000 && pixel[2] < 1000, "{pixel:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_channels_of_an_instance_writes_the_channels_of_its_source() {
+    let mut s = session();
+    let source = add(&mut s, "layer.add.fill", json!({"name": "Red", "color": [1.0, 0.0, 0.0], "roughness": 0.25}));
+    let instance = add(&mut s, "layer.instance", json!({"layer": source.0}));
+    assert!(s.doc.project.layer(instance).unwrap().channels.is_empty(), "an instance holds no channels of its own");
+    let dir = temp_dir("instance");
+    let done = execute(&mut s, "layer.exportChannels", &json!({"layer": instance.0, "path": dir.join("copy.png").display().to_string()})).unwrap();
+    assert_eq!(done["files"].as_array().unwrap().len(), s.doc.project.layer(source).unwrap().channels.len(), "{done}");
+    assert!(dir.join("copy_baseColor.png").exists() && dir.join("copy_roughness.png").exists());
+    let color = image::open(dir.join("copy_baseColor.png")).unwrap().into_rgb16();
+    let g = &s.caches[0].gbuf;
+    let covered = (0..g.width * g.height).find(|&i| g.tri[i as usize] != texturecraft_engine::geom::NO_TRI).unwrap();
+    let pixel = color.get_pixel(covered % g.width, covered / g.width).0;
+    assert!(pixel[0] > 60000 && pixel[1] < 1000 && pixel[2] < 1000, "the instance writes its source's red: {pixel:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
