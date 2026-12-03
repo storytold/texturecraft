@@ -608,6 +608,8 @@ pub struct Session {
     pub view_image: Option<String>,
     /// The layer shown alone in the viewport (not saved, not in the history; see [`crate::solo`]).
     pub solo: Option<crate::Solo>,
+    /// Hide/ignore excluded geometry is on (not saved, not in the history; see [`Session::hidden_parts`])
+    pub hide_excluded_geometry: bool,
     /// The live bake preview while the app bakes (see [`crate::bake_preview`]).
     pub bake_preview: Option<crate::bake_preview::BakePreview>,
     /// The latest bake, map by map (the Baking Log)
@@ -633,6 +635,8 @@ pub struct Session {
     pub(crate) painting_paths: bool,
     /// Materials excluded by the stored path being repainted
     pub(crate) path_hidden_materials: BTreeSet<usize>,
+    /// Mesh parts (indices into the mesh's submeshes) excluded by the stored path being repainted
+    pub(crate) path_hidden_parts: BTreeSet<usize>,
     /// A path sublayer as last painted, so a repaint skips the paths an edit didn't reach.
     pub(crate) path_cache: Option<crate::path_tool::PathCache>,
     /// Tiles painted since `render_paths` cleared it (the footprint of one path).
@@ -717,6 +721,7 @@ impl Session {
             view: ViewMode::Material,
             view_image: None,
             solo: None,
+            hide_excluded_geometry: false,
             bake_preview: None,
             bake_log: Default::default(),
             viewport: Vec2::new(1280.0, 800.0),
@@ -731,6 +736,7 @@ impl Session {
             quick_mask: Default::default(),
             painting_paths: false,
             path_hidden_materials: BTreeSet::new(),
+            path_hidden_parts: BTreeSet::new(),
             path_cache: None,
             path_tiles: Default::default(),
             path_draft: None,

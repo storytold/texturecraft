@@ -1181,6 +1181,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         camera: app.session.camera,
         shade: Shade { highlight: drop_highlight(app, ui, &response), set_hover, ..shade(app) },
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
+        hidden_parts: app.session.hidden_parts().into_iter().collect(),
         overlay: crate::symmetry::scene_overlay(app, ui, rect),
     };
     add_callback(app, ui, rect, frame, sync);
@@ -2426,6 +2427,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         camera: app.session.camera,
         shade: shade(app),
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
+        // The same parts as the 3D view, so both views share one shadow map; the 2D view still draws them
+        hidden_parts: app.session.hidden_parts().into_iter().collect(),
         overlay: Vec::new(),
     };
     add_callback(app, ui, rect, frame, sync);
@@ -2879,6 +2882,7 @@ mod tests {
             camera: app.session.camera,
             shade: Shade::default(),
             visible: vec![true],
+            hidden_parts: Vec::new(),
             overlay: Vec::new(),
         };
         let output = ctx.run_ui(Default::default(), |ui| {

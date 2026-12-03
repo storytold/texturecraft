@@ -133,6 +133,7 @@ impl Gpu {
             camera,
             shade: shade(s),
             visible: s.doc.project.texture_sets.iter().map(|t| t.visible).collect(),
+            hidden_parts: s.hidden_parts().into_iter().collect(),
             overlay: Vec::new(),
         };
         self.h.render(&frame)

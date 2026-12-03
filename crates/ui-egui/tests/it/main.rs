@@ -51,6 +51,7 @@ mod generator_bake_note;
 mod generator_panel;
 mod generator_picker;
 mod help_menu_664;
+mod hide_excluded_geometry;
 mod high_poly_loading;
 mod history_panel;
 mod import_resources;

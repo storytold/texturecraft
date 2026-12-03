@@ -79,11 +79,11 @@ pub fn paint_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
 
 /// Width of `view_buttons`, so the bar knows when to move them into the scrolling strip
 fn view_buttons_width(button_size: f32, spacing: f32) -> f32 {
-    // Two icons, three dropdowns, one separator and the five gaps between them
-    2.0 * button_size + 3.0 * icon_dropdown_button_width(button_size) + BAR_SEPARATOR_WIDTH + 5.0 * spacing
+    // Three icons, three dropdowns, one separator and the six gaps between them
+    3.0 * button_size + 3.0 * icon_dropdown_button_width(button_size) + BAR_SEPARATOR_WIDTH + 6.0 * spacing
 }
 
-/// View buttons in a right-to-left layout: the layout, then the camera type, then the screenshot and UV checker
+/// View buttons in a right-to-left layout: the layout, then the camera type, then hide/ignore excluded geometry, the screenshot and UV checker
 fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let button_size = ui.spacing().interact_size.y;
 
@@ -99,6 +99,15 @@ fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         }
         if icon_button(ui, ic::CAMERA, tr("Screenshot of the viewport"), false, button_size).clicked() {
             app.toast(tr("Use the control channel or `texturecraft-cli render` for screenshots"), false);
+        }
+        let label = tr("Hide/ignore excluded geometry");
+        let tooltip = format!(
+            "{}\n{}",
+            tip(&app.ui.keymap, label, "viewport.hideExcludedGeometry"),
+            tr("Hides geometry excluded in the geometry mask. While enabled, brush strokes paint through geometry.")
+        );
+        if icon_button_without_tooltip(ui, ic::EYE_SLASH, label, app.session.hide_excluded_geometry, button_size).on_hover_text(tooltip).clicked() {
+            app.run("viewport.hideExcludedGeometry", json!({}));
         }
     });
     ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_WIDTH));

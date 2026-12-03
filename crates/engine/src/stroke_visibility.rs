@@ -15,9 +15,9 @@ pub(crate) struct StrokeVisibility {
 impl Session {
     pub(crate) fn stroke_visibility(&mut self, viewport: Vec2) -> (Arc<Bvh>, Arc<EyeDepth>) {
         let view = if self.painting_paths {
-            StrokeView::with_hidden_materials(self.camera, viewport, self.path_hidden_materials.clone())
+            StrokeView::with_hidden_materials(self.camera, viewport, self.path_hidden_materials.clone()).hiding_parts(self.path_hidden_parts.clone())
         } else {
-            StrokeView::capture(self.camera, viewport, &self.doc.project.texture_sets)
+            StrokeView::capture(self.camera, viewport, &self.doc.project.texture_sets).hiding_parts(self.hidden_parts())
         };
         let cached = self.stroke_visibility.as_ref().filter(|scene| scene.mesh_id == self.mesh_id);
         if let Some(scene) = cached.filter(|scene| scene.view == view) {

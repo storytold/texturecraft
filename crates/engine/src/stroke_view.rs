@@ -11,27 +11,30 @@ pub(crate) struct StrokeView {
     pub(crate) camera: OrbitCamera,
     pub(crate) size: (u32, u32),
     hidden_materials: BTreeSet<usize>,
+    /// Mesh parts (indices into `Mesh::submeshes`) hidden by Hide/ignore excluded geometry; older strokes were painted with every part
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden_parts: BTreeSet<usize>,
 }
 
-/// Material lookup in mesh order, with the same first range taking priority as `Mesh::material_of`.
-fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>) -> Vec<bool> {
+/// Material and part lookup in mesh order, with the same first range taking priority as `Mesh::material_of`.
+fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<usize>) -> Vec<bool> {
     let mut shown = vec![!hidden_materials.contains(&0); mesh.triangle_count()];
-    for submesh in mesh.submeshes.iter().rev() {
+    for (part, submesh) in mesh.submeshes.iter().enumerate().rev() {
         let start = submesh.start.div_ceil(3) as usize;
         let end = (submesh.start.saturating_add(submesh.count).div_ceil(3) as usize).min(shown.len());
         if let Some(range) = shown.get_mut(start..end) {
-            range.fill(!hidden_materials.contains(&submesh.material));
+            range.fill(!hidden_materials.contains(&submesh.material) && !hidden_parts.contains(&part));
         }
     }
     shown
 }
 
-pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &BTreeSet<usize>) -> Arc<Bvh> {
-    if hidden_materials.is_empty() {
+pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<usize>) -> Arc<Bvh> {
+    if hidden_materials.is_empty() && hidden_parts.is_empty() {
         return full_bvh.clone();
     }
 
-    let shown = visible_triangle_mask(mesh, hidden_materials);
+    let shown = visible_triangle_mask(mesh, hidden_materials, hidden_parts);
     Arc::new(Bvh::new_filtered(mesh, |triangle| shown.get(triangle).copied().unwrap_or(false)))
 }
 
@@ -42,7 +45,12 @@ impl StrokeView {
 
     pub(crate) fn with_hidden_materials(camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> Self {
         let size = ((viewport.x / 2.0).max(64.0) as u32, (viewport.y / 2.0).max(64.0) as u32);
-        Self { camera, size, hidden_materials }
+        Self { camera, size, hidden_materials, hidden_parts: BTreeSet::new() }
+    }
+
+    /// This view with mesh parts `hidden_parts` (indices into `Mesh::submeshes`) left out as well
+    pub(crate) fn hiding_parts(self, hidden_parts: BTreeSet<usize>) -> Self {
+        Self { hidden_parts, ..self }
     }
 
     pub(crate) fn hidden_materials(sets: &[texturecraft_core::TextureSet]) -> BTreeSet<usize> {
@@ -63,12 +71,12 @@ impl StrokeView {
     /// Identical triangle selection for cursor rays, exact occlusion and camera depth.
     pub(crate) fn visibility(&self, mesh: &Mesh, full_bvh: &Arc<Bvh>, previous: Option<(&Self, &Arc<Bvh>)>) -> (Arc<Bvh>, EyeDepth) {
         let (width, height) = self.size;
-        if self.hidden_materials.is_empty() {
+        if self.hidden_materials.is_empty() && self.hidden_parts.is_empty() {
             (full_bvh.clone(), EyeDepth::render(mesh, &self.camera, width, height))
         } else {
-            let shown = visible_triangle_mask(mesh, &self.hidden_materials);
+            let shown = visible_triangle_mask(mesh, &self.hidden_materials, &self.hidden_parts);
             let include = |triangle| shown.get(triangle).copied().unwrap_or(false);
-            let existing = previous.filter(|(view, _)| self.hidden_materials == view.hidden_materials);
+            let existing = previous.filter(|(view, _)| (&self.hidden_materials, &self.hidden_parts) == (&view.hidden_materials, &view.hidden_parts));
             let bvh = existing.map_or_else(|| Arc::new(Bvh::new_filtered(mesh, include)), |(_, bvh)| bvh.clone());
             (bvh, EyeDepth::render_filtered(mesh, &self.camera, width, height, include))
         }

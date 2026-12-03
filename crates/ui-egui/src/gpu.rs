@@ -1629,6 +1629,7 @@ pub(crate) mod tests {
             camera: s.camera,
             shade: Default::default(),
             visible: vec![true],
+            hidden_parts: Vec::new(),
             overlay: Vec::new(),
         };
         drop(ViewCallback { frame, sync: Mutex::new(Some(out)), rect: egui::Rect::ZERO, lost: gpu.lost.clone() });
@@ -1718,6 +1719,7 @@ pub(crate) mod tests {
             camera: s.camera,
             shade: Shade { view_mode: 1, channel: 0, ..Default::default() },
             visible: vec![true],
+            hidden_parts: Vec::new(),
             overlay: vec![],
         };
         for size in [1024, 2048] {
@@ -3705,6 +3707,7 @@ pub(crate) mod tests {
             camera: s.camera,
             shade: Shade { view_mode: 1, channel: 0, ..Default::default() },
             visible: vec![true],
+            hidden_parts: Vec::new(),
             overlay: vec![],
         };
         let mut draw = |s: &mut Session| {
