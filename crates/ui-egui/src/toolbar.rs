@@ -323,9 +323,10 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             ui.separator();
             let lazy_on = brush.lazy > 0.0;
             if icon_button(ui, ic::SCRIBBLE, tr("Lazy mouse"), lazy_on, button_size).clicked() {
-                brush.lazy = if lazy_on { 0.0 } else { texturecraft_engine::tool_cmds::DEFAULT_LAZY_DISTANCE_PX };
+                app.run("tool.toggleLazyMouse", serde_json::Value::Null);
             }
             if lazy_on {
+                let brush = &mut app.session.tool.brush;
                 let mut distance = brush.lazy;
                 if bar_slider(ui, tr("Distance"), &mut distance, LAZY_DISTANCE_RANGE_PX, NARROW_SLIDER_WIDTH).changed() {
                     brush.lazy = distance;

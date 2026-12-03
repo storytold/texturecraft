@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             ["Tools"],
             Some("L"),
             "{} — turns symmetry off, or on with the saved axes (mirroring on X when none is set)",
-            always,
+            mirrors_strokes,
             toggle_symmetry
         ),
         cmd!(
@@ -82,7 +82,7 @@ pub fn specs() -> Vec<CommandSpec> {
             ["Tools"],
             Some("D"),
             "{} — turns the lazy mouse off, or on with the default distance",
-            always,
+            follows_pointer,
             toggle_lazy_mouse
         ),
         cmd!(
@@ -500,7 +500,17 @@ fn paints_mask(session: &Session) -> std::result::Result<(), String> {
 }
 
 /// Pixels the pointer leads the brush when the lazy mouse is switched on
-pub const DEFAULT_LAZY_DISTANCE_PX: f32 = 20.0;
+const DEFAULT_LAZY_DISTANCE_PX: f32 = 20.0;
+
+/// The selected tool mirrors what it paints, so it has the Symmetry switch
+fn mirrors_strokes(session: &Session) -> std::result::Result<(), String> {
+    if session.tool.tool.uses_symmetry() { Ok(()) } else { Err("the selected tool has no symmetry".into()) }
+}
+
+/// The selected tool paints along the pointer, so it has the lazy mouse
+fn follows_pointer(session: &Session) -> std::result::Result<(), String> {
+    if session.tool.tool.uses_lazy_mouse() { Ok(()) } else { Err("the selected tool has no lazy mouse".into()) }
+}
 
 fn toggle_symmetry(session: &mut Session, _: &Value) -> Result<Value> {
     let symmetry = &mut session.tool.brush.symmetry;
@@ -514,6 +524,7 @@ fn toggle_symmetry(session: &mut Session, _: &Value) -> Result<Value> {
             symmetry.x = true;
         }
     }
+
     session.revision = session.revision.wrapping_add(1);
 
     Ok(json!({ "symmetryOn": session.tool.brush.symmetry.any() }))
@@ -522,6 +533,7 @@ fn toggle_symmetry(session: &mut Session, _: &Value) -> Result<Value> {
 fn toggle_lazy_mouse(session: &mut Session, _: &Value) -> Result<Value> {
     let brush = &mut session.tool.brush;
     brush.lazy = if brush.lazy > 0.0 { 0.0 } else { DEFAULT_LAZY_DISTANCE_PX };
+
     session.revision = session.revision.wrapping_add(1);
 
     Ok(json!({ "lazy": session.tool.brush.lazy }))

@@ -1,6 +1,7 @@
-//! Shift+click in the 3D view paints a straight line from the model point where the last stroke ended, also after the camera moved
+//! Shift+click in the 3D view paints a straight line from the model point where the last stroke ended, also after the camera moved,
+//! and a held Resume previous stroke key tells the next stroke to start there
 
-use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use serde_json::json;
 use texturecraft_engine::Tool;
@@ -139,4 +140,20 @@ fn opening_another_project_drops_the_anchor() {
     harness.run_steps(2);
     let session = &harness.state().session;
     assert!(anchor(&harness).and_then(|point| point.position_for(session)).is_none());
+}
+
+#[test]
+fn holding_the_resume_key_over_the_3d_view_resumes_the_next_stroke() {
+    let mut harness = view_3d_app();
+
+    harness.event(Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+
+    let held = harness.state().session.stroke_hold;
+    assert!(held.resume && !held.ignore_stencil, "A is Resume previous stroke: {held:?}");
+
+    harness.event(Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+
+    assert!(!harness.state().session.stroke_hold.resume, "released, the next stroke starts at the pointer");
 }

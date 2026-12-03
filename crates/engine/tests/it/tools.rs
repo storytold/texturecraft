@@ -322,12 +322,61 @@ fn a_resumed_stroke_continues_from_where_the_last_one_ended() {
 }
 
 #[test]
+fn a_stroke_that_leaves_the_mesh_is_resumed_from_its_last_point_on_the_mesh() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 150.0, 200.0);
+    execute(&mut s, "tool.stroke", &json!({"points": [[250.0, 150.0], [395.0, 10.0]]})).unwrap();
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[250.0, 250.0]], "resume": true})).unwrap();
+
+    assert!(red(color_at(&s, 250.0, 200.0)), "paint runs on from where the stroke left the mesh");
+    assert!(!red(color_at(&s, 200.0, 225.0)), "not from the stroke before it");
+}
+
+/// Base color of the composite at texture coordinates `uv`
+fn color_at_uv(s: &Session, uv: [f32; 2]) -> [f32; 3] {
+    s.caches[0].composite.value(Channel::BaseColor, (uv[0] * RES) as u32, (uv[1] * RES) as u32)
+}
+
+#[test]
+fn a_resumed_stroke_in_the_2d_view_continues_from_where_the_last_one_ended() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    execute(&mut s, "tool.strokeUv", &json!({"points": [[0.2, 0.5]]})).unwrap();
+
+    assert!(!red(color_at_uv(&s, [0.35, 0.5])), "the last stroke is a single dab");
+
+    execute(&mut s, "tool.strokeUv", &json!({"points": [[0.5, 0.5]], "resume": true})).unwrap();
+
+    assert!(red(color_at_uv(&s, [0.35, 0.5])), "paint runs from where the last stroke ended to the new point");
+}
+
+/// A stencil of one flat color, as an imported image resource
+fn flat_stencil(s: &mut Session, rgba: [u8; 4]) -> String {
+    let mut png = Vec::new();
+    image::RgbaImage::from_fn(8, 8, |_, _| image::Rgba(rgba)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    s.import_resource_bytes("stencil.png", png).unwrap()
+}
+
+#[test]
+fn the_projection_tool_paints_through_its_stencil_while_the_stencil_is_ignored() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [255, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    execute(&mut s, "tool.projection", &Value::Null).unwrap();
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[200.0, 200.0]], "ignoreStencil": true})).unwrap();
+
+    assert!(red(color_at(&s, 200.0, 200.0)), "the stencil image is projected");
+}
+
+#[test]
 fn an_ignored_stencil_does_not_shape_the_stroke() {
     let mut s = session();
     paint_red(&mut s, 6.0);
-    let mut black = Vec::new();
-    image::RgbaImage::from_fn(8, 8, |_, _| image::Rgba([0, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut black), image::ImageFormat::Png).unwrap();
-    let stencil = s.import_resource_bytes("black.png", black).unwrap();
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
     execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
 
     dab(&mut s, 200.0, 200.0);

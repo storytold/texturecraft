@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
@@ -246,6 +246,16 @@ impl Tool {
         matches!(self, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone)
     }
 
+    /// The tools that paint or fill symmetry copies
+    pub fn uses_symmetry(self) -> bool {
+        self.uses_lazy_mouse() || self == Tool::PolygonFill
+    }
+
+    /// The tools that paint along the pointer, which the lazy mouse can trail
+    pub fn uses_lazy_mouse(self) -> bool {
+        matches!(self, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone | Tool::Path)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Tool::Paint => "Paint",
@@ -333,7 +343,7 @@ pub struct StencilState {
     /// Overlay opacity in the viewport (display only).
     pub opacity: f32,
     /// The viewport leaves the stencil out while a stroke is painted (display only).
-    #[serde(default)]
+    #[serde(default, rename = "hideWhilePainting")]
     pub hide_while_painting: bool,
 }
 
@@ -536,6 +546,8 @@ pub(crate) struct ActiveStroke {
     pub device: Option<Box<dyn crate::brush_device::DeviceStroke>>,
     pub device_uv_stamps: Vec<texturecraft_paint::UvStamp>,
     pub(crate) replay: Option<crate::stroke_replay::PaintPlacement>,
+    /// 3D strokes: the last point the stroke reached on the mesh
+    pub surface_end: Option<Vec3>,
 }
 
 /// History labels that name a layer, a path number or a smart mask: the UI translates the
@@ -1288,6 +1300,9 @@ impl Session {
 
         // Layers picked together belong to the stack they were picked in
         self.multi.clear();
+
+        // The restored document doesn't hold the last stroke, so there is no end to resume from
+        self.last_stroke_end = None;
         self.invalidate_changed(other);
 
         // An undone add or duplicate takes the selected effect away

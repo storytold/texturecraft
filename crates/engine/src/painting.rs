@@ -16,7 +16,7 @@ use crate::brush_device::{BrushTiles, DeviceStroke, DeviceStrokePreview, Project
 use crate::session::{
     ActiveStroke, CloneFrom, DisplayStrokeEnd, QUICK_MASK_STROKE_LABEL, ReleasedDab, Session, StackTarget, Tool, history_label, next_mesh_id, stroke_template,
 };
-use crate::stroke_end::StrokeEnd;
+use crate::stroke_end::{StrokeEnd, StrokeEndPoint};
 use crate::stroke_replay::{PaintPlacement, RecordedPaint, StrokeReplays, WorldPaint, record_sample, record_uv_dabs};
 use crate::uv_stroke_state::{UV_STAMP_BATCH, UvStrokeState};
 use crate::uv_symmetry::UvMirror;
@@ -433,6 +433,7 @@ impl Session {
             device,
             device_uv_stamps: Vec::new(),
             replay,
+            surface_end: None,
         });
         Ok(())
     }
@@ -511,13 +512,18 @@ impl Session {
         Ok(self.continue_stroke(screen, pressure))
     }
 
-    /// Where a resumed 3D stroke starts, in viewport pixels: the last stroke's end as the camera sees it now.
-    fn resume_start(&self, viewport: Vec2) -> Option<Vec2> {
+    /// The end of the last stroke on this mesh and texture set, while the resume key is held
+    fn resumed_end(&self) -> Option<StrokeEndPoint> {
         if !self.stroke_hold.resume {
             return None;
         }
 
-        let StrokeEnd::Surface(end) = self.last_stroke_end? else { return None };
+        self.last_stroke_end?.point_for(self.mesh_id, self.ts())
+    }
+
+    /// Where a resumed 3D stroke starts, in viewport pixels: the last stroke's end as the camera sees it now.
+    fn resume_start(&self, viewport: Vec2) -> Option<Vec2> {
+        let StrokeEndPoint::Surface(end) = self.resumed_end()? else { return None };
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
         let ndc = self.camera.project(end, aspect)?;
 
@@ -526,9 +532,9 @@ impl Session {
 
     /// Where a resumed 2D view stroke starts: the end of the last stroke in the 2D view.
     fn resume_start_uv(&self) -> Option<Vec2> {
-        match self.last_stroke_end {
-            Some(StrokeEnd::Texture(end)) if self.stroke_hold.resume => Some(end),
-            _ => None,
+        match self.resumed_end()? {
+            StrokeEndPoint::Texture(end) => Some(end),
+            StrokeEndPoint::Surface(_) => None,
         }
     }
 
@@ -608,7 +614,14 @@ impl Session {
         let material = self.doc.project.texture_sets.get(st.ts).map(|t| t.material).unwrap_or(0);
         let ctx = PickCtx { mesh: &self.mesh, bvh: &st.bvh, camera: &st.camera, viewport: st.viewport };
         let stamps = st.stroke.add(&ctx, screen, pressure);
-        let hit = st.stroke.last_hit().is_some();
+        let last_hit = st.stroke.last_hit();
+        let hit = last_hit.is_some();
+
+        // A pointer off the mesh keeps the last point the stroke reached on it
+        if let Some(on_mesh) = last_hit {
+            st.surface_end = Some(on_mesh.pos);
+        }
+
         if stamps.is_empty() {
             return hit;
         }
@@ -856,10 +869,12 @@ impl Session {
         let brush_tile = self.tile_demand(None).brush;
         let Some(mut stroke) = self.stroke.take() else { return Ok(()) };
 
-        // A stroke that ended off the mesh leaves the earlier end to resume from
-        let end_in_texture = stroke.uv.and_then(|progress| progress.last).map(StrokeEnd::Texture);
-        let end_on_surface = stroke.stroke.last_hit().map(|hit| StrokeEnd::Surface(hit.pos));
-        self.last_stroke_end = end_in_texture.or(end_on_surface).or(self.last_stroke_end);
+        // A stroke that ended off the mesh resumes from the last point it reached on the mesh
+        let end_in_texture = stroke.uv.and_then(|progress| progress.last).map(StrokeEndPoint::Texture);
+        let end_on_surface = stroke.surface_end.map(StrokeEndPoint::Surface);
+        if let Some(end) = end_in_texture.or(end_on_surface) {
+            self.last_stroke_end = Some(StrokeEnd::new(self.mesh_id, stroke.ts, end));
+        }
 
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
         if stroke.canvas.dirty.is_empty() {
