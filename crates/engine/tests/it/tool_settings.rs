@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use texturecraft_engine::geom::glam::Vec3;
-use texturecraft_engine::paint::{BrushAlpha, SizeSpace};
+use texturecraft_engine::paint::{Alignment, BrushAlpha, JitterAxis, JitterDistribution, SizeSpace};
 use texturecraft_engine::{CloneFrom, CloneSource, Session, ToolSettings, execute, sample_session};
 
 fn another_project() -> Session {
@@ -147,6 +147,34 @@ fn restored_stencil_and_smudge_settings_use_the_tool_limits() {
     assert_eq!(session.tool.smudge_strength, 1.0);
     let look = session.tool.stencil_look;
     assert_eq!((look.center, look.scale, look.opacity, look.rotation), ([-4.0, 4.0], 0.01, 0.0, 345.0));
+}
+
+#[test]
+fn tool_brush_sets_and_reports_the_jitter_alignment_and_size_space_choices() {
+    let mut session = another_project();
+
+    for (alignment, expected) in [("planar", Alignment::Planar), ("uv", Alignment::Uv)] {
+        let reported = execute(
+            &mut session,
+            "tool.brush",
+            &json!({"jitterAxis": "single", "jitterDistribution": "gaussian", "alignment": alignment, "sizeSpace": "texture"}),
+        )
+        .unwrap();
+
+        let brush = &session.tool.brush;
+        assert_eq!(
+            (brush.jitter_axis, brush.jitter_distribution, brush.alignment, brush.size_space),
+            (JitterAxis::Single, JitterDistribution::Gaussian, expected, SizeSpace::Texture)
+        );
+        assert_eq!(
+            (&reported["jitterAxis"], &reported["jitterDistribution"], &reported["alignment"], &reported["sizeSpace"]),
+            (&json!("single"), &json!("gaussian"), &json!(alignment), &json!("texture"))
+        );
+    }
+
+    let before = session.tool.brush.clone();
+    assert!(execute(&mut session, "tool.brush", &json!({"jitterAxis": "diagonal"})).is_err());
+    assert_eq!(session.tool.brush, before, "a bad value changes nothing");
 }
 
 #[test]

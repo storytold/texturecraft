@@ -324,3 +324,36 @@ fn overflowing_contents_do_not_push_resets_outside_the_panel() {
         assert_eq!(*harness.state(), 1, "overflowing contents must not block the reset");
     }
 }
+
+/// The dropdown whose row is named `row`
+fn dropdown<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, row: &str) -> egui_kittest::Node<'tree> {
+    harness
+        .query_all_by_role(egui::Role::ComboBox)
+        .find(|node| node.accesskit_node().description().as_deref() == Some(row))
+        .unwrap_or_else(|| panic!("no {row} dropdown"))
+}
+
+/// Opens the Projection band's dropdown named `row`, checks its entries in order, and picks `choice`
+fn pick_in_dropdown(harness: &mut Harness<'_, TextureCraftApp>, row: &str, entries: &[&str], choice: &str) {
+    dropdown(harness, row).scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    dropdown(harness, row).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    let listed: Vec<String> = harness.query_all_by_role(egui::Role::ListBoxOption).filter_map(|node| node.accesskit_node().label()).collect();
+    assert_eq!(listed, entries, "the {row} entries in order");
+
+    harness.get_by_role_and_label(egui::Role::ListBoxOption, choice).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn the_alignment_and_size_space_dropdowns_list_every_mode() {
+    let mut harness = app_with_brush(BrushSettings::default());
+
+    pick_in_dropdown(&mut harness, "Alignment", &["Camera", "Tangent | Wrap", "Tangent | Planar", "UV"], "UV");
+    assert_eq!(harness.state().session.tool.brush.alignment, Alignment::Uv);
+
+    pick_in_dropdown(&mut harness, "Size space", &["Object", "Viewport", "Texture"], "Texture");
+    assert_eq!(harness.state().session.tool.brush.size_space, SizeSpace::Texture);
+}

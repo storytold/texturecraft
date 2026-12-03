@@ -5,7 +5,8 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
 ## Paint in 3D
 
 - **Brushes** with size, flow, stroke opacity, spacing, hardness, angle and follow path; size,
-  angle, flow and position jitter (position on both axes or one, Gaussian or Uniform spread); tangent or camera alignment, angle fade, backface culling, lazy
+  angle, flow and position jitter (position on both axes or across the stroke only, Gaussian or Uniform spread); Camera, Tangent | Wrap,
+  Tangent | Planar or UV alignment; size measured on the Object, the Viewport or the Texture; angle fade, backface culling, lazy
   mouse, X/Y/Z mirror and radial symmetry (copies paint the far side too, and in the 2D view they land where the 3D
   copies would) and pen pressure in the 3D and 2D views (Windows Ink pens, and pens that send touch events in the browser, such as on
   tablets; on Linux, macOS and desktop browsers a pen works as a mouse for now).

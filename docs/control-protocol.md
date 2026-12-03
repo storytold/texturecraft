@@ -191,7 +191,7 @@ island whatever the mesh scale or zoom; `screenSpace` true or false still picks 
 `object`) and `stampDepth` (0.05..4). `sizePressure` (default `true`) lets pen pressure shrink the size towards
 `minSize`. Setting `sizePressure` to `false` removes pen-pressure scaling. In 3D, `jitterSize`
 still varies stamp size independently. `jitterAxis` (`both`, the default, or `single`) lets
-`jitterPosition` move a stamp across and along it, or across it only, and `jitterDistribution`
+`jitterPosition` move a stamp across and along it, or across the stroke only, and `jitterDistribution`
 (`uniform`, the default, or `gaussian`) sets how the jitters spread their values: evenly, or in a
 bell curve around the stroke.
 

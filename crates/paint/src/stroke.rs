@@ -45,6 +45,7 @@ pub fn pick_filtered(ctx: &PickCtx, screen: Vec2, filter: &dyn Fn(u32) -> bool) 
 }
 
 /// World radius of a stamp at `hit` under pen `pressure` 0..1: `object_radius` scaled by the view (Viewport) or the hit's UV density (Texture).
+/// Texture takes the material's density where the hit triangle has no UV area, and the object radius only without any.
 pub fn stamp_radius(settings: &BrushSettings, object_radius: f32, mesh: &Mesh, camera: &OrbitCamera, hit: &SurfaceHit, pressure: f32) -> f32 {
     // Keeps the viewport scale finite with the camera on its target
     const MIN_CAMERA_DISTANCE: f32 = 1e-4;
@@ -53,7 +54,10 @@ pub fn stamp_radius(settings: &BrushSettings, object_radius: f32, mesh: &Mesh, c
     match settings.size_space {
         SizeSpace::Object => radius,
         SizeSpace::Viewport => radius * (hit.pos.distance(camera.eye()) / camera.distance.max(MIN_CAMERA_DISTANCE)),
-        SizeSpace::Texture => mesh.triangle_uv_density(hit.tri as usize).map_or(radius, |density| settings.uv_stamp_radius(pressure) * density),
+        SizeSpace::Texture => mesh
+            .triangle_uv_density(hit.tri as usize)
+            .or_else(|| mesh.uv_density(hit.material))
+            .map_or(radius, |density| settings.uv_stamp_radius(pressure) * density),
     }
 }
 
@@ -126,8 +130,16 @@ fn rand01(n: u32, k: u32) -> f32 {
     pcg3d(n, k, 0x5EED)[0] as f32 / u32::MAX as f32
 }
 
-/// The texture's up direction (towards smaller v, as the 2D view shows it) on triangle `triangle`, in world space
-fn uv_up(mesh: &Mesh, triangle: u32) -> Option<Vec3> {
+/// The texture's axes on triangle `triangle` seen from the side `normal` points to
+struct UvFrame {
+    /// The texture's up direction (towards smaller v, as the 2D view shows it), in world space
+    up: Vec3,
+    /// Whether the triangle's UVs are a mirror image of the surface, as on a mirrored UV island
+    mirrored: bool,
+}
+
+/// The texture's axes on triangle `triangle`, None without UV area
+fn uv_frame(mesh: &Mesh, triangle: u32, normal: Vec3) -> Option<UvFrame> {
     let [a, b, c] = mesh.tri(triangle as usize)?;
     let (position_a, position_b, position_c) = (*mesh.positions.get(a)?, *mesh.positions.get(b)?, *mesh.positions.get(c)?);
     let (uv_a, uv_b, uv_c) = (*mesh.uvs.get(a)?, *mesh.uvs.get(b)?, *mesh.uvs.get(c)?);
@@ -141,7 +153,11 @@ fn uv_up(mesh: &Mesh, triangle: u32) -> Option<Vec3> {
     }
 
     let along_v = (edge_c * uv_edge_b.x - edge_b * uv_edge_c.x) * determinant.signum();
-    (-along_v).try_normalize()
+    let up = (-along_v).try_normalize()?;
+
+    // With u to the right and v down, as the 2D view shows them, growing u and v turn against the normal unless the island is mirrored
+    let mirrored = edge_b.cross(edge_c).dot(normal) * determinant > 0.0;
+    Some(UvFrame { up, mirrored })
 }
 
 impl Stroke {
@@ -267,22 +283,34 @@ impl Stroke {
             let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
             right.cross(forward)
         };
-        let base_up = match settings.alignment {
-            Alignment::Uv => uv_up(ctx.mesh, hit.tri).unwrap_or(camera_up),
-            Alignment::Tangent | Alignment::Camera | Alignment::Planar => camera_up,
+        let uv_frame = match settings.alignment {
+            Alignment::Uv => uv_frame(ctx.mesh, hit.tri, normal),
+            Alignment::Tangent | Alignment::Camera | Alignment::Planar => None,
         };
+        let base_up = uv_frame.as_ref().map_or(camera_up, |frame| frame.up);
         let up_source = if settings.follow_path { self.last_dir.unwrap_or(base_up) } else { base_up };
         let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
         let unturned_tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
 
         // Jitter: angle, size, position and flow
         let angle = (settings.angle + jitter(JITTER_ANGLE, settings.jitter_angle) * HALF_TURN_DEGREES).to_radians();
-        let turn = Quat::from_axis_angle(normal, angle);
-        let tangent = turn * unturned_tangent;
-        let bitangent = normal.cross(tangent);
+        let mirrored = uv_frame.is_some_and(|frame| frame.mirrored);
+
+        // A mirrored UV island shows the stamp mirrored in the texture: flip its frame and turn so the 2D view shows it as on any other island
+        let turn = Quat::from_axis_angle(normal, if mirrored { -angle } else { angle });
+        let turned_tangent = turn * unturned_tangent;
+        let bitangent = normal.cross(turned_tangent);
+        let tangent = if mirrored { -turned_tangent } else { turned_tangent };
         let jittered_radius = radius * (1.0 + jitter(JITTER_SIZE, settings.jitter_size)).max(MIN_JITTERED_SIZE);
-        let along_amount = if settings.jitter_axis == JitterAxis::Both { 1.0 } else { 0.0 };
-        let offset = (tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, along_amount)) * settings.jitter_position * radius;
+        let offset = match settings.jitter_axis {
+            JitterAxis::Both => tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, 1.0),
+            JitterAxis::Single => {
+                // Across the stroke's direction, whatever the stamp's turn; the first stamp has no direction yet
+                let across = self.last_dir.and_then(|direction| normal.cross(direction).try_normalize()).unwrap_or(unturned_tangent);
+                across * jitter(JITTER_ACROSS, 1.0)
+            }
+        } * settings.jitter_position
+            * radius;
         let flow = (settings.flow * (1.0 - jitter(JITTER_FLOW, settings.jitter_flow).abs())).clamp(0.0, 1.0);
 
         Stamp {
@@ -557,26 +585,30 @@ mod tests {
         assert_eq!(stroke.add(&ctx, Vec2::new(250.0, 180.0), 1.0).len(), 1);
     }
 
-    /// Where Position Jitter puts each stamp of a stroke relative to its unjittered place: (across, along) in stamp radii
-    fn position_jitter_offsets(axis: JitterAxis, distribution: JitterDistribution) -> Vec<(f32, f32)> {
+    /// Where Position Jitter puts each stamp of a stroke through the view's center along screen `direction`, relative to its
+    /// unjittered place: (across, along) the stroke in stamp radii, from the second stamp on (the first has no direction yet)
+    fn position_jitter_offsets(axis: JitterAxis, distribution: JitterDistribution, direction: Vec2) -> Vec<(f32, f32)> {
         let (mesh, bvh, camera) = ctx_parts();
         let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
         let stamps_with = |jitter_position: f32| {
             let settings = BrushSettings { spacing: 0.01, jitter_position, jitter_axis: axis, jitter_distribution: distribution, ..BrushSettings::default() };
             let mut stroke = Stroke::new(&settings, &mesh);
 
-            (0..=40).flat_map(|step| stroke.add(&ctx, Vec2::new(150.0 + step as f32 * 2.5, 200.0), 1.0)).collect::<Vec<_>>()
+            (0..=40).flat_map(|step| stroke.add(&ctx, Vec2::splat(200.0) + direction * (step as f32 * 2.5 - 50.0), 1.0)).collect::<Vec<_>>()
         };
         let (unjittered, jittered) = (stamps_with(0.0), stamps_with(1.0));
         assert_eq!(unjittered.len(), jittered.len());
         assert!(jittered.len() >= 100, "{} stamps", jittered.len());
 
         unjittered
-            .iter()
-            .zip(&jittered)
+            .windows(2)
+            .zip(&jittered[1..])
             .map(|(steady, moved)| {
-                let offset = moved.center - steady.center;
-                (offset.dot(moved.tangent) / moved.radius, offset.dot(moved.bitangent) / moved.radius)
+                let normal = steady[1].normal;
+                let path = steady[1].center - steady[0].center;
+                let along_path = (path - normal * normal.dot(path)).normalize();
+                let offset = moved.center - steady[1].center;
+                (offset.dot(normal.cross(along_path)) / moved.radius, offset.dot(along_path) / moved.radius)
             })
             .collect()
     }
@@ -586,19 +618,82 @@ mod tests {
         let spread = |values: Vec<f32>| (values.iter().map(|value| value * value).sum::<f32>() / values.len() as f32).sqrt();
         let across = |offsets: &[(f32, f32)]| offsets.iter().map(|offset| offset.0).collect::<Vec<_>>();
         let along = |offsets: &[(f32, f32)]| offsets.iter().map(|offset| offset.1).collect::<Vec<_>>();
+        let (horizontal, vertical) = (Vec2::X, Vec2::Y);
 
-        let both = position_jitter_offsets(JitterAxis::Both, JitterDistribution::Uniform);
-        let single = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Uniform);
-        let gaussian = position_jitter_offsets(JitterAxis::Both, JitterDistribution::Gaussian);
-
-        // Single keeps the stamp on the stroke along its length and moves it across exactly as Both does
+        // Both moves the stamps along the stroke too; Single only across it, whichever way the stroke runs (Follow Path off)
+        let both = position_jitter_offsets(JitterAxis::Both, JitterDistribution::Uniform, horizontal);
         assert!(spread(along(&both)) > 0.3);
-        assert!(spread(along(&single)) < 1e-4);
-        assert!(single.iter().zip(&both).all(|(single, both)| (single.0 - both.0).abs() < 1e-4));
+        for direction in [horizontal, vertical] {
+            let single = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Uniform, direction);
+            assert!(spread(across(&single)) > 0.3, "{direction}");
+            assert!(spread(along(&single)) < 0.1 * spread(across(&single)), "{direction}: {} along", spread(along(&single)));
+        }
 
         // Gaussian bunches the stamps nearer the stroke than Uniform and never passes the full amount
-        assert!(spread(across(&gaussian)) < 0.7 * spread(across(&both)));
-        assert!(gaussian.iter().all(|offset| offset.0.abs() <= 1.0 + 1e-4 && offset.1.abs() <= 1.0 + 1e-4));
+        let uniform = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Uniform, horizontal);
+        let gaussian = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Gaussian, horizontal);
+        assert!(spread(across(&gaussian)) < 0.7 * spread(across(&uniform)));
+        assert!(gaussian.iter().all(|offset| offset.0.hypot(offset.1) <= 1.0 + 1e-4));
+    }
+
+    /// The direction world vector `vector` on triangle `triangle` has in the texture
+    fn texture_direction(mesh: &Mesh, triangle: u32, vector: Vec3) -> Vec2 {
+        let [a, b, c] = mesh.tri(triangle as usize).unwrap();
+        let (edge_b, edge_c) = (mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]);
+        let (uv_edge_b, uv_edge_c) = (mesh.uvs[b] - mesh.uvs[a], mesh.uvs[c] - mesh.uvs[a]);
+
+        // The vector as a mix of the two edges, carried over to their UV edges
+        let (bb, bc, cc) = (edge_b.dot(edge_b), edge_b.dot(edge_c), edge_c.dot(edge_c));
+        let (vb, vc) = (vector.dot(edge_b), vector.dot(edge_c));
+        let determinant = bb * cc - bc * bc;
+        let (weight_b, weight_c) = ((vb * cc - vc * bc) / determinant, (vc * bb - vb * bc) / determinant);
+        (uv_edge_b * weight_b + uv_edge_c * weight_c).normalize()
+    }
+
+    #[test]
+    fn uv_alignment_shows_the_same_stamp_on_a_mirrored_uv_island() {
+        let (mesh, bvh, camera) = ctx_parts();
+        let camera = OrbitCamera { yaw: camera.yaw + 0.03, pitch: 0.05, ..camera };
+        let mut mirrored = mesh.clone();
+        mirrored.uvs.iter_mut().for_each(|uv| uv.x = 1.0 - uv.x);
+
+        // The first stamp of a turned UV-aligned brush, with its tangent and bitangent as the 2D view shows them
+        let stamp_on = |mesh: &Mesh| {
+            let ctx = PickCtx { mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
+            let mut stroke = Stroke::new(&BrushSettings { alignment: Alignment::Uv, angle: 30.0, ..BrushSettings::default() }, mesh);
+            let stamp = stroke.add(&ctx, Vec2::splat(200.0), 1.0)[0];
+            let triangle = pick(&ctx, Vec2::splat(200.0)).unwrap().tri;
+            (texture_direction(mesh, triangle, stamp.tangent), texture_direction(mesh, triangle, stamp.bitangent))
+        };
+
+        let (tangent, bitangent) = stamp_on(&mesh);
+        let (mirrored_tangent, mirrored_bitangent) = stamp_on(&mirrored);
+
+        // The unmirrored island keeps the stamp's frame: its tangent runs towards growing u
+        assert!(tangent.x > 0.0, "{tangent}");
+
+        // Equal up to the smooth normal leaning off the triangle; a mirrored stamp would turn the tangent around
+        assert!(tangent.distance(mirrored_tangent) < 1e-2, "{tangent} vs {mirrored_tangent}");
+        assert!(bitangent.distance(mirrored_bitangent) < 1e-2, "{bitangent} vs {mirrored_bitangent}");
+    }
+
+    #[test]
+    fn texture_size_on_a_triangle_without_uv_area_takes_the_material_density() {
+        let (mut mesh, _, camera) = ctx_parts();
+        let triangle = mesh.triangle_count() / 2;
+        let corners = mesh.tri(triangle).unwrap();
+        let collapsed = mesh.uvs[corners[0]];
+        corners.into_iter().for_each(|corner| mesh.uvs[corner] = collapsed);
+        let hit =
+            SurfaceHit { pos: mesh.positions[corners[0]], nrm: mesh.normals[corners[0]], tri: triangle as u32, uv: collapsed, material: 0, screen: Vec2::ZERO };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, ..BrushSettings::default() };
+        let object_radius = 100.0;
+        assert_eq!(mesh.triangle_uv_density(triangle), None);
+
+        let radius = stamp_radius(&settings, object_radius, &mesh, &camera, &hit, 1.0);
+
+        let material_radius = settings.uv_stamp_radius(1.0) * mesh.uv_density(0).unwrap();
+        assert!((radius / material_radius - 1.0).abs() < 1e-4, "{radius} vs {material_radius}");
     }
 
     #[test]
