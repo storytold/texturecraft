@@ -175,6 +175,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     if mode == crate::state::Mode::Rendering {
         crate::render_mode::show(app, ui, full);
+        corner_notices(app, ui, full, false);
     } else if app.render.is_active() {
         crate::render_mode::stop(app);
     }
@@ -212,6 +213,7 @@ fn empty_views(app: &mut TextureCraftApp, ui: &mut Ui) {
         // Nothing to click or drag, but still the window's canvas: Tab hides and shows the UI
         view_widget(ui, rect, if id == "v2d" { view_2d_id() } else { view_3d_id() }, Sense::focusable_noninteractive());
         ui.painter().rect_filled(rect, 0.0, tokens.viewport);
+        corner_notices(app, ui, rect, false);
         view_header(app, ui, rect, id);
     }
 }
@@ -599,20 +601,25 @@ fn view_header_rect(rect: Rect) -> Option<Rect> {
 const SOLO_NOTICE_OFFSET: egui::Vec2 = vec2(12.0, 12.0);
 const SOLO_NOTICE_TEXT_SIZE: f32 = 12.0;
 
-/// While a layer is soloed, a line in the view's corner says so: the view does not show the whole stack
-fn solo_notice(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
-    let Some(solo) = app.session.solo else { return };
-    let Some(layer) = app.session.doc.project.layers.get(&solo.layer) else { return };
-    let text = if solo.ignore_mask { trf("Solo: {layer} (mask ignored)", &[("layer", &layer.name)]) } else { trf("Solo: {layer}", &[("layer", &layer.name)]) };
+/// Lines in the view's corner for what the view does not show: a soloed layer (not the whole stack) and Pause Engine
+/// Computation (edits wait to be shown), one under the other
+fn corner_notices(app: &TextureCraftApp, ui: &Ui, rect: Rect, solo: bool) {
+    let solo = app.session.solo.filter(|_| solo).and_then(|solo| Some((solo, app.session.doc.project.layers.get(&solo.layer)?)));
+    let solo = solo.map(|(solo, layer)| {
+        if solo.ignore_mask { trf("Solo: {layer} (mask ignored)", &[("layer", &layer.name)]) } else { trf("Solo: {layer}", &[("layer", &layer.name)]) }
+    });
+    let paused = app.ui.engine_paused.then(|| tr("Engine paused").to_string());
     let tokens = Tokens::get(ui.ctx());
-    ui.painter_at(rect).text(
-        rect.left_top() + SOLO_NOTICE_OFFSET,
-        egui::Align2::LEFT_TOP,
-        text,
-        egui::FontId::proportional(SOLO_NOTICE_TEXT_SIZE),
-        tokens.warning,
-    );
+    let painter = ui.painter_at(rect);
+    let mut at = rect.left_top() + SOLO_NOTICE_OFFSET;
+    for text in solo.into_iter().chain(paused) {
+        painter.text(at, egui::Align2::LEFT_TOP, text, egui::FontId::proportional(SOLO_NOTICE_TEXT_SIZE), tokens.warning);
+        at.y += NOTICE_ROW_HEIGHT;
+    }
 }
+
+/// Distance between two corner notice lines
+const NOTICE_ROW_HEIGHT: f32 = SOLO_NOTICE_TEXT_SIZE + 2.0;
 
 /// The camera and view pickers at the top of a view, left out when the view is too narrow to hold them
 fn view_header(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, id: &str) {
@@ -1256,7 +1263,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     if app.ui.mode == crate::state::Mode::Baking {
         crate::bake_mode::bake_visualization_panel(app, ui, rect);
     }
-    solo_notice(app, ui, rect);
+    corner_notices(app, ui, rect, true);
     view_header(app, ui, rect, "v3d");
     mask_view_badge(app, ui, rect);
     if app.ui.prefs.show_world_axes {
@@ -2528,7 +2535,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         brush_cursor_2d(&painter, cursor_center, radius_points, &app.session.tool.brush);
     }
     brush_readout(app, ui, &response, adjusting);
-    solo_notice(app, ui, rect);
+    corner_notices(app, ui, rect, true);
     view_header(app, ui, rect, "v2d");
     mask_view_badge(app, ui, rect);
     axis_gizmo(ui, rect, app, Some(app.ui.uv_rotation));

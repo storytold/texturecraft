@@ -54,8 +54,13 @@ pub fn paint_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 let scroll_views =
                     ui.available_width() < mode_width + view_buttons_width(button_size, BAR_SPACING) + 2.0 * separator_width + minimum_strip_width;
                 ui.spacing_mut().item_spacing.x = if scroll_views { COMPACT_BAR_SPACING } else { BAR_SPACING };
+
+                // Too narrow for the arrows beside four buttons: the pause button scrolls with the painting controls, at their end
+                let scroll_pause = app.ui.mode == Mode::Painting && ui.available_width() < mode_width + separator_width + minimum_strip_width;
                 mode_buttons(app, ui);
-                pause_button(app, ui);
+                if !scroll_pause {
+                    pause_button(app, ui);
+                }
 
                 if app.ui.mode != Mode::Painting {
                     return;
@@ -72,7 +77,7 @@ pub fn paint_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    scrolling_tool_controls(app, ui, &tokens, scroll_views, warp_target, tool_usable);
+                    scrolling_tool_controls(app, ui, &tokens, (scroll_views, scroll_pause), warp_target, tool_usable);
                 });
             });
         });
@@ -207,7 +212,7 @@ fn scrolling_tool_controls(
     app: &mut TextureCraftApp,
     ui: &mut egui::Ui,
     tokens: &Tokens,
-    scroll_views: bool,
+    (scroll_views, scroll_pause): (bool, bool),
     warp_target: Option<WarpTarget>,
     tool_usable: bool,
 ) {
@@ -248,6 +253,10 @@ fn scrolling_tool_controls(
                         }
                         let size = vec2(view_buttons_width(button_size, ui.spacing().item_spacing.x), ui.available_height());
                         ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| view_buttons(app, ui));
+                    }
+                    if scroll_pause {
+                        ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_WIDTH));
+                        pause_button(app, ui);
                     }
                 });
             })

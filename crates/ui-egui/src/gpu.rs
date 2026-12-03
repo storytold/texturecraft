@@ -464,6 +464,18 @@ impl GpuLink {
         })
     }
 
+    /// Pause or resume Engine Computation. The completion log of a CPU composite left waiting by the pause counts from
+    /// the resume, not from before the pause.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        if self.paused
+            && !paused
+            && let Some(started) = self.cpu_composite_started.as_mut()
+        {
+            *started = crate::now_ms();
+        }
+        self.paused = paused;
+    }
+
     /// CPU display work can stay deferred while the current detail textures are GPU-resident.
     /// Nothing is pending while paused: the work waits for the pause to end.
     pub(crate) fn display_pending(&self, session: &Session) -> bool {
@@ -790,10 +802,9 @@ impl GpuLink {
             // Start at most one dense map at a time, with the active material first
             let first = active.min(count);
             let (before, from_active) = session.caches.split_at_mut(first);
-            let candidates = (first..count)
-                .zip(from_active)
-                .chain((0..first).zip(before))
-                .filter(|(ts, cache)| !paused && uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()));
+            let candidates = (first..count).zip(from_active).chain((0..first).zip(before)).filter(|(ts, cache)| {
+                !paused && uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty())
+            });
             for (ts, cache) in candidates {
                 if !cache.dilation.is_ready() {
                     if not_ready.is_empty() {
@@ -903,7 +914,10 @@ impl GpuLink {
                 self.sync_mesh_maps(session, BakedMap::Id, shown, &mut out);
             }
             Some(AuxView::Mask(id)) => {
-                if !gpu_mask && !paused && let Some((texture_set, _, _)) = session.doc.project.locate(id) {
+                if !gpu_mask
+                    && !paused
+                    && let Some((texture_set, _, _)) = session.doc.project.locate(id)
+                {
                     let key = (format!("mask{}", id.0), session.revision);
                     if self.aux.get(&texture_set) != Some(&key) && !session.stroke_active() {
                         let extent = session
@@ -1444,33 +1458,42 @@ pub(crate) mod tests {
         assert!(out.aux[0].2.chunks(4).any(|pixel| pixel != MASK_VIEW_BLANK));
     }
 
-    /// Pause Engine Computation holds an edit back from the viewport on the CPU and on the GPU compositor, and
-    /// turning it off sends the edit then
+    /// Pause Engine Computation holds a stroke and a fill edit back from the viewport on the CPU and on the GPU
+    /// compositor, and turning it off sends each edit then
     #[test]
     fn a_paused_engine_shows_edits_only_after_it_resumes() {
         const SYNCS: usize = 200;
         let sends = |out: &SceneSync| !out.tiles.is_empty() || !out.composites.is_empty() || out.overview.is_some();
         for gpu_layers in [false, true] {
             let mut s = Session::new_project("pause", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
-            execute(&mut s, "layer.add.fill", &json!({})).unwrap();
             let mut gpu = link();
             gpu.gpu_composite_enabled = gpu_layers;
-            let settled = (0..SYNCS).any(|_| {
-                let out = gpu.sync(&mut s, None, None, 0, 0.0);
-                !sends(&out) && !gpu.display_pending(&s)
+            let mut paused_edit = |s: &mut Session, edit: &str, apply: &dyn Fn(&mut Session)| {
+                let settled = (0..SYNCS).any(|_| {
+                    let out = gpu.sync(s, None, None, 0, 0.0);
+                    !sends(&out) && !gpu.display_pending(s)
+                });
+                assert!(settled, "GPU layers {gpu_layers}: the material is shown before the {edit}");
+
+                gpu.set_paused(true);
+                apply(s);
+                for _ in 0..3 {
+                    let out = gpu.sync(s, None, None, 0, 0.0);
+                    assert!(!sends(&out), "GPU layers {gpu_layers}: nothing of the {edit} is composited or uploaded while paused");
+                }
+                assert!(!gpu.display_pending(s) && gpu.composite_progress(s).is_none(), "GPU layers {gpu_layers}: a paused {edit} asks for no redraws");
+
+                gpu.set_paused(false);
+                assert!((0..SYNCS).any(|_| sends(&gpu.sync(s, None, None, 0, 0.0))), "GPU layers {gpu_layers}: resuming shows the {edit}");
+            };
+
+            paused_edit(&mut s, "stroke", &|s| {
+                s.stroke_uv_points(&[Vec2::splat(0.5)]).unwrap();
             });
-            assert!(settled, "GPU layers {gpu_layers}: the first material is shown");
-
-            gpu.paused = true;
-            execute(&mut s, "layer.fill.set", &json!({"channel": Channel::BaseColor.id(), "color": [0.9, 0.1, 0.1]})).unwrap();
-            for _ in 0..3 {
-                let out = gpu.sync(&mut s, None, None, 0, 0.0);
-                assert!(!sends(&out), "GPU layers {gpu_layers}: nothing is composited or uploaded while paused");
-            }
-            assert!(!gpu.display_pending(&s) && gpu.composite_progress(&s).is_none(), "GPU layers {gpu_layers}: a pause asks for no redraws");
-
-            gpu.paused = false;
-            assert!((0..SYNCS).any(|_| sends(&gpu.sync(&mut s, None, None, 0, 0.0))), "GPU layers {gpu_layers}: resuming shows the edit");
+            paused_edit(&mut s, "fill", &|s| {
+                execute(s, "layer.add.fill", &json!({})).unwrap();
+                execute(s, "layer.fill.set", &json!({"channel": Channel::BaseColor.id(), "color": [0.9, 0.1, 0.1]})).unwrap();
+            });
         }
     }
 

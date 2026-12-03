@@ -246,7 +246,10 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
         "ui.mode.render" => app.ui.mode = Mode::Rendering,
         "ui.hideUi" => app.ui.hide_ui = !app.ui.hide_ui,
-        "ui.pauseEngine" => app.ui.engine_paused = !app.ui.engine_paused,
+        "ui.pauseEngine" => {
+            app.ui.engine_paused = !app.ui.engine_paused;
+            app.sync_engine_pause();
+        }
         "ui.wireframe" => app.ui.mesh_wireframe = !app.ui.mesh_wireframe,
         "ui.navButtons" => app.ui.nav_buttons = !app.ui.nav_buttons,
         "ui.resetPanelLayout" => app.ui.reset_panel_layout(),

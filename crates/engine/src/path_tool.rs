@@ -395,11 +395,11 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
 
     let committed = if boolp(p, "commit") == Some(true) {
         let report = s.commit_path(viewport)?;
-        s.update();
+        s.update_display();
         report
     } else {
         if s.path_live_in_view(viewport)? {
-            s.update();
+            s.update_display();
         }
         Value::Null
     };
@@ -422,7 +422,7 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
     s.set_path_point_corner(index, corner);
     s.revision = s.revision.wrapping_add(1);
     if s.path_live()? {
-        s.update();
+        s.update_display();
     }
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
 }
@@ -472,7 +472,7 @@ fn remove_path(s: &mut Session, p: &Value) -> Result<Value> {
     if s.tool.path.editing.is_some_and(|(e, _)| e == eid) {
         s.stop_path_edit();
     }
-    s.update();
+    s.update_display();
     Ok(json!({ "effect": eid.0, "paths": s.paths(eid).map_or(0, <[_]>::len) }))
 }
 
@@ -1906,5 +1906,20 @@ mod tests {
         assert_eq!(s.history_labels(), labels);
         assert_eq!((s.target, s.tool.tool), (target, tool));
         assert!(!s.painting_paths);
+    }
+
+    /// Pause Engine Computation leaves a path command's edit waiting for the viewport, and resuming composites it
+    #[test]
+    fn a_paused_engine_leaves_a_committed_path_uncomposited_until_it_resumes() {
+        let mut s = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        s.update();
+        let ts = s.ts();
+        s.engine_paused = true;
+        execute(&mut s, "tool.path", &json!({"uvPoints": [[0.1, 0.5], [0.9, 0.5]], "commit": true})).unwrap();
+        assert!(!s.caches[ts].dirty.is_empty(), "the path waits to be composited while paused");
+
+        s.engine_paused = false;
+        s.update_display();
+        assert!(s.caches[ts].dirty.is_empty(), "resuming composites the path");
     }
 }

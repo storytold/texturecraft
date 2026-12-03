@@ -127,6 +127,9 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
 pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, params: &Value) -> Value {
     app.ui.prefs.apply_resource_limits();
 
+    // A request sees the pause as the previous one left it: another project ends it, and commands honour it
+    app.sync_engine_pause();
+
     // These direct control jobs bypass the engine command availability check
     if !app.session.project_open && matches!(method, "ui.bake.start" | "debug.paintTest") {
         return err("no project is open");
@@ -202,6 +205,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "baking": app.bake_progress(),
                 "bakeStatus": app.bake_status(),
                 "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
+                "enginePaused": app.ui.engine_paused,
                 "toasts": app.toasts.iter().map(|toast| json!({"text": toast.text, "error": toast.error})).collect::<Vec<_>>(),
             }))
         }

@@ -37,9 +37,8 @@ pub struct Binding {
 ///
 /// They are not in [`bindings`], so no key runs them, but another item given their key is reported
 /// as sharing it.
-pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 1] = [
-    ("viewport.frame", Binding { id: "ui.toggleAnimation", group: "Viewport", label: "Toggle animation", default: Some("Space") }),
-];
+pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 1] =
+    [("viewport.frame", Binding { id: "ui.toggleAnimation", group: "Viewport", label: "Toggle animation", default: Some("Space") })];
 
 /// Shortcut reference rows shown before Pause Engine Computation. Their example keys stay available to bind.
 pub const REFERENCE_ACTIONS: [Binding; 7] = [
@@ -185,7 +184,8 @@ pub fn format_shortcut(sc: &KeyboardShortcut) -> String {
     if m.alt {
         s.push_str("Alt+");
     }
-    s.push_str(sc.logical_key.name());
+    // Escape is written as the app writes it everywhere else, so Pause Engine Computation's Shift+Esc reads back as listed
+    s.push_str(if sc.logical_key == Key::Escape { "Esc" } else { sc.logical_key.name() });
     s
 }
 

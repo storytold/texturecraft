@@ -838,6 +838,7 @@ impl UiState {
         self.warp_toolbar = keep.warp_toolbar;
         self.named_layouts = keep.named_layouts;
         self.bake_presets = keep.bake_presets;
+        self.engine_paused = keep.engine_paused;
         self.layout_dialog = None;
         self.rename = None;
 

@@ -888,7 +888,7 @@ fn bake_run(session: &mut Session, params: &Value) -> Result<Value> {
     for (index, tracer) in sets.iter().zip(&tracers) {
         session.log.info("Baker", format!("Baked texture set {index} ({tracer})"));
     }
-    session.update();
+    session.update_display();
     Ok(json!({ "baked": sets, "tracer": tracers }))
 }
 

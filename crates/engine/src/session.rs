@@ -608,6 +608,10 @@ pub struct Session {
     pub view_image: Option<String>,
     /// The layer shown alone in the viewport (not saved, not in the history; see [`crate::solo`]).
     pub solo: Option<crate::Solo>,
+    /// Pause Engine Computation, as the app sets it: commands leave their edits waiting in the dirty tiles instead of
+    /// compositing them for the viewport (see [`Session::update_display`]). Not saved, not in the history, and a
+    /// new, opened or closed project starts without it.
+    pub engine_paused: bool,
     /// The live bake preview while the app bakes (see [`crate::bake_preview`]).
     pub bake_preview: Option<crate::bake_preview::BakePreview>,
     /// The latest bake, map by map (the Baking Log)
@@ -717,6 +721,7 @@ impl Session {
             view: ViewMode::Material,
             view_image: None,
             solo: None,
+            engine_paused: false,
             bake_preview: None,
             bake_log: Default::default(),
             viewport: Vec2::new(1280.0, 800.0),
@@ -1323,6 +1328,13 @@ impl Session {
     /// whether anything changed.
     pub fn update(&mut self) -> bool {
         self.update_for(f64::INFINITY, || 0.0)
+    }
+
+    /// [`Session::update`] for commands that composite only so the viewport shows their edit: nothing composites while
+    /// the engine is paused, and the edit waits until the viewport resumes. Commands that read the composite (export,
+    /// flatten, smudge and clone sampling) call [`Session::update`] themselves.
+    pub fn update_display(&mut self) -> bool {
+        !self.engine_paused && self.update()
     }
 
     /// [`Session::update`] within about `budget_ms` of `clock` (milliseconds): tiles go in
