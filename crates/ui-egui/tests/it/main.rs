@@ -79,6 +79,7 @@ mod paint_tool_tabs;
 mod panel_header;
 mod path_in_view;
 mod path_list;
+mod pause_engine;
 mod pen_pressure;
 mod polygon_fill;
 mod popup_press_close;

@@ -37,12 +37,11 @@ pub struct Binding {
 ///
 /// They are not in [`bindings`], so no key runs them, but another item given their key is reported
 /// as sharing it.
-pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 2] = [
-    ("file.reimportMesh", Binding { id: "ui.pauseEngine", group: "Commands", label: "Pause Engine Computation", default: Some("Shift+Esc") }),
+pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 1] = [
     ("viewport.frame", Binding { id: "ui.toggleAnimation", group: "Viewport", label: "Toggle animation", default: Some("Space") }),
 ];
 
-/// Shortcut reference rows shown before Reimport mesh. Their example keys stay available to bind.
+/// Shortcut reference rows shown before Pause Engine Computation. Their example keys stay available to bind.
 pub const REFERENCE_ACTIONS: [Binding; 7] = [
     Binding { id: "ui.manipulator.toggle", group: "Viewport", label: "Toggle transform handles", default: Some("Q") },
     Binding { id: "ui.manipulator.grow", group: "Viewport", label: "Enlarge transform handles", default: None },
@@ -54,7 +53,7 @@ pub const REFERENCE_ACTIONS: [Binding; 7] = [
 ];
 
 fn unavailable_before(id: &str) -> impl Iterator<Item = &'static Binding> + '_ {
-    let reference = if id == "file.reimportMesh" { REFERENCE_ACTIONS.as_slice() } else { &[] };
+    let reference = if id == "ui.pauseEngine" { REFERENCE_ACTIONS.as_slice() } else { &[] };
     reference.iter().chain(NOT_AVAILABLE_ACTIONS.iter().filter(move |(before, _)| *before == id).map(|(_, row)| row))
 }
 
@@ -71,6 +70,7 @@ const LISTED_SHORTCUTS: &[ShortcutListEntry] = &[
     ShortcutListEntry::new("ui.newProject", "New project", Some("Ctrl+N")),
     ShortcutListEntry::new("ui.quit", "Quit application", Some("Ctrl+Q")),
     ShortcutListEntry::new("ui.export", "Export Textures...", Some("Ctrl+Shift+E")),
+    ShortcutListEntry::new("ui.pauseEngine", "Pause Engine Computation", Some("Shift+Esc")),
     ShortcutListEntry::new("file.reimportMesh", "Reimport mesh", Some("Ctrl+Shift+R")),
     ShortcutListEntry::new("ui.mode.bake", "Switch to baking mode", Some("F8")),
     ShortcutListEntry::new("ui.mode.paint", "Switch to edition mode", Some("F9")),
@@ -355,7 +355,7 @@ impl Bindings {
             return bindings().iter().find(|x| x.id == clash.b.0.id);
         }
 
-        // Keep the existing reserved shortcuts for paused computation and animation
+        // Keep the reserved shortcut for animation
         let mine = parse(shortcut(&self.stored, b)?)?;
         NOT_AVAILABLE_ACTIONS.iter().map(|(_, row)| row).find(|row| row.default.and_then(parse) == Some(mine))
     }

@@ -297,6 +297,9 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     }
                     ui.bake_preset_name = std::mem::take(&mut app.ui.bake_preset_name);
 
+                    // A paused engine stays paused: the pause is not part of the serialized state
+                    ui.engine_paused = app.ui.engine_paused;
+
                     // Live changes take precedence only for the fields they affect
                     if params.get("prefs").is_some()
                         && let Some(draft) = &mut ui.windows.settings_draft

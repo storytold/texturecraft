@@ -612,6 +612,10 @@ pub struct UiState {
     pub(crate) selected_baked_map: Option<BakedMap>,
     /// Window ▸ Hide UI (Tab): only the viewport.
     pub hide_ui: bool,
+    /// Pause Engine Computation (Shift+Esc): edits still change the document, but the viewport and the layer
+    /// thumbnails are not recomputed until it is turned off. Not saved, so the app always starts computing.
+    #[serde(skip)]
+    pub engine_paused: bool,
     pub windows: Windows,
     /// Mesh Export Options: compute smooth normals on the exported copy, not the project.
     /// Off by default so an export keeps the project's authored normals unless the user opts in.
@@ -868,6 +872,7 @@ impl Default for UiState {
             bake_layout_version: BAKE_LAYOUT_VERSION,
             selected_baked_map: None,
             hide_ui: false,
+            engine_paused: false,
             windows: Windows::default(),
             mesh_recompute_normals: false,
             uv_zoom: 1.0,

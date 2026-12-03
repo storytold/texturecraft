@@ -89,7 +89,7 @@ fn a_key_listed_for_a_missing_function_is_reported_as_shared() {
 }
 
 #[test]
-fn recording_shift_escape_warns_that_the_key_is_reserved() {
+fn recording_shift_escape_warns_that_pause_engine_computation_has_the_key() {
     let mut h = harness();
     let ctx = h.ctx.clone();
     menus::invoke(h.state_mut(), &ctx, "ui.settings");
@@ -101,7 +101,7 @@ fn recording_shift_escape_warns_that_the_key_is_reserved() {
 
     press(&mut h, Key::Escape, Modifiers::SHIFT);
 
-    assert!(h.query_by_label_contains("One or several errors").is_some(), "Shift+Escape is reserved for Pause Engine Computation");
+    assert!(h.query_by_label_contains("One or several errors").is_some(), "Shift+Escape is Pause Engine Computation's");
     assert!(h.get_by_label("OK").accesskit_node().is_disabled());
 }
 

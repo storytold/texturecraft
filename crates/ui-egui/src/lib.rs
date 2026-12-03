@@ -1509,6 +1509,12 @@ impl eframe::App for TextureCraftApp {
         let ctx = ui.ctx().clone();
         let ui_start_ms = now_ms();
 
+        // Pause Engine Computation reaches the viewport and the layer thumbnails, whichever view draws this frame
+        self.layer_panel.paused = self.ui.engine_paused;
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.paused = self.ui.engine_paused;
+        }
+
         // Baking and rendering need a project (a saved layout may start in one of them)
         if !self.session.project_open {
             self.ui.mode = state::Mode::Painting;
