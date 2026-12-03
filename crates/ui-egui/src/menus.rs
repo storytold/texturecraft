@@ -247,6 +247,8 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.mode.render" => app.ui.mode = Mode::Rendering,
         "ui.hideUi" => app.ui.hide_ui = !app.ui.hide_ui,
         "ui.pauseEngine" => {
+            // A project opened since the last frame ends the old pause first, so this toggle starts from the new project's state
+            app.sync_engine_pause();
             app.ui.engine_paused = !app.ui.engine_paused;
             app.sync_engine_pause();
         }

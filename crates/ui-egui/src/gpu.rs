@@ -706,7 +706,13 @@ impl GpuLink {
 
         let sets: Vec<SetLayout> = session.doc.project.texture_sets.iter().map(|texture_set| (texture_set.size(), texture_set.material)).collect();
         let resend = self.reset.swap(false, Ordering::AcqRel);
-        if resend || sets != self.sets || shift != self.shift || out.mesh.is_some() {
+
+        // While paused the textures the GPU has keep showing their last results when a set's size or material or the display
+        // shift changes: recreating them would blank the view, and nothing refills it before the pause ends. They are
+        // recreated when it ends, as `self.sets` and `self.shift` still hold what the GPU has. A new mesh, a lost device or a
+        // different number of sets cannot keep the old ones.
+        let keep_shown = self.paused && !resend && out.mesh.is_none() && sets.len() == self.sets.len();
+        if !keep_shown && (resend || sets != self.sets || shift != self.shift || out.mesh.is_some()) {
             self.compositors.resize_with(sets.len(), SetCompositor::default);
             self.pending_overviews.retain(|&ts| ts < sets.len());
             for (ts, layout) in sets.iter().enumerate() {
@@ -971,6 +977,11 @@ impl GpuLink {
             Some(AuxView::QuickMask) => {
                 for texture_set in 0..session.caches.len() {
                     let Some(cache) = session.caches.get(texture_set) else { continue };
+
+                    // A set resized while paused still has its old textures, which the new size does not fit
+                    if paused && self.sets.get(texture_set).is_some_and(|&(size, _)| size != cache.size) {
+                        continue;
+                    }
 
                     let key = (format!("quickmask{gpu_quick_mask}:{}:{}", session.quick_mask.revision, cache.material_revision), cache.revision);
                     let base_changed = gpu_quick_mask && out.changes_base_color(texture_set);
@@ -1495,6 +1506,26 @@ pub(crate) mod tests {
                 execute(s, "layer.fill.set", &json!({"channel": Channel::BaseColor.id(), "color": [0.9, 0.1, 0.1]})).unwrap();
             });
         }
+    }
+
+    /// A texture set resized while paused keeps the textures it shows until the pause ends
+    #[test]
+    fn a_set_resized_while_paused_keeps_its_textures_until_the_pause_ends() {
+        let mut s = Session::new_project("pause", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut gpu = link();
+        for _ in 0..3 {
+            gpu.sync(&mut s, None, None, 0, 0.0);
+        }
+
+        gpu.set_paused(true);
+        execute(&mut s, "textureSet.resolution", &json!({"resolution": 256})).unwrap();
+        for _ in 0..3 {
+            assert!(gpu.sync(&mut s, None, None, 0, 0.0).sets.is_none(), "nothing is recreated blank while paused");
+        }
+
+        gpu.set_paused(false);
+        let out = gpu.sync(&mut s, None, None, 0, 0.0);
+        assert_eq!(out.sets.map(|(sets, ..)| sets[0].0), Some((256, 256)), "resuming recreates the set at its new size");
     }
 
     #[test]

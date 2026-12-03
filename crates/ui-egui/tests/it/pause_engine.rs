@@ -32,6 +32,11 @@ fn shift_escape_and_the_top_bar_toggle_pause_the_engine_on_the_blank_screen() {
     assert!(h.state().ui.engine_paused, "Shift+Esc pauses");
     assert_eq!(toggled(&h), Some(Toggled::True), "the toggle shows the paused state");
 
+    // The notice in the view's corner is a status line too, announced politely
+    let notices: Vec<_> = h.get_all_by_label("Engine paused").collect();
+    assert!(!notices.is_empty(), "the paused notice is in the accessibility tree");
+    assert!(notices.iter().all(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite), "and announced as a polite live region");
+
     h.get_by_role_and_label(Role::Button, PAUSE).click();
     h.run_steps(3);
     assert!(!h.state().ui.engine_paused, "the toggle resumes");
@@ -59,4 +64,19 @@ fn the_pause_survives_ui_set_but_ends_with_a_new_project() {
 
     call(&mut h, "command.run", json!({"id": "project.new", "params": {"mesh": "cube", "resolution": 128}}));
     assert_eq!(call(&mut h, "ui.inspect", json!({}))["result"]["enginePaused"], false, "a new project computes again");
+}
+
+/// A project opened since the last frame ends the old pause before the toggle reads it, so the first toggle pauses the
+/// new project
+#[test]
+fn the_first_toggle_after_a_new_project_pauses_it() {
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, Session::closed().unwrap()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run("project.new", json!({"mesh": "cube", "resolution": 128})).unwrap();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.pauseEngine");
+    assert!(h.state().ui.engine_paused, "the toggle paused the project opened since the last frame");
+    assert!(h.state().session.engine_paused, "commands see it");
 }
