@@ -25,8 +25,8 @@ use crate::{EngineError, Result};
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
 
-/// How much nearer to the camera than the end of the last stroke a surface at its pixel may be, as a fraction of the distance, before it counts as hiding that end
-const RESUME_HIDDEN_DEPTH: f32 = 0.01;
+/// How far from the end of the last stroke, as a fraction of its distance from the camera, the surface at its pixel may be and still count as that end
+const RESUME_SURFACE_TOLERANCE: f32 = 0.001;
 
 /// Brush size floor for the pattern scale
 const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
@@ -535,7 +535,8 @@ impl Session {
         // The surface the stroke would start on at that pixel must be the end itself, not something in front of it
         let eye = self.camera.eye();
         let shown = self.pick(screen, viewport)?;
-        (shown.pos.distance(eye) >= end.distance(eye) * (1.0 - RESUME_HIDDEN_DEPTH)).then_some(screen)
+        let (shown_depth, end_depth) = (shown.pos.distance(eye), end.distance(eye));
+        ((shown_depth - end_depth).abs() <= end_depth * RESUME_SURFACE_TOLERANCE).then_some(screen)
     }
 
     /// Where a resumed 2D view stroke starts: the end of the last stroke in the 2D view.

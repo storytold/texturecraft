@@ -346,7 +346,7 @@ fn a_stroke_is_not_resumed_when_the_model_hides_where_the_last_one_ended() {
     execute(&mut s, "tool.stroke", &json!({"points": [[260.0, 200.0]], "resume": true})).unwrap();
 
     assert!(red(color_at(&s, 260.0, 200.0)), "the stroke paints where the pointer is");
-    assert!(!red(color_at(&s, 230.0, 200.0)), "it does not run in from the hidden end, over the surface in front of it");
+    assert!(!red(color_at(&s, 200.0, 200.0)), "it does not run in from the hidden end, over the surface in front of it");
 }
 
 /// Base color of the composite at texture coordinates `uv`
