@@ -3524,7 +3524,7 @@ pub(crate) mod tests {
             let uv = s.pick(screen, s.viewport).unwrap().uv * SIZE as f32;
             s.doc.pixels.layer(layer, Channel::BaseColor).is_some_and(|image| image.get(uv.x as u32, uv.y as u32)[3] > 0)
         };
-        let mut stroke = |s: &mut Session, screen: Vec2, hold: StrokeHold| {
+        let mut begin = |s: &mut Session, screen: Vec2, hold: StrokeHold| {
             // The layers show on the GPU before its brush takes the stroke
             let scene = link.sync(s, None, None, 0, 0.0);
             {
@@ -3537,18 +3537,38 @@ pub(crate) mod tests {
             s.stroke_hold = hold;
             s.begin_stroke(screen, s.viewport, 1.0).unwrap();
             assert!(s.device_stroke().is_some(), "the GPU brush paints the stroke");
-            s.end_stroke().unwrap();
         };
         let (start, end) = (Vec2::new(150.0, 200.0), Vec2::new(250.0, 200.0));
+        let ignore_stencil = StrokeHold { ignore_stencil: true, ..Default::default() };
 
-        stroke(&mut s, start, StrokeHold { ignore_stencil: true, ..Default::default() });
+        begin(&mut s, start, ignore_stencil);
+        s.end_stroke().unwrap();
 
         assert!(painted(&s, start), "the black stencil is left out");
         assert!(!painted(&s, (start + end) * 0.5), "the first stroke is a single dab");
 
-        stroke(&mut s, end, StrokeHold { resume: true, ignore_stencil: true });
+        begin(&mut s, end, StrokeHold { resume: true, ignore_stencil: true });
+        s.end_stroke().unwrap();
 
         assert!(painted(&s, (start + end) * 0.5), "the resumed stroke runs on from where the last one ended");
+
+        // Released during a stroke, the key brings the stencil back for the rest of it; pressed again, the GPU brush paints past it again
+        let row = |x: f32| Vec2::new(x, 120.0);
+        begin(&mut s, row(130.0), ignore_stencil);
+        s.continue_stroke(row(150.0), 1.0);
+        s.stroke_hold = StrokeHold::default();
+        s.continue_stroke(row(200.0), 1.0);
+        s.continue_stroke(row(230.0), 1.0);
+        s.stroke_hold = ignore_stencil;
+        s.continue_stroke(row(270.0), 1.0);
+
+        assert!(s.device_stroke().is_some(), "the part painted past the stencil again is on the GPU brush");
+
+        s.end_stroke().unwrap();
+
+        assert!(painted(&s, row(140.0)), "painted while the key was held");
+        assert!(!painted(&s, row(200.0)), "the black stencil shapes the part painted after the key was released");
+        assert!(painted(&s, row(265.0)), "painted after the key was pressed again");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

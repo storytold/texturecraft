@@ -404,6 +404,54 @@ fn an_ignored_stencil_does_not_shape_the_stroke() {
 }
 
 #[test]
+fn the_ignore_stencil_key_pressed_or_released_during_a_stroke_shapes_the_rest_of_it() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    let ignore_stencil = StrokeHold { ignore_stencil: true, ..Default::default() };
+    let at = |x: f32| Vec2::new(x, 200.0);
+
+    // Held, released, then held again in one stroke
+    s.stroke_hold = ignore_stencil;
+    s.begin_stroke(at(120.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(at(140.0), 1.0);
+    s.stroke_hold = StrokeHold::default();
+    s.continue_stroke(at(200.0), 1.0);
+    s.continue_stroke(at(250.0), 1.0);
+    s.stroke_hold = ignore_stencil;
+    s.continue_stroke(at(290.0), 1.0);
+    s.end_stroke().unwrap();
+    s.update();
+
+    assert!(red(color_at(&s, 125.0, 200.0)), "painted while the key was held");
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the black stencil shapes the part painted after the key was released");
+    assert!(red(color_at(&s, 285.0, 200.0)), "painted after the key was pressed again");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+
+    assert!(!red(color_at(&s, 125.0, 200.0)) && !red(color_at(&s, 285.0, 200.0)), "one undo takes back the whole stroke");
+}
+
+#[test]
+fn a_stroke_the_stencil_kept_out_until_the_key_was_pressed_leaves_no_undo_step_when_nothing_followed() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    let history = s.history_labels();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.end_stroke().unwrap();
+
+    assert_eq!(s.history_labels(), history, "the black stencil let nothing through and nothing was painted after the key");
+}
+
+#[test]
 fn the_symmetry_and_lazy_mouse_toggles_switch_the_brush() {
     let mut s = session();
     let brush = json!({"symmetryOn": false, "symmetryX": false, "symmetryY": false, "symmetryZ": false, "symmetryRadial": 0, "lazy": 0});

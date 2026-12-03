@@ -534,8 +534,14 @@ pub(crate) struct ActiveStroke {
     /// What a mask stroke paints, resolved once so staging, preview and commit read one image
     pub mask_gray: texturecraft_compose::MaskGray,
     pub erase: bool,
-    /// The stencil captured with the stroke's camera.
+    /// The stencil captured with the stroke's camera, None while the ignore-stencil key drops it (never for Projection).
     pub stencil: Option<texturecraft_compose::Stencil>,
+    /// The stencil the ignore-stencil key switches off and on during the stroke (None when the key cannot change it: Projection, quick mask, no stencil)
+    pub held_stencil: Option<texturecraft_compose::Stencil>,
+    /// Tiles of the parts of the stroke already written to the document, when the key was pressed or released during the stroke
+    pub committed_tiles: BTreeSet<(u32, u32)>,
+    /// The first of `stroke.stamps` painted since the stroke last switched its stencil
+    pub segment_first_stamp: usize,
     /// History snapshot taken when the stroke began.
     pub before: Document,
     /// Document revision before any edits made during the stroke.
