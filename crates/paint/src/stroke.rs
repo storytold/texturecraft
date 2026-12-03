@@ -251,7 +251,10 @@ impl Stroke {
                 .and_then(|s| pick(ctx, s))
                 .filter(|h| h.pos.distance(p) < radius * 2.0);
             let h = snapped.unwrap_or(SurfaceHit { pos: p, ..hit });
-            out.push(self.stamp(ctx, &h, radius));
+
+            // A texture size follows the stamp's own triangle, whose UV density can differ from the pointer's
+            let own_radius = if self.settings.size_space == SizeSpace::Texture { self.radius_at(ctx, &h, pressure) } else { radius };
+            out.push(self.stamp(ctx, &h, own_radius));
             emitted += 1;
             t += step;
         }
@@ -675,6 +678,37 @@ mod tests {
         // Equal up to the smooth normal leaning off the triangle; a mirrored stamp would turn the tangent around
         assert!(tangent.distance(mirrored_tangent) < 1e-2, "{tangent} vs {mirrored_tangent}");
         assert!(bitangent.distance(mirrored_bitangent) < 1e-2, "{bitangent} vs {mirrored_bitangent}");
+    }
+
+    #[test]
+    fn texture_size_measures_each_stamp_on_its_own_triangle() {
+        // Two unit planes side by side, the right one with twice the UV per unit: half the stamp radius there
+        let mut mesh = primitives::plane(1.0, 1);
+        mesh.positions.iter_mut().for_each(|position| position.x -= 0.5);
+        let mut right_plane = primitives::plane(1.0, 1);
+        right_plane.positions.iter_mut().for_each(|position| position.x += 0.5);
+        right_plane.uvs.iter_mut().for_each(|uv| *uv *= 2.0);
+        mesh.append(&right_plane);
+        let bvh = Bvh::new(&mesh);
+        let mut camera = OrbitCamera { yaw: 0.03, pitch: 1.4, ..OrbitCamera::default() };
+        camera.frame(Vec3::new(-1.0, 0.0, -0.5), Vec3::new(1.0, 0.0, 0.5));
+        let viewport = Vec2::new(400.0, 400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let screen = |x: f32| {
+            let ndc = camera.project(Vec3::new(x, 0.0, 0.0), 1.0).unwrap();
+            Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y)
+        };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, ..BrushSettings::default() };
+
+        // One pointer move across the seam, ending on the right plane
+        let mut stroke = Stroke::new(&settings, &mesh);
+        stroke.add(&ctx, screen(-0.03), 1.0);
+        let stamps = stroke.add(&ctx, screen(0.03), 1.0);
+        let (left_stamps, right_stamps): (Vec<&Stamp>, Vec<&Stamp>) = stamps.iter().partition(|stamp| stamp.center.x < 0.0);
+
+        assert!(!left_stamps.is_empty() && !right_stamps.is_empty(), "{} stamps left, {} right of the seam", left_stamps.len(), right_stamps.len());
+        assert!(left_stamps.iter().all(|stamp| (stamp.radius - 0.04).abs() < 1e-4), "{left_stamps:?}");
+        assert!(right_stamps.iter().all(|stamp| (stamp.radius - 0.02).abs() < 1e-4), "{right_stamps:?}");
     }
 
     #[test]
