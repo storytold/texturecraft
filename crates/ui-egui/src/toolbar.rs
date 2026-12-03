@@ -427,7 +427,7 @@ pub fn path_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         app.run("path.corner", json!({}));
     }
 
-    if ui.add_enabled_ui(reversible, |ui| icon_button(ui, ic::ARROWS_LEFT_RIGHT, tr("Reverse path direction"), false, button_size)).inner.clicked() {
+    if ui.add_enabled_ui(reversible, |ui| icon_button(ui, ic::ARROW_U_UP_LEFT, tr("Reverse path direction"), false, button_size)).inner.clicked() {
         // The command repaints an edited path and is one undo step
         app.run("path.reverse", json!({}));
     }

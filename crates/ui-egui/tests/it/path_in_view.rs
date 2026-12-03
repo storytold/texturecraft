@@ -332,3 +332,27 @@ fn corner_button_toggles_the_selected_point_and_is_off_without_one() {
     h.run_steps(2);
     assert!(h.get_all_by_label(button).next().unwrap().accesskit_node().is_disabled());
 }
+
+#[test]
+fn reverse_button_needs_two_points_and_flips_their_order() {
+    let mut h = harness();
+    let button = "Reverse path direction";
+    let disabled = |h: &AppHarness<'_>| h.get_all_by_label(button).next().unwrap().accesskit_node().is_disabled();
+    h.get_all_by_label(button).next().unwrap().scroll_to_me();
+    h.run_steps(30);
+    assert!(disabled(&h), "no points");
+
+    click(&mut h, A);
+    assert!(disabled(&h), "one point");
+
+    click(&mut h, B);
+    click(&mut h, C);
+    assert!(!disabled(&h), "two or more points");
+    let placed = h.state().session.tool.path.points.clone();
+    assert_eq!(placed.len(), 3);
+
+    h.get_all_by_label(button).next().unwrap().click();
+    h.run_steps(2);
+    let reversed: Vec<_> = placed.iter().rev().copied().collect();
+    assert_eq!(h.state().session.tool.path.points, reversed);
+}

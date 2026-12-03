@@ -779,38 +779,88 @@ fn toggling_a_corner_is_one_undo_step_and_is_saved() {
     assert_eq!(s.doc.pixels.layers, smooth_pixels.layers);
 }
 
-/// Reversing the edited path flips its points with their corner flags and selection in one undo step
-#[test]
-fn reversing_a_path_keeps_corner_flags_with_their_points_and_is_one_undo_step() {
-    let mut s = session(wall());
-    let points = [[0.2, 0.2], [0.5, 0.8], [0.8, 0.3]];
-    let report = execute(&mut s, "tool.path", &json!({"uvPoints": points, "corners": [true, false, false], "commit": true})).unwrap();
+/// Commit a stored path, open it for editing and select its first point
+fn edit_stored_path(s: &mut Session, params: &Value) -> texturecraft_engine::core::LayerId {
+    let report = execute(s, "tool.path", params).unwrap();
     let effect = texturecraft_engine::core::LayerId(report["committed"]["effect"].as_u64().unwrap());
-    execute(&mut s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+    execute(s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
     s.select_path_point(0);
+    effect
+}
+
+/// The stroke of a stored path restarts at its other end, with the corner flag and the selection on their points
+#[test]
+fn reversing_a_path_repaints_the_stroke_from_its_other_end() {
+    let mut s = session(wall());
+    // Widely spaced stamps start at the stroke's first point: from the other end they land elsewhere
+    execute(&mut s, "tool.brush", &json!({"spacing": 300})).unwrap();
+    let points = [[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]];
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": points, "corners": [true, false, false], "commit": true}));
+    s.update();
+    let at = |s: &Session, us: [f32; 2]| us.map(|u| red_uv(s, u, 0.5));
+    assert_eq!(at(&s, [0.2, 0.38]), [true, true], "stamps run from the first point");
+    assert_eq!(at(&s, [0.8, 0.62]), [false, false]);
+
+    let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+    s.update();
+    assert_eq!(report["reversed"], true);
+    assert_eq!(at(&s, [0.8, 0.62]), [true, true], "stamps run from the old last point");
+    assert_eq!(at(&s, [0.2, 0.38]), [false, false]);
+
+    let reversed = &s.paths(effect).unwrap()[0];
+    assert_eq!(reversed.points, vec![[0.8, 0.5, 0.0], [0.5, 0.5, 0.0], [0.2, 0.5, 0.0]]);
+    assert_eq!(reversed.corners, vec![false, false, true], "the corner stays on its point");
+    assert_eq!(s.tool.path.selected, Some(2), "the selection stays on its point");
+}
+
+/// Reversing an edited path is one undo step, and redo brings the reversed path back
+#[test]
+fn reversing_a_path_is_one_undo_step() {
+    let mut s = session(wall());
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.2], [0.5, 0.8], [0.8, 0.3]], "commit": true}));
     let before = s.paths(effect).unwrap()[0].clone();
     let pixels_before = s.doc.pixels.clone();
     let history = s.history_labels().len();
 
-    let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
-    assert_eq!(report["reversed"], true);
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
     let reversed = s.paths(effect).unwrap()[0].clone();
-    assert_eq!(reversed.points, before.points.iter().rev().copied().collect::<Vec<_>>(), "the stored path starts from the other end");
-    assert_eq!(reversed.corners, vec![false, false, true], "the corner stays on its point");
-    assert_eq!(s.tool.path.selected, Some(2), "the selection stays on its point");
+    assert_ne!(reversed.points, before.points);
     assert_eq!(s.history_labels().len(), history + 1);
 
-    // One undo returns the original order and pixels, one redo the reversed path
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     assert_eq!(s.paths(effect).unwrap()[0], before);
     assert_eq!(s.doc.pixels.layers, pixels_before.layers);
     execute(&mut s, "edit.redo", &Value::Null).unwrap();
     assert_eq!(s.paths(effect).unwrap()[0], reversed);
+}
 
-    // A single point has no direction to reverse
-    s.cancel_path();
-    s.tool.path.points = vec![Vec3::new(0.5, 0.5, 0.0)];
-    assert_eq!(execute(&mut s, "path.reverse", &json!({})).unwrap()["reversed"], false);
+/// A closed path keeps its first point as the start of the stroke and runs the loop the other way
+#[test]
+fn reversing_a_closed_path_keeps_its_start_point() {
+    let mut s = session(wall());
+    let points = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]];
+    execute(&mut s, "tool.path", &json!({"uvPoints": points, "corners": [false, true, false, false], "closed": true})).unwrap();
+    s.select_path_point(1);
+
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
+    let path = &s.tool.path;
+    let uv = |p: &Vec3| [p.x, p.y];
+    assert_eq!(path.points.iter().map(uv).collect::<Vec<_>>(), vec![[0.2, 0.2], [0.2, 0.8], [0.8, 0.8], [0.8, 0.2]]);
+    assert_eq!(path.corner_flags(), vec![false, false, false, true], "the corner stays on its point");
+    assert_eq!(path.selected, Some(3), "the selection stays on its point");
+}
+
+/// With fewer than two points there is nothing to reverse and no undo step is added
+#[test]
+fn reversing_fewer_than_two_points_does_nothing() {
+    let mut s = session(wall());
+    let history = s.history_labels().len();
+    for count in [0, 1] {
+        s.tool.path.points = vec![Vec3::new(0.5, 0.5, 0.0); count];
+        let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+        assert_eq!(report["reversed"], false);
+        assert_eq!(s.history_labels().len(), history);
+    }
 }
 
 /// Inserting and removing points keeps the corner flags on their points

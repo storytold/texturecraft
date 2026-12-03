@@ -110,17 +110,20 @@ impl PathState {
     }
 
     /// Reverse the point order: each corner flag and the selection stay with their point, so the curve is the same
-    /// shape drawn from its other end
+    /// shape drawn from its other end. A closed path keeps its first point as the start, so the stroke begins at the
+    /// same place and only runs around the loop the other way
     pub fn reverse(&mut self) {
         let point_count = self.points.len();
-        self.points.reverse();
+        let fixed = usize::from(self.closed && point_count > 0);
+        self.points[fixed..].reverse();
 
         if !self.corners.is_empty() {
             self.corners.resize(point_count, false);
-            self.corners.reverse();
+            self.corners[fixed..].reverse();
         }
 
-        self.selected = self.selected.filter(|i| *i < point_count).map(|i| point_count - 1 - i);
+        // Point i moves to the mirrored place inside the reversed range
+        self.selected = self.selected.filter(|i| *i < point_count).map(|i| if i < fixed { i } else { point_count - 1 - i + fixed });
     }
 
     /// Insert a control point before point `at` (on the segment ending there) and select it; None when it can't
@@ -326,7 +329,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Reverse path direction",
             ["Tools"],
             None,
-            "{} — reverses the point order of the Path tool's curve, so a stroke starts from the other end and brush angle \"Follow path\" turns around; corner flags and the selected point stay with their points; one undo step, repainting the edited path at once",
+            "{} — reverses the point order of the Path tool's curve, so a stroke starts from the other end and brush angle \"Follow path\" turns around; corner flags and the selected point stay with their points; a closed path keeps its first point as the start; one undo step, repainting the edited path at once",
             always,
             path_reverse
         ),
