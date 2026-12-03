@@ -1280,16 +1280,15 @@ impl TextureCraftApp {
         };
 
         self.next_autosave = now + period;
-        let dir = user_dir("autosave");
+        let dir = user_dir(autosave_name::AUTOSAVE_DIR);
         let path = self.autosave_path(&dir);
         let snapshot = self.session.project_snapshot();
         let reporter = self.autosave_notice.reporter(ctx);
         let spawn_reporter = self.autosave_notice.reporter(ctx);
         let target = path.clone();
         let spawned = std::thread::Builder::new().name("texturecraft-autosave".into()).spawn(move || {
-            let result = std::fs::create_dir_all(&dir)
-                .map_err(|e| e.to_string())
-                .and_then(|_| reservation.save_reporting(&path, &snapshot, None).map_err(|error| error.to_string()));
+            let result =
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| reservation.save(&path, &snapshot).map_err(|error| error.to_string()));
             drop(snapshot);
 
             // Report while the reservation still holds off the next autosave, so results arrive in the order of the attempts

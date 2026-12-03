@@ -550,6 +550,38 @@ fn a_layer_added_during_a_stroke_that_settles_without_paint_stays() {
 }
 
 #[test]
+fn a_layer_added_during_a_cancelled_stroke_stays() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let layers = s.doc.project.layers.len();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.cancel_stroke();
+
+    assert_eq!(s.doc.project.layers.len(), layers + 1, "Esc did not take the new layer back with the stroke");
+}
+
+#[test]
+fn undoing_a_stroke_keeps_a_layer_added_while_it_was_painted() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let layers = s.doc.project.layers.len();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.end_stroke().unwrap();
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.project.layers.len(), layers + 1, "undoing the stroke left the new layer in place");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.project.layers.len(), layers, "and its own undo step removes it");
+}
+
+#[test]
 fn the_symmetry_and_lazy_mouse_toggles_switch_the_brush() {
     let mut s = session();
     let brush = json!({"symmetryOn": false, "symmetryX": false, "symmetryY": false, "symmetryZ": false, "symmetryRadial": 0, "lazy": 0});

@@ -2,6 +2,7 @@
 //! and the material picker. The UI, CLI and agents all go through these.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
@@ -369,10 +370,9 @@ impl Session {
         } else if uv_mode {
             Some(PaintPlacement::Uv { samples: Vec::new(), dabs: Some(Vec::new()) })
         } else {
-            self.stroke_visibility
-                .as_ref()
-                .zip(self.doc.project.texture_sets.get(ts))
-                .map(|(scene, set)| PaintPlacement::World { world: WorldPaint { view: scene.view.clone(), dabs: Vec::new(), material: set.material } })
+            self.stroke_visibility.as_ref().zip(self.doc.project.texture_sets.get(ts)).map(|(scene, set)| PaintPlacement::World {
+                world: WorldPaint { view: Arc::new(scene.view.clone()), dabs: Vec::new(), material: set.material },
+            })
         };
 
         let mut active = ActiveStroke {
@@ -420,7 +420,10 @@ impl Session {
         // Symmetry copies reach the device with their stamps and 3D source visibility
         let backend = self.brush_device.as_ref()?;
         let cache = self.caches.get(stroke.ts)?;
-        let ready = gpu_tool && stroke.canvas.pickup.is_none() && backend.surface.ptr_eq(&std::sync::Arc::downgrade(&cache.gbuf));
+
+        // The world shader can only evaluate the UV buffer's owner surface
+        let own_surface = stroke.uv.is_some() || !cache.gbuf.shared_surfaces;
+        let ready = gpu_tool && stroke.canvas.pickup.is_none() && own_surface && backend.surface.ptr_eq(&std::sync::Arc::downgrade(&cache.gbuf));
         if !ready {
             return None;
         }
@@ -636,7 +639,17 @@ impl Session {
         let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
         let (center, half, rotation) = stencil_state.placement(image.width as f32 / image.height.max(1) as f32, aspect);
         let colors = self.tool.tool == Tool::Projection;
-        Some(texturecraft_compose::Stencil { image, view_proj: self.camera.view_proj(aspect), center, half, rotation, tile: stencil_state.tile, colors })
+
+        Some(texturecraft_compose::Stencil {
+            image,
+            view_proj: self.camera.view_proj(aspect),
+            center,
+            half,
+            rotation,
+            tile: stencil_state.tile,
+            colors,
+            surface_samples: None,
+        })
     }
 
     /// Painting is paused while a bake preview shows the baked maps instead of the material.
@@ -780,55 +793,62 @@ impl Session {
     /// Add a pointer sample to the active stroke. Returns whether it hit the mesh.
     pub fn continue_stroke(&mut self, screen: Vec2, pressure: f32) -> bool {
         self.follow_stencil_hold();
-        let Some(st) = self.stroke.as_mut() else { return false };
-        let Some(cache) = self.caches.get_mut(st.ts) else { return false };
-        let material = self.doc.project.texture_sets.get(st.ts).map(|t| t.material).unwrap_or(0);
-        let ctx = PickCtx { mesh: &self.mesh, bvh: &st.bvh, camera: &st.camera, viewport: st.viewport };
-        let stamps = st.stroke.add(&ctx, screen, pressure);
-        let last_hit = st.stroke.last_hit();
+        let Some(active) = self.stroke.as_mut() else { return false };
+        let Some(cache) = self.caches.get_mut(active.ts) else { return false };
+        let material = self.doc.project.texture_sets.get(active.ts).map(|t| t.material).unwrap_or(0);
+        let pick_context = PickCtx { mesh: &self.mesh, bvh: &active.bvh, camera: &active.camera, viewport: active.viewport };
+        let stamps = active.stroke.add(&pick_context, screen, pressure);
+        let last_hit = active.stroke.last_hit();
         let hit = last_hit.is_some();
 
         // A pointer off the mesh keeps the last point the stroke reached on it
         if let Some(on_mesh) = last_hit {
-            st.surface_end = Some(on_mesh.pos);
+            active.surface_end = Some(on_mesh.pos);
         }
 
         if stamps.is_empty() {
             return hit;
         }
 
-        let rctx = RasterCtx {
+        let raster_context = RasterCtx {
             mesh: &self.mesh,
-            bvh: &st.bvh,
+            bvh: &active.bvh,
             gbuf: &cache.gbuf,
             material,
-            depth: st.depth.as_deref(),
-            eye: st.camera.eye(),
-            backface_culling: st.stroke.settings.backface_culling,
-            angle_fade: st.stroke.settings.angle_fade,
-            shape: Shape::new(st.stroke.settings.alpha, st.image_alpha.as_deref(), st.library_alpha.as_deref(), st.stroke.settings.alpha_params),
+            depth: active.depth.as_deref(),
+            eye: active.camera.eye(),
+            backface_culling: active.stroke.settings.backface_culling,
+            angle_fade: active.stroke.settings.angle_fade,
+            shape: Shape::new(
+                active.stroke.settings.alpha,
+                active.image_alpha.as_deref(),
+                active.library_alpha.as_deref(),
+                active.stroke.settings.alpha_params,
+            ),
         };
-        if let Some(device) = &mut st.device {
+
+        if let Some(device) = &mut active.device {
             match device.append_world(&stamps) {
                 Ok(tiles) => {
-                    st.display_tiles.extend(&tiles);
-                    st.canvas.dirty.extend(tiles);
-                    if st.target.is_none() {
+                    active.display_tiles.extend(&tiles);
+                    active.canvas.dirty.extend(tiles);
+                    if active.target.is_none() {
                         self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
                     }
                     return hit;
                 }
 
                 Err(error) => {
-                    st.device = None;
-                    st.display_tiles.append(&mut st.canvas.dirty);
+                    active.device = None;
+                    active.display_tiles.append(&mut active.canvas.dirty);
                     self.log.performance(format!("GPU brush switched to CPU: {error}"));
-                    rasterize(&mut st.canvas, &rctx, &st.stroke.stamps[st.segment_first_stamp..]);
+                    rasterize(&mut active.canvas, &raster_context, &active.stroke.stamps[active.segment_first_stamp..]);
                 }
             }
         } else {
-            rasterize(&mut st.canvas, &rctx, &stamps);
+            texturecraft_paint::raster::rasterize_with_stencil(&mut active.canvas, &raster_context, &stamps, active.stencil.as_mut());
         }
+
         self.stroke_painted();
         hit
     }
@@ -1066,13 +1086,15 @@ impl Session {
 
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
         if stroke.canvas.dirty.is_empty() {
-            // Nothing painted: drop any mask effect the stroke created
+            // Nothing painted, or a fully masked dab left no dirty tiles: drop any mask effect the stroke created
             self.mark_painted(stroke.ts, stroke.target, stroke.committed_tiles.iter().copied(), true);
-
-            // An edit made during the stroke is already an undo step: putting the snapshot back would take it away
-            if self.revision == stroke.start_revision {
+            if stroke.stencil.is_some() {
+                self.discard_unused_stroke_mask(&stroke);
+            } else if self.revision == stroke.start_revision {
+                // An edit made during the stroke is already an undo step: putting the snapshot back would take it away
                 self.doc = stroke.before;
             }
+
             return Ok(());
         }
 
@@ -1093,6 +1115,9 @@ impl Session {
             with_commit_source(&stroke, gbuf.as_deref(), &mesh, &stroke.canvas.dirty, None, |src| self.commit_quick_mask(stroke.ts, size, src));
             return Ok(());
         };
+
+        // An edit made during the stroke is already an undo step: this stroke's step starts from the document with that edit
+        let edited_before = (self.revision != stroke.start_revision).then(|| self.doc.clone());
 
         let pixels = &mut self.doc.pixels;
         let mut commit = |tiles: &BrushTiles, projection: Option<&ProjectedTiles>| {
@@ -1123,13 +1148,14 @@ impl Session {
             if let PaintPlacement::World { world } = &mut placement {
                 world.dabs = std::mem::take(&mut stroke.stroke.stamps);
             }
-            RecordedPaint { settings: stroke.stroke.settings.clone(), placement, values: stroke.values.clone(), mask_value, erase: stroke.erase }
+            RecordedPaint { settings: Arc::new(stroke.stroke.settings.clone()), placement, values: stroke.values.clone(), mask_value, erase: stroke.erase }
         });
         let material = self.doc.project.texture_sets.get(stroke.ts).map_or(0, |set| set.material);
-        if self.doc.stroke_replays.commit(target, operation, &stroke.before.pixels, &self.doc.pixels, &self.mesh, material) {
+        let before = edited_before.unwrap_or(stroke.before);
+        if self.doc.stroke_replays.commit(target, operation, &before.pixels, &self.doc.pixels, &self.mesh, material) {
             self.note_raster_paint();
         }
-        self.add_step(stroke.label, stroke.before);
+        self.add_step(stroke.label, before);
         self.redo.clear();
         self.mark_modified();
 
@@ -1199,7 +1225,14 @@ impl Session {
             if st.target.is_none() {
                 self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
             }
-            self.doc = st.before;
+
+            // An edit made during the stroke is already an undo step: the snapshot would take it away
+            if self.revision == st.start_revision {
+                self.doc = st.before;
+            } else if let Some(target) = st.target.filter(|_| !st.committed_tiles.is_empty()) {
+                // Only the parts the ignore-stencil key already wrote into the document are taken back
+                self.restore_stroke_target(&st, target);
+            }
 
             // A paint effect created by the stroke can get the same ID on a different owner
             for cache in &mut self.caches {
@@ -1403,9 +1436,10 @@ fn with_commit_source<R>(
             return Some((colors.then_some([red, green, blue]), alpha));
         }
 
-        let gbuffer = gbuffer?;
-        let position = gbuffer.surface(mesh, (y * gbuffer.width + x) as usize)?.pos;
-        stroke.stencil.as_ref()?.paint_world(position)
+        stroke.stencil.as_ref()?.paint_texel(x, y, || {
+            let gbuffer = gbuffer?;
+            Some(gbuffer.surface(mesh, (y * gbuffer.width + x) as usize)?.pos)
+        })
     };
     let per_texel: Option<texturecraft_paint::TexelFn> = if stroke.stencil.is_some() { Some(&stencil_fn) } else { None };
 

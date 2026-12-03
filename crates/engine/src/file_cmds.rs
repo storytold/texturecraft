@@ -30,8 +30,6 @@ type BakePaintMaps = BTreeMap<(usize, texturecraft_core::BakePaintTarget), Arc<t
 /// Recorded strokes the archive saves, with the mesh their world strokes were painted on
 type ReplaySource<'a> = (&'a crate::stroke_replay::StrokeReplays, &'a Arc<Mesh>);
 
-pub const REPLAY_OMITTED_WARNING: &str = "The project was saved with raster paint. The stroke replay data exceeded the supported size and was omitted.";
-
 fn prepare_archive<Bytes>(archive: &mut ProjectFile<Bytes, Bytes>, uv_source: Option<&Mesh>, bake_paint: &BakePaintMaps, (replays, mesh): ReplaySource<'_>) {
     let project = &mut archive.project;
     project.format_version = project.save_format_version();
@@ -331,8 +329,7 @@ impl Session {
         let cache_time = Instant::now();
         let (stroke_replays, ignored_replays) = project_file
             .stroke_replay
-            .as_ref()
-            .map(|data| crate::stroke_replay::StrokeReplays::load(data, &session.doc.project, &session.doc.pixels, &session.mesh))
+            .map(|data| crate::stroke_replay::StrokeReplays::load(&data, &session.doc.project, &session.doc.pixels, &session.mesh))
             .unwrap_or_default();
         session.doc.stroke_replays = stroke_replays;
         session.sync_images();
@@ -393,13 +390,8 @@ impl Session {
     }
 
     pub fn to_project_bytes(&self) -> Result<Vec<u8>> {
-        self.to_project_bytes_reporting().map(|(bytes, _)| bytes)
-    }
-
-    /// Encode the project and report whether oversized stroke replay data was omitted
-    pub fn to_project_bytes_reporting(&self) -> Result<(Vec<u8>, bool)> {
         let mut reservation = texturecraft_formats::RamReservation::for_save().map_err(fe)?;
-        reservation.save_bytes_reporting(&self.project_snapshot()).map_err(fe)
+        reservation.save_bytes(&self.project_snapshot()).map_err(fe)
     }
 
     /// Render every export file for texture sets `sets` (in memory; works on the web). A file
@@ -750,12 +742,7 @@ mod native {
     pub fn save_to(s: &mut Session, path: &str, adopt: bool) -> Result<Value> {
         let output = s.save_task(path, adopt).run(None)?;
         output.apply(s);
-        let mut reply = json!({ "path": output.path });
-        if output.replay_omitted {
-            reply["warning"] = json!(REPLAY_OMITTED_WARNING);
-        }
-
-        Ok(reply)
+        Ok(json!({ "path": output.path }))
     }
 }
 
@@ -1127,7 +1114,7 @@ fn reserved_names(params: &Value) -> Result<HashMap<String, Option<usize>>> {
             .iter()
             .map(|name| {
                 name.as_str()
-                    .map(|name| (name.to_ascii_lowercase(), None))
+                    .map(|name| (texturecraft_formats::export::file_name_key(name), None))
                     .ok_or_else(|| bad("file.exportTextures", "`reservedNames` must be a list of file names"))
             })
             .collect(),
@@ -1146,7 +1133,7 @@ fn reserve_export_names(
 ) -> HashSet<usize> {
     let mut blocked_maps = HashSet::new();
     plans.retain(|plan| {
-        let name = plan.name.to_ascii_lowercase();
+        let name = texturecraft_formats::export::file_name_key(&plan.name);
         let reserved = reserved_patterns.iter().any(|pattern| udim_matches(pattern, &name));
         if !reserved && let Entry::Vacant(entry) = taken_names.entry(name) {
             entry.insert(Some(set_index));
@@ -1372,7 +1359,7 @@ fn write_materialx(
                 return true;
             }
 
-            let pattern = texture.file.to_ascii_lowercase();
+            let pattern = texturecraft_formats::export::file_name_key(&texture.file);
             if taken_names.iter().any(|(filename, owner)| *owner != Some(index) && udim_matches(&pattern, filename)) {
                 warnings.push(format!(
                     "MaterialX: \"{}\" also matches another texture set's files. Rename a texture set or change the template file names",
@@ -1391,7 +1378,7 @@ fn write_materialx(
         let material_name = format!("{mesh_name}_{}", set.name);
         let stem = texturecraft_formats::export::sanitize_file_stem(&material_name);
         let filename = format!("{stem}.mtlx");
-        let Entry::Vacant(entry) = taken_names.entry(filename.to_ascii_lowercase()) else {
+        let Entry::Vacant(entry) = taken_names.entry(texturecraft_formats::export::file_name_key(&filename)) else {
             warnings.push(format!(
                 "MaterialX: texture set \"{}\" exports as \"{filename}\" like an earlier file of this export, so its .mtlx was not written. Rename one of the texture sets",
                 set.name
