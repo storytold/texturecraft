@@ -18,8 +18,8 @@ use texturecraft_geom::{OrbitCamera, surface_at};
 use texturecraft_paint::{BrushSettings, Lasso, PickCtx, fill_coverage, pick, pick_filtered, spline_segments_with_corners, spline_with_corners};
 use texturecraft_texel::TileImage;
 
-use crate::excluded_geometry::{PartKey, part_is_hidden};
 use crate::commands::{CommandSpec, always, bad, boolp, has_layer, u64p};
+use crate::excluded_geometry::{PartKey, part_is_hidden};
 use crate::path_draft::PathDraft;
 use crate::session::{StackTarget, Tool};
 use crate::stroke_view::{StrokeView, visible_bvh};
@@ -1276,7 +1276,9 @@ impl Session {
             } else {
                 pick_filtered(&ctx, point, &|triangle| {
                     !hidden_materials.contains(&self.mesh.material_of(triangle as usize).unwrap_or(0))
-                        && crate::excluded_geometry::part_of(&self.mesh, triangle as usize).and_then(|part| self.mesh.submeshes.get(part)).is_none_or(|part| !part_is_hidden(hidden_parts, part))
+                        && crate::excluded_geometry::part_of(&self.mesh, triangle as usize)
+                            .and_then(|part| self.mesh.submeshes.get(part))
+                            .is_none_or(|part| !part_is_hidden(hidden_parts, part))
                 })
             }
             .map(|hit| hit.pos)

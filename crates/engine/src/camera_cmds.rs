@@ -102,7 +102,15 @@ pub fn specs() -> Vec<CommandSpec> {
             has_cameras,
             |s, _| step_camera(s, -1)
         ),
-        cmd!("viewport.focusAt", "Focus depth of field here", [], None, "{x, y (viewport pixels), viewport?: [w, h], everyPart?: also hit the parts Hide/ignore excluded geometry hides, as the Render and Bake views show them}", always, focus_at),
+        cmd!(
+            "viewport.focusAt",
+            "Focus depth of field here",
+            [],
+            None,
+            "{x, y (viewport pixels), viewport?: [w, h], everyPart?: also hit the parts Hide/ignore excluded geometry hides, as the Render and Bake views show them}",
+            always,
+            focus_at
+        ),
     ]
 }
 
