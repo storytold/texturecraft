@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use texturecraft_core::Channel;
 use texturecraft_geom::glam::Vec2;
-use texturecraft_paint::{Alignment, BrushAlpha, JitterAxis, JitterDistribution, MAX_RADIAL_COPIES, StampBlending, alphas};
+use texturecraft_paint::{Alignment, BrushAlpha, JitterAxis, JitterDistribution, MAX_RADIAL_COPIES, SizeSpace, StampBlending, alphas};
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
 use crate::fill_hit_test::FillHitTest;
@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Brush settings",
             [],
             None,
-            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: camera|tangent|planar|uv (tangent wraps the stamp along the surface; planar keeps the plane where the stroke starts; uv turns the stamp to the texture axes), lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, jitterAxis?: both|single (Position Jitter across and along the stamp, or across it only), jitterDistribution?: gaussian|uniform (how the jitters spread their values), alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
+            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: camera|tangent|planar|uv (tangent wraps the stamp along the surface; planar keeps the plane where the stroke starts; uv turns the stamp to the texture axes), lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, jitterAxis?: both|single (Position Jitter across and along the stamp, or across it only), jitterDistribution?: gaussian|uniform (how the jitters spread their values), alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), sizeSpace?: object|viewport|texture (what the size is measured in: the object, the view, or the painted texture so a stroke covers the same texels on every UV island), screenSpace? (earlier flag: true is sizeSpace viewport, false object), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
             always,
             brush
         ),
@@ -289,8 +289,12 @@ fn brush(session: &mut Session, params: &Value) -> Result<Value> {
         settings.symmetry.offset = vec3(params, "symmetryOffset").ok_or_else(|| bad("tool.brush", "`symmetryOffset` must be [x, y, z]"))?.to_array();
     }
 
-    if let Some(value) = boolp(params, "screenSpace") {
-        settings.screen_space = value;
+    if let Some(screen_space) = boolp(params, "screenSpace") {
+        settings.size_space = SizeSpace::from_screen_space(screen_space);
+    }
+    if let Some(name) = strp(params, "sizeSpace") {
+        settings.size_space =
+            SizeSpace::parse(name).ok_or_else(|| bad("tool.brush", format!("unknown size space `{name}`: use object, viewport or texture")))?;
     }
 
     let clone_from = if let Some(value) = strp(params, "cloneSource") {
@@ -369,7 +373,8 @@ pub(crate) fn brush_json(session: &Session) -> Value {
         "alphaSizeX": settings.alpha_params.size_x * PERCENT, "alphaSizeY": settings.alpha_params.size_y * PERCENT,
         "alphaRotation": settings.alpha_params.rotation, "alphaLibraryParams": settings.alpha_library_params,
         "alphaRoundness": settings.alpha_params.roundness * PERCENT, "alphaContrast": settings.alpha_params.contrast, "alphaInvert": settings.alpha_params.invert,
-        "backfaceCulling": settings.backface_culling, "angleFade": [settings.angle_fade.0, settings.angle_fade.1], "screenSpace": settings.screen_space,
+        "backfaceCulling": settings.backface_culling, "angleFade": [settings.angle_fade.0, settings.angle_fade.1],
+        "sizeSpace": settings.size_space.label().to_lowercase(), "screenSpace": settings.size_space == SizeSpace::Viewport,
         "stampDepth": settings.depth, "symmetry": [settings.symmetry.x, settings.symmetry.y, settings.symmetry.z],
         "radialSymmetry": { "copies": settings.symmetry.radial, "axis": (["x", "y", "z"].get(settings.symmetry.axis as usize)) },
         "symmetryOffset": settings.symmetry.offset, "symmetryOn": settings.symmetry.enabled, "symmetryAngleSpan": settings.symmetry.angle_span,

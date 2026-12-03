@@ -6,7 +6,7 @@ use texturecraft_geom::glam::{Mat3, Quat, Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, surface_at};
 use texturecraft_texel::noise::pcg3d;
 
-use crate::brush::{Alignment, BrushSettings, JitterAxis};
+use crate::brush::{Alignment, BrushSettings, JitterAxis, SizeSpace};
 use crate::stamp_source::StampSource;
 
 /// Scene access for picking.
@@ -42,6 +42,19 @@ pub fn pick_filtered(ctx: &PickCtx, screen: Vec2, filter: &dyn Fn(u32) -> bool) 
     let hit = ctx.bvh.closest_filtered(ray.origin, ray.dir, f32::MAX, filter)?;
     let s = surface_at(ctx.mesh, hit.tri, hit.u, hit.v)?;
     Some(SurfaceHit { pos: s.pos, nrm: s.nrm, tri: hit.tri, uv: s.uv, material: ctx.mesh.material_of(hit.tri as usize).unwrap_or(0), screen })
+}
+
+/// World radius of a stamp at `hit` under pen `pressure` 0..1: `object_radius` scaled by the view (Viewport) or the hit's UV density (Texture).
+pub fn stamp_radius(settings: &BrushSettings, object_radius: f32, mesh: &Mesh, camera: &OrbitCamera, hit: &SurfaceHit, pressure: f32) -> f32 {
+    // Keeps the viewport scale finite with the camera on its target
+    const MIN_CAMERA_DISTANCE: f32 = 1e-4;
+
+    let radius = object_radius * settings.pressure_size(pressure);
+    match settings.size_space {
+        SizeSpace::Object => radius,
+        SizeSpace::Viewport => radius * (hit.pos.distance(camera.eye()) / camera.distance.max(MIN_CAMERA_DISTANCE)),
+        SizeSpace::Texture => mesh.triangle_uv_density(hit.tri as usize).map_or(radius, |density| settings.uv_stamp_radius(pressure) * density),
+    }
 }
 
 /// Random channels of a stamp's jitters (each draws its own number from the stamp's seed)
@@ -175,13 +188,9 @@ impl Stroke {
         all
     }
 
-    /// The stamp radius at `pos` under `pressure`, scaled by its distance from the camera for a screen-space brush
-    fn radius_at(&self, ctx: &PickCtx, pos: Vec3, pressure: f32) -> f32 {
-        // Keeps the screen-space scale finite with the camera on its target
-        const MIN_CAMERA_DISTANCE: f32 = 1e-4;
-
-        let radius = self.radius * self.settings.pressure_size(pressure);
-        if self.settings.screen_space { radius * (pos.distance(ctx.camera.eye()) / ctx.camera.distance.max(MIN_CAMERA_DISTANCE)) } else { radius }
+    /// The stamp radius at `hit` under `pressure`
+    fn radius_at(&self, ctx: &PickCtx, hit: &SurfaceHit, pressure: f32) -> f32 {
+        stamp_radius(&self.settings, self.radius, ctx.mesh, ctx.camera, hit, pressure)
     }
 
     fn feed(&mut self, ctx: &PickCtx, screen: Vec2, pressure: f32, depth: u32, out: &mut Vec<Stamp>) {
@@ -189,7 +198,7 @@ impl Stroke {
             self.last = None;
             return;
         };
-        let radius = self.radius_at(ctx, hit.pos, pressure);
+        let radius = self.radius_at(ctx, &hit, pressure);
         let Some(last) = self.last else {
             out.push(self.stamp(ctx, &hit, radius));
             self.last = Some(hit);
@@ -370,6 +379,65 @@ mod tests {
         let sparse = count(0.5);
         assert!(dense > sparse * 5, "{dense} vs {sparse}");
         assert!(sparse >= 2);
+    }
+
+    #[test]
+    fn size_spaces_measure_the_stamp_on_the_object_the_view_or_the_texture() {
+        let (mesh, bvh, camera) = ctx_parts();
+
+        // Off the sphere's vertex rows and columns, so every view's center hits inside one triangle
+        let near = OrbitCamera { yaw: camera.yaw + 0.03, pitch: 0.05, ..camera };
+        let far = OrbitCamera { distance: near.distance * 2.0, ..near };
+        let mut large = mesh.clone();
+        large.positions.iter_mut().for_each(|position| *position *= 2.0);
+        let large_bvh = Bvh::new(&large);
+        let mut large_view = near;
+        large_view.frame(Vec3::splat(-2.0), Vec3::splat(2.0));
+        let mut half_uvs = mesh.clone();
+        half_uvs.uvs.iter_mut().for_each(|uv| *uv *= 0.5);
+
+        // The first stamp at the view's center: its radius, the object radius and the view scale at its hit
+        let stamp_in = |size_space: SizeSpace, mesh: &Mesh, bvh: &Bvh, camera: &OrbitCamera| {
+            let ctx = PickCtx { mesh, bvh, camera, viewport: Vec2::new(400.0, 400.0) };
+            let settings = BrushSettings { size_space, ..BrushSettings::default() };
+            let mut stroke = Stroke::new(&settings, mesh);
+            let radius = stroke.add(&ctx, Vec2::new(200.0, 200.0), 1.0)[0].radius;
+            let hit = pick(&ctx, Vec2::new(200.0, 200.0)).unwrap();
+            (radius, stroke.radius, hit.pos.distance(camera.eye()) / camera.distance)
+        };
+
+        let (object_near, object_size, near_view_scale) = stamp_in(SizeSpace::Object, &mesh, &bvh, &near);
+        let (object_far, ..) = stamp_in(SizeSpace::Object, &mesh, &bvh, &far);
+        let (object_half_uvs, ..) = stamp_in(SizeSpace::Object, &half_uvs, &bvh, &near);
+        let (viewport_near, ..) = stamp_in(SizeSpace::Viewport, &mesh, &bvh, &near);
+        let (viewport_far, _, far_view_scale) = stamp_in(SizeSpace::Viewport, &mesh, &bvh, &far);
+        let (texture_near, ..) = stamp_in(SizeSpace::Texture, &mesh, &bvh, &near);
+        let (texture_far, ..) = stamp_in(SizeSpace::Texture, &mesh, &bvh, &far);
+        let (texture_large, ..) = stamp_in(SizeSpace::Texture, &large, &large_bvh, &large_view);
+        let (texture_half_uvs, ..) = stamp_in(SizeSpace::Texture, &half_uvs, &bvh, &near);
+
+        // Object keeps the world size, Viewport scales it by the hit's distance from the camera
+        assert_eq!((object_near, object_far, object_half_uvs), (object_size, object_size, object_size));
+        assert_eq!((viewport_near, viewport_far), (object_size * near_view_scale, object_size * far_view_scale));
+        assert!(viewport_far > viewport_near, "{viewport_far} vs {viewport_near}");
+
+        // Texture ignores the zoom and grows with the world each texel covers: twice the mesh or half the UVs double it
+        assert_eq!(texture_far, texture_near);
+        for doubled in [texture_large, texture_half_uvs] {
+            assert!((doubled / texture_near - 2.0).abs() < 1e-3, "{doubled} vs {texture_near}");
+        }
+
+        // Brushes saved with the earlier flag load as Object or Viewport
+        let mut saved = serde_json::to_value(BrushSettings::default()).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("size_space");
+        let load = |fields: &serde_json::Map<String, serde_json::Value>| serde_json::from_value::<BrushSettings>(fields.clone().into()).unwrap().size_space;
+        let mut flagged = fields.clone();
+        flagged.insert("screen_space".into(), true.into());
+        assert_eq!(load(&flagged), SizeSpace::Viewport);
+        flagged.insert("screen_space".into(), false.into());
+        assert_eq!(load(&flagged), SizeSpace::Object);
+        assert_eq!(load(fields), SizeSpace::Object);
     }
 
     #[test]

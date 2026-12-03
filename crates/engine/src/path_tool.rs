@@ -15,7 +15,7 @@ use texturecraft_compose::{ImageRes, PaintTarget, PixelStore};
 use texturecraft_core::{Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, PathShape};
 use texturecraft_geom::glam::{Mat3, Vec2, Vec3};
 use texturecraft_geom::{OrbitCamera, surface_at};
-use texturecraft_paint::{BrushSettings, Lasso, PickCtx, fill_coverage, pick, pick_filtered, spline_segments_with_corners, spline_with_corners};
+use texturecraft_paint::{BrushSettings, Lasso, PickCtx, SizeSpace, fill_coverage, pick, pick_filtered, spline_segments_with_corners, spline_with_corners};
 use texturecraft_texel::TileImage;
 
 use crate::commands::{CommandSpec, always, bad, boolp, has_layer, u64p};
@@ -1340,13 +1340,19 @@ impl Session {
             let inverses: Vec<_> = symmetry.transforms().iter().map(|transform| transform.inverse()).collect();
 
             // Copies can leave the source surface, within the same depth allowed for brush stamps
-            let copy_depth = brush.size * (bounds_max - bounds_min).length().max(MIN_BRUSH_SCALE) * brush.depth;
+            let object_copy_depth = brush.size * (bounds_max - bounds_min).length().max(MIN_BRUSH_SCALE) * brush.depth;
+            let material = self.doc.project.texture_set(texture_set)?.material;
+            let copy_depth = match brush.size_space {
+                SizeSpace::Texture => mesh.uv_density(material).map_or(object_copy_depth, |density| brush.uv_stamp_radius(1.0) * density * brush.depth),
+                SizeSpace::Object | SizeSpace::Viewport => object_copy_depth,
+            };
+            let viewport_space = brush.size_space == SizeSpace::Viewport;
             let eye = self.camera.eye();
             let camera_distance = self.camera.distance.max(MIN_BRUSH_SCALE);
 
             // Bound the search using the farthest bounding-box corner; acceptance still uses the actual hit
             let max_copy_depth =
-                if brush.screen_space { copy_depth * (bounds_min - eye).abs().max((bounds_max - eye).abs()).length() / camera_distance } else { copy_depth };
+                if viewport_space { copy_depth * (bounds_min - eye).abs().max((bounds_max - eye).abs()).length() / camera_distance } else { copy_depth };
 
             fill_coverage(&mut canvas, &uv_buffer, |texel, _| {
                 let Some(surface) = uv_buffer.surface(mesh, texel) else { return 0.0 };
@@ -1379,7 +1385,7 @@ impl Session {
                     // Keep identity copies exact and reject occluders beyond the bounded displacement
                     let off_surface = if !is_copy {
                         0.0
-                    } else if brush.screen_space {
+                    } else if viewport_space {
                         copy_depth * (origin + direction * hit.t).distance(eye) / camera_distance
                     } else {
                         copy_depth

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::{Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::json;
 use texturecraft_engine::compose::ImageRes;
-use texturecraft_engine::paint::{Alignment, BrushSettings, JitterAxis, JitterDistribution, StampBlending};
+use texturecraft_engine::paint::{Alignment, BrushSettings, JitterAxis, JitterDistribution, SizeSpace, StampBlending};
 
 use crate::TextureCraftApp;
 use crate::brush_pictures::{alignment_picture, dial_ring, jitter_image, stamp_image};
@@ -142,10 +142,10 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     }
 
     let projection_fields =
-        |settings: &BrushSettings| (settings.alignment, settings.backface_culling, settings.angle_fade, settings.screen_space, settings.depth);
+        |settings: &BrushSettings| (settings.alignment, settings.backface_culling, settings.angle_fade, settings.size_space, settings.depth);
     let band = sheet.band(tr("Projection"), true, Some(projection_fields(brush) != projection_fields(&defaults)), None);
     if band.reset {
-        (brush.alignment, brush.backface_culling, brush.angle_fade, brush.screen_space, brush.depth) = projection_fields(&defaults);
+        (brush.alignment, brush.backface_culling, brush.angle_fade, brush.size_space, brush.depth) = projection_fields(&defaults);
     }
     if band.open {
         projection_rows(sheet, brush, &tokens);
@@ -174,7 +174,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     }
 }
 
-/// Alignment, Backface culling with its Angle fade under it, Size Space and Stamp depth
+/// Alignment, Backface culling with its Angle fade under it, Size space and Stamp depth
 fn projection_rows(sheet: &mut PropertySheet<'_>, brush: &mut BrushSettings, tokens: &Tokens) {
     let alignment_name = |alignment: Alignment| {
         match alignment {
@@ -201,8 +201,16 @@ fn projection_rows(sheet: &mut PropertySheet<'_>, brush: &mut BrushSettings, tok
         sheet.angle_led(RowLead::Child(tr("Angle fade to")), &mut brush.angle_fade.1, ANGLE_FADE_RANGE);
     });
 
-    if let Some(space) = sheet.switch(tr("Size Space"), &[tr("Object"), tr("Viewport")], usize::from(brush.screen_space)) {
-        brush.screen_space = space == 1;
+    let size_space_name = |size_space: SizeSpace| {
+        match size_space {
+            SizeSpace::Object => tr("Object"),
+            SizeSpace::Viewport => tr("Viewport"),
+            SizeSpace::Texture => tr("Texture"),
+        }
+        .to_owned()
+    };
+    if let (Some(size_space), _) = sheet.dropdown(tr("Size space"), brush.size_space, &SizeSpace::ALL, size_space_name, None) {
+        brush.size_space = size_space;
     }
     sheet.slider(tr("Stamp depth"), &mut brush.depth, STAMP_DEPTH_RANGE, 2);
 }

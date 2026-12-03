@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use texturecraft_engine::geom::glam::Vec3;
-use texturecraft_engine::paint::BrushAlpha;
+use texturecraft_engine::paint::{BrushAlpha, SizeSpace};
 use texturecraft_engine::{CloneFrom, CloneSource, Session, ToolSettings, execute, sample_session};
 
 fn another_project() -> Session {
@@ -153,14 +153,22 @@ fn restored_stencil_and_smudge_settings_use_the_tool_limits() {
 fn tool_brush_sets_and_reports_the_projection_bands_settings() {
     let mut session = another_project();
     let defaults = session.tool.brush.clone();
-    let reported = execute(&mut session, "tool.brush", &json!({"angleFade": [20, 40], "stampDepth": 2.5, "screenSpace": !defaults.screen_space})).unwrap();
+    let reported = execute(&mut session, "tool.brush", &json!({"angleFade": [20, 40], "stampDepth": 2.5, "sizeSpace": "texture"})).unwrap();
 
     let brush = &session.tool.brush;
     assert_ne!(brush.angle_fade, defaults.angle_fade, "Angle fade from / to changes through the command");
     assert_ne!(brush.depth, defaults.depth, "Stamp depth changes through the command");
+    assert_eq!(brush.size_space, SizeSpace::Texture, "Size space changes through the command");
     assert_eq!(reported["angleFade"], json!([brush.angle_fade.0, brush.angle_fade.1]));
     assert_eq!(reported["stampDepth"], json!(brush.depth));
-    assert_eq!(reported["screenSpace"], json!(brush.screen_space));
+    assert_eq!(reported["sizeSpace"], json!("texture"));
+
+    // The earlier flag still picks Viewport
+    let reported = execute(&mut session, "tool.brush", &json!({"screenSpace": true})).unwrap();
+
+    assert_eq!(session.tool.brush.size_space, SizeSpace::Viewport);
+    assert_eq!(reported["sizeSpace"], json!("viewport"));
+    assert_eq!(reported["screenSpace"], json!(true));
 }
 
 #[test]

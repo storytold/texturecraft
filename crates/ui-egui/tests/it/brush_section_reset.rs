@@ -2,7 +2,7 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, JitterAxis, JitterDistribution, StampBlending, Symmetry};
+use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, JitterAxis, JitterDistribution, SizeSpace, StampBlending, Symmetry};
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The default window; Properties shows only the top of the brush there, so lower bands are scrolled to
@@ -29,8 +29,8 @@ const SECTIONS: [(&str, &str, bool, SectionReset); 5] = [
             (defaults.jitter_size, defaults.jitter_angle, defaults.jitter_flow, defaults.jitter_position, defaults.jitter_axis, defaults.jitter_distribution)
     }),
     ("Projection", "Backface culling", true, |brush, defaults| {
-        (brush.alignment, brush.backface_culling, brush.angle_fade, brush.screen_space, brush.depth) =
-            (defaults.alignment, defaults.backface_culling, defaults.angle_fade, defaults.screen_space, defaults.depth)
+        (brush.alignment, brush.backface_culling, brush.angle_fade, brush.size_space, brush.depth) =
+            (defaults.alignment, defaults.backface_culling, defaults.angle_fade, defaults.size_space, defaults.depth)
     }),
 ];
 
@@ -40,7 +40,7 @@ fn changed_brush() -> BrushSettings {
         size: 0.1,
         min_size: 0.5,
         size_pressure: false,
-        screen_space: true,
+        size_space: SizeSpace::Texture,
         flow: 0.5,
         opacity: 0.6,
         spacing: 0.5,

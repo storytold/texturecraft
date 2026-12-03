@@ -9,10 +9,12 @@ use texturecraft_texel::noise;
 
 pub use crate::jitter_axis::JitterAxis;
 pub use crate::jitter_distribution::JitterDistribution;
+pub use crate::size_space::SizeSpace;
 pub use crate::stamp_blending::StampBlending;
 
 use crate::alpha_params::AlphaParams;
 use crate::alphas::{self, AlphaImage, LibraryAlpha, LibraryAlphaParams};
+use crate::stored_size_space::deserialize_size_space;
 
 /// How the stamp plane is oriented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -360,8 +362,9 @@ pub struct BrushSettings {
     /// Half-depth of the stamp volume relative to the radius (thinner = less bleed into folds).
     pub depth: f32,
     pub symmetry: Symmetry,
-    /// Size in screen space (constant on screen) instead of world space.
-    pub screen_space: bool,
+    /// What the size is measured in; projects and presets saved before stored a `screen_space` flag
+    #[serde(default, alias = "screen_space", deserialize_with = "deserialize_size_space")]
+    pub size_space: SizeSpace,
 }
 
 impl Default for BrushSettings {
@@ -394,7 +397,7 @@ impl Default for BrushSettings {
             backface_culling: true,
             depth: 1.0,
             symmetry: Symmetry::default(),
-            screen_space: false,
+            size_space: SizeSpace::Object,
         }
     }
 }

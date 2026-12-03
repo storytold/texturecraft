@@ -9,6 +9,7 @@ use serde_json::json;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::BakedMap;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
+use texturecraft_engine::paint::stamp_radius;
 use texturecraft_engine::{Session, Tool, ViewMode};
 use texturecraft_render::{Frame, SetHighlight, Shade, ViewKind};
 
@@ -1216,9 +1217,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         let (bounds_min, bounds_max) = app.viewport_mesh_bounds.get(&app.session.mesh);
-        let radius = app.session.tool.brush.size * (bounds_max - bounds_min).length();
+        let brush = &app.session.tool.brush;
+        let object_radius = brush.size * (bounds_max - bounds_min).length();
+        let radius = stamp_radius(brush, object_radius, &app.session.mesh, &app.session.camera, &hit, 1.0);
         brush_cursor(app, ui, rect, hit.pos, hit.nrm, radius);
-        symmetry_cursor = Some((hit.pos, hit.nrm));
+        symmetry_cursor = Some((hit.pos, hit.nrm, radius));
         if app.session.tool.tool == Tool::Clone
             && let Some(source) = app.session.clone_source_point(Some(hit.uv))
         {
