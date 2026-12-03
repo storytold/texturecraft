@@ -5,7 +5,7 @@ use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::core::ProceduralKind;
 use texturecraft_engine::geom::glam::Vec3;
 use texturecraft_engine::paint::alphas::{LibraryAlpha, LibraryAlphaParams};
-use texturecraft_engine::paint::{BrushSettings, Shape};
+use texturecraft_engine::paint::{BrushSettings, JitterAxis, Shape};
 use texturecraft_engine::preview::{self, Sample};
 use texturecraft_engine::texel::linear_to_srgb;
 
@@ -242,10 +242,10 @@ fn stamp_coverage(
         let stamp_radius = radius(t) * (1.0 - brush.jitter_size * jitter_sample(stamp_index, 1));
         let tangent = if brush.follow_path { (curve(t).1 - point.1).atan2(curve(t).0 - point.0) } else { 0.0 };
         let angle = brush.angle.to_radians() + tangent + brush.jitter_angle * std::f32::consts::TAU * jitter_sample(stamp_index, 2);
-        let (center_x, center_y) = (
-            point.0 + brush.jitter_position * radius(t) * (jitter_sample(stamp_index, 3) * 2.0 - 1.0),
-            point.1 + brush.jitter_position * radius(t) * (jitter_sample(stamp_index, 4) * 2.0 - 1.0),
-        );
+        let position_jitter = |channel: u32| brush.jitter_distribution.sample(jitter_sample(stamp_index, channel), jitter_sample(stamp_index, channel + 3));
+        let along_jitter = if brush.jitter_axis == JitterAxis::Both { position_jitter(4) } else { 0.0 };
+        let (center_x, center_y) =
+            (point.0 + brush.jitter_position * radius(t) * position_jitter(3), point.1 + brush.jitter_position * radius(t) * along_jitter);
         let flow = brush.flow * (1.0 - brush.jitter_flow * jitter_sample(stamp_index, 5));
         let (sin, cos) = angle.sin_cos();
         let (x0, x1) = ((center_x - stamp_radius).floor().max(0.0) as usize, ((center_x + stamp_radius).ceil() as usize).min(width));

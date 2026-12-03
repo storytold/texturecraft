@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::{Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::json;
 use texturecraft_engine::compose::ImageRes;
-use texturecraft_engine::paint::{Alignment, BrushSettings, StampBlending};
+use texturecraft_engine::paint::{Alignment, BrushSettings, JitterAxis, JitterDistribution, StampBlending};
 
 use crate::TextureCraftApp;
 use crate::brush_pictures::{alignment_picture, dial_ring, jitter_image, stamp_image};
@@ -116,10 +116,13 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
         sheet.toggle(tr("Follow Path"), &mut brush.follow_path);
     }
 
-    let jitter_fields = |settings: &BrushSettings| (settings.jitter_size, settings.jitter_flow, settings.jitter_angle, settings.jitter_position);
+    let jitter_fields = |settings: &BrushSettings| {
+        (settings.jitter_size, settings.jitter_flow, settings.jitter_angle, settings.jitter_position, settings.jitter_axis, settings.jitter_distribution)
+    };
     let band = sheet.band(tr("Jitter"), true, Some(jitter_fields(brush) != jitter_fields(&defaults)), None);
     if band.reset {
-        (brush.jitter_size, brush.jitter_flow, brush.jitter_angle, brush.jitter_position) = jitter_fields(&defaults);
+        (brush.jitter_size, brush.jitter_flow, brush.jitter_angle, brush.jitter_position, brush.jitter_axis, brush.jitter_distribution) =
+            jitter_fields(&defaults);
     }
     if band.open {
         jitter_strip(sheet, brush, image.as_ref(), &tokens);
@@ -127,6 +130,15 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
         percent_slider(sheet, tr("Flow Jitter"), &mut brush.jitter_flow, PERCENT_RANGE);
         percent_slider(sheet, tr("Angle Jitter"), &mut brush.jitter_angle, PERCENT_RANGE);
         percent_slider(sheet, tr("Position Jitter"), &mut brush.jitter_position, POSITION_JITTER_PERCENT_RANGE);
+
+        if let Some(axis) = sheet.switch(tr("Position Jitter Axis"), &[tr("Both"), tr("Single")], usize::from(brush.jitter_axis == JitterAxis::Single)) {
+            brush.jitter_axis = if axis == 0 { JitterAxis::Both } else { JitterAxis::Single };
+        }
+        if let Some(distribution) =
+            sheet.switch(tr("Distribution"), &[tr("Gaussian"), tr("Uniform")], usize::from(brush.jitter_distribution == JitterDistribution::Uniform))
+        {
+            brush.jitter_distribution = if distribution == 0 { JitterDistribution::Gaussian } else { JitterDistribution::Uniform };
+        }
     }
 
     let projection_fields =

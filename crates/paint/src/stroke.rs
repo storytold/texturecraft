@@ -6,7 +6,7 @@ use texturecraft_geom::glam::{Mat3, Quat, Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, surface_at};
 use texturecraft_texel::noise::pcg3d;
 
-use crate::brush::{Alignment, BrushSettings};
+use crate::brush::{Alignment, BrushSettings, JitterAxis};
 use crate::stamp_source::StampSource;
 
 /// Scene access for picking.
@@ -50,6 +50,9 @@ const JITTER_SIZE: u32 = 2;
 const JITTER_ACROSS: u32 = 3;
 const JITTER_ALONG: u32 = 4;
 const JITTER_FLOW: u32 = 5;
+
+/// Added to a jitter's channel for the second random number a Gaussian value needs
+const SECOND_NUMBER_CHANNEL_OFFSET: u32 = 16;
 
 /// Full angle jitter turns a stamp this far either way (degrees)
 const HALF_TURN_DEGREES: f32 = 180.0;
@@ -205,7 +208,13 @@ impl Stroke {
         let settings = &self.settings;
         let seed = self.count;
         self.count = self.count.wrapping_add(1);
-        let jitter = |channel: u32, amount: f32| if amount > 0.0 { (rand01(seed, channel) * 2.0 - 1.0) * amount } else { 0.0 };
+        let jitter = |channel: u32, amount: f32| {
+            if amount > 0.0 {
+                settings.jitter_distribution.sample(rand01(seed, channel), rand01(seed, channel + SECOND_NUMBER_CHANNEL_OFFSET)) * amount
+            } else {
+                0.0
+            }
+        };
 
         // Frame: the normal, and an up direction from the camera or the stroke's path
         let normal = match settings.alignment {
@@ -227,7 +236,8 @@ impl Stroke {
         let tangent = turn * unturned_tangent;
         let bitangent = normal.cross(tangent);
         let jittered_radius = radius * (1.0 + jitter(JITTER_SIZE, settings.jitter_size)).max(MIN_JITTERED_SIZE);
-        let offset = (tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, 1.0)) * settings.jitter_position * radius;
+        let along_amount = if settings.jitter_axis == JitterAxis::Both { 1.0 } else { 0.0 };
+        let offset = (tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, along_amount)) * settings.jitter_position * radius;
         let flow = (settings.flow * (1.0 - jitter(JITTER_FLOW, settings.jitter_flow).abs())).clamp(0.0, 1.0);
 
         Stamp {
@@ -296,6 +306,7 @@ impl Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::JitterDistribution;
     use texturecraft_geom::primitives;
 
     fn ctx_parts() -> (Mesh, Bvh, OrbitCamera) {
@@ -407,6 +418,50 @@ mod tests {
 
         // Six copies with no angle between them would all paint over the stroke
         assert_eq!(stroke.add(&ctx, Vec2::new(250.0, 180.0), 1.0).len(), 1);
+    }
+
+    /// Where Position Jitter puts each stamp of a stroke relative to its unjittered place: (across, along) in stamp radii
+    fn position_jitter_offsets(axis: JitterAxis, distribution: JitterDistribution) -> Vec<(f32, f32)> {
+        let (mesh, bvh, camera) = ctx_parts();
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
+        let stamps_with = |jitter_position: f32| {
+            let settings = BrushSettings { spacing: 0.01, jitter_position, jitter_axis: axis, jitter_distribution: distribution, ..BrushSettings::default() };
+            let mut stroke = Stroke::new(&settings, &mesh);
+
+            (0..=40).flat_map(|step| stroke.add(&ctx, Vec2::new(150.0 + step as f32 * 2.5, 200.0), 1.0)).collect::<Vec<_>>()
+        };
+        let (unjittered, jittered) = (stamps_with(0.0), stamps_with(1.0));
+        assert_eq!(unjittered.len(), jittered.len());
+        assert!(jittered.len() >= 100, "{} stamps", jittered.len());
+
+        unjittered
+            .iter()
+            .zip(&jittered)
+            .map(|(steady, moved)| {
+                let offset = moved.center - steady.center;
+                (offset.dot(moved.tangent) / moved.radius, offset.dot(moved.bitangent) / moved.radius)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn position_jitter_follows_its_axis_and_distribution() {
+        let spread = |values: Vec<f32>| (values.iter().map(|value| value * value).sum::<f32>() / values.len() as f32).sqrt();
+        let across = |offsets: &[(f32, f32)]| offsets.iter().map(|offset| offset.0).collect::<Vec<_>>();
+        let along = |offsets: &[(f32, f32)]| offsets.iter().map(|offset| offset.1).collect::<Vec<_>>();
+
+        let both = position_jitter_offsets(JitterAxis::Both, JitterDistribution::Uniform);
+        let single = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Uniform);
+        let gaussian = position_jitter_offsets(JitterAxis::Both, JitterDistribution::Gaussian);
+
+        // Single keeps the stamp on the stroke along its length and moves it across exactly as Both does
+        assert!(spread(along(&both)) > 0.3);
+        assert!(spread(along(&single)) < 1e-4);
+        assert!(single.iter().zip(&both).all(|(single, both)| (single.0 - both.0).abs() < 1e-4));
+
+        // Gaussian bunches the stamps nearer the stroke than Uniform and never passes the full amount
+        assert!(spread(across(&gaussian)) < 0.7 * spread(across(&both)));
+        assert!(gaussian.iter().all(|offset| offset.0.abs() <= 1.0 + 1e-4 && offset.1.abs() <= 1.0 + 1e-4));
     }
 
     #[test]

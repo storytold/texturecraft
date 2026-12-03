@@ -7,6 +7,8 @@ use texturecraft_compose::ImageRes;
 use texturecraft_geom::glam::{Mat3, Vec3};
 use texturecraft_texel::noise;
 
+pub use crate::jitter_axis::JitterAxis;
+pub use crate::jitter_distribution::JitterDistribution;
 pub use crate::stamp_blending::StampBlending;
 
 use crate::alpha_params::AlphaParams;
@@ -311,6 +313,12 @@ pub struct BrushSettings {
     pub jitter_flow: f32,
     /// Position jitter as a fraction of the radius.
     pub jitter_position: f32,
+    /// Whether Position Jitter moves a stamp across and along it or across only; both for projects saved before the choice
+    #[serde(default)]
+    pub jitter_axis: JitterAxis,
+    /// How the jitters spread their values; uniform for projects saved before the choice
+    #[serde(default)]
+    pub jitter_distribution: JitterDistribution,
     pub alpha: BrushAlpha,
     /// Image resource used as the stamp shape instead of `alpha` (grayscale, rotated with the stamp).
     #[serde(default)]
@@ -353,6 +361,8 @@ impl Default for BrushSettings {
             jitter_angle: 0.0,
             jitter_flow: 0.0,
             jitter_position: 0.0,
+            jitter_axis: JitterAxis::default(),
+            jitter_distribution: JitterDistribution::default(),
             alpha: BrushAlpha::Round,
             alpha_image: None,
             alpha_library: None,
@@ -442,6 +452,19 @@ mod tests {
         let loaded: BrushSettings = serde_json::from_value(saved).unwrap();
 
         assert!(loaded.size_pressure);
+    }
+
+    #[test]
+    fn settings_saved_before_the_jitter_choices_keep_both_axes_and_uniform_values() {
+        let chosen = BrushSettings { jitter_axis: JitterAxis::Single, jitter_distribution: JitterDistribution::Gaussian, ..BrushSettings::default() };
+        let mut saved = serde_json::to_value(chosen).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("jitter_axis");
+        fields.remove("jitter_distribution");
+
+        let loaded: BrushSettings = serde_json::from_value(saved).unwrap();
+
+        assert_eq!((loaded.jitter_axis, loaded.jitter_distribution), (JitterAxis::Both, JitterDistribution::Uniform));
     }
 
     #[test]

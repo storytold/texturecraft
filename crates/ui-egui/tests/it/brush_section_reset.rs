@@ -2,7 +2,7 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, StampBlending, Symmetry};
+use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, JitterAxis, JitterDistribution, StampBlending, Symmetry};
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The default window; Properties shows only the top of the brush there, so lower bands are scrolled to
@@ -25,8 +25,8 @@ const SECTIONS: [(&str, &str, bool, SectionReset); 5] = [
     ("Opacity", "Stroke opacity", true, |brush, defaults| (brush.flow, brush.opacity) = (defaults.flow, defaults.opacity)),
     ("Orientation", "Follow Path", true, |brush, defaults| (brush.angle, brush.follow_path) = (defaults.angle, defaults.follow_path)),
     ("Jitter", "Size Jitter", true, |brush, defaults| {
-        (brush.jitter_size, brush.jitter_angle, brush.jitter_flow, brush.jitter_position) =
-            (defaults.jitter_size, defaults.jitter_angle, defaults.jitter_flow, defaults.jitter_position)
+        (brush.jitter_size, brush.jitter_angle, brush.jitter_flow, brush.jitter_position, brush.jitter_axis, brush.jitter_distribution) =
+            (defaults.jitter_size, defaults.jitter_angle, defaults.jitter_flow, defaults.jitter_position, defaults.jitter_axis, defaults.jitter_distribution)
     }),
     ("Projection", "Backface culling", true, |brush, defaults| {
         (brush.alignment, brush.backface_culling, brush.angle_fade, brush.screen_space, brush.depth) =
@@ -51,6 +51,8 @@ fn changed_brush() -> BrushSettings {
         jitter_angle: 0.4,
         jitter_flow: 0.3,
         jitter_position: 1.0,
+        jitter_axis: JitterAxis::Single,
+        jitter_distribution: JitterDistribution::Gaussian,
         alignment: Alignment::Camera,
         backface_culling: false,
         angle_fade: (30.0, 60.0),
