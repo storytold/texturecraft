@@ -53,6 +53,31 @@ pub const REFERENCE_ACTIONS: [Binding; 7] = [
     Binding { id: "ui.manipulator.rotate", group: "Viewport", label: "Rotate with transform handles", default: Some("E") },
 ];
 
+/// Id of the hold key that makes a stroke continue from where the last one ended
+pub const RESUME_STROKE_ID: &str = "ui.resumeStroke";
+
+/// Id of the hold key that paints without the stencil
+pub const IGNORE_STENCIL_ID: &str = "ui.ignoreStencil";
+
+/// The hold keys of painting. Settings > Shortcuts lists them as "Modifiers shortcuts" and the viewports read
+/// whether their key is down, so their presses run no command.
+pub static HOLD_ACTIONS: [Binding; 2] = [
+    Binding { id: IGNORE_STENCIL_ID, group: "Tools", label: "Ignore stencil mask", default: Some("N") },
+    Binding { id: RESUME_STROKE_ID, group: "Tools", label: "Resume previous stroke", default: Some("A") },
+];
+
+/// Whether `id` is a hold key, which a press does not run
+fn is_hold(id: &str) -> bool {
+    HOLD_ACTIONS.iter().any(|action| action.id == id)
+}
+
+/// Whether the key of hold action `id` is down in `input`. A key bound with modifiers needs them down too.
+pub(crate) fn held(input: &egui::InputState, keymap: &Keymap, id: &str) -> bool {
+    let Some(shortcut) = shortcut_of(keymap, id).and_then(parse).map(|chord| chord.to_egui_shortcut()) else { return false };
+
+    input.key_down(shortcut.logical_key) && (shortcut.modifiers.is_none() || input.modifiers.matches_logically(shortcut.modifiers))
+}
+
 fn unavailable_before(id: &str) -> impl Iterator<Item = &'static Binding> + '_ {
     let reference = if id == "file.reimportMesh" { REFERENCE_ACTIONS.as_slice() } else { &[] };
     reference.iter().chain(NOT_AVAILABLE_ACTIONS.iter().filter(move |(before, _)| *before == id).map(|(_, row)| row))
@@ -125,6 +150,9 @@ pub fn bindings() -> &'static [Binding] {
                 None => texturecraft_engine::command_specs().iter().find(|c| c.id == entry.id).and_then(|c| c.menu.first().copied()).unwrap_or("Viewport"),
             };
             v.push(Binding { id: entry.id, group, label: entry.label, default: entry.default });
+        }
+        for action in &HOLD_ACTIONS {
+            v.push(Binding { id: action.id, group: action.group, label: action.label, default: action.default });
         }
         for i in CATALOG.iter().filter(|i| i.label != "-" && !crate::menus::UNAVAILABLE.contains(&i.id)) {
             if !v.iter().any(|b| b.id == i.id) {
@@ -310,7 +338,7 @@ impl Bindings {
     /// The ids of the commands this frame's key presses run, in press order. The presses are
     /// removed from the input.
     pub(crate) fn dispatch(&mut self, input: &mut egui::InputState) -> Vec<String> {
-        self.dispatcher.dispatch_filtered(input, &self.map, |_| true).into_iter().map(|hit| hit.command.id).collect()
+        self.dispatcher.dispatch_filtered(input, &self.map, |hit| !is_hold(&hit.command.id)).into_iter().map(|hit| hit.command.id).collect()
     }
 
     /// The id of the command a key press outside the main window runs. The press is matched as
@@ -318,7 +346,7 @@ impl Bindings {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn command_of(&self, press: &Event) -> Option<String> {
         let input = KeyInput::from_egui(press, self.map.platform())?;
-        craft_keymap::Matcher::single(self.dispatcher.layout(), &self.map, &input, &Active::NONE, &[]).map(|hit| hit.command.id)
+        craft_keymap::Matcher::single(self.dispatcher.layout(), &self.map, &input, &Active::NONE, &[]).map(|hit| hit.command.id).filter(|id| !is_hold(id))
     }
 
     /// The shortcut a press records: the chord it runs, keeping the held Ctrl and Cmd as they are.
@@ -455,9 +483,6 @@ pub const MOUSE_SHORTCUTS: [(&str, &str); 9] = [
     ("Context menu", "Right"),
 ];
 
-/// The hold-key modifiers the reference lists on its Shortcuts page, as (action, key); not editable yet.
-pub const MODIFIER_SHORTCUTS: [(&str, &str); 2] = [("Ignore stencil mask", "N"), ("Resume previous stroke", "A")];
-
 /// The reference's shortcut text of `text`: `>` and `<` are the shifted Period and Comma keys.
 pub fn shown(text: &str) -> &str {
     match text {
@@ -526,14 +551,8 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
         });
     };
 
-    ui.label(caption(tr("Actions")));
-    ui.add_space(4.0);
-    for (i, b) in bindings().iter().enumerate() {
-        for row in unavailable_before(b.id) {
-            locked_row(ui, row.label, row.default.unwrap_or(""));
-        }
-
-        let waiting = capture == Some(i);
+    let action_row = |ui: &mut egui::Ui, i: usize, b: &Binding, capture: &mut Option<usize>| {
+        let waiting = *capture == Some(i);
         ui.horizontal(|ui| {
             cell(ui, 300.0, &mut |ui| {
                 ui.add(egui::Label::new(tr(b.label)).truncate()).on_hover_text(tr(b.group));
@@ -548,12 +567,22 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
             let edit = trf("Edit the shortcut of {item}", &[("item", &tr(b.label))]);
             if icon_button(ui, ic::PENCIL_SIMPLE, &edit, waiting, 20.0).clicked() {
                 ctx.data_mut(|data| data.remove::<usize>(Id::unique(CAPTURE)));
-                capture = if waiting { None } else { Some(i) };
+                *capture = if waiting { None } else { Some(i) };
             }
             if let Some(other) = edited.conflict(b) {
                 ui.label(RichText::new(ic::WARNING).color(tk.danger)).on_hover_text(tr(other.label));
             }
         });
+    };
+
+    ui.label(caption(tr("Actions")));
+    ui.add_space(4.0);
+    for (i, b) in bindings().iter().enumerate().filter(|(_, b)| !is_hold(b.id)) {
+        for row in unavailable_before(b.id) {
+            locked_row(ui, row.label, row.default.unwrap_or(""));
+        }
+
+        action_row(ui, i, b, &mut capture);
     }
 
     ui.add_space(10.0);
@@ -566,8 +595,8 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
     ui.add_space(10.0);
     ui.label(caption(tr("Modifiers shortcuts")));
     ui.add_space(4.0);
-    for (action, binding) in MODIFIER_SHORTCUTS {
-        locked_row(ui, action, binding);
+    for (i, b) in bindings().iter().enumerate().filter(|(_, b)| is_hold(b.id)) {
+        action_row(ui, i, b, &mut capture);
     }
 
     ui.add_space(12.0);
@@ -873,6 +902,36 @@ mod tests {
 
     fn binding(id: &str) -> &'static Binding {
         bindings().iter().find(|b| b.id == id).unwrap()
+    }
+
+    #[test]
+    fn the_painting_toggles_and_hold_keys_have_default_keys_that_can_be_rebound() {
+        let mut resolved = bindings_for(&Keymap::new());
+        for (key, id) in [(Key::L, "tool.toggleSymmetry"), (Key::D, "tool.toggleLazyMouse"), (Key::X, "tool.swapMaskValue")] {
+            assert_eq!(dispatched(&mut resolved, vec![press_at(key, key, Modifiers::NONE)], Modifiers::NONE), [id], "{id}");
+        }
+
+        // A hold key's press runs no command; the viewports read whether its key is down
+        let mut input = egui::InputState::default();
+        for (key, id) in [(Key::A, RESUME_STROKE_ID), (Key::N, IGNORE_STENCIL_ID)] {
+            assert!(dispatched(&mut resolved, vec![press_at(key, key, Modifiers::NONE)], Modifiers::NONE).is_empty(), "{id} runs no command");
+            assert!(!held(&input, &Keymap::new(), id));
+
+            input.keys_down.insert(key);
+
+            assert!(held(&input, &Keymap::new(), id), "{id} follows its default key");
+
+            input.keys_down.clear();
+        }
+
+        let keymap = Keymap::from([(RESUME_STROKE_ID.to_owned(), "G".to_owned())]);
+        input.keys_down.insert(Key::A);
+
+        assert!(!held(&input, &keymap, RESUME_STROKE_ID), "a rebound hold key leaves its old key");
+
+        input.keys_down.insert(Key::G);
+
+        assert!(held(&input, &keymap, RESUME_STROKE_ID));
     }
 
     #[test]

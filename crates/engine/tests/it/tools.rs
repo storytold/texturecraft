@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, LayerId};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::geom::primitives;
-use texturecraft_engine::{Session, StackTarget, execute};
+use texturecraft_engine::{Session, StackTarget, StrokeHold, execute};
 
 const RES: f32 = 256.0;
 
@@ -305,6 +305,61 @@ fn a_stroke_to_the_edge_of_the_mesh_fades_without_breaking_into_dots() {
     // The stroke crosses each texture column once, also where the surface turns away from the camera
     let broken: Vec<u32> = (0..RES as u32).filter(|&x| painted_runs(&session, x) > 1).collect();
     assert!(broken.is_empty(), "columns with gaps: {broken:?}");
+}
+
+#[test]
+fn a_resumed_stroke_continues_from_where_the_last_one_ended() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 150.0, 200.0);
+
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the last stroke is a single dab");
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[250.0, 200.0]], "resume": true})).unwrap();
+
+    assert!(red(color_at(&s, 200.0, 200.0)), "paint runs from where the last stroke ended to the new point");
+    assert_eq!(s.stroke_hold, StrokeHold::default(), "the held keys of a command last for its stroke");
+}
+
+#[test]
+fn an_ignored_stencil_does_not_shape_the_stroke() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let mut black = Vec::new();
+    image::RgbaImage::from_fn(8, 8, |_, _| image::Rgba([0, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut black), image::ImageFormat::Png).unwrap();
+    let stencil = s.import_resource_bytes("black.png", black).unwrap();
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+
+    dab(&mut s, 200.0, 200.0);
+
+    assert!(!red(color_at(&s, 200.0, 200.0)), "a black stencil lets no paint through");
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[200.0, 200.0]], "ignoreStencil": true})).unwrap();
+
+    assert!(red(color_at(&s, 200.0, 200.0)), "the stroke paints as if there were no stencil");
+}
+
+#[test]
+fn the_symmetry_and_lazy_mouse_toggles_switch_the_brush() {
+    let mut s = session();
+    let brush = json!({"symmetryOn": false, "symmetryX": false, "symmetryY": false, "symmetryZ": false, "symmetryRadial": 0, "lazy": 0});
+    execute(&mut s, "tool.brush", &brush).unwrap();
+
+    execute(&mut s, "tool.toggleSymmetry", &Value::Null).unwrap();
+
+    assert!(s.tool.brush.symmetry.any() && s.tool.brush.symmetry.x, "with nothing set it mirrors on X");
+
+    execute(&mut s, "tool.toggleSymmetry", &Value::Null).unwrap();
+
+    assert!(!s.tool.brush.symmetry.any() && s.tool.brush.symmetry.x, "off keeps the axes");
+
+    execute(&mut s, "tool.toggleLazyMouse", &Value::Null).unwrap();
+
+    assert!(s.tool.brush.lazy > 0.0);
+
+    execute(&mut s, "tool.toggleLazyMouse", &Value::Null).unwrap();
+
+    assert_eq!(s.tool.brush.lazy, 0.0);
 }
 
 #[test]

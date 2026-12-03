@@ -90,14 +90,15 @@ fn what_belongs_to_the_old_project_is_reset() {
 fn the_stencil_placement_carries_over_to_the_next_stencil() {
     let mut session = another_project();
     let image = import_image(&mut session, "stamp.png");
-    execute(&mut session, "tool.stencil", &json!({"image": image, "scale": 2.0, "rotation": 30, "tile": true, "opacity": 0.9})).unwrap();
+    execute(&mut session, "tool.stencil", &json!({"image": image, "scale": 2.0, "rotation": 30, "tile": true, "opacity": 0.9, "hideWhilePainting": true}))
+        .unwrap();
 
     session.switch_to(another_project());
     let image = import_image(&mut session, "other.png");
     execute(&mut session, "tool.stencil", &json!({"image": image})).unwrap();
 
     let stencil = session.tool.stencil.as_ref().unwrap();
-    assert_eq!((stencil.scale, stencil.rotation, stencil.tile, stencil.opacity), (2.0, 30.0, true, 0.9));
+    assert_eq!((stencil.scale, stencil.rotation, stencil.tile, stencil.opacity, stencil.hide_while_painting), (2.0, 30.0, true, 0.9, true));
 }
 
 #[test]

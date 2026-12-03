@@ -332,6 +332,9 @@ pub struct StencilState {
     pub tile: bool,
     /// Overlay opacity in the viewport (display only).
     pub opacity: f32,
+    /// The viewport leaves the stencil out while a stroke is painted (display only).
+    #[serde(default)]
+    pub hide_while_painting: bool,
 }
 
 impl StencilState {
@@ -341,11 +344,26 @@ impl StencilState {
 
     /// A stencil of `image` placed as `look` says.
     pub fn with_look(image: &str, look: StencilLook) -> StencilState {
-        StencilState { image: image.to_string(), center: look.center, scale: look.scale, rotation: look.rotation, tile: look.tile, opacity: look.opacity }
+        StencilState {
+            image: image.to_string(),
+            center: look.center,
+            scale: look.scale,
+            rotation: look.rotation,
+            tile: look.tile,
+            opacity: look.opacity,
+            hide_while_painting: look.hide_while_painting,
+        }
     }
 
     pub fn look(&self) -> StencilLook {
-        StencilLook { center: self.center, scale: self.scale, rotation: self.rotation, tile: self.tile, opacity: self.opacity }
+        StencilLook {
+            center: self.center,
+            scale: self.scale,
+            rotation: self.rotation,
+            tile: self.tile,
+            opacity: self.opacity,
+            hide_while_painting: self.hide_while_painting,
+        }
     }
 
     /// Back to the placement a new stencil starts with (center, scale and rotation); the image, tiling and opacity stay.
@@ -662,6 +680,10 @@ pub struct Session {
     pub(crate) projector_depth_cache: texturecraft_compose::ProjectorDepthCache,
     /// The polygon fill box being dragged
     pub(crate) polygon_fill_drag: Option<crate::polygon_fill_drag::PolygonFillDrag>,
+    /// Hold keys down as the next stroke starts (set by the UI, or by the stroke commands for one stroke)
+    pub stroke_hold: crate::StrokeHold,
+    /// Where the last finished stroke ended, for a stroke that resumes it
+    pub(crate) last_stroke_end: Option<crate::stroke_end::StrokeEnd>,
     /// The user's export presets (kept when another project opens).
     pub export_presets: crate::preset_cmds::UserPresets,
     /// The user's brush presets (kept when another project opens).
@@ -746,6 +768,8 @@ impl Session {
             stroke_visibility: None,
             projector_depth_cache: Default::default(),
             polygon_fill_drag: None,
+            stroke_hold: Default::default(),
+            last_stroke_end: None,
             export_presets: Default::default(),
             brush_presets: Default::default(),
             templates: Default::default(),

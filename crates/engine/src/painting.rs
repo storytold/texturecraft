@@ -16,6 +16,7 @@ use crate::brush_device::{BrushTiles, DeviceStroke, DeviceStrokePreview, Project
 use crate::session::{
     ActiveStroke, CloneFrom, DisplayStrokeEnd, QUICK_MASK_STROKE_LABEL, ReleasedDab, Session, StackTarget, Tool, history_label, next_mesh_id, stroke_template,
 };
+use crate::stroke_end::StrokeEnd;
 use crate::stroke_replay::{PaintPlacement, RecordedPaint, StrokeReplays, WorldPaint, record_sample, record_uv_dabs};
 use crate::uv_stroke_state::{UV_STAMP_BATCH, UvStrokeState};
 use crate::uv_symmetry::UvMirror;
@@ -257,7 +258,11 @@ impl Session {
         };
 
         // The 2D view doesn't show the stencil, so there it shapes only the Projection tool
-        let stencil = if !quick_mask && tool.uses_stencil() && (tool == Tool::Projection || !uv_mode) { self.capture_stencil(viewport) } else { None };
+        let stencil_shapes = tool.uses_stencil() && (tool == Tool::Projection || !uv_mode);
+
+        // The held key drops the stencil, except for the Projection tool, which paints through it
+        let stencil_ignored = self.stroke_hold.ignore_stencil && tool != Tool::Projection;
+        let stencil = if !quick_mask && stencil_shapes && !stencil_ignored { self.capture_stencil(viewport) } else { None };
         let problem = if !erase && values.is_empty() && matches!(target, Some(PaintTarget::Layer(_))) {
             Some("no channel enabled to paint: enable channels in the tool's material")
         } else if tool == Tool::Projection && !quick_mask && stencil.is_none() && !uv_mode {
@@ -492,9 +497,39 @@ impl Session {
             Tool::GeometryMask => return crate::instance_cmds::toggle_part_at(self, screen, viewport).map(|_| true),
             _ => {}
         }
-        let first_uv = if self.tool.tool == Tool::Clone { self.pick(screen, viewport).map(|h| h.uv) } else { None };
+
+        // A resumed stroke starts where the last one ended and runs on to the pointer
+        let resumed_from = self.resume_start(viewport);
+        let start = resumed_from.unwrap_or(screen);
+        let first_uv = if self.tool.tool == Tool::Clone { self.pick(start, viewport).map(|h| h.uv) } else { None };
         self.start_stroke(viewport, false, first_uv)?;
+        let hit = self.continue_stroke(start, pressure);
+        if resumed_from.is_none() {
+            return Ok(hit);
+        }
+
         Ok(self.continue_stroke(screen, pressure))
+    }
+
+    /// Where a resumed 3D stroke starts, in viewport pixels: the last stroke's end as the camera sees it now.
+    fn resume_start(&self, viewport: Vec2) -> Option<Vec2> {
+        if !self.stroke_hold.resume {
+            return None;
+        }
+
+        let StrokeEnd::Surface(end) = self.last_stroke_end? else { return None };
+        let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
+        let ndc = self.camera.project(end, aspect)?;
+
+        Some(Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y))
+    }
+
+    /// Where a resumed 2D view stroke starts: the end of the last stroke in the 2D view.
+    fn resume_start_uv(&self) -> Option<Vec2> {
+        match self.last_stroke_end {
+            Some(StrokeEnd::Texture(end)) if self.stroke_hold.resume => Some(end),
+            _ => None,
+        }
     }
 
     /// Start a stroke in the 2D view at texture coordinate `uv` (polygon fill fills there).
@@ -507,8 +542,15 @@ impl Session {
             _ => {}
         }
 
-        self.start_stroke(self.viewport, true, Some(uv))?;
-        self.continue_stroke_uv(uv, pressure);
+        // A resumed stroke starts where the last one ended and runs on to the pointer
+        let resumed_from = self.resume_start_uv();
+        let start = resumed_from.unwrap_or(uv);
+        self.start_stroke(self.viewport, true, Some(start))?;
+        self.continue_stroke_uv(start, pressure);
+        if resumed_from.is_some() {
+            self.continue_stroke_uv(uv, pressure);
+        }
+
         Ok(())
     }
 
@@ -813,6 +855,11 @@ impl Session {
         let device = self.take_device_stroke(None);
         let brush_tile = self.tile_demand(None).brush;
         let Some(mut stroke) = self.stroke.take() else { return Ok(()) };
+
+        // A stroke that ended off the mesh leaves the earlier end to resume from
+        let end_in_texture = stroke.uv.and_then(|progress| progress.last).map(StrokeEnd::Texture);
+        let end_on_surface = stroke.stroke.last_hit().map(|hit| StrokeEnd::Surface(hit.pos));
+        self.last_stroke_end = end_in_texture.or(end_on_surface).or(self.last_stroke_end);
 
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
         if stroke.canvas.dirty.is_empty() {

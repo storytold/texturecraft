@@ -44,19 +44,6 @@ pub(crate) fn movable_axes(symmetry: &Symmetry) -> [bool; 3] {
     [0, 1, 2].map(|axis| mirrors[axis] || (symmetry.radial > 1 && axis != radial_axis))
 }
 
-/// The toolbar's Symmetry toggle: turning it on with nothing set mirrors on X
-fn toggle(symmetry: &mut Symmetry) {
-    if symmetry.any() {
-        symmetry.enabled = false;
-        return;
-    }
-
-    symmetry.enabled = true;
-    if !symmetry.x && !symmetry.y && !symmetry.z && symmetry.radial <= 1 {
-        symmetry.x = true;
-    }
-}
-
 /// Apply changed symmetry settings through the same command used by scripts and agents
 fn apply(app: &mut TextureCraftApp, symmetry: Symmetry) {
     if symmetry == app.session.tool.brush.symmetry {
@@ -82,9 +69,7 @@ fn apply(app: &mut TextureCraftApp, symmetry: Symmetry) {
 pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     let button_size = ui.spacing().interact_size.y;
     if icon_button(ui, ic::FLIP_HORIZONTAL, tr("Symmetry"), app.session.tool.brush.symmetry.any(), button_size).clicked() {
-        let mut symmetry = app.session.tool.brush.symmetry;
-        toggle(&mut symmetry);
-        apply(app, symmetry);
+        app.run("tool.toggleSymmetry", serde_json::Value::Null);
     }
 
     // No tooltip on the settings button; the label still names it for screen readers

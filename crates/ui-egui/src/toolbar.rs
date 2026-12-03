@@ -268,7 +268,6 @@ pub(crate) const MIN_BRUSH_SIZE: f32 = 0.0005;
 
 /// The selected tool's icon and its settings
 fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) {
-    const DEFAULT_LAZY_DISTANCE_PX: f32 = 20.0;
     const TOOL_ICON_SIZE: f32 = 15.0;
 
     // Slider widths: the longer-named Size and Stroke opacity get more room, Lazy mouse's Distance less
@@ -324,7 +323,7 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             ui.separator();
             let lazy_on = brush.lazy > 0.0;
             if icon_button(ui, ic::SCRIBBLE, tr("Lazy mouse"), lazy_on, button_size).clicked() {
-                brush.lazy = if lazy_on { 0.0 } else { DEFAULT_LAZY_DISTANCE_PX };
+                brush.lazy = if lazy_on { 0.0 } else { texturecraft_engine::tool_cmds::DEFAULT_LAZY_DISTANCE_PX };
             }
             if lazy_on {
                 let mut distance = brush.lazy;

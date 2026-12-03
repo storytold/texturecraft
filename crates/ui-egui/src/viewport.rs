@@ -1131,6 +1131,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         );
     } else if painting {
         let pressure = pen_pressure(ui);
+        update_stroke_hold(app, ui);
         if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
             // Shift+click paints a straight line from where the last stroke ended on the model; Ctrl+Shift snaps its angle
             let line_from = if shift { line_anchor_screen(app, rect) } else { None };
@@ -1283,6 +1284,15 @@ fn bake_visualization(app: &TextureCraftApp) -> Option<texturecraft_render::Bake
     Some(visualization)
 }
 
+/// Which hold keys of painting are down over a view in painting mode, outside a text field
+fn update_stroke_hold(app: &mut TextureCraftApp, ui: &Ui) {
+    let listening = app.ui.mode == crate::state::Mode::Painting && !crate::framework::widget_has_keyboard(ui.ctx());
+    app.session.stroke_hold = texturecraft_engine::StrokeHold {
+        resume: listening && ui.input(|input| crate::keymap::held(input, &app.ui.keymap, crate::keymap::RESUME_STROKE_ID)),
+        ignore_stencil: listening && ui.input(|input| crate::keymap::held(input, &app.ui.keymap, crate::keymap::IGNORE_STENCIL_ID)),
+    };
+}
+
 /// Draw the stencil of the equipped brush tool in Paint Mode
 fn stencil_overlay(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) {
     if !tool_acts(app) || !stencil_applies(app) {
@@ -1290,6 +1300,10 @@ fn stencil_overlay(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) {
     }
 
     let Some(stencil) = &app.session.tool.stencil else { return };
+    if stencil.hide_while_painting && app.session.stroke_active() {
+        return;
+    }
+
     let Some(image) = app.session.images.get(&stencil.image) else { return };
 
     // Where the stencil's corners land on screen
@@ -2592,6 +2606,7 @@ fn paint_2d_input(
     to_screen: &dyn Fn(f32, f32) -> egui::Pos2,
 ) {
     let pressure = pen_pressure(ui);
+    update_stroke_hold(app, ui);
 
     // Where the stroke under way is; it becomes the line start only when the stroke finishes
     let stroke_end = ui.scope_id().with("paint_2d_stroke_end");
