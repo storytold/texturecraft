@@ -1,5 +1,6 @@
 //! Hide/ignore excluded geometry (`viewport.hideExcludedGeometry`, Alt+H): the mesh parts the
-//! selected layer's geometry mask excludes stop catching the cursor and the brush.
+//! geometry mask of the selected layer or of a folder holding it excludes stop catching the
+//! cursor and the brush.
 
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, LayerId};
@@ -39,4 +40,12 @@ fn hiding_excluded_geometry_paints_through_to_the_part_behind() {
 
     execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": false})).unwrap();
     assert_eq!(s.pick(point, s.viewport).unwrap().tri, 0, "off: the part in front catches the cursor again");
+
+    // A layer without its own mask, in a folder whose geometry mask shows on Far only
+    let inner = execute(&mut s, "layer.add.paint", &Value::Null).unwrap()["layer"].clone();
+    let folder = execute(&mut s, "layer.group", &json!({"layer": inner})).unwrap()["layer"].clone();
+    execute(&mut s, "layer.set", &json!({"layer": folder, "geometryMask": ["Far"]})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": inner})).unwrap();
+    execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": true})).unwrap();
+    assert_eq!(s.pick(point, s.viewport).unwrap().tri, 1, "the folder's geometry mask hides Near for the layer inside it");
 }

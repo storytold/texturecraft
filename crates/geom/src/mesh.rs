@@ -108,30 +108,36 @@ impl Mesh {
     /// polygon diagonals ([`Mesh::diagonals`]) unless only one triangle has the edge (a UV seam
     /// split it from its twin), per material in `0..materials.len().max(1)`.
     pub fn wire_edges(&self) -> Vec<Vec<(u32, u32)>> {
-        (0..self.materials.len().max(1))
-            .map(|material| {
-                // Keep first-seen edge order while counting its triangle uses
-                let mut edges: Vec<((u32, u32), bool, u8)> = Vec::new();
-                let mut edge_indices: std::collections::HashMap<(u32, u32), usize> = std::collections::HashMap::new();
-                for triangle in self.triangles_of(material) {
-                    let Some(vertices) = self.indices.get(triangle * 3..triangle * 3 + 3) else { continue };
-                    let hidden = self.diagonals.get(triangle).copied().unwrap_or(0);
-                    for (side, (from, to)) in [(vertices[0], vertices[1]), (vertices[1], vertices[2]), (vertices[2], vertices[0])].into_iter().enumerate() {
-                        let key = (from.min(to), from.max(to));
-                        let is_polygon_edge = hidden >> side & 1 == 0;
-                        let edge_index = *edge_indices.entry(key).or_insert_with(|| {
-                            edges.push((key, false, 0));
-                            edges.len() - 1
-                        });
-                        if let Some((_, edge_is_polygon_side, triangle_count)) = edges.get_mut(edge_index) {
-                            *edge_is_polygon_side |= is_polygon_edge;
-                            *triangle_count = triangle_count.saturating_add(1);
-                        }
-                    }
+        (0..self.materials.len().max(1)).map(|material| self.polygon_edges(self.triangles_of(material))).collect()
+    }
+
+    /// [`Mesh::wire_edges`] per mesh part (one list per entry of [`Mesh::submeshes`]), so a view can leave out one part's edges
+    pub fn part_wire_edges(&self) -> Vec<Vec<(u32, u32)>> {
+        self.submeshes.iter().map(|part| self.polygon_edges((part.start / 3) as usize..(part.start.saturating_add(part.count) / 3) as usize)).collect()
+    }
+
+    /// The wireframe edges of `triangles` (see [`Mesh::wire_edges`])
+    fn polygon_edges(&self, triangles: impl Iterator<Item = usize>) -> Vec<(u32, u32)> {
+        // Keep first-seen edge order while counting its triangle uses
+        let mut edges: Vec<((u32, u32), bool, u8)> = Vec::new();
+        let mut edge_indices: std::collections::HashMap<(u32, u32), usize> = std::collections::HashMap::new();
+        for triangle in triangles {
+            let Some(vertices) = self.indices.get(triangle * 3..triangle * 3 + 3) else { continue };
+            let hidden = self.diagonals.get(triangle).copied().unwrap_or(0);
+            for (side, (from, to)) in [(vertices[0], vertices[1]), (vertices[1], vertices[2]), (vertices[2], vertices[0])].into_iter().enumerate() {
+                let key = (from.min(to), from.max(to));
+                let is_polygon_edge = hidden >> side & 1 == 0;
+                let edge_index = *edge_indices.entry(key).or_insert_with(|| {
+                    edges.push((key, false, 0));
+                    edges.len() - 1
+                });
+                if let Some((_, edge_is_polygon_side, triangle_count)) = edges.get_mut(edge_index) {
+                    *edge_is_polygon_side |= is_polygon_edge;
+                    *triangle_count = triangle_count.saturating_add(1);
                 }
-                edges.into_iter().filter(|(_, is_polygon_edge, triangle_count)| *is_polygon_edge || *triangle_count == 1).map(|(edge, ..)| edge).collect()
-            })
-            .collect()
+            }
+        }
+        edges.into_iter().filter(|(_, is_polygon_edge, triangle_count)| *is_polygon_edge || *triangle_count == 1).map(|(edge, ..)| edge).collect()
     }
 
     /// Hard edges the UV layout does not split, which bake visible lines into the normal map: two triangles meet there with different normals but the same UVs, per material in `0..materials.len().max(1)`

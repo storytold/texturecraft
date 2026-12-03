@@ -78,8 +78,16 @@ fn setup_with(create: impl FnOnce() -> Result<Headless, String>) -> Option<(Head
     let mut cam = OrbitCamera { yaw: 0.6, pitch: 0.25, ..OrbitCamera::default() };
     let (lo, hi) = mesh.bounds();
     cam.frame(lo, hi);
-    let frame =
-        Frame { view_id: 1, size: [480, 360], kind: ViewKind::Scene, camera: cam, shade: Shade::default(), visible: vec![true, true], hidden_parts: Vec::new(), overlay: Vec::new() };
+    let frame = Frame {
+        view_id: 1,
+        size: [480, 360],
+        kind: ViewKind::Scene,
+        camera: cam,
+        shade: Shade::default(),
+        visible: vec![true, true],
+        hidden_parts: Vec::new(),
+        overlay: Vec::new(),
+    };
     Some((h, frame))
 }
 

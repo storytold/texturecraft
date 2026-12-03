@@ -33,16 +33,9 @@ const PROJECTION_READBACK_BATCH: usize = 128;
 impl Session {
     pub fn pick(&self, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
         let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport };
-        let sets = &self.doc.project.texture_sets;
-        let hidden_parts = self.hidden_parts();
-        if sets.iter().all(|set| set.visible) && hidden_parts.is_empty() {
-            pick(&ctx, screen)
-        } else {
-            pick_filtered(&ctx, screen, &|triangle| {
-                let material = self.mesh.material_of(triangle as usize).unwrap_or(0);
-                sets.iter().rfind(|set| set.material == material).is_none_or(|set| set.visible)
-                    && crate::excluded_geometry::part_of(&self.mesh, triangle as usize).is_none_or(|part| !hidden_parts.contains(&part))
-            })
+        match self.shown_triangles() {
+            None => pick(&ctx, screen),
+            Some(shown) => pick_filtered(&ctx, screen, &shown),
         }
     }
 

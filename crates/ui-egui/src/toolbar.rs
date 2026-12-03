@@ -104,7 +104,7 @@ fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         let tooltip = format!(
             "{}\n{}",
             tip(&app.ui.keymap, label, "viewport.hideExcludedGeometry"),
-            tr("Hides geometry excluded in the geometry mask. While enabled, brush strokes paint through geometry.")
+            tr("Hides the parts the layer's geometry mask leaves out, so strokes paint the parts behind them.")
         );
         if icon_button_without_tooltip(ui, ic::EYE_SLASH, label, app.session.hide_excluded_geometry, button_size).on_hover_text(tooltip).clicked() {
             app.run("viewport.hideExcludedGeometry", json!({}));

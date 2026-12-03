@@ -790,6 +790,11 @@ const MAX_STENCIL_SCALE: f32 = 10.0;
 /// Smallest viewport the camera projects into, so a collapsed view keeps a usable aspect (points)
 const MIN_CAMERA_VIEWPORT: f32 = 16.0;
 
+/// The mesh parts Hide/ignore excluded geometry leaves out of the views: only while painting, so the Bake and Render modes show every part
+fn hidden_parts(app: &TextureCraftApp) -> Vec<usize> {
+    if app.ui.mode == crate::state::Mode::Painting { app.session.hidden_parts().into_iter().collect() } else { Vec::new() }
+}
+
 /// Remember the model point under viewport pixel `screen` as the start of the next Shift+click line
 fn remember_line_anchor(app: &mut TextureCraftApp, screen: Vec2) {
     if let Some(hit) = app.session.pick(screen, app.session.viewport) {
@@ -1181,7 +1186,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         camera: app.session.camera,
         shade: Shade { highlight: drop_highlight(app, ui, &response), set_hover, ..shade(app) },
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
-        hidden_parts: app.session.hidden_parts().into_iter().collect(),
+        hidden_parts: hidden_parts(app),
         overlay: crate::symmetry::scene_overlay(app, ui, rect),
     };
     add_callback(app, ui, rect, frame, sync);
@@ -2428,7 +2433,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         shade: shade(app),
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
         // The same parts as the 3D view, so both views share one shadow map; the 2D view still draws them
-        hidden_parts: app.session.hidden_parts().into_iter().collect(),
+        hidden_parts: hidden_parts(app),
         overlay: Vec::new(),
     };
     add_callback(app, ui, rect, frame, sync);

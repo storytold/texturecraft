@@ -573,7 +573,7 @@ struct MeshGpu {
     dense: Option<Geometry>,
     /// World length per UV unit (displacement scale).
     world_per_uv: f32,
-    /// Unique UV edges as a line list, per material: (first index, count, material).
+    /// Unique UV edges as a line list, per mesh part like `geo.draws`: (first index, count, material).
     lines: wgpu::Buffer,
     line_draws: Vec<(u32, u32, usize)>,
     /// Bounding sphere (center, radius) for fitting the shadow map.
@@ -1473,14 +1473,7 @@ impl Renderer {
         let ib = mk("tc_ib", &idx_bytes, wgpu::BufferUsages::INDEX);
         let draws: Vec<(u32, u32, usize)> = mesh.submeshes.iter().map(|s| (s.start, s.count, s.material)).collect();
 
-        // Use polygon edges for each material's wireframe
-        let mut line_idx: Vec<u32> = Vec::new();
-        let mut line_draws = Vec::new();
-        for (m, edges) in mesh.wire_edges().into_iter().enumerate() {
-            let start = line_idx.len() as u32;
-            line_idx.extend(edges.into_iter().flat_map(|(a, b)| [a, b]));
-            line_draws.push((start, line_idx.len() as u32 - start, m));
-        }
+        let (line_idx, line_draws) = wire_lines(mesh);
         let lines = mk("tc_lines", bytemuck::cast_slice(&line_idx), wgpu::BufferUsages::INDEX);
         let (lo, hi) = mesh.bounds();
         let (center, radius) = ((lo + hi) * 0.5, ((hi - lo).length() * 0.5).max(1e-3));
@@ -2580,7 +2573,8 @@ impl Renderer {
         only: Option<usize>,
         hidden_parts: &'a [usize],
     ) -> impl Iterator<Item = (std::ops::Range<u32>, usize, &'a SetGpu)> + 'a {
-        drawable_ranges(ranges, &self.material_sets, visible, only, hidden_parts).filter_map(|(range, texture_set)| Some((range, texture_set, self.sets.get(texture_set)?)))
+        drawable_ranges(ranges, &self.material_sets, visible, only, hidden_parts)
+            .filter_map(|(range, texture_set)| Some((range, texture_set, self.sets.get(texture_set)?)))
     }
 
     /// Keep the key-light shadow map current; returns its view-projection. `light` points to
@@ -2714,8 +2708,11 @@ impl Renderer {
             None => [0.0; 4],
         };
         let shadow_disp = [disp[0], disp[1] * s.height_strength, disp[2], 0.0];
-        let shadow_vp =
-            if !data && s.shadows && lw > 0.0 { self.update_shadow(device, queue, encoder, light, shadow_disp, &frame.visible, &frame.hidden_parts, s.shadow_size) } else { None };
+        let shadow_vp = if !data && s.shadows && lw > 0.0 {
+            self.update_shadow(device, queue, encoder, light, shadow_disp, &frame.visible, &frame.hidden_parts, s.shadow_size)
+        } else {
+            None
+        };
         let radius = self.mesh.as_ref().map_or(1.0, |m| m.radius);
 
         // Perspective background rays prevent flat color in orthographic views
@@ -2996,11 +2993,11 @@ impl Renderer {
         let (highlight, highlight_set) = highlight.filter(|(_, set)| low_poly_shown && uv_set.is_none_or(|only| only == *set)).unzip();
         let hover_set = frame.shade.set_hover.filter(|_| uv_set.is_none()).map(|hover| hover.set);
 
-        // The wireframe and the highlight draw the mesh's own edges (displaced in the vertex shader too); the mesh draws one range per part
+        // The wireframe and the highlight draw the mesh's own edges (displaced in the vertex shader too); each draws one range per part
         let passes = [
             (low_poly_shown.then_some(mesh_pipeline), &geometry.vb, &geometry.ib, &geometry.draws, uv_set, 1, hover_set, frame.parts_left_out()),
-            (wire.filter(|_| low_poly_shown), &mesh.geo.vb, &mesh.lines, &mesh.line_draws, uv_set, 1, None, &[][..]),
-            (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None, &[][..]),
+            (wire.filter(|_| low_poly_shown), &mesh.geo.vb, &mesh.lines, &mesh.line_draws, uv_set, 1, None, frame.parts_left_out()),
+            (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None, frame.parts_left_out()),
         ];
         for (pipeline, vertices, indices, ranges, only_set, instances, hover_set, hidden_parts) in passes {
             let Some(pipeline) = pipeline else { continue };
@@ -3133,6 +3130,18 @@ impl Renderer {
     pub fn drop_view(&mut self, id: u64) {
         self.views.remove(&id);
     }
+}
+
+/// The polygon edges of `mesh` as a line list, with one draw (first index, count, material) per mesh part like the triangle draws, so a hidden part's edges stay out too
+fn wire_lines(mesh: &Mesh) -> (Vec<u32>, Vec<(u32, u32, usize)>) {
+    let mut indices: Vec<u32> = Vec::new();
+    let mut draws = Vec::new();
+    for (edges, part) in mesh.part_wire_edges().into_iter().zip(&mesh.submeshes) {
+        let start = indices.len() as u32;
+        indices.extend(edges.into_iter().flat_map(|(a, b)| [a, b]));
+        draws.push((start, indices.len() as u32 - start, part.material));
+    }
+    (indices, draws)
 }
 
 /// Index ranges of `ranges` (first, count, material) whose texture set (from `material_sets`) is visible and is `only`, when given, and whose position in `ranges` is not in `hidden_parts`, with that set's index
@@ -3485,6 +3494,15 @@ mod tests {
         let drawn = drawable_ranges(&draws, &[Some(0), Some(1)], &[true; 2], None, &[1]).map(|(range, _)| range).collect::<Vec<_>>();
 
         assert_eq!(drawn, vec![0..3, 6..9], "the other part of the same texture set still draws");
+
+        // Two parts of one material: hiding the second leaves out its edges, the first keeps all of its own
+        let mut mesh = texturecraft_geom::primitives::plane(1.0, 1);
+        mesh.append(&mesh.clone());
+        mesh.materials.truncate(1);
+        mesh.submeshes[1].material = 0;
+        let (_, line_draws) = wire_lines(&mesh);
+        let edges = |hidden: &[usize]| drawable_ranges(&line_draws, &[Some(0)], &[true], None, hidden).map(|(range, _)| range.len()).sum::<usize>();
+        assert_eq!(edges(&[1]) * 2, edges(&[]), "the hidden part's edges stay out of the wireframe and the highlight");
     }
 
     #[test]

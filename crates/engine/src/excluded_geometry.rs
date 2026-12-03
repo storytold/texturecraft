@@ -1,10 +1,11 @@
-//! Hide/ignore excluded geometry: while on, the mesh parts the selected layer's geometry mask
-//! excludes are not drawn in the 3D view, and strokes and picking go through them to the parts
-//! behind.
+//! Hide/ignore excluded geometry: while on, the mesh parts the geometry mask of the selected layer
+//! or of a folder holding it excludes are not drawn in the 3D view, and strokes and picking go
+//! through them to the parts behind.
 
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use texturecraft_core::project::MAX_DEPTH;
 use texturecraft_geom::Mesh;
 
 use crate::commands::{CommandSpec, always, bad, boolp};
@@ -16,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Hide/ignore excluded geometry",
         [],
         Some("Alt+H"),
-        "{on?} (default: switch) → {on}; while on, the mesh parts the selected layer's geometry mask excludes are hidden in the 3D view, and strokes and picking go through them",
+        "{on?} (default: switch) → {on}; while on, the mesh parts the geometry mask of the selected layer or of a folder holding it excludes are hidden in the 3D view while painting, and strokes and picking go through them",
         always,
         set
     )]
@@ -39,16 +40,45 @@ pub(crate) fn part_of(mesh: &Mesh, triangle: usize) -> Option<usize> {
 
 impl Session {
     /// The mesh parts (indices into `mesh.submeshes`) Hide/ignore excluded geometry leaves out:
-    /// the parts of the active texture set that the selected layer's own geometry mask excludes.
-    /// None while it is off, or when the layer shows on every part.
+    /// the parts of the active texture set that the selected layer's geometry mask or the mask of
+    /// a folder holding it excludes (a part shows only where every one of them shows it, as the
+    /// layer stack composites it). None while it is off, or when no mask restricts the layer.
     pub fn hidden_parts(&self) -> BTreeSet<usize> {
         if !self.hide_excluded_geometry {
             return BTreeSet::new();
         }
 
-        let shown = self.selected_layer().and_then(|layer| self.doc.project.layers.get(&layer)).and_then(|layer| layer.geometry_mask.as_ref());
-        let material = self.doc.project.texture_sets.get(self.ts()).map(|set| set.material);
-        let (Some(shown), Some(material)) = (shown, material) else { return BTreeSet::new() };
-        self.mesh.submeshes.iter().enumerate().filter(|(_, part)| part.material == material && !shown.contains(&part.name)).map(|(index, _)| index).collect()
+        let project = &self.doc.project;
+        let mut masks = Vec::new();
+        let mut at = self.selected_layer();
+        for _ in 0..=MAX_DEPTH {
+            let Some(layer) = at else { break };
+            masks.extend(project.layers.get(&layer).and_then(|layer| layer.geometry_mask.as_ref()));
+            at = project.locate(layer).and_then(|(_, folder, _)| folder);
+        }
+        let Some(material) = project.texture_sets.get(self.ts()).map(|set| set.material) else { return BTreeSet::new() };
+        self.mesh
+            .submeshes
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| part.material == material && masks.iter().any(|shown| !shown.contains(&part.name)))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Which triangles the 3D view shows while painting: not those of hidden texture sets or of
+    /// [`Session::hidden_parts`]. None when it shows every triangle.
+    pub fn shown_triangles(&self) -> Option<impl Fn(u32) -> bool + '_> {
+        let sets = &self.doc.project.texture_sets;
+        let hidden_parts = self.hidden_parts();
+        if sets.iter().all(|set| set.visible) && hidden_parts.is_empty() {
+            return None;
+        }
+
+        Some(move |triangle: u32| {
+            let material = self.mesh.material_of(triangle as usize).unwrap_or(0);
+            sets.iter().rfind(|set| set.material == material).is_none_or(|set| set.visible)
+                && part_of(&self.mesh, triangle as usize).is_none_or(|part| !hidden_parts.contains(&part))
+        })
     }
 }
