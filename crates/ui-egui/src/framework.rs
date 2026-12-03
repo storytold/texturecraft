@@ -128,7 +128,7 @@ impl TextureCraftApp {
 
         // Hide UI on another key leaves Tab to focus traversal and the shortcuts
         root.tab_toggles_chrome = crate::keymap::shortcut_of(&self.ui.keymap, "ui.hideUi") == Some("Tab");
-        let app_modal = crate::docking::input_blocked(self, ctx).then_some(ViewportId::ROOT);
+        let app_modal = crate::settings_window::native_viewport(self, ctx).or_else(|| crate::docking::input_blocked(self, ctx).then_some(ViewportId::ROOT));
         FrameInput::new(root).commands(CommandInput::new().overrides(command_overrides())).host(Arc::clone(&self.framework_host)).app_modal(app_modal)
     }
 

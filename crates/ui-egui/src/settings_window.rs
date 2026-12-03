@@ -45,6 +45,13 @@ const CONTENT_WIDTH_ALLOWANCE_POINTS: f32 = 32.0;
 const PAGE_BUTTON: egui::Vec2 = vec2(84.0, 80.0);
 const PAGE_ICON_SIZE: f32 = 44.0;
 
+/// The OS window Settings opens in on macOS, where it is the app's modal window: the others drop presses and keys
+/// while it is open (`FrameInput::app_modal`). Elsewhere, and where viewports are embedded (tests, the web), it is
+/// an in-app window.
+pub(crate) fn native_viewport(app: &TextureCraftApp, ctx: &egui::Context) -> Option<egui::ViewportId> {
+    (cfg!(target_os = "macos") && app.ui.windows.settings && !ctx.embed_viewports()).then(|| egui::ViewportId::from_hash_of("texturecraft_settings"))
+}
+
 /// The Settings window, while `windows.settings` is set.
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if !app.ui.windows.settings {
@@ -53,6 +60,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         return;
     }
 
+    let native = native_viewport(app, ctx);
+    let opening = app.ui.windows.settings_draft.is_none();
     let mut draft = app.ui.windows.settings_draft.take().unwrap_or_else(|| SettingsDraft::of(app));
     let mut open = true;
     let (mut ok, mut cancel) = (false, false);
@@ -74,79 +83,99 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     crate::keymap::follow(&mut app.settings_bindings, &draft.keymap, ctx);
     let shortcut_conflict = crate::keymap::has_conflict(&app.settings_bindings);
 
-    crate::windows::window("settings", tr("Settings"), &mut open)
-        .default_size(vec2(content_width + frame_width, page_height + WINDOW_CHROME_HEIGHT_POINTS))
-        .show(ctx, |ui| {
-            // Measure the footer through layout, then let the pages use only what remains
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.horizontal(|ui| {
-                    if shortcut_conflict {
-                        let danger = Tokens::get(ui.ctx()).danger;
-                        ui.label(RichText::new(format!("{} {}", ic::WARNING, tr(SHORTCUT_ERRORS))).color(danger));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        cancel = ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(100.0, 0.0))).clicked();
-                        ok = ui.add_enabled(!shortcut_conflict, egui::Button::new(tr("OK")).min_size(vec2(100.0, 0.0))).clicked();
-                    });
+    let size = vec2(content_width + frame_width, page_height + WINDOW_CHROME_HEIGHT_POINTS);
+    let mut content = |ui: &mut Ui| {
+        // Measure the footer through layout, then let the pages use only what remains
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.horizontal(|ui| {
+                if shortcut_conflict {
+                    let danger = Tokens::get(ui.ctx()).danger;
+                    ui.label(RichText::new(format!("{} {}", ic::WARNING, tr(SHORTCUT_ERRORS))).color(danger));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(100.0, 0.0))).clicked();
+                    ok = ui.add_enabled(!shortcut_conflict, egui::Button::new(tr("OK")).min_size(vec2(100.0, 0.0))).clicked();
                 });
-                ui.separator();
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    let page_height = ui.available_height().max(0.0);
-                    ui.horizontal_top(|ui| {
-                        egui::ScrollArea::vertical().id_salt("settings_navigation").min_scrolled_height(0.0).max_height(page_height).show(ui, |ui| {
+            });
+            ui.separator();
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                let page_height = ui.available_height().max(0.0);
+                ui.horizontal_top(|ui| {
+                    egui::ScrollArea::vertical().id_salt("settings_navigation").min_scrolled_height(0.0).max_height(page_height).show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(PAGE_BUTTON.x);
+                            for page in SettingsPage::ALL {
+                                let warn = page == SettingsPage::Shortcuts && shortcut_conflict;
+                                if page_button(ui, page, draft.page == page, warn).clicked() {
+                                    draft.page = page;
+                                }
+                                ui.add_space(6.0);
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    egui::ScrollArea::both()
+                        .id_salt(("settings_page", draft.page as u8))
+                        .content_margin(crate::windows::dialog_scroll_margin(ui))
+                        .auto_shrink([false, false])
+                        .min_scrolled_width(0.0)
+                        .min_scrolled_height(0.0)
+                        .max_height(page_height)
+                        .show(ui, |ui| {
                             ui.vertical(|ui| {
-                                ui.set_width(PAGE_BUTTON.x);
-                                for page in SettingsPage::ALL {
-                                    let warn = page == SettingsPage::Shortcuts && shortcut_conflict;
-                                    if page_button(ui, page, draft.page == page, warn).clicked() {
-                                        draft.page = page;
+                                ui.set_min_width(PAGE_WIDTH);
+                                match draft.page {
+                                    SettingsPage::General => {
+                                        general(
+                                            ui,
+                                            &mut draft.prefs,
+                                            &drawable,
+                                            #[cfg(not(target_arch = "wasm32"))]
+                                            resources,
+                                            #[cfg(not(target_arch = "wasm32"))]
+                                            &mut pick,
+                                        );
                                     }
-                                    ui.add_space(6.0);
+                                    SettingsPage::Shortcuts => {
+                                        crate::keymap::actions_page(ui, &mut draft.keymap, &app.bindings, &mut app.settings_bindings);
+                                    }
+                                    SettingsPage::Libraries => {
+                                        libraries(
+                                            ui,
+                                            &mut draft,
+                                            project_open,
+                                            #[cfg(not(target_arch = "wasm32"))]
+                                            &mut pick,
+                                        );
+                                    }
                                 }
                             });
                         });
-                        ui.add_space(8.0);
-                        egui::ScrollArea::both()
-                            .id_salt(("settings_page", draft.page as u8))
-                            .content_margin(crate::windows::dialog_scroll_margin(ui))
-                            .auto_shrink([false, false])
-                            .min_scrolled_width(0.0)
-                            .min_scrolled_height(0.0)
-                            .max_height(page_height)
-                            .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_min_width(PAGE_WIDTH);
-                                    match draft.page {
-                                        SettingsPage::General => {
-                                            general(
-                                                ui,
-                                                &mut draft.prefs,
-                                                &drawable,
-                                                #[cfg(not(target_arch = "wasm32"))]
-                                                resources,
-                                                #[cfg(not(target_arch = "wasm32"))]
-                                                &mut pick,
-                                            );
-                                        }
-                                        SettingsPage::Shortcuts => {
-                                            crate::keymap::actions_page(ui, &mut draft.keymap, &app.bindings, &mut app.settings_bindings);
-                                        }
-                                        SettingsPage::Libraries => {
-                                            libraries(
-                                                ui,
-                                                &mut draft,
-                                                project_open,
-                                                #[cfg(not(target_arch = "wasm32"))]
-                                                &mut pick,
-                                            );
-                                        }
-                                    }
-                                });
-                            });
-                    });
                 });
             });
         });
+    };
+    if let Some(viewport) = native {
+        let title = tr("Settings");
+        let mut escape = false;
+        ctx.show_viewport_immediate(viewport, crate::os_window::builder().with_title(title).with_inner_size(size), |ui, _| {
+            if opening {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            if ui.input(|input| input.viewport().close_requested()) {
+                open = false;
+            }
+            // Esc is Cancel, unless an open popup or a shortcut being recorded takes it first
+            let escape_is_free = !egui::Popup::is_any_open(ui.ctx()) && !crate::keymap::capturing(ui.ctx());
+            let frame = egui::Frame::central_panel(ui.style()).fill(ui.visuals().window_fill);
+            egui::CentralPanel::default().frame(frame).show(ui, &mut content);
+            escape = escape_is_free
+                && (crate::framework::take_window_cancel(ui.ctx()) || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
+        });
+        cancel |= escape;
+    } else {
+        crate::windows::window("settings", tr("Settings"), &mut open).default_size(size).show(ctx, content);
+    }
 
     // The Shortcuts page can introduce a conflict after the footer was drawn
     let ok = ok && !crate::keymap::has_conflict(&app.settings_bindings);
@@ -856,5 +885,66 @@ mod tests {
 
         assert_eq!(app.file_dialogs.pending(), 0);
         assert!(app.ui.windows.settings_draft.unwrap().library_path.is_empty());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use crate::TextureCraftApp;
+
+    #[test]
+    fn on_macos_settings_is_a_modal_os_window_that_its_close_button_cancels() {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1600.0, 960.0))
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                ctx.set_embed_viewports(false);
+            })
+            .build_eframe(|cc| TextureCraftApp::new(cc, texturecraft_engine::sample_session(128, 32).unwrap()));
+        h.state_mut().ui.prefs.language = "en".into();
+
+        // Runs the window's pass inside the root's, as eframe does; `close` presses its close button, `esc` Escape
+        let close = Rc::new(Cell::new(false));
+        let pressed = Rc::clone(&close);
+        let esc = Rc::new(Cell::new(false));
+        let esc_pressed = Rc::clone(&esc);
+        egui::Context::set_immediate_viewport_renderer(move |context, viewport| {
+            let events = if pressed.take() { vec![egui::ViewportEvent::Close] } else { Vec::new() };
+            let mut input = egui::RawInput { viewport_id: viewport.ids.this, ..Default::default() };
+            if esc_pressed.take() {
+                let key = egui::Key::Escape;
+                input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+            input.viewports.insert(viewport.ids.this, egui::ViewportInfo { parent: Some(viewport.ids.parent), events, ..Default::default() });
+            let mut output = context.run_ui(input, viewport.viewport_ui_cb);
+            output.textures_delta.clear();
+        });
+
+        let ctx = h.ctx.clone();
+        crate::menus::invoke(h.state_mut(), &ctx, "ui.settings");
+        h.run_steps(3);
+        assert!(super::native_viewport(h.state(), &h.ctx).is_some(), "Settings has an OS window of its own");
+        assert!(crate::docking::input_blocked(h.state(), &h.ctx), "the main window waits while Settings is open");
+        assert!(h.query_by_label("Cancel").is_none(), "the settings are not drawn in the main window");
+
+        h.state_mut().ui.windows.settings_draft.as_mut().unwrap().prefs.autosave_minutes += 1;
+        let before = h.state().ui.prefs.autosave_minutes;
+        close.set(true);
+        h.run_steps(3);
+        assert!(!h.state().ui.windows.settings, "the close button closes Settings");
+        assert_eq!(h.state().ui.prefs.autosave_minutes, before, "and drops the changes, as Cancel does");
+        assert!(!crate::docking::input_blocked(h.state(), &h.ctx));
+
+        crate::menus::invoke(h.state_mut(), &ctx, "ui.settings");
+        h.run_steps(3);
+        h.state_mut().ui.windows.settings_draft.as_mut().unwrap().prefs.autosave_minutes += 1;
+        esc.set(true);
+        h.run_steps(3);
+        assert!(!h.state().ui.windows.settings, "Esc closes Settings");
+        assert_eq!(h.state().ui.prefs.autosave_minutes, before, "and drops the changes, as Cancel does");
     }
 }
