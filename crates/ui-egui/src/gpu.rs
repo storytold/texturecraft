@@ -3569,6 +3569,65 @@ pub(crate) mod tests {
         assert!(painted(&s, row(265.0)), "painted after the key was pressed again");
     }
 
+    /// On the GPU brush, the parts of a stroke on either side of the ignore-stencil key are committed once, so their overlap gets the stroke opacity once
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_stroke_split_by_the_ignore_stencil_key_on_the_gpu_brush_paints_as_one_stroke() {
+        use texturecraft_engine::StrokeHold;
+
+        /// Texture size of the test plane
+        const SIZE: u32 = 128;
+
+        let Some(gpu) = Headless::for_required_tests() else { return };
+        let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
+        let paint = |split: bool| {
+            let mut s = Session::new_project("GPU split stroke", primitives::plane(1.0, 1), "builtin:plane", None, SIZE).unwrap();
+            s.camera.set_angles(0.0, 1.45);
+            s.camera.ortho = true;
+            s.camera.distance = 1.8;
+            s.viewport = Vec2::splat(400.0);
+            let layer = s.selected_layer().unwrap();
+            execute(&mut s, "tool.material", &json!({"channel": "baseColor", "solo": true, "color": [1.0, 0.0, 0.0]})).unwrap();
+            execute(&mut s, "tool.brush", &json!({"size": 8, "hardness": 100, "opacity": 50})).unwrap();
+
+            // A white stencil lets everything through, so the split alone must not change the paint
+            let mut white = Vec::new();
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut white), image::ImageFormat::Png)
+                .unwrap();
+            let stencil = s.import_resource_bytes("white.png", white).unwrap();
+            execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+            let mut link = link();
+            link.gpu_composite_enabled = true;
+            link.brush_device = Some(brush.clone());
+            let scene = link.sync(&mut s, None, None, 0, 0.0);
+            {
+                let Headless { renderer, device, queue, .. } = &mut *brush.0.lock().unwrap();
+                let (_, errors, _) = scene.apply_display(renderer, device, queue);
+                assert!(errors.is_empty(), "{errors:?}");
+            }
+            s.brush_device = link.brush_device(&s);
+
+            s.begin_stroke(Vec2::new(170.0, 200.0), s.viewport, 1.0).unwrap();
+            s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+            s.stroke_hold = StrokeHold { ignore_stencil: split, ..Default::default() };
+            s.continue_stroke(Vec2::new(230.0, 200.0), 1.0);
+
+            assert!(s.device_stroke().is_some(), "the stroke stays on the GPU brush");
+
+            s.end_stroke().unwrap();
+            let painted = s.doc.pixels.layer(layer, Channel::BaseColor).unwrap();
+            [175.0, 200.0, 205.0, 225.0].map(|x| {
+                let uv = s.pick(Vec2::new(x, 200.0), s.viewport).unwrap().uv * SIZE as f32;
+                painted.get(uv.x as u32, uv.y as u32)[3]
+            })
+        };
+        let (one_part, two_parts) = (paint(false), paint(true));
+
+        assert!(one_part.iter().all(|&coverage| coverage > 0 && coverage < 40000), "half opacity: {one_part:?}");
+        assert!(one_part.iter().zip(two_parts).all(|(a, b)| a.abs_diff(b) <= 2), "{two_parts:?} painted as {one_part:?}");
+    }
+
     /// A Paint stroke through a stencil runs on the GPU brush, and its live view and its commit match the CPU brush
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -3628,7 +3687,8 @@ pub(crate) mod tests {
             assert!(errors.is_empty(), "{errors:?}");
             let texture = gpu.renderer.display_textures()[0][0];
             screen.map(|point| {
-                let at = texel(s, point);
+                // A neutral program displays one texel
+                let at = if texture.width() == 1 { texturecraft_engine::geom::glam::UVec2::ZERO } else { texel(s, point) };
                 read_pixel(gpu, texture, at.x, at.y)
             })
         };

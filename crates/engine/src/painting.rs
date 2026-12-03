@@ -1027,7 +1027,7 @@ impl Session {
 
     /// Commit the active stroke (one undo step).
     pub fn end_stroke(&mut self) -> Result<()> {
-        let device = self.take_device_stroke(None);
+        let mut device = self.take_device_stroke(None);
         let brush_tile = self.tile_demand(None).brush;
         let Some(mut stroke) = self.stroke.take() else { return Ok(()) };
 
@@ -1039,7 +1039,6 @@ impl Session {
         }
 
         // A stroke the ignore-stencil key switched commits all its parts in one pass, each scaled by the stencil it had
-        let mut device = device;
         if stroke.settled.is_some() {
             let touched = std::mem::take(&mut stroke.canvas.dirty);
             self.fold_stroke_part(&mut stroke, &touched, device.as_deref());
