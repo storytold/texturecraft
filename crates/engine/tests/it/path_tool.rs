@@ -779,6 +779,40 @@ fn toggling_a_corner_is_one_undo_step_and_is_saved() {
     assert_eq!(s.doc.pixels.layers, smooth_pixels.layers);
 }
 
+/// Reversing the edited path flips its points with their corner flags and selection in one undo step
+#[test]
+fn reversing_a_path_keeps_corner_flags_with_their_points_and_is_one_undo_step() {
+    let mut s = session(wall());
+    let points = [[0.2, 0.2], [0.5, 0.8], [0.8, 0.3]];
+    let report = execute(&mut s, "tool.path", &json!({"uvPoints": points, "corners": [true, false, false], "commit": true})).unwrap();
+    let effect = texturecraft_engine::core::LayerId(report["committed"]["effect"].as_u64().unwrap());
+    execute(&mut s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+    s.select_path_point(0);
+    let before = s.paths(effect).unwrap()[0].clone();
+    let pixels_before = s.doc.pixels.clone();
+    let history = s.history_labels().len();
+
+    let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(report["reversed"], true);
+    let reversed = s.paths(effect).unwrap()[0].clone();
+    assert_eq!(reversed.points, before.points.iter().rev().copied().collect::<Vec<_>>(), "the stored path starts from the other end");
+    assert_eq!(reversed.corners, vec![false, false, true], "the corner stays on its point");
+    assert_eq!(s.tool.path.selected, Some(2), "the selection stays on its point");
+    assert_eq!(s.history_labels().len(), history + 1);
+
+    // One undo returns the original order and pixels, one redo the reversed path
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], before);
+    assert_eq!(s.doc.pixels.layers, pixels_before.layers);
+    execute(&mut s, "edit.redo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+
+    // A single point has no direction to reverse
+    s.cancel_path();
+    s.tool.path.points = vec![Vec3::new(0.5, 0.5, 0.0)];
+    assert_eq!(execute(&mut s, "path.reverse", &json!({})).unwrap()["reversed"], false);
+}
+
 /// Inserting and removing points keeps the corner flags on their points
 #[test]
 fn corner_flags_follow_their_points_when_points_are_inserted_or_removed() {
