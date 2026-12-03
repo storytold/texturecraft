@@ -203,9 +203,9 @@ pub(crate) struct NewArgs {
 /// The folders a server may read from and write to; with neither, it has no file access.
 #[derive(Args, Debug, Default)]
 pub(crate) struct RootArgs {
-    /// Serve file access below this folder (alias --automation-read-root)
+    /// Ordered folders to read files from; repeat for more roots (alias --automation-read-root)
     #[arg(long, alias = "automation-read-root", value_name = "DIR")]
-    pub(crate) read_root: Option<PathBuf>,
+    pub(crate) read_root: Vec<PathBuf>,
     /// Allow writes below this folder (alias --automation-write-root)
     #[arg(long, alias = "automation-write-root", value_name = "DIR")]
     pub(crate) write_root: Option<PathBuf>,
@@ -390,13 +390,13 @@ impl Command {
             Command::Render(a) => would_replace("OUT.PNG", "INPUT", &a.output, &a.input, false).map_err(|e| ("render", e)),
             Command::New(a) => would_replace_project("OUT.TCRAFT", "INPUT", &a.output, &a.input, false).map_err(|e| ("new", e)),
             Command::Batch(a) => batch_would_replace(a).map_err(|e| ("batch", e)),
-            Command::Mcp(a) if a.bridge.is_some() => match (&a.roots.read_root, &a.roots.write_root) {
-                (Some(_), _) => Err(("mcp", UsageError::RootsWithBridge { flag: "--read-root" })),
+            Command::Mcp(a) if a.bridge.is_some() => match (!a.roots.read_root.is_empty(), &a.roots.write_root) {
+                (true, _) => Err(("mcp", UsageError::RootsWithBridge { flag: "--read-root" })),
                 (_, Some(_)) => Err(("mcp", UsageError::RootsWithBridge { flag: "--write-root" })),
                 _ => Ok(()),
             },
-            Command::Mcp(a) if a.bridge.is_none() => match (&a.roots.read_root, &a.roots.write_root) {
-                (Some(_), Some(_)) => Ok(()),
+            Command::Mcp(a) if a.bridge.is_none() => match (!a.roots.read_root.is_empty(), &a.roots.write_root) {
+                (true, Some(_)) => Ok(()),
                 _ => Err(("mcp", UsageError::McpNeedsRoots)),
             },
             _ => Ok(()),

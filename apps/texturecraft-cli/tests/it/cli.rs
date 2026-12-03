@@ -86,7 +86,7 @@ fn a_flag_given_twice_is_refused() {
     usage_error(&["new", "builtin:cube", "o.tcraft", "--resolution", "8", "--resolution", "9"]);
     usage_error(&["bake", "builtin:cube", "-o", "a.tcraft", "-o", "b.tcraft"]);
     usage_error(&["render", "builtin:cube", "o.png", "--samples", "2", "--cpu", "--cpu"]);
-    usage_error(&["mcp", "--read-root", "a", "--automation-read-root", "b"]);
+    usage_error(&["mcp", "--read-root", "r", "--write-root", "a", "--automation-write-root", "b"]);
 }
 
 #[test]
@@ -116,6 +116,8 @@ fn bad_values_conflicts_and_missing_arguments_are_refused_before_any_file_is_wri
         (vec!["render", "builtin:cube", o, "--bounces", "3"], "--samples"),
         (vec!["mcp", "--token", "abcdefghijklmnop"], "--bridge"),
         (vec!["mcp", "--bridge", "9878", "--read-root", o], "headless server"),
+        (vec!["mcp", "--bridge", "9878", "--automation-read-root", o], "headless server"),
+        (vec!["mcp", "--bridge", "9878", "--read-root", o, "--automation-read-root", o], "headless server"),
         (vec!["mcp", "--bridge", "99999"], "--bridge"),
         (vec!["mcp", "--bridge", "0"], "--bridge"),
         (vec!["serve", "--port", "http"], "--port"),
