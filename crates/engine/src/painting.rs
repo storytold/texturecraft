@@ -10,7 +10,7 @@ use texturecraft_paint::{
     CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick, pick_filtered,
     rasterize,
 };
-use texturecraft_texel::{TILE, TILE_AREA};
+use texturecraft_texel::{TILE, TILE_AREA, TileImage, from_u16, to_u16};
 
 use crate::brush_device::{BrushTiles, DeviceStroke, DeviceStrokePreview, ProjectedTiles};
 use crate::session::{
@@ -394,6 +394,7 @@ impl Session {
             erase,
             stencil,
             held_stencil,
+            settled: None,
             committed_tiles: BTreeSet::new(),
             segment_first_stamp: 0,
             before,
@@ -410,7 +411,7 @@ impl Session {
         Ok(())
     }
 
-    /// The GPU brush for `stroke`, when its tool, pickup and stencil allow it and a device is ready for its texture set
+    /// The GPU brush for `stroke`, when its tool and pickup allow it and a device is ready for its texture set
     fn start_device_stroke(&mut self, stroke: &ActiveStroke) -> Option<Box<dyn DeviceStroke>> {
         // A projection can omit the stencil in the 2D view
         // A path repaints its curve as a stroke
@@ -419,10 +420,7 @@ impl Session {
         // Symmetry copies reach the device with their stamps and 3D source visibility
         let backend = self.brush_device.as_ref()?;
         let cache = self.caches.get(stroke.ts)?;
-        let ready = gpu_tool
-            && stroke.canvas.pickup.is_none()
-            && stroke.stencil.as_ref().is_none_or(|stencil| stencil.colors)
-            && backend.surface.ptr_eq(&std::sync::Arc::downgrade(&cache.gbuf));
+        let ready = gpu_tool && stroke.canvas.pickup.is_none() && backend.surface.ptr_eq(&std::sync::Arc::downgrade(&cache.gbuf));
         if !ready {
             return None;
         }
@@ -451,8 +449,8 @@ impl Session {
         Some(device)
     }
 
-    /// Follow the ignore-stencil key pressed or released during a stroke: the part painted so far is written with
-    /// the stencil it had, and the rest of the stroke paints with or without the stencil, on a brush chosen again for it
+    /// Follow the ignore-stencil key pressed or released during a stroke: the part painted so far keeps the stencil it had,
+    /// and the rest of the stroke paints with or without the stencil on the same brush (GPU or CPU)
     fn follow_stencil_hold(&mut self) {
         let Some(stroke) = self.stroke.as_ref() else { return };
         let Some(held_stencil) = &stroke.held_stencil else { return };
@@ -462,47 +460,45 @@ impl Session {
         }
 
         let stencil = (!ignored).then(|| held_stencil.clone());
-        self.commit_stroke_segment();
+        let on_gpu = stroke.device.is_some();
+        self.settle_stroke_part();
         let Some(mut stroke) = self.stroke.take() else { return };
 
         // A replay repaints the whole stroke one way, so a stroke that switched its stencil is not recorded
         stroke.stencil = stencil;
         stroke.replay = None;
-        stroke.device = self.start_device_stroke(&stroke);
+        if on_gpu {
+            // The rest stays on the GPU brush: one retry, then the stroke ends with what it painted so far
+            stroke.device = self.start_device_stroke(&stroke).or_else(|| self.start_device_stroke(&stroke));
+            if stroke.device.is_none() {
+                self.log.error("Paint", "The GPU brush could not continue the stroke after the stencil key changed, so the stroke ends here.");
+                self.stroke = Some(stroke);
+                if let Err(error) = self.end_stroke() {
+                    self.log.error("Paint", error.to_string());
+                }
+                return;
+            }
+        }
         self.stroke = Some(stroke);
     }
 
-    /// Write the active stroke's paint so far to the document (no undo step: the stroke's end adds one for all of it) and start an empty canvas for the rest
-    fn commit_stroke_segment(&mut self) {
-        let _ = self.take_device_stroke(None);
+    /// Add the active stroke's part so far, scaled by its stencil, to the stroke's settled coverage and show it in the document
+    /// (no undo step: the stroke's end commits all of it once), then start an empty canvas for the rest
+    fn settle_stroke_part(&mut self) {
+        let device = self.take_device_stroke(None);
         let Some(mut stroke) = self.stroke.take() else { return };
 
-        let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
-        if let Some(target) = stroke.target
-            && !stroke.canvas.dirty.is_empty()
-        {
-            if self.painting_paths {
-                self.path_tiles.extend(stroke.canvas.dirty.iter().copied());
-            }
-
-            let gbuf = self.caches.get(stroke.ts).map(|cache| cache.gbuf.clone());
-
-            // A part the stencil let nothing through writes nothing, so a stroke with no paint is still dropped at its end
-            let passes =
-                stroke.stencil.is_none() || with_commit_source(&stroke, gbuf.as_deref(), &self.mesh, &stroke.canvas.dirty, None, stencil_allows_stroke);
-            if passes {
-                let mut staging = std::mem::take(&mut stroke.staging);
-                let pixels = &mut self.doc.pixels;
-                with_commit_source(&stroke, gbuf.as_deref(), &self.mesh, &stroke.canvas.dirty, None, |src| match target {
-                    PaintTarget::Layer(id) => commit_layer(pixels, id, size, &stroke.values, src, &mut staging),
-                    PaintTarget::Mask(effect) => commit_mask(pixels, effect, size, &stroke.mask_gray, src, &mut staging),
-                });
-                stroke.committed_tiles.extend(&stroke.canvas.dirty);
-            }
-            self.mark_painted(stroke.ts, stroke.target, stroke.canvas.dirty.iter().copied(), passes);
+        let touched = std::mem::take(&mut stroke.canvas.dirty);
+        if self.painting_paths {
+            self.path_tiles.extend(touched.iter().copied());
         }
+        self.fold_stroke_part(&mut stroke, &touched, device.as_deref());
+        drop(device);
+        self.mark_painted(stroke.ts, stroke.target, touched.iter().copied(), false);
+        self.show_settled_stroke(&mut stroke);
 
         // The rest of the stroke keeps the quick mask limit and what clone and smudge carry
+        let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
         let mut canvas = StrokeCanvas::new(size.0, size.1).with_stamp_blending(stroke.stroke.settings.stamp_blending);
         canvas.limit = stroke.canvas.limit.take();
         canvas.pickup = stroke.canvas.pickup.take();
@@ -510,6 +506,90 @@ impl Session {
         stroke.staging = Staging::default();
         stroke.segment_first_stamp = stroke.stroke.stamps.len();
         self.stroke = Some(stroke);
+    }
+
+    /// Accumulate the coverage of `stroke`'s current part on `tiles`, times its stencil, into its settled coverage, as its
+    /// stamps would have been added to one canvas: where the parts overlap, the stroke's opacity still applies once
+    fn fold_stroke_part(&mut self, stroke: &mut ActiveStroke, tiles: &BTreeSet<(u32, u32)>, device: Option<&dyn DeviceStroke>) {
+        let (width, height) = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
+        let mut settled = stroke.settled.take().unwrap_or_else(|| TileImage::new(width, height, 1));
+        let gbuf = self.caches.get(stroke.ts).map(|cache| cache.gbuf.clone());
+        let blending = stroke.stroke.settings.stamp_blending;
+        let tiles: Vec<_> = tiles.iter().copied().collect();
+        let mut gpu_readback = device.filter(|_| stroke.stencil.is_some());
+        for batch in tiles.chunks(PROJECTION_READBACK_BATCH) {
+            let batch: BrushTiles = batch.iter().copied().collect();
+            let projection = read_stencil_samples(&mut self.log, &mut gpu_readback, &batch);
+            with_commit_source(stroke, gbuf.as_deref(), &self.mesh, &batch, projection.as_ref(), |source| {
+                for &(tile_x, tile_y) in source.tiles {
+                    let Some(alpha) = source.alpha.tile(tile_x, tile_y) else { continue };
+                    let mut coverage = settled.tile(tile_x, tile_y).map_or_else(|| vec![0; TILE_AREA], <[u16]>::to_vec);
+                    for (index, (slot, &part)) in coverage.iter_mut().zip(alpha).enumerate() {
+                        let mut part = from_u16(part);
+                        if part > 0.0
+                            && let Some(per_texel) = source.per_texel
+                        {
+                            let (x, y) = (tile_x * TILE + index as u32 % TILE, tile_y * TILE + index as u32 / TILE);
+                            part *= per_texel(x, y).map_or(0.0, |(_, factor)| factor);
+                        }
+                        *slot = to_u16(blending.accumulate(from_u16(*slot), part));
+                    }
+
+                    // A tile the stencil let nothing through stays empty, so a stroke without paint still writes nothing
+                    let painted = coverage.iter().any(|&value| value != 0);
+                    settled.set_tile(tile_x, tile_y, painted.then(|| std::sync::Arc::new(coverage)));
+                }
+            });
+        }
+        stroke.settled = Some(settled);
+    }
+
+    /// Show `stroke`'s settled coverage in the document: its target as before the stroke, with the settled parts painted once over it
+    fn show_settled_stroke(&mut self, stroke: &mut ActiveStroke) {
+        let Some(target) = stroke.target else { return };
+        let Some(settled) = &stroke.settled else { return };
+
+        self.restore_stroke_target(stroke, target);
+        let tiles: BTreeSet<_> = settled.allocated().collect();
+        let size = (settled.width(), settled.height());
+        let carried = stroke.canvas.pickup.as_ref().map(|pickup| &pickup.values);
+        let carried_mask = stroke.canvas.pickup.as_ref().and_then(|pickup| pickup.mask_values());
+        let source = CommitSource {
+            alpha: settled,
+            tiles: &tiles,
+            opacity: stroke.stroke.settings.opacity,
+            erase: stroke.erase,
+            per_texel: None,
+            carried,
+            carried_mask,
+        };
+        let mut staging = Staging::default();
+        match target {
+            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, size, &stroke.values, source, &mut staging),
+            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, &stroke.mask_gray, source, &mut staging),
+        }
+        stroke.committed_tiles.extend(&tiles);
+        self.mark_painted(stroke.ts, stroke.target, stroke.committed_tiles.iter().copied(), true);
+    }
+
+    /// Put the paint of `target` back as it was when `stroke` started
+    fn restore_stroke_target(&mut self, stroke: &ActiveStroke, target: PaintTarget) {
+        let before = &stroke.before.pixels;
+        match target {
+            PaintTarget::Layer(id) => {
+                self.doc.pixels.layers.retain(|&(layer, _), _| layer != id);
+                let restored = before.layers.iter().filter(|((layer, _), _)| *layer == id);
+                self.doc.pixels.layers.extend(restored.map(|(key, image)| (*key, image.clone())));
+            }
+            PaintTarget::Mask(effect) => match before.masks.get(&effect) {
+                Some(image) => {
+                    self.doc.pixels.masks.insert(effect, image.clone());
+                }
+                None => {
+                    self.doc.pixels.masks.remove(&effect);
+                }
+            },
+        }
     }
 
     /// The name of the layer a stroke paints on (the owner layer when an effect is selected)
@@ -958,9 +1038,28 @@ impl Session {
             self.last_stroke_end = Some(StrokeEnd::new(self.mesh_id, stroke.ts, end));
         }
 
+        // A stroke the ignore-stencil key switched commits all its parts in one pass, each scaled by the stencil it had
+        let mut device = device;
+        if stroke.settled.is_some() {
+            let touched = std::mem::take(&mut stroke.canvas.dirty);
+            self.fold_stroke_part(&mut stroke, &touched, device.as_deref());
+            self.mark_painted(stroke.ts, stroke.target, touched.iter().copied(), false);
+            if let Some(target) = stroke.target {
+                self.restore_stroke_target(&stroke, target);
+            }
+            if let Some(settled) = stroke.settled.take() {
+                stroke.canvas.dirty = settled.allocated().collect();
+                stroke.canvas.alpha = settled;
+            }
+            stroke.stencil = None;
+            stroke.staging = Staging::default();
+            device = None;
+        }
+
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
-        if stroke.canvas.dirty.is_empty() && stroke.committed_tiles.is_empty() {
+        if stroke.canvas.dirty.is_empty() {
             // Nothing painted: drop any mask effect the stroke created
+            self.mark_painted(stroke.ts, stroke.target, stroke.committed_tiles.iter().copied(), true);
             self.doc = stroke.before;
             return Ok(());
         }
@@ -970,11 +1069,7 @@ impl Session {
         }
 
         let gbuf = self.caches.get(stroke.ts).map(|c| c.gbuf.clone());
-        let earlier_parts_written = !stroke.committed_tiles.is_empty();
-        if stroke.stencil.is_some()
-            && !earlier_parts_written
-            && !with_commit_source(&stroke, gbuf.as_deref(), &self.mesh, &stroke.canvas.dirty, None, stencil_allows_stroke)
-        {
+        if stroke.stencil.is_some() && !with_commit_source(&stroke, gbuf.as_deref(), &self.mesh, &stroke.canvas.dirty, None, stencil_allows_stroke) {
             self.mark_painted(stroke.ts, stroke.target, stroke.canvas.dirty.iter().copied(), false);
             self.discard_unused_stroke_mask(&stroke);
             return Ok(());
@@ -999,19 +1094,7 @@ impl Session {
             let mut gpu_readback = Some(device);
             for batch in tiles.chunks(PROJECTION_READBACK_BATCH) {
                 let tiles: BrushTiles = batch.iter().copied().collect();
-                let projection = gpu_readback.and_then(|device| match device.read_projection(&tiles) {
-                    Ok(samples) if tiles.iter().all(|tile| samples.get(tile).is_some_and(|data| data.len() == TILE_AREA)) => Some(samples),
-                    Ok(_) => {
-                        self.log.performance("GPU stencil readback missed tiles, sampling remaining tiles on CPU");
-                        gpu_readback = None;
-                        None
-                    }
-                    Err(error) => {
-                        self.log.performance(format!("GPU stencil readback failed, sampling remaining tiles on CPU: {error}"));
-                        gpu_readback = None;
-                        None
-                    }
-                });
+                let projection = read_stencil_samples(&mut self.log, &mut gpu_readback, &tiles);
                 commit(&tiles, projection.as_ref());
             }
         } else {
@@ -1271,6 +1354,23 @@ fn stencil_allows_stroke(source: CommitSource) -> bool {
     })
 }
 
+/// The stencil samples of `tiles` read back from the GPU brush that painted them; None (sampled on the CPU) once a readback failed
+fn read_stencil_samples(log: &mut crate::log::SessionLog, device: &mut Option<&dyn DeviceStroke>, tiles: &BrushTiles) -> Option<ProjectedTiles> {
+    match device.as_ref()?.read_projection(tiles) {
+        Ok(samples) if tiles.iter().all(|tile| samples.get(tile).is_some_and(|data| data.len() == TILE_AREA)) => Some(samples),
+        Ok(_) => {
+            log.performance("GPU stencil readback missed tiles, sampling remaining tiles on CPU");
+            *device = None;
+            None
+        }
+        Err(error) => {
+            log.performance(format!("GPU stencil readback failed, sampling remaining tiles on CPU: {error}"));
+            *device = None;
+            None
+        }
+    }
+}
+
 /// Run `f` with `stroke` as a commit source over `tiles` (the stencil's alpha and, on the Projection tool, its colors come from the surface under each texel)
 fn with_commit_source<R>(
     stroke: &ActiveStroke,
@@ -1285,7 +1385,10 @@ fn with_commit_source<R>(
             let tile = projection.get(&(x / TILE, y / TILE))?;
             let offset = ((y % TILE) * TILE + x % TILE) as usize;
             let &[red, green, blue, alpha] = tile.get(offset)?;
-            return Some((Some([red, green, blue]), alpha));
+
+            // A Paint stencil's readback holds only the factor it scales the stroke by
+            let colors = stroke.stencil.as_ref().is_some_and(|stencil| stencil.colors);
+            return Some((colors.then_some([red, green, blue]), alpha));
         }
 
         let gbuffer = gbuffer?;

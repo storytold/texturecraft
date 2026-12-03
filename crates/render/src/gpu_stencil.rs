@@ -15,20 +15,22 @@ use placement::Placement;
 pub struct GpuStencil {
     pub(crate) image: wgpu::TextureView,
     pub(crate) uniforms: wgpu::Buffer,
+    /// The Projection tool's stencil, whose colors are painted; any other stencil only shapes the stroke with its gray
+    pub(crate) colors: bool,
 }
 
 impl GpuStencil {
-    fn from_placement(device: &wgpu::Device, image: wgpu::TextureView, placement: Placement) -> Self {
+    fn from_placement(device: &wgpu::Device, image: wgpu::TextureView, placement: Placement, colors: bool) -> Self {
         let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tc_stencil_placement"),
             contents: bytemuck::bytes_of(&placement),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        Self { image, uniforms }
+        Self { image, uniforms, colors }
     }
 
     pub(crate) fn empty(device: &wgpu::Device) -> Self {
-        Self::from_placement(device, image_texture(device, 1, 1).create_view(&Default::default()), Placement::zeroed())
+        Self::from_placement(device, image_texture(device, 1, 1).create_view(&Default::default()), Placement::zeroed(), false)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -39,12 +41,19 @@ impl GpuStencil {
 
         // Fold mesh normalization into the camera once per projection
         let world = Mat4::from_scale_rotation_translation(Vec3::splat(radius), texturecraft_geom::glam::Quat::IDENTITY, center);
+
+        // How `stencil_sample` reads the image: a Paint stencil's gray times alpha (2), or its colors, sRGB decoded (1) or as stored (0)
+        let reading = match (stencil.colors, stencil.image.srgb) {
+            (false, _) => 2.0,
+            (true, true) => 1.0,
+            (true, false) => 0.0,
+        };
         let placement = Placement {
             view_proj: (stencil.view_proj * world).to_cols_array_2d(),
             center_half: [x, y, w.max(1e-6), h.max(1e-6)],
-            rotation_flags: [sin, cos, u32::from(stencil.tile) as f32, u32::from(stencil.image.srgb) as f32],
+            rotation_flags: [sin, cos, u32::from(stencil.tile) as f32, reading],
         };
-        Self::from_placement(device, image, placement)
+        Self::from_placement(device, image, placement, stencil.colors)
     }
 }
 

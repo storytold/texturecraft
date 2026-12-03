@@ -5,6 +5,9 @@ struct StencilProjection {
     rotation_flags: vec4<f32>,
 }
 
+// compose's REC709_LUMINANCE_WEIGHTS, which Stencil::mask_world reads a Paint stencil's gray with
+const STENCIL_GRAY_WEIGHTS: vec3<f32> = vec3(0.2126, 0.7152, 0.0722);
+
 fn stencil_wrap(coordinate: i32, period: u32) -> i32 {
     let bits = bitcast<u32>(coordinate);
     let negative = coordinate < 0;
@@ -53,6 +56,12 @@ fn stencil_sample(image: texture_2d<f32>, placement: StencilProjection, position
     let top = a + (b - a) * f.x;
     let bottom = c + (e - c) * f.x;
     let rgba = top + (bottom - top) * f.y;
+
+    // A Paint stencil passes its stored gray (Rec. 709 weights) times its alpha, as the CPU's Stencil::mask_world
+    if placement.rotation_flags.w == 2.0 {
+        return vec4(0.0, 0.0, 0.0, clamp(dot(rgba.rgb, STENCIL_GRAY_WEIGHTS) * rgba.w, 0.0, 1.0));
+    }
+
     let alpha = clamp(rgba.w, 0.0, 1.0);
     if alpha == 0.0 {
         return vec4(0.0);

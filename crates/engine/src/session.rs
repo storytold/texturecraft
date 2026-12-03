@@ -538,7 +538,9 @@ pub(crate) struct ActiveStroke {
     pub stencil: Option<texturecraft_compose::Stencil>,
     /// The stencil the ignore-stencil key switches off and on during the stroke (None when the key cannot change it: Projection, quick mask, no stencil)
     pub held_stencil: Option<texturecraft_compose::Stencil>,
-    /// Tiles of the parts of the stroke already written to the document, when the key was pressed or released during the stroke
+    /// When the ignore-stencil key was pressed or released during the stroke: the coverage of the parts before the last switch, each scaled by the stencil it had
+    pub settled: Option<texturecraft_texel::TileImage>,
+    /// Tiles of the settled parts shown in the document while the rest of the stroke is painted
     pub committed_tiles: BTreeSet<(u32, u32)>,
     /// The first of `stroke.stamps` painted since the stroke last switched its stencil
     pub segment_first_stamp: usize,

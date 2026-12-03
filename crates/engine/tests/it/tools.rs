@@ -435,6 +435,33 @@ fn the_ignore_stencil_key_pressed_or_released_during_a_stroke_shapes_the_rest_of
 }
 
 #[test]
+fn the_stroke_opacity_applies_once_where_the_parts_on_either_side_of_the_ignore_stencil_key_overlap() {
+    let paint = |switch: bool| {
+        let mut s = session();
+        paint_red(&mut s, 6.0);
+        execute(&mut s, "tool.brush", &json!({"opacity": 50})).unwrap();
+        let stencil = flat_stencil(&mut s, [255, 255, 255, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+
+        // The white stencil lets everything through, so the switch alone must not change the paint
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+        s.stroke_hold.ignore_stencil = switch;
+        s.continue_stroke(Vec2::new(220.0, 200.0), 1.0);
+        s.end_stroke().unwrap();
+        s.update();
+        s
+    };
+    let (one_part, two_parts) = (paint(false), paint(true));
+
+    for x in [185.0, 200.0, 205.0, 215.0] {
+        let (once, switched) = (color_at(&one_part, x, 200.0), color_at(&two_parts, x, 200.0));
+        assert!(once[0] > 0.0 && once[0] < 0.9, "half opacity at {x}: {once:?}");
+        assert!(once.iter().zip(switched).all(|(a, b)| (a - b).abs() < 0.002), "at {x}: {switched:?} painted as {once:?}");
+    }
+}
+
+#[test]
 fn a_stroke_the_stencil_kept_out_until_the_key_was_pressed_leaves_no_undo_step_when_nothing_followed() {
     let mut s = session();
     paint_red(&mut s, 6.0);

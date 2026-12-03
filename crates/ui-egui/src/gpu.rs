@@ -3555,20 +3555,117 @@ pub(crate) mod tests {
         // Released during a stroke, the key brings the stencil back for the rest of it; pressed again, the GPU brush paints past it again
         let row = |x: f32| Vec2::new(x, 120.0);
         begin(&mut s, row(130.0), ignore_stencil);
-        s.continue_stroke(row(150.0), 1.0);
-        s.stroke_hold = StrokeHold::default();
-        s.continue_stroke(row(200.0), 1.0);
-        s.continue_stroke(row(230.0), 1.0);
-        s.stroke_hold = ignore_stencil;
-        s.continue_stroke(row(270.0), 1.0);
+        for (x, hold) in [(150.0, ignore_stencil), (200.0, StrokeHold::default()), (230.0, StrokeHold::default()), (270.0, ignore_stencil)] {
+            s.stroke_hold = hold;
+            s.continue_stroke(row(x), 1.0);
 
-        assert!(s.device_stroke().is_some(), "the part painted past the stencil again is on the GPU brush");
+            assert!(s.device_stroke().is_some(), "every part of the stroke, with or without the stencil, stays on the GPU brush (at {x})");
+        }
 
         s.end_stroke().unwrap();
 
         assert!(painted(&s, row(140.0)), "painted while the key was held");
         assert!(!painted(&s, row(200.0)), "the black stencil shapes the part painted after the key was released");
         assert!(painted(&s, row(265.0)), "painted after the key was pressed again");
+    }
+
+    /// A Paint stroke through a stencil runs on the GPU brush, and its live view and its commit match the CPU brush
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_paint_stroke_through_a_stencil_on_the_gpu_brush_matches_the_cpu_brush() {
+        use texturecraft_engine::texel::TILE;
+
+        /// Texture size of the test plane
+        const SIZE: u32 = 128;
+
+        let Some(gpu) = Headless::for_required_tests() else { return };
+        let session = || {
+            let mut s = Session::new_project("GPU paint stencil", primitives::plane(1.0, 1), "builtin:plane", None, SIZE).unwrap();
+            s.camera.set_angles(0.0, 1.45);
+            s.camera.ortho = true;
+            s.camera.distance = 1.8;
+            s.viewport = Vec2::splat(400.0);
+
+            // Three sRGB gray bands with different alpha, away from sample boundaries: only gray times alpha shapes the paint
+            let bands = image::RgbaImage::from_fn(24, 24, |x, _| {
+                image::Rgba(match x / 8 {
+                    0 => [255, 255, 255, 0],
+                    1 => [204, 120, 32, 200],
+                    _ => [90, 240, 160, 255],
+                })
+            });
+            let mut png = Vec::new();
+            bands.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            let name = s.import_resource_bytes("paint-bands.png", png).unwrap();
+            assert!(s.images[&name].srgb);
+            execute(&mut s, "tool.stencil", &json!({"image": name, "scale": 0.48, "rotation": 15, "center": [0.04, -0.02]})).unwrap();
+            execute(&mut s, "tool.material", &json!({"channel": "baseColor", "solo": true, "color": [0.25, 0.8, 1.0]})).unwrap();
+            execute(&mut s, "tool.brush", &json!({"size": 12, "hardness": 100, "opacity": 83, "spacing": 20})).unwrap();
+            s
+        };
+        let screen = [144.0, 200.0, 256.0].map(|x| Vec2::new(x, 200.0));
+        let paint = |s: &mut Session, on_gpu: bool| {
+            assert!(s.begin_stroke(screen[0], s.viewport, 1.0).unwrap());
+            for point in &screen[1..] {
+                assert!(s.continue_stroke(*point, 1.0));
+                assert_eq!(s.device_stroke().is_some(), on_gpu, "the stencil keeps the stroke on its brush");
+            }
+        };
+        let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        link.brush_device = Some(brush.clone());
+        let texel = |s: &Session, point: Vec2| {
+            (s.pick(point, s.viewport).unwrap().uv * SIZE as f32).as_uvec2().min(texturecraft_engine::geom::glam::UVec2::splat(SIZE - 1))
+        };
+        let display = |link: &mut GpuLink, s: &mut Session| {
+            let scene = link.sync(s, None, None, 0, 0.0);
+            let gpu = &mut *brush.0.lock().unwrap();
+            if let Some((mesh, id)) = &scene.mesh {
+                gpu.renderer.set_mesh(&gpu.device, &gpu.queue, mesh, *id);
+            }
+            let (_, errors, _) = scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            let texture = gpu.renderer.display_textures()[0][0];
+            screen.map(|point| {
+                let at = texel(s, point);
+                read_pixel(gpu, texture, at.x, at.y)
+            })
+        };
+        let close = |actual: [[u8; 4]; 3], expected: [[u8; 4]; 3], label: &str| {
+            let near = actual.iter().flatten().zip(expected.iter().flatten()).all(|(gpu, cpu)| gpu.abs_diff(*cpu) <= 2);
+            assert!(near, "{label}: {actual:?} vs the CPU brush {expected:?}");
+        };
+
+        let mut cpu = session();
+        paint(&mut cpu, false);
+        cpu.end_stroke().unwrap();
+        cpu.update();
+        let expected = screen.map(|point| {
+            let at = texel(&cpu, point);
+            let tile =
+                display_tile_bytes(&cpu.caches[0].composite, &Default::default(), AoMixing::Multiply, DisplayKind::BaseColor, at.x / TILE, at.y / TILE, 0);
+            let index = ((at.y % TILE * TILE + at.x % TILE) * 4) as usize;
+            <[u8; 4]>::try_from(&tile[index..index + 4]).unwrap()
+        });
+
+        assert!(expected[1] != expected[2], "the two inked bands pass different amounts of paint");
+
+        let mut gpu = session();
+        let before = display(&mut link, &mut gpu);
+        gpu.brush_device = link.brush_device(&gpu);
+        paint(&mut gpu, true);
+
+        assert_eq!(display(&mut link, &mut gpu)[0], before[0], "the transparent band lets nothing through");
+
+        close(display(&mut link, &mut gpu), expected, "live");
+        gpu.end_stroke().unwrap();
+        let fallback =
+            gpu.log.iter().find(|entry| entry.message.starts_with("GPU stencil readback") || entry.message.starts_with("GPU stroke readback failed"));
+
+        assert!(fallback.is_none(), "the stencil is read back from the GPU: {fallback:?}");
+
+        close(display(&mut link, &mut gpu), expected, "committed");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
