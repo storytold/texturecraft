@@ -528,6 +528,28 @@ fn a_stroke_the_stencil_kept_out_until_the_key_was_pressed_leaves_no_undo_step_w
 }
 
 #[test]
+fn a_layer_added_during_a_stroke_that_settles_without_paint_stays() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    let layers = s.doc.project.layers.len();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.end_stroke().unwrap();
+
+    assert_eq!(s.doc.project.layers.len(), layers + 1, "the stroke did not take the new layer back with it");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+
+    assert_eq!(s.doc.project.layers.len(), layers, "the layer's own undo step is still there");
+}
+
+#[test]
 fn the_symmetry_and_lazy_mouse_toggles_switch_the_brush() {
     let mut s = session();
     let brush = json!({"symmetryOn": false, "symmetryX": false, "symmetryY": false, "symmetryZ": false, "symmetryRadial": 0, "lazy": 0});

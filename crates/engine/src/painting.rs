@@ -1068,7 +1068,11 @@ impl Session {
         if stroke.canvas.dirty.is_empty() {
             // Nothing painted: drop any mask effect the stroke created
             self.mark_painted(stroke.ts, stroke.target, stroke.committed_tiles.iter().copied(), true);
-            self.doc = stroke.before;
+
+            // An edit made during the stroke is already an undo step: putting the snapshot back would take it away
+            if self.revision == stroke.start_revision {
+                self.doc = stroke.before;
+            }
             return Ok(());
         }
 
