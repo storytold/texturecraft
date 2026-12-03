@@ -564,6 +564,23 @@ fn a_layer_added_during_a_cancelled_stroke_stays() {
 }
 
 #[test]
+fn a_brush_setting_changed_during_the_first_mask_stroke_does_not_keep_its_mask_when_the_stroke_is_cancelled() {
+    let mut s = session();
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+    s.target = StackTarget::Mask;
+    let layer = s.selected_layer().unwrap();
+    assert!(s.doc.project.layer(layer).unwrap().mask.is_none());
+
+    // The stroke creates the mask it paints on; a tool setting is not an edit of the document
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    assert!(s.doc.project.layer(layer).unwrap().mask.is_some());
+    execute(&mut s, "tool.brush", &json!({"size": 12})).unwrap();
+    s.cancel_stroke();
+
+    assert!(s.doc.project.layer(layer).unwrap().mask.is_none(), "the cancelled stroke took back the mask it created");
+}
+
+#[test]
 fn undoing_a_stroke_keeps_a_layer_added_while_it_was_painted() {
     let mut s = session();
     paint_red(&mut s, 6.0);

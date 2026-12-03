@@ -398,7 +398,7 @@ impl Session {
             committed_tiles: BTreeSet::new(),
             segment_first_stamp: 0,
             before,
-            start_revision: self.revision,
+            start_edit_serial: self.edit_serial,
             label,
             staging: Staging::default(),
             device: None,
@@ -1090,7 +1090,7 @@ impl Session {
             self.mark_painted(stroke.ts, stroke.target, stroke.committed_tiles.iter().copied(), true);
             if stroke.stencil.is_some() {
                 self.discard_unused_stroke_mask(&stroke);
-            } else if self.revision == stroke.start_revision {
+            } else if self.edit_serial == stroke.start_edit_serial {
                 // An edit made during the stroke is already an undo step: putting the snapshot back would take it away
                 self.doc = stroke.before;
             }
@@ -1117,7 +1117,7 @@ impl Session {
         };
 
         // An edit made during the stroke is already an undo step: this stroke's step starts from the document with that edit
-        let edited_before = (self.revision != stroke.start_revision).then(|| self.doc.clone());
+        let edited_before = (self.edit_serial != stroke.start_edit_serial).then(|| self.doc.clone());
 
         let pixels = &mut self.doc.pixels;
         let mut commit = |tiles: &BrushTiles, projection: Option<&ProjectedTiles>| {
@@ -1183,7 +1183,7 @@ impl Session {
 
     fn discard_unused_stroke_mask(&mut self, stroke: &ActiveStroke) {
         // An intervening edit may already have recorded the mask effect
-        if self.revision != stroke.start_revision {
+        if self.edit_serial != stroke.start_edit_serial {
             return;
         }
 
@@ -1227,7 +1227,7 @@ impl Session {
             }
 
             // An edit made during the stroke is already an undo step: the snapshot would take it away
-            if self.revision == st.start_revision {
+            if self.edit_serial == st.start_edit_serial {
                 self.doc = st.before;
             } else if let Some(target) = st.target.filter(|_| !st.committed_tiles.is_empty()) {
                 // Only the parts the ignore-stencil key already wrote into the document are taken back

@@ -546,8 +546,8 @@ pub(crate) struct ActiveStroke {
     pub segment_first_stamp: usize,
     /// History snapshot taken when the stroke began.
     pub before: Document,
-    /// Document revision before any edits made during the stroke.
-    pub start_revision: u64,
+    /// [`Session::edit_serial`] when the stroke began: it differs when an edit was made during the stroke.
+    pub start_edit_serial: u64,
     pub label: String,
     /// The commit's destination tiles, copied as the stroke reaches them.
     pub staging: texturecraft_paint::Staging,
@@ -625,6 +625,8 @@ pub struct Session {
     pub(crate) redo: Vec<(String, Document)>,
     /// New undo steps so far: it moves even when a full history keeps its length
     steps_added: u64,
+    /// Moves with every recorded document edit, merged or not, and with nothing else (`revision` also moves for tool and view changes)
+    pub(crate) edit_serial: u64,
     /// Set by [`crate::execute`] from a command's `merge` param: its edits continue the previous
     /// undo step with the same label (a slider drag is one step however many values it applies).
     pub(crate) merge_edits: bool,
@@ -746,6 +748,7 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             steps_added: 0,
+            edit_serial: 0,
             merge_edits: false,
             tool: ToolState::default(),
             active_set: 0,
@@ -984,6 +987,8 @@ impl Session {
 
     /// [`Session::record`] for a change whose tiles the caller already marked for recompositing
     pub(crate) fn push_step(&mut self, label: &str, before: Document, merge: bool) {
+        self.edit_serial = self.edit_serial.wrapping_add(1);
+
         // Another change during a new path's preview makes the path its own step first
         if !self.painting_paths
             && let Some(draft) = self.path_draft.take()
@@ -1006,6 +1011,7 @@ impl Session {
 
     /// Append an undo step, dropping the oldest ones from a full history
     pub(crate) fn add_step(&mut self, label: String, before: Document) {
+        self.edit_serial = self.edit_serial.wrapping_add(1);
         self.undo.push((label, before));
         let over = self.undo.len().saturating_sub(MAX_HISTORY);
         self.undo.drain(..over);
