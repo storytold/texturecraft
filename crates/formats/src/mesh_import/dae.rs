@@ -19,6 +19,7 @@ fn limits() -> craft_mesh::Limits {
         max_depth: 256,
         max_data_bytes: super::MAX_MESH_FILE_BYTES as usize,
         max_extras: super::MAX_CAMERAS,
+        ..craft_mesh::Limits::default()
     }
 }
 
