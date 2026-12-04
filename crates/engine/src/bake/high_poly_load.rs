@@ -63,6 +63,12 @@ impl Session {
             meshes.rebuild();
         }
 
+        // A file added again under a name with picked textures takes them
+        if self.doc.project.high_poly_textures.contains_key(&added.name) {
+            let problems = self.apply_high_poly_textures();
+            self.log.warnings("Baker", problems);
+        }
+
         let textures = added.base_color.iter().flatten().filter(|color| !color.texels.is_empty()).count();
         self.log.info("Baker", format!("High poly {}: {} triangles, {textures} base color textures", added.name, added.mesh.triangle_count()));
         self.log.warnings("Baker", load.warnings);

@@ -16,6 +16,7 @@ mod bake_task;
 mod canceled_bake;
 mod high_poly_load;
 mod high_poly_missed;
+mod high_poly_textures;
 mod layout;
 mod merged_high;
 mod mesh_map_command;
@@ -58,5 +59,6 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     commands.extend(auto_rebake::specs());
     commands.extend(tile_command::specs());
     commands.extend(sync_command::specs());
+    commands.extend(high_poly_textures::specs());
     commands
 }

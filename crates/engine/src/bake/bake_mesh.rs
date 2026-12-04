@@ -10,7 +10,12 @@ pub struct BakeMesh {
     pub folder: Option<String>,
     pub bytes: Arc<Vec<u8>>,
     pub mesh: Arc<Mesh>,
+    /// Each material's base color as bakes read it: the file's, or the texture picked for it in the project
     pub base_color: Vec<Option<Arc<BaseColor>>>,
-    /// [`texturecraft_core::fingerprint`] of `bytes`: what bakes from this file record
+    /// Each material's base color as the file gives it
+    pub file_base_color: Vec<Option<Arc<BaseColor>>>,
+    /// What bakes from this file record: [`texturecraft_core::fingerprint`] of `bytes`, with the textures picked for it
     pub fingerprint: u64,
+    /// [`texturecraft_core::fingerprint`] of `bytes` alone
+    pub file_fingerprint: u64,
 }

@@ -1914,7 +1914,9 @@ f 1/1 2/2 3/3
             bytes: Default::default(),
             mesh: s.mesh.clone(),
             base_color: Vec::new(),
+            file_base_color: Vec::new(),
             fingerprint: 0,
+            file_fingerprint: 0,
         };
         s.doc.bake_meshes.cage = Some(cage);
         let _ = s.doc.bake_meshes.low_base_color.set(Err("old".into()));

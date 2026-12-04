@@ -119,10 +119,19 @@ pub(super) fn unique_name(file_name: &str, taken: &[&str]) -> String {
 
 pub(super) fn parse_mesh(file_name: &str, bytes: Vec<u8>) -> Result<BakeMesh> {
     let imported = texturecraft_formats::import_high_poly_bytes(file_name, &bytes).map_err(|e| EngineError::Other(format!("{file_name}: {e}")))?;
-    let base_color = imported.base_color.into_iter().map(|c| c.map(Arc::new)).collect();
+    let base_color: Vec<_> = imported.base_color.into_iter().map(|c| c.map(Arc::new)).collect();
     let folder = std::path::Path::new(file_name).parent().map(|folder| folder.display().to_string()).filter(|folder| !folder.is_empty());
     let fingerprint = texturecraft_core::fingerprint(&bytes);
-    Ok(BakeMesh { name: file_name.to_string(), folder, bytes: Arc::new(bytes), mesh: Arc::new(imported.mesh), base_color, fingerprint })
+    Ok(BakeMesh {
+        name: file_name.to_string(),
+        folder,
+        bytes: Arc::new(bytes),
+        mesh: Arc::new(imported.mesh),
+        file_base_color: base_color.clone(),
+        base_color,
+        fingerprint,
+        file_fingerprint: fingerprint,
+    })
 }
 
 impl Session {
@@ -342,6 +351,7 @@ impl Session {
 
         let before = self.doc.clone();
         let removed = self.doc.bake_meshes.high.remove(index);
+        self.doc.project.high_poly_textures.remove(&removed.name);
         self.doc.bake_meshes.rebuild();
         self.push_history(REMOVE_HIGH_POLY_LABEL, before);
         Ok(removed)
@@ -394,7 +404,10 @@ impl Session {
                 Err(e) => self.log.warn("Baker", format!("skipped high poly mesh: {e}")),
             }
         }
-        self.doc.bake_meshes.rebuild();
+
+        // The textures picked for their materials (this rebuilds the merged high poly)
+        let problems = self.apply_high_poly_textures();
+        self.log.warnings("Baker", problems);
         if let Some((name, bytes)) = cage {
             match self.cage_from_bytes(&name, bytes) {
                 Ok(cage) => self.doc.bake_meshes.cage = Some(cage),
@@ -423,7 +436,20 @@ impl Session {
 
 /// `bake.highPoly.list`: the high polys and the cage (also part of `project.inspect`).
 pub fn meshes_json(s: &Session) -> Value {
-    let one = |m: &BakeMesh| json!({ "name": m.name, "triangles": m.mesh.triangle_count(), "parts": m.mesh.submeshes.iter().map(|p| p.name.as_str()).collect::<Vec<_>>() });
+    // Each material with the texture its file gives it and the one picked for it (bake.highPoly.texture)
+    let materials = |m: &BakeMesh| {
+        let picks = s.doc.project.high_poly_textures.get(&m.name);
+        m.mesh
+            .materials
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let own = m.file_base_color.get(index).cloned().flatten().filter(|color| !color.texels.is_empty());
+                json!({ "name": name, "fileTexture": own.map(|color| json!({ "width": color.width, "height": color.height })), "picked": picks.and_then(|picks| picks.get(name)) })
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = |m: &BakeMesh| json!({ "name": m.name, "triangles": m.mesh.triangle_count(), "parts": m.mesh.submeshes.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), "materials": materials(m) });
     let painted = |target| s.doc.bake_paint.get(&(s.ts(), target)).map(|map| json!({ "width": map.width, "height": map.height }));
     json!({ "highPoly": s.doc.bake_meshes.high.iter().map(one).collect::<Vec<_>>(), "cage": s.doc.bake_meshes.cage.as_ref().map(one), "skew": painted(BakePaintTarget::Skew), "paintedCage": painted(BakePaintTarget::Cage), "paintMaps": s.doc.bake_paint.iter().map(|((texture_set, target), map)| {
         let default = match target { BakePaintTarget::Cage => 1.0, BakePaintTarget::Skew => 0.0 };
@@ -451,6 +477,7 @@ fn high_remove(s: &mut Session, p: &Value) -> Result<Value> {
         if !s.doc.bake_meshes.high.is_empty() {
             let before = s.doc.clone();
             s.doc.bake_meshes.high.clear();
+            s.doc.project.high_poly_textures.clear();
             s.doc.bake_meshes.rebuild();
             s.push_history(REMOVE_HIGH_POLY_LABEL, before);
         }
