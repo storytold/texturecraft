@@ -67,5 +67,5 @@ fn another_pattern_kind_starts_from_its_defaults() {
     let (mut session, layer) = clouds_fill();
     execute(&mut session, "layer.fill.set", &json!({"layer": layer.0, "channel": "roughness", "procedural": "Cells"})).unwrap();
 
-    assert_eq!(roughness(&session, layer), (Procedural::new(ProceduralKind::Cells), [0.0; 3], [1.0; 3]));
+    assert_eq!(roughness(&session, layer), (Procedural::with_look(ProceduralKind::Cells), [0.0; 3], [1.0; 3]));
 }

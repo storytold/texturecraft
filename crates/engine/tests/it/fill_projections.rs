@@ -114,9 +114,11 @@ fn match_per_uv_tile_repeats_the_source_once_per_tile() {
     execute(
         &mut s,
         "layer.fill.set",
-        &json!({"layer": layer.0, "channel": "baseColor", "procedural": "Clouds", "scale": 3, "low": [0, 0, 0], "high": [1, 1, 1]}),
+        &json!({"layer": layer.0, "channel": "baseColor", "procedural": "Perlin noise", "scale": 3, "low": [0, 0, 0], "high": [1, 1, 1]}),
     )
     .unwrap();
+    // A UV scale of one and a half: a pattern's repeats do not fit a UDIM tile whole, so UV runs on into the next one
+    set(&mut s, layer, json!({"projection": "uv", "scale": 1.5}));
     let tiles = |s: &mut Session| {
         s.update();
         let composite = &s.caches[0].composite;

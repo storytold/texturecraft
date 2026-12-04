@@ -131,7 +131,7 @@ fn a_black_distance_map_leaves_no_trail() {
 fn a_custom_noise_moves_the_warp() {
     let mut s = session();
     execute(&mut s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5], "roughness": 0.25})).unwrap();
-    execute(&mut s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient"})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient", "look": {"direction": "right"}})).unwrap();
     let row = SIZE / 2;
     let before: Vec<f32> = (0..SIZE).map(|x| roughness(&mut s, (x, row))).collect();
     let moved = |s: &mut Session| (0..SIZE).map(|x| (roughness(s, (x, row)) - before[x as usize]).abs()).fold(0.0f32, f32::max);
@@ -141,7 +141,7 @@ fn a_custom_noise_moves_the_warp() {
 
     assert!(moved(&mut s) < 2e-3, "its default mid gray moves nothing");
 
-    input(&mut s, effect, json!({"input": "customNoise", "procedural": "gradient"})).unwrap();
+    input(&mut s, effect, json!({"input": "customNoise", "procedural": "gradient", "look": {"direction": "right"}})).unwrap();
 
     assert!(moved(&mut s) > 0.01, "a source moves texels: {}", moved(&mut s));
 

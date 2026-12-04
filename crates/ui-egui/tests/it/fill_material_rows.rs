@@ -7,7 +7,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 use texturecraft_engine::compose::ImageRes;
-use texturecraft_engine::core::{Channel, CookResolution, LayerId, LayerKind, LinkParam, MaterialLink, Procedural, ProceduralKind, Source};
+use texturecraft_engine::core::{Channel, CookResolution, LayerId, LayerKind, LinkParam, MaterialLink, PatternLook, Procedural, ProceduralKind, Source};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::screen_pick::{PickOutcome, ScreenPick};
 
@@ -109,7 +109,7 @@ fn a_slot_lists_its_sources_restores_a_procedural_and_clears_back_to_uniform() {
     harness.run_steps(SETTLE_FRAMES);
     click_in_slot(&mut harness, "Metallic", Role::Button, "Restore defaults");
     let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("still a procedural") };
-    assert_eq!(pattern, Procedural::new(ProceduralKind::Clouds), "⟲ keeps the pattern and restores its settings");
+    assert_eq!(pattern, Procedural::with_look(ProceduralKind::Clouds), "⟲ keeps the pattern and restores its look's settings");
 
     click_in_slot(&mut harness, "Metallic", Role::Button, "Clear");
 
@@ -252,6 +252,51 @@ fn dragging_a_pattern_slider_changes_only_its_own_parameter() {
     assert_ne!(after.contrast, before.contrast, "the drag changes the contrast");
     assert_eq!(Procedural { contrast: before.contrast, ..after }, before, "the rest of the pattern stays");
     assert_eq!((after_low, after_high), (low, high), "the pattern's values stay");
+}
+
+/// Dragging a look's Disorder edits only the look, in one undo step
+#[test]
+fn dragging_a_look_row_edits_only_the_look_in_one_undo_step() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    let pattern = json!({"layer": layer.0, "channel": "metallic", "procedural": "Clouds", "scale": 3.0, "seed": 7});
+    texturecraft_engine::execute(&mut harness.state_mut().session, "layer.fill.set", &pattern).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    let Source::Procedural { pattern: before, .. } = source(&harness, layer, Channel::Metallic) else { panic!("a procedural") };
+    let undo_before = undo_depth(&harness);
+
+    harness.get_by_role_and_label(Role::Slider, "Disorder").scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    let track = harness.get_by_role_and_label(Role::Slider, "Disorder").rect();
+    drag(&mut harness, along(track, 0.1), along(track, 0.6));
+
+    let Source::Procedural { pattern: after, .. } = source(&harness, layer, Channel::Metallic) else { panic!("still a procedural") };
+    assert!(matches!(after.look, Some(PatternLook::Clouds { disorder }) if disorder > 0.0), "the drag sets Disorder: {:?}", after.look);
+    assert_eq!(Procedural { look: before.look, ..after }, before, "the rest of the pattern stays");
+    assert_eq!(undo_depth(&harness), undo_before + 1, "one undo step for the whole drag");
+}
+
+/// A pattern saved before its kind had a look keeps its rows and its ⟲; picking its kind again switches it to the look and keeps its values
+#[test]
+fn a_pattern_saved_before_its_look_switches_only_when_picked_again() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    let earlier =
+        Source::Procedural { pattern: Procedural { scale: 9.5, ..Procedural::new(ProceduralKind::Clouds) }, low: [0.2; 3], high: [0.7; 3], ramp: Vec::new() };
+    let LayerKind::Fill(fill) = &mut harness.state_mut().session.doc.project.layer_mut(layer).unwrap().kind else { panic!("a fill layer") };
+    fill.sources.insert(Channel::Metallic, earlier);
+    harness.state_mut().session.doc.project.layer_mut(layer).unwrap().channels.entry(Channel::Metallic).or_default();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.query_by_role_and_label(Role::Slider, "Disorder").is_none(), "no look rows before the switch");
+    click_in_slot(&mut harness, "Metallic", Role::Button, "Restore defaults");
+    let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("still a procedural") };
+    assert_eq!(pattern, Procedural::new(ProceduralKind::Clouds), "⟲ keeps the earlier drawing");
+
+    click(&mut harness, Role::ComboBox, "Metallic");
+    click(&mut harness, Role::ListBoxOption, ProceduralKind::Clouds.label());
+    let Source::Procedural { pattern, low, high, .. } = source(&harness, layer, Channel::Metallic) else { panic!("still a procedural") };
+    assert_eq!(pattern.look, PatternLook::default_for(ProceduralKind::Clouds), "picking Clouds again switches to its look");
+    assert_eq!((low, high), ([0.2; 3], [0.7; 3]), "the values stay");
+    assert!(harness.query_by_role_and_label(Role::Slider, "Disorder").is_some());
 }
 
 #[test]

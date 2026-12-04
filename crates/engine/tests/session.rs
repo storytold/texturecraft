@@ -350,6 +350,49 @@ fn panic_hunt_frames_and_transforms() {
     }
 }
 
+/// Every look control of every pattern with a look, on a fill layer and on a mask fill, meets hostile values and is rendered; a refused edit changes nothing and adds no undo step
+#[test]
+fn panic_hunt_pattern_looks() {
+    use texturecraft_engine::core::{PatternLook, ProceduralKind};
+
+    let hostile_values = [json!(1e30), json!(-1e30), json!(0), json!(null), json!("x"), json!([]), json!({}), json!(true)];
+    for kind in ProceduralKind::ALL.into_iter().filter(|kind| PatternLook::default_for(*kind).is_some()) {
+        let mut s = session_at(MIN_RESOLUTION);
+        let layer = execute(&mut s, "layer.add.fill", &Value::Null).unwrap()["layer"].as_u64().unwrap();
+        execute(&mut s, "layer.fill.set", &json!({"layer": layer, "channel": "roughness", "procedural": kind.label()})).unwrap();
+        let mask =
+            execute(&mut s, "effect.add.fill", &json!({"layer": layer, "target": "mask", "procedural": kind.label()})).unwrap()["effect"].as_u64().unwrap();
+        s.update();
+
+        // The look's controls as a project saves them (`look` takes these names too), and one it doesn't have
+        let saved = serde_json::to_value(PatternLook::default_for(kind)).unwrap();
+        let mut controls: Vec<String> = saved
+            .as_object()
+            .and_then(|families| families.values().next())
+            .and_then(Value::as_object)
+            .map_or_else(Vec::new, |controls| controls.keys().cloned().collect());
+        controls.push("noSuchControl".into());
+
+        let targets = [json!({"layer": layer, "channel": "roughness"}), json!({"effect": mask})];
+        for (target, command) in targets.iter().zip(["layer.fill.set", "effect.set"]) {
+            for value in &hostile_values {
+                for control in &controls {
+                    let mut params = target.clone();
+                    params["look"] = json!({ control.as_str(): value });
+                    hunt_refused_changes_nothing(&mut s, command, &params);
+                }
+
+                let mut params = target.clone();
+                params["look"] = value.clone();
+                hunt_refused_changes_nothing(&mut s, command, &params);
+                params = target.clone();
+                params["lookDefaults"] = value.clone();
+                hunt_refused_changes_nothing(&mut s, command, &params);
+            }
+        }
+    }
+}
+
 /// Run `command` with `params` and render; refused, it must leave the project and the undo history as they were
 fn hunt_refused_changes_nothing(s: &mut Session, command: &str, params: &Value) {
     let (before, steps) = (s.doc.project.clone(), s.history_labels().len());

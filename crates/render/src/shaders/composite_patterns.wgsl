@@ -103,9 +103,17 @@ fn pattern(kind: u32, p: vec3<f32>, seed: u32) -> f32 {
     }
 }
 
+// The look families' opcodes (LOOK_OPCODES in gpu_composite_looks.rs)
+const FIRST_LOOK_OPCODE: u32 = 81u;
+const END_LOOK_OPCODE: u32 = 128u;
+
 fn raw_procedural(layer: Operation, p: vec3<f32>) -> f32 {
     if layer.ids.y == 80u {
         return tile_generator(u32(layer.high.w), p.xy);
+    }
+
+    if layer.ids.y >= FIRST_LOOK_OPCODE && layer.ids.y < END_LOOK_OPCODE {
+        return look_pattern(layer, p.xy);
     }
 
     return pattern(layer.ids.y, p, layer.ids.z);
@@ -114,7 +122,18 @@ fn raw_procedural(layer: Operation, p: vec3<f32>) -> f32 {
 fn sample_procedural(layer: Operation, p: vec3<f32>) -> f32 {
     let reduced = layer.procedural.x != 0u;
     let cells = f32(max(layer.procedural.x, 1u)) / layer.uv.z;
-    let grid = p.xy * cells - 0.5;
+
+    // A look that tiles is gridded inside its first period, as compose's plane_value: far out (a later UV tile) the grid would round apart from the same place in the first one
+    var flat = p.xy;
+    if reduced && layer.ids.y >= FIRST_LOOK_OPCODE && layer.ids.y < END_LOOK_OPCODE {
+        let period = f32(look_period(layer));
+        if period > 0.0 {
+            // Rounding can leave a hair below zero just under a whole period: fold it up as rem_euclid does
+            let wrapped = p.xy - floor(p.xy / period) * period;
+            flat = select(wrapped, wrapped + period, wrapped < vec2(0.0));
+        }
+    }
+    let grid = flat * cells - 0.5;
     let base = floor(grid) + 0.5;
     var values = vec4(0.0);
     for (var i = 0u; i < select(1u, 4u, reduced); i++) {

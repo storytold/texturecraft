@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::ColorImage;
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::compose::ImageStore;
-use texturecraft_engine::core::{CurvatureMode, Generator, GeneratorKind, ProceduralKind, Source};
+use texturecraft_engine::core::{CurvatureMode, Generator, GeneratorKind, Procedural, ProceduralKind, Source};
 use texturecraft_engine::materials;
 use texturecraft_engine::paint::BrushSettings;
 use texturecraft_engine::paint::alphas::LibraryAlpha;
@@ -36,8 +36,10 @@ pub enum ShelfPreview {
     GeneratorSet { generator: Box<Generator>, images: Vec<(String, Arc<ImageRes>)> },
     /// A library filter on a sample material on a sphere
     Filter(&'static str),
-    /// A procedural pattern as a grayscale swatch
+    /// A procedural pattern as a user picks it (with its kind's look), as a grayscale swatch
     Procedural(ProceduralKind),
+    /// A procedural pattern saved before its kind had a look, as a grayscale swatch
+    EarlierProcedural(ProceduralKind),
     /// A library brush alpha, white on black
     Alpha(&'static LibraryAlpha),
     /// A brush preset's stroke along an S curve
@@ -111,6 +113,7 @@ impl ShelfPreview {
             ShelfPreview::GeneratorSet { generator, images } => format!("generator-set:{:016x}", settings_hash(generator, images)),
             ShelfPreview::Filter(id) => format!("filter:{id}"),
             ShelfPreview::Procedural(kind) => format!("proc:{kind:?}"),
+            ShelfPreview::EarlierProcedural(kind) => format!("proc_earlier:{kind:?}"),
             ShelfPreview::Alpha(alpha) => format!("alpha:{}", alpha.id),
             ShelfPreview::Brush(preset) => format!("brush:{}", preset.id),
             ShelfPreview::SavedBrush { path, .. } => format!("saved-brush:{}", path.display()),
@@ -130,7 +133,8 @@ impl ShelfPreview {
             | ShelfPreview::GeneratorSet { .. }
             | ShelfPreview::SmartMaterial(_) => None,
             ShelfPreview::Filter(id) => Some(sphere_image(size, &preview::filter(id, size)?)),
-            ShelfPreview::Procedural(kind) => Some(procedural_image(*kind, size)),
+            ShelfPreview::Procedural(kind) => Some(procedural_image(&Procedural::with_look(*kind), size)),
+            ShelfPreview::EarlierProcedural(kind) => Some(procedural_image(&Procedural::new(*kind), size)),
             ShelfPreview::Alpha(alpha) => Some(alpha_image(alpha, size)),
             ShelfPreview::Brush(preset) => Some(stroke_preview(&preset.applied(&BrushSettings::default()), size, None)),
             ShelfPreview::SavedBrush { settings, image, .. } => {

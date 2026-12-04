@@ -22,7 +22,7 @@ pub(crate) enum SlotThumbnail {
 pub(crate) fn thumbnail(app: &mut TextureCraftApp, ctx: &egui::Context, source: &Source) -> SlotThumbnail {
     match source {
         Source::Uniform(value) => SlotThumbnail::Swatch(shown_color(*value)),
-        Source::Procedural { pattern, .. } => app.thumbs.procedural(ctx, pattern.kind).map_or(SlotThumbnail::Glyph(ic::WAVE_SINE), SlotThumbnail::Texture),
+        Source::Procedural { pattern, .. } => app.thumbs.pattern(ctx, pattern).map_or(SlotThumbnail::Glyph(ic::WAVE_SINE), SlotThumbnail::Texture),
         Source::Image { name, .. } => match app.session.images.get(name).cloned() {
             Some(image) => SlotThumbnail::Texture(app.thumbs.image(ctx, name, &image)),
             None => SlotThumbnail::Glyph(ic::IMAGE),

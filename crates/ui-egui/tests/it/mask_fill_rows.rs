@@ -4,10 +4,11 @@ use egui::{Event, Modifiers, PointerButton, Pos2, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
-use texturecraft_engine::core::{Channel, EffectKind, LayerId, ProceduralKind, Projection, ResolutionMode, Source};
+use texturecraft_engine::core::{Channel, EffectKind, LayerId, PatternLook, Procedural, ProceduralKind, Projection, ResolutionMode, Source};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::move_on_model::MoveOnModel;
 
+use crate::filter_support::{along, click_at, drag, undo_depth};
 use crate::{BAKE_RESOLUTION, DRAG_STEP_FRAMES, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
 
 /// Tall enough that Properties shows every section of a mask fill without scrolling
@@ -195,4 +196,43 @@ fn an_inherited_mask_fill_lists_only_anchors_below_its_owner() {
     let offered: Vec<_> = harness.get_all_by_role(Role::ListBoxOption).filter_map(|row| row.accesskit_node().label()).collect();
     assert!(offered.iter().any(|label| label.contains(BELOW)), "the anchor below the source is offered");
     assert!(!offered.iter().any(|label| label.contains(BETWEEN)), "the anchor above the source is excluded");
+}
+
+/// A mask fill's pattern saved before its kind had a look keeps its Grayscale slot rows until its kind is picked again; then a look row drags as one undo step and the slot's ⟲ restores the look
+#[test]
+fn a_mask_pattern_saved_before_its_look_switches_when_picked_again_and_edits_its_look() {
+    let (mut harness, _, effect) = app_with_mask_fill("uv");
+    let earlier =
+        Source::Procedural { pattern: Procedural { scale: 9.5, ..Procedural::new(ProceduralKind::Clouds) }, low: [0.2; 3], high: [0.7; 3], ramp: Vec::new() };
+    let EffectKind::Fill { source, .. } = &mut harness.state_mut().session.doc.project.effect_mut(effect).unwrap().kind else { panic!("a mask fill") };
+    *source = earlier;
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.query_by_label("Contrast").is_some() && harness.query_by_label("Disorder").is_none(), "the earlier rows, no look rows");
+
+    click(&mut harness, Role::ComboBox, "Grayscale");
+    click(&mut harness, Role::ListBoxOption, ProceduralKind::Clouds.label());
+    let (Source::Procedural { pattern: switched, low, high, .. }, _) = mask_fill(&harness, effect) else { panic!("still a procedural") };
+
+    assert_eq!(switched, Procedural::with_look(ProceduralKind::Clouds), "picking Clouds again switches it to its look");
+    assert_eq!((low, high), ([0.2; 3], [0.7; 3]), "the values stay");
+
+    let steps = undo_depth(&harness);
+    harness.get_by_role_and_label(Role::Slider, "Disorder").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let track = harness.get_by_role_and_label(Role::Slider, "Disorder").rect();
+    drag(&mut harness, along(track, 0.1), along(track, 0.6));
+    let (Source::Procedural { pattern: dragged, .. }, _) = mask_fill(&harness, effect) else { panic!("still a procedural") };
+
+    assert!(matches!(dragged.look, Some(PatternLook::Clouds { disorder }) if disorder > 0.0), "the drag sets Disorder: {:?}", dragged.look);
+    assert_eq!(Procedural { look: switched.look, ..dragged }, switched, "the rest of the pattern stays");
+    assert_eq!(undo_depth(&harness), steps + 1, "one undo step for the whole drag");
+
+    // The Grayscale slot's own ⟲, on its row
+    let slot = harness.get_by_role_and_label(Role::ComboBox, "Grayscale").rect();
+    let restore = harness.get_all_by_role_and_label(Role::Button, "Restore defaults").map(|node| node.rect().center()).find(|at| slot.contains(*at)).unwrap();
+    click_at(&mut harness, restore);
+    let (Source::Procedural { pattern: restored, .. }, _) = mask_fill(&harness, effect) else { panic!("still a procedural") };
+
+    assert_eq!(restored, Procedural::with_look(ProceduralKind::Clouds), "⟲ restores the look's defaults");
 }

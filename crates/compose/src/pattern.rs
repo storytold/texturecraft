@@ -1,10 +1,11 @@
 //! Procedural patterns and projections.
 
-use texturecraft_core::{Decal, FULL_TURN_DEGREES, Procedural, ProceduralKind, Projection, Projector, UvTransform};
+use texturecraft_core::{Decal, FULL_TURN_DEGREES, PatternLook, Procedural, ProceduralKind, Projection, Projector, UvTransform};
 use texturecraft_geom::glam::{EulerRot, Mat3, Vec2, Vec3};
 use texturecraft_texel::noise;
 
 use crate::pattern_context::PatternContext;
+use crate::pattern_look;
 use crate::{
     fabric,
     organic::{self, lattice_fbm, smoothstep, unit},
@@ -28,6 +29,23 @@ fn raw(kind: ProceduralKind, p: Vec3, seed: u32) -> f32 {
     let a = p.to_array();
     match kind {
         ProceduralKind::Clouds => noise::fbm(a, 6, seed, noise::value),
+
+        // Kinds that only exist with a look (PatternLook::required_by): their default look, untiled
+        ProceduralKind::SoftClouds
+        | ProceduralKind::DarkClouds
+        | ProceduralKind::CrumpledFoil
+        | ProceduralKind::CellOutlines
+        | ProceduralKind::FaintCells
+        | ProceduralKind::CellPatches
+        | ProceduralKind::StripWeave
+        | ProceduralKind::RidgedNoise
+        | ProceduralKind::Moss
+        | ProceduralKind::DigitalCamo
+        | ProceduralKind::RandomTiles
+        | ProceduralKind::TreadPlate
+        | ProceduralKind::RoundGradient
+        | ProceduralKind::Houndstooth
+        | ProceduralKind::Chevron => PatternLook::default_for(kind).map_or(0.0, |look| pattern_look::value(kind, &look, p.truncate(), seed, None)),
         ProceduralKind::Perlin => noise::fbm(a, 4, seed, noise::perlin),
         ProceduralKind::Noise => noise::value((p * 16.0).to_array(), seed),
         ProceduralKind::Cells => noise::worley(a, seed),
@@ -532,10 +550,15 @@ pub fn procedural(pattern: &Procedural, projection: &Projection, coords: &Coords
 
 /// Evaluate a procedural through a projection with what `context` gives it: its resolution and the images it reads
 pub fn procedural_in(pattern: &Procedural, projection: &Projection, coords: &Coords, context: &PatternContext) -> f32 {
-    let pattern_scale = pattern.scale.max(MIN_PATTERN_SCALE);
+    // The look and its whole repeats are read once per texel, not once per sample; a look's scale is its repeats per projection unit
+    let look = pattern.active_look();
+    let look_repeats = pattern.look_repeats();
+    let pattern_scale = look_repeats.map_or(pattern.scale.max(MIN_PATTERN_SCALE), |repeats| repeats as f32);
+
+    let context = &PatternContext { period: look_period(look_repeats, projection), ..*context };
 
     // Evaluate two-dimensional patterns on a slice of the volume
-    let flat = |point: Vec2| plane_value(pattern, point.extend(0.0), context);
+    let flat = |point: Vec2| plane_value(pattern, look.as_ref(), pattern_scale, point.extend(0.0), context);
     let value = match projection {
         Projection::UvTile => flat((coords.uv - coords.uv.floor()) * pattern_scale),
         Projection::Uv { scale, rotation, offset } => flat(place(coords.uv, Vec2::from(*scale), *rotation, Vec2::from(*offset)) * pattern_scale),
@@ -574,6 +597,12 @@ pub fn procedural_in(pattern: &Procedural, projection: &Projection, coords: &Coo
     shape(pattern, value)
 }
 
+/// The repeats after which a look with `look_repeats` whole repeats meets itself through `projection`: its repeats where the projection tiles, None where it has no edge to meet (3D projections)
+pub fn look_period(look_repeats: Option<u32>, projection: &Projection) -> Option<u32> {
+    let tiles = matches!(projection, Projection::UvTile | Projection::Uv { .. } | Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. });
+    look_repeats.filter(|_| tiles)
+}
+
 /// The texels per side `pattern`'s resolution draws it at for a UV tile of `uv_tile` texels per side in a texture set of `texture_set`, when that is coarser than the UV tile (a finer image changes nothing: patterns are evaluated per texel)
 pub fn pattern_pixels(pattern: &Procedural, uv_tile: u32, texture_set: u32) -> Option<u32> {
     if !pattern.resolution.can_reduce() {
@@ -584,21 +613,23 @@ pub fn pattern_pixels(pattern: &Procedural, uv_tile: u32, texture_set: u32) -> O
     (size < uv_tile).then_some(size)
 }
 
-/// The pattern at `point` of its plane, read from an image of `context.pixels` texels per repeat (bilinear) when given
-fn plane_value(pattern: &Procedural, point: Vec3, context: &PatternContext) -> f32 {
-    let cells = context.pixels.map(|pixels| pixels as f32 / pattern.scale.max(MIN_PATTERN_SCALE)).filter(|cells| cells.is_finite() && *cells > 0.0);
-    let Some(cells) = cells else { return pattern_value(pattern, point, context) };
+/// The pattern drawn with `look`, `pattern_scale` repeats per projection unit, at `point` of its plane, read from an image of `context.pixels` texels per repeat (bilinear) when given
+fn plane_value(pattern: &Procedural, look: Option<&PatternLook>, pattern_scale: f32, point: Vec3, context: &PatternContext) -> f32 {
+    let cells = context.pixels.map(|pixels| pixels as f32 / pattern_scale).filter(|cells| cells.is_finite() && *cells > 0.0);
+    let Some(cells) = cells else { return pattern_value(pattern, look, point, context) };
 
-    let grid = point.truncate() * cells - 0.5;
+    // A pattern that tiles is gridded inside its first period: far out (a later UV tile) the grid would round apart from the same place in the first one
+    let flat = context.period.map_or(point.truncate(), |repeats| point.truncate().rem_euclid(Vec2::splat(repeats as f32)));
+    let grid = flat * cells - 0.5;
 
     // Non-finite grid coordinates cannot identify bilinear neighbors
     if !grid.is_finite() {
-        return pattern_value(pattern, point, context);
+        return pattern_value(pattern, look, point, context);
     }
 
     let base = grid.floor();
     let fraction = grid - base;
-    let at = |across: f32, down: f32| pattern_value(pattern, ((base + Vec2::new(across, down) + 0.5) / cells).extend(point.z), context);
+    let at = |across: f32, down: f32| pattern_value(pattern, look, ((base + Vec2::new(across, down) + 0.5) / cells).extend(point.z), context);
     let top_left = at(0.0, 0.0);
     let bottom_left = at(0.0, 1.0);
     let top = top_left + (at(1.0, 0.0) - top_left) * fraction.x;
@@ -606,8 +637,12 @@ fn plane_value(pattern: &Procedural, point: Vec3, context: &PatternContext) -> f
     top + (bottom - top) * fraction.y
 }
 
-/// The pattern at `point` of its plane, exactly
-fn pattern_value(pattern: &Procedural, point: Vec3, context: &PatternContext) -> f32 {
+/// The pattern drawn with `look` at `point` of its plane, exactly
+fn pattern_value(pattern: &Procedural, look: Option<&PatternLook>, point: Vec3, context: &PatternContext) -> f32 {
+    if let Some(look) = look {
+        return pattern_look::value(pattern.kind, look, point.truncate(), pattern.seed, context.period);
+    }
+
     match (&pattern.tile, pattern.kind) {
         (Some(tile), ProceduralKind::TileGenerator) => crate::tile_pattern::value(tile, point.truncate(), pattern.seed, context.images),
         _ => raw(pattern.kind, point, pattern.seed),
@@ -750,9 +785,13 @@ pub fn world_noise(pos: Vec3, scale: f32, seed: u32) -> f32 {
 }
 
 #[cfg(test)]
+mod tone_and_grain;
+
+#[cfg(test)]
 mod tests {
+    use super::tone_and_grain::ToneAndGrain;
     use super::*;
-    use texturecraft_core::{OutputResolution, ResolutionMode};
+    use texturecraft_core::{FurFlow, HalftoneTone, OutputResolution, RampDirection, ResolutionMode};
 
     #[test]
     fn a_pattern_is_drawn_coarser_only_below_the_uv_tiles_resolution() {
@@ -1101,10 +1140,11 @@ mod tests {
 
         for kind in ProceduralKind::ALL {
             let pattern = Procedural::new(kind);
+            let look = pattern.active_look();
             for extreme in extremes {
                 for point in [Vec3::new(extreme, 0.125, 0.0), Vec3::new(0.125, extreme, 0.0)] {
-                    let expected = plane_value(&pattern, point, &exact);
-                    let actual = plane_value(&pattern, point, &coarse);
+                    let expected = plane_value(&pattern, look.as_ref(), pattern.scale, point, &exact);
+                    let actual = plane_value(&pattern, look.as_ref(), pattern.scale, point, &coarse);
 
                     assert!(actual == expected || (actual.is_nan() && expected.is_nan()), "{kind:?} at {point}: {actual} instead of {expected}");
                 }
@@ -1175,6 +1215,543 @@ mod tests {
             }
 
             assert!(maximum - minimum > 0.3, "{kind:?} is flat: {minimum}..{maximum}");
+        }
+    }
+
+    /// The kinds drawn with a look, as a user picks them
+    fn look_patterns() -> Vec<Procedural> {
+        ProceduralKind::ALL.into_iter().filter(|kind| PatternLook::default_for(*kind).is_some()).map(Procedural::with_look).collect()
+    }
+
+    /// `look` with each of its controls moved off its default in turn, named
+    fn look_edits(look: PatternLook) -> Vec<(&'static str, PatternLook)> {
+        match look {
+            PatternLook::Clouds { .. } => vec![("disorder", PatternLook::Clouds { disorder: 1.0 })],
+            PatternLook::Noise { .. } => vec![("disorder", PatternLook::Noise { disorder: 1.0 })],
+            PatternLook::Hammered { depth, roundness, variation } => vec![
+                ("depth", PatternLook::Hammered { depth: 1.0, roundness, variation }),
+                ("roundness", PatternLook::Hammered { depth, roundness: 0.0, variation }),
+                ("variation", PatternLook::Hammered { depth, roundness, variation: 1.0 }),
+            ],
+            PatternLook::CrumpledFoil | PatternLook::Cells | PatternLook::CellPatches => vec![],
+            PatternLook::CellOutlines { .. } => vec![("width", PatternLook::CellOutlines { width: 4.0 })],
+            PatternLook::Weave { diagonal } => vec![("diagonal", PatternLook::Weave { diagonal: !diagonal })],
+            PatternLook::Twill { diagonal, disorder } => {
+                vec![("diagonal", PatternLook::Twill { diagonal: !diagonal, disorder }), ("disorder", PatternLook::Twill { diagonal, disorder: 1.0 })]
+            }
+            PatternLook::StripWeave { diagonal } => vec![("diagonal", PatternLook::StripWeave { diagonal: !diagonal })],
+            PatternLook::BasketWeave { diagonal } => vec![("diagonal", PatternLook::BasketWeave { diagonal: !diagonal })],
+            PatternLook::FaintCells { .. } => vec![("darkness", PatternLook::FaintCells { darkness: 1.0 })],
+            PatternLook::Brushed { length, rows, vertical } => vec![
+                ("length", PatternLook::Brushed { length: 1.0, rows, vertical }),
+                ("rows", PatternLook::Brushed { length, rows: rows / 4, vertical }),
+                ("vertical", PatternLook::Brushed { length, rows, vertical: !vertical }),
+            ],
+            PatternLook::SmoothNoise { detail, stretch } => {
+                vec![("detail", PatternLook::SmoothNoise { detail: 8, stretch }), ("stretch", PatternLook::SmoothNoise { detail, stretch: 8 })]
+            }
+            PatternLook::RidgedNoise { detail, sharpness } => {
+                vec![("detail", PatternLook::RidgedNoise { detail: 1, sharpness }), ("sharpness", PatternLook::RidgedNoise { detail, sharpness: 1.0 })]
+            }
+            PatternLook::DomedCells { detail, roundness, variation } => vec![
+                ("detail", PatternLook::DomedCells { detail: 5, roundness, variation }),
+                ("roundness", PatternLook::DomedCells { detail, roundness: 1.0, variation }),
+                ("variation", PatternLook::DomedCells { detail, roundness, variation: 1.0 }),
+            ],
+            PatternLook::SkinPores { pores, pore_size, creases } => vec![
+                ("pores", PatternLook::SkinPores { pores: 1.0, pore_size, creases }),
+                ("pore_size", PatternLook::SkinPores { pores, pore_size: 2.0, creases }),
+                ("creases", PatternLook::SkinPores { pores, pore_size, creases: 0.0 }),
+            ],
+            PatternLook::Moss { coverage, clump_size, grain } => vec![
+                ("coverage", PatternLook::Moss { coverage: 1.0, clump_size, grain }),
+                ("clump_size", PatternLook::Moss { coverage, clump_size: 0.5, grain }),
+                ("grain", PatternLook::Moss { coverage, clump_size, grain: 0.0 }),
+            ],
+            PatternLook::Camouflage { coverage, wobble } => {
+                vec![("coverage", PatternLook::Camouflage { coverage: 0.0, wobble }), ("wobble", PatternLook::Camouflage { coverage, wobble: 1.0 })]
+            }
+            PatternLook::DigitalCamo { blocks, shape, dark, light, layers } => vec![
+                ("blocks", PatternLook::DigitalCamo { blocks: 3, shape, dark, light, layers }),
+                ("shape", PatternLook::DigitalCamo { blocks, shape: 2, dark, light, layers }),
+                ("dark", PatternLook::DigitalCamo { blocks, shape, dark: 0.6, light, layers }),
+                ("light", PatternLook::DigitalCamo { blocks, shape, dark, light: 0.6, layers }),
+                ("layers", PatternLook::DigitalCamo { blocks, shape, dark, light, layers: 1 }),
+            ],
+            PatternLook::Tiles { size, softness, variation } => vec![
+                ("size", PatternLook::Tiles { size: 0.4, softness, variation }),
+                ("softness", PatternLook::Tiles { size, softness: 0.0, variation }),
+                ("variation", PatternLook::Tiles { size, softness, variation: 1.0 }),
+            ],
+            PatternLook::Bricks { mortar, offset, bevel, variation } => vec![
+                ("mortar", PatternLook::Bricks { mortar: 0.2, offset, bevel, variation }),
+                ("offset", PatternLook::Bricks { mortar, offset: 0.0, bevel, variation }),
+                ("bevel", PatternLook::Bricks { mortar, offset, bevel: 0.25, variation }),
+                ("variation", PatternLook::Bricks { mortar, offset, bevel, variation: 1.0 }),
+            ],
+            PatternLook::RandomTiles { splits, gap, bevel, variation } => vec![
+                ("splits", PatternLook::RandomTiles { splits: 0, gap, bevel, variation }),
+                ("gap", PatternLook::RandomTiles { splits, gap: 0.1, bevel, variation }),
+                ("bevel", PatternLook::RandomTiles { splits, gap, bevel: 0.0, variation }),
+                ("variation", PatternLook::RandomTiles { splits, gap, bevel, variation: 1.0 }),
+            ],
+            PatternLook::Hexagons { outline, gap, fill, variation } => vec![
+                ("outline", PatternLook::Hexagons { outline: 0.3, gap, fill, variation }),
+                ("gap", PatternLook::Hexagons { outline, gap: 0.0, fill, variation }),
+                ("fill", PatternLook::Hexagons { outline, gap, fill: 1.0, variation }),
+                ("variation", PatternLook::Hexagons { outline, gap, fill: 1.0, variation: 1.0 }),
+            ],
+            PatternLook::TreadPlate { bars, length, width, base, grain } => vec![
+                ("bars", PatternLook::TreadPlate { bars: 3, length, width: 0.06, base, grain }),
+                ("length", PatternLook::TreadPlate { bars, length: 0.2, width, base, grain }),
+                ("width", PatternLook::TreadPlate { bars, length, width: 0.05, base, grain }),
+                ("base", PatternLook::TreadPlate { bars, length, width, base: 0.4, grain }),
+                ("grain", PatternLook::TreadPlate { bars, length, width, base, grain: 0.3 }),
+            ],
+            PatternLook::Checker { variation, dark } => {
+                vec![("variation", PatternLook::Checker { variation: 1.0, dark }), ("dark", PatternLook::Checker { variation, dark: 0.5 })]
+            }
+            PatternLook::Stripes { width, softness, slant } => vec![
+                ("width", PatternLook::Stripes { width: 0.2, softness, slant }),
+                ("softness", PatternLook::Stripes { width, softness: 0.5, slant }),
+                ("slant", PatternLook::Stripes { width, softness, slant: 2 }),
+            ],
+            PatternLook::HalftoneDots { dots, size, tone } => vec![
+                ("dots", PatternLook::HalftoneDots { dots: 8, size, tone }),
+                ("size", PatternLook::HalftoneDots { dots, size: 0.3, tone }),
+                ("tone", PatternLook::HalftoneDots { dots, size, tone: HalftoneTone::Cloudy }),
+            ],
+            PatternLook::WaveScales { rings, line, outline, shade } => vec![
+                ("rings", PatternLook::WaveScales { rings: 8, line, outline, shade }),
+                ("line", PatternLook::WaveScales { rings, line: 0.8, outline, shade }),
+                ("outline", PatternLook::WaveScales { rings, line, outline: 0.0, shade }),
+                ("shade", PatternLook::WaveScales { rings, line, outline, shade: 1.0 }),
+            ],
+            PatternLook::Gradient { direction, mirror, curve } => vec![
+                ("direction", PatternLook::Gradient { direction: RampDirection::Right, mirror, curve }),
+                ("mirror", PatternLook::Gradient { direction, mirror: true, curve }),
+                ("curve", PatternLook::Gradient { direction, mirror, curve: 3.0 }),
+            ],
+            PatternLook::RoundGradient { around, centre_x, centre_y, angle, radius } => vec![
+                ("around", PatternLook::RoundGradient { around: false, centre_x, centre_y, angle, radius }),
+                ("centre_x", PatternLook::RoundGradient { around, centre_x: 0.2, centre_y, angle, radius }),
+                ("centre_y", PatternLook::RoundGradient { around, centre_x, centre_y: 0.2, angle, radius }),
+                ("angle", PatternLook::RoundGradient { around, centre_x, centre_y, angle: 90.0, radius }),
+                ("radius", PatternLook::RoundGradient { around: false, centre_x, centre_y, angle, radius: 0.2 }),
+            ],
+            PatternLook::StripFlooring { rows, boards, gap, variation } => vec![
+                ("rows", PatternLook::StripFlooring { rows: 4, boards, gap, variation }),
+                ("boards", PatternLook::StripFlooring { rows, boards: 5, gap, variation }),
+                ("gap", PatternLook::StripFlooring { rows, boards, gap: 0.3, variation }),
+                ("variation", PatternLook::StripFlooring { rows, boards, gap, variation: 0.0 }),
+            ],
+            PatternLook::Herringbone { zigzags, length, gap, variation } => vec![
+                ("zigzags", PatternLook::Herringbone { zigzags: 5, length, gap, variation }),
+                ("length", PatternLook::Herringbone { zigzags, length: 2, gap, variation }),
+                ("gap", PatternLook::Herringbone { zigzags, length, gap: 0.3, variation }),
+                ("variation", PatternLook::Herringbone { zigzags, length, gap, variation: 0.0 }),
+            ],
+            PatternLook::GooseEye { bands, width, threads } => vec![
+                ("bands", PatternLook::GooseEye { bands: 7, width, threads }),
+                ("width", PatternLook::GooseEye { bands, width: 0.55, threads }),
+                ("threads", PatternLook::GooseEye { bands, width, threads: 1.0 }),
+            ],
+            PatternLook::DiamondBrocade { width, length, split, threads } => vec![
+                ("width", PatternLook::DiamondBrocade { width: 0.15, length, split, threads }),
+                ("length", PatternLook::DiamondBrocade { width, length: 0.4, split, threads }),
+                ("split", PatternLook::DiamondBrocade { width, length, split: 0.06, threads }),
+                ("threads", PatternLook::DiamondBrocade { width, length, split, threads: 1.0 }),
+            ],
+            PatternLook::Houndstooth { teeth, threads } => {
+                vec![("teeth", PatternLook::Houndstooth { teeth: 3, threads }), ("threads", PatternLook::Houndstooth { teeth, threads: 1.0 })]
+            }
+            PatternLook::Chevron { columns, dash, threads } => vec![
+                ("columns", PatternLook::Chevron { columns: 7, dash, threads }),
+                ("dash", PatternLook::Chevron { columns, dash: 3, threads }),
+                ("threads", PatternLook::Chevron { columns, dash, threads: 1.0 }),
+            ],
+            PatternLook::Knit { fuzz, slant, wander } => vec![
+                ("fuzz", PatternLook::Knit { fuzz: 0.0, slant, wander }),
+                ("slant", PatternLook::Knit { fuzz, slant: 2.0, wander }),
+                ("wander", PatternLook::Knit { fuzz, slant, wander: 0.0 }),
+            ],
+            PatternLook::Fur { waviness, .. } => vec![
+                ("flowing", PatternLook::Fur { flow: FurFlow::Flowing, waviness }),
+                ("parted", PatternLook::Fur { flow: FurFlow::Parted, waviness }),
+                ("waviness", PatternLook::Fur { flow: FurFlow::Flowing, waviness: 1.0 }),
+            ],
+        }
+    }
+
+    /// `pattern` through `projection` at each of `size`² UV points over one tile
+    fn tile_values(pattern: &Procedural, projection: &Projection, size: usize) -> Vec<f32> {
+        (0..size * size)
+            .map(|index| {
+                let uv = Vec2::new((index % size) as f32 + 0.5, (index / size) as f32 + 0.5) / size as f32;
+                procedural(pattern, projection, &Coords { uv, pos: Vec3::ZERO, nrm: Vec3::Z })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_look_draws_flat_where_a_point_is_not_a_number_or_too_far_out() {
+        let far = 2.0 * pattern_look::FARTHEST;
+        let points = [(f32::NAN, 0.5), (0.5, f32::NAN), (f32::INFINITY, 0.5), (0.5, f32::NEG_INFINITY), (far, 0.5), (0.5, -far)];
+        for pattern in look_patterns() {
+            let look = pattern.look.expect("a look pattern");
+            for (x, y) in points {
+                for period in [None, Some(4)] {
+                    let value = pattern_look::value(pattern.kind, &look, Vec2::new(x, y), pattern.seed, period);
+                    assert_eq!(value, 0.0, "{:?} at ({x}, {y}) period {period:?}", pattern.kind);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pattern_saved_before_its_kind_had_a_look_draws_as_before() {
+        let projection = Projection::Uv { scale: [1.0, 1.0], rotation: 0.0, offset: [0.0, 0.0] };
+        let reworked = ProceduralKind::ALL.into_iter().filter(|kind| PatternLook::default_for(*kind).is_some() && !PatternLook::required_by(*kind));
+        for kind in reworked {
+            let earlier = Procedural::new(kind);
+            for index in 0..400 {
+                let uv = Vec2::new((index as f32 * 0.137).fract(), (index as f32 * 0.071).fract());
+                let expected = shape(&earlier, raw(earlier.kind, (uv * earlier.scale).extend(0.0), earlier.seed));
+                let drawn = procedural(&earlier, &projection, &Coords { uv, pos: Vec3::ZERO, nrm: Vec3::Z });
+
+                assert_eq!(drawn.to_bits(), expected.to_bits(), "{kind:?} at {uv}");
+            }
+
+            let with_look = Procedural { scale: earlier.scale, ..Procedural::with_look(kind) };
+            assert_ne!(tile_values(&earlier, &projection, 16), tile_values(&with_look, &projection, 16), "picking {kind:?} now gives its look");
+        }
+    }
+
+    #[test]
+    fn looks_meet_themselves_at_every_tile_edge() {
+        const POINTS: usize = 200;
+        let projection = Projection::Uv { scale: [1.0, 1.0], rotation: 0.0, offset: [0.0, 0.0] };
+        for pattern in look_patterns() {
+            let default = pattern.look.expect("a look pattern");
+            let edited = match default {
+                // Every control moved
+                PatternLook::Brushed { .. } => PatternLook::Brushed { length: 0.3, rows: 64, vertical: true },
+                _ => look_edits(default).last().map_or(default, |(_, look)| *look),
+            };
+
+            for (scale, look) in [(1.0, default), (3.0, edited), (7.0, edited)] {
+                let pattern = Procedural { scale, look: Some(look), ..pattern.clone() };
+                for pixels in [None, Some(64)] {
+                    let context = PatternContext { pixels, ..PatternContext::default() };
+                    let mut mismatches = Vec::new();
+                    for index in 0..POINTS {
+                        let uv = Vec2::new((index as f32 * 0.137).fract(), (index as f32 * 0.071).fract());
+                        let at = |uv: Vec2| procedural_in(&pattern, &projection, &Coords { uv, pos: Vec3::ZERO, nrm: Vec3::Z }, &context);
+                        let here = at(uv);
+
+                        // The next tile across and down repeats this one
+                        for next in [uv + Vec2::X, uv + Vec2::Y, uv - Vec2::ONE] {
+                            let there = at(next);
+                            if (here - there).abs() >= 1e-3 {
+                                mismatches.push(format!("{here} at {uv}, {there} at {next}"));
+                            }
+                        }
+                    }
+
+                    assert!(mismatches.is_empty(), "{:?} scale {scale} {pixels:?}: {} differ, first {:?}", pattern.kind, mismatches.len(), mismatches.first());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_look_tiles_through_every_projection_with_a_tile_edge() {
+        let frame = Decal {
+            center: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            up: [0.0, 1.0, 0.0],
+            size: [1.0, 1.0],
+            rotation: 0.0,
+            offset: [0.0; 2],
+            depth: 1.0,
+            symmetry: None,
+            flip: [false; 2],
+        };
+        let uv = Projection::Uv { scale: [1.0, 1.0], rotation: 0.0, offset: [0.0, 0.0] };
+        let framed = [Projection::UvTile, Projection::decal(frame), Projection::warp(frame)];
+
+        // Each reads its frame's UV as the UV projection reads the mesh's, so it draws the same tile, meeting itself at the edges
+        for pattern in look_patterns() {
+            let pattern = Procedural { scale: 3.0, ..pattern };
+            let tiled = tile_values(&pattern, &uv, 16);
+            for projection in &framed {
+                assert_eq!(tile_values(&pattern, projection, 16), tiled, "{:?} through {projection:?}", pattern.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn a_look_takes_whole_repeats() {
+        let projection = Projection::default();
+        let pattern = Procedural::with_look(ProceduralKind::Clouds);
+        let rounded = tile_values(&Procedural { scale: 3.0, ..pattern.clone() }, &projection, 16);
+
+        assert_eq!(tile_values(&Procedural { scale: 3.3, ..pattern.clone() }, &projection, 16), rounded, "3.3 draws as 3 repeats");
+        assert_eq!(
+            tile_values(&Procedural { scale: 500.0, ..pattern.clone() }, &projection, 16),
+            tile_values(&Procedural { scale: 8.0, ..pattern }, &projection, 16),
+            "past the range draws at its end"
+        );
+    }
+
+    #[test]
+    fn the_clouds_looks_differ_in_tone_and_grain() {
+        const SIZE: usize = 128;
+        let projection = Projection::default();
+        let measure = |kind| ToneAndGrain::of(&tile_values(&Procedural::with_look(kind), &projection, SIZE), SIZE);
+        let (clouds, soft, dark) = (measure(ProceduralKind::Clouds), measure(ProceduralKind::SoftClouds), measure(ProceduralKind::DarkClouds));
+
+        // Soft clouds are the brightest and smoothest, Dark clouds the darkest, Clouds the finest grained
+        assert!(soft.mean > clouds.mean && clouds.mean > dark.mean, "means: soft {soft:?} clouds {clouds:?} dark {dark:?}");
+        assert!(clouds.grain > dark.grain && dark.grain > soft.grain, "grain: soft {soft:?} clouds {clouds:?} dark {dark:?}");
+        for (kind, ToneAndGrain { mean, spread, .. }) in [("clouds", clouds), ("soft", soft), ("dark", dark)] {
+            assert!((0.2..0.8).contains(&mean) && (0.05..0.25).contains(&spread), "{kind} uses the range without clipping: mean {mean}, spread {spread}");
+        }
+    }
+
+    #[test]
+    fn fine_noise_is_soft_dark_blots_one_cell_per_repeat() {
+        const SIZE: usize = 256;
+        let pattern = Procedural::with_look(ProceduralKind::Noise);
+        let ToneAndGrain { mean, spread, .. } = ToneAndGrain::of(&tile_values(&pattern, &Projection::default(), SIZE), SIZE);
+
+        // A dark ground with brighter blots: below mid grey, yet far from flat
+        assert!(mean < 0.5 && spread > 0.05, "mean {mean}, spread {spread}");
+
+        // One blot cell per repeat: twice the scale is twice as fine
+        let grain = |scale: f32| ToneAndGrain::of(&tile_values(&Procedural { scale, ..pattern.clone() }, &Projection::default(), SIZE), SIZE).grain;
+        let ratio = grain(16.0) / grain(8.0);
+        assert!((1.6..2.4).contains(&ratio), "grain ratio {ratio}");
+    }
+
+    #[test]
+    fn fine_noise_specks_rise_further_above_its_ground_than_its_dips_fall() {
+        const SIZE: usize = 256;
+        let mut values = tile_values(&Procedural::with_look(ProceduralKind::Noise), &Projection::default(), SIZE);
+        values.sort_by(f32::total_cmp);
+        let at = |share: f32| values[(share * (values.len() - 1) as f32) as usize];
+
+        // Bright specks on a darker ground: the brightest grains stand further above the middle tone than the darkest dips lie below it
+        let (rise, fall) = (at(0.99) - at(0.5), at(0.5) - at(0.01));
+        assert!(rise > 1.15 * fall, "rise {rise}, fall {fall}");
+    }
+
+    #[test]
+    fn hammered_dents_go_as_deep_as_their_depth() {
+        const SIZE: usize = 256;
+        let pattern = Procedural::with_look(ProceduralKind::Hammered);
+        let range = |depth: f32| {
+            let look = PatternLook::Hammered { depth, roundness: 0.8, variation: 0.2 };
+            let values = tile_values(&Procedural { look: Some(look), ..pattern.clone() }, &Projection::default(), SIZE);
+            values.iter().fold((f32::MAX, f32::MIN), |(low, high), value| (low.min(*value), high.max(*value)))
+        };
+
+        // Depth 0 leaves only the gentle wave; deeper dents reach further down and spread the tones wider
+        let (flat, half, full) = (range(0.0), range(0.5), range(1.0));
+        assert!(flat.1 - flat.0 < 0.15, "depth 0: {flat:?}");
+        assert!(full.0 < half.0 - 0.1 && half.0 < flat.0 - 0.1, "{flat:?} {half:?} {full:?}");
+        assert!(full.1 - full.0 > half.1 - half.0 && half.1 - half.0 > flat.1 - flat.0, "{flat:?} {half:?} {full:?}");
+    }
+
+    #[test]
+    fn crumpled_foil_is_a_bright_crushed_grain_down_to_neighbouring_texels() {
+        const SIZE: usize = 512;
+        let values = tile_values(&Procedural::with_look(ProceduralKind::CrumpledFoil), &Projection::default(), SIZE);
+        let ToneAndGrain { mean, spread, grain } = ToneAndGrain::of(&values, SIZE);
+        let mut sorted = values.clone();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[sorted.len() / 2];
+
+        // Lighter than middle grey, and so finely crushed that neighbouring texels already differ by a good part of the whole spread
+        assert!(median > 0.5 && mean > 0.5, "median {median}, mean {mean}");
+        assert!(grain > 0.3 * spread, "grain {grain}, spread {spread}");
+    }
+
+    #[test]
+    fn cells_are_bright_where_their_points_are_and_darker_where_they_meet() {
+        const SIZE: usize = 256;
+        let values = tile_values(&Procedural::with_look(ProceduralKind::Cells), &Projection::default(), SIZE);
+        let ToneAndGrain { mean, spread, .. } = ToneAndGrain::of(&values, SIZE);
+
+        // Bright cells, with the dark only where several meet: well above mid grey, yet not flat
+        assert!(mean > 0.5 && spread > 0.05, "mean {mean}, spread {spread}");
+    }
+
+    #[test]
+    fn cell_outlines_widen_with_their_width() {
+        const SIZE: usize = 256;
+        let dark_share = |width: f32| {
+            let pattern = Procedural { look: Some(PatternLook::CellOutlines { width }), ..Procedural::with_look(ProceduralKind::CellOutlines) };
+            let values = tile_values(&pattern, &Projection::default(), SIZE);
+            values.iter().filter(|value| **value < 0.5).count() as f32 / values.len() as f32
+        };
+        let shares = [0.0, 2.0, 4.0].map(dark_share);
+
+        // A hairline at 0, about half the area at the default, most of it at the widest
+        assert!(shares[0] < 0.12 && (0.35..0.6).contains(&shares[1]) && shares[2] > 0.65, "{shares:?}");
+    }
+
+    #[test]
+    fn faint_cells_draw_lines_as_dark_as_their_darkness() {
+        const SIZE: usize = 256;
+        let values = |darkness: f32| {
+            let pattern = Procedural { look: Some(PatternLook::FaintCells { darkness }), ..Procedural::with_look(ProceduralKind::FaintCells) };
+            tile_values(&pattern, &Projection::default(), SIZE)
+        };
+        let darkest = |values: &[f32]| values.iter().copied().fold(f32::MAX, f32::min);
+        let (light, middle, black) = (values(0.0), values(0.5), values(1.0));
+
+        // Mostly white between the lines; at 0 even the darkest line stays a light grey, at ½ the darkest edges reach about half, at 1 the lines are black
+        let white = middle.iter().filter(|value| **value > 0.999).count() as f32 / middle.len() as f32;
+        assert!(white > 0.8, "{white} white");
+        let darkest = [&light, &middle, &black].map(|values| darkest(values));
+        assert!(darkest[0] > 0.7 && (0.35..0.75).contains(&darkest[1]) && darkest[2] < 0.05, "{darkest:?}");
+    }
+
+    #[test]
+    fn cell_patches_come_in_many_sizes_as_scattered_points_make_them() {
+        const SIZE: usize = 512;
+        let values = tile_values(&Procedural::with_look(ProceduralKind::CellPatches), &Projection::default(), SIZE);
+        let mut areas = std::collections::HashMap::new();
+        for value in &values {
+            *areas.entry(value.to_bits()).or_insert(0.0_f32) += 1.0;
+        }
+        let count = areas.len() as f32;
+        let mean = areas.values().sum::<f32>() / count;
+        let spread = (areas.values().map(|area| (area - mean).powi(2)).sum::<f32>() / count).sqrt();
+
+        // Points scattered wider than their lattice cells: some cells several times another's size, not a near-even grid of cells
+        assert!(spread > 0.35 * mean, "areas spread {spread} about a mean of {mean} over {count} cells");
+    }
+
+    #[test]
+    fn faint_cell_lines_are_finer_than_the_thinnest_outlines() {
+        const SIZE: usize = 512;
+        let inked = |pattern: Procedural| {
+            let values = tile_values(&pattern, &Projection::default(), SIZE);
+            values.iter().filter(|value| **value < 0.999).count() as f32 / values.len() as f32
+        };
+        let faint = inked(Procedural { look: Some(PatternLook::FaintCells { darkness: 1.0 }), ..Procedural::with_look(ProceduralKind::FaintCells) });
+        let outlines = inked(Procedural { look: Some(PatternLook::CellOutlines { width: 0.0 }), ..Procedural::with_look(ProceduralKind::CellOutlines) });
+
+        // A faint line is a hairline thread, well under the area of an outline at its thinnest
+        assert!(faint < 0.65 * outlines, "faint lines cover {faint}, thinnest outlines {outlines}");
+    }
+
+    #[test]
+    fn cell_patches_are_flat_random_tones() {
+        const SIZE: usize = 256;
+        let values = tile_values(&Procedural::with_look(ProceduralKind::CellPatches), &Projection::default(), SIZE);
+        let ToneAndGrain { mean, spread, .. } = ToneAndGrain::of(&values, SIZE);
+
+        // Tones spread evenly over the range, each held flat across its cell: most neighbours match exactly
+        assert!((mean - 0.5).abs() < 0.06 && (0.24..0.34).contains(&spread), "mean {mean}, spread {spread}");
+        let same = values.chunks(SIZE).flat_map(|row| row.windows(2)).filter(|pair| pair[0] == pair[1]).count();
+        assert!(same as f32 > 0.8 * (SIZE * (SIZE - 1)) as f32, "{same} neighbours match");
+    }
+
+    #[test]
+    fn twill_weave_is_wide_bright_stitches_with_dark_holes_between() {
+        const SIZE: usize = 512;
+        let values = tile_values(&Procedural::with_look(ProceduralKind::Twill), &Projection::default(), SIZE);
+        let ToneAndGrain { spread, .. } = ToneAndGrain::of(&values, SIZE);
+        let mut sorted = values.clone();
+        sorted.sort_by(f32::total_cmp);
+        let (darkest, brightest) = (sorted[sorted.len() / 20], sorted[sorted.len() * 19 / 20]);
+
+        // Stitches round into bright tubes through every tone between; the holes where four meet go nearly black
+        assert!(spread > 0.15, "spread {spread}");
+        assert!(darkest < 0.15 && brightest > 0.8, "5% {darkest}, 95% {brightest}");
+    }
+
+    #[test]
+    fn fabric_weave_threads_run_down_in_one_block_and_across_in_the_next() {
+        const SIZE: usize = 256;
+        let values = tile_values(&Procedural::with_look(ProceduralKind::Weave), &Projection::default(), SIZE);
+        let crossings = |samples: &mut dyn Iterator<Item = f32>| {
+            let bright: Vec<bool> = samples.map(|value| value > 0.5).collect();
+            bright.windows(2).filter(|pair| pair[0] != pair[1]).count()
+        };
+
+        // Through the middle of the top left block (a quarter of the tile): across it meets its five threads, down it runs along one
+        let across = crossings(&mut values[SIZE / 4 * SIZE..SIZE / 4 * SIZE + SIZE / 2].iter().copied());
+        let down = crossings(&mut (0..SIZE / 2).map(|row| values[row * SIZE + SIZE / 4]));
+        assert!((9..=11).contains(&across) && down <= 2, "across {across}, down {down}");
+
+        // The next block across turns the threads
+        let next_down = crossings(&mut (0..SIZE / 2).map(|row| values[row * SIZE + SIZE * 3 / 4]));
+        assert!((9..=11).contains(&next_down), "next block down {next_down}");
+    }
+
+    #[test]
+    fn strip_weave_strips_are_flat_and_basket_weave_strips_sink_where_they_pass_under() {
+        const SIZE: usize = 256;
+        let share_between = |kind: ProceduralKind| {
+            let values = tile_values(&Procedural::with_look(kind), &Projection::default(), SIZE);
+            values.iter().filter(|value| (0.05..0.7).contains(*value)).count() as f32 / values.len() as f32
+        };
+        let (strips, basket) = (share_between(ProceduralKind::StripWeave), share_between(ProceduralKind::BasketWeave));
+
+        // Strip weave is white strips on black, its shadows never darker than about three quarters; Basket weave ramps through every tone
+        assert!(strips == 0.0 && basket > 0.1, "strips {strips}, basket {basket}");
+    }
+
+    #[test]
+    fn brushed_streaks_run_across_around_mid_grey() {
+        const SIZE: usize = 256;
+        let pattern = Procedural::with_look(ProceduralKind::Brushed);
+        let values = tile_values(&pattern, &Projection::default(), SIZE);
+        let ToneAndGrain { mean, spread, .. } = ToneAndGrain::of(&values, SIZE);
+        assert!((mean - 0.5).abs() < 0.05 && spread > 0.02, "mean {mean}, spread {spread}");
+
+        // Rows run across: along a row it changes slowly, across rows quickly
+        let along: f32 = values.chunks(SIZE).flat_map(|row| row.windows(2).map(|pair| (pair[1] - pair[0]).abs())).sum();
+        let across: f32 = values.chunks(SIZE).zip(values.chunks(SIZE).skip(1)).flat_map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - b).abs())).sum();
+        assert!(across > along * 4.0, "across {across}, along {along}");
+    }
+
+    #[test]
+    fn every_look_control_changes_the_pattern() {
+        // An odd grid: on a power of two the points fall at the same places in every brick or bar, missing thin joints at every setting
+        const GRID: usize = 97;
+        let projection = Projection::default();
+        for pattern in look_patterns() {
+            let defaults = tile_values(&pattern, &projection, GRID);
+
+            assert_eq!(pattern.look, PatternLook::default_for(pattern.kind), "{:?} starts at its kind's look", pattern.kind);
+            assert_ne!(tile_values(&Procedural { scale: pattern.scale + 1.0, ..pattern.clone() }, &projection, GRID), defaults, "{:?} scale", pattern.kind);
+            for (control, look) in look_edits(pattern.look.expect("a look pattern")) {
+                assert_ne!(tile_values(&Procedural { look: Some(look), ..pattern.clone() }, &projection, GRID), defaults, "{:?} {control}", pattern.kind);
+            }
+
+            // Woven looks and prints are regular, as woven cloth is: no seed changes them (Twill's Disorder is its only random part); nor does one change tiles or a checker at Variation 0, halftone dots but cloudy ones, stripes, wave scales or ramps
+            let look = pattern.look.expect("a look pattern");
+            let regular = matches!(look, PatternLook::Weave { .. } | PatternLook::StripWeave { .. } | PatternLook::BasketWeave { .. })
+                || matches!(
+                    look,
+                    PatternLook::GooseEye { .. } | PatternLook::DiamondBrocade { .. } | PatternLook::Houndstooth { .. } | PatternLook::Chevron { .. }
+                )
+                || matches!(look, PatternLook::Twill { disorder, .. } if disorder <= 0.0)
+                || matches!(look, PatternLook::Tiles { variation, .. } | PatternLook::Bricks { variation, .. } | PatternLook::Hexagons { variation, .. } if variation <= 0.0)
+                || matches!(look, PatternLook::Checker { variation, .. } if variation <= 0.0)
+                || matches!(look, PatternLook::HalftoneDots { tone, .. } if tone != HalftoneTone::Cloudy)
+                || matches!(
+                    look,
+                    PatternLook::Stripes { .. } | PatternLook::WaveScales { .. } | PatternLook::Gradient { .. } | PatternLook::RoundGradient { .. }
+                );
+            if !regular {
+                assert_ne!(tile_values(&Procedural { seed: 2, ..pattern.clone() }, &projection, GRID), defaults, "{:?} seed", pattern.kind);
+            }
         }
     }
 }

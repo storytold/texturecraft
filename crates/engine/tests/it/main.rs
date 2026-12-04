@@ -66,6 +66,7 @@ mod meshmap_import;
 mod painter_gaps;
 mod path_perf;
 mod path_tool;
+mod pattern_looks;
 mod pbr_import;
 mod perf;
 mod polygon_fill;

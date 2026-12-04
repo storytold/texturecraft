@@ -269,11 +269,11 @@ impl ShelfEntry {
     }
 }
 
-/// The procedurals whose pattern depends on the seed, worked out once
+/// The procedurals whose pattern, as a shelf pick gives it, depends on the seed, worked out once
 static SEEDED_PROCEDURALS: std::sync::LazyLock<Vec<ProceduralKind>> =
     std::sync::LazyLock::new(|| ProceduralKind::ALL.into_iter().filter(|kind| seed_changes(*kind)).collect());
 
-/// Whether procedural `kind` samples differently under two seeds
+/// Whether procedural `kind` as a user picks it (with its kind's look) samples differently under two seeds
 fn seed_changes(kind: ProceduralKind) -> bool {
     use texturecraft_engine::compose::pattern::{Coords, procedural};
     use texturecraft_engine::core::{Procedural, Projection};
@@ -281,7 +281,7 @@ fn seed_changes(kind: ProceduralKind) -> bool {
 
     let sample = |seed: u32, i: usize| {
         let uv = Vec2::new((i % SEED_PROBES) as f32 / SEED_PROBES as f32, (i / SEED_PROBES) as f32 / SEED_PROBES as f32) + SEED_PROBE_OFFSET;
-        procedural(&Procedural { seed, ..Procedural::new(kind) }, &Projection::default(), &Coords { uv, pos: Vec3::ZERO, nrm: Vec3::Y })
+        procedural(&Procedural { seed, ..Procedural::with_look(kind) }, &Projection::default(), &Coords { uv, pos: Vec3::ZERO, nrm: Vec3::Y })
     };
     (0..SEED_PROBES * SEED_PROBES).any(|i| (sample(1, i) - sample(2, i)).abs() > SEED_TOLERANCE)
 }
@@ -295,5 +295,10 @@ mod tests {
         let seeded = &*SEEDED_PROCEDURALS;
         assert!(seeded.contains(&ProceduralKind::Clouds), "{seeded:?}");
         assert!(!seeded.contains(&ProceduralKind::Checker), "{seeded:?}");
+
+        // A shelf pick gives a woven kind its look, which is regular: no seed changes it
+        for woven in [ProceduralKind::Weave, ProceduralKind::Twill, ProceduralKind::BasketWeave, ProceduralKind::StripWeave] {
+            assert!(!seeded.contains(&woven), "{woven:?} in {seeded:?}");
+        }
     }
 }

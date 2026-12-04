@@ -164,9 +164,160 @@ pub fn fbm(p: [f32; 3], octaves: u32, seed: u32, base: impl Fn([f32; 3], u32) ->
     sum / normalization
 }
 
+/// Gradient noise on a plane in about 0..1 that repeats every `period` lattice cells along both axes (None: never). Its gradients point every way, so no lattice axis shows
+pub fn tiled_gradient(p: [f32; 2], period: Option<u32>, seed: u32) -> f32 {
+    tiled_gradient_by_axis(p, [period, period], seed)
+}
+
+/// [`tiled_gradient`] repeating every `periods[0]` lattice cells across and `periods[1]` down (None: never), for noise squashed along one axis that still tiles
+pub fn tiled_gradient_by_axis(p: [f32; 2], periods: [Option<u32>; 2], seed: u32) -> f32 {
+    // A random gradient of up to √2 reaches about ±0.7 at a cell's middle
+    const OUTPUT_SPREAD: f32 = 0.7;
+
+    let (ix, fx) = cell(p[0]);
+    let (iy, fy) = cell(p[1]);
+    let (sx, sy) = (smooth(fx), smooth(fy));
+
+    // One division per axis: the next lattice line is one further on, or the first again where the period ends
+    let [across, down] = periods.map(|period| period.and_then(|period| i32::try_from(period).ok()).filter(|period| *period > 0));
+    let wrap = |index: i32, period: Option<i32>| period.map_or(index, |period| index.rem_euclid(period));
+    let next = |wrapped: i32, period: Option<i32>| if Some(wrapped.wrapping_add(1)) == period { 0 } else { wrapped.wrapping_add(1) };
+    let (x0, y0) = (wrap(ix, across), wrap(iy, down));
+    let (x1, y1) = (next(x0, across), next(y0, down));
+
+    let corner = |x: i32, y: i32, dx: f32, dy: f32| gradient_slope([x, y], seed, [fx - dx, fy - dy]);
+    let v = lerp(lerp(corner(x0, y0, 0.0, 0.0), corner(x1, y0, 1.0, 0.0), sx), lerp(corner(x0, y1, 0.0, 1.0), corner(x1, y1, 1.0, 1.0), sx), sy);
+    (v / OUTPUT_SPREAD * 0.5 + 0.5).clamp(0.0, 1.0)
+}
+
+/// [`tiled_gradient`] on a lattice turned by the whole-number vector `turn` (each component brought into -2..=2; no turn at all draws one flat tone), its cells `|turn|` times smaller, so no row or column of features lines up with the axes. It still repeats every `period` cells of the unturned plane along both axes (None: never): a corner is brought into one cell of the turned lattice of periods before it is hashed
+#[inline]
+pub fn turned_gradient(p: [f32; 2], turn: [i32; 2], period: Option<u32>, seed: u32) -> f32 {
+    // A random gradient of up to √2 reaches about ±0.7 at a cell's middle
+    const OUTPUT_SPREAD: f32 = 0.7;
+    // Turned cells per period past which the bringing-in below would leave i32: the noise then never repeats, as on the GPU
+    const LONGEST_PERIOD: u32 = 0x0FFF_FFFF;
+
+    let [a, b] = turn.map(|component| component.clamp(-2, 2));
+    let (ix, fx) = cell(a as f32 * p[0] + b as f32 * p[1]);
+    let (iy, fy) = cell(-(b as f32) * p[0] + a as f32 * p[1]);
+    let (sx, sy) = (smooth(fx), smooth(fy));
+
+    // The periods' lattice is spanned by period·(a, −b) and period·(b, a): (i, j) in its cells' coordinates, floored, is how many of each to take away. Bringing i and j into 0..period·(a² + b²) first (a whole number of each) keeps that inside i32
+    let squared = a.unsigned_abs().pow(2) + b.unsigned_abs().pow(2);
+    let periods =
+        period.filter(|period| *period > 0 && squared > 0 && *period <= LONGEST_PERIOD / squared).map(|period| (period as i32, (period * squared) as i32));
+    let first = match periods {
+        Some((period, length)) => {
+            let (i, j) = (ix.rem_euclid(length), iy.rem_euclid(length));
+            let (along, across) = ((a * i - b * j).div_euclid(length), (b * i + a * j).div_euclid(length));
+            [i - period * (along * a + across * b), j - period * (across * a - along * b)]
+        }
+        None => [ix, iy],
+    };
+
+    // A step to a neighbouring corner moves its cells' coordinates by at most |a| + |b| ≤ a² + b², under one length, so taking off or adding one period vector brings it back in
+    let step = |dx: i32, dy: i32| -> [i32; 2] {
+        let [i, j] = [first[0].wrapping_add(dx), first[1].wrapping_add(dy)];
+        let Some((period, length)) = periods else { return [i, j] };
+        let floored = |coordinate: i32| i32::from(coordinate >= length) - i32::from(coordinate < 0);
+        let (along, across) = (floored(a * i - b * j), floored(b * i + a * j));
+        [i - period * (along * a + across * b), j - period * (across * a - along * b)]
+    };
+
+    let corner = |dx: i32, dy: i32| gradient_slope(step(dx, dy), seed, [fx - dx as f32, fy - dy as f32]);
+    let v = lerp(lerp(corner(0, 0), corner(1, 0), sx), lerp(corner(0, 1), corner(1, 1), sx), sy);
+    (v / OUTPUT_SPREAD * 0.5 + 0.5).clamp(0.0, 1.0)
+}
+
+/// The random gradient of lattice corner `corner` dotted with `offset`, the point's offset from that corner
+#[inline]
+fn gradient_slope(corner: [i32; 2], seed: u32, offset: [f32; 2]) -> f32 {
+    let hash = pcg3d(corner[0] as u32 ^ seed.wrapping_mul(0x27D4_EB2F), corner[1] as u32, seed);
+    let [gx, gy] = [hash[0], hash[1]].map(|component| component as f32 / u32::MAX as f32 * 2.0 - 1.0);
+    gx * offset[0] + gy * offset[1]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiled_gradient_repeats_every_period() {
+        for period in [1, 3, 24] {
+            for i in 0..400 {
+                let p = [(i as f32 * 0.137).fract() * period as f32, (i as f32 * 0.071).fract() * period as f32];
+                let here = tiled_gradient(p, Some(period), 5);
+                let across = tiled_gradient([p[0] + period as f32, p[1]], Some(period), 5);
+                let down = tiled_gradient([p[0], p[1] - period as f32], Some(period), 5);
+
+                assert!((here - across).abs() < 1e-4 && (here - down).abs() < 1e-4, "period {period} at {p:?}: {here} {across} {down}");
+                assert!((0.0..=1.0).contains(&here));
+            }
+        }
+
+        // Without a period the next cell along is another value
+        assert_ne!(tiled_gradient([0.5, 0.5], None, 5), tiled_gradient([1.5, 0.5], None, 5));
+    }
+
+    #[test]
+    fn turned_gradient_has_no_step_where_its_cells_meet() {
+        // A cell's corners are brought into the period from its first corner: one brought in wrong hashes unlike the same corner of the next cell and leaves a step
+        const STEP: f32 = 0.001;
+        for (a, b) in (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b))).filter(|turn| *turn != (0, 0)) {
+            for period in [1, 2, 5] {
+                let tones: Vec<f32> =
+                    (0..20_000).map(|i| turned_gradient([i as f32 * STEP * 0.83 - 3.1, i as f32 * STEP * 0.57 + 1.7], [a, b], Some(period), 5)).collect();
+                let jump = tones.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+
+                assert!(jump < 0.05, "turn ({a}, {b}) period {period}: a step of {jump}");
+            }
+        }
+    }
+
+    #[test]
+    fn turned_gradient_repeats_every_period_yet_its_cells_are_finer() {
+        for (turn, period) in [([2, 1], 1), ([1, -2], 3), ([2, -1], 8), ([1, 2], 24)] {
+            for i in 0..400 {
+                let p = [(i as f32 * 0.137).fract() * period as f32, (i as f32 * 0.071).fract() * period as f32];
+                let here = turned_gradient(p, turn, Some(period), 5);
+                let across = turned_gradient([p[0] + period as f32, p[1]], turn, Some(period), 5);
+                let down = turned_gradient([p[0], p[1] - period as f32], turn, Some(period), 5);
+
+                assert!((here - across).abs() < 1e-4 && (here - down).abs() < 1e-4, "{turn:?} period {period} at {p:?}: {here} {across} {down}");
+                assert!((0.0..=1.0).contains(&here));
+            }
+        }
+
+        // Without a period the next cell along is another value, and (2, 1) / 5 is already a corner of the turned lattice, so it draws the middle tone
+        assert_ne!(turned_gradient([0.5, 0.5], [2, 1], None, 5), turned_gradient([1.5, 0.5], [2, 1], None, 5));
+        assert_eq!(turned_gradient([0.4, 0.2], [2, 1], Some(4), 5), 0.5);
+    }
+
+    #[test]
+    fn turned_gradient_takes_any_turn_without_a_crash() {
+        for period in [None, Some(1), Some(24)] {
+            let tones = [[0.3, 0.7], [5.5, -2.25]].map(|p| turned_gradient(p, [0, 0], period, 5));
+
+            assert_eq!(tones[0], tones[1], "no turn draws one flat tone, period {period:?}");
+            assert!((0.0..=1.0).contains(&turned_gradient([0.3, 0.7], [40_000, -i32::MAX], period, 5)), "a far turn, period {period:?}");
+        }
+    }
+
+    #[test]
+    fn tiled_gradient_by_axis_repeats_every_period_of_its_own_axis() {
+        let periods = [Some(3), Some(12)];
+        for i in 0..400 {
+            let p = [(i as f32 * 0.137).fract() * 3.0, (i as f32 * 0.071).fract() * 12.0];
+            let here = tiled_gradient_by_axis(p, periods, 5);
+
+            assert!((here - tiled_gradient_by_axis([p[0] + 3.0, p[1]], periods, 5)).abs() < 1e-4, "across at {p:?}");
+            assert!((here - tiled_gradient_by_axis([p[0], p[1] + 12.0], periods, 5)).abs() < 1e-4, "down at {p:?}");
+        }
+
+        // Down, the shorter period of the other axis is no repeat
+        assert_ne!(tiled_gradient_by_axis([0.5, 0.5], periods, 5), tiled_gradient_by_axis([0.5, 3.5], periods, 5));
+    }
 
     #[test]
     fn noises_are_deterministic_and_in_range() {

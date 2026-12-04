@@ -3638,7 +3638,8 @@ impl<'a, 'b> Texel<'a, 'b> {
                 } else {
                     None
                 };
-                let amount = procedural_in(pattern, projection, &coords, &PatternContext { pixels, images: Some(self.inp.images) });
+                let amount =
+                    procedural_in(pattern, projection, &coords, &PatternContext { pixels, images: Some(self.inp.images), ..PatternContext::default() });
 
                 if kind == ChannelKind::Color && !ramp.is_empty() {
                     texturecraft_core::gradient(ramp, amount).unwrap_or_default()

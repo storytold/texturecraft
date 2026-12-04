@@ -22,7 +22,8 @@ const FINE_SET_SIZE: u32 = 512;
 fn anisotropic_kuwahara_takes_its_settings_and_smooths() {
     let mut s = sized_session(FINE_SET_SIZE);
     let fill = execute(&mut s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5]})).unwrap()["layer"].as_u64().unwrap();
-    let pattern = json!({"layer": fill, "channel": "baseColor", "procedural": "Clouds", "scale": 64, "low": [0, 0, 0], "high": [1, 1, 1]});
+    let pattern =
+        json!({"layer": fill, "channel": "baseColor", "procedural": "Perlin noise", "scale": 64, "look": {"detail": 4}, "low": [0, 0, 0], "high": [1, 1, 1]});
     execute(&mut s, "layer.fill.set", &pattern).unwrap();
     let texels: Vec<(u32, u32)> = (0..32).map(|k| (FINE_SET_SIZE / 4 + k, FINE_SET_SIZE / 2)).collect();
     let before: Vec<f32> = texels.iter().map(|t| base_color(&mut s, *t)[0]).collect();
@@ -109,7 +110,8 @@ fn tilt(s: &mut Session, texels: &[(u32, u32)]) -> f32 {
 fn height_to_normal_turns_the_height_into_the_normal() {
     let mut s = sized_session(FINE_SET_SIZE);
     let fill = execute(&mut s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5]})).unwrap()["layer"].as_u64().unwrap();
-    let bumps = json!({"layer": fill, "channel": "height", "procedural": "Clouds", "scale": 16, "low": [-0.05, -0.05, -0.05], "high": [0.05, 0.05, 0.05]});
+    let bumps =
+        json!({"layer": fill, "channel": "height", "procedural": "Perlin noise", "scale": 16, "low": [-0.05, -0.05, -0.05], "high": [0.05, 0.05, 0.05]});
     execute(&mut s, "layer.fill.set", &bumps).unwrap();
     let texels: Vec<(u32, u32)> = (0..32).map(|k| (FINE_SET_SIZE / 4 + k, FINE_SET_SIZE / 2)).collect();
 

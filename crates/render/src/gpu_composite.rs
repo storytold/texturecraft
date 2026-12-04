@@ -43,6 +43,8 @@ mod brush;
 mod fill_projection;
 #[path = "gpu_composite_lighting.rs"]
 mod lighting;
+#[path = "gpu_composite_looks.rs"]
+mod looks;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "gpu_composite_oracle.rs"]
 pub(crate) mod oracle;
@@ -734,51 +736,8 @@ fn source_operation(
             }
         }
         Some(Source::Procedural { pattern, low, high, ramp }) => {
-            let kind = match pattern.kind {
-                ProceduralKind::Clouds => 1,
-                ProceduralKind::Perlin => 2,
-                ProceduralKind::Noise => 3,
-                ProceduralKind::Cells => 4,
-                ProceduralKind::Grunge => 5,
-                ProceduralKind::Scratches => 6,
-                ProceduralKind::Wood => 7,
-                ProceduralKind::Marble => 8,
-                ProceduralKind::Gradient => 9,
-                ProceduralKind::Pores => 11,
-                ProceduralKind::Chips => 12,
-                ProceduralKind::Streaks => 13,
-                ProceduralKind::Checker => 48,
-                ProceduralKind::Stripes => 49,
-                ProceduralKind::Bricks => 50,
-                ProceduralKind::Tiles => 51,
-                ProceduralKind::Weave => 52,
-                ProceduralKind::Twill => 53,
-                ProceduralKind::Leather => 54,
-                ProceduralKind::Hammered => 55,
-                ProceduralKind::Brushed => 56,
-                ProceduralKind::Voronoi => 57,
-                ProceduralKind::Smudges => 58,
-                ProceduralKind::HexagonTiles => 60,
-                ProceduralKind::WaveScales => 61,
-                ProceduralKind::HerringbonePlanks => 62,
-                ProceduralKind::HalftoneDots => 63,
-                ProceduralKind::DiamondBrocade => 64,
-                ProceduralKind::TruchetArcs => 65,
-                ProceduralKind::SmoothFur => 66,
-                ProceduralKind::MackerelSky => 67,
-                ProceduralKind::Billow => 68,
-                ProceduralKind::ReptileScales => 69,
-                ProceduralKind::Bark => 70,
-                ProceduralKind::Flesh => 71,
-                ProceduralKind::Camouflage => 72,
-                ProceduralKind::Knit => 73,
-                ProceduralKind::BasketWeave => 74,
-                ProceduralKind::GooseEye => 75,
-                ProceduralKind::SlubSilk => 76,
-                ProceduralKind::StripFlooring => 77,
-                ProceduralKind::KnottyWood => 78,
-                ProceduralKind::TileGenerator => TILE_GENERATOR_OPCODE,
-            };
+            // A look sets its family's opcode below (looks::lower); a kind that only exists with a look has no opcode of its own
+            let kind = if pattern.active_look().is_some() { 0 } else { pattern_opcode(pattern.kind)? };
             op.ids = [0, kind, pattern.seed, u32::from(pattern.invert)];
             op.low[..3].copy_from_slice(low);
             op.high[..3].copy_from_slice(high);
@@ -786,6 +745,7 @@ fn source_operation(
             op.uv[3] = pattern.contrast.max(0.0);
             op.balance[0] = pattern.balance;
             op.procedural[0] = pattern_pixels(pattern, inputs.resolution, inputs.texture_set).unwrap_or(0);
+            looks::lower(pattern, projection, &mut op, inputs)?;
 
             // P8: a UV tile atlas's smaller tiles reduce the pattern at their own resolution
             op.ext[3] = udim::pattern_levels(pattern, inputs)?;
@@ -799,6 +759,70 @@ fn source_operation(
     // Coverage of every source kind (wrap, crop, backface, depth culling, decals)
     fill_projection::place_cover(projection, sampling, &mut op, inputs)?;
     op.low.iter().chain(&op.high).chain(&op.projection).chain(&op.uv).chain(&op.balance).all(|v| v.is_finite()).then_some(op)
+}
+
+/// The opcode drawing a pattern of `kind` without a look, None for a kind that only exists with one
+fn pattern_opcode(kind: ProceduralKind) -> Option<u32> {
+    match kind {
+        ProceduralKind::Clouds => Some(1),
+        ProceduralKind::Perlin => Some(2),
+        ProceduralKind::Noise => Some(3),
+        ProceduralKind::Cells => Some(4),
+        ProceduralKind::Grunge => Some(5),
+        ProceduralKind::Scratches => Some(6),
+        ProceduralKind::Wood => Some(7),
+        ProceduralKind::Marble => Some(8),
+        ProceduralKind::Gradient => Some(9),
+        ProceduralKind::Pores => Some(11),
+        ProceduralKind::Chips => Some(12),
+        ProceduralKind::Streaks => Some(13),
+        ProceduralKind::Checker => Some(48),
+        ProceduralKind::Stripes => Some(49),
+        ProceduralKind::Bricks => Some(50),
+        ProceduralKind::Tiles => Some(51),
+        ProceduralKind::Weave => Some(52),
+        ProceduralKind::Twill => Some(53),
+        ProceduralKind::Leather => Some(54),
+        ProceduralKind::Hammered => Some(55),
+        ProceduralKind::Brushed => Some(56),
+        ProceduralKind::Voronoi => Some(57),
+        ProceduralKind::Smudges => Some(58),
+        ProceduralKind::HexagonTiles => Some(60),
+        ProceduralKind::WaveScales => Some(61),
+        ProceduralKind::HerringbonePlanks => Some(62),
+        ProceduralKind::HalftoneDots => Some(63),
+        ProceduralKind::DiamondBrocade => Some(64),
+        ProceduralKind::TruchetArcs => Some(65),
+        ProceduralKind::SmoothFur => Some(66),
+        ProceduralKind::MackerelSky => Some(67),
+        ProceduralKind::Billow => Some(68),
+        ProceduralKind::ReptileScales => Some(69),
+        ProceduralKind::Bark => Some(70),
+        ProceduralKind::Flesh => Some(71),
+        ProceduralKind::Camouflage => Some(72),
+        ProceduralKind::Knit => Some(73),
+        ProceduralKind::BasketWeave => Some(74),
+        ProceduralKind::GooseEye => Some(75),
+        ProceduralKind::SlubSilk => Some(76),
+        ProceduralKind::StripFlooring => Some(77),
+        ProceduralKind::KnottyWood => Some(78),
+        ProceduralKind::TileGenerator => Some(TILE_GENERATOR_OPCODE),
+        ProceduralKind::SoftClouds
+        | ProceduralKind::DarkClouds
+        | ProceduralKind::CrumpledFoil
+        | ProceduralKind::CellOutlines
+        | ProceduralKind::FaintCells
+        | ProceduralKind::CellPatches
+        | ProceduralKind::StripWeave
+        | ProceduralKind::RidgedNoise
+        | ProceduralKind::Moss
+        | ProceduralKind::DigitalCamo
+        | ProceduralKind::RandomTiles
+        | ProceduralKind::TreadPlate
+        | ProceduralKind::RoundGradient
+        | ProceduralKind::Houndstooth
+        | ProceduralKind::Chevron => None,
+    }
 }
 
 fn generator_operation(generator: &Generator, inputs: &mut ProceduralInputs, patterns: &mut TilePatterns) -> Option<Operation> {
@@ -2851,7 +2875,7 @@ mod procedural_tests {
         .flat_map(|projection| [(reduced_pattern.clone(), projection.clone(), false, ramp.clone()), (reduced_pattern.clone(), projection, true, ramp.clone())]);
         for (pattern, projection, in_mask, ramp) in cases.chain(reduced) {
             let kind = pattern.kind;
-            let context = PatternContext { pixels: pattern_pixels(&pattern, SIZE, SIZE), images: None };
+            let context = PatternContext { pixels: pattern_pixels(&pattern, SIZE, SIZE), images: None, ..PatternContext::default() };
             let source = Source::Procedural { pattern: pattern.clone(), low: [0.0; 3], high: [1.0; 3], ramp: ramp.clone() };
             let mut project = Project::new("Procedural material", "builtin:plane");
             project.texture_sets.push(TextureSet::new("Plane", 0, SIZE));

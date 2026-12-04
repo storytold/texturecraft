@@ -859,6 +859,62 @@ with `material.apply` instead. The command rejects linked MaterialCraft fills. T
 `project.inspect` shows it as `material`) until a channel's source is set on its own with
 `layer.fill.set`. A plain material added from the shelf names its fill the same way.
 
+## Pattern looks
+
+Some patterns are drawn with a look of their own: Clouds, Soft clouds, Dark clouds, Fine noise,
+Perlin noise, Ridged noise, Hammered, Brushed lines, Crumpled foil, Cells, Cell outlines, Faint cells, Cell patches,
+Voronoi, Pores, Moss, Camouflage, Digital camo, Tiles, Bricks, Random tiles, Hexagon tiles, Tread plate, Strip flooring, Herringbone planks, Goose-eye twill, Diamond brocade, Houndstooth, Chevron, Knit stitches, Checker, Stripes, Halftone dots, Wave scales, Gradient, Round gradient, Fabric weave, Twill weave, Strip weave, Basket weave and Smooth fur. A look repeats seamlessly across the UV tile, so its `scale`
+is a whole number of repeats in its kind's range (other values are rounded and clamped), and it adds
+its kind's controls:
+
+| Kind | `scale` (default) | `look` controls (default) |
+|---|---|---|
+| Clouds, Soft clouds, Dark clouds | 1..8 (1) | `disorder` 0..1 (0) |
+| Fine noise | 1..16 (7), one grain cell per repeat | `disorder` 0..1 (0) |
+| Hammered | 1..32 (2), 55 dents across per repeat | `depth` 0..1 (0.5): how deep the dents go; `roundness` 0..1 (0.8): cone-like facets to round dishes; `variation` 0..1 (0.2): how much the dents' depth differs |
+| Crumpled foil | 1..4 (1), seven sizes of tilted facets, from 12 to 768 across per repeat | none beyond the shared controls |
+| Cells, Cell patches | 1..256 (32), one cell per repeat | none beyond the shared controls |
+| Cell outlines | 1..256 (32) | `width` 0..4 (2): outlines from a hairline to wide |
+| Faint cells | 1..256 (32) | `darkness` 0..1 (0.5): lines from light grey to black |
+| Fabric weave, Strip weave, Basket weave | 1..16 (1) | `diagonal` (false): turns the weave 45°, √2 larger so it still repeats whole |
+| Twill weave | 1..16 (1) | `diagonal` (true), `disorder` 0..1 (0): waves push the stitches up to about three stitches |
+| Perlin noise (smooth noise) | 1..64 (24), one noise cell per repeat | `detail` 1..8 (1) layers, each twice as fine; `stretch` 1..8 (1): each layer squashed that many times more than the last (up to 128), so coarse blots carry fine streaks across |
+| Ridged noise | 1..64 (24), one noise cell per repeat | `detail` 1..8 (4) layers of creases, each twice as fine; `sharpness` 0..1 (0.5): wide soft valleys to thin hairline creases |
+| Voronoi (domed cells) | 1..256 (8), one cell per repeat | `detail` 1..5 (1) layers of cells, each twice as fine; `roundness` 0..1 (0.37): pointed cones to round domes; `variation` 0..1 (0.35): how much the cells' brightness differs |
+| Pores (skin pores) | 1..16 (4) | `pores` 0..1 (0.85): the share of places along the fine creases holding a pore; `poreSize` 0.4..2 (1); `creases` 0..1 (0.7): how deep the fine creases cut |
+| Moss | 1..16 (8) | `coverage` 0..1 (0.5): how much the clump masses cover; `clumpSize` 0.5..1 (1); `grain` 0..1 (0.7): fine flecks and grain |
+| Camouflage | 1..16 (8) | `coverage` 0..1 (0.5): how much of the base the dark, mid and light blobs cover; `wobble` 0..1 (0.3): how much the blob edges wander. Saved without a look, it keeps its earlier drawing |
+| Digital camo | 1..16 (4) | `blocks` 2..32 (8) square blocks across one repeat; `shape` 2..12 (4): how many blocks across the shapes are; `dark` 0.1..0.6 (0.34) and `light` 0.1..0.6 (0.3): the shares of shapes in the dark and light tones; `layers` 1..4 (4): layers of shapes painted over each other |
+| Tiles | 1..64 (10), one tile per repeat | `size` 0..1.2 (0.765): how much of its cell a tile covers; `softness` 0..0.5 (0.235): sharp to soft edges; `variation` 0..1 (0): how much the tiles' brightness differs |
+| Bricks | 1..64 (4), one brick per repeat across, two rows down | `mortar` 0..0.2 (0.031) joint width; `offset` 0..0.5 (0.5): stacked to half a brick; `bevel` 0..0.25 (0) rounded edges; `variation` 0..1 (0) |
+| Random tiles | 1..64 (5), two cells per repeat | rectangles whose joints meet in T shapes, none running on past two cells; `splits` 0..4 (1): how many times a tile may be cut into smaller rectangles; `gap` 0..0.1 (0.02) joint width, in cells; `bevel` 0..0.25 (0.06); `variation` 0..1 (0) |
+| Hexagon tiles (hexagons) | 1..64 (5), one hexagon across per repeat | `outline` 0..0.3 (0.095) outline width; `gap` 0..0.29 (0.056): how much is cut off each outline at the corners; `fill` 0..1 (0): brightness of a fill bright in the middle; `variation` 0..1 (0) |
+| Tread plate | 1..64 (4), two cells per repeat | `bars` 1..5 (1) raised bars per cell along its diagonal; `length` 0.15..0.48 (0.46); `width` 0.03..0.15 (0.13); `base` 0..0.5 (0.12) plate height; `grain` 0..0.3 (0.05) plate mottling |
+| Strip flooring | 1..16 (1), the whole floor per repeat | `rows` 4..24 (12) rows of boards per repeat; `boards` 1..6 (2) boards per row per repeat, their end joints staggered; `gap` 0..0.3 (0.03) joint width, of a board's width; `variation` 0..1 (0.9) board-to-board tone |
+| Herringbone planks | 1..16 (1), the whole floor per repeat | `zigzags` 1..6 (2) zig-zags per repeat across and down; `length` 2..6 (4) plank length, in plank widths; `gap` 0..0.3 (0.03) joint width, of a plank's width; `variation` 0..1 (0.8) plank-to-plank tone |
+| Goose-eye twill | 1..64 (3), one motif per repeat | `bands` 2..8 (4) light bands per half motif; `width` 0.15..0.6 (0.28) the light share of a band; `threads` 0..1 (0) woven-thread shading over the print |
+| Diamond brocade | 1..64 (3), one motif per repeat | `width` 0.125..0.3125 (0.25) and `length` 0.375..0.6875 (0.61) of the crossing bars, of the motif; `split` 0.015..0.0625 (0.028) the light lines splitting them; `threads` 0..1 (0) |
+| Houndstooth | 1..64 (3), one motif per repeat | `teeth` 1..3 (1) diagonal bands per quarter; `threads` 0..1 (0) |
+| Chevron | 1..64 (3), one V per repeat | `columns` 2..12 (4) columns of cells each side of a V; `dash` 1..4 (2) cells per dash (and per gap); `threads` 0..1 (0) |
+| Knit stitches | 8..128 (64), one stitch column per repeat, two rows per column | `fuzz` 0..1 (0.8) wool fibres over the stitches, 0 smooth jersey; `slant` 0.5..2.5 (1.1) how steeply the legs dive, in rows across half a column; `wander` 0..1 (0.5) how far the stitch columns sway, pinch and lean, 0 straight columns |
+| Checker | 1..64 (1), two squares each way per repeat | `variation` 0..1 (0): how much the light squares' greys differ; `dark` 0..1 (0): the dark squares' tone |
+| Stripes | 1..64 (10), one light and one dark stripe per repeat | `width` 0..1 (0.5) the light stripe's share; `softness` 0..0.5 (0) edge width; `slant` -3..3 (-1): repeats across per repeat down |
+| Halftone dots | 1..64 (1) | `dots` 4..64 (24) dots along a repeat; `size` 0.3..0.72 (0.672) a full-tone dot's radius (past 0.5 they merge); `tone` `ramp` / `mirrored` / `cloudy` (`ramp`) |
+| Wave scales | 1..64 (5), four rows of scales per repeat | `rings` 1..8 (4) lines per scale; `line` 0.05..0.9 (0.28) line width; `outline` 0..0.2 (0.07) dark rim; `shade` 0..1 (0.25) darkening toward the rim |
+| Gradient | 1..64 (1), one ramp per repeat | `direction` `up` / `right` / `down` / `left` (`up`): the way it brightens; `mirror` (false): dark at both ends; `curve` 0.25..4 (1) |
+| Round gradient | 1..64 (1), one per repeat | `around` (true): once around the centre, else outward; `centreX`, `centreY` 0..1 (0.5); `angle` 0..360 (0) the seam; `radius` 0.05..1 (0.5), black past it |
+| Smooth fur (fur) | 1..16 (2) | `flow` `straight` / `flowing` / `parted` (`straight`); `waviness` 0..1 (0.35): how far the flow bends the strands |
+| Brushed lines | 1..16 (1) | `length` 1/512..1 (0.25): each row's streaks from fine grain to the whole repeat; `rows` 1..512 (256) rows per repeat, each its own run of tones; `vertical` (false) |
+
+Picking such a kind with `layer.fill.set`, `effect.set` or `effect.add.fill` (`procedural`) gives it
+its look; `look: {disorder: 0.4}` edits the controls (alone, it edits the current pattern);
+`project.inspect` reports them as `look` (`{}` for a look with no controls, which takes only an empty
+`look`). Patterns saved before their kind had a look keep drawing as
+they did: `look` on one is an error, and `lookDefaults: true` switches it to its kind's look at its
+default scale (a `scale` in the same command then applies). Built-in smart masks, materials and filters
+keep the earlier drawing. Tri-planar, world-space planar, spherical and cylindrical projections draw a look
+without the seam guarantee, as they have no tile edge.
+
 ## Folders, effect blending and masks
 
 - `folder.contents.set {layer?, scale?, rotation?}` lays a Scale (multiplying every fill's tiling inside)

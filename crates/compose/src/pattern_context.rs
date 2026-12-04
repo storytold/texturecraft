@@ -9,4 +9,6 @@ pub struct PatternContext<'a> {
     pub pixels: Option<u32>,
     /// The image resources a pattern's inputs name; None reads them as empty
     pub images: Option<&'a ImageStore>,
+    /// Whole repeats of a pattern with a look across one repeat of a projection that tiles (UV tile, UV, placed planar, warp), so its edges meet; None on 3D projections
+    pub period: Option<u32>,
 }

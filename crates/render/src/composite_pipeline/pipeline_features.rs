@@ -1,3 +1,4 @@
+use super::super::looks::LOOK_OPCODES;
 use super::super::packages::{self, ShaderFlags};
 use super::super::{
     ANCHOR_PUBLISH_LAYER, ANCHOR_SOURCE, COLOR_SELECTION_OPCODE, CompositeProgram, FIRST_EXTENDED_PATTERN, FIRST_GENERATOR, TILE_GENERATOR_OPCODE,
@@ -10,6 +11,7 @@ pub(super) struct PipelineFeatures {
     pub(super) patterns: bool,
     pub(super) extended_patterns: bool,
     pub(super) tile_generator: bool,
+    pub(super) looks: bool,
     pub(super) authored_images: bool,
     pub(super) built_in_image_fills: bool,
     pub(super) mask_preview: bool,
@@ -69,7 +71,8 @@ impl PipelineFeatures {
             features.anchors |= kind == ANCHOR_SOURCE;
             features.color_selection |= kind == COLOR_SELECTION_OPCODE;
             features.p3b_fields |= super::super::p3b::reads_field(op);
-            features.patterns |= matches!(kind, 1..=9 | 11..=13 | FIRST_EXTENDED_PATTERN..=TILE_GENERATOR_OPCODE);
+            features.looks |= LOOK_OPCODES.contains(&kind);
+            features.patterns |= matches!(kind, 1..=9 | 11..=13 | FIRST_EXTENDED_PATTERN..=TILE_GENERATOR_OPCODE) || features.looks;
             features.extended_patterns |= (FIRST_EXTENDED_PATTERN..TILE_GENERATOR_OPCODE).contains(&kind);
             features.tile_generator |= kind == TILE_GENERATOR_OPCODE;
             if (FIRST_GENERATOR..FIRST_EXTENDED_PATTERN).contains(&kind) {
@@ -114,6 +117,11 @@ impl PipelineFeatures {
                 self.tile_generator,
                 include_str!("../shaders/tile_generator.wgsl"),
                 "fn tile_generator(offset: u32, uv: vec2<f32>) -> f32 { return 0.0; }",
+            ),
+            include(
+                self.looks,
+                include_str!("../shaders/composite_looks.wgsl"),
+                "fn look_pattern(layer: Operation, p: vec2<f32>) -> f32 { return 0.0; }\n                 fn look_period(layer: Operation) -> u32 { return 0u; }",
             ),
             include(
                 self.patterns,

@@ -43,7 +43,7 @@ fn threshold_modes_compare_their_way() {
 fn mirror_copies_one_side_over_the_other() {
     let mut s = session();
     execute(&mut s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5], "roughness": 0.25})).unwrap();
-    execute(&mut s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient"})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient", "look": {"direction": "right"}})).unwrap();
     let row = SIZE / 2;
     let (left, right) = ((20, row), (SIZE - 1 - 20, row));
     let (left_before, right_before) = (roughness(&mut s, left), roughness(&mut s, right));
@@ -120,10 +120,10 @@ fn mask_outline_draws_a_band_along_the_threshold_edge() {
     assert_eq!(filter_of(&s, effect), Filter::MaskOutline(MaskOutline::LIBRARY));
 }
 
-/// A fill whose roughness is a repeating gradient: the middle row's values
+/// A fill whose roughness is a repeating gradient, dark at the left and light at the right: the middle row's values
 fn gradient_row(s: &mut Session) -> Vec<f32> {
     execute(s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5], "roughness": 0.25})).unwrap();
-    execute(s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient"})).unwrap();
+    execute(s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient", "look": {"direction": "right"}})).unwrap();
     middle_row(s)
 }
 
@@ -397,7 +397,8 @@ fn slope_blur_source_tiling_changes_sampled_inputs() {
     let _ = gradient_row(&mut session);
     let effect = add_filter(&mut session, json!({"filter": "blurSlope", "intensity": 0.05, "divider": 1}));
     set(&mut session, effect, json!({"sourceMode": "customNoise"}));
-    execute(&mut session, "layer.fill.set", &json!({"effect": effect.0, "input": "customNoise", "procedural": "gradient"})).unwrap();
+    execute(&mut session, "layer.fill.set", &json!({"effect": effect.0, "input": "customNoise", "procedural": "gradient", "look": {"direction": "right"}}))
+        .unwrap();
 
     for mode in ["previousInput", "customNoise"] {
         set(&mut session, effect, json!({"sourceMode": mode, "sourceTiling": 1.0}));

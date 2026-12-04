@@ -2590,7 +2590,12 @@ fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effe
             let tabs = || crate::fill_material_panel::source_tabs(&app.session, &anchors, Color32::from_gray(204), false);
             let picked = crate::resource_picker::show(&source_response, popup, &mut app.thumbs, Some(&current), current != SourceChoice::Uniform, tabs);
             let anchor_channel = if let Source::Anchor { channel, .. } = source { *channel } else { Channel::Height };
-            let params = match picked.filter(|choice| *choice != current) {
+            let params = match picked {
+                // Picking a pattern saved before its kind had a look again switches it to the look
+                Some(SourceChoice::Procedural(kind)) if crate::pattern_panel::repick_upgrades(source, kind) => {
+                    Some(json!({"effect": id, "procedural": kind.label(), "lookDefaults": true}))
+                }
+                Some(choice) if choice == current => None,
                 Some(SourceChoice::Procedural(kind)) => Some(json!({"effect": id, "procedural": kind.label()})),
                 Some(SourceChoice::Image(image)) => Some(json!({"effect": id, "image": image})),
                 Some(SourceChoice::Uniform) => Some(json!({"effect": id, "value": 1.0})),

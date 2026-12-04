@@ -256,7 +256,8 @@ mod tests {
     /// translated where they are shown.
     fn catalog_keys() -> Vec<&'static str> {
         use texturecraft_engine::core::{
-            BlendMode, Channel, EffectKind, GeneratorKind, ProceduralKind, TileBlending, TileInputDistribution, TileShape, TileSizeMode, TileSymmetry,
+            BlendMode, Channel, EffectKind, FurFlow, GeneratorKind, HalftoneTone, ProceduralKind, RampDirection, TileBlending, TileInputDistribution,
+            TileShape, TileSizeMode, TileSymmetry,
         };
         use texturecraft_engine::filter_lib::{FILTERS, build, scalar_params};
         let mut keys: Vec<&'static str> = Vec::new();
@@ -286,6 +287,9 @@ mod tests {
         keys.extend(TileInputDistribution::ALL.iter().map(|distribution| distribution.label()));
         keys.extend(TileSymmetry::ALL.iter().map(|symmetry| symmetry.label()));
         keys.extend(TileBlending::ALL.iter().map(|blending| blending.label()));
+        keys.extend(FurFlow::ALL.iter().map(|flow| flow.label()));
+        keys.extend(HalftoneTone::ALL.iter().map(|tone| tone.label()));
+        keys.extend(RampDirection::ALL.iter().map(|direction| direction.label()));
         keys.extend(texturecraft_engine::paint::BrushAlpha::ALL.iter().map(|alpha| alpha.label()));
         keys.extend(texturecraft_engine::geom::primitives::BUILTINS.iter().map(|(_, label)| *label));
         for filter in FILTERS {

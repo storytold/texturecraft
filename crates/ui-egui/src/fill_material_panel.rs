@@ -22,9 +22,10 @@ use crate::color_picker::{ColorPick, SwatchEdit};
 use crate::dock::{anchors_below, project_effect_anchors_below, with};
 use crate::fill_panel::{FillKey, fill_key};
 use crate::i18n::{n_, tr};
+use crate::look_row::LookRow;
 use crate::material_orb::material_orb;
 use crate::orb_material::OrbMaterial;
-use crate::pattern_panel::tile_generator_sections;
+use crate::pattern_panel::{look_rows, look_scale_range, repick_upgrades, tile_generator_sections};
 use crate::pattern_target::PatternTarget;
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
@@ -237,8 +238,13 @@ pub(crate) fn source_card(
         source_tabs(&app.session, &anchors, shown_color(uniform), true)
     };
     let picked = resource_picker::show(&slot.pick, popup, &mut app.thumbs, Some(&current), reveal, tabs);
-    if let Some(choice) = picked.filter(|choice| *choice != current) {
-        pick_source(app, sheet.ui.ctx(), slot_of, choice, &set);
+    match picked {
+        // Picking a pattern saved before its kind had a look again switches it to the look, keeping its two values
+        Some(SourceChoice::Procedural(kind)) if repick_upgrades(&source, kind) => {
+            app.run("layer.fill.set", set(json!({"procedural": kind.label(), "lookDefaults": true})));
+        }
+        Some(choice) if choice != current => pick_source(app, sheet.ui.ctx(), slot_of, choice, &set),
+        _ => {}
     }
     if slot.clear {
         app.run("layer.fill.set", set(json!({"value": slot_of.default_value()})));
@@ -393,14 +399,32 @@ pub(crate) fn take_color_pick(app: &mut TextureCraftApp, pick: ColorPick) -> Opt
     pick.picked
 }
 
-/// A pattern's Scale and Contrast rows; returns the edit (key, value, whether it continues a drag)
+/// A pattern's Scale and Contrast rows, then its look's rows; returns the edit (key, value, whether it continues a drag)
 fn scale_and_contrast(sheet: &mut PropertySheet<'_>, edited: &mut Procedural) -> Option<(&'static str, Value, bool)> {
     let mut edit = None;
-    if let Some(merge) = sheet.slider(tr("Scale"), &mut edited.scale, PATTERN_SCALE, 2) {
+
+    // A look takes whole repeats
+    let scale_edit = match look_scale_range(edited) {
+        Some(scales) => sheet.slider(tr("Scale"), &mut edited.scale, scales, 0).inspect(|_| edited.scale = edited.scale.round()),
+        None => sheet.slider(tr("Scale"), &mut edited.scale, PATTERN_SCALE, 2),
+    };
+    if let Some(merge) = scale_edit {
         edit = Some(("scale", json!(edited.scale), merge));
     }
     if let Some(merge) = sheet.slider(tr("Contrast"), &mut edited.contrast, PATTERN_CONTRAST, 2) {
         edit = edit.or(Some(("contrast", json!(edited.contrast), merge)));
+    }
+
+    let look_edit = look_rows(edited, |row| match row {
+        LookRow::Slider { label, value, range, decimals } => sheet.slider(label, value, range, decimals),
+        LookRow::Toggle { label, on } => sheet.toggle(label, on).then_some(false),
+        LookRow::Choice { label, chosen, options } => {
+            let (picked, _) = sheet.dropdown_built(label, *chosen, || 0..options.len(), |index| options[index].to_string(), None);
+            picked.map(|index| *chosen = index).map(|()| false)
+        }
+    });
+    if let Some((look, merge)) = look_edit {
+        edit = edit.or(Some(("look", look, merge)));
     }
     edit
 }
@@ -429,12 +453,17 @@ fn procedural_rows(
 ) {
     let kind = pattern.kind.label();
     if reset {
-        let fresh = Procedural::new(pattern.kind);
-        let settings = json!({
+        let fresh = if pattern.active_look().is_some() { Procedural::with_look(pattern.kind) } else { Procedural::new(pattern.kind) };
+        let mut settings = json!({
             "procedural": kind, "scale": fresh.scale, "contrast": fresh.contrast, "seed": fresh.seed,
             "balance": fresh.balance, "invert": fresh.invert, "low": low, "high": high, "merge": false,
             "resolution": "auto", "customResolution": fresh.resolution.custom, "resolutionFactor": fresh.resolution.factor,
         });
+
+        // A pattern with a look goes back to its look's defaults
+        if fresh.look.is_some() {
+            settings["lookDefaults"] = json!(true);
+        }
         app.run("layer.fill.set", set(settings));
         return;
     }

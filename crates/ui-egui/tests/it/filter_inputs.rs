@@ -76,10 +76,10 @@ fn the_custom_noise_slot_follows_the_source_mode() {
     let scale = harness.get_by_role_and_label(Role::Slider, "Scale").rect();
     assert!(scale.top() >= slot.bottom() && harness.query_by_role_and_label(Role::Slider, "Contrast").is_some());
 
-    click_at(&mut harness, along(scale, 0.0));
+    click_at(&mut harness, along(scale, 1.0));
 
     let Some(Source::Procedural { pattern: scaled, .. }) = input(&harness, effect, "customNoise") else { panic!("still a procedural") };
-    assert!(scaled.scale < pattern.scale, "{} -> {}", pattern.scale, scaled.scale);
+    assert!(scaled.scale > pattern.scale, "{} -> {}", pattern.scale, scaled.scale);
 }
 
 /// Attributes is closed at first; a click on the filter card's last row shows the filter's read-only rows in the card, above the input cards; another hides them

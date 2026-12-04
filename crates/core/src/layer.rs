@@ -23,15 +23,19 @@ mod decal_symmetry;
 mod distance_parameters;
 mod dripping_rust_parameters;
 mod filtering;
+mod fur_flow;
 mod generator_global;
 mod generator_grayscale;
 mod grayscale_conversion_parameters;
+mod halftone_tone;
 mod kind_controls;
 mod light_parameters;
 mod linear_gradient_parameters;
 mod micro_curvature_type;
 mod micro_details;
 mod output_resolution;
+mod pattern_look;
+mod ramp_direction;
 mod resolution_mode;
 mod sampling;
 mod scale_mode;
@@ -61,15 +65,19 @@ pub use decal_symmetry::DecalSymmetry;
 pub use distance_parameters::DistanceParameters;
 pub use dripping_rust_parameters::DrippingRustParameters;
 pub use filtering::Filtering;
+pub use fur_flow::FurFlow;
 pub use generator_global::GeneratorGlobal;
 pub use generator_grayscale::GeneratorGrayscale;
 pub use grayscale_conversion_parameters::GrayscaleConversionParameters;
+pub use halftone_tone::HalftoneTone;
 pub use kind_controls::KindControls;
 pub use light_parameters::LightParameters;
 pub use linear_gradient_parameters::LinearGradientParameters;
 pub use micro_curvature_type::MicroCurvatureType;
 pub use micro_details::MicroDetails;
 pub use output_resolution::OutputResolution;
+pub use pattern_look::PatternLook;
+pub use ramp_direction::RampDirection;
 pub use resolution_mode::ResolutionMode;
 pub use sampling::Sampling;
 pub use scale_mode::ScaleMode;
@@ -456,12 +464,26 @@ impl Projection {
 pub enum ProceduralKind {
     /// Smooth fractal value noise.
     Clouds,
+    /// Bright soft billows of cloud
+    SoftClouds,
+    /// Dark cloud with bright flecks
+    DarkClouds,
+    /// Crumpled foil: crushed tilted facets at many sizes, down to a fine grain
+    CrumpledFoil,
     /// Gradient (Perlin-style) noise.
     Perlin,
+    /// Thin dark creases between brighter bulges, finer layers inside coarse ones
+    RidgedNoise,
     /// Fine high-frequency noise.
     Noise,
     /// Worley / cellular noise.
     Cells,
+    /// White cells with black outlines
+    CellOutlines,
+    /// White cells with thin lines
+    FaintCells,
+    /// A flat random tone per cell
+    CellPatches,
     /// Blotchy grunge: thresholded multi-scale noise.
     Grunge,
     /// Thin random scratches.
@@ -498,6 +520,16 @@ pub enum ProceduralKind {
     Smudges,
     /// Small round pores and pits (0 = pore).
     Pores,
+    /// Domed clumps of moss gathered into masses, dark gaps between
+    Moss,
+    /// Square blocks in three flat tones gathered into stepped blobs and bars
+    DigitalCamo,
+    /// Rectangular tiles of mixed sizes, their joints meeting in T shapes (0 = joint)
+    RandomTiles,
+    /// Raised rounded bars on a metal plate, laid diagonally
+    TreadPlate,
+    /// A ramp around or out from a centre
+    RoundGradient,
     /// Sharp-edged paint chips.
     Chips,
     /// Hexagon tiles with joints (0 = joint).
@@ -530,8 +562,14 @@ pub enum ProceduralKind {
     Knit,
     /// A basket weave: threads in pairs, alternately across and down.
     BasketWeave,
+    /// Flat strips woven over and under each other
+    StripWeave,
     /// A goose-eye twill: diagonal ribs that turn back into small diamonds.
     GooseEye,
+    /// Houndstooth: a two-tone check whose squares end in four-pointed teeth
+    Houndstooth,
+    /// Chevron: rows of dashes stepping down and back up into V shapes
+    Chevron,
     /// Raw silk with slubs: threads that swell here and there.
     SlubSilk,
     /// Strip flooring: long boards with staggered butt joints (0 = gap).
@@ -543,11 +581,18 @@ pub enum ProceduralKind {
 }
 
 impl ProceduralKind {
-    pub const ALL: [ProceduralKind; 43] = [
+    pub const ALL: [ProceduralKind; 58] = [
         ProceduralKind::Clouds,
+        ProceduralKind::SoftClouds,
+        ProceduralKind::DarkClouds,
+        ProceduralKind::CrumpledFoil,
         ProceduralKind::Perlin,
+        ProceduralKind::RidgedNoise,
         ProceduralKind::Noise,
         ProceduralKind::Cells,
+        ProceduralKind::CellOutlines,
+        ProceduralKind::FaintCells,
+        ProceduralKind::CellPatches,
         ProceduralKind::Grunge,
         ProceduralKind::Scratches,
         ProceduralKind::Checker,
@@ -566,6 +611,11 @@ impl ProceduralKind {
         ProceduralKind::Streaks,
         ProceduralKind::Smudges,
         ProceduralKind::Pores,
+        ProceduralKind::Moss,
+        ProceduralKind::DigitalCamo,
+        ProceduralKind::RandomTiles,
+        ProceduralKind::TreadPlate,
+        ProceduralKind::RoundGradient,
         ProceduralKind::Chips,
         ProceduralKind::HexagonTiles,
         ProceduralKind::WaveScales,
@@ -582,7 +632,10 @@ impl ProceduralKind {
         ProceduralKind::Camouflage,
         ProceduralKind::Knit,
         ProceduralKind::BasketWeave,
+        ProceduralKind::StripWeave,
         ProceduralKind::GooseEye,
+        ProceduralKind::Houndstooth,
+        ProceduralKind::Chevron,
         ProceduralKind::SlubSilk,
         ProceduralKind::StripFlooring,
         ProceduralKind::KnottyWood,
@@ -592,9 +645,16 @@ impl ProceduralKind {
     pub fn label(self) -> &'static str {
         match self {
             ProceduralKind::Clouds => "Clouds",
+            ProceduralKind::SoftClouds => "Soft clouds",
+            ProceduralKind::RidgedNoise => "Ridged noise",
+            ProceduralKind::DarkClouds => "Dark clouds",
+            ProceduralKind::CrumpledFoil => "Crumpled foil",
             ProceduralKind::Perlin => "Perlin noise",
             ProceduralKind::Noise => "Fine noise",
             ProceduralKind::Cells => "Cells",
+            ProceduralKind::CellOutlines => "Cell outlines",
+            ProceduralKind::FaintCells => "Faint cells",
+            ProceduralKind::CellPatches => "Cell patches",
             ProceduralKind::Grunge => "Grunge",
             ProceduralKind::Scratches => "Scratches",
             ProceduralKind::Checker => "Checker",
@@ -613,6 +673,11 @@ impl ProceduralKind {
             ProceduralKind::Streaks => "Streaks",
             ProceduralKind::Smudges => "Fingerprints",
             ProceduralKind::Pores => "Pores",
+            ProceduralKind::Moss => "Moss",
+            ProceduralKind::DigitalCamo => "Digital camo",
+            ProceduralKind::RandomTiles => "Random tiles",
+            ProceduralKind::TreadPlate => "Tread plate",
+            ProceduralKind::RoundGradient => "Round gradient",
             ProceduralKind::Chips => "Paint chips",
             ProceduralKind::HexagonTiles => "Hexagon tiles",
             ProceduralKind::WaveScales => "Wave scales",
@@ -629,7 +694,10 @@ impl ProceduralKind {
             ProceduralKind::Camouflage => "Camouflage",
             ProceduralKind::Knit => "Knit stitches",
             ProceduralKind::BasketWeave => "Basket weave",
+            ProceduralKind::StripWeave => "Strip weave",
             ProceduralKind::GooseEye => "Goose-eye twill",
+            ProceduralKind::Houndstooth => "Houndstooth",
+            ProceduralKind::Chevron => "Chevron",
             ProceduralKind::SlubSilk => "Slub silk",
             ProceduralKind::StripFlooring => "Strip flooring",
             ProceduralKind::KnottyWood => "Knotty wood",
@@ -663,6 +731,15 @@ pub struct Procedural {
     /// The resolution the pattern is computed at before it is sampled onto the texture set
     #[serde(default, skip_serializing_if = "OutputResolution::is_default")]
     pub resolution: OutputResolution,
+    /// The kind's own controls when it is drawn to tile (see [`PatternLook`]); None draws it as before looks existed; loaded in range
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "look_in_range")]
+    pub look: Option<PatternLook>,
+}
+
+/// A saved look brought into range (a saved project is hostile input)
+fn look_in_range<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PatternLook>, D::Error> {
+    let saved: Option<PatternLook> = Deserialize::deserialize(deserializer)?;
+    Ok(saved.map(|look| look.clamped()))
 }
 
 /// Saved Tile Generator settings brought into range (a saved project is hostile input)
@@ -684,7 +761,38 @@ impl Procedural {
 
         // The Tile Generator lays its whole grid over one projection unit, as its tile counts set its frequency
         let scale = if tile.is_some() { 1.0 } else { 4.0 };
-        Procedural { kind, scale, seed: 1, contrast: 1.0, balance: 0.0, invert: false, tile, resolution: OutputResolution::default() }
+        let pattern =
+            Procedural { kind, scale, seed: 1, contrast: 1.0, balance: 0.0, invert: false, tile, resolution: OutputResolution::default(), look: None };
+
+        // Kinds added with their look have no earlier drawing to keep
+        if PatternLook::required_by(kind) { pattern.into_look() } else { pattern }
+    }
+
+    /// A pattern of `kind` as a user picks it: [`Procedural::new`] with the kind's look and the scale it starts at, when it has one
+    pub fn with_look(kind: ProceduralKind) -> Procedural {
+        Procedural::new(kind).into_look()
+    }
+
+    /// This pattern switched to its kind's default look at the look's default scale; unchanged when the kind has no look
+    pub fn into_look(self) -> Procedural {
+        let (Some(look), Some(scale)) = (PatternLook::default_for(self.kind), PatternLook::default_scale(self.kind)) else { return self };
+        Procedural { look: Some(look), scale: scale as f32, ..self }
+    }
+
+    /// The look this pattern is drawn with: a saved look of another kind reads as the kind's default, and kinds that only exist with a look always have one
+    pub fn active_look(&self) -> Option<PatternLook> {
+        match self.look {
+            Some(look) if look.fits(self.kind) => Some(look),
+            Some(_) => PatternLook::default_for(self.kind),
+            None => PatternLook::default_for(self.kind).filter(|_| PatternLook::required_by(self.kind)),
+        }
+    }
+
+    /// Whole repeats of the pattern per projection unit when it has a look: its scale rounded into the kind's range
+    pub fn look_repeats(&self) -> Option<u32> {
+        let scales = PatternLook::scales(self.kind).filter(|_| self.active_look().is_some())?;
+        let rounded = if self.scale.is_finite() { self.scale.round().max(0.0) as u32 } else { *scales.start() };
+        Some(rounded.clamp(*scales.start(), *scales.end()))
     }
 }
 
@@ -2988,6 +3096,53 @@ mod tests {
         for kind in GeneratorKind::ALL {
             assert_eq!(GeneratorKind::parse(&format!("{kind:?}")), Some(kind));
         }
+    }
+
+    #[test]
+    fn a_look_round_trips_and_loads_in_range() {
+        let pattern = Procedural { look: Some(PatternLook::Clouds { disorder: 0.3 }), ..Procedural::with_look(ProceduralKind::Clouds) };
+        let saved = serde_json::to_value(&pattern).unwrap();
+        assert_eq!(serde_json::from_value::<Procedural>(saved.clone()).unwrap(), pattern);
+
+        let mut hostile = saved;
+        hostile["look"] = serde_json::json!({"Clouds": {"disorder": 9.0}});
+        assert_eq!(serde_json::from_value::<Procedural>(hostile).unwrap().look, Some(PatternLook::Clouds { disorder: 1.0 }));
+
+        let earlier = serde_json::to_value(Procedural::new(ProceduralKind::Clouds)).unwrap();
+        assert!(earlier.get("look").is_none(), "a pattern without a look saves as before");
+        assert_eq!(serde_json::from_value::<Procedural>(earlier).unwrap().active_look(), None);
+    }
+
+    #[test]
+    fn a_look_reads_only_on_a_kind_that_has_one() {
+        let lookless = ProceduralKind::ALL.into_iter().find(|kind| PatternLook::default_for(*kind).is_none()).expect("a kind without a look");
+        let stray = Procedural { look: PatternLook::default_for(ProceduralKind::Clouds), ..Procedural::new(lookless) };
+        assert_eq!(stray.active_look(), None, "{lookless:?} has no look to draw");
+        assert_eq!(stray.look_repeats(), None);
+
+        // Kinds added with their look have no earlier drawing: even a pattern saved without `look` draws it
+        let added = [
+            ProceduralKind::SoftClouds,
+            ProceduralKind::DarkClouds,
+            ProceduralKind::CrumpledFoil,
+            ProceduralKind::CellOutlines,
+            ProceduralKind::FaintCells,
+            ProceduralKind::CellPatches,
+            ProceduralKind::StripWeave,
+            ProceduralKind::RidgedNoise,
+            ProceduralKind::Moss,
+            ProceduralKind::DigitalCamo,
+            ProceduralKind::RandomTiles,
+            ProceduralKind::TreadPlate,
+            ProceduralKind::RoundGradient,
+            ProceduralKind::Houndstooth,
+            ProceduralKind::Chevron,
+        ];
+        for kind in added {
+            let lookless = Procedural { look: None, ..Procedural::new(kind) };
+            assert_eq!(lookless.active_look(), PatternLook::default_for(kind), "{kind:?} only exists with its look");
+        }
+        assert_eq!(Procedural::new(ProceduralKind::Clouds).active_look(), None, "built-in Clouds keep the earlier drawing");
     }
 
     #[test]

@@ -3697,3 +3697,85 @@ fn export_window_snapshots() {
     harness.state_mut().ui.export.tab = 2;
     save(&mut harness, &output_dir, &format!("ep-list-{theme}"));
 }
+
+/// The lowest control with `role` and `label`: a fill's pattern rows sit below the fill's own
+fn lowest_control<'a>(harness: &'a Harness<'_, TextureCraftApp>, role: egui::Role, label: &'a str) -> egui_kittest::Node<'a> {
+    harness.get_all_by_role_and_label(role, label).max_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap()
+}
+
+/// Where a look slider's drag starts and stops (shares of its track), and in how many moves
+const DRAG_FROM: f32 = 0.15;
+const DRAG_TO: f32 = 0.75;
+const DRAG_STEPS: usize = 4;
+
+/// Each pattern with a look as a fill layer's base color, on the model and flat in 2D: its defaults, one of its sliders mid-drag, and each of its toggles on; `TC_UI_THEMES` set adds the dark and light themes of the defaults
+#[test]
+#[ignore]
+fn pattern_look_snapshots() {
+    use serde_json::json;
+    use texturecraft_engine::core::{PatternLook, ProceduralKind};
+    use texturecraft_engine::execute;
+
+    let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let mut session = texturecraft_engine::sample_session(1024, 64).unwrap();
+    let layer = execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].clone();
+    execute(&mut session, "layer.select", &json!({"layer": layer})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .wgpu()
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+
+    for kind in ProceduralKind::ALL.into_iter().filter(|kind| PatternLook::default_for(*kind).is_some()) {
+        let name = kind.label().to_lowercase().replace(' ', "-");
+        let source = json!({"layer": layer, "channel": "basecolor", "procedural": kind.label(), "lookDefaults": true, "low": [0, 0, 0], "high": [1, 1, 1]});
+        execute(&mut harness.state_mut().session, "layer.fill.set", &source).unwrap();
+        harness.run_steps(3);
+        settle_thumbnails(&mut harness);
+        save(&mut harness, &output_dir, &format!("look-{name}"));
+        if std::env::var_os("TC_UI_THEMES").is_some() {
+            for (brightness, theme) in [(Brightness::Dark, "dark"), (Brightness::Light, "light")] {
+                harness.state_mut().ui.prefs.brightness = brightness;
+                save(&mut harness, &output_dir, &format!("look-{name}-{theme}"));
+            }
+            harness.state_mut().ui.prefs.brightness = Brightness::MediumDark;
+        }
+
+        // Mid-drag: the button held after moving from DRAG_FROM to DRAG_TO of the track in DRAG_STEPS moves
+        let slider = ["Disorder", "Depth", "Width", "Darkness"]
+            .into_iter()
+            .find(|label| harness.query_all_by_role_and_label(egui::Role::Slider, label).next().is_some())
+            .unwrap_or("Scale");
+        lowest_control(&harness, egui::Role::Slider, slider).scroll_to_me();
+        harness.run_steps(3);
+        let track = lowest_control(&harness, egui::Role::Slider, slider).rect();
+        let at = |share: f32| egui::pos2(track.left() + track.width() * share, track.center().y);
+        harness.hover_at(at(DRAG_FROM));
+        harness.event(egui::Event::PointerButton { pos: at(DRAG_FROM), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        harness.run_steps(2);
+        for step in 1..=DRAG_STEPS {
+            harness.hover_at(at(DRAG_FROM + (DRAG_TO - DRAG_FROM) * step as f32 / DRAG_STEPS as f32));
+            harness.run_steps(1);
+        }
+        settle_thumbnails(&mut harness);
+        save_with_pointer(&mut harness, &output_dir, &format!("look-{name}-drag-{}", slider.to_lowercase()));
+        harness.event(egui::Event::PointerButton { pos: at(DRAG_TO), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        harness.run_steps(3);
+
+        for toggle in ["Diagonal", "Vertical", "Mirror", "Around the centre"] {
+            if harness.query_all_by_role_and_label(egui::Role::CheckBox, toggle).next().is_none() {
+                continue;
+            }
+            lowest_control(&harness, egui::Role::CheckBox, toggle).scroll_to_me();
+            harness.run_steps(3);
+            lowest_control(&harness, egui::Role::CheckBox, toggle).click();
+            harness.run_steps(3);
+            settle_thumbnails(&mut harness);
+            save(&mut harness, &output_dir, &format!("look-{name}-{}", toggle.to_lowercase().replace(' ', "-")));
+        }
+    }
+}

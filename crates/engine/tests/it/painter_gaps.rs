@@ -770,7 +770,7 @@ fn fill_projection_edits_keep_what_they_do_not_change() {
     execute(
         &mut s,
         "layer.fill.set",
-        &json!({"layer": layer.0, "channel": "baseColor", "procedural": "Checker", "scale": 8, "low": [0, 0, 0], "high": [1, 1, 1]}),
+        &json!({"layer": layer.0, "channel": "baseColor", "procedural": "Checker", "scale": 4, "low": [0, 0, 0], "high": [1, 1, 1]}),
     )
     .unwrap();
     let before = at(&mut s, Channel::BaseColor, 200.0, 200.0);

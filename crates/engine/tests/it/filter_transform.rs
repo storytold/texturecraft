@@ -21,7 +21,7 @@ fn transform_moves_scales_and_flips_each_tile() {
     let empty = roughness(&mut s, (8, row));
 
     execute(&mut s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5], "roughness": 0.25})).unwrap();
-    execute(&mut s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient"})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"channel": "roughness", "procedural": "gradient", "look": {"direction": "right"}})).unwrap();
     let before: Vec<f32> = (0..SIZE).map(|x| roughness(&mut s, (x, row))).collect();
     let was = |x: u32| before[(x % SIZE) as usize];
 

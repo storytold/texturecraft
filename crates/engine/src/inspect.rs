@@ -23,6 +23,9 @@ fn source_json(source: &Source) -> Value {
             if let Some(tile) = &pattern.tile {
                 out["tile"] = crate::procedural_params::tile_report(tile);
             }
+            if let Some(look) = pattern.active_look() {
+                out["look"] = crate::procedural_params::look_report(&look);
+            }
 
             with_ramp(out, ramp)
         }

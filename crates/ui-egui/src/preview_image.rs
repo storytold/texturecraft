@@ -2,7 +2,7 @@
 
 use egui::{Color32, ColorImage};
 use texturecraft_engine::compose::ImageRes;
-use texturecraft_engine::core::ProceduralKind;
+use texturecraft_engine::core::{Procedural, ProceduralKind};
 use texturecraft_engine::geom::glam::Vec3;
 use texturecraft_engine::paint::alphas::{LibraryAlpha, LibraryAlphaParams};
 use texturecraft_engine::paint::{BrushSettings, Shape};
@@ -109,16 +109,16 @@ fn lit_pixel(normal: Vec3, slope: [f32; 2], radius: f32, sample: &Sample, covera
     Color32::from_rgba_unmultiplied(color[0], color[1], color[2], (coverage * 255.0) as u8)
 }
 
-/// Grayscale `size²` swatch of procedural `kind`
-pub fn procedural_image(kind: ProceduralKind, size: usize) -> ColorImage {
+/// Grayscale `size²` swatch of `defaults`, a pattern at its kind's defaults
+pub fn procedural_image(defaults: &Procedural, size: usize) -> ColorImage {
     use texturecraft_engine::compose::pattern::{Coords, procedural};
-    use texturecraft_engine::core::{Procedural, Projection};
+    use texturecraft_engine::core::Projection;
     use texturecraft_engine::geom::glam::{Vec2, Vec3};
 
-    // The Tile Generator's tile counts set its frequency: its swatch shows its grid once
-    let defaults = Procedural::new(kind);
-    let scale = if kind == ProceduralKind::TileGenerator { defaults.scale } else { PROCEDURAL_SCALE };
-    let pattern = Procedural { scale, ..defaults };
+    // The Tile Generator's tile counts and a look's whole repeats set their frequency: their swatches show their own scale
+    let own_scale = defaults.kind == ProceduralKind::TileGenerator || defaults.active_look().is_some();
+    let scale = if own_scale { defaults.scale } else { PROCEDURAL_SCALE };
+    let pattern = Procedural { scale, ..defaults.clone() };
     let mut image = ColorImage::filled([size, size], Color32::BLACK);
     for (index, pixel) in image.pixels.iter_mut().enumerate() {
         let uv = Vec2::new(((index % size) as f32 + 0.5) / size as f32, ((index / size) as f32 + 0.5) / size as f32);

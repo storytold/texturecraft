@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::{ImageRes, ImageStore};
-use texturecraft_engine::core::{BakedMap, GeneratorKind, ProceduralKind};
+use texturecraft_engine::core::{BakedMap, GeneratorKind, PatternLook, Procedural, ProceduralKind};
 use texturecraft_engine::paint::presets::BrushPreset;
 use texturecraft_engine::paint::{BrushAlpha, BrushSettings, alphas};
 use texturecraft_engine::texel::linear_to_srgb;
@@ -410,9 +410,16 @@ impl Thumbs {
         self.shelf(ctx, ShelfPreview::Filter(id), SPHERE_PX)
     }
 
-    /// Grayscale swatch of procedural `kind`
+    /// Grayscale swatch of procedural `kind` as a user picks it
     pub fn procedural(&mut self, ctx: &egui::Context, kind: ProceduralKind) -> Option<TextureHandle> {
         self.shelf(ctx, ShelfPreview::Procedural(kind), PROCEDURAL_PX)
+    }
+
+    /// Grayscale swatch of `pattern`'s kind as it draws: a pattern saved before its kind had a look shows the earlier drawing
+    pub fn pattern(&mut self, ctx: &egui::Context, pattern: &Procedural) -> Option<TextureHandle> {
+        let earlier = pattern.active_look().is_none() && PatternLook::default_for(pattern.kind).is_some();
+        let preview = if earlier { ShelfPreview::EarlierProcedural(pattern.kind) } else { ShelfPreview::Procedural(pattern.kind) };
+        self.shelf(ctx, preview, PROCEDURAL_PX)
     }
 
     /// White-on-black swatch of library alpha `alpha`
