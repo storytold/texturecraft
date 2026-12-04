@@ -1186,6 +1186,9 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     add_callback(app, ui, rect, frame, sync);
     polygon_fill_box_overlay(ui, rect, fill_box);
 
+    // The pinned reference image (a screen overlay: never in a render or export)
+    crate::reference_images::overlay(app, ui, rect);
+
     // Announce the contributing layer while the pick key is held
     if r_held
         && app.layer_pick_list.is_none()

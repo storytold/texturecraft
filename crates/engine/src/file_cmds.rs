@@ -729,6 +729,14 @@ mod native {
             s.log.prepend(log);
             s.path = Some(path.to_string());
             s.modified = false;
+            // Linked references resolve against the project file's folder.
+            s.read_linked_files = true;
+            // Embedded images were decoded when the session was made: only the links, which that
+            // pass left unread, are read now
+            let linked: Vec<u64> =
+                s.doc.project.references.iter().filter(|r| matches!(r.source, texturecraft_core::ReferenceSource::Linked { .. })).map(|r| r.id).collect();
+            s.references.retain(|id, _| !linked.contains(id));
+            s.sync_references();
             Ok(s)
         } else {
             let f = read_mesh("file.open", path)?;
@@ -885,6 +893,11 @@ impl Session {
         let mut next = Session::new(doc, mesh, replacement_source)?;
         next.log.warnings("Importer", warnings);
         next.path = self.path.clone();
+        next.read_linked_files = self.read_linked_files;
+        // Same references, same folder: the decoded images move over instead of being decoded
+        // again (two copies would hold up to twice the memory budget). Reload refreshes linked files.
+        next.references = std::mem::take(&mut self.references);
+        next.sync_references();
         next.sync_images();
 
         // The cage uses triangle indices and barycentrics, so it needs identical geometry

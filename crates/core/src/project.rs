@@ -642,6 +642,93 @@ pub struct Project {
     /// reads them again). Resources made in the app or imported without a file path have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resource_sources: BTreeMap<String, crate::ResourceSource>,
+    /// Reference images to paint from (never part of an export or render). Old projects have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<Reference>,
+    /// The reference pinned over the 3D view.
+    #[serde(default, skip_serializing_if = "ReferenceOverlay::is_default")]
+    pub reference_overlay: ReferenceOverlay,
+}
+
+/// Most references a project holds.
+pub const MAX_REFERENCES: usize = 64;
+
+/// Where a reference image's bytes live.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ReferenceSource {
+    /// A copy stored in the project file, as the resource `resource`.
+    Embedded { resource: String },
+    /// A file outside the project: relative to the project file's folder, or absolute.
+    Linked { path: String },
+}
+
+/// Longest reference name, in characters (longer ones are cut, as the panel shows them in a row of chips).
+pub const MAX_REFERENCE_NAME_CHARS: usize = 120;
+/// Where the pinned overlay's centre may lie, as a fraction of the 3D view: up to one view-width
+/// outside it, so an image can be pushed out of sight but never far enough to lose.
+pub const OVERLAY_CENTER_RANGE: std::ops::RangeInclusive<f32> = -1.0..=2.0;
+/// The overlay's image height as a fraction of the view height: from a 2 % thumbnail to 8 views.
+pub const OVERLAY_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.02..=8.0;
+
+/// A reference image: shown in the Reference panel and, optionally, over the 3D view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reference {
+    /// Unique among the project's references (drawn from the project's id counter).
+    pub id: u64,
+    /// The name the panel shows (the file's name at first).
+    pub name: String,
+    /// Where the image's bytes live.
+    pub source: ReferenceSource,
+    /// Mirrored left to right.
+    #[serde(default)]
+    pub flip_h: bool,
+    /// Mirrored top to bottom.
+    #[serde(default)]
+    pub flip_v: bool,
+    /// Shown (and picked from) as luminance only.
+    #[serde(default)]
+    pub grayscale: bool,
+}
+
+/// The reference pinned over the 3D view: a screen-space overlay the renderer and exports never see.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceOverlay {
+    /// The pinned reference (`None`: the overlay is off).
+    pub reference: Option<u64>,
+    /// 0..1.
+    pub opacity: f32,
+    /// Image centre, as a fraction of the 3D view (0.5, 0.5 is the middle).
+    pub center: [f32; 2],
+    /// Image height as a fraction of the 3D view height.
+    pub scale: f32,
+}
+
+impl Default for ReferenceOverlay {
+    fn default() -> Self {
+        ReferenceOverlay { reference: None, opacity: 0.5, center: [0.5, 0.5], scale: 0.5 }
+    }
+}
+
+impl ReferenceOverlay {
+    /// Whether every setting is the default (such an overlay is not written to the project file).
+    pub fn is_default(&self) -> bool {
+        *self == ReferenceOverlay::default()
+    }
+
+    /// The overlay with every number inside its range. A project file can hold any value, and a
+    /// non-finite or huge one would reach the painter as an image the size of the universe, so
+    /// whatever draws the overlay asks for this first (non-finite values take the defaults).
+    pub fn clamped(&self) -> ReferenceOverlay {
+        let default = ReferenceOverlay::default();
+        let fit = |v: f32, fallback: f32, range: &std::ops::RangeInclusive<f32>| if v.is_finite() { v.clamp(*range.start(), *range.end()) } else { fallback };
+        ReferenceOverlay {
+            reference: self.reference,
+            opacity: fit(self.opacity, default.opacity, &(0.0..=1.0)),
+            center: [fit(self.center[0], default.center[0], &OVERLAY_CENTER_RANGE), fit(self.center[1], default.center[1], &OVERLAY_CENTER_RANGE)],
+            scale: fit(self.scale, default.scale, &OVERLAY_SCALE_RANGE),
+        }
+    }
 }
 
 impl Project {
@@ -661,6 +748,8 @@ impl Project {
             cameras: Vec::new(),
             swatches: Vec::new(),
             resource_sources: BTreeMap::new(),
+            references: Vec::new(),
+            reference_overlay: ReferenceOverlay::default(),
         }
     }
 
@@ -934,6 +1023,18 @@ impl Project {
                     return Err(CoreError::Invalid(format!("layer {} appears twice", id.0)));
                 }
             }
+        }
+        if self.references.len() > MAX_REFERENCES {
+            return Err(CoreError::Invalid(format!("{} reference images (limit {MAX_REFERENCES})", self.references.len())));
+        }
+        let mut ids = BTreeSet::new();
+        if let Some(r) = self.references.iter().find(|r| !ids.insert(r.id)) {
+            return Err(CoreError::Invalid(format!("reference {} appears twice", r.id)));
+        }
+        // New references and layers take their ids from `next_id`: a counter at or below an id in
+        // use would hand it out a second time and make two references one
+        if let Some(r) = self.references.iter().find(|r| r.id >= self.next_id) {
+            return Err(CoreError::Invalid(format!("reference {} is not below the next id {}", r.id, self.next_id)));
         }
         match self.instance_cycle() {
             Some(id) => Err(CoreError::Invalid(format!("instance layer {} draws itself", id.0))),
@@ -1358,5 +1459,57 @@ mod tests {
         let mut q = project();
         q.format_version = FORMAT_VERSION + 1;
         assert!(q.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod reference_overlay_tests {
+    use super::*;
+
+    /// A hostile project file can hold any overlay numbers: `clamped` brings each into range and
+    /// replaces non-finite ones with the defaults, so the painter never gets an absurd rectangle.
+    #[test]
+    fn a_hostile_overlay_is_clamped_before_it_is_drawn() {
+        let hostile = ReferenceOverlay { reference: Some(3), opacity: 1e30, center: [f32::NAN, -1e30], scale: f32::INFINITY };
+        let safe = hostile.clamped();
+        assert_eq!(safe.reference, Some(3));
+        assert_eq!(safe.opacity, 1.0);
+        assert_eq!(safe.center, [0.5, *OVERLAY_CENTER_RANGE.start()]);
+        assert_eq!(safe.scale, ReferenceOverlay::default().scale);
+        let tiny = ReferenceOverlay { scale: 1e-9, opacity: -4.0, ..ReferenceOverlay::default() }.clamped();
+        assert_eq!((tiny.scale, tiny.opacity), (*OVERLAY_SCALE_RANGE.start(), 0.0));
+        // In-range values pass unchanged
+        assert_eq!(ReferenceOverlay::default().clamped(), ReferenceOverlay::default());
+    }
+
+    /// A project file that lists the same reference twice, or too many, is refused on validation.
+    #[test]
+    fn duplicate_and_excess_references_are_invalid() {
+        let reference =
+            |id| Reference { id, name: "r".into(), source: ReferenceSource::Linked { path: "r.png".into() }, flip_h: false, flip_v: false, grayscale: false };
+        let mut project = Project::new("p", "builtin:plane");
+        // The counter is above every id, so only the repeat or the count can fail
+        project.next_id = MAX_REFERENCES as u64 + 10;
+        project.references = vec![reference(1), reference(1)];
+        assert!(project.validate().is_err(), "a repeated id");
+        project.references = (0..=MAX_REFERENCES as u64).map(reference).collect();
+        assert!(project.validate().is_err(), "one over the limit");
+        project.references = (0..MAX_REFERENCES as u64).map(reference).collect();
+        project.next_id = MAX_REFERENCES as u64;
+        assert!(project.validate().is_ok(), "{:?}", project.validate());
+    }
+
+    /// A counter at or below a reference's id would reuse that id for the next reference, so the
+    /// project is refused (one past the largest id is fine).
+    #[test]
+    fn a_next_id_counter_at_or_below_a_reference_id_is_invalid() {
+        let reference =
+            |id| Reference { id, name: "r".into(), source: ReferenceSource::Linked { path: "r.png".into() }, flip_h: false, flip_v: false, grayscale: false };
+        let mut project = Project::new("p", "builtin:plane");
+        project.references = vec![reference(5)];
+        project.next_id = 5;
+        assert!(project.validate().is_err(), "the counter equals the id");
+        project.next_id = 6;
+        assert!(project.validate().is_ok(), "{:?}", project.validate());
     }
 }

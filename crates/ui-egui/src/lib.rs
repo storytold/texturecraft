@@ -157,6 +157,7 @@ mod property_sheet;
 mod query_field;
 mod rail_popup;
 mod reference;
+pub mod reference_images;
 pub mod render_mode;
 mod resolution_band;
 mod resource_panel;
@@ -1305,7 +1306,9 @@ impl TextureCraftApp {
         self.next_autosave = now + period;
         let dir = user_dir(autosave_name::AUTOSAVE_DIR);
         let path = self.autosave_path(&dir);
-        let snapshot = self.session.project_snapshot();
+        let mut snapshot = self.session.project_snapshot();
+        // The copy opens from the autosave folder: a linked path relative to the project's own folder would find nothing there
+        snapshot.project.references = self.session.references_absolute();
         let reporter = self.autosave_notice.reporter(ctx);
         let spawn_reporter = self.autosave_notice.reporter(ctx);
         let target = path.clone();
@@ -1427,7 +1430,9 @@ impl eframe::App for TextureCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.run_file_dialog_answers();
         web_files::poll(self);
-        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+        // An image dropped on the Reference panel is a reference image; the rest goes on
+        let dropped: Vec<_> =
+            ctx.input(|input| input.raw.dropped_files.clone()).into_iter().filter(|file| !reference_images::take_drop(self, ctx, file)).collect();
 
         // A folder, a zip or several PBR maps dropped together open the PBR import dialog
         #[cfg(not(target_arch = "wasm32"))]
