@@ -125,6 +125,23 @@ impl AuthorizedWorkspace {
         self.check_write_guard(&rel, path)?;
         root.create_dir_all(&rel).map_err(|e| file_error("create", path, e))
     }
+
+    /// Publish all validated files under the write root as one rollback-capable batch.
+    pub fn write_batch(&self, entries: &[(&str, &[u8])], protected: Option<&str>) -> Result<(), AutomationError> {
+        let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
+        let paths: Vec<PathBuf> = entries
+            .iter()
+            .map(|(path, _)| {
+                let rel = relative_path(path)?;
+                self.check_write_guard(&rel, path)?;
+                Ok(rel)
+            })
+            .collect::<Result<_, AutomationError>>()?;
+        let protected = protected.map(relative_path).transpose()?;
+        let batch = paths.iter().zip(entries).map(|(path, (_, bytes))| (path.as_path(), *bytes));
+        texturecraft_formats::write_batch_atomic_in_dir_no_clobber(root, batch, protected.as_deref())
+            .map_err(|e| AutomationError::Io(format!("cannot write export: {e}")))
+    }
 }
 
 fn open_root(path: Option<&Path>, authority: &str) -> Result<Option<Arc<Dir>>, AutomationError> {

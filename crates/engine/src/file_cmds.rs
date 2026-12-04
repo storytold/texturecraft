@@ -101,7 +101,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export Mesh...",
             ["File"],
             None,
-            "{path: .obj, .glb, .usda, .usdc or .usdz file, format?: obj|glb|usda|usdc|usdz (default: from the extension, else obj), recomputeNormals?: bool (default false: smooth area-weighted normals replace the stored normals on the exported copy only); obj writes its .mtl and textures, usda/usdc their textures, next to the file} → {path, textures?}",
+            "{path: .obj, .glb, .usda, .usdc or .usdz file, format?: obj|glb|gltf|glft|usda|usdc|usdz (default: from the extension, else obj; .gltf/.glft and format gltf/glft write a .glb, replacing that suffix), overwrite?: bool (required when the rewritten destination already exists), recomputeNormals?: bool (default false: smooth area-weighted normals on the exported copy); obj writes its .mtl and textures, usda/usdc their textures, next to the file} → {path, textures?}",
             always,
             export_mesh
         ),
@@ -1412,6 +1412,7 @@ fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
     };
 
     let output = session.mesh_export_with_normals(path, strp(params, "format"), recompute_normals)?;
+    let overwrite = crate::commands::boolp(params, "overwrite").unwrap_or(false);
     let directory = std::path::Path::new(&output.path).parent().unwrap_or(std::path::Path::new(""));
     let texture_paths: Vec<std::path::PathBuf> = output.textures.iter().map(|(name, _)| directory.join(name)).collect();
     let main_path = std::path::PathBuf::from(&output.path);
@@ -1420,7 +1421,12 @@ fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
         .zip(&output.textures)
         .map(|(file, (_, bytes))| (file.as_path(), bytes.as_slice()))
         .chain(std::iter::once((main_path.as_path(), output.bytes.as_slice())));
-    texturecraft_formats::write_batch_atomic(entries).map_err(|e| bad("file.exportMesh", format!("cannot write {}: {e}", output.path)))?;
+    let write = if output.path != path && !overwrite {
+        texturecraft_formats::write_batch_atomic_no_clobber(entries, &main_path)
+    } else {
+        texturecraft_formats::write_batch_atomic(entries)
+    };
+    write.map_err(|e| bad("file.exportMesh", format!("cannot write {}: {e}", output.path)))?;
 
     let textures = texture_paths.into_iter().map(|file| file.display().to_string()).collect();
     session.log.info("Exporter", format!("Exported mesh to {}", output.path));
@@ -1428,7 +1434,7 @@ fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
 }
 
 /// The mesh formats `file.exportMesh` writes.
-pub const MESH_EXPORT_FORMATS: [&str; 5] = ["obj", "glb", "usda", "usdc", "usdz"];
+pub const MESH_EXPORT_FORMATS: [&str; 6] = ["obj", "glb", "gltf", "usda", "usdc", "usdz"];
 
 /// A mesh export: the mesh file's path (with its extension) and bytes, and (obj, usda, usdc) the
 /// files it references (textures, an OBJ's MTL), by file name, to write next to it.
@@ -1446,8 +1452,9 @@ impl MeshExport {
 }
 
 impl Session {
-    /// The working mesh as a file for `path`, in `format` (obj, glb, usda, usdc, usdz; default:
-    /// from the extension, else OBJ). The extension is appended when it doesn't match.
+    /// The working mesh as a file for `path`, in `format` (obj, glb, gltf, usda, usdc, usdz;
+    /// default: from the extension, else OBJ). `.gltf` and `.glft`, and format `gltf`, write a `.glb`
+    /// by replacing that suffix; otherwise the format extension is appended when it doesn't match.
     pub fn mesh_export(&mut self, path: &str, format: Option<&str>) -> Result<MeshExport> {
         self.mesh_export_with_normals(path, format, false)
     }
@@ -1456,13 +1463,20 @@ impl Session {
     /// exported copy. The project's source and render meshes are never changed.
     pub fn mesh_export_with_normals(&mut self, path: &str, format: Option<&str>, recompute_normals: bool) -> Result<MeshExport> {
         let ext = match format {
+            Some("gltf" | "glft") => "glb".to_string(),
             Some(f) if MESH_EXPORT_FORMATS.contains(&f) => f.to_string(),
             Some(other) => return Err(bad("file.exportMesh", format!("unknown mesh format `{other}` ({})", MESH_EXPORT_FORMATS.join(", ")))),
+            None if ext_of(path) == "gltf" || ext_of(path) == "glft" => "glb".to_string(),
             None if MESH_EXPORT_FORMATS.contains(&ext_of(path).as_str()) => ext_of(path),
             None => "obj".into(),
         };
-        let path = if ext_of(path) == ext { path.to_string() } else { format!("{path}.{ext}") };
-
+        let path = if ext_of(path) == ext {
+            path.to_string()
+        } else if (ext_of(path) == "gltf" || ext_of(path) == "glft") && ext == "glb" {
+            std::path::Path::new(path).with_extension("glb").display().to_string()
+        } else {
+            format!("{path}.{ext}")
+        };
         let (bytes, textures) = match (ext.as_str(), texturecraft_formats::UsdFormat::from_ext(&ext)) {
             ("glb", _) => (self.mesh_glb_bytes_with_normals(recompute_normals)?, Vec::new()),
             (_, Some(format)) => {
@@ -1641,7 +1655,11 @@ f 1/1 2/2 3/3
     #[test]
     fn export_mesh_writes_obj_by_default_and_textured_glb() {
         let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
-        let dir = std::env::temp_dir().join(format!("tc_export_mesh_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "tc_export_mesh_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let base = dir.join("ball").display().to_string();
         let obj = crate::execute(&mut s, "file.exportMesh", &json!({ "path": base })).unwrap();
@@ -1674,6 +1692,22 @@ f 1/1 2/2 3/3
         let reopened = Session::from_mesh_bytes("ball.glb", &bytes, 128, "ball").unwrap();
         assert_eq!(reopened.mesh.triangle_count(), s.mesh.triangle_count());
         assert_eq!(reopened.mesh.materials, s.mesh.materials);
+
+        // Refuses to overwrite an existing rewritten destination unless confirmed, and writes fresh ones.
+        assert!(crate::execute(&mut s, "file.exportMesh", &json!({ "path": dir.join("ball.gltf").display().to_string() })).is_err());
+        assert_eq!(std::fs::read(dir.join("ball.glb")).unwrap(), bytes);
+        let gltf = crate::execute(&mut s, "file.exportMesh", &json!({ "path": dir.join("ball_gltf.gltf").display().to_string() })).unwrap();
+        assert!(gltf["path"].as_str().unwrap().ends_with("ball_gltf.glb"));
+        assert!(std::fs::read(dir.join("ball_gltf.glb")).unwrap().starts_with(b"glTF"));
+        let typo = crate::execute(&mut s, "file.exportMesh", &json!({ "path": dir.join("typed.glft") })).unwrap();
+        assert_eq!(typo["path"], dir.join("typed.glb").to_string_lossy().as_ref());
+        assert!(std::fs::read(dir.join("typed.glb")).unwrap().starts_with(b"glTF"));
+        assert!(!dir.join("typed.glft.obj").exists());
+        let gltf_fmt = crate::execute(&mut s, "file.exportMesh", &json!({ "path": dir.join("ball_fmt").display().to_string(), "format": "gltf" })).unwrap();
+        assert!(gltf_fmt["path"].as_str().unwrap().ends_with("ball_fmt.glb"));
+        assert!(std::path::Path::new(gltf_fmt["path"].as_str().unwrap()).is_file());
+        let overwrite = crate::execute(&mut s, "file.exportMesh", &json!({ "path": dir.join("ball.gltf").display().to_string(), "overwrite": true })).unwrap();
+        assert!(overwrite["path"].as_str().unwrap().ends_with("ball.glb"));
         assert!(crate::execute(&mut s, "file.exportMesh", &json!({ "path": base, "format": "fbx" })).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

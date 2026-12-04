@@ -205,6 +205,23 @@ impl BatchRoot<'_> {
         }
     }
 
+    fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        let result = match self {
+            Self::Ambient => std::fs::hard_link(from, to),
+            Self::Dir(dir) => dir.hard_link(from, dir, to),
+        };
+        result.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                std::io::Error::new(error.kind(), format!("{} already exists", to.display()))
+            } else {
+                error
+            }
+        })?;
+        // The target now names the fully synced staged file; a stale temporary is harmless.
+        let _ = self.remove_file(from);
+        Ok(())
+    }
+
     #[cfg(unix)]
     fn restore_symlink(self, link_target: &std::path::Path, target_path: &std::path::Path) -> std::io::Result<()> {
         match self {
@@ -383,7 +400,23 @@ pub fn write_batch_atomic<'a>(entries: impl IntoIterator<Item = (&'a std::path::
 /// symlink escapes out of the output directory.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_batch_atomic_in_dir<'a>(root: &cap_std::fs::Dir, entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, |_, _| Ok(()))
+    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, None, |_, _| Ok(()))
+}
+
+/// Publish a batch, refusing to replace `protected` at the publication step.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_batch_atomic_no_clobber<'a>(entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>, protected: &std::path::Path) -> Result<()> {
+    write_batch_atomic_with_root(BatchRoot::Ambient, entries, Some(protected), |_, _| Ok(()))
+}
+
+/// Capability-confined variant; callers must enforce their own path and write-authority policy.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_batch_atomic_in_dir_no_clobber<'a>(
+    root: &cap_std::fs::Dir,
+    entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
+    protected: Option<&std::path::Path>,
+) -> Result<()> {
+    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, protected, |_, _| Ok(()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -398,7 +431,7 @@ fn write_batch_atomic_with_hook<'a>(
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
     before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Ambient, entries, before_rename)
+    write_batch_atomic_with_root(BatchRoot::Ambient, entries, None, before_rename)
 }
 
 #[cfg(all(test, unix))]
@@ -407,13 +440,14 @@ pub(crate) fn write_batch_atomic_in_dir_with_hook<'a>(
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
     before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, before_rename)
+    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, None, before_rename)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn write_batch_atomic_with_root<'a>(
     root: BatchRoot<'_>,
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
+    no_clobber: Option<&std::path::Path>,
     mut before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
     // Serialize in-process batch publications so concurrent tasks cannot interleave backups/rollbacks.
@@ -421,6 +455,11 @@ fn write_batch_atomic_with_root<'a>(
     let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let entries: Vec<(&std::path::Path, &[u8])> = entries.into_iter().collect();
+    if let Some(target) = no_clobber
+        && !entries.iter().any(|(path, _)| *path == target)
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "protected output is missing from the batch").into());
+    }
     if entries.is_empty() {
         return Ok(());
     }
@@ -458,7 +497,9 @@ fn write_batch_atomic_with_root<'a>(
     // Single-file writes have no earlier publications to roll back, so rename directly.
     if staged.len() == 1 {
         let (ref temporary_path, target_path, _) = staged[0];
-        if let Err(error) = before_rename(0, target_path).and_then(|()| root.rename(temporary_path, target_path)) {
+        if let Err(error) = before_rename(0, target_path).and_then(|()| {
+            if no_clobber == Some(target_path) { root.publish_new(temporary_path, target_path) } else { root.rename(temporary_path, target_path) }
+        }) {
             let _ = root.remove_file(temporary_path);
             return Err(error.into());
         }
@@ -514,6 +555,13 @@ fn write_batch_atomic_with_root<'a>(
         if let Err(error) = before_rename(index, target_path) {
             return Err(rollback(&mut published, &staged[index..], error));
         }
+        if no_clobber == Some(target_path) {
+            if let Err(error) = root.publish_new(&staged[index].0, target_path) {
+                return Err(rollback(&mut published, &staged[index..], error));
+            }
+            published.push((target_path, expected_bytes, None));
+            continue;
+        }
         let backup = match root.prepare_backup(target_path, &mut reserved) {
             Ok(backup) => backup,
             Err(error) => return Err(rollback(&mut published, &staged[index..], error)),
@@ -540,6 +588,39 @@ fn write_batch_atomic_with_root<'a>(
 #[cfg(test)]
 mod batch_atomic_tests {
     use super::{write_batch_atomic, write_batch_atomic_with_hook};
+
+    #[test]
+    fn protected_primary_refuses_racing_creator_and_rolls_back_sidecars() -> std::io::Result<()> {
+        let directory = std::env::temp_dir().join(format!("tc-batch-no-clobber-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory)?;
+        let root = cap_std::fs::Dir::open_ambient_dir(&directory, cap_std::ambient_authority())?;
+        for confined in [false, true] {
+            let side = directory.join("side.png");
+            let main = directory.join("mesh.glb");
+            std::fs::write(&side, b"old sidecar")?;
+            let _ = std::fs::remove_file(&main);
+            let side_path = if confined { std::path::Path::new("side.png") } else { side.as_path() };
+            let main_path = if confined { std::path::Path::new("mesh.glb") } else { main.as_path() };
+            let kind = if confined { super::BatchRoot::Dir(&root) } else { super::BatchRoot::Ambient };
+            let result = super::write_batch_atomic_with_root(
+                kind,
+                [(side_path, b"new sidecar".as_slice()), (main_path, b"export".as_slice())],
+                Some(main_path),
+                |index, _| {
+                    if index == 1 {
+                        std::fs::write(&main, b"concurrent creator")?;
+                    }
+                    Ok(())
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(&main)?, b"concurrent creator");
+            assert_eq!(std::fs::read(&side)?, b"old sidecar");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+        Ok(())
+    }
 
     #[test]
     fn write_batch_atomic_publishes_nothing_on_failure() -> std::io::Result<()> {

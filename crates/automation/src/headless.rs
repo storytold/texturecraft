@@ -256,18 +256,28 @@ impl Headless {
 
     /// Export the working mesh to `path` (obj, glb, usda, usdc or usdz, from `format` or the
     /// extension); obj writes its .mtl and textures, usda and usdc their textures, next to it.
-    pub fn export_mesh(&mut self, path: &str, format: Option<&str>, recompute_normals: bool) -> Result<Value, AutomationError> {
+    pub fn export_mesh(&mut self, path: &str, format: Option<&str>, overwrite: bool, recompute_normals: bool) -> Result<Value, AutomationError> {
         self.require_project()?;
         let out = self.session.mesh_export_with_normals(path, format, recompute_normals)?;
         let dir = Path::new(&out.path).parent().and_then(|d| d.to_str()).filter(|d| !d.is_empty()).unwrap_or(".");
         self.create_dir_all(dir)?;
-        let mut textures = Vec::new();
-        for (name, bytes) in &out.textures {
-            let file = join(dir, name);
-            self.write(&file, bytes)?;
-            textures.push(file);
+        let textures: Vec<String> = out.textures.iter().map(|(name, _)| join(dir, name)).collect();
+        let mut entries: Vec<(&str, &[u8])> = textures.iter().zip(&out.textures).map(|(file, (_, bytes))| (file.as_str(), bytes.as_slice())).collect();
+        entries.push((&out.path, &out.bytes));
+        let protected = (out.path != path && !overwrite).then_some(out.path.as_str());
+        match &self.fs {
+            Filesystem::Denied => return Err(bad("file access is not granted: start the server with --write-root <dir>")),
+            Filesystem::TrustedLocal => {
+                let batch = entries.iter().map(|(file, bytes)| (Path::new(file), *bytes));
+                let result = if let Some(path) = protected {
+                    texturecraft_formats::write_batch_atomic_no_clobber(batch, Path::new(path))
+                } else {
+                    texturecraft_formats::write_batch_atomic(batch)
+                };
+                result.map_err(|e| AutomationError::Io(format!("cannot write export: {e}")))?;
+            }
+            Filesystem::Workspace(w) => w.write_batch(&entries, protected)?,
         }
-        self.write(&out.path, &out.bytes)?;
         Ok(out.reply(textures))
     }
 
