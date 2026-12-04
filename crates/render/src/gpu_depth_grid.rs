@@ -47,8 +47,10 @@ pub(crate) fn missing_entry() -> [u32; ENTRY_WORDS] {
 /// as the CPU evaluator builds them (compose `EvaluationInputs::projector_depth`); None where a
 /// projection culls nothing. The cache keeps every view this program asks for, then the most
 /// recent others, so a recompile of a program with many culled fills rebuilds nothing.
-pub(crate) fn depth_grids(mesh: &Arc<Mesh>, requests: &[(Projection, Option<FillSymmetry>)]) -> Vec<Option<FillGrids>> {
-    let bounds = mesh.bounds();
+pub(crate) fn depth_grids(mesh: &Arc<Mesh>, bounds: (Vec3, Vec3), requests: &[(Projection, Option<FillSymmetry>)]) -> Vec<Option<FillGrids>> {
+    if requests.is_empty() {
+        return Vec::new();
+    }
     let (center, radius) = mesh_frame(bounds);
     let keys: Vec<Option<ViewKey>> = requests
         .iter()

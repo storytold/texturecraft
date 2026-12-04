@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use texturecraft_compose::{BakedMaps, ImageRes, ImageStore};
 use texturecraft_core::LayerId;
-use texturecraft_geom::{Mesh, UvGBuffer};
+use texturecraft_geom::{Mesh, UvGBuffer, glam::Vec3};
 
 use super::micro_capture::MicroCapture;
 use super::micro_request::MicroRequest;
@@ -54,8 +54,15 @@ impl MicroPlan {
     }
 
     /// The capture programs' surface and bake inputs, as the program's own
-    pub(crate) fn set_surface_inputs(&mut self, mesh: &Arc<Mesh>, gbuf: &Arc<UvGBuffer>, baked: Option<&BakedMaps>) -> Result<(), &'static str> {
-        self.captures.iter_mut().try_for_each(|capture| capture.program.set_surface_inputs(mesh, gbuf, baked))
+    pub(crate) fn set_surface_inputs(
+        &mut self,
+        mesh: &Arc<Mesh>,
+        gbuf: &Arc<UvGBuffer>,
+        baked: Option<&BakedMaps>,
+        bounds: (Vec3, Vec3),
+        partly_covered: bool,
+    ) -> Result<(), &'static str> {
+        self.captures.iter_mut().try_for_each(|capture| capture.program.set_known_surface_inputs(mesh, gbuf, baked, bounds, partly_covered))
     }
 
     /// Resolve the requests' images (an image not loaded reads black, as the CPU's slot does), and

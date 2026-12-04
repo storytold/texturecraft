@@ -869,8 +869,7 @@ impl GpuCompositor {
                 let geometry_start = words.len();
                 words.extend(&program.geometry.words);
                 let offsets = program.tile_patterns.append_words(&mut words, atlas);
-                let mesh = program.surface.as_ref().map(|(mesh, _)| mesh.as_ref());
-                let (images, decals) = program.material_images.append_words(&mut words, atlas, mesh);
+                let (images, decals) = program.material_images.append_words(&mut words, atlas);
 
                 // Side-table words that name an image hold its record offset (`pack_image`)
                 for &(word, image) in &program.image_words {

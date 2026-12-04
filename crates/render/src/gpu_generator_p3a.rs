@@ -16,7 +16,6 @@
 
 use bytemuck::Zeroable;
 use texturecraft_core::{BakedMap, ChannelKind, Generator, GeneratorGrayscale, GeneratorKind, KindControls, Projection, Sampling, Source};
-use texturecraft_geom::Mesh;
 use texturecraft_geom::glam::Vec3;
 
 use super::{ImageUse, Operation, ProceduralInputs, TilePatterns, bind_tile_source, generator_p1, generator_stage, source_operation};
@@ -117,8 +116,7 @@ const EMPTY_IMAGE_SLOT: Source = Source::Uniform([0.0; 3]);
 
 /// Write the mesh's half diagonal over its longest side into the P3a operations that read the
 /// evenly scaled bounds position (`uniform_position_input` in eval.rs)
-pub(super) fn bind_bounds(operations: &mut [Operation], mesh: &Mesh) {
-    let (low, high) = mesh.bounds();
+pub(super) fn bind_bounds(operations: &mut [Operation], (low, high): (Vec3, Vec3)) {
     let radius = ((high - low).length() * 0.5).max(MIN_MESH_RADIUS);
     let longest = (high - low).max_element().max(MIN_BOUNDS_EXTENT);
     let reads_bounds = |op: &Operation| op.ids[1] == GENERATOR_KIND_OPCODE && matches!(op.procedural[0], DISTANCE_KIND | LINEAR_GRADIENT_KIND);
@@ -126,7 +124,7 @@ pub(super) fn bind_bounds(operations: &mut [Operation], mesh: &Mesh) {
         op.uv[0] = radius / longest;
     }
 
-    // P1: the position across the bounds per axis (`bounds_position` in eval.rs), as `low.xyz + position × high.xyz`
+    // P1: the position across the bounds per axis (`bounds_position` in eval.rs), as `low.xyz + position Ã— high.xyz`
     let extent = (high - low).max(Vec3::splat(MIN_BOUNDS_EXTENT));
     let (offset, scale) = (((high - low) * 0.5 / extent).to_array(), (Vec3::splat(radius) / extent).to_array());
     for op in operations.iter_mut().filter(|op| super::generator_p1::reads_bounds(op)) {

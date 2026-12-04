@@ -169,24 +169,35 @@ impl CompositeProgram {
 
     /// Mesh-space projections and generators share the viewport's surface and bake inputs.
     pub fn set_surface_inputs(&mut self, mesh: &Arc<Mesh>, gbuf: &Arc<UvGBuffer>, baked: Option<&BakedMaps>) -> Result<(), &'static str> {
+        self.set_known_surface_inputs(mesh, gbuf, baked, mesh.bounds(), gbuf.tri.contains(&NO_TRI))
+    }
+
+    /// Bind the viewport's already measured bounds and UV coverage when only layer settings changed.
+    pub fn set_known_surface_inputs(
+        &mut self,
+        mesh: &Arc<Mesh>,
+        gbuf: &Arc<UvGBuffer>,
+        baked: Option<&BakedMaps>,
+        bounds: (texturecraft_geom::glam::Vec3, texturecraft_geom::glam::Vec3),
+        partly_covered: bool,
+    ) -> Result<(), &'static str> {
         // P1's projector depth grids, before the atlas reads them
-        self.material_images.set_surface(mesh);
+        self.material_images.set_surface(mesh, bounds);
         if self.needs_surface || !self.geometry.parts.is_empty() {
             self.surface = Some((mesh.clone(), gbuf.clone()));
         }
         self.geometry.resolve(mesh);
 
         // P3a and P1: the mesh's bounds the 3D generators and the generator controls scale their position by
-        generator_p3a::bind_bounds(&mut self.operations, mesh);
+        generator_p3a::bind_bounds(&mut self.operations, bounds);
 
         // P3b: what the whole-map generator fields read
         self.p3b_fields.set_inputs(mesh, gbuf, baked);
 
         // P2: what the micro details read
-        self.micro.set_surface_inputs(mesh, gbuf, baked)?;
+        self.micro.set_surface_inputs(mesh, gbuf, baked, bounds, partly_covered)?;
 
         // Texels no triangle covers keep the channels' defaults, as the CPU leaves them
-        let partly_covered = gbuf.tri.contains(&NO_TRI);
         if self.mask_preview || ((partly_covered || !self.filters.stages.is_empty() || !self.geometry.parts.is_empty()) && self.coverage.is_none()) {
             self.set_coverage(gbuf.clone(), 0);
         }

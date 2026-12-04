@@ -8,6 +8,10 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct SetCompositor {
+    /// Last CPU material revision offered an overview and when its generator preview was queued.
+    pub(super) overview_revision: Option<u64>,
+    pub(super) last_generator_preview: Option<(u64, f64)>,
+    mesh_bounds: crate::viewport_mesh_bounds::ViewportMeshBounds,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) underlay: Option<super::underlay::Underlay>,
     pub(super) current: Option<CompositeKey>,
@@ -272,7 +276,13 @@ impl SetCompositor {
         if let Some(padding) = padding {
             program.set_coverage(padding, texturecraft_engine::session::DISPLAY_PADDING);
         }
-        if let Err(reason) = program.set_surface_inputs(&session.mesh, &cache.gbuf, session.doc.baked.get(&ts)) {
+        if let Err(reason) = program.set_known_surface_inputs(
+            &session.mesh,
+            &cache.gbuf,
+            session.doc.baked.get(&ts),
+            self.mesh_bounds.get(&session.mesh),
+            !cache.dilation.fully_covered(),
+        ) {
             if stroke_id.is_none() {
                 self.rejected = Some((key, reason));
             }

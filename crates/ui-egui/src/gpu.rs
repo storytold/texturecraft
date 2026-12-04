@@ -144,6 +144,10 @@ impl SceneSync {
         for program in &self.prewarm {
             renderer.prewarm_composite(device, program);
         }
+        // A shader that finishes compiling on this frame replaces its temporary overview.
+        if let Some((ts, overview)) = &self.overview {
+            renderer.seed_display(device, queue, *ts, overview.size, &overview.maps);
+        }
         let mut errors = Vec::new();
         let mut waiting = false;
         for CompositeSubmission { ts, program, failed, pending, underlay_drawn } in &self.composites {
@@ -163,9 +167,6 @@ impl SceneSync {
                     }
                 }
             }
-        }
-        if let Some((ts, overview)) = &self.overview {
-            renderer.seed_display(device, queue, *ts, overview.size, &overview.maps);
         }
         for (texture_set, kind, tile_x, tile_y, bytes) in &self.tiles {
             renderer.upload_display_tile(device, queue, *texture_set, *kind, *tile_x, *tile_y, bytes, self.tile_shift);
@@ -286,6 +287,8 @@ const FRAME_BUDGET_MS: f64 = 35.0;
 const MIN_SLICE_MS: f64 = 4.0;
 /// Display tiles converted between budget checks.
 const UPLOAD_CHUNK: usize = 64;
+/// Minimum interval between whole-atlas CPU previews while a generator slider moves.
+const GENERATOR_PREVIEW_INTERVAL_MS: f64 = 100.0;
 /// Estimated GPU upload cost of one display tile (write_texture of one 64×64 tile of one
 /// display kind, measured at ~5.5 µs on a desktop GPU), counted against the frame budget.
 const UPLOAD_MS_PER_TILE: f64 = 0.006;
@@ -518,9 +521,35 @@ impl GpuLink {
 
     fn plan_gpu_composites(&mut self, session: &mut Session, shift: u32, interactive: bool, gpu_quick_mask: bool, out: &mut SceneSync, started: f64) {
         let global_reason = self.gpu_composite_reason(interactive);
+        let busy = self.gpu_composite_pending();
+        // The browser's tile budget uses a fixed clock. Preview throttling needs elapsed time.
+        #[cfg(target_arch = "wasm32")]
+        let preview_time = js_sys::Date::now();
+        #[cfg(not(target_arch = "wasm32"))]
+        let preview_time = started;
+        let selected_generator = |session: &Session| {
+            matches!(session.target, texturecraft_engine::StackTarget::Effect(id)
+            if session.doc.project.effect(id).is_some_and(|(_, effect)| matches!(effect.kind, texturecraft_engine::core::EffectKind::Generator(_))))
+        };
         let mut submitted_stroke = false;
         let mut cpu_changed = false;
         for (ts, state) in self.compositors.iter_mut().enumerate() {
+            let cache = &session.caches[ts];
+            // A slider can produce revisions faster than a full 4K material can render.
+            // Keep the latest revision unsent until the GPU completion callback wakes the view.
+            if busy
+                && global_reason.is_empty()
+                && state.uses_gpu()
+                && !session.stroke_active()
+                && ts == session.ts()
+                && state
+                    .current
+                    .is_some_and(|key| key.mesh == session.mesh_id && key.shift == shift && key.size == cache.size && key.revision != cache.material_revision)
+                && selected_generator(session)
+            {
+                continue;
+            }
+            let was_compiling = state.pending.load(Ordering::Acquire);
             let reason = match state.plan(session, ts, shift, global_reason, None, self.underlay_budget) {
                 Ok(program) => {
                     if let Some(program) = program {
@@ -546,6 +575,27 @@ impl GpuLink {
                     reason
                 }
             };
+            // While detail tiles or a new shader are being prepared, show the current generator
+            // across the atlas. Coalesce slider changes and render each revision at most once.
+            let cache = &session.caches[ts];
+            let revision = cache.material_revision;
+            let edited_on_cpu = !reason.is_empty() && state.overview_revision.is_some_and(|prior| prior != revision);
+            let waiting_for_shader = reason.is_empty() && was_compiling;
+            let wants_preview = (edited_on_cpu || waiting_for_shader)
+                && self.material_start_preview
+                && !interactive
+                && ts == session.ts()
+                && !session.stroke_active()
+                && cache.dirty.len() >= UPLOAD_CHUNK
+                && state.last_generator_preview.is_none_or(|(shown, _)| shown != revision)
+                && selected_generator(session);
+            if !wants_preview {
+                state.overview_revision = Some(revision);
+            } else if state.last_generator_preview.is_none_or(|(_, last)| preview_time - last >= GENERATOR_PREVIEW_INTERVAL_MS) {
+                self.pending_overviews.insert(ts);
+                state.last_generator_preview = Some((revision, preview_time));
+                state.overview_revision = Some(revision);
+            }
             state.reason = reason;
             let (backend, detail) = if !reason.is_empty() {
                 ("CPU", reason)
@@ -805,6 +855,10 @@ impl GpuLink {
         {
             self.sent.entry(ts).or_default().extend(overview.maps.iter().map(|(kind, _)| *kind));
             self.active_overviews.insert(ts);
+            // The overview replaces every displayed tile, including detail from an earlier frame.
+            if uses_cpu(ts) {
+                session.caches[ts].queue_ready_uploads();
+            }
             out.overview = Some((ts, overview));
         }
         if pending > 0 && (out.overview.is_none() || demand.has_brush()) {
@@ -1753,6 +1807,108 @@ pub(crate) mod tests {
                 assert!(frames < 2048);
             }
             println!("{size}: whole material visible on first rendered frame, detail finished after {frames} syncs");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn busy_gpu_skips_superseded_generator_edits() {
+        let mut session = Session::new_project("live edits", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color":[1.0,0.0,0.0]})).unwrap();
+        let id = execute(&mut session, "effect.add.generator", &json!({"generator":"Dirt"})).unwrap()["effect"].clone();
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        let first = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
+        assert_eq!(first.composites.len(), 1);
+        for seed in 20..30 {
+            execute(&mut session, "effect.set", &json!({"effect":id,"seed":seed})).unwrap();
+            let intermediate = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
+            assert!(intermediate.composites.is_empty());
+        }
+        drop(first);
+        let final_scene = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
+        assert_eq!(final_scene.composites.len(), 1);
+        assert_eq!(link.compositors[0].current.unwrap().revision, session.caches[0].material_revision);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_generator_waiting_for_a_shader_gets_one_overview() {
+        let mut session = Session::new_project("shader preview", primitives::plane(1.0, 1), "builtin:plane", None, 1024).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color":[1.0,0.0,0.0]})).unwrap();
+        execute(&mut session, "effect.add.generator", &json!({"generator":"Direction"})).unwrap();
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        let initial = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
+        assert!(initial.overview.is_none());
+        drop(initial);
+        for retry in 0..2 {
+            link.compositors[0].pending.store(true, Ordering::Release);
+            let scene = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
+            assert_eq!(scene.overview.is_some(), retry == 0);
+            assert_eq!(scene.composites.len(), 1);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cpu_generator_edits_show_the_new_material_before_detail_finishes() {
+        use std::time::Instant;
+        use texturecraft_render::{Shade, ViewKind, headless::Headless};
+        let Ok(mut headless) = Headless::for_tests() else { return };
+        for kind in ["AmbientOcclusion", "Dirt", "Direction"] {
+            let mut session = Session::new_project("generator preview", primitives::plane(1.0, 1), "builtin:plane", None, 1024).unwrap();
+            execute(&mut session, "layer.add.fill", &json!({"color":[1.0, 0.0, 0.0]})).unwrap();
+            let effect = execute(&mut session, "effect.add.generator", &json!({"generator":kind})).unwrap()["effect"].clone();
+            let mut link = link();
+            let frame = Frame {
+                view_id: 2,
+                size: [128, 128],
+                kind: ViewKind::Uv { ts: 0, zoom: 1.0 / 0.92, pan: [0.0; 2], rotation: 0.0 },
+                camera: session.camera,
+                shade: Shade { view_mode: 1, channel: 0, ..Default::default() },
+                visible: vec![true],
+                overlay: vec![],
+            };
+            let mut previews = Vec::new();
+            for (edit, enabled, invert) in [(false, false, false), (true, false, true), (true, true, false)] {
+                link.material_start_preview = enabled;
+                let start = Instant::now();
+                if edit {
+                    execute(&mut session, "effect.set", &json!({"effect":effect,"invert":invert})).unwrap();
+                }
+                for step in 0..2048 {
+                    let scene = link.sync(&mut session, None, None, 0, FRAME_BUDGET_MS);
+                    if let Some((mesh, id)) = &scene.mesh {
+                        headless.renderer.set_mesh(&headless.device, &headless.queue, mesh, *id);
+                    }
+                    let (reset, _, _) = scene.apply_display(&mut headless.renderer, &headless.device, &headless.queue);
+                    record_recreated_uploads(&mut link.recreated.lock().unwrap(), &reset, &scene);
+                    let ready = session.pending_tiles() == 0 && session.caches[0].upload.is_empty();
+                    if step == 0 && enabled {
+                        assert!(scene.overview.is_some() && !ready, "expected a whole-atlas preview on the first frame for {kind}");
+                    }
+                    if (enabled && step == 0) || ready {
+                        let (width, height, rgba) = headless.render(&frame).unwrap();
+                        let center = ((height / 2 * width + width / 2) * 4) as usize;
+                        previews.push(rgba[center..center + 3].to_vec());
+                        if edit {
+                            println!(
+                                "{kind}, overview {enabled}, full detail {ready}: {:.1} ms to read back the viewport",
+                                start.elapsed().as_secs_f64() * 1000.0
+                            );
+                        }
+                    }
+                    if ready {
+                        break;
+                    }
+                    assert!(step < 2047);
+                }
+            }
+            assert_ne!(previews[0], previews[1], "the generator edit must be visible for {kind}");
+            // A low-resolution texel averages a larger patch of Dirt's procedural grunge.
+            assert!(previews[2].iter().zip(&previews[0]).all(|(a, b)| a.abs_diff(*b) <= 6), "unexpected preview color for {kind}: {previews:?}");
+            assert_eq!(previews[0], previews[3], "the restored full-resolution material for {kind}");
         }
     }
 
