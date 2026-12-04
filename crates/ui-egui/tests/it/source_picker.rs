@@ -87,6 +87,21 @@ fn a_procedural_tile_sets_the_channel_and_closes_the_picker() {
     assert_eq!(source(&harness, layer, Channel::Roughness), Source::uniform_of(Channel::Roughness));
 }
 
+/// The Alphas group offers only the alphas on the shelf: a search for a retired one finds no tile, a kept one is still offered
+#[test]
+fn the_alphas_group_leaves_out_retired_alphas() {
+    let offered = |id: &str| {
+        let label = texturecraft_engine::paint::alphas::find(id).unwrap_or_else(|| panic!("{id} is in the library")).label.clone();
+        let (mut harness, _) = app_with_fill(|_, _| {});
+        click_slot(&mut harness, "Roughness");
+        type_search(&mut harness, &label);
+        harness.query_by_role_and_label(Role::ListBoxOption, &label).is_some()
+    };
+
+    assert!(!offered("letter_q"), "a retired alpha is not offered");
+    assert!(offered("round_soft"), "a kept alpha is");
+}
+
 #[test]
 fn an_alpha_from_the_search_becomes_the_channels_source() {
     let (mut harness, layer) = app_with_fill(|_, _| {});
@@ -103,15 +118,15 @@ fn an_alpha_from_the_search_becomes_the_channels_source() {
 
     type_search(&mut harness, "crack");
 
-    click_tile(&mut harness, "Cracks");
+    click_tile(&mut harness, "Crack plates");
     let Source::Image { name, .. } = source(&harness, layer, Channel::Roughness) else { panic!("an alpha is read as an image") };
-    assert_eq!(texturecraft_engine::fill_alpha::library_alpha_of(&name).map(|alpha| alpha.label.as_str()), Some("Cracks"));
+    assert_eq!(texturecraft_engine::fill_alpha::library_alpha_of(&name).map(|alpha| alpha.label.as_str()), Some("Crack plates"));
 }
 
 #[test]
 fn the_picker_opens_on_the_current_sources_tab_scrolled_to_it() {
     let (mut harness, layer) = app_with_fill(|session, layer| {
-        let stencil = json!({"layer": layer.0, "channel": "roughness", "alpha": "letter_z"});
+        let stencil = json!({"layer": layer.0, "channel": "roughness", "alpha": "seam_stitches"});
         texturecraft_engine::execute(session, "layer.fill.set", &stencil).unwrap();
     });
 
@@ -120,11 +135,11 @@ fn the_picker_opens_on_the_current_sources_tab_scrolled_to_it() {
     click_slot(&mut harness, "Roughness");
     harness.run_steps(SCROLL_FRAMES);
 
-    // The last alpha sits far below the picker's first rows; it shows, outlined as the current
-    let tile = harness.get_by_role_and_label(Role::ListBoxOption, "Stencil Z");
+    // The last shelf alpha sits far below the picker's first rows; it shows, outlined as the current
+    let tile = harness.get_by_role_and_label(Role::ListBoxOption, "Seam stitches");
     assert_eq!(tile.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "the current tile is outlined");
 
-    let picker = picker_rect(&harness, "Stencil Z");
+    let picker = picker_rect(&harness, "Seam stitches");
     assert!(picker.contains_rect(tile.rect()), "the current tile is scrolled into view: {:?} in {picker:?}", tile.rect());
 }
 

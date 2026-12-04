@@ -110,6 +110,22 @@ fn bitmap_opens_the_texture_picker_and_adds_the_mask_only_once_one_is_picked() {
     assert!(matches!(kinds.as_slice(), [EffectKind::Fill { source: Source::Image { name: read, .. }, .. }] if *read == name), "{kinds:?}");
 }
 
+/// The Bitmap picker offers only the alphas on the shelf: a search for a retired one finds no tile
+#[test]
+fn the_bitmap_picker_leaves_out_retired_alphas() {
+    let tiles = |label: &str| {
+        let (mut harness, _) = app();
+        pick(&mut harness, "Add mask", "Bitmap");
+        harness.event(egui::Event::Text(label.to_owned()));
+        harness.run_steps(SETTLE_FRAMES);
+        harness.query_all_by_label(label).count()
+    };
+    let label = |id: &str| alphas::find(id).unwrap_or_else(|| panic!("{id} is in the library")).label.clone();
+
+    assert_eq!(tiles(&label("letter_a")), 0, "a retired alpha has no tile");
+    assert!(tiles(&label("round_soft")) > 0, "a kept alpha has one");
+}
+
 /// The Bitmap picker belongs to the layer that opened it: when an agent selects another layer it closes, and a click where its tile was masks neither
 #[test]
 fn the_bitmap_picker_closes_when_the_selection_moves_and_masks_no_other_layer() {

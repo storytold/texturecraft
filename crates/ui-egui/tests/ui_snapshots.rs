@@ -1942,8 +1942,8 @@ fn source_picker_snapshots() {
     };
     shot(&mut harness, json!({"color": [0.45, 0.13, 0.05]}), Some("Grunge"), None, "source-picker-top");
     shot(&mut harness, json!({"image": rust}), Some("Import..."), None, "source-picker-textures");
-    shot(&mut harness, json!({"alpha": "scratches"}), Some("Cracks"), None, "source-picker-alphas");
-    shot(&mut harness, json!({"alpha": "letter_y"}), None, None, "source-picker-end");
+    shot(&mut harness, json!({"alpha": "scratch_field"}), Some("Crack plates"), None, "source-picker-alphas");
+    shot(&mut harness, json!({"alpha": "seam_stitches"}), None, None, "source-picker-end");
     shot(&mut harness, json!({"color": [0.45, 0.13, 0.05]}), None, Some("scr"), "source-picker-search");
 
     // Anchor points on the Roughness slot, scrolled into view first

@@ -18,6 +18,7 @@ const NARROW_WINDOW: egui::Vec2 = egui::vec2(1100.0, 1032.0);
 const MATERIALS_TYPE: usize = 0;
 const SMART_MASKS_TYPE: usize = 2;
 const BRUSHES_TYPE: usize = 4;
+const ALPHAS_TYPE: usize = 5;
 const ENVIRONMENTS_TYPE: usize = 7;
 /// The type row with no type picked: every type shows
 const EVERY_TYPE: usize = 8;
@@ -333,6 +334,22 @@ fn brush_management_follows_the_shelf_type_folder_and_search() {
     harness.state_mut().ui.shelf_tab = MATERIALS_TYPE;
     harness.run_steps(2);
     assert!(harness.query_by_label("Save current brush").is_none());
+}
+
+/// The Alphas type lists only the alphas on the shelf: a search for a retired one finds no tile, a kept one finds its tile
+#[test]
+fn the_alphas_type_leaves_out_retired_alphas() {
+    let tiles = |id: &str| {
+        let label = texturecraft_engine::paint::alphas::find(id).unwrap_or_else(|| panic!("{id} is in the library")).label.clone();
+        let mut harness = shelf(REFERENCE_WINDOW);
+        harness.state_mut().ui.shelf_tab = ALPHAS_TYPE;
+        harness.state_mut().ui.shelf_filter = label.clone();
+        harness.run_steps(3);
+        harness.query_all_by_label(&label).count()
+    };
+
+    assert_eq!(tiles("letter_q"), 0, "a retired alpha has no tile");
+    assert!(tiles("round_soft") > 0, "a kept alpha has one");
 }
 
 #[test]

@@ -508,8 +508,7 @@ pub(crate) fn bitmap_picker(app: &mut TextureCraftApp, anchor: &Response, popup:
 fn bitmap_tabs(session: &Session) -> Vec<PickerTab<BitmapChoice>> {
     let tile = |id, label: &str, caption, picture| ResourcePickerItem { id, label: label.to_owned(), caption, picture };
     let textures = ResourcePickerItem::textures(session, BitmapChoice::Import, |name| BitmapChoice::Image(name.to_owned()));
-    let alphas = alphas::library()
-        .iter()
+    let alphas = alphas::shelf()
         .map(|alpha| tile(BitmapChoice::Alpha(alpha.id.as_str()), tr(&alpha.label), Some(tr(alpha.category)), TilePicture::Alpha(alpha)))
         .collect();
     let groups = vec![PickerGroup { header: Some(tr("Textures")), items: textures }, PickerGroup { header: Some(tr("Alphas")), items: alphas }];

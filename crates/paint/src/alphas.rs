@@ -15,6 +15,10 @@ pub use crate::alpha_option::AlphaOption;
 
 use crate::brush::smoothstep;
 
+mod hard_surface;
+mod shapes;
+mod stamp;
+
 /// Size in pixels of the finest mip level.
 pub const BASE: usize = 512;
 /// Size of the coarsest mip level.
@@ -61,6 +65,8 @@ pub struct LibraryAlpha {
     maker: Maker,
     options: &'static [AlphaOption],
     image: OnceLock<Arc<AlphaImage>>,
+    /// Replaced or dropped: off the shelf and the pickers, still found by id and label so saved brushes and fills keep drawing
+    retired: bool,
 }
 
 /// Bound the pixel buffer and supersampling work for a single alpha render
@@ -70,6 +76,11 @@ const MAX_SAMPLES_PER_AXIS: usize = 4;
 impl LibraryAlpha {
     pub fn options(&self) -> &'static [AlphaOption] {
         self.options
+    }
+
+    /// Whether the shelf and the pickers offer this alpha (see [`shelf`])
+    pub fn on_shelf(&self) -> bool {
+        !self.retired
     }
 
     /// Keep only this alpha's valid non-default settings.
@@ -212,8 +223,16 @@ impl AlphaImage {
 }
 
 static LIBRARY: LazyLock<Vec<LibraryAlpha>> = LazyLock::new(|| {
-    let entry = |id: String, label: String, category, options, maker| LibraryAlpha { id, label, category, maker, options, image: OnceLock::new() };
-    let shapes = SHAPES.iter().map(|&(id, label, cat, options, make)| entry(id.into(), label.into(), cat, options, Maker::Shape(make)));
+    let entry = |id: String, label: String, category, options, maker| {
+        let retired = matches!(maker, Maker::Glyph(_)) || RETIRED.contains(&id.as_str());
+        LibraryAlpha { id, label, category, maker, options, image: OnceLock::new(), retired }
+    };
+    let shapes = SHAPES
+        .iter()
+        .chain(shapes::SHAPES)
+        .chain(hard_surface::SHAPES)
+        .chain(stamp::FAMILIES.iter().flat_map(|family| family.iter()))
+        .map(|&(id, label, cat, options, make)| entry(id.into(), label.into(), cat, options, Maker::Shape(make)));
     let glyphs = GLYPHS
         .iter()
         .map(|&(c, strokes)| entry(format!("letter_{}", c.to_ascii_lowercase()), format!("Stencil {c}"), LETTERS, &[THICKNESS], Maker::Glyph(strokes)));
@@ -224,6 +243,45 @@ static LIBRARY: LazyLock<Vec<LibraryAlpha>> = LazyLock::new(|| {
 pub fn library() -> &'static [LibraryAlpha] {
     &LIBRARY
 }
+
+/// The alphas the shelf and the pickers offer: [`library`] without the retired ones, grouped by category in first-appearance order
+pub fn shelf() -> impl Iterator<Item = &'static LibraryAlpha> {
+    SHELF.iter().copied()
+}
+
+static SHELF: LazyLock<Vec<&'static LibraryAlpha>> = LazyLock::new(|| {
+    let mut categories: Vec<&str> = Vec::new();
+    for alpha in library() {
+        if !categories.contains(&alpha.category) {
+            categories.push(alpha.category);
+        }
+    }
+    let mut shelf: Vec<&LibraryAlpha> = library().iter().filter(|alpha| alpha.on_shelf()).collect();
+    shelf.sort_by_key(|alpha| categories.iter().position(|&category| category == alpha.category));
+    shelf
+});
+
+/// Alphas taken off the shelf, replaced by a newer look or dropped; every stencil letter is retired too. They still load by id and label
+const RETIRED: [&str; 18] = [
+    "speckle",
+    "leaf",
+    "fabric",
+    "bricks",
+    "star_5",
+    "star_6",
+    "rivet",
+    "bolt_head",
+    "screw_slot",
+    "screw_cross",
+    "vent",
+    "chips",
+    "grunge_spots",
+    "fur",
+    "scratches",
+    "splatter",
+    "cracks",
+    "stitches",
+];
 
 /// A library alpha by id or label (case, spaces, `_` and `-` ignored).
 pub fn find(name: &str) -> Option<&'static LibraryAlpha> {
@@ -771,6 +829,36 @@ mod tests {
     }
 
     #[test]
+    fn the_shelf_keeps_each_category_together() {
+        // A picker draws a caption where the category changes, so a category split in two runs shows its caption twice
+        let mut runs: Vec<&str> = Vec::new();
+        for alpha in shelf() {
+            if runs.last() != Some(&alpha.category) {
+                assert!(!runs.contains(&alpha.category), "{} comes back after {runs:?}", alpha.category);
+                runs.push(alpha.category);
+            }
+        }
+        assert!(runs.len() > 1);
+    }
+
+    #[test]
+    fn retired_alphas_leave_the_shelf_but_still_load() {
+        let on_shelf = |id: &str| shelf().any(|alpha| alpha.id == id);
+        for id in ["speckle", "letter_a", "letter_7"] {
+            assert!(!on_shelf(id), "{id} is retired");
+            let alpha = find(id).unwrap_or_else(|| panic!("{id} still loads"));
+            assert!(find(&alpha.label).is_some_and(|found| found.id == id), "{id} is still found by its label");
+        }
+        assert!(on_shelf("round_soft") && on_shelf("sponge"), "the kept alphas stay");
+        assert!(shelf().count() < library().len());
+
+        // A misspelt retired id would leave the alpha it meant on the shelf
+        for id in RETIRED {
+            assert!(find(id).is_some_and(|alpha| alpha.id == id && !on_shelf(id)), "{id} is a library alpha, taken off the shelf");
+        }
+    }
+
+    #[test]
     fn levels_follow_the_stamp_size() {
         let img = find("round_hard").map(LibraryAlpha::image).unwrap();
         assert_eq!(img.level_for(f32::INFINITY), 0);
@@ -791,7 +879,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_library_sampling() {
-        let img = find("scratches").map(LibraryAlpha::image).unwrap();
+        let img = find("scratch_field").map(LibraryAlpha::image).unwrap();
         let t = std::time::Instant::now();
         let mut sum = 0.0;
         for i in 0..4_000_000u32 {

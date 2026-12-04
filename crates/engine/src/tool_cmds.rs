@@ -47,14 +47,14 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             brush
         ),
-        cmd!("alpha.list", "List brush alphas", [], None, "{} — procedural alphas and the built-in library", always, |_, _| Ok(json!({
+        cmd!("alpha.list", "List brush alphas", [], None, "{} — procedural alphas and the library (onShelf false: retired)", always, |_, _| Ok(json!({
             "procedural": BrushAlpha::ALL.map(BrushAlpha::label),
             "library": alphas::library().iter().map(|alpha| {
                 let parameters: Vec<_> = alpha.options().iter().map(|option| json!({
                     "name": option.control.key(), "label": option.label, "min": option.minimum, "max": option.maximum,
                     "default": option.default, "integer": option.control.whole_number(),
                 })).collect();
-                json!({"id": alpha.id, "label": alpha.label, "category": alpha.category, "parameters": parameters})
+                json!({"id": alpha.id, "label": alpha.label, "category": alpha.category, "onShelf": alpha.on_shelf(), "parameters": parameters})
             }).collect::<Vec<_>>(),
         }))),
         cmd!(

@@ -99,7 +99,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Splatter",
         category: GRUNGE,
         recipe: |b| {
-            library(b, "splatter");
+            library(b, "round_splash");
             (b.jitter_angle, b.jitter_size, b.jitter_position, b.spacing) = (1.0, 0.5, 1.5, 1.2);
         },
     },
@@ -108,7 +108,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Scratches",
         category: GRUNGE,
         recipe: |b| {
-            library(b, "scratches");
+            library(b, "scratch_field");
             (b.follow_path, b.jitter_angle, b.spacing) = (true, 0.1, 0.5);
         },
     },
@@ -117,7 +117,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Chips",
         category: GRUNGE,
         recipe: |b| {
-            library(b, "chips");
+            library(b, "paint_chips");
             (b.jitter_angle, b.jitter_size, b.jitter_position, b.spacing) = (1.0, 0.5, 1.0, 0.8);
         },
     },
@@ -126,7 +126,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Cracks",
         category: GRUNGE,
         recipe: |b| {
-            library(b, "cracks");
+            library(b, "crack_plates");
             (b.jitter_angle, b.spacing) = (1.0, 0.9);
         },
     },
@@ -135,7 +135,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Stars",
         category: DETAIL,
         recipe: |b| {
-            library(b, "star_5");
+            library(b, "star_pointed");
             (b.jitter_size, b.jitter_angle, b.jitter_position, b.spacing) = (0.6, 1.0, 2.0, 1.5);
         },
     },
@@ -144,7 +144,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Stitches",
         category: DETAIL,
         recipe: |b| {
-            library(b, "stitches");
+            library(b, "seam_stitches");
             (b.follow_path, b.spacing) = (true, 0.9);
         },
     },
@@ -153,7 +153,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Rivets",
         category: DETAIL,
         recipe: |b| {
-            library(b, "rivet");
+            library(b, "screw_round");
             b.spacing = 2.0;
         },
     },
@@ -162,7 +162,7 @@ pub const PRESETS: [BrushPreset; 17] = [
         label: "Fur",
         category: DETAIL,
         recipe: |b| {
-            library(b, "fur");
+            library(b, "fur_tuft");
             (b.follow_path, b.jitter_angle, b.spacing) = (true, 0.15, 0.3);
         },
     },
@@ -194,7 +194,7 @@ mod tests {
             assert_eq!(b, b.sanitized(), "{}", p.id);
             assert_eq!((b.size, b.lazy, b.backface_culling, b.alpha_image.as_deref()), (0.1, 12.0, false, None), "{}", p.id);
             if let Some(id) = &b.alpha_library {
-                assert!(crate::alphas::find(id).is_some(), "{}: library alpha {id}", p.id);
+                assert!(crate::alphas::find(id).is_some_and(|alpha| alpha.on_shelf()), "{}: library alpha {id} on the shelf", p.id);
             }
             assert_eq!(find_preset(p.label).map(|f| f.id), Some(p.id));
         }

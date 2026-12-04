@@ -141,8 +141,7 @@ fn alpha_tabs(session: &Session, hardness: f32) -> Vec<PickerTab<AlphaChoice>> {
             picture: TilePicture::Shape(shape, hardness),
         })
         .collect();
-    let library = alphas::library()
-        .iter()
+    let library = alphas::shelf()
         .map(|alpha| ResourcePickerItem {
             id: AlphaChoice::Library(alpha.id.as_str()),
             label: tr(&alpha.label).to_owned(),

@@ -60,7 +60,7 @@ impl ShelfEntry {
             .chain(SMART_MASKS.iter().map(ShelfEntry::SmartMask))
             .chain(FILTERS.iter().map(ShelfEntry::Filter))
             .chain(PRESETS.iter().map(ShelfEntry::Brush))
-            .chain(alphas::library().iter().map(ShelfEntry::Alpha))
+            .chain(alphas::shelf().map(ShelfEntry::Alpha))
             .chain(ProceduralKind::ALL.into_iter().map(ShelfEntry::Procedural))
             .chain(ENVIRONMENTS.into_iter().map(ShelfEntry::Environment));
         let saved = app.session.brush_presets.list.iter().enumerate().map(|(index, preset)| ShelfEntry::SavedBrush {

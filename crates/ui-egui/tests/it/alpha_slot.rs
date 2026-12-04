@@ -94,6 +94,22 @@ fn the_picker_offers_the_library_alphas() {
     assert!(harness.query_by_role_and_label(Role::ComboBox, &alpha.label).is_some(), "the slot shows the library alpha");
 }
 
+/// A search for a retired alpha finds nothing in the picker, while a kept one is still offered
+#[test]
+fn the_picker_leaves_out_retired_alphas() {
+    let offered = |label: &str| {
+        let mut harness = app_with_brush(BrushSettings::default());
+        click(&mut harness, Role::ComboBox, "Round");
+        harness.event(egui::Event::Text(label.to_owned()));
+        harness.run_steps(SLOT_CLICK_FRAMES);
+        harness.query_by_role_and_label(Role::ListBoxOption, label).is_some()
+    };
+    let label = |id: &str| alphas::find(id).unwrap_or_else(|| panic!("{id} is in the library")).label.clone();
+
+    assert!(!offered(&label("speckle")), "a retired alpha is not offered");
+    assert!(offered(&label("scratch_field")), "a kept alpha is");
+}
+
 #[test]
 fn roundness_shows_only_for_the_round_shape() {
     let roundness = |harness: &Harness<'_, TextureCraftApp>| harness.query_all_by_role_and_label(Role::Slider, "Roundness").count();

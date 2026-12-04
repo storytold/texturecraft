@@ -342,8 +342,7 @@ pub(crate) fn source_tabs(session: &Session, anchors: &[(LayerId, String)], unif
     let mut resources =
         vec![PickerGroup { header: Some(tr("Procedurals")), items: procedurals }, PickerGroup { header: Some(tr("Textures")), items: textures }];
     if include_alphas {
-        let items = alphas::library()
-            .iter()
+        let items = alphas::shelf()
             .map(|alpha| tile(SourceChoice::Alpha(alpha.id.as_str()), tr(&alpha.label), Some(tr(alpha.category)), TilePicture::Alpha(alpha)))
             .collect();
         resources.push(PickerGroup { header: Some(tr("Alphas")), items });
