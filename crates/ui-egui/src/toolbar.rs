@@ -45,7 +45,8 @@ pub fn paint_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         card(ui, &tokens, egui::Margin { bottom: GUTTER, ..Default::default() }, BAR_PADDING, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let button_size = ui.spacing().interact_size.y;
-                let mode_width = 3.0 * button_size + 2.0 * BAR_SPACING;
+                // The three mode buttons and the pause button
+                let mode_width = 4.0 * button_size + 3.0 * BAR_SPACING;
                 let separator_width = BAR_SEPARATOR_WIDTH + 2.0 * BAR_SPACING;
 
                 // Leave room for both scroll arrows and at least one button of content
@@ -53,7 +54,13 @@ pub fn paint_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 let scroll_views =
                     ui.available_width() < mode_width + view_buttons_width(button_size, BAR_SPACING) + 2.0 * separator_width + minimum_strip_width;
                 ui.spacing_mut().item_spacing.x = if scroll_views { COMPACT_BAR_SPACING } else { BAR_SPACING };
+
+                // Too narrow for the arrows beside four buttons: the pause button scrolls with the painting controls, at their end
+                let scroll_pause = app.ui.mode == Mode::Painting && ui.available_width() < mode_width + separator_width + minimum_strip_width;
                 mode_buttons(app, ui);
+                if !scroll_pause {
+                    pause_button(app, ui);
+                }
 
                 if app.ui.mode != Mode::Painting {
                     return;
@@ -70,7 +77,7 @@ pub fn paint_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    scrolling_tool_controls(app, ui, &tokens, scroll_views, warp_target, tool_usable);
+                    scrolling_tool_controls(app, ui, &tokens, (scroll_views, scroll_pause), warp_target, tool_usable);
                 });
             });
         });
@@ -205,7 +212,7 @@ fn scrolling_tool_controls(
     app: &mut TextureCraftApp,
     ui: &mut egui::Ui,
     tokens: &Tokens,
-    scroll_views: bool,
+    (scroll_views, scroll_pause): (bool, bool),
     warp_target: Option<WarpTarget>,
     tool_usable: bool,
 ) {
@@ -246,6 +253,10 @@ fn scrolling_tool_controls(
                         }
                         let size = vec2(view_buttons_width(button_size, ui.spacing().item_spacing.x), ui.available_height());
                         ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| view_buttons(app, ui));
+                    }
+                    if scroll_pause {
+                        ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_WIDTH));
+                        pause_button(app, ui);
                     }
                 });
             })
@@ -384,6 +395,21 @@ fn mode_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         if button.clicked() {
             crate::menus::invoke(app, &ui.ctx().clone(), command);
         }
+    }
+}
+
+/// The reference's tooltip text of Pause Engine Computation, after its name
+const PAUSE_ENGINE_TIP: &str = n_("When the engine is paused, textures are not computed or updated in the layer stack or the viewport.");
+
+/// Pause Engine Computation: a toggle that shows the paused state. It needs no project, so it works on the blank screen too
+fn pause_button(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
+    const COMMAND: &str = "ui.pauseEngine";
+    let button_size = ui.spacing().interact_size.y;
+    let label = tip(&app.ui.keymap, tr("Pause Engine Computation"), COMMAND);
+    let paused = app.ui.engine_paused;
+    let button = icon_button_without_tooltip(ui, ic::PAUSE, &label, paused, button_size).on_hover_text(format!("{label}\n{}", tr(PAUSE_ENGINE_TIP)));
+    if button.clicked() {
+        crate::menus::invoke(app, &ui.ctx().clone(), COMMAND);
     }
 }
 

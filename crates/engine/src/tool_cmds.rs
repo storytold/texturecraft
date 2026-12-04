@@ -608,7 +608,7 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     let points = points_param("tool.stroke", p, "points")?.ok_or_else(|| bad("tool.stroke", "`points` must be an array of [x, y]"))?;
     let vp = viewport_of(s, p);
     let stamps = s.stroke_points(&points, vp)?;
-    s.update();
+    s.update_display();
     Ok(json!({ "stamps": stamps }))
 }
 
@@ -616,7 +616,7 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
     if session.tool.tool == Tool::PolygonFill
         && let Some(triangles) = polygon_fill_click(session, params)?
     {
-        session.update();
+        session.update_display();
         return Ok(json!({ "triangles": triangles }));
     }
 
@@ -633,7 +633,7 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
         Tool::GeometryMask => crate::instance_cmds::toggle_part_at(session, point, viewport)?,
         _ => json!({ "stamps": session.stroke_points(&[point], viewport)? }),
     };
-    session.update();
+    session.update_display();
     Ok(out)
 }
 
@@ -657,6 +657,6 @@ fn polygon_fill_click(session: &mut Session, params: &Value) -> Result<Option<us
 fn stroke_uv(s: &mut Session, p: &Value) -> Result<Value> {
     let points = points_param("tool.strokeUv", p, "points")?.ok_or_else(|| bad("tool.strokeUv", "`points` must be an array of [u, v]"))?;
     let tiles = s.stroke_uv_points(&points)?;
-    s.update();
+    s.update_display();
     Ok(json!({ "tiles": tiles }))
 }

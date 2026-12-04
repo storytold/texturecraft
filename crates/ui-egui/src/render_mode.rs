@@ -456,7 +456,8 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
 /// Advance the CPU render and keep the last completed image visible during restarts.
 fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     let ctx = ui.ctx().clone();
-    if !prepare_cpu_materials(&mut app.session, false) {
+    // A paused engine traces the composites as they are
+    if !app.ui.engine_paused && !prepare_cpu_materials(&mut app.session, false) {
         app.render.job = None;
         paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
         ctx.request_repaint();
@@ -530,7 +531,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         return false;
     }
 
-    if app.session.doc.project.display.displacement && !prepare_cpu_materials(&mut app.session, true) {
+    if app.session.doc.project.display.displacement && !app.ui.engine_paused && !prepare_cpu_materials(&mut app.session, true) {
         let shown = app.render.gpu.as_ref().filter(|view| view.has_image).map(|view| view.held.unwrap_or(view.texture));
         paint(ui, rect, shown);
         ui.ctx().request_repaint();

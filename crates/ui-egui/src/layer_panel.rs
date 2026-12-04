@@ -48,6 +48,8 @@ pub struct LayerPanel {
     /// The selected layer the panel last drew, and the one whose row scrolls into view because the selection moved to it (a pick on the mesh, a command)
     shown_selection: Option<LayerId>,
     pub(crate) reveal: Option<LayerId>,
+    /// Pause Engine Computation: pictures keep what they show and no new ones render until it is turned off
+    pub(crate) paused: bool,
 }
 
 /// How soon to look again for pictures still rendering (milliseconds)
@@ -77,7 +79,9 @@ impl LayerPanel {
         if !self.pictures_begun {
             self.pictures_begun = true;
             self.frame += 1;
-            self.service.begin_frame(session, now);
+            if !self.paused {
+                self.service.begin_frame(session, now);
+            }
         }
     }
 
@@ -111,7 +115,7 @@ impl LayerPanel {
             return;
         }
 
-        if self.service.poll(session) {
+        if !self.paused && self.service.poll(session) {
             ctx.request_repaint_after(Duration::from_millis(POLL_INTERVAL_MS));
         }
         if self.textures.len() > CACHE_ENTRIES * 2 {
@@ -168,6 +172,30 @@ mod tests {
         });
 
         assert!(picture.is_some(), "the picture renders without the Layers panel");
+    }
+
+    #[test]
+    fn a_paused_engine_renders_no_picture_until_it_resumes() {
+        // Long enough for the render worker on a busy machine
+        const ATTEMPTS: usize = 500;
+        const PAUSED_FRAMES: usize = 20;
+        const WAIT: Duration = Duration::from_millis(10);
+        let session = Session::new_project("thumb", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let target = ThumbTarget::Content { layer: session.selected_layer().unwrap(), channel: Channel::BaseColor };
+        let context = Context::default();
+        let mut panel = LayerPanel { paused: true, ..LayerPanel::default() };
+        let frame = |panel: &mut LayerPanel| {
+            let picture = panel.texture_outside(&context, &session, target);
+            panel.end(&context, &session);
+            if picture.is_none() {
+                std::thread::sleep(WAIT);
+            }
+            picture
+        };
+
+        assert!((0..PAUSED_FRAMES).all(|_| frame(&mut panel).is_none()), "nothing renders while paused");
+        panel.paused = false;
+        assert!((0..ATTEMPTS).any(|_| frame(&mut panel).is_some()), "resuming renders the picture");
     }
 
     #[test]

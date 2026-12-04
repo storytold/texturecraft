@@ -266,6 +266,9 @@ pub struct GpuLink {
     brush_device: Option<Arc<dyn brush_device::BrushDevice>>,
     pub(crate) prefer_gpu_layers: bool,
     pub(crate) material_start_preview: bool,
+    /// Pause Engine Computation: no layer compositing, display tile upload or mask view runs, so edits wait in the
+    /// dirty tiles and changed revisions until it is turned off
+    pub(crate) paused: bool,
     compositors: Vec<SetCompositor>,
     underlay_budget: u64,
     mask_preview: Option<MaskPreview>,
@@ -374,6 +377,7 @@ pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
         brush_device: Some(Arc::new(ViewportBrushDevice(rs.clone()))),
         prefer_gpu_layers: true,
         material_start_preview: true,
+        paused: false,
         compositors: Vec::new(),
         underlay_budget: CompositeProgram::material_underlay_limit(&rs.device.limits()),
         mask_preview: None,
@@ -460,8 +464,25 @@ impl GpuLink {
         })
     }
 
+    /// Pause or resume Engine Computation. The completion log of a CPU composite left waiting by the pause counts from
+    /// the resume, not from before the pause.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        if self.paused
+            && !paused
+            && let Some(started) = self.cpu_composite_started.as_mut()
+        {
+            *started = crate::now_ms();
+        }
+        self.paused = paused;
+    }
+
     /// CPU display work can stay deferred while the current detail textures are GPU-resident.
+    /// Nothing is pending while paused: the work waits for the pause to end.
     pub(crate) fn display_pending(&self, session: &Session) -> bool {
+        if self.paused {
+            return false;
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         if self.compositors.iter().any(|state| state.underlay.as_ref().is_some_and(underlay::Underlay::pending)) {
             return true;
@@ -640,6 +661,10 @@ impl GpuLink {
 
     /// Compositing progress (0..1) while CPU tiles wait to be composited.
     pub fn composite_progress(&self, session: &Session) -> Option<f32> {
+        if self.paused {
+            return None;
+        }
+
         let pending = self.cpu_sets(session).map(|cache| cache.dirty.len() + cache.settle.len()).sum::<usize>();
         (pending > 0 && self.composite_total > 0).then(|| (1.0 - pending as f32 / self.composite_total as f32).clamp(0.0, 1.0))
     }
@@ -681,7 +706,13 @@ impl GpuLink {
 
         let sets: Vec<SetLayout> = session.doc.project.texture_sets.iter().map(|texture_set| (texture_set.size(), texture_set.material)).collect();
         let resend = self.reset.swap(false, Ordering::AcqRel);
-        if resend || sets != self.sets || shift != self.shift || out.mesh.is_some() {
+
+        // While paused the textures the GPU has keep showing their last results when a set's size or material or the display
+        // shift changes: recreating them would blank the view, and nothing refills it before the pause ends. They are
+        // recreated when it ends, as `self.sets` and `self.shift` still hold what the GPU has. A new mesh, a lost device or a
+        // different number of sets cannot keep the old ones.
+        let keep_shown = self.paused && !resend && out.mesh.is_none() && sets.len() == self.sets.len();
+        if !keep_shown && (resend || sets != self.sets || shift != self.shift || out.mesh.is_some()) {
             self.compositors.resize_with(sets.len(), SetCompositor::default);
             self.pending_overviews.retain(|&ts| ts < sets.len());
             for (ts, layout) in sets.iter().enumerate() {
@@ -749,8 +780,11 @@ impl GpuLink {
             && !self.quick_mask_failed.load(Ordering::Acquire);
         out.release_quick_mask = !gpu_quick_mask;
         let interactive = (aux_map.is_some() && !gpu_quick_mask) || bake.is_some();
-        let gpu_mask = self.plan_gpu_mask(session, aux_map, shift, bake.is_some(), &mut out);
-        if !gpu_mask {
+
+        // While paused the textures keep what they show: nothing is composited or uploaded
+        let paused = self.paused;
+        let gpu_mask = !paused && self.plan_gpu_mask(session, aux_map, shift, bake.is_some(), &mut out);
+        if !gpu_mask && !paused {
             self.plan_gpu_composites(session, shift, interactive, gpu_quick_mask, &mut out, start_ms);
         }
         if out.composites.iter().any(|submission| !submission.program.is_neutral()) {
@@ -774,10 +808,9 @@ impl GpuLink {
             // Start at most one dense map at a time, with the active material first
             let first = active.min(count);
             let (before, from_active) = session.caches.split_at_mut(first);
-            let candidates = (first..count)
-                .zip(from_active)
-                .chain((0..first).zip(before))
-                .filter(|(ts, cache)| uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()));
+            let candidates = (first..count).zip(from_active).chain((0..first).zip(before)).filter(|(ts, cache)| {
+                !paused && uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty())
+            });
             for (ts, cache) in candidates {
                 if !cache.dilation.is_ready() {
                     if not_ready.is_empty() {
@@ -791,7 +824,7 @@ impl GpuLink {
         };
 
         // At most one small full-atlas evaluation per frame, active material first
-        let next_overview = if gpu_mask {
+        let next_overview = if gpu_mask || paused {
             None
         } else if self.pending_overviews.remove(&active) {
             Some(active)
@@ -807,7 +840,7 @@ impl GpuLink {
             self.active_overviews.insert(ts);
             out.overview = Some((ts, overview));
         }
-        if pending > 0 && (out.overview.is_none() || demand.has_brush()) {
+        if pending > 0 && !paused && (out.overview.is_none() || demand.has_brush()) {
             session.update_for_view_where(COMPOSITE_BUDGET_MS.min(time_left_ms(0)).max(MIN_SLICE_MS), crate::now_ms, demand, |ts| {
                 uses_cpu(ts) && !padding_pending.contains(&ts)
             });
@@ -822,7 +855,7 @@ impl GpuLink {
             && session.caches.get(active).is_some_and(|c| !c.upload.is_empty());
         let mut chunk_size = if boost { UPLOAD_CHUNK / 2 } else { UPLOAD_CHUNK };
         let order = boost.then_some((active, true)).into_iter().chain(rotation.map(|set| (set, false)));
-        'uploads: for (texture_set, boosted) in order.filter(|(ts, _)| uses_cpu(*ts)) {
+        'uploads: for (texture_set, boosted) in order.filter(|(ts, _)| !paused && uses_cpu(*ts)) {
             let cache = &mut session.caches[texture_set];
             if cache.upload.is_empty() || self.pending_overviews.contains(&texture_set) {
                 continue;
@@ -864,6 +897,7 @@ impl GpuLink {
 
         self.active_overviews.retain(|&ts| session.caches.get(ts).is_some_and(|c| !c.dirty.is_empty() || !c.upload.is_empty()));
         if !gpu_mask
+            && !paused
             && !self.display_pending(session)
             && let Some(started) = self.cpu_composite_started.take()
         {
@@ -886,7 +920,10 @@ impl GpuLink {
                 self.sync_mesh_maps(session, BakedMap::Id, shown, &mut out);
             }
             Some(AuxView::Mask(id)) => {
-                if !gpu_mask && let Some((texture_set, _, _)) = session.doc.project.locate(id) {
+                if !gpu_mask
+                    && !paused
+                    && let Some((texture_set, _, _)) = session.doc.project.locate(id)
+                {
                     let key = (format!("mask{}", id.0), session.revision);
                     if self.aux.get(&texture_set) != Some(&key) && !session.stroke_active() {
                         let extent = session
@@ -940,6 +977,11 @@ impl GpuLink {
             Some(AuxView::QuickMask) => {
                 for texture_set in 0..session.caches.len() {
                     let Some(cache) = session.caches.get(texture_set) else { continue };
+
+                    // A set resized while paused still has its old textures, which the new size does not fit
+                    if paused && self.sets.get(texture_set).is_some_and(|&(size, _)| size != cache.size) {
+                        continue;
+                    }
 
                     let key = (format!("quickmask{gpu_quick_mask}:{}:{}", session.quick_mask.revision, cache.material_revision), cache.revision);
                     let base_changed = gpu_quick_mask && out.changes_base_color(texture_set);
@@ -1351,6 +1393,7 @@ pub(crate) mod tests {
             brush_device: None,
             prefer_gpu_layers: true,
             material_start_preview: true,
+            paused: false,
             compositors: Vec::new(),
             underlay_budget: 0,
             mask_preview: None,
@@ -1424,6 +1467,65 @@ pub(crate) mod tests {
         let out = gpu.sync(&mut s, Some(AuxView::Mask(layer)), None, 0, 0.0);
         assert_eq!(out.aux.len(), 1, "re-enabling the mask uploads its values again");
         assert!(out.aux[0].2.chunks(4).any(|pixel| pixel != MASK_VIEW_BLANK));
+    }
+
+    /// Pause Engine Computation holds a stroke and a fill edit back from the viewport on the CPU and on the GPU
+    /// compositor, and turning it off sends each edit then
+    #[test]
+    fn a_paused_engine_shows_edits_only_after_it_resumes() {
+        const SYNCS: usize = 200;
+        let sends = |out: &SceneSync| !out.tiles.is_empty() || !out.composites.is_empty() || out.overview.is_some();
+        for gpu_layers in [false, true] {
+            let mut s = Session::new_project("pause", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+            let mut gpu = link();
+            gpu.gpu_composite_enabled = gpu_layers;
+            let mut paused_edit = |s: &mut Session, edit: &str, apply: &dyn Fn(&mut Session)| {
+                let settled = (0..SYNCS).any(|_| {
+                    let out = gpu.sync(s, None, None, 0, 0.0);
+                    !sends(&out) && !gpu.display_pending(s)
+                });
+                assert!(settled, "GPU layers {gpu_layers}: the material is shown before the {edit}");
+
+                gpu.set_paused(true);
+                apply(s);
+                for _ in 0..3 {
+                    let out = gpu.sync(s, None, None, 0, 0.0);
+                    assert!(!sends(&out), "GPU layers {gpu_layers}: nothing of the {edit} is composited or uploaded while paused");
+                }
+                assert!(!gpu.display_pending(s) && gpu.composite_progress(s).is_none(), "GPU layers {gpu_layers}: a paused {edit} asks for no redraws");
+
+                gpu.set_paused(false);
+                assert!((0..SYNCS).any(|_| sends(&gpu.sync(s, None, None, 0, 0.0))), "GPU layers {gpu_layers}: resuming shows the {edit}");
+            };
+
+            paused_edit(&mut s, "stroke", &|s| {
+                s.stroke_uv_points(&[Vec2::splat(0.5)]).unwrap();
+            });
+            paused_edit(&mut s, "fill", &|s| {
+                execute(s, "layer.add.fill", &json!({})).unwrap();
+                execute(s, "layer.fill.set", &json!({"channel": Channel::BaseColor.id(), "color": [0.9, 0.1, 0.1]})).unwrap();
+            });
+        }
+    }
+
+    /// A texture set resized while paused keeps the textures it shows until the pause ends
+    #[test]
+    fn a_set_resized_while_paused_keeps_its_textures_until_the_pause_ends() {
+        let mut s = Session::new_project("pause", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut gpu = link();
+        for _ in 0..3 {
+            gpu.sync(&mut s, None, None, 0, 0.0);
+        }
+
+        gpu.set_paused(true);
+        execute(&mut s, "textureSet.resolution", &json!({"resolution": 256})).unwrap();
+        for _ in 0..3 {
+            assert!(gpu.sync(&mut s, None, None, 0, 0.0).sets.is_none(), "nothing is recreated blank while paused");
+        }
+
+        gpu.set_paused(false);
+        let out = gpu.sync(&mut s, None, None, 0, 0.0);
+        assert_eq!(out.sets.map(|(sets, ..)| sets[0].0), Some((256, 256)), "resuming recreates the set at its new size");
     }
 
     #[test]

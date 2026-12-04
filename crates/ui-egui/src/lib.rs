@@ -339,6 +339,8 @@ pub struct TextureCraftApp {
     pub bake_report: bake_report::BakeReport,
     /// When the out-of-date auto-rebake maps are rebaked
     auto_rebake: auto_rebake::AutoRebake,
+    /// The project Pause Engine Computation was last synced for: another project ends the pause
+    paused_project: u64,
     /// The Import PBR textures dialog while it is open.
     pub pbr_import: Option<pbr_import::PbrDialog>,
     pub resize: Option<ResizeJob>,
@@ -542,6 +544,7 @@ impl TextureCraftApp {
             bake: None,
             bake_report: Default::default(),
             auto_rebake: Default::default(),
+            paused_project: project_id,
             pbr_import: None,
             resize: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1271,6 +1274,20 @@ fn autosave_period_seconds(minutes: u32) -> f64 {
 }
 
 impl TextureCraftApp {
+    /// Hand Pause Engine Computation to the session's commands, the viewport and the layer thumbnails. A new, opened or
+    /// closed project ends it, so the project never opens blank without a reason.
+    pub(crate) fn sync_engine_pause(&mut self) {
+        if self.paused_project != self.session.project_id {
+            self.paused_project = self.session.project_id;
+            self.ui.engine_paused = false;
+        }
+        self.session.engine_paused = self.ui.engine_paused;
+        self.layer_panel.paused = self.ui.engine_paused;
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.set_paused(self.ui.engine_paused);
+        }
+    }
+
     fn reschedule_autosave_if_changed(&mut self, previous_minutes: u32) {
         let minutes = self.ui.prefs.autosave_minutes;
         if minutes != previous_minutes {
@@ -1422,6 +1439,7 @@ impl eframe::App for TextureCraftApp {
                 None
             };
         }
+        self.sync_engine_pause();
         control::poll(self, ctx);
         shelf_updates::tick(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1530,6 +1548,9 @@ impl eframe::App for TextureCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ui_start_ms = now_ms();
+
+        // Pause Engine Computation reaches the viewport and the layer thumbnails, whichever view draws this frame
+        self.sync_engine_pause();
 
         // Baking and rendering need a project (a saved layout may start in one of them)
         if !self.session.project_open {
