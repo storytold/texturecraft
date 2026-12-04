@@ -182,7 +182,7 @@ impl StackKey {
             .flat_map(|layer| layer.content_effects.iter())
             .any(|effect| matches!(effect.kind, EffectKind::Filter(Filter::EnvironmentLighting { .. })));
         let environment = lit.then(|| {
-            let image = project.display.environment_resource().and_then(|name| images.get(name)).map(ImageIdentity::new);
+            let image = crate::environment_image::resolve(&project.display, images).as_ref().map(ImageIdentity::new);
             (project.display.environment.clone(), project.display.env_rotation.to_bits(), image)
         });
 

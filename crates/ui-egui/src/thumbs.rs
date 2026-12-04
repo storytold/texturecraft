@@ -9,6 +9,7 @@ use std::sync::{Arc, Weak};
 use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::{ImageRes, ImageStore};
+use texturecraft_engine::core::starter_environment::StarterEnvironment;
 use texturecraft_engine::core::{BakedMap, GeneratorKind, ProceduralKind};
 use texturecraft_engine::paint::presets::BrushPreset;
 use texturecraft_engine::paint::{BrushAlpha, BrushSettings, alphas};
@@ -452,6 +453,11 @@ impl Thumbs {
     /// A lighting environment's panorama
     pub fn environment(&mut self, ctx: &egui::Context, name: &'static str) -> Option<TextureHandle> {
         self.shelf(ctx, ShelfPreview::Environment(name), SWATCH_PX)
+    }
+
+    /// A starter environment's panorama, read from its file in starter folder `dir`; None until the worker has read it
+    pub fn starter_environment(&mut self, ctx: &egui::Context, entry: &'static StarterEnvironment, dir: &Path) -> Option<TextureHandle> {
+        self.worker_rendered(ctx, ShelfPreview::StarterEnvironment { entry, dir: dir.to_path_buf() }, SWATCH_PX, false)
     }
 
     /// A saved brush preset's stroke along an S curve; None while it renders, empty when the file is unreadable

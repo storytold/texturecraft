@@ -113,6 +113,20 @@ The 2D view draws the UV layout with the material and a wireframe. Everything is
 so it runs on Vulkan, Metal, DX12, WebGPU and WebGL2. `render::headless` renders without a window
 (CLI, MCP, tests).
 
+Besides the drawn environments, built-in environments ship as Radiance images in the install's
+starter folder: `starter_assets/environments` beside the executable, or the folder named by
+`TEXTURECRAFT_STARTER_ASSETS` in a development checkout (`engine::starter_environment_loader`; the
+list is `core::starter_environment`). A project saves only the name; a missing file is drawn as the
+entry's drawn fallback with a warning. Installed starter environments replace the drawn ones in the
+picker and the Assets panel, and a new project starts with Three-Point Studio. A loaded image sits in a small shared registry
+(`compose::starter_registry`, last three), so the viewport, the headless renderer and Environment
+Lighting all read the same texels. Image environments are prefiltered on a worker thread with a
+perceptual roughness-to-level curve, and a sun or lamp found in the image becomes the key light with
+its shadows; the browser keeps the cheaper filter on the main thread. Our own studio light rigs are
+among them: `cargo xtask studio-rigs <dir>` writes their maps (`xtask/src/studio_rigs`, layouts in
+`rigs.json`), each scaled so a white ball gets the same light; their entries set the shadow
+direction to the rig's main light.
+
 Displacement draws a dense, flat subdivision of the mesh (wgpu has no tessellation stage) and moves
 it along the normals by the height channel in the vertex shader of the 3D view and of the
 key-light shadow pass (`shaders/displace.wgsl`, shared by both). Rendering mode's path tracers

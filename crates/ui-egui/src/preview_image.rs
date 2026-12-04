@@ -265,10 +265,31 @@ fn stamp_coverage(
 /// Environment `name`'s panorama across a `size²` swatch, transparent above and below
 pub fn environment_image(name: &str, size: usize) -> ColorImage {
     let panorama = texturecraft_render::ibl::environment(name, u32::try_from(size).unwrap_or(u32::MAX));
-    let (width, height) = (panorama.width as usize, panorama.height as usize);
+    panorama_swatch(panorama.width as usize, &panorama.data, size)
+}
+
+/// Equirect `image`'s panorama across a `size²` swatch, each swatch texel the mean of the image texels under it
+pub fn image_environment_image(image: &ImageRes, size: usize) -> ColorImage {
+    let (width, height) = (size.max(1), (size / 2).max(1));
+    let (source_width, source_height) = ((image.width as usize).max(1), (image.height as usize).max(1));
+    let mut sums = vec![([0.0f32; 3], 0u32); width * height];
+    for (index, [red, green, blue, _]) in image.rgba.iter().enumerate() {
+        let (x, y) = (index % source_width * width / source_width, index / source_width * height / source_height);
+        if let Some((sum, count)) = sums.get_mut(y * width + x) {
+            *sum = [sum[0] + red, sum[1] + green, sum[2] + blue];
+            *count += 1;
+        }
+    }
+    let means: Vec<[f32; 3]> = sums.into_iter().map(|(sum, count)| sum.map(|component| component / count.max(1) as f32)).collect();
+    panorama_swatch(width, &means, size)
+}
+
+/// A panorama `width` texels wide across a `size²` swatch, transparent above and below
+fn panorama_swatch(width: usize, data: &[[f32; 3]], size: usize) -> ColorImage {
+    let height = data.len() / width.max(1);
     let mut image = ColorImage::filled([size, size], Color32::TRANSPARENT);
     let top = size.saturating_sub(height) / 2;
-    for (y, row) in panorama.data.chunks(width.max(1)).enumerate() {
+    for (y, row) in data.chunks(width.max(1)).enumerate() {
         for (x, linear) in row.iter().enumerate().take(size) {
             let Some(pixel) = image.pixels.get_mut((top + y) * size + x) else { continue };
 

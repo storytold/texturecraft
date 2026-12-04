@@ -70,7 +70,8 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 impl Headless {
-    pub fn new(session: Session, fs: Filesystem) -> Headless {
+    pub fn new(mut session: Session, fs: Filesystem) -> Headless {
+        session.starter_dir = texturecraft_engine::starter_environment_loader::starter_assets_dir();
         let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
         let brush_dir = std::path::Path::new(&home).join("Documents").join("TextureCraft").join("brushes");
         Self::new_with_brush_dir(session, fs, brush_dir)
@@ -90,6 +91,12 @@ impl Headless {
         // CLI and MCP bakes use GPU rays when available
         texturecraft_engine::bake::install_gpu_tracer(std::sync::Arc::new(texturecraft_render::gpu_bake::GpuBaker::new()));
         Headless { session, fs, gpu: None }
+    }
+
+    /// A server's unsaved starting project begins with the installed starter environment, as a new project does
+    pub fn with_starter_environment(mut self) -> Headless {
+        self.session.start_with_starter_environment();
+        self
     }
 
     /// The `agent_folders` answer for this session: the roots its file tools use.
@@ -216,19 +223,32 @@ impl Headless {
         if ext_of(path) != PROJECT_EXT {
             return self.import_mesh(path, None, None);
         }
+
         let mut next = Session::from_project_bytes(&self.read(path)?)?;
         next.path = Some(path.to_string());
         next.modified = false;
-        Ok(self.replace(next))
+
+        let mut reply = self.replace(next);
+        if let Some(warning) = self.session.load_starter_environment() {
+            self.session.log.warn("Project", &warning);
+            reply["warning"] = Value::String(warning);
+        }
+
+        Ok(reply)
     }
 
-    /// A new project from a mesh file: one texture set per material.
+    /// A new project from a mesh file: one texture set per material
     pub fn import_mesh(&mut self, path: &str, resolution: Option<u32>, name: Option<&str>) -> Result<Value, AutomationError> {
-        let f = self.read_mesh(path)?;
-        let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
-        let mut next = Session::from_mesh_bytes(&f.name, &f.bytes, resolution.unwrap_or(2048), name.unwrap_or(stem))?;
-        next.log.warnings("Importer", f.warnings);
-        Ok(self.replace(next))
+        let mesh_file = self.read_mesh(path)?;
+        let stem = Path::new(path).file_stem().and_then(|stem| stem.to_str()).unwrap_or("Untitled");
+
+        let mut next = Session::from_mesh_bytes(&mesh_file.name, &mesh_file.bytes, resolution.unwrap_or(2048), name.unwrap_or(stem))?;
+        next.log.warnings("Importer", mesh_file.warnings);
+
+        self.session.switch_to(next);
+        self.session.start_with_starter_environment();
+
+        Ok(self.inspect())
     }
 
     /// Mesh file `path` with the files it references next to it (a `.gltf`'s buffers and images, a

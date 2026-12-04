@@ -82,6 +82,7 @@ pub mod id_color_pick;
 #[cfg(not(target_arch = "wasm32"))]
 mod import_resources;
 mod inactive_set_hint;
+mod installed_starter_environments;
 mod instance_properties;
 pub mod keymap;
 pub mod layer_panel;
@@ -211,6 +212,7 @@ mod texture_set_settings;
 pub mod theme;
 pub mod thumbs;
 mod tile_edits;
+mod tile_label;
 mod tile_picture;
 pub mod titlebar;
 pub mod toast_action;
@@ -349,6 +351,8 @@ pub struct TextureCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     link_imports: Vec<link_import::LinkImport>,
     pub thumbs: thumbs::Thumbs,
+    /// The starter environments installed in the session's starter folder, for the picker and the shelf
+    pub(crate) starter_environments: installed_starter_environments::InstalledStarterEnvironments,
     /// The Layers panel's thumbnails and folded groups.
     pub layer_panel: layer_panel::LayerPanel,
     /// The Mesh Map Bakers rows' thumbnails
@@ -550,6 +554,7 @@ impl TextureCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             link_imports: Vec::new(),
             thumbs: thumbs::Thumbs::default(),
+            starter_environments: installed_starter_environments::InstalledStarterEnvironments::default(),
             layer_panel: layer_panel::LayerPanel::default(),
             bake_map_thumbnails: bake_mode::MapThumbnails::default(),
             live_preview: bake_mode::LivePreview::default(),

@@ -14,7 +14,7 @@ use std::sync::{Mutex, PoisonError};
 
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use egui::{Color32, ColorImage, Rect, RichText, TextureHandle, TextureOptions, Ui, vec2};
-use texturecraft_engine::compose::{Composite, ImageRes};
+use texturecraft_engine::compose::{Composite, ImageRes, environment_image};
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::{Bvh, Mesh, OrbitCamera};
 use texturecraft_render::displace::trace_geometry;
@@ -342,16 +342,16 @@ fn trace_scene(app: &TextureCraftApp, cpu_materials: bool) -> TraceScene {
         }
     }
 
-    let env_image = display.environment_resource().and_then(|n| session.images.get(n));
+    let env_image = environment_image::resolve(display, &session.images);
     let mut env_cached = app.render.env.lock().unwrap_or_else(PoisonError::into_inner);
-    let current_source = env_image.map(Arc::as_ptr);
+    let current_source = env_image.as_ref().map(Arc::as_ptr);
     let env = match env_cached.as_ref() {
         Some(((name, source), environment)) if *name == display.environment && source.as_ref().map(Weak::as_ptr) == current_source => environment.clone(),
         _ => {
-            let environment = Arc::new(TraceScene::display_env(display, env_image.map(|image| image.as_ref())));
+            let environment = Arc::new(TraceScene::display_env(display, env_image.as_deref()));
 
             // Reserve the address used in the scene key while allowing removed pixels to drop
-            let env_key = (display.environment.clone(), env_image.map(Arc::downgrade));
+            let env_key = (display.environment.clone(), env_image.as_ref().map(Arc::downgrade));
             *env_cached = Some((env_key, environment.clone()));
             environment
         }
@@ -396,7 +396,7 @@ fn scene_key(session: &texturecraft_engine::Session, composites: bool) -> String
         .collect();
 
     let display = &session.doc.project.display;
-    let env_image = display.environment_resource().and_then(|name| session.images.get(name)).map(Arc::as_ptr);
+    let env_image = environment_image::resolve(display, &session.images).as_ref().map(Arc::as_ptr);
     format!("{}|{revisions:?}|{sets:?}|{env_image:?}|{display:?}", session.mesh_id)
 }
 

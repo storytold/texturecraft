@@ -109,7 +109,7 @@ impl Live {
                 (Filesystem::Workspace(workspace), answer)
             };
             let session = Headless::default_session().map_err(|e| e.to_string())?;
-            Ok(Arc::new(HeadlessRoute { session: Arc::new(Mutex::new(Headless::new(session, fs))), folders: answer }))
+            Ok(Arc::new(HeadlessRoute { session: Arc::new(Mutex::new(Headless::new(session, fs).with_starter_environment())), folders: answer }))
         };
         let mut cfg = shared::LiveConfig::new(APP_NAME, config_dir, consent, connect, headless);
         cfg.when_closed = when_closed;

@@ -54,13 +54,17 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
     let mesh_id = strp(p, "mesh").unwrap_or("material_ball");
     let mesh = primitives::builtin(mesh_id).ok_or_else(|| bad("project.new", format!("unknown built-in mesh `{mesh_id}`")))?;
     let template = crate::template_cmds::template_param(s, p, "project.new")?;
-    let res = u64p(p, "resolution").or(template.as_ref().map(|t| u64::from(t.resolution))).unwrap_or(1024);
+    let resolution = u64p(p, "resolution").or(template.as_ref().map(|template| u64::from(template.resolution))).unwrap_or(1024);
     let name = strp(p, "name").unwrap_or("Untitled");
-    let mut next = Session::new_project_tiled(name, mesh, &format!("builtin:{mesh_id}"), None, u32::try_from(res).unwrap_or(0), boolp(p, "uvTiles"))?;
-    if let Some(t) = &template {
-        next.apply_template(t);
+
+    let mut next = Session::new_project_tiled(name, mesh, &format!("builtin:{mesh_id}"), None, u32::try_from(resolution).unwrap_or(0), boolp(p, "uvTiles"))?;
+    if let Some(template) = &template {
+        next.apply_template(template);
     }
+
     s.switch_to(next);
+    s.start_with_starter_environment();
+
     Ok(crate::inspect::session(s))
 }
 
@@ -131,7 +135,10 @@ fn sample(s: &mut Session, _: &Value) -> Result<Value> {
     let started = Instant::now();
     let mut next = sample_session(2048, 1024)?;
     next.log.performance(format!("Sample project setup and mesh-map baking completed in {} ms", started.elapsed().as_millis()));
+
     s.switch_to(next);
+    s.start_with_starter_environment();
+
     Ok(crate::inspect::session(s))
 }
 

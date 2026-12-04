@@ -64,6 +64,8 @@ pub mod slope_blending;
 pub mod source_color_mode;
 pub mod source_slope_blur;
 pub mod source_warp;
+pub mod starter_environment;
+pub mod starter_key_light;
 pub mod stylized_lighting;
 pub mod stylized_shading;
 pub mod sun_and_sky;

@@ -50,8 +50,8 @@ pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Scene (pre tone mapping) format where float targets are renderable.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// Prefiltered environment levels (roughness 0..1).
-pub const ENV_LEVELS: u32 = 6;
+/// Prefiltered levels (roughness 0..1) of a built-in environment; an image gets up to 8
+pub const ENV_LEVELS: u32 = ibl::LEGACY_LEVELS;
 const SHADOW_SIZE: u32 = 2048;
 
 /// The plain background behind the scene at Environment Opacity 0: the top and the bottom color (linear RGB). The default is
@@ -114,6 +114,8 @@ struct GlobalsRaw {
     bake_bent_normal: [f32; 4],
     uv_rotation: [f32; 4],
     height_slope: [f32; 4],
+    key_light: [f32; 4],
+    env_backdrop: [f32; 4],
 }
 
 /// The post pass uniform (see `Post` in post.wgsl).
@@ -436,9 +438,9 @@ impl Tex {
 
     /// The environment map, uploaded from the CPU and sampled, never drawn into. As a render target
     /// it would need float color buffers, which GLES and WebGL2 may lack (see [`hdr_renderable`]).
-    fn environment(device: &wgpu::Device, w: u32, h: u32) -> Tex {
+    fn environment(device: &wgpu::Device, w: u32, h: u32, levels: u32) -> Tex {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-        Self::with_usage(device, "tc_env", w, h, wgpu::TextureFormat::Rgba16Float, ENV_LEVELS, usage)
+        Self::with_usage(device, "tc_env", w, h, wgpu::TextureFormat::Rgba16Float, levels, usage)
     }
 
     fn with_usage(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, mips: u32, usage: wgpu::TextureUsages) -> Tex {
@@ -719,7 +721,15 @@ pub struct Renderer {
     accum_pipeline: wgpu::RenderPipeline,
     env: Tex,
     env_name: String,
+    /// How roughness picks a level of `env` and how many it has
+    env_curve: ibl::LodCurve,
+    /// Levels of the environment texture above its lighting chain, which only the background reads
+    env_backdrop_levels: u32,
+    /// Levels of the environment's lighting chain
+    env_levels: u32,
     env_is_imported: bool,
+    /// Where the current environment's key light comes from
+    env_light: ibl::EnvLight,
     sh: [[f32; 4]; 9],
     /// Bumped by every change of what the views show (uploads, mesh, environment): restarts
     /// accumulation.
@@ -1314,7 +1324,7 @@ impl Renderer {
             layout: &refraction_bind_group_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&black) }],
         });
-        let env = Tex::environment(device, PLACEHOLDER_ENV_SIZE[0], PLACEHOLDER_ENV_SIZE[1]);
+        let env = Tex::environment(device, PLACEHOLDER_ENV_SIZE[0], PLACEHOLDER_ENV_SIZE[1], ENV_LEVELS);
 
         let mut renderer = Renderer {
             target_format,
@@ -1366,7 +1376,11 @@ impl Renderer {
             memory_failures: Vec::new(),
             env,
             env_name: String::new(),
+            env_curve: ibl::LodCurve::Linear,
+            env_backdrop_levels: 0,
+            env_levels: ENV_LEVELS,
             env_is_imported: false,
+            env_light: ibl::EnvLight::Fixed,
             sh: [[0.0; 4]; 9],
             content_rev: 0,
             mesh: None,
@@ -1397,35 +1411,44 @@ impl Renderer {
         self.content_rev
     }
 
-    /// Use environment `name`: with `image`, that equirect image (an imported `.hdr`/`.exr`, or
-    /// any image, linearized), prefiltered on the CPU (rayon); otherwise the built-in of that
-    /// name (no-op when already current; unknown names give the default studio).
+    /// Use environment `name` showing `image` (see [`ibl::PreparedEnvironment::new`]), filtered on this thread; a no-op when a built-in one is current
     pub fn set_environment(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, name: &str, image: Option<&ImageRes>) {
-        let imported = image.and_then(|image| ibl::EnvImage::from_rgba(image.width, image.height, &image.rgba, image.srgb));
-        let is_imported = imported.is_some();
-        let img = match imported {
-            Some(img) => img,
-            None if !self.env_is_imported && self.env_name == name => return,
-            None => ibl::environment(name, texturecraft_compose::environment_sky::VIEWPORT_WIDTH),
-        };
-
-        let levels = ibl::prefilter(&img, ENV_LEVELS);
-        if self.env.texture.width() != img.width || self.env.texture.height() != img.height {
-            self.env = Tex::environment(device, img.width, img.height);
+        if image.is_none() && !self.env_is_imported && self.env_name == name {
+            return;
         }
-        for (l, lv) in levels.iter().enumerate() {
-            let bytes: Vec<u8> = lv.data.iter().flat_map(|c| [c[0], c[1], c[2], 1.0]).flat_map(|v| half::f16::from_f32(v).to_le_bytes()).collect();
+
+        self.upload_environment(device, queue, &ibl::PreparedEnvironment::new(name, image));
+    }
+
+    /// Show `prepared` (see [`ibl::PreparedEnvironment::new`]); the viewport prepares it on a worker thread
+    pub fn upload_environment(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, prepared: &ibl::PreparedEnvironment) {
+        // A device that cannot hold the backdrop level shows the lighting chain's finest level instead
+        let fits = |(width, height, _): &&(u32, u32, Vec<u8>)| (*width).max(*height) <= device.limits().max_texture_dimension_2d;
+        let dropped = prepared.levels.iter().take(prepared.backdrop_levels as usize).take_while(|level| !fits(level)).count();
+        let shown = &prepared.levels[dropped..];
+        let Some(&(width, height, _)) = shown.first() else { return };
+        let levels = shown.len() as u32;
+
+        if self.env.texture.width() != width || self.env.texture.height() != height || self.env.texture.mip_level_count() != levels {
+            self.env = Tex::environment(device, width, height, levels);
+        }
+
+        for (l, (level_width, level_height, bytes)) in shown.iter().enumerate() {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: &self.env.texture, mip_level: l as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                &bytes,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lv.width * 8), rows_per_image: Some(lv.height) },
-                wgpu::Extent3d { width: lv.width, height: lv.height, depth_or_array_layers: 1 },
+                bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(level_width * 8), rows_per_image: Some(*level_height) },
+                wgpu::Extent3d { width: *level_width, height: *level_height, depth_or_array_layers: 1 },
             );
         }
-        let sh = ibl::sh9(&img);
-        self.sh = sh.map(|c| [c[0], c[1], c[2], 0.0]);
-        self.env_name = name.to_string();
-        self.env_is_imported = is_imported;
+
+        self.sh = prepared.sh.map(|c| [c[0], c[1], c[2], 0.0]);
+        self.env_light = prepared.light;
+        self.env_name.clone_from(&prepared.name);
+        self.env_is_imported = prepared.is_image;
+        self.env_curve = prepared.curve;
+        self.env_backdrop_levels = prepared.backdrop_levels - dropped as u32;
+        self.env_levels = levels.saturating_sub(self.env_backdrop_levels);
         self.content_rev += 1;
         for v in self.views.values_mut() {
             v.globals_bg = None;
@@ -2688,7 +2711,7 @@ impl Renderer {
         // Turn the key light with the environment, which follows the camera's turn about the vertical axis when aligned to it
         let env_radians = s.env_rotation_deg.to_radians() + if s.env_camera { camera_yaw(&frame.camera) } else { 0.0 };
         let (sin, cos) = env_radians.sin_cos();
-        let [lx, ly, lz, lw] = s.light;
+        let ([lx, ly, lz, lw], key_light) = if data { (s.light, ibl::PLAIN_KEY_LIGHT) } else { self.env_light.key_light(s.light) };
         let light = Vec3::new(cos * lx + sin * lz, ly, cos * lz - sin * lx);
         let displace = s.displacement && frame.kind == ViewKind::Scene;
         if displace {
@@ -2731,10 +2754,16 @@ impl Renderer {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: bg_vp.inverse().to_cols_array_2d(),
             eye: [e.x, e.y, e.z, 0.0],
-            env: [env_radians, (ENV_LEVELS - 1) as f32, s.ao_intensity, if solo_lit { 1.0 } else { 0.0 }],
+            env: [env_radians, ibl::lod_scale(self.env_curve, self.env_levels), s.ao_intensity, if solo_lit { 1.0 } else { 0.0 }],
             sh: self.sh,
             mode: [s.view_mode as f32, s.channel as f32, s.height_strength, s.normal_y],
-            bg: [s.env_opacity, s.env_blur * (ENV_LEVELS - 1) as f32, uv_view, s.wireframe_opacity.clamp(0.0, 1.0)],
+            bg: [
+                s.env_opacity,
+                ibl::backdrop_lod(ibl::roughness_to_lod(s.env_blur, self.env_curve, self.env_levels), self.env_backdrop_levels),
+                uv_view,
+                s.wireframe_opacity.clamp(0.0, 1.0),
+            ],
+            env_backdrop: [self.env_backdrop_levels as f32, 0.0, 0.0, 0.0],
             uv_xform,
             uv_rotation: [
                 uv_rotation[0],
@@ -2760,6 +2789,7 @@ impl Renderer {
             refr: [if refraction { 1.0 } else { 0.0 }, (BEHIND_LEVELS - 1) as f32, REFRACTION_DEPTH * radius, s.dielectric_f0_scale],
             highlight: highlight_globals(s.highlight, HIGHLIGHT_OPACITY, s, data),
             highlight_shift: highlight_shift(frame.size),
+            key_light,
             set_hover: highlight_globals(s.set_hover, SET_HOVER_OPACITY, s, data),
             ..bake_globals(s.bake)
         };

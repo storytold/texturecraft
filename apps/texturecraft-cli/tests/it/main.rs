@@ -5,6 +5,7 @@
 mod cli;
 mod man_and_completions;
 mod protocol;
+mod starter_environments;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

@@ -3,6 +3,7 @@
 use std::f32::consts::{PI, TAU};
 
 use rayon::prelude::*;
+use texturecraft_core::starter_environment::StarterEnvironment;
 use texturecraft_geom::glam::{Vec2, Vec3};
 
 use crate::soft_box::SoftBox;
@@ -57,8 +58,10 @@ const SUN_EDGE_COS: f32 = 0.9985;
 const SUN_EDGE_WIDTH: f32 = 0.0012;
 const SUN_RADIANCE: f32 = 120.0;
 
-/// The light a built-in environment `name` sends from direction `d` (unknown names give the default studio)
+/// The light a built-in environment `name` sends from direction `d` (a starter environment gives its fallback, unknown names the default studio)
 pub fn radiance(name: &str, d: Vec3) -> Vec3 {
+    let name = StarterEnvironment::drawn_name(name);
+
     if name == "Sunset" {
         let base = sky(d, Vec3::new(0.15, 0.25, 0.55), Vec3::new(1.4, 0.65, 0.3), Vec3::new(0.08, 0.06, 0.05));
         let sun_dir = dir_of(0.12, 0.47);

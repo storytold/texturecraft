@@ -288,6 +288,7 @@ mod tests {
         keys.extend(TileBlending::ALL.iter().map(|blending| blending.label()));
         keys.extend(texturecraft_engine::paint::BrushAlpha::ALL.iter().map(|alpha| alpha.label()));
         keys.extend(texturecraft_engine::geom::primitives::BUILTINS.iter().map(|(_, label)| *label));
+        keys.extend(texturecraft_engine::core::starter_environment::STARTER_ENVIRONMENTS.iter().map(|entry| entry.name));
         for filter in FILTERS {
             keys.extend([filter.label, filter.group]);
             if let Some(about) = filter.about() {

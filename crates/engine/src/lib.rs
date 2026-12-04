@@ -101,6 +101,7 @@ pub mod set_cmds;
 pub mod shader_parameters;
 pub mod smart_masks;
 mod solo;
+pub mod starter_environment_loader;
 mod stylized_lighting_params;
 pub mod swatch_cmds;
 pub mod template_cmds;

@@ -123,7 +123,7 @@ where
 
 fn dispatch(command: Command, window: &dyn Fn() -> bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     match command {
-        Command::Info(a) => info(&a, out),
+        Command::Info(a) => info(&a, out, err),
         Command::Commands(a) => commands(&a, out),
         Command::Run(a) => run_command(&a, out, err),
         Command::Batch(a) => batch(&a, out, err),
@@ -140,12 +140,17 @@ fn print(out: &mut dyn Write, v: &Value) {
     outln!(out, "{}", serde_json::to_string_pretty(v).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}")));
 }
 
-/// A trusted local session on `input`: a project, a mesh file or `builtin:<id>`.
-fn open(input: &Path, resolution: Option<u32>) -> Result<Headless, CliError> {
+/// A trusted local session on a project, mesh file or `builtin:<id>`; a missing starter file's warning goes to `err`
+fn open(input: &Path, resolution: Option<u32>, err: &mut dyn Write) -> Result<Headless, CliError> {
     let mut h = Headless::new(Headless::default_session()?, Filesystem::TrustedLocal);
     match input.to_str().and_then(|text| text.strip_prefix("builtin:")) {
         Some(id) => h.command_run("project.new", json!({"mesh": id, "resolution": resolution.unwrap_or(1024), "name": id})).map(|_| ())?,
-        None if is_project(input) => h.open(unicode(input)?).map(|_| ())?,
+        None if is_project(input) => {
+            let reply = h.open(unicode(input)?)?;
+            if let Some(warning) = reply["warning"].as_str() {
+                outln!(err, "warning: {warning}");
+            }
+        }
         None => h.import_mesh(unicode(input)?, resolution, None).map(|_| ())?,
     }
     Ok(h)
@@ -168,7 +173,7 @@ fn report_json(r: &MeshReport) -> Value {
     })
 }
 
-fn info(a: &InfoArgs, out: &mut dyn Write) -> Result<(), CliError> {
+fn info(a: &InfoArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     let file = unicode(&a.input)?;
     if let Some(id) = file.strip_prefix("builtin:") {
         let m = texturecraft_engine::geom::primitives::builtin(id).ok_or_else(|| CliError::UnknownBuiltin(id.to_string()))?;
@@ -193,7 +198,7 @@ fn info(a: &InfoArgs, out: &mut dyn Write) -> Result<(), CliError> {
         );
         return Ok(());
     }
-    let h = open(&a.input, None)?;
+    let h = open(&a.input, None, err)?;
     let mut v = h.inspect();
     v["file"] = json!(file);
     v["kind"] = json!("project");
@@ -210,12 +215,13 @@ fn info(a: &InfoArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn commands(a: &CommandsArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let h = open(Path::new("builtin:cube"), Some(128))?;
+    let h = open(Path::new("builtin:cube"), Some(128), &mut std::io::sink())?;
     let list = h.command_list(a.filter.as_deref());
     if a.json {
         print(out, &list);
         return Ok(());
     }
+
     for c in list.as_array().into_iter().flatten() {
         let f = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         outln!(out, "{:<28} {:<36} {}", f("id"), f("label"), f("params"));
@@ -224,7 +230,7 @@ fn commands(a: &CommandsArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn run_command(a: &RunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input, None)?;
+    let mut h = open(&a.input, None, err)?;
     print(out, &h.command_run(&a.id, a.params.clone().unwrap_or_else(|| json!({})))?);
     match &a.output {
         Some(path) => save(&mut h, path, err),
@@ -246,7 +252,7 @@ fn batch(a: &BatchArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), 
     let input = path_field("open")?.unwrap_or("builtin:material_ball");
     let output = path_field("save")?;
 
-    let mut h = open(Path::new(input), None)?;
+    let mut h = open(Path::new(input), None, err)?;
     let reply = h.batch(steps);
     print(out, &reply);
     if let Some(failure) = reply.get("failed").filter(|failure| !failure.is_null()) {
@@ -272,7 +278,7 @@ fn bake(a: &BakeArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Cl
     if !a.maps.is_empty() {
         p["maps"] = json!(a.maps.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).collect::<Vec<_>>());
     }
-    let mut h = open(&a.input, None)?;
+    let mut h = open(&a.input, None, err)?;
     h.command_run("bake.run", p)?;
     save(&mut h, target, err)?;
     print(out, &h.inspect()["textureSets"]);
@@ -289,7 +295,7 @@ fn export(a: &ExportArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<()
     if let Some(v) = a.size {
         p["size"] = json!(v);
     }
-    let mut h = open(&a.input, None)?;
+    let mut h = open(&a.input, None, err)?;
     let r = h.export(&p)?;
     for w in r["warnings"].as_array().into_iter().flatten() {
         outln!(err, "warning: {}", w.as_str().unwrap_or_default());
@@ -311,7 +317,7 @@ fn render(a: &RenderArgs, err: &mut dyn Write) -> Result<(), CliError> {
         bounces: a.bounces,
         cpu: a.cpu,
     };
-    let mut h = open(&a.input, None)?;
+    let mut h = open(&a.input, None, err)?;
     if let Some(name) = &a.camera {
         h.command_run("camera.select", json!({ "name": name }))?;
     }
@@ -327,7 +333,8 @@ fn new(a: &NewArgs, err: &mut dyn Write) -> Result<(), CliError> {
     if is_project(&a.input) {
         return Err(CliError::AlreadyProject(a.input.clone()));
     }
-    let mut h = open(&a.input, a.resolution)?;
+
+    let mut h = open(&a.input, a.resolution, err)?;
     if a.sample {
         let bake_res = h.session.doc.project.texture_sets.first().map_or(1024, |t| t.resolution.min(1024));
         h.command_run("bake.run", json!({"ts": "all", "resolution": bake_res}))?;
@@ -361,7 +368,7 @@ fn mcp(a: &McpArgs, window: bool, err: &mut dyn Write) -> Result<(), CliError> {
             TexturecraftMcp::bridge(BridgeClient::new(port, client_token(port, a.token.clone())?))
         }
         None if a.live(window) => TexturecraftMcp::live(live_config(a)?),
-        None => TexturecraftMcp::headless(Headless::new(Headless::default_session()?, workspace(&a.roots)?)),
+        None => TexturecraftMcp::headless(Headless::new(Headless::default_session()?, workspace(&a.roots)?).with_starter_environment()),
     };
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(CliError::Serve)?;
     rt.block_on(server.serve_stdio()).map_err(|e| CliError::Automation(texturecraft_automation::AutomationError::Other(e.to_string())))
@@ -389,7 +396,7 @@ fn live_config(a: &McpArgs) -> Result<texturecraft_automation::live::LiveConfig,
 }
 
 fn serve(a: &ServeArgs, err: &mut dyn Write) -> Result<(), CliError> {
-    let h = Arc::new(Mutex::new(Headless::new(Headless::default_session()?, workspace(&a.roots)?)));
+    let h = Arc::new(Mutex::new(Headless::new(Headless::default_session()?, workspace(&a.roots)?).with_starter_environment()));
     match a.port {
         None => rpc::serve_lines(&h, std::io::stdin().lock(), std::io::stdout().lock()).map_err(CliError::Serve)?,
         Some(port) => {

@@ -3697,3 +3697,105 @@ fn export_window_snapshots() {
     harness.state_mut().ui.export.tab = 2;
     save(&mut harness, &output_dir, &format!("ep-list-{theme}"));
 }
+
+/// The Assets panel's Environments type, as an index into its type row
+const ENVIRONMENTS_TYPE: usize = 7;
+
+/// How long a picked environment gets to be read, filtered on its worker and uploaded before the viewport is captured
+const ENVIRONMENT_SETTLE: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Frames until the viewport shows `environment`: each frame is rendered, since the renderer takes a filtered environment in the frame that hands it over
+fn show_environment(harness: &mut Harness<'_, TextureCraftApp>, environment: &str) {
+    harness.state_mut().run("display.set", serde_json::json!({"environment": environment})).unwrap();
+    let start = std::time::Instant::now();
+    while start.elapsed() < ENVIRONMENT_SETTLE {
+        harness.run_steps(1);
+        harness.render().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Built-in environments read from the starter folder in `TEXTURECRAFT_STARTER_ASSETS`: the viewport under each (the sample material, then a smooth white metal), the Environment Map picker (a tile hovered), the Assets panel's Environments type and the Properties material orb; `TC_UI_THEMES` adds dark and light
+#[test]
+#[ignore]
+fn starter_environment_snapshots() {
+    use serde_json::json;
+    use texturecraft_engine::core::starter_environment::STARTER_ENVIRONMENTS;
+    use texturecraft_engine::execute;
+
+    let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
+    let Some(starter_dir) = std::env::var_os(texturecraft_engine::starter_environment_loader::STARTER_ASSETS_VARIABLE).map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.starter_dir = Some(starter_dir.clone());
+    let installed: Vec<_> =
+        STARTER_ENVIRONMENTS.iter().filter(|entry| texturecraft_engine::starter_environment_loader::environment_path(&starter_dir, entry).is_file()).collect();
+    assert!(!installed.is_empty(), "no starter environment in {}", starter_dir.display());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .with_render_cursor(false)
+        .wgpu()
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|context| TextureCraftApp::new(context, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+    let viewport = harness.state().viewport_rect;
+    std::fs::write(output_dir.join("viewport-rect.txt"), format!("{} {} {} {}", viewport.min.x, viewport.min.y, viewport.max.x, viewport.max.y)).unwrap();
+
+    for (index, entry) in installed.iter().enumerate() {
+        show_environment(&mut harness, entry.name);
+        save(&mut harness, &output_dir, &format!("env-sample-{index:02}"));
+    }
+
+    // A smooth white metal on top shows how sharp and how bright each environment's reflections are
+    let layer = harness.state_mut().run("layer.add.fill", json!({"color": [0.9, 0.9, 0.9]})).unwrap()["layer"].as_u64().unwrap();
+    for (channel, value) in [("metallic", 1.0), ("roughness", 0.2)] {
+        let session = &mut harness.state_mut().session;
+        execute(session, "layer.fill.set", &json!({"layer": layer, "channel": channel, "enabled": true})).unwrap();
+        execute(session, "layer.fill.set", &json!({"layer": layer, "channel": channel, "value": value})).unwrap();
+    }
+    for (index, entry) in installed.iter().enumerate() {
+        show_environment(&mut harness, entry.name);
+        save(&mut harness, &output_dir, &format!("env-metal-{index:02}"));
+    }
+    std::fs::write(output_dir.join("environments.txt"), installed.iter().map(|entry| entry.name).collect::<Vec<_>>().join("\n")).unwrap();
+
+    // Every installed environment's thumbnail, for the picker and the Assets panel
+    let context = harness.ctx.clone();
+    let start = std::time::Instant::now();
+    while !installed.iter().all(|entry| harness.state_mut().thumbs.starter_environment(&context, entry, &starter_dir).is_some()) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(120), "starter environment thumbnails did not arrive");
+        harness.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let mut themes = vec![(Brightness::MediumDark, "medium")];
+    if std::env::var_os("TC_UI_THEMES").is_some() {
+        themes.extend([(Brightness::Dark, "dark"), (Brightness::Light, "light")]);
+    }
+    // The first one: the picker's own tile (the slot shows the last one, and the Assets panel is switched away from environments)
+    let hovered = installed[0].name;
+    for (brightness, theme) in themes {
+        harness.state_mut().ui.prefs.brightness = brightness;
+        harness.state_mut().ui.shelf_tab = ENVIRONMENTS_TYPE;
+        harness.hover_at(AWAY_FROM_TILES);
+        save(&mut harness, &output_dir, &format!("env-shelf-{theme}"));
+
+        if let Some(tab) = harness.query_by_role_and_label(egui::Role::Tab, "Material") {
+            tab.click();
+        }
+        save(&mut harness, &output_dir, &format!("env-properties-orb-{theme}"));
+
+        harness.state_mut().ui.shelf_tab = 0;
+        harness.state_mut().ui.dock.focus(Panel::Display);
+        harness.run_steps(3);
+        let current = harness.state().session.doc.project.display.environment.clone();
+        harness.get_by_role_and_label(egui::Role::Button, &current).click();
+        harness.run_steps(3);
+        harness.get_by_role_and_label(egui::Role::Button, hovered).hover();
+        save_with_pointer(&mut harness, &output_dir, &format!("env-picker-{theme}"));
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+    }
+}

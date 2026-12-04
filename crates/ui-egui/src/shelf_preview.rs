@@ -6,6 +6,7 @@ use std::sync::Arc;
 use egui::ColorImage;
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::compose::ImageStore;
+use texturecraft_engine::core::starter_environment::StarterEnvironment;
 use texturecraft_engine::core::{CurvatureMode, Generator, GeneratorKind, ProceduralKind, Source};
 use texturecraft_engine::materials;
 use texturecraft_engine::paint::BrushSettings;
@@ -48,6 +49,8 @@ pub enum ShelfPreview {
     Image(String, Arc<ImageRes>),
     /// A built-in lighting environment's panorama
     Environment(&'static str),
+    /// A starter environment's panorama, read from its file in starter folder `dir` by the worker
+    StarterEnvironment { entry: &'static StarterEnvironment, dir: PathBuf },
 }
 
 impl ShelfPreview {
@@ -116,6 +119,7 @@ impl ShelfPreview {
             ShelfPreview::SavedBrush { path, .. } => format!("saved-brush:{}", path.display()),
             ShelfPreview::Image(name, _) => format!("image:{name}"),
             ShelfPreview::Environment(name) => format!("environment:{name}"),
+            ShelfPreview::StarterEnvironment { entry, .. } => format!("starter-environment:{}", entry.name),
         }
     }
 
@@ -128,7 +132,8 @@ impl ShelfPreview {
             | ShelfPreview::Generator(_)
             | ShelfPreview::Curvature { .. }
             | ShelfPreview::GeneratorSet { .. }
-            | ShelfPreview::SmartMaterial(_) => None,
+            | ShelfPreview::SmartMaterial(_)
+            | ShelfPreview::StarterEnvironment { .. } => None,
             ShelfPreview::Filter(id) => Some(sphere_image(size, &preview::filter(id, size)?)),
             ShelfPreview::Procedural(kind) => Some(procedural_image(*kind, size)),
             ShelfPreview::Alpha(alpha) => Some(alpha_image(alpha, size)),

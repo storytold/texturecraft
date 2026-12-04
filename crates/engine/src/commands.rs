@@ -40,6 +40,7 @@ impl CommandSpec {
             "export.presets",
             "edit.history",
             "camera.get",
+            "display.environments",
             "textureSet.parts",
             "bake.settings",
             "bake.preview",
@@ -181,6 +182,7 @@ fn works_without_project(id: &str) -> bool {
             | "material.list"
             | "mask.smart.list"
             | "text.fonts"
+            | "display.environments"
     )
 }
 

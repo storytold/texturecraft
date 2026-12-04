@@ -77,6 +77,7 @@ mod resources_used;
 mod sample;
 mod shared_uv_parts;
 mod solo;
+mod starter_environments;
 mod swatches;
 mod symmetry;
 mod thumbs;

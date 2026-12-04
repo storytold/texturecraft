@@ -11,10 +11,10 @@ struct Globals {
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>, // background rays: a perspective camera even when the view is orthographic
     eye: vec4<f32>,      // xyz eye position, w -
-    env: vec4<f32>,      // x rotation (radians), y max lod, z AO intensity, w lit single-channel view (1: the channel on a lit neutral material)
+    env: vec4<f32>,      // x rotation (radians), y last lod of the lighting chain (negative: an image's perceptual curve, see env_chain_lod), z AO intensity, w lit single-channel view (1: the channel on a lit neutral material)
     sh: array<vec4<f32>, 9>,
     mode: vec4<f32>,     // x view mode (0 material, 1 channel, 2 mesh map, 3 UV checker), y channel index, z height strength, w normal Y sign
-    bg: vec4<f32>,       // x environment opacity, y background blur lod, z UV view (1) or 3D (0), w wireframe opacity
+    bg: vec4<f32>,       // x environment opacity, y background lod (ibl::backdrop_lod), z UV view (1) or 3D (0), w wireframe opacity
     uv_xform: vec4<f32>, // UV view: scale xy, offset zw (clip space)
     light: vec4<f32>,    // xyz world direction to the key light (rotated with the environment), w intensity (0 = off)
     light_vp: mat4x4<f32>, // world -> shadow map clip space
@@ -37,6 +37,8 @@ struct Globals {
     bake_bent_normal: vec4<f32>, // x, y how much the bent normal (in the aux texture) turns the diffuse light and dims reflections, zw -
     uv_rotation: vec4<f32>, // UV view: x cos, y sin of the view rotation (counter-clockwise on screen), z view aspect (width / height); w Smooth (Sobel) height to normal (1) or Sharp (0)
     height_slope: vec4<f32>, // xy height slope factors across and down the texture (y: columns over rows of a UV tile grid), zw -
+    key_light: vec4<f32>, // a light extracted from the environment image: rgb colour (luminance 1), w angular spread (0 = not extracted)
+    env_backdrop: vec4<f32>, // x levels of env_tex above its lighting chain that only the background reads (a 4K image's finest), yzw -
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -123,6 +125,20 @@ fn env_uv(d: vec3<f32>) -> vec2<f32> {
     let r = vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
     let phi = atan2(r.z, r.x);
     return vec2<f32>(fract(phi / (2.0 * PI) + 1.0), acos(clamp(r.y, -1.0, 1.0)) / PI);
+}
+
+// The lighting chain's prefiltered level of roughness r: g.env.y is the last level, negative for an image's perceptual curve (ibl::roughness_to_lod)
+fn env_chain_lod(r: f32) -> f32 {
+    let rough = clamp(r, 0.0, 1.0);
+    if (g.env.y < 0.0) {
+        return sqrt(rough) * -g.env.y;
+    }
+    return rough * g.env.y;
+}
+
+// The texture lod of roughness r: the chain's level below the backdrop levels
+fn env_lod(r: f32) -> f32 {
+    return env_chain_lod(r) + g.env_backdrop.x;
 }
 
 fn env_rotate(d: vec3<f32>) -> vec3<f32> {
@@ -623,19 +639,19 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
         r = reflect(-v, normalize(mix(n, bent, aniso * clamp(ANISOTROPY_BEND_GAIN * rough, 0.0, 1.0))));
     }
 
-    let pre = textureSampleLevel(env_tex, env_samp, env_uv(r), rough * g.env.y).rgb;
+    let pre = textureSampleLevel(env_tex, env_samp, env_uv(r), env_lod(rough)).rgb;
 
     // Fade reflections below the geometric surface
     let horizon = clamp(1.0 + HORIZON_FADE_STRENGTH * dot(r, n_geo), 0.0, 1.0);
     let spec = pre * env_brdf(f0, rough, nov) * ao * horizon * horizon;
     var layers = vec3<f32>(0.0);
     if (sheen_max > 0.0) {
-        let pre_s = textureSampleLevel(env_tex, env_samp, env_uv(reflect(-v, n)), sheen_rough * g.env.y).rgb;
+        let pre_s = textureSampleLevel(env_tex, env_samp, env_uv(reflect(-v, n)), env_lod(sheen_rough)).rgb;
         layers += pre_s * sheen_col * (sheen_e * ao * coat_t);
     }
 
     if (coat_w > 0.0) {
-        let pre_c = textureSampleLevel(env_tex, env_samp, env_uv(reflect(-v, n_c)), coat_rough * g.env.y).rgb;
+        let pre_c = textureSampleLevel(env_tex, env_samp, env_uv(reflect(-v, n_c)), env_lod(coat_rough)).rgb;
         layers += pre_c * env_brdf(vec3<f32>(0.04), coat_rough, nov_c) * (coat_w * ao);
     }
 
@@ -646,7 +662,7 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
             td = reflect(-v, n);
         }
 
-        var behind = textureSampleLevel(env_tex, env_samp, env_uv(td), rough * g.env.y).rgb;
+        var behind = textureSampleLevel(env_tex, env_samp, env_uv(td), env_lod(rough)).rgb;
         if (g.refr.x > 0.5) {
             // Composite the refracted screen sample over the environment fallback
             let p = g.view_proj * vec4<f32>(i.wpos + td * g.refr.z, 1.0);
@@ -670,12 +686,17 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
         let nol = max(nol_raw, 0.0);
         let noh = max(dot(n, h), 0.0);
         let voh = max(dot(v, h), 0.0);
+
+        // A light extracted from the environment is as wide as it was in the image, and near-mirror surfaces see it in the
+        // environment's level 0, which keeps it: its highlight fades in as the reflection leaves level 0
+        let extracted = g.key_light.w > 0.0;
         var dv = 0.0;
         if (aniso > 0.0) {
             dv = ggx_dv_aniso(at, ab, vec2<f32>(dot(ta, h), dot(ba, h)), noh, vec2<f32>(dot(ta, v), dot(ba, v)), nov, vec2<f32>(dot(ta, l), dot(ba, l)), nol);
         } else {
-            dv = ggx_dv(a, nov, nol, noh);
+            dv = ggx_dv(select(a, min(a + 0.5 * g.key_light.w, 1.0), extracted), nov, nol, noh);
         }
+        dv *= select(1.0, clamp(env_chain_lod(rough), 0.0, 1.0), extracted);
 
         let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - voh, 5.0);
 
@@ -690,8 +711,13 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
 
         if (coat_w > 0.0) {
             let nol_c = max(dot(n_c, l), 0.0);
-            direct += vec3<f32>(ggx_dv(coat_rough * coat_rough, nov_c, nol_c, max(dot(n_c, h), 0.0)) * schlick(0.04, voh) * coat_w * nol_c * g.light.w);
+            let coat_share = select(1.0, clamp(env_chain_lod(coat_rough), 0.0, 1.0), extracted);
+            direct += vec3<f32>(ggx_dv(coat_rough * coat_rough, nov_c, nol_c, max(dot(n_c, h), 0.0)) * schlick(0.04, voh) * coat_w * nol_c * g.light.w * coat_share);
         }
+
+        let tint = select(vec3<f32>(1.0), g.key_light.rgb, extracted);
+        direct *= tint;
+        direct_diffuse *= tint;
 
         if (g.shadow.x > 0.5 && nol > 0.0) {
             let sh = mix(1.0, shadow_factor(i.wpos, n_geo), g.shadow.w);

@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 use texturecraft_core::project::{ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
+use texturecraft_core::starter_environment::{STARTER_ENVIRONMENTS, StarterEnvironment};
 use texturecraft_core::{BakedMap, Channel, EnvAlignment, ShadowMode, ToneMapping};
 
 use crate::commands::{CommandSpec, always, bad, boolp, can_redo, can_undo, color_param, f32p, strp, u64p, vec3};
@@ -73,6 +74,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
+        ),
+        cmd!(
+            "display.environments",
+            "List environments",
+            [],
+            None,
+            "{} → {environments: [{name, kind: drawn|starter (an image file in the install's starter folder), available (false: its file is missing, so its fallback shows), fallback? (starter: the drawn environment shown instead)}]}, drawn ones first, in menu order",
+            always,
+            |s, _| Ok(environments(s))
         ),
     ]
 }
@@ -312,10 +322,15 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("display.set", format!("no image resource `{name}` (import it with resource.import)")));
     }
 
-    if let Some(unknown) =
-        environment.as_deref().filter(|picked| !picked.starts_with(texturecraft_core::project::ENV_RESOURCE_PREFIX) && !ENVIRONMENTS.contains(picked))
-    {
-        return Err(bad("display.set", format!("unknown environment `{unknown}`: one of {}, or resource:<image>", ENVIRONMENTS.join(", "))));
+    let known = |picked: &str| {
+        picked.starts_with(texturecraft_core::project::ENV_RESOURCE_PREFIX) || ENVIRONMENTS.contains(&picked) || StarterEnvironment::find(picked).is_some()
+    };
+    if let Some(unknown) = environment.as_deref().filter(|picked| !known(picked)) {
+        let starter_names = STARTER_ENVIRONMENTS.map(|entry| entry.name);
+        return Err(bad(
+            "display.set",
+            format!("unknown environment `{unknown}`: one of {}, {}, or resource:<image>", ENVIRONMENTS.join(", "), starter_names.join(", ")),
+        ));
     }
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
@@ -394,6 +409,12 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         s.camera.fov = s.doc.project.display.fov;
     }
 
+    // Load a starter environment before the sets it lights composite again; the Log tells the desktop user, who sees no reply
+    let warning = s.load_starter_environment();
+    if let Some(warning) = warning.as_ref().filter(|_| s.doc.project.display.environment != environment_before) {
+        s.log.warn("Project", warning.clone());
+    }
+
     relight_environment(s, &environment_before, rotation_before_degrees);
     if saved_settings_changed {
         s.mark_modified();
@@ -401,7 +422,22 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         s.revision = s.revision.wrapping_add(1);
     }
 
-    Ok(serde_json::to_value(&s.doc.project.display).unwrap_or(Value::Null))
+    let mut reply = serde_json::to_value(&s.doc.project.display).unwrap_or(Value::Null);
+    if let (Some(warning), Some(fields)) = (warning, reply.as_object_mut()) {
+        fields.insert("warning".into(), Value::String(warning));
+    }
+
+    Ok(reply)
+}
+
+/// Every built-in environment `display.set` takes, with whether a starter one's file is installed
+fn environments(s: &Session) -> Value {
+    let drawn = ENVIRONMENTS.iter().map(|name| json!({"name": name, "kind": "drawn", "available": true}));
+    let starter = STARTER_ENVIRONMENTS.iter().map(|entry| {
+        let available = s.starter_dir.as_deref().is_some_and(|dir| crate::starter_environment_loader::environment_path(dir, entry).is_file());
+        json!({"name": entry.name, "kind": "starter", "available": available, "fallback": entry.fallback})
+    });
+    json!({ "environments": drawn.chain(starter).collect::<Vec<_>>() })
 }
 
 /// After the viewport environment changed from `environment_before` turned
@@ -643,6 +679,63 @@ mod tests {
         execute(&mut s, "display.set", &json!({"alignment": alignment, "shadowMode": mode})).unwrap();
         let d = &s.doc.project.display;
         assert_eq!((d.env_alignment, d.shadow_mode), (EnvAlignment::Camera, ShadowMode::Intensive));
+    }
+
+    // Starter environments registered in the process-wide registry by this binary's tests: Satara Night and Three-Point Studio only (Venice Sunset must stay unloaded)
+
+    /// A starter environment is a valid pick: its file is read from the session's starter folder into the image every renderer resolves
+    #[test]
+    fn display_set_accepts_starter_environment() {
+        let mut s = sphere_session();
+        let dir = tempfile::tempdir().unwrap();
+        let environments = dir.path().join("environments");
+        std::fs::create_dir_all(&environments).unwrap();
+        let mut hdr = Vec::new();
+        let sky = image::Rgb32FImage::from_fn(16, 8, |_, y| image::Rgb([if y < 2 { 20.0 } else { 0.25 }; 3]));
+        image::DynamicImage::ImageRgb32F(sky).write_to(&mut std::io::Cursor::new(&mut hdr), image::ImageFormat::Hdr).unwrap();
+        std::fs::write(environments.join("satara_night_4k.hdr"), hdr).unwrap();
+        s.starter_dir = Some(dir.path().to_path_buf());
+
+        let r = execute(&mut s, "display.set", &json!({"environment": "Satara Night"})).unwrap();
+
+        assert_eq!(r["environment"], json!("Satara Night"));
+        assert!(r.get("warning").is_none(), "{r}");
+        let shown = texturecraft_compose::environment_image::resolve(&s.doc.project.display, &s.images).unwrap();
+        assert!(shown.rgba[0][0] > 1.0, "the folder's image is shown");
+        assert!(s.doc.resources.is_empty(), "nothing is added to the project");
+    }
+
+    /// Without its file a starter environment is still set (projects keep the name), and the reply and the Log say what shows instead
+    #[test]
+    fn display_set_starter_environment_without_folder_warns() {
+        let mut s = sphere_session();
+
+        let r = execute(&mut s, "display.set", &json!({"environment": "Venice Sunset"})).unwrap();
+
+        assert_eq!(s.doc.project.display.environment, "Venice Sunset");
+        let warning = r["warning"].as_str().unwrap();
+        assert!(warning.contains("Sunset"), "{r}");
+        assert!(s.log.entries().iter().any(|entry| entry.message == warning), "the desktop, which ignores the reply, shows it in the Log");
+    }
+
+    /// The list holds every drawn environment and every starter one, and marks a starter one available only when its file is installed
+    #[test]
+    fn environments_lists_drawn_and_installed_starter_ones() {
+        let mut s = sphere_session();
+        let dir = tempfile::tempdir().unwrap();
+        let installed = &STARTER_ENVIRONMENTS[0];
+        let path = crate::starter_environment_loader::environment_path(dir.path(), installed);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"listed by name only").unwrap();
+        s.starter_dir = Some(dir.path().to_path_buf());
+
+        let listed = execute(&mut s, "display.environments", &json!({})).unwrap();
+
+        let entries = listed["environments"].as_array().unwrap();
+        let available = |name: &str| entries.iter().find(|entry| entry["name"] == name).map(|entry| entry["available"] == true);
+        assert!(ENVIRONMENTS.iter().all(|name| available(name) == Some(true)));
+        assert_eq!(available(installed.name), Some(true));
+        assert!(STARTER_ENVIRONMENTS[1..].iter().all(|entry| available(entry.name) == Some(false)));
     }
 
     #[test]

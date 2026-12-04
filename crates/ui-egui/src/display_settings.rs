@@ -57,8 +57,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// Take the panel's edited display settings: the camera's field of view follows, and the layers
-/// Baked Lighting Environment lights composite again when the environment turned or changed
+/// Take the panel's edited display settings: the view's field of view follows, a picked starter environment is read, layers it lights relight
 fn apply_display(app: &mut TextureCraftApp, display: DisplaySettings) {
     if display.fov != app.session.doc.project.display.fov {
         app.session.camera.fov = display.fov;
@@ -69,6 +68,14 @@ fn apply_display(app: &mut TextureCraftApp, display: DisplaySettings) {
     }
 
     let before = std::mem::replace(&mut app.session.doc.project.display, display);
+
+    // Read a picked starter environment's file before the sets it lights composite again, as `display.set` does
+    if app.session.doc.project.display.environment != before.environment
+        && let Some(warning) = app.session.load_starter_environment()
+    {
+        app.session.log.warn("Project", warning);
+    }
+
     texturecraft_engine::view_cmds::relight_environment(&mut app.session, &before.environment, before.env_rotation);
     app.session.mark_modified();
 }

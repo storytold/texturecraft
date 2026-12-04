@@ -16,6 +16,7 @@ use crate::shelf_preview::ShelfPreview;
 use crate::shelf_view::ShelfView;
 use crate::theme::Tokens;
 use crate::thumbs::Thumbs;
+use crate::tile_label::TileLabel;
 use crate::widgets::dnd_release;
 
 /// The gap between tiles in points (their sizes are [`ShelfView`]'s)
@@ -417,8 +418,9 @@ pub(crate) fn header(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(tk.text_dim));
 }
 
+/// Tiles in wrapped rows, top-aligned so a taller tile (a two-line name) keeps its row's thumbnails level
 pub(crate) fn tiles(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true), |ui| {
         ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
         body(ui);
     });
@@ -546,7 +548,7 @@ fn entry_tile(app: &mut TextureCraftApp, ui: &mut Ui, ctx: &egui::Context, entry
             ShelfEntry::SavedBrush { path: Some(path), .. } => Some(thumbs.saved_brush_preview(path, &session.images)),
             _ => entry.preview(session),
         },
-        entry.label(),
+        entry.tile_label(),
         asset.as_ref(),
         view,
     );
@@ -585,22 +587,39 @@ pub(crate) fn tile(
     label: &str,
     drag: Option<&Asset>,
 ) -> egui::Response {
-    tile_in_view(ui, thumbs, texture, |_| Some(preview()), label, drag, ShelfView::Medium)
+    tile_in_view(ui, thumbs, texture, |_| Some(preview()), TileLabel::one_line(label), drag, ShelfView::Medium)
 }
 
-/// [`tile`] at `view`'s size: a grid tile with the name under the thumbnail, or a list row with it beside; `preview` runs on hover
+/// [`tile`] for an environment, whose name may wrap onto two lines ("Studio Small 08" and "Studio Small 03" differ at the end)
+pub(crate) fn environment_tile(
+    ui: &mut Ui,
+    thumbs: &mut Thumbs,
+    texture: impl FnOnce(&Ui, &mut Thumbs) -> Option<egui::TextureHandle>,
+    preview: impl FnOnce() -> ShelfPreview,
+    label: &str,
+) -> egui::Response {
+    tile_in_view(ui, thumbs, texture, |_| Some(preview()), TileLabel::two_lines(label), None, ShelfView::Medium)
+}
+
+/// [`tile`] at `view`'s size: a grid tile with the name under the thumbnail (taller per extra line), or a list row with it beside
 fn tile_in_view(
     ui: &mut Ui,
     thumbs: &mut Thumbs,
     texture: impl FnOnce(&Ui, &mut Thumbs) -> Option<egui::TextureHandle>,
     preview: impl FnOnce(&mut Thumbs) -> Option<ShelfPreview>,
-    label: &str,
+    label: TileLabel<'_>,
     drag: Option<&Asset>,
     view: ShelfView,
 ) -> egui::Response {
     let tokens = Tokens::get(ui.ctx());
     let sense = if drag.is_some() { Sense::click_and_drag() } else { Sense::click() };
-    let (rect, response) = ui.allocate_exact_size(view.tile_size(ui.available_width()), sense);
+    let TileLabel { text: label, lines } = label;
+    let label_lines = if view.name_beside() { 1 } else { lines.max(1) };
+    let extra_lines = label_lines - 1;
+    let extra_height =
+        if extra_lines > 0 { ui.ctx().fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(LABEL_FONT_SIZE))) * extra_lines as f32 } else { 0.0 };
+    let size = view.tile_size(ui.available_width()) + egui::vec2(0.0, extra_height);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let texture = if ui.is_rect_visible(rect) { texture(ui, thumbs) } else { None };
     if let Some(asset) = drag
@@ -618,11 +637,13 @@ fn tile_in_view(
     thumbnail(painter, texture.as_ref(), image_rect, &tokens);
     if view.name_beside() {
         let left = image_rect.right() + crate::shelf_view::LIST_NAME_GAP;
-        let galley = painter.layout_job(one_line(label, rect.right() - left - LABEL_MARGIN, tokens.text));
+        let galley = painter.layout_job(label_job(label, rect.right() - left - LABEL_MARGIN, 1, tokens.text));
         painter.galley(egui::pos2(left, rect.center().y - galley.size().y * 0.5), galley, tokens.text);
     } else {
-        let galley = painter.layout_job(one_line(label, rect.width() - LABEL_MARGIN, tokens.text));
-        painter.galley(egui::pos2(rect.center().x - galley.size().x * 0.5, image_rect.bottom() + LABEL_GAP), galley, tokens.text);
+        let galley = painter.layout_job(label_job(label, rect.width() - LABEL_MARGIN, label_lines, tokens.text));
+        // A centred job's rows sit around x = 0, so its rect may start left of it
+        let left = rect.center().x - galley.size().x * 0.5 - galley.rect.min.x;
+        painter.galley(egui::pos2(left, image_rect.bottom() + LABEL_GAP), galley, tokens.text);
     }
 
     let big = if response.hovered() { preview(thumbs).and_then(|preview| big_preview(ui, thumbs, || preview)) } else { None };
@@ -637,10 +658,13 @@ fn randomness_badge(painter: &egui::Painter, thumbnail: egui::Rect) {
     }
 }
 
-/// A tile label on one line, cut with "…" past `width` points (the hover popup shows the whole name)
-fn one_line(label: &str, width: f32, color: Color32) -> egui::text::LayoutJob {
+/// A tile label on up to `lines` lines (centred when more than one) of `width` points, the last cut with "…" (the hover popup shows the whole name)
+fn label_job(label: &str, width: f32, lines: usize, color: Color32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::single_section(label.to_string(), egui::TextFormat::simple(egui::FontId::proportional(LABEL_FONT_SIZE), color));
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    job.wrap = egui::text::TextWrapping { max_rows: lines, break_anywhere: lines == 1, ..egui::text::TextWrapping::truncate_at_width(width) };
+    if lines > 1 {
+        job.halign = egui::Align::Center;
+    }
     job
 }
 
@@ -788,7 +812,7 @@ mod tests {
         let width = 60.0;
         let mut laid_out = None;
         let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
-            laid_out = Some(ui.painter().layout_job(one_line("Steel Painted Rust Leaks Extra", width, Color32::WHITE)));
+            laid_out = Some(ui.painter().layout_job(label_job("Steel Painted Rust Leaks Extra", width, 1, Color32::WHITE)));
         });
 
         // The font atlas upload is not under test
@@ -797,7 +821,28 @@ mod tests {
 
         assert_eq!(galley.rows.len(), 1);
         assert!(galley.size().x <= width);
+        assert!(galley.rect.min.x >= 0.0, "a one-line label starts where it is painted, as list rows expect");
         assert_eq!(galley.rows[0].glyphs.last().map(|glyph| glyph.chr), Some('…'));
+    }
+
+    /// Environment names that differ only at the end ("Studio Small 08", "Studio Small 03") keep that end on a second line
+    #[test]
+    fn an_environment_tile_label_wraps_instead_of_cutting_its_end() {
+        let width = ShelfView::Medium.tile_size(0.0).x - LABEL_MARGIN;
+        let mut laid_out = None;
+        let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            let label = TileLabel::two_lines("Studio Small 08");
+            laid_out = Some(ui.painter().layout_job(label_job(label.text, width, label.lines, Color32::WHITE)));
+        });
+
+        // The font atlas upload is not under test
+        output.textures_delta.clear();
+        let galley = laid_out.unwrap();
+
+        assert!(galley.rows.len() > 1);
+        assert!(galley.size().x <= width);
+        let last_row: String = galley.rows.iter().last().map(|row| row.glyphs.iter().map(|glyph| glyph.chr).collect()).unwrap_or_default();
+        assert_eq!(last_row.trim(), "08", "the name breaks between words");
     }
 
     /// Saved smart materials in a location added in Settings > Libraries are listed with the library folder's

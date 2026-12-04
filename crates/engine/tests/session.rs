@@ -298,6 +298,51 @@ fn panic_hunt() {
     hunt_filters(&hostile);
 }
 
+/// Hostile starter files: unreadable ones warn and show the stand-in, odd ones load, nothing panics (registers Skylit Garage, Qwantani Patio)
+#[test]
+fn panic_hunt_starter_environment_files() {
+    let radiance = |size: &str, texels: &[u8]| [format!("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n{size}\n").into_bytes(), texels.to_vec()].concat();
+    let unreadable = [
+        Vec::new(),
+        b"#?RADIANCE\n".to_vec(),
+        radiance("-Y 100000 +X 100000", &[]),
+        radiance("-Y 2 +X 100000", &[]),
+        radiance("-Y 4 +X 8", &[1, 2, 3]),
+        gray_png(),
+        b"\x00\xffnot an image".to_vec(),
+    ];
+    let readable = [("Skylit Garage", radiance("-Y 1 +X 1", &[128, 128, 128, 129])), ("Qwantani Patio", radiance("-Y 2 +X 4", &[255; 32]))];
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let entry = texturecraft_engine::core::starter_environment::StarterEnvironment::find(name).unwrap();
+        texturecraft_engine::starter_environment_loader::environment_path(dir.path(), entry)
+    };
+    std::fs::create_dir_all(file("Skylit Garage").parent().unwrap()).unwrap();
+
+    for bytes in unreadable {
+        let mut s = session_at(MIN_RESOLUTION);
+        s.starter_dir = Some(dir.path().to_path_buf());
+        std::fs::write(file("Skylit Garage"), &bytes).unwrap();
+
+        let reply = execute(&mut s, "display.set", &json!({"environment": "Skylit Garage"})).unwrap();
+        s.update();
+
+        assert!(reply["warning"].as_str().is_some_and(|warning| warning.contains("Warehouse")), "{} bytes: {reply}", bytes.len());
+    }
+    for (name, bytes) in readable {
+        let mut s = session_at(MIN_RESOLUTION);
+        s.starter_dir = Some(dir.path().to_path_buf());
+        std::fs::write(file(name), &bytes).unwrap();
+
+        let reply = execute(&mut s, "display.set", &json!({"environment": name})).unwrap();
+        execute(&mut s, "layer.add.fill", &json!({})).unwrap();
+        execute(&mut s, "effect.add.filter", &json!({"filter": "bakedLightingEnvironment"})).unwrap();
+        s.update();
+
+        assert!(reply.get("warning").is_none(), "{name}: {reply}");
+    }
+}
+
 /// A 4 × 4 gray PNG, the image the hunted decals project
 fn gray_png() -> Vec<u8> {
     let mut out = Vec::new();
