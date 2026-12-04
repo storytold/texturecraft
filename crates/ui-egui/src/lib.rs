@@ -642,6 +642,7 @@ impl TextureCraftApp {
             // The first window of the process fixes it; a new folder applies on restart
             let _ = DATA_FOLDER.set(data_folder(&app.ui.prefs.data_folder));
             app.samples_folder = user_dir(sample_project::SAMPLES_FOLDER);
+            app.session.autosave_dir = Some(user_dir("autosave"));
 
             if cc.winit_window().is_some() {
                 match session_log_file::SessionLogFile::start(&crate::data_dir().join("logs")) {
@@ -1315,6 +1316,7 @@ impl TextureCraftApp {
         let dir = user_dir(autosave_name::AUTOSAVE_DIR);
         let path = self.autosave_path(&dir);
         let snapshot = self.session.project_snapshot();
+        let saved_project = self.session.path.clone().map(std::path::PathBuf::from);
         let reporter = self.autosave_notice.reporter(ctx);
         let spawn_reporter = self.autosave_notice.reporter(ctx);
         let target = path.clone();
@@ -1322,6 +1324,12 @@ impl TextureCraftApp {
             let result =
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| reservation.save(&path, &snapshot).map_err(|error| error.to_string()));
             drop(snapshot);
+
+            if result.is_ok()
+                && let Err(e) = texturecraft_engine::autosave_cmds::record_origin(&path, saved_project.as_deref())
+            {
+                log::warn!("could not record which project {} was made from: {e}", path.display());
+            }
 
             // Report while the reservation still holds off the next autosave, so results arrive in the order of the attempts
             reporter.report(path, result);
