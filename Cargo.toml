@@ -195,3 +195,7 @@ tracked = ["egui", "eframe", "craft-ui", "craft-i18n", "craft-update"]
 unset_env = ["TEXTURECRAFT_REQUIRE_WINRES", "TEXTURECRAFT_BUILD_SHA", "TEXTURECRAFT_BUILD_DATE", "TEXTURECRAFT_BUILD_CHANNEL", "TEXTURECRAFT_VERSION", "TEXTURECRAFT_OVERRIDE_VERSION", "SOURCE_DATE_EPOCH", "CRAFT_FONTS_REQUIRED", "CRAFT_I18N_REQUIRED"]
 # cargo test runs each test on a 2 MiB thread; CI runs every test in its own process under nextest (8 MiB main thread).
 set_env = { RUST_MIN_STACK = "8388608" }
+
+[workspace.metadata.cl.expected_features]
+egui = ["bytemuck", "default", "default_fonts", "persistence", "ron", "serde"]
+eframe = ["accesskit", "default_fonts", "links", "persistence", "ron", "serde", "wayland", "wgpu", "wgpu_no_default_features", "x11"]
