@@ -333,7 +333,7 @@ impl Headless {
         Ok(json!({ "path": target }))
     }
 
-    /// Export textures to `dir` (`file.exportTextures` params: preset, ts, format, padding, sizeâ€¦).
+    /// Export textures to `dir` (`file.exportTextures` params: preset, ts, format, padding, size…).
     pub fn export(&mut self, params: &Value) -> Result<Value, AutomationError> {
         use texturecraft_engine::shader_parameters::{shader_parameters_param, shader_parameters_sidecar};
 
