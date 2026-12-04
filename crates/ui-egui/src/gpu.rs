@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use rayon::prelude::*;
-use texturecraft_engine::Session;
 use texturecraft_engine::compose::{DisplayKind, ImageRes, display_tile_bytes, kinds_for};
 use texturecraft_engine::core::{AoMixing, BakedMap, Channel, LayerId};
 use texturecraft_engine::geom::{Mesh, glam::Vec2};
 use texturecraft_engine::session::ReleasedDab;
+use texturecraft_engine::{Session, ViewportOverview};
 #[cfg(not(target_arch = "wasm32"))]
 use texturecraft_engine::{
     StackTarget, ViewMode, brush_device,
@@ -55,6 +55,8 @@ pub enum AuxView {
 /// A texture set's texels across and down, and its mesh material.
 pub type SetLayout = ((u32, u32), usize);
 
+#[cfg(not(target_arch = "wasm32"))]
+mod cold_overview;
 mod composite_key;
 mod composite_work;
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,6 +93,7 @@ pub struct SceneSync {
     /// Reduction applied when preparing each display tile.
     pub tile_shift: u32,
     pub overview: Option<(usize, texturecraft_engine::MaterialOverview)>,
+    cold_overview: Option<(usize, ViewportOverview)>,
     cleared_overviews: Vec<usize>,
     cpu_texture_sets: Vec<usize>,
     composites: Vec<CompositeSubmission>,
@@ -119,11 +122,35 @@ pub struct SceneSync {
 }
 
 impl SceneSync {
+    fn requires_replay(&self) -> bool {
+        self.mesh.is_some()
+            || self.sets.is_some()
+            || self.env.is_some()
+            || self.overview.is_some()
+            || self.cold_overview.is_some()
+            || !self.cleared_overviews.is_empty()
+            || !self.composites.is_empty()
+            || !self.tiles.is_empty()
+            || !self.released_dabs.is_empty()
+            || !self.aux.is_empty()
+            || !self.quick_masks.is_empty()
+            || !self.image_aux.is_empty()
+            || self.bake_high.is_some()
+            || self.bake_high_missed.is_some()
+            || !self.bake_cages.is_empty()
+            || self.bake_cage_count.is_some()
+            || self.missing_seams.is_some()
+    }
+
     fn changes_base_color(&self, ts: usize) -> bool {
         self.sets.is_some()
             || self.cleared_overviews.contains(&ts)
             || self.overview.as_ref().is_some_and(|(set, _)| *set == ts)
-            || self.composites.iter().any(|submission| submission.ts == ts && !submission.program.is_mask_preview())
+            || self.cold_overview.as_ref().is_some_and(|(set, preview)| *set == ts && matches!(preview, ViewportOverview::Material(_)))
+            || self
+                .composites
+                .iter()
+                .any(|submission| submission.ts == ts && !submission.program.is_mask_preview() && !submission.superseded.load(Ordering::Acquire))
             || self.tiles.iter().any(|(set, kind, ..)| *set == ts && *kind == DisplayKind::BaseColor)
     }
 
@@ -146,12 +173,20 @@ impl SceneSync {
         }
         let mut errors = Vec::new();
         let mut waiting = false;
-        for CompositeSubmission { ts, program, failed, pending, underlay_drawn } in &self.composites {
+        let mut waiting_overview = false;
+        for CompositeSubmission { ts, program, failed, pending, underlay_drawn, superseded } in &self.composites {
+            if superseded.load(Ordering::Acquire) {
+                continue;
+            }
             match renderer.composite_on_gpu(device, queue, *ts, program) {
                 // Its pipelines still compile: the set keeps its last result, and plans again
                 Err(error) if error == GPU_PIPELINES_PENDING => {
                     pending.store(true, Ordering::Release);
                     waiting = true;
+                    waiting_overview |= self
+                        .cold_overview
+                        .as_ref()
+                        .is_some_and(|(set, image)| *set == *ts && matches!(image, ViewportOverview::Mask { .. }) == program.is_mask_preview());
                 }
                 Err(error) => {
                     failed.store(true, Ordering::Release);
@@ -166,6 +201,12 @@ impl SceneSync {
         }
         if let Some((ts, overview)) = &self.overview {
             renderer.seed_display(device, queue, *ts, overview.size, &overview.maps);
+        }
+        if waiting_overview && let Some((ts, image)) = &self.cold_overview {
+            match image {
+                ViewportOverview::Material(overview) => renderer.seed_display(device, queue, *ts, overview.size, &overview.maps),
+                ViewportOverview::Mask { size, rgba } => renderer.upload_aux_sized(device, queue, *ts, *size, rgba),
+            }
         }
         for (texture_set, kind, tile_x, tile_y, bytes) in &self.tiles {
             renderer.upload_display_tile(device, queue, *texture_set, *kind, *tile_x, *tile_y, bytes, self.tile_shift);
@@ -215,6 +256,7 @@ const MAX_GPU_ERRORS: usize = 8;
 const PIPELINE_POLL: std::time::Duration = std::time::Duration::from_millis(30);
 const GPU_COMPOSITE_ERROR: &str = n_("GPU compositing reported a device error. See the app log for details.");
 const NO_COVERED_TEXELS: &str = n_("The texture set has no covered UV texels.");
+const SEAM_PADDING_PENDING: &str = n_("Preparing the UV seam map.");
 
 /// The project the GPU compositor compiles for the view: while a layer is soloed, the material
 /// from its isolated copy (`compose::solo_project`, as the CPU compositor draws it); the mask view
@@ -261,12 +303,16 @@ pub struct GpuLink {
     upload_cursor: Option<usize>,
     pending_overviews: BTreeSet<usize>,
     active_overviews: BTreeSet<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cold_overview: cold_overview::ColdOverview,
     gpu_composite_enabled: bool,
     /// Why the adapter never composites on the GPU (None: it may), shown as the status reason
     composite_refusal: Option<&'static str>,
     #[cfg(not(target_arch = "wasm32"))]
     brush_device: Option<Arc<dyn brush_device::BrushDevice>>,
     pub(crate) prefer_gpu_layers: bool,
+    force_gpu_layers: bool,
+    auto_composite_refusal: Option<&'static str>,
     pub(crate) material_start_preview: bool,
     compositors: Vec<SetCompositor>,
     underlay_budget: u64,
@@ -349,6 +395,7 @@ pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
     let info = rs.adapter.get_info();
     let dx12_override = dx12_composite_allowed(std::env::var(DX12_OVERRIDE_ENV).ok().as_deref(), std::env::var(DX12_COMPILER_ENV).ok().as_deref());
     let composite_refusal = gpu_composite_refusal(info.backend, info.device_type, dx12_override);
+    let adapter_supported = gpu_composite_refusal(info.backend, info.device_type, true).is_none();
     if let Some(reason) = composite_refusal {
         log::info!("GPU compositing is off on {} ({:?}): {reason}", info.name, info.backend);
     }
@@ -372,13 +419,15 @@ pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
         upload_cursor: None,
         pending_overviews: BTreeSet::new(),
         active_overviews: BTreeSet::new(),
-        gpu_composite_enabled: !cfg!(target_arch = "wasm32")
-            && composite_refusal.is_none()
-            && std::env::var("TEXTURECRAFT_GPU_COMPOSITE").as_deref() != Ok("0"),
+        #[cfg(not(target_arch = "wasm32"))]
+        cold_overview: Default::default(),
+        gpu_composite_enabled: !cfg!(target_arch = "wasm32") && adapter_supported && std::env::var("TEXTURECRAFT_GPU_COMPOSITE").as_deref() != Ok("0"),
         composite_refusal,
         #[cfg(not(target_arch = "wasm32"))]
         brush_device: Some(Arc::new(ViewportBrushDevice(rs.clone()))),
         prefer_gpu_layers: true,
+        force_gpu_layers: false,
+        auto_composite_refusal: composite_refusal.filter(|_| adapter_supported),
         material_start_preview: true,
         compositors: Vec::new(),
         underlay_budget: CompositeProgram::material_underlay_limit(&rs.device.limits()),
@@ -392,15 +441,24 @@ pub fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context) -> GpuLink {
 }
 
 impl GpuLink {
+    pub(crate) fn set_compositor_backend(&mut self, preference: crate::state::CompositorBackend) {
+        self.prefer_gpu_layers = preference.allows_gpu();
+        self.force_gpu_layers = preference == crate::state::CompositorBackend::Gpu;
+    }
+
+    fn gpu_layers_available(&self) -> bool {
+        self.gpu_composite_enabled && (self.force_gpu_layers || self.auto_composite_refusal.is_none())
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn supports_gpu_resize(&self) -> bool {
-        self.gpu_composite_enabled
+        self.gpu_layers_available()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn brush_device(&self, session: &Session) -> Option<brush_device::BrushBackend> {
         let ts = session.ts();
-        if !self.gpu_composite_enabled || !self.prefer_gpu_layers {
+        if !self.gpu_layers_available() || !self.prefer_gpu_layers {
             return None;
         }
 
@@ -468,6 +526,9 @@ impl GpuLink {
 
     /// CPU display work can stay deferred while the current detail textures are GPU-resident.
     pub(crate) fn display_pending(&self, session: &Session) -> bool {
+        if self.cpu_padding_pending {
+            return true;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.compositors.iter().any(|state| state.underlay.as_ref().is_some_and(underlay::Underlay::pending)) {
             return true;
@@ -494,6 +555,9 @@ impl GpuLink {
             let reason = if compositor.failed.load(Ordering::Acquire) { GPU_COMPOSITE_ERROR } else { compositor.reason };
             return (n_("Mask: CPU"), reason);
         }
+        if self.compositors.iter().any(|set| set.reason == SEAM_PADDING_PENDING) {
+            return (n_("Layers: preparing"), SEAM_PADDING_PENDING);
+        }
 
         let cpu = self.compositors.iter().find(|set| !set.uses_gpu());
         let uses_gpu = self.compositors.iter().any(|set| set.uses_gpu() && !set.neutral);
@@ -513,7 +577,7 @@ impl GpuLink {
     fn gpu_composite_reason(&self, interactive: bool) -> &'static str {
         if !self.prefer_gpu_layers {
             n_("CPU is selected for layer compositing in Settings.")
-        } else if !self.gpu_composite_enabled {
+        } else if !self.gpu_layers_available() {
             self.composite_refusal.unwrap_or(n_("GPU compositing is unavailable on this device."))
         } else if interactive {
             n_("The active view composites no layers.")
@@ -538,6 +602,14 @@ impl GpuLink {
                     self.active_overviews.remove(&ts);
                     ""
                 }
+                Err(SEAM_PADDING_PENDING) => {
+                    out.prewarm.extend(state.seam_prewarm.take());
+                    if state.current.take().is_some() {
+                        state.cancel_submissions();
+                    }
+                    self.pending_overviews.remove(&ts);
+                    SEAM_PADDING_PENDING
+                }
                 Err(reason) => {
                     // A set the device stroke feeds shows it on the CPU only from the stroke's alpha, unless it is rejected for its material or coverage
                     let structural = reason == NO_COVERED_TEXELS || state.rejected.is_some_and(|(_, rejected)| rejected == reason);
@@ -547,13 +619,16 @@ impl GpuLink {
                     }
                     state.stroke = None;
                     if state.current.take().is_some() {
+                        state.cancel_submissions();
                         session.caches[ts].queue_ready_uploads();
                     }
                     reason
                 }
             };
             state.reason = reason;
-            let (backend, detail) = if !reason.is_empty() {
+            let (backend, detail) = if reason == SEAM_PADDING_PENDING {
+                ("pending", reason)
+            } else if !reason.is_empty() {
                 ("CPU", reason)
             } else if state.uses_underlay() {
                 ("GPU + CPU", "layer compositor with a cached CPU material")
@@ -567,7 +642,7 @@ impl GpuLink {
                 out.compositor_changed = true;
                 let (w, h) = session.caches[ts].size;
                 session.log.performance(format!("Layers: {backend} for texture set {} at {w}×{h}: {detail}", ts + 1));
-                cpu_changed |= !reason.is_empty();
+                cpu_changed |= !reason.is_empty() && reason != SEAM_PADDING_PENDING;
             }
         }
         if submitted_stroke {
@@ -576,6 +651,39 @@ impl GpuLink {
         if cpu_changed && !cfg!(target_arch = "wasm32") {
             self.cpu_composite_started = Some(started);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn plan_cold_overview(&mut self, session: &Session, aux_map: Option<AuxView>, baking: bool, out: &mut SceneSync) {
+        let waiting = |state: &SetCompositor| state.pending.load(Ordering::Acquire) && !state.failed.load(Ordering::Acquire);
+        let target = if baking || !self.material_start_preview || !self.prefer_gpu_layers || session.stroke_active() {
+            None
+        } else {
+            match aux_map {
+                Some(AuxView::Mask(id)) => {
+                    self.mask_preview.as_ref().filter(|preview| preview.layer == id && waiting(&preview.compositor)).map(|preview| (preview.ts, Some(id)))
+                }
+                None | Some(AuxView::QuickMask) => {
+                    let active = session.ts();
+                    (active..self.compositors.len())
+                        .chain(0..active.min(self.compositors.len()))
+                        .find(|&ts| waiting(&self.compositors[ts]))
+                        .map(|ts| (ts, None))
+                }
+                _ => None,
+            }
+        };
+        let wanted = target.and_then(|(set, mask)| {
+            let cache = session.caches.get(set)?;
+            Some(cold_overview::OverviewKey {
+                set,
+                mask,
+                revision: session.revision,
+                solo: session.solo.filter(|_| mask.is_none()).map(|solo| (solo.layer, solo.ignore_mask)),
+                composite: CompositeKey { mesh: session.mesh_id, size: cache.size, revision: cache.material_revision, shift: self.shift },
+            })
+        });
+        out.cold_overview = self.cold_overview.poll(session, wanted);
     }
 
     fn plan_gpu_mask(&mut self, session: &mut Session, aux_map: Option<AuxView>, shift: u32, baking: bool, out: &mut SceneSync) -> bool {
@@ -617,6 +725,7 @@ impl GpuLink {
 
                     if material.stroke.is_some() || session.stroke_texture_set() == Some(ts) || session.pending_display_stroke(ts).is_some() {
                         if material.current.take().is_some() {
+                            material.cancel_submissions();
                             session.caches[ts].queue_ready_uploads();
                         }
                         material.stroke = None;
@@ -627,6 +736,7 @@ impl GpuLink {
             Err(reason) => {
                 state.current = None;
                 state.stroke = None;
+                state.cancel_submissions();
                 reason
             }
         };
@@ -714,8 +824,10 @@ impl GpuLink {
 
             out.sets = Some((sets.clone(), session.mesh.materials.len().max(1), shift));
 
-            // Start compiling each set's pipelines now, so the first composites do not wait
-            out.prewarm = (0..sets.len()).filter_map(|ts| CompositeProgram::compile(&session.doc.project, &session.doc.pixels, ts)).collect();
+            if self.prefer_gpu_layers && self.gpu_layers_available() {
+                // Start compiling each set's pipelines now, so the first composites do not wait.
+                out.prewarm = (0..sets.len()).filter_map(|ts| CompositeProgram::compile(&session.doc.project, &session.doc.pixels, ts)).collect();
+            }
             self.sets = sets;
             self.shift = shift;
         }
@@ -751,10 +863,12 @@ impl GpuLink {
             && bake.is_none()
             && !cfg!(target_arch = "wasm32")
             && self.prefer_gpu_layers
-            && self.gpu_composite_enabled
+            && self.gpu_layers_available()
             && !self.quick_mask_failed.load(Ordering::Acquire);
         out.release_quick_mask = !gpu_quick_mask;
         let interactive = (aux_map.is_some() && !gpu_quick_mask) || bake.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_cold_overview(session, aux_map, bake.is_some(), &mut out);
         let gpu_mask = self.plan_gpu_mask(session, aux_map, shift, bake.is_some(), &mut out);
         if !gpu_mask {
             self.plan_gpu_composites(session, shift, interactive, gpu_quick_mask, &mut out, start_ms);
@@ -765,7 +879,9 @@ impl GpuLink {
         }
         let pending = self.cpu_sets(session).map(|cache| cache.dirty.len() + cache.settle.len()).sum::<usize>();
         self.composite_total = if pending == 0 { 0 } else { self.composite_total.max(pending) };
-        let uses_cpu = |ts: usize| !gpu_mask && !self.compositors.get(ts).is_some_and(SetCompositor::uses_gpu);
+        #[cfg(not(target_arch = "wasm32"))]
+        let waits_for_seams = |ts: usize| !gpu_mask && self.compositors.get(ts).is_some_and(|state| state.reason == SEAM_PADDING_PENDING);
+        let uses_cpu = |ts: usize| !gpu_mask && !self.compositors.get(ts).is_some_and(|state| state.uses_gpu() || state.reason == SEAM_PADDING_PENDING);
 
         let count = session.caches.len();
         if !interactive || !self.prefer_gpu_layers {
@@ -780,10 +896,9 @@ impl GpuLink {
             // Start at most one dense map at a time, with the active material first
             let first = active.min(count);
             let (before, from_active) = session.caches.split_at_mut(first);
-            let candidates = (first..count)
-                .zip(from_active)
-                .chain((0..first).zip(before))
-                .filter(|(ts, cache)| uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()));
+            let candidates = (first..count).zip(from_active).chain((0..first).zip(before)).filter(|(ts, cache)| {
+                waits_for_seams(*ts) || (uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()))
+            });
             for (ts, cache) in candidates {
                 if !cache.dilation.is_ready() {
                     if not_ready.is_empty() {
@@ -1047,10 +1162,11 @@ fn record_recreated_uploads(recreated: &mut BTreeMap<usize, BTreeSet<DisplayKind
         return;
     }
 
-    for CompositeSubmission { ts, program, failed, pending, .. } in &sync.composites {
+    for CompositeSubmission { ts, program, failed, pending, superseded, .. } in &sync.composites {
         if !program.is_mask_preview()
             && !failed.load(Ordering::Acquire)
             && !pending.load(Ordering::Acquire)
+            && !superseded.load(Ordering::Acquire)
             && let Some(kinds) = recreated.get_mut(ts)
         {
             kinds.extend(DisplayKind::ALL);
@@ -1087,7 +1203,7 @@ pub struct ViewCallback {
 
 impl Drop for ViewCallback {
     fn drop(&mut self) {
-        if self.sync.get_mut().unwrap_or_else(PoisonError::into_inner).is_some() {
+        if self.sync.get_mut().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(SceneSync::requires_replay) {
             self.lost.store(true, Ordering::Release);
         }
     }
@@ -1115,8 +1231,8 @@ impl CallbackTrait for ViewCallback {
             if waiting {
                 gpu.ctx.request_repaint_after(PIPELINE_POLL);
             }
-            let submitted = sync.composites.iter().any(|CompositeSubmission { program, failed, pending, .. }| {
-                !program.is_neutral() && !failed.load(Ordering::Acquire) && !pending.load(Ordering::Acquire)
+            let submitted = sync.composites.iter().any(|CompositeSubmission { program, failed, pending, superseded, .. }| {
+                !program.is_neutral() && !failed.load(Ordering::Acquire) && !pending.load(Ordering::Acquire) && !superseded.load(Ordering::Acquire)
             });
             if !errors.is_empty() {
                 let mut reports = gpu.reports.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1269,6 +1385,27 @@ pub(crate) mod tests {
         assert!(gpu.gpu_composite_reason(false).contains("WGPU_DX12_COMPILER=Dxc"));
     }
 
+    #[test]
+    fn compositor_preferences_keep_legacy_control_clients_working() {
+        use crate::state::{CompositorBackend, Prefs};
+        let mut gpu = link();
+        gpu.gpu_composite_enabled = true;
+        gpu.auto_composite_refusal = gpu_composite_refusal(wgpu::Backend::Dx12, wgpu::DeviceType::DiscreteGpu, false);
+        for (input, mode, stored, available) in [
+            (json!({"gpu_compositing":true}), CompositorBackend::Auto, true, false),
+            (json!({"gpu_compositing":false}), CompositorBackend::Cpu, false, false),
+            (json!({"gpu_compositor_backend":"gpu"}), CompositorBackend::Gpu, true, true),
+        ] {
+            let prefs: Prefs = serde_json::from_value(input).unwrap();
+            gpu.set_compositor_backend(prefs.compositor_backend());
+            assert_eq!(prefs.compositor_backend(), mode);
+            assert_eq!(serde_json::to_value(prefs).unwrap()["gpu_compositing"], json!(stored));
+            assert_eq!(gpu.gpu_composite_reason(false).is_empty(), available);
+        }
+        gpu.gpu_composite_enabled = false;
+        assert!(!gpu.gpu_composite_reason(false).is_empty(), "GPU mode still honors hardware and runtime availability");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hiding_a_texture_set_lets_the_brush_reach_the_surface_behind_it() {
@@ -1352,11 +1489,15 @@ pub(crate) mod tests {
             upload_cursor: None,
             pending_overviews: BTreeSet::new(),
             active_overviews: BTreeSet::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cold_overview: Default::default(),
             gpu_composite_enabled: false,
             composite_refusal: None,
             #[cfg(not(target_arch = "wasm32"))]
             brush_device: None,
             prefer_gpu_layers: true,
+            force_gpu_layers: false,
+            auto_composite_refusal: None,
             material_start_preview: true,
             compositors: Vec::new(),
             underlay_budget: 0,
@@ -1848,7 +1989,10 @@ pub(crate) mod tests {
     fn seam_padding_falls_back_per_set_and_switching_to_island_padding_retries_gpu() {
         let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
         let mut state = SetCompositor::default();
-        execute(&mut session, "layer.add.fill", &json!({"ts":1,"color":[1.0,0.0,0.0]})).unwrap();
+        execute(&mut session, "textureSet.select", &json!({"ts":1})).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color":[1.0,0.0,0.0]})).unwrap();
+        execute(&mut session, "layer.fill.set", &json!({"channel":"baseColor","procedural":"clouds"})).unwrap();
+        execute(&mut session, "effect.add.filter", &json!({"target":"content","filter":"blur","radius":2})).unwrap();
 
         let initial = state.plan(&session, 1, 0, "", None, 0);
 
@@ -1859,12 +2003,93 @@ pub(crate) mod tests {
         assert!(state.plan(&session, 1, 0, "", None, 0).unwrap().is_some());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn procedural_seams_wait_for_geometry_then_reuse_the_same_gpu_table() {
+        let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+        let ts = 1;
+        execute(&mut session, "textureSet.select", &json!({"ts":ts})).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({})).unwrap();
+        execute(&mut session, "layer.fill.set", &json!({"channel":"baseColor","procedural":"clouds"})).unwrap();
+
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        let waiting = link.sync(&mut session, None, None, 0, 0.0);
+        assert_eq!(link.compositors[ts].reason, SEAM_PADDING_PENDING);
+        assert!(link.cpu_padding_pending());
+        assert!(waiting.composites.iter().all(|item| item.ts != ts));
+        assert!(waiting.tiles.iter().all(|(set, ..)| *set != ts));
+        assert!(waiting.prewarm.iter().any(CompositeProgram::supports_seam_padding), "compile the seam pipeline while the worker is preparing its inputs");
+
+        session.update(); // Wait for the worker and produce the CPU reference.
+        let first = link.sync(&mut session, None, None, 0, 0.0);
+        assert!(first.composites.iter().any(|item| item.ts == ts && item.program.supports_seam_padding()));
+        let table = session.caches[ts].dilation.seam_table().unwrap();
+        execute(&mut session, "layer.fill.set", &json!({"channel":"baseColor","procedural":"clouds","seed":999})).unwrap();
+        let updated = link.sync(&mut session, None, None, 0, 0.0);
+        assert!(updated.composites.iter().any(|item| item.ts == ts && item.program.supports_seam_padding()));
+        assert!(Arc::ptr_eq(&table, &session.caches[ts].dilation.seam_table().unwrap()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn uniform_stack_keeps_real_seam_padding_on_the_gpu() {
+        use texturecraft_render::readback::Readback;
+        let Ok(mut gpu) = Headless::for_tests() else { return };
+        let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+        let ts = 1;
+        assert!(session.caches[ts].dilation.needs_seam_padding());
+        execute(&mut session, "textureSet.select", &json!({"ts":ts})).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color":"#f07022","roughness":0.31,"metallic":0.74})).unwrap();
+        let top = execute(&mut session, "layer.add.fill", &json!({"color":"#203fa2","roughness":0.7})).unwrap();
+        execute(&mut session, "layer.blend", &json!({"layer":top["layer"],"channel":"baseColor","mode":"multiply","opacity":0.6})).unwrap();
+        execute(&mut session, "mask.add.black", &json!({})).unwrap();
+        execute(&mut session, "effect.add.fill", &json!({"value":0.45})).unwrap();
+
+        let mut link = link();
+        link.gpu_composite_enabled = true;
+        let older = link.sync(&mut session, None, None, 0, 0.0);
+        execute(&mut session, "layer.blend", &json!({"layer":top["layer"],"channel":"baseColor","mode":"multiply","opacity":0.8})).unwrap();
+        let scene = link.sync(&mut session, None, None, 0, 0.0);
+        let old = older.composites.iter().find(|item| item.ts == ts).unwrap();
+        assert!(old.superseded.load(Ordering::Acquire), "the obsolete full stack must be skipped");
+        assert!(scene.composites.iter().any(|item| item.ts == ts && item.program.is_uniform_material()));
+        older.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+        let (_, errors, _) = scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(link.compositors[ts].uses_gpu());
+
+        session.update();
+        let cache = &session.caches[ts];
+        let set = &session.doc.project.texture_sets[ts];
+        let empty = Default::default();
+        let baked = session.doc.baked.get(&ts).unwrap_or(&empty);
+        let tile = texturecraft_engine::texel::TILE;
+        for kind in [DisplayKind::BaseColor, DisplayKind::Orm] {
+            let texture = gpu.renderer.display_textures()[ts][kind as usize];
+            let (width, height, image) = Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
+            assert_eq!((width, height), cache.size);
+            for ty in 0..height / tile {
+                for tx in 0..width / tile {
+                    let expected = texturecraft_engine::compose::tile_bytes(&cache.composite, baked, set.ao_mixing, kind, tx, ty);
+                    for (y, row) in expected.chunks_exact(tile as usize * 4).enumerate() {
+                        let offset = (((ty * tile) as usize + y) * width as usize + (tx * tile) as usize) * 4;
+                        assert!(row.iter().zip(&image[offset..]).all(|(&cpu, &gpu)| cpu.abs_diff(gpu) <= 1), "{kind:?} differs in tile ({tx}, {ty}), row {y}");
+                    }
+                }
+            }
+        }
+    }
+
     /// A set that falls back to the CPU for its seam padding no longer keeps preparing a material underlay for a paint layer.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_set_rejected_for_seam_padding_drops_its_underlay() {
         let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
-        execute(&mut session, "layer.add.fill", &json!({"ts":1,"color":[1.0,0.0,0.0]})).unwrap();
+        execute(&mut session, "textureSet.select", &json!({"ts":1})).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color":[1.0,0.0,0.0]})).unwrap();
+        execute(&mut session, "layer.fill.set", &json!({"channel":"baseColor","procedural":"clouds"})).unwrap();
+        execute(&mut session, "effect.add.filter", &json!({"target":"content","filter":"blur","radius":2})).unwrap();
         let layer = session.selected_layer().unwrap();
         let cache = &session.caches[1];
         let key = CompositeKey { mesh: session.mesh_id, revision: cache.material_revision, size: cache.size, shift: 0 };
@@ -1969,6 +2194,8 @@ pub(crate) mod tests {
             execute(&mut original, "textureSet.settings", &json!({"ts":ts,"uvPadding":"2d"})).unwrap();
             execute(&mut original, "textureSet.select", &json!({"ts":ts})).unwrap();
             execute(&mut original, "layer.add.fill", &json!({"color":color})).unwrap();
+            // Exercise texture recreation with a nonuniform stack while keeping Base Color easy to check.
+            execute(&mut original, "layer.fill.set", &json!({"channel":"roughness","procedural":"clouds","scale":4})).unwrap();
         }
         let mut session = Session::from_project_bytes(&original.to_project_bytes().unwrap()).unwrap();
         drop(original);
@@ -2292,13 +2519,12 @@ pub(crate) mod tests {
             }
 
             let (width, height, actual) = Readback::blocking(&gpu.device, &gpu.queue, textures[0][kind as usize]).unwrap();
-            assert_eq!((width, height), (128, 128), "{kind:?}");
+            assert_eq!((width, height), (1, 1), "{kind:?}: a constant map has one texel");
             let expected = display_tile_bytes(&session.caches[0].composite, &Default::default(), AoMixing::Multiply, kind, 0, 0, 0);
             let stride = kind.bytes_per_texel();
             let (x, y) = (9, 15);
-            let actual = &actual[(y * width as usize + x) * stride..][..stride];
             let expected = &expected[(y * 64 + x) * stride..][..stride];
-            assert_eq!(actual, expected, "{kind:?}");
+            assert_eq!(actual.as_slice(), expected, "{kind:?}");
         }
     }
 
@@ -2569,7 +2795,13 @@ pub(crate) mod tests {
             assert!(!scene.composites.is_empty(), "the view composites on the GPU");
             scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
             let texture = if aux.is_some() { gpu.renderer.aux_texture(0).unwrap() } else { gpu.renderer.display_textures()[0][0] };
-            Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap().2
+            let (width, height, pixels) = Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
+            if aux.is_none() && (width, height) == (1, 1) {
+                let (width, height) = session.caches[0].size;
+                pixels.repeat((width * height) as usize)
+            } else {
+                pixels
+            }
         };
         let half_mask = |session: &mut Session| {
             let mut mask = Mask::new(MaskBackground::Black);
@@ -2780,7 +3012,7 @@ pub(crate) mod tests {
         read_pixel(gpu, texture, texture.width() / 2, texture.height() / 2)
     }
 
-    /// Texel (`x`, `y`) of a display texture; a neutral program displays one texel for all.
+    /// Texel (`x`, `y`) of a display texture; a constant map has one texel for all.
     #[cfg(not(target_arch = "wasm32"))]
     fn read_display(gpu: &Headless, texture: &wgpu::Texture, x: u32, y: u32) -> [u8; 4] {
         if texture.width() == 1 { read_pixel(gpu, texture, 0, 0) } else { read_pixel(gpu, texture, x, y) }

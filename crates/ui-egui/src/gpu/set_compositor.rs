@@ -3,11 +3,12 @@ use super::{GpuBrushStroke, LiveBrush, LiveBrushTarget, PaintTarget};
 
 use super::{
     Arc, AtomicBool, CompositeKey, CompositeProgram, CompositeRegion, CompositeSubmission, GPU_COMPOSITE_ERROR, LayerId, LitEnvironment, NO_COVERED_TEXELS,
-    Ordering, Session, n_, view_project,
+    Ordering, SEAM_PADDING_PENDING, Session, n_, view_project,
 };
 
 #[derive(Default)]
 pub(super) struct SetCompositor {
+    pub(super) seam_prewarm: Option<CompositeProgram>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) underlay: Option<super::underlay::Underlay>,
     pub(super) current: Option<CompositeKey>,
@@ -24,13 +25,29 @@ pub(super) struct SetCompositor {
     /// The GPU reported the program's pipelines still compiling: keep the last result (no CPU
     /// fallback) and plan the program again
     pub(super) pending: Arc<AtomicBool>,
+    superseded: Arc<AtomicBool>,
     /// Whether the renderer has drawn the current hybrid material.
     pub(super) underlay_drawn: Option<Arc<AtomicBool>>,
 }
 
 impl SetCompositor {
-    pub(super) fn submission(&self, ts: usize, program: CompositeProgram) -> CompositeSubmission {
-        CompositeSubmission { ts, program, failed: self.failed.clone(), pending: self.pending.clone(), underlay_drawn: self.underlay_drawn.clone() }
+    pub(super) fn submission(&mut self, ts: usize, program: CompositeProgram) -> CompositeSubmission {
+        if program.is_full_update() {
+            self.cancel_submissions();
+        }
+        CompositeSubmission {
+            ts,
+            program,
+            failed: self.failed.clone(),
+            pending: self.pending.clone(),
+            underlay_drawn: self.underlay_drawn.clone(),
+            superseded: self.superseded.clone(),
+        }
+    }
+
+    pub(super) fn cancel_submissions(&mut self) {
+        self.superseded.store(true, Ordering::Release);
+        self.superseded = Arc::default();
     }
 
     pub(super) fn uses_gpu(&self) -> bool {
@@ -83,12 +100,8 @@ impl SetCompositor {
             return Err(GPU_COMPOSITE_ERROR);
         }
 
-        if mask.is_none() && cache.dilation.needs_seam_padding() {
-            let reason = n_("Padding across UV seams uses CPU compositing.");
-            self.rejected = Some((key, reason));
-            self.drop_underlay();
-            return Err(reason);
-        }
+        let seam_padding = mask.is_none() && cache.dilation.needs_seam_padding();
+        let seam_reason = n_("This layer stack needs CPU padding across UV seams.");
 
         let edits_view = !session.quick_mask.editing && mask.is_none_or(|id| session.stroke_mask_owner() == Some(session.doc.project.mask_owner(id)));
         let padding = mask.is_none().then(|| cache.dilation.mixed_coverage()).flatten();
@@ -181,10 +194,14 @@ impl SetCompositor {
             && !waited
             && underlay_drawn
             && same_underlay
-            && let Some(previous_id) = self.stroke
+            && self.environment.as_ref().is_none_or(|lit| lit.matches(session))
             && let Some(previous) = self.current.filter(|old| old.mesh == key.mesh && old.size == key.size && old.shift == key.shift)
         {
-            session.finished_display_stroke(ts, previous_id, previous.revision)
+            match self.stroke {
+                Some(id) => session.finished_display_stroke(ts, id, previous.revision),
+                None if seam_padding && previous.revision != key.revision => session.committed_display_stroke(ts, previous.revision),
+                None => None,
+            }
         } else {
             None
         };
@@ -204,11 +221,12 @@ impl SetCompositor {
                 .texture_sets
                 .get(ts)
                 .is_some_and(|set| project.render_tree(&set.stack).iter().any(|layer| project.layers.get(layer).is_some_and(|layer| layer.reads_anchor())));
-            let bounds = if session.device_stroke().is_none() && (anchors || texturecraft_engine::compose::stack_reads_neighbours(project, ts)) {
-                None
-            } else {
-                region.map(|r| r.expanded(texturecraft_engine::texel::TILE).bounds())
-            };
+            let bounds =
+                if seam_padding || (session.device_stroke().is_none() && (anchors || texturecraft_engine::compose::stack_reads_neighbours(project, ts))) {
+                    None
+                } else {
+                    region.map(|r| r.expanded(texturecraft_engine::texel::TILE).bounds())
+                };
             session.display_stroke_pixels(ts, bounds)
         });
         let pixels = preview.as_ref().unwrap_or(&session.doc.pixels);
@@ -248,6 +266,11 @@ impl SetCompositor {
                 program
             }
             Err(reason) => {
+                if seam_padding {
+                    self.rejected = Some((key, seam_reason));
+                    self.drop_underlay();
+                    return Err(seam_reason);
+                }
                 if stroke_id.is_none() {
                     self.rejected = Some((key, reason));
                 }
@@ -280,6 +303,35 @@ impl SetCompositor {
         }
 
         program.set_tile_images(&session.images);
+        // Both padding modes use the same footprint. When every covered sample has the
+        // same value, choosing the other side of a seam cannot change the result.
+        if seam_padding && !program.is_uniform_material() {
+            if program.supports_seam_padding() {
+                if let Some(table) = cache.dilation.seam_table() {
+                    program.set_seam_padding(table)?;
+                    if let Some(changed) = changed_tiles {
+                        program.restrict_seam_tiles(changed);
+                    }
+                } else if !cache.dilation.is_ready() {
+                    if self.reason != SEAM_PADDING_PENDING {
+                        program.prewarm_seam_padding();
+                        self.seam_prewarm = Some(program);
+                    }
+                    return Err(SEAM_PADDING_PENDING);
+                } else {
+                    self.rejected = Some((key, seam_reason));
+                    self.drop_underlay();
+                    return Err(seam_reason);
+                }
+            } else {
+                if stroke_id.is_none() {
+                    self.rejected = Some((key, seam_reason));
+                }
+                self.drop_underlay();
+                return Err(seam_reason);
+            }
+        }
+
         self.environment = program.environment().map(|_| LitEnvironment::of(session));
         self.neutral = program.is_neutral();
         if !current {
@@ -292,5 +344,11 @@ impl SetCompositor {
         self.current = Some(key);
         self.stroke = stroke_id;
         Ok(Some(program))
+    }
+}
+
+impl Drop for SetCompositor {
+    fn drop(&mut self) {
+        self.superseded.store(true, Ordering::Release);
     }
 }

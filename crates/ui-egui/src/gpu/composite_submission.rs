@@ -9,4 +9,5 @@ pub(super) struct CompositeSubmission {
     pub(super) failed: Arc<AtomicBool>,
     pub(super) pending: Arc<AtomicBool>,
     pub(super) underlay_drawn: Option<Arc<AtomicBool>>,
+    pub(super) superseded: Arc<AtomicBool>,
 }

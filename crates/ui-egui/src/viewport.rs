@@ -81,7 +81,7 @@ fn view_widget(ui: &Ui, rect: Rect, id: egui::Id, sense: Sense) -> egui::Respons
 }
 
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays
-pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
+pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) -> PendingSync {
     let mode = app.ui.mode;
     let bake_painting = mode == crate::state::Mode::Baking
         && app.ui.bake_paint_brush.on
@@ -117,7 +117,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
             gpu.renderer.drop_view(VIEW_2D);
         }
         empty_views(app, ui);
-        return;
+        return PendingSync::default();
     }
 
     let stroke_end = ui.scope_id().with("paint_2d_stroke_end");
@@ -135,8 +135,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     finish_unavailable_tool_gestures(app, pending_2d_endpoint);
     crate::id_color_pick::IdColorPick::end_when_stale(app);
     let tokens = Tokens::get(ui.ctx());
-    let aux_view = aux_view(app);
-    let mut sync = PendingSync::default();
+    let mut sync = PendingSync { aux: aux_view(app), ..Default::default() };
     let full = ui.available_rect_before_wrap();
     path_keys(app, ui);
 
@@ -171,7 +170,6 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     }
 
-    sync.finish(app, ui, aux_view);
     crate::shader_compile_notice::show(app, ui, full);
     crate::properties_popup::show(app, ui.ctx());
     crate::layer_pick_list::show(app, ui.ctx());
@@ -194,6 +192,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     if app.session.stroke_active() || accumulating {
         ui.ctx().request_repaint();
     }
+    sync
 }
 
 /// The views while no project is open: no mesh, no texture, each with its view-mode picker
@@ -495,10 +494,14 @@ const MAX_NAME_CHARS: usize = 32;
 pub struct PendingSync {
     first: Option<(egui::Painter, egui::layers::ShapeIdx, ViewCallback)>,
     uv_size: Option<[u32; 2]>,
+    aux: Option<crate::gpu::AuxView>,
 }
 
 impl PendingSync {
-    fn finish(self, app: &mut TextureCraftApp, ui: &Ui, aux: Option<crate::gpu::AuxView>) {
+    pub(crate) fn finish(self, app: &mut TextureCraftApp, ctx: &egui::Context) {
+        if ctx.will_discard() {
+            return;
+        }
         let Some((painter, slot, mut callback)) = self.first else { return };
         let Some(gpu) = app.gpu.as_mut() else { return };
         let start = crate::now_ms();
@@ -506,11 +509,11 @@ impl PendingSync {
             .uv_size
             .zip(app.session.caches.get(app.session.ts()))
             .map(|(size, cache)| visible_uv_bounds(size, cache.size, app.ui.uv_zoom, app.ui.uv_pan, app.ui.uv_rotation));
-        gpu.prefer_gpu_layers = app.ui.prefs.gpu_compositing;
+        gpu.set_compositor_backend(app.ui.prefs.compositor_backend());
         gpu.material_start_preview = app.ui.prefs.material_start_preview;
         let scene = gpu.sync_view(
             &mut app.session,
-            aux,
+            self.aux,
             callback.frame.shade.bake,
             u32::from(app.ui.prefs.viewport_texture.min(2)),
             f64::from(app.profiler.logic_ms),
@@ -518,7 +521,7 @@ impl PendingSync {
         );
         let reports = gpu.take_reports();
         if scene.compositor_changed || gpu.display_pending(&app.session) || gpu.gpu_composite_pending() || gpu.bake_busy() {
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
         app.profiler.sync_ms += (crate::now_ms() - start) as f32;
         gpu_report_toasts(app, reports);
@@ -2875,6 +2878,45 @@ mod tests {
     }
 
     #[test]
+    fn discarded_layout_pass_leaves_viewport_uploads_queued() {
+        let ctx = egui::Context::default();
+        let mut session = Session::new_project("layout", texturecraft_engine::geom::primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        texturecraft_engine::execute(&mut session, "layer.add.fill", &serde_json::json!({"color":"#b01023"})).unwrap();
+        session.update();
+        let mut app = TextureCraftApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), session);
+        app.gpu = Some(crate::gpu::tests::link());
+        let frame = Frame {
+            view_id: VIEW_3D,
+            size: [128, 128],
+            kind: ViewKind::Scene,
+            camera: app.session.camera,
+            shade: Shade::default(),
+            visible: vec![true],
+            overlay: Vec::new(),
+        };
+        let mut discarded = false;
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let mut sync = PendingSync::default();
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(128.0, 128.0));
+            add_callback(&mut app, ui, rect, frame.clone(), &mut sync);
+            if !discarded {
+                let queued = app.session.caches[0].upload.clone();
+                assert!(!queued.is_empty());
+                ctx.request_discard("Properties columns changed");
+                assert!(ctx.will_discard());
+                sync.finish(&mut app, &ctx);
+                assert_eq!(queued, app.session.caches[0].upload);
+                assert!(!app.gpu.as_ref().unwrap().lost.load(std::sync::atomic::Ordering::Acquire));
+                discarded = true;
+            } else {
+                sync.finish(&mut app, &ctx);
+                assert!(app.session.caches[0].upload.is_empty());
+            }
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
     fn split_view_uploads_the_second_views_brush_before_either_draw() {
         let ctx = egui::Context::default();
         let session = Session::new_project("split", texturecraft_engine::geom::primitives::plane(1.0, 1), "builtin:plane", None, 1024).unwrap();
@@ -2898,7 +2940,7 @@ mod tests {
             app.session.begin_stroke_uv(Vec2::splat(0.96875), 1.0).unwrap();
             let uv_frame = Frame { view_id: VIEW_2D, kind: ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }, ..frame.clone() };
             add_callback(&mut app, ui, rect.translate(vec2(256.0, 0.0)), uv_frame, &mut sync);
-            sync.finish(&mut app, ui, None);
+            sync.finish(&mut app, ui.ctx());
             assert!(!app.session.caches[0].upload.contains(&(15, 15)), "second view's dab must be in this frame");
             assert!(!app.session.caches[0].upload.is_empty());
         });

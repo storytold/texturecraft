@@ -54,7 +54,7 @@ mod mask_owner;
 mod mask_preview_pixel;
 pub mod material_lib;
 mod material_overview;
-pub use material_overview::MaterialOverview;
+pub use material_overview::{MaterialOverview, ViewportOverview};
 mod material_preview_pixel;
 pub mod materials;
 pub mod materialx_cmds;

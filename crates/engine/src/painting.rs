@@ -853,6 +853,11 @@ impl Session {
         (end.id == id && (own || fed)).then_some(&end.tiles)
     }
 
+    /// An atomic stroke command can commit between two viewport frames.
+    pub fn committed_display_stroke(&self, ts: usize, previous_revision: u64) -> Option<&BTreeSet<(u32, u32)>> {
+        self.finished_display_stroke(ts, self.display_stroke_end.as_ref()?.id, previous_revision)
+    }
+
     /// The texture sets other than its own that `stroke` feeds, with their material revisions.
     fn fed_revisions(&self, stroke: &ActiveStroke) -> Vec<(usize, u64)> {
         let fed = |&(set, _): &(usize, &crate::session::SetCache)| set != stroke.ts && self.feeds(stroke, set);

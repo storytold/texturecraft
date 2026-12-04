@@ -1133,10 +1133,30 @@ fn paint_windows(
     radius: u32,
     limit: usize,
 ) -> Result<Vec<(CompositeRegion, CompositePaintWindow, usize)>, String> {
-    let mut work = vec![region];
+    paint_windows_for_regions(program, vec![region], size, shift, radius, limit)
+}
+
+fn paint_windows_for_regions(
+    program: &CompositeProgram,
+    mut work: Vec<CompositeRegion>,
+    size: (u32, u32),
+    shift: u32,
+    radius: u32,
+    limit: usize,
+) -> Result<Vec<(CompositeRegion, CompositePaintWindow, usize)>, String> {
+    work.reverse();
     let mut windows = Vec::new();
     while let Some(chunk) = work.pop() {
-        let mut source = CompositeRegion { min: chunk.min.map(|p| p << shift), max: chunk.max.map(|p| p << shift) }.expanded(radius);
+        let sampled = CompositeRegion { min: chunk.min.map(|p| p << shift), max: chunk.max.map(|p| p << shift) };
+        let mut source = sampled.expanded(radius);
+        if let Some(table) = program.seam_padding.as_ref().filter(|_| !program.paint.is_empty()) {
+            let [x0, y0] = sampled.min.map(|p| p / TILE);
+            let [x1, y1] = sampled.max.map(|p| p.div_ceil(TILE));
+            let reads = (y0..y1).flat_map(|y| (x0..x1).flat_map(move |x| table.source_tiles((x, y))));
+            if let Some(remote) = CompositeRegion::from_tiles(reads) {
+                source = source.union(remote);
+            }
+        }
         if program.filters.wraps() {
             // A wrapping program's fields read the far side of the set across a crossed edge
             for (axis, side) in [size.0, size.1].into_iter().enumerate() {
@@ -3150,6 +3170,9 @@ mod paint_window_tests {
             brush_stencil: None,
             region: None,
             coverage: None,
+            seam_padding: None,
+            seam_shader: false,
+            seam_regions: Vec::new(),
             surface: None,
             needs_surface: false,
             baked: None,

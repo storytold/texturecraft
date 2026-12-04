@@ -80,26 +80,25 @@ impl CompositePipelines {
         let supports_curvature = self.supports_curvature;
         let supports_id = self.supports_id;
         let supports_fields = self.supports_fields;
-        let variants = self.variants.entry(features).or_insert_with(|| PipelineVariants {
-            module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("tc_gpu_composite"),
-                source: wgpu::ShaderSource::Wgsl(features.source(supports_curvature, supports_id, supports_fields).into()),
-            }),
-            render: [None, None],
-            prepare: [None, None],
-        });
-
-        let module = &variants.module;
+        let variants =
+            self.variants.entry(features).or_insert_with(|| PipelineVariants { module: Arc::default(), render: [None, None], prepare: [None, None] });
+        let module = variants.module.clone();
         let pipeline = |entry: &'static str, label: &'static str, grouped: bool| {
             let compile = {
                 let (device, layout, module, compiles) = (device.clone(), layout.clone(), module.clone(), compiles.clone());
                 move || {
                     #[cfg(not(target_arch = "wasm32"))]
                     let started = std::time::Instant::now();
+                    let module = module.get_or_init(|| {
+                        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("tc_gpu_composite"),
+                            source: wgpu::ShaderSource::Wgsl(features.source(supports_curvature, supports_id, supports_fields).into()),
+                        })
+                    });
                     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                         label: Some(label),
                         layout: Some(&layout),
-                        module: &module,
+                        module,
                         entry_point: Some(entry),
                         compilation_options: wgpu::PipelineCompilationOptions { constants: &features.constants(grouped), ..Default::default() },
                         cache: compiles.cache(),

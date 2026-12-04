@@ -13,6 +13,8 @@ pub(super) struct PipelineFeatures {
     pub(super) authored_images: bool,
     pub(super) built_in_image_fills: bool,
     pub(super) mask_preview: bool,
+    pub(super) uniform_material: bool,
+    pub(super) seam_padding: bool,
     pub(super) extended_blend_modes: bool,
     pub(super) generators: bool,
     // P1: an operation on the wear, section or light controls
@@ -42,6 +44,8 @@ impl PipelineFeatures {
             material_underlay: program.underlay.is_some(),
             authored_images: !program.material_images.is_empty(),
             mask_preview: program.is_mask_preview(),
+            uniform_material: program.is_uniform_material(),
+            seam_padding: program.seam_shader,
             spatial: !program.filters.stages.is_empty(),
             packages: ShaderFlags::of(program),
             capture: program.micro.is_capture(),
@@ -211,7 +215,7 @@ impl PipelineFeatures {
         .join("\n")
     }
 
-    pub(super) fn constants(self, grouped: bool) -> [(&'static str, f64); 9] {
+    pub(super) fn constants(self, grouped: bool) -> [(&'static str, f64); 11] {
         [
             ("enable_authored_images", f64::from(u8::from(self.built_in_image_fills))),
             ("enable_generators", f64::from(u8::from(self.generators))),
@@ -220,6 +224,8 @@ impl PipelineFeatures {
             ("enable_anchor_reads", f64::from(u8::from(self.anchors))),
             ("composite_groups", f64::from(u8::from(grouped))),
             ("composite_mask_preview", f64::from(u8::from(self.mask_preview))),
+            ("composite_uniform_material", f64::from(u8::from(self.uniform_material))),
+            ("composite_seam_padding", f64::from(u8::from(self.seam_padding))),
             ("enable_extended_blend_modes", f64::from(u8::from(self.extended_blend_modes))),
             ("composite_capture", f64::from(u8::from(self.capture))),
         ]

@@ -824,57 +824,58 @@ fn padded_source(pixel: vec2<u32>) -> vec2<u32> {
 
 // Keep mask preview evaluation out of the material pipeline
 override composite_mask_preview: bool = false;
+override composite_uniform_material: bool = false;
+override composite_seam_padding: bool = false;
 
-@compute @workgroup_size(8, 8)
-fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= params.band.x || id.y >= params.band.y {
-        return;
+// The coverage bitset is followed by row offsets and (column, flat, across) records.
+fn seam_sources(pixel: vec2<u32>) -> vec4<u32> {
+    if uv_texel_covered(pixel) {
+        return vec4(pixel, pixel);
     }
 
-    let display_pixel = vec2(id.x + params.program.w, id.y + params.band.z);
-    let sample_pixel = display_pixel * params.source.z;
-    var pixel = sample_pixel;
-    if params.coverage.x != 0u {
-        pixel = padded_source(pixel);
-    }
-    let covered = all(pixel < params.source.xy);
-    let uv = (vec2<f32>(pixel) + 0.5) / vec2<f32>(params.source.xy);
-    let surface = surface_at(pixel);
-    var projected = ProjectedBrush(vec4(0.0), 0.0);
-    if covered && (params.coverage.w & PROJECTED_BRUSH) != 0u {
-        projected = sample_brush_projection(pixel, surface);
-    }
-    var mask_bakes = vec3(1.0, 0.5, 1.0);
-    var display_ao = 1.0;
-    var baked_normal = 0u;
-    if (params.coverage.w & 2u) != 0u {
-        let display_bake = baked_at(sample_pixel);
-        let scalars = bitcast<vec3<f32>>(display_bake.xyz);
-        if (params.coverage.w & MIX_BAKED_AO) != 0u {
-            display_ao = scalars.x;
+    let rows = params.source.y * params.coverage.y;
+    let records = rows + params.source.y + 1u;
+    var low = uv_coverage[rows + pixel.y];
+    var high = uv_coverage[rows + pixel.y + 1u];
+    while low < high {
+        let mid = low + (high - low) / 2u;
+        let record = records + 3u * mid;
+        let column = uv_coverage[record];
+        if column == pixel.x {
+            let flat = uv_coverage[record + 1u];
+            let across = uv_coverage[record + 2u];
+            let width = params.source.x;
+            return vec4(flat % width, flat / width, across % width, across / width);
         }
-        baked_normal = display_bake.w;
-        if covered {
-            mask_bakes = scalars;
-            if any(pixel != sample_pixel) { mask_bakes = bitcast<vec3<f32>>(baked_at(pixel).xyz); }
+        if column < pixel.x {
+            low = mid + 1u;
+        } else {
+            high = mid;
         }
     }
-    let index = id.y * params.program.y + id.x;
-    let texel = LayerTexel(pixel, uv, surface, mask_bakes, projected);
-    if composite_mask_preview && !covered {
-        output[index] = 0xff000000u;
-        return;
-    }
+    return vec4(params.source.xy, params.source.xy);
+}
 
-    var base = vec3(0.5);
-    var normal = vec3(0.5, 0.5, 1.0);
-    var scalars = array<f32, 6>(1.0, 1.0, 0.5, 0.0, 0.5, 0.0);
-
+fn default_material() -> MaterialValues {
     // Grouped by the destination slots assigned by Rust
-    var lobe_colors = array<vec3<f32>, 4>(vec3(1.0), vec3(0.04), vec3(0.0), vec3(0.5, 0.5, 1.0));
-    var lobe_values = array<f32, 9>(0.0, 0.5, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.5);
+    return MaterialValues(
+        vec3(0.5), vec3(0.5, 0.5, 1.0),
+        array<f32, 6>(1.0, 1.0, 0.5, 0.0, 0.5, 0.0),
+        array<vec3<f32>, 4>(vec3(1.0), vec3(0.04), vec3(0.0), vec3(0.5, 0.5, 1.0)),
+        array<f32, 9>(0.0, 0.5, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.5),
+    );
+}
+
+fn evaluate_material(texel: LayerTexel, index: u32) -> MaterialValues {
+    let pixel = texel.pixel;
+    let defaults = default_material();
+    var base = defaults.base;
+    var normal = defaults.normal;
+    var scalars = defaults.scalars;
+    var lobe_colors = defaults.lobe_colors;
+    var lobe_values = defaults.lobe_values;
     var underlay = 0u;
-    if covered {
+    if !composite_uniform_material {
         underlay = material_underlay_page(pixel);
     }
     if underlay != 0u {
@@ -893,19 +894,13 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     var last_mask = 0xffffffffu;
     var mask_value = 1.0;
     var triangle = 0xffffffffu;
-    if covered && (params.coverage.w & GEOMETRY_MASKS) != 0u {
+    if !composite_uniform_material && (params.coverage.w & GEOMETRY_MASKS) != 0u {
         triangle = textureLoad(surface_uv, vec2<i32>(pixel), 0).x;
     }
     var group_depth = 0u;
 
     // Share the mask call site to avoid inlining a separate copy for each mask
-    var first = 0u;
-    var end = params.program.x;
-    if composite_mask_preview {
-        first = params.anchor.w;
-        end = first + 1u;
-    }
-    for (var i = first; covered && i < end; i++) {
+    for (var i = 0u; i < params.program.x; i++) {
         let layer = layers[i];
         let group = composite_groups && layer.ids.y == BEGIN_GROUP;
         if composite_groups && layer.ids.y == END_GROUP {
@@ -919,20 +914,14 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
 
-        if !group && (layer.ids.x == 0xffffffffu || !geometry_allows(layer.constraints.x, triangle)) && !composite_mask_preview { continue; }
+        if !group && (layer.ids.x == 0xffffffffu || !geometry_allows(layer.constraints.x, triangle)) { continue; }
 
         // A folder's mask, or a layer's mask when its mask range changes
-        if composite_mask_preview || group || (layer.effects.y != 0u && last_mask != layer.effects.x) {
+        if group || (layer.effects.y != 0u && last_mask != layer.effects.x) {
             var mask = 0.0;
-            if composite_mask_preview || !group || geometry_allows(layer.constraints.x, triangle) {
+            if !group || geometry_allows(layer.constraints.x, triangle) {
                 mask = layer_mask(layer, texel, layer.effects.y);
-                if !composite_mask_preview {
-                    mask = mask_with_height(layer, texel, mask);
-                }
-            }
-            if composite_mask_preview {
-                output[index] = (u32(mask * 255.0 + 0.5) * 0x00010101u) | 0xff000000u;
-                return;
+                mask = mask_with_height(layer, texel, mask);
             }
 
             if !group {
@@ -958,7 +947,10 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             weight *= mask_value;
         }
         if weight <= 0.0 { continue; }
-        let content = layer_content(layer, texel, layer.effects.w);
+        var content = vec4(layer.low.rgb, 1.0);
+        if !composite_uniform_material {
+            content = layer_content(layer, texel, layer.effects.w);
+        }
         weight *= select(content.a, 1.0, mode == 2u && content.a > 0.0);
         if weight <= 0.0 { continue; }
         let source = content.rgb;
@@ -1007,7 +999,14 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
-    output[index] = pack_srgb(base, scalars[0]);
+    return MaterialValues(base, normal, scalars, lobe_colors, lobe_values);
+}
+
+fn store_material(material: MaterialValues, index: u32, sample_pixel: vec2<u32>, display_ao: f32, baked_normal: u32) {
+    let scalars = material.scalars;
+    let lobe_colors = material.lobe_colors;
+    let lobe_values = material.lobe_values;
+    output[index] = pack_srgb(material.base, scalars[0]);
     let ao = clamp(display_ao * f32(to_u16(scalars[1])) / 65535.0, 0.0, 1.0);
     let roughness = select(to_u16(scalars[2]) >> 8u, 255u - (to_u16(lobe_values[8]) >> 8u), params.source.w != 0u);
     output[index + params.band.w] = u32(ao * 255.0 + 0.5)
@@ -1015,7 +1014,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         | ((to_u16(scalars[3]) >> 8u) << 16u)
         | ((to_u16(scalars[4]) >> 8u) << 24u);
     if writes_display(2u) {
-        var detail = quantized_color(normal);
+        var detail = quantized_color(material.normal);
         if (baked_normal & (1u << 30u)) != 0u {
             detail = rnm(unpack_baked_normal(baked_normal), detail);
         }
@@ -1051,4 +1050,125 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         let packed = vec2<u32>(clamp(128.0 + 127.0 * signed_xy, vec2(0.0), vec2(255.0)) + 0.5);
         output[display_index(7u, index)] = packed.x | (packed.y << 8u) | ((to_u16(lobe_values[7]) >> 8u) << 16u) | (udim_extra_scale(sample_pixel) << 24u);
     }
+}
+
+// Each lane still resolves the ordinary flat padding footprint. A uniform stack only
+// needs to know whether a source exists, so it can stop at the first occupied row.
+fn has_padded_coverage(pixel: vec2<u32>) -> bool {
+    if uv_texel_covered(pixel) {
+        return true;
+    }
+    let radius = params.coverage.z;
+    let left = pixel.x - min(pixel.x, radius);
+    let right = min(pixel.x + radius, params.source.x - 1u);
+    let start_word = left / 32u;
+    let start_bit = left % 32u;
+    let column_mask = (1u << (right - left + 1u)) - 1u;
+    let top = pixel.y - min(pixel.y, radius);
+    let bottom = min(pixel.y + radius, params.source.y - 1u);
+    for (var row = top; row <= bottom; row++) {
+        let index = row * params.coverage.y + start_word;
+        var bits = uv_coverage[index] >> start_bit;
+        if right / 32u != start_word {
+            bits |= uv_coverage[index + 1u] << (32u - start_bit);
+        }
+        if (bits & column_mask) != 0u {
+            return true;
+        }
+    }
+    return false;
+}
+
+var<workgroup> uniform_material: MaterialValues;
+
+fn layer_texel_at(pixel: vec2<u32>, sample_pixel: vec2<u32>, display_bake: vec4<u32>) -> LayerTexel {
+    let uv = (vec2<f32>(pixel) + 0.5) / vec2<f32>(params.source.xy);
+    let surface = surface_at(pixel);
+    var projected = ProjectedBrush(vec4(0.0), 0.0);
+    if (params.coverage.w & PROJECTED_BRUSH) != 0u {
+        projected = sample_brush_projection(pixel, surface);
+    }
+
+    var mask_bakes = bitcast<vec3<f32>>(display_bake.xyz);
+    if (params.coverage.w & 2u) != 0u && any(pixel != sample_pixel) {
+        mask_bakes = bitcast<vec3<f32>>(baked_at(pixel).xyz);
+    }
+    return LayerTexel(pixel, uv, surface, mask_bakes, projected);
+}
+
+@compute @workgroup_size(8, 8)
+fn compose(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+    let in_band = id.x < params.band.x && id.y < params.band.y;
+    let display_pixel = vec2(id.x + params.program.w, id.y + params.band.z);
+    let sample_pixel = display_pixel * params.source.z;
+    let index = id.y * params.program.y + id.x;
+
+    if composite_uniform_material {
+        if lane == 0u {
+            let pixel = vec2<u32>(0u);
+            let texel = LayerTexel(pixel, vec2(0.0), surface_at(pixel), vec3(1.0, 0.5, 1.0), ProjectedBrush(vec4(0.0), 0.0));
+            uniform_material = evaluate_material(texel, 0u);
+        }
+        let material = workgroupUniformLoad(&uniform_material);
+        if in_band {
+            if params.coverage.x == 0u || has_padded_coverage(sample_pixel) {
+                store_material(material, index, sample_pixel, 1.0, 0u);
+            } else {
+                store_material(default_material(), index, sample_pixel, 1.0, 0u);
+            }
+        }
+        return;
+    }
+
+    if !in_band { return; }
+    var sources = vec4(sample_pixel, sample_pixel);
+    if composite_seam_padding {
+        sources = seam_sources(sample_pixel);
+    } else if params.coverage.x != 0u {
+        let flat = padded_source(sample_pixel);
+        sources = vec4(flat, flat);
+    }
+    var display_bake = vec4(bitcast<vec3<u32>>(vec3(1.0, 0.5, 1.0)), 0u);
+    var display_ao = 1.0;
+    if (params.coverage.w & 2u) != 0u {
+        display_bake = baked_at(sample_pixel);
+        if (params.coverage.w & MIX_BAKED_AO) != 0u {
+            display_ao = bitcast<f32>(display_bake.x);
+        }
+    }
+    let covered = all(sources.zw < params.source.xy);
+    if composite_mask_preview {
+        var mask = 0.0;
+        if covered {
+            let layer = layers[params.anchor.w];
+            let texel = layer_texel_at(sources.zw, sample_pixel, display_bake);
+            mask = layer_mask(layer, texel, layer.effects.y);
+        }
+        output[index] = (u32(mask * 255.0 + 0.5) * 0x00010101u) | 0xff000000u;
+        return;
+    }
+
+    var material = default_material();
+    if covered {
+        // Tangent-space normals use the island-local texel. Other channels, including
+        // scalars packed beside the normals, use the continuation across the seam.
+        let split = composite_seam_padding && any(sources.xy != sources.zw) && (writes_display(2u) || writes_display(7u));
+        var pixel = select(sources.zw, sources.xy, split);
+        var local_normal = vec3(0.0);
+        var local_coat = vec3(0.0);
+        loop {
+            material = evaluate_material(layer_texel_at(pixel, sample_pixel, display_bake), index);
+            if !split || all(pixel == sources.zw) {
+                break;
+            }
+            local_normal = material.normal;
+            local_coat = material.lobe_colors[3];
+            pixel = sources.zw;
+        }
+        if split {
+            material.normal = local_normal;
+            material.lobe_colors[3] = local_coat;
+        }
+    }
+    store_material(material, index, sample_pixel, display_ao, display_bake.w);
 }

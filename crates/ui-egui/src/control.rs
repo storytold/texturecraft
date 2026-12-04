@@ -291,6 +291,7 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
         language,
         viewport_texture,
         gpu_compositing,
+        gpu_compositor_backend,
         material_start_preview,
         brightness,
         accent,

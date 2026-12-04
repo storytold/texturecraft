@@ -52,6 +52,7 @@ pub mod projector_view;
 mod sampled_map;
 pub mod seam_padding;
 mod seam_padding_input;
+mod seam_padding_table;
 mod sections;
 mod shape_distance;
 mod slope_texel;
@@ -92,6 +93,7 @@ pub use padding_maps::PaddingMaps;
 pub use pattern_context::PatternContext;
 pub use projector_depth_cache::ProjectorDepthCache;
 pub use seam_padding_input::SeamPaddingInput;
+pub use seam_padding_table::SeamPaddingTable;
 pub use solo::solo_project;
 pub use store::{BakedMaps, ImageRes, ImageStore, PixelStore};
 

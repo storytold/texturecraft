@@ -27,6 +27,7 @@ mod tests {
 
         // Generators without authored images: Grayscale Conversion's image read is a stub
         variants.push(PipelineFeatures { generators: true, mask_effects: true, ..PipelineFeatures::default() });
+        variants.push(PipelineFeatures { patterns: true, seam_padding: true, ..PipelineFeatures::default() });
         variants.push(PipelineFeatures {
             material_underlay: false,
             patterns: true,
@@ -51,6 +52,7 @@ mod tests {
             generator_p2: true,
             capture: true,
             packages: ShaderFlags::ALL,
+            ..PipelineFeatures::default()
         });
         variants
     }

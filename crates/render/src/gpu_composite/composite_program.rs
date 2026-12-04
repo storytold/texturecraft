@@ -1,6 +1,7 @@
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use super::INPUT_LAYER;
 use super::{MaterialUnderlay, generator_p2, generator_p3a, gpu_curvature, p3b};
+use texturecraft_compose::SeamPaddingTable;
 
 use super::{
     ANCHOR_PUBLISH_LAYER, ANCHOR_PUBLISH_MASK, Arc, BEGIN_GROUP, BTreeMap, BakedInputs, BakedMaps, BlendMode, COLOR_SELECTION_OPCODE, Channel, CompositeRegion,
@@ -33,6 +34,9 @@ pub struct CompositeProgram {
     pub(super) brush_stencil: Option<GpuStencil>,
     pub(crate) region: Option<CompositeRegion>,
     pub(super) coverage: Option<(Arc<UvGBuffer>, u32)>,
+    pub(super) seam_padding: Option<Arc<SeamPaddingTable>>,
+    pub(super) seam_shader: bool,
+    pub(crate) seam_regions: Vec<CompositeRegion>,
     pub(super) surface: Option<(Arc<Mesh>, Arc<UvGBuffer>)>,
     pub(super) needs_surface: bool,
     pub(super) baked: Option<BakedInputs>,
@@ -95,6 +99,28 @@ impl CompositeProgram {
         self.mask_preview
     }
 
+    /// Full updates can replace earlier queued work. Regions can depend on earlier writes.
+    pub fn is_full_update(&self) -> bool {
+        self.region.is_none()
+    }
+
+    /// Every surface sample produces the same material. For mixed UV coverage the
+    /// uncovered texels still need their defaults, and the padding footprint still matters.
+    pub fn is_uniform_material(&self) -> bool {
+        !self.mask_preview
+            && !self.needs_surface
+            && self.udim_layout.is_none()
+            && self.underlay.is_none()
+            && self.baked.is_none()
+            && self.brush_alpha.is_none()
+            && self.filters.stages.is_empty()
+            && self.operations.iter().all(|op| op.ids[1] == 0 && op.effects[3] == 0 && op.constraints[0] == 0 && op.constraints[2] == 0 && op.ext[1] == 0)
+    }
+
+    pub(crate) fn uses_constant_display(&self) -> bool {
+        self.coverage.is_none() && self.is_uniform_material()
+    }
+
     /// Work per output texel that sizes bands and submissions: Tile Generator placements per
     /// plane and sample, and what P1 declares for its fills (`fill_projection::work_per_texel`:
     /// symmetry copies times sampling cost).
@@ -118,6 +144,46 @@ impl CompositeProgram {
     /// Let the shader sample the nearest covered UV texel for island padding.
     pub fn set_coverage(&mut self, coverage: Arc<UvGBuffer>, radius: u32) {
         self.coverage = Some((coverage, if self.mask_preview { 0 } else { radius.min(MAX_PADDING_SEARCH_RADIUS) }));
+    }
+
+    /// Seam samples can be outside the current band's neighbourhood and filter fields.
+    pub fn supports_seam_padding(&self) -> bool {
+        !self.mask_preview && self.coverage.is_some() && self.filters.stages.is_empty() && self.underlay.is_none()
+    }
+
+    /// Select the same pipeline before the topology worker has a table to upload.
+    pub fn prewarm_seam_padding(&mut self) {
+        self.seam_shader = true;
+    }
+
+    pub(crate) fn seam_inputs_ready(&self) -> bool {
+        !self.seam_shader || self.seam_padding.is_some()
+    }
+
+    pub fn set_seam_padding(&mut self, table: Arc<SeamPaddingTable>) -> Result<(), &'static str> {
+        if !self.supports_seam_padding() || !self.coverage.as_ref().is_some_and(|(grid, _)| (grid.width, grid.height) == table.size()) {
+            return Err("The GPU seam map does not match the composite.");
+        }
+        self.seam_shader = true;
+        self.seam_padding = Some(table);
+        Ok(())
+    }
+
+    pub fn restrict_seam_tiles(&mut self, changed: &std::collections::BTreeSet<(u32, u32)>) {
+        let Some(table) = self.seam_padding.as_ref() else { return };
+        self.seam_regions.clear();
+        if changed.is_empty() || !self.micro.is_empty() {
+            self.region = None;
+            return;
+        }
+        let size = table.size();
+        self.seam_regions = table
+            .affected_tiles(changed)
+            .into_iter()
+            .filter(|&(x, y)| x < size.0.div_ceil(super::TILE) && y < size.1.div_ceil(super::TILE))
+            .filter_map(|tile| CompositeRegion::from_tiles([tile]))
+            .collect();
+        self.region = self.seam_regions.iter().copied().reduce(CompositeRegion::union);
     }
 
     /// Resolve named images used by authored fills, decals and Tile Generators, and the
@@ -186,8 +252,7 @@ impl CompositeProgram {
         self.micro.set_surface_inputs(mesh, gbuf, baked)?;
 
         // Texels no triangle covers keep the channels' defaults, as the CPU leaves them
-        let partly_covered = gbuf.tri.contains(&NO_TRI);
-        if self.mask_preview || ((partly_covered || !self.filters.stages.is_empty() || !self.geometry.parts.is_empty()) && self.coverage.is_none()) {
+        if self.coverage.is_none() && (self.mask_preview || !self.filters.stages.is_empty() || !self.geometry.parts.is_empty() || gbuf.tri.contains(&NO_TRI)) {
             self.set_coverage(gbuf.clone(), 0);
         }
         self.baked = baked.map(|baked| BakedInputs::new(baked, self.bake_rows)).transpose()?.flatten();
@@ -634,6 +699,9 @@ impl CompositeProgram {
             brush_stencil,
             region,
             coverage: None,
+            seam_padding: None,
+            seam_shader: false,
+            seam_regions: Vec::new(),
             surface: None,
             needs_surface,
             baked: None,
@@ -730,6 +798,9 @@ impl CompositeProgram {
             brush_stencil,
             region,
             coverage: None,
+            seam_padding: None,
+            seam_shader: false,
+            seam_regions: Vec::new(),
             surface: None,
             needs_surface,
             baked: None,

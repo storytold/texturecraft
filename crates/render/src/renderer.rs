@@ -965,19 +965,18 @@ fn fullscreen_blend(
     pass.draw(0..3, 0..1);
 }
 
-/// [`fullscreen`] over the `(x, y, w, h)` scissor rectangle only, keeping the rest of `target`
-/// (with `None`: the whole target, cleared, as [`fullscreen`]).
+/// Draw the scissor rectangles in one pass, or clear and draw the whole target for an empty list.
 fn mip_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     target: &wgpu::TextureView,
     pipe: &wgpu::RenderPipeline,
     bg: &wgpu::BindGroup,
-    scissor: Option<(u32, u32, u32, u32)>,
+    scissors: &[[u32; 4]],
 ) {
-    let Some((x, y, w, h)) = scissor else {
+    if scissors.is_empty() {
         return fullscreen(encoder, label, target, CLEAR, pipe, bg);
-    };
+    }
 
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -994,8 +993,10 @@ fn mip_pass(
     });
     pass.set_pipeline(pipe);
     pass.set_bind_group(0, bg, &[]);
-    pass.set_scissor_rect(x, y, w, h);
-    pass.draw(0..3, 0..1);
+    for &[x0, y0, x1, y1] in scissors {
+        pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+        pass.draw(0..3, 0..1);
+    }
 }
 
 /// Halton low-discrepancy value of `i` in `base` (0..1).
@@ -1745,6 +1746,9 @@ impl Renderer {
     /// Composite a supported layer stack or standalone mask into the viewport's textures.
     /// Scratch holds one band. The final maps stay on the adapter for shading and mip generation.
     pub fn composite_on_gpu(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, program: &CompositeProgram) -> Result<(), String> {
+        if !program.seam_inputs_ready() {
+            return Err("The GPU seam map is still being prepared.".into());
+        }
         // New pipelines compile on worker threads: the set keeps its textures meanwhile
         if !program.is_neutral() && !self.composite_pipelines_ready(device, program)? {
             return Err(crate::gpu_composite::GPU_PIPELINES_PENDING.into());
@@ -1781,7 +1785,10 @@ impl Renderer {
             return Ok(());
         }
 
-        let size = display_dims(set.size, set.shift);
+        // A constant material over a fully covered atlas has identical viewport samples at
+        // every mip level. The project still keeps its original resolution for editing and export.
+        let constant = program.uses_constant_display();
+        let size = if constant { (1, 1) } else { display_dims(set.size, set.shift) };
         if cfg!(target_arch = "wasm32") || !GpuCompositor::supports(device) {
             return Err("GPU composition is unavailable on this device or for this layout".into());
         }
@@ -1789,7 +1796,7 @@ impl Renderer {
         // Recompose the whole set when a placeholder or overview texture needs replacement
         let resized =
             DisplayKind::ALL.iter().zip(&set.tex).any(|(&kind, old)| program.writes_display(kind) && (old.texture.width(), old.texture.height()) != size);
-        let region = if resized { None } else { program.region };
+        let region = if resized || constant { None } else { program.region };
         let mut submitted = None;
         let mut in_place = [false; DisplayKind::ALL.len()];
         let compile = (self.asynchronous_compile, self.shared_test_pipelines, &self.compiles);
@@ -1840,7 +1847,16 @@ impl Renderer {
                     && old.texture == new.texture
                 {
                     if new.mips > 1 {
-                        mips.add(region.min[0], region.min[1], region.max[0], region.max[1]);
+                        if program.seam_regions.is_empty() {
+                            mips.add(region.min[0], region.min[1], region.max[0], region.max[1]);
+                        } else {
+                            for tile in &program.seam_regions {
+                                let tile = tile.viewport(set.shift, size);
+                                if tile.min[0] < tile.max[0] && tile.min[1] < tile.max[1] {
+                                    mips.add_tile([tile.min[0], tile.min[1], tile.max[0], tile.max[1]]);
+                                }
+                            }
+                        }
                     }
                 } else {
                     *mips = MipsDirty::All;
@@ -2095,7 +2111,7 @@ impl Renderer {
                         ],
                     });
                     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                    mip_pass(&mut encoder, "tc_overview_enlarge", &dst, pipe, &group, None);
+                    mip_pass(&mut encoder, "tc_overview_enlarge", &dst, pipe, &group, &[]);
                     queue.submit([encoder.finish()]);
                     full
                 } else {
@@ -2336,7 +2352,7 @@ impl Renderer {
     fn generate_mips(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
         for set_index in 0..self.sets.len() {
             for texture_index in 0..self.sets[set_index].tex.len() {
-                let dirty = self.sets[set_index].mips_dirty.get(texture_index).copied().unwrap_or(MipsDirty::Clean);
+                let Some(dirty) = self.sets[set_index].mips_dirty.get(texture_index).cloned() else { continue };
                 if dirty == MipsDirty::Clean {
                     continue;
                 }
@@ -2346,22 +2362,25 @@ impl Renderer {
                 let Some(pipeline) = self.mip_pipelines.get(&format) else { continue };
                 let texture = &self.sets[set_index].tex[texture_index];
 
-                // Track the stale rectangle in the preceding mip level
-                let mut rect = match dirty {
-                    MipsDirty::Region { x0, y0, x1, y1 } => Some((x0, y0, x1, y1)),
-                    _ => None,
+                // Track the stale rectangles in the preceding mip level
+                let mut rects = match dirty {
+                    MipsDirty::Region { x0, y0, x1, y1 } => vec![[x0, y0, x1, y1]],
+                    MipsDirty::Tiles(tiles) => tiles,
+                    _ => Vec::new(),
                 };
 
                 for level in 1..texture.mips {
                     // Odd atlas dimensions widen the bilinear footprint beyond a 2×2 parent
                     // Expand by one texel so edge changes reach every affected destination
-                    let scissor = rect.map(|(px0, py0, px1, py1)| {
+                    for rect in &mut rects {
+                        let [px0, py0, px1, py1] = *rect;
                         let (w, h) = ((texture.texture.width() >> level).max(1), (texture.texture.height() >> level).max(1));
                         let (x0, y0) = ((px0 / 2).saturating_sub(1).min(w - 1), (py0 / 2).saturating_sub(1).min(h - 1));
                         let (x1, y1) = ((px1.div_ceil(2) + 1).clamp(x0 + 1, w), (py1.div_ceil(2) + 1).clamp(y0 + 1, h));
-                        (x0, y0, x1, y1)
-                    });
-                    rect = scissor;
+                        *rect = [x0, y0, x1, y1];
+                    }
+                    rects.sort_unstable();
+                    rects.dedup();
 
                     let src =
                         texture.texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: level - 1, mip_level_count: Some(1), ..Default::default() });
@@ -2375,7 +2394,7 @@ impl Renderer {
                             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                         ],
                     });
-                    mip_pass(encoder, "tc_mip", &dst, pipeline, &bind_group, scissor.map(|(x0, y0, x1, y1)| (x0, y0, x1 - x0, y1 - y0)));
+                    mip_pass(encoder, "tc_mip", &dst, pipeline, &bind_group, &rects);
                 }
 
                 if let Some(d) = self.sets[set_index].mips_dirty.get_mut(texture_index) {
@@ -3569,7 +3588,7 @@ mod tests {
         use crate::readback::Readback;
         use std::collections::BTreeMap;
         use texturecraft_compose::PixelStore;
-        use texturecraft_core::{Channel, Fill, Layer, LayerKind, Project, Source, TextureSet};
+        use texturecraft_core::{Channel, Fill, Layer, LayerKind, Procedural, ProceduralKind, Project, Source, TextureSet};
 
         let Some(mut gpu) = Headless::for_required_tests() else { return };
         const DETAIL_SIDE: u32 = 2 * TILE;
@@ -3577,7 +3596,10 @@ mod tests {
         let mut project = Project::new("Regional overview replacement", "builtin:plane");
         project.texture_sets.push(TextureSet::new("Plane", 0, DETAIL_SIDE));
         let id = project.alloc_id();
-        let sources = BTreeMap::from([(Channel::BaseColor, Source::Uniform([0.8, 0.2, 0.1]))]);
+        let sources = BTreeMap::from([(
+            Channel::BaseColor,
+            Source::Procedural { pattern: Procedural::new(ProceduralKind::Gradient), low: [0.8, 0.2, 0.1], high: [0.9, 0.3, 0.15], ramp: Vec::new() },
+        )]);
         let fill = Layer::new(id, "Color", LayerKind::Fill(Fill { sources, ..Fill::default() }), &[Channel::BaseColor]);
         project.insert_layer(0, fill, None, false).unwrap();
         let region = CompositeRegion { min: [0, 0], max: [TILE, TILE] };

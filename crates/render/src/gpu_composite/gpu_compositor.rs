@@ -9,9 +9,32 @@ use super::{
     IntoParallelRefIterator, LOOKUP_WORDS, LateEnvironment, MAX_BAKED_INPUT_BYTES, MAX_ID_BAKE_BYTES, MAX_ID_UPLOAD_BYTES, MAX_PAINT_WORDS,
     MAX_TILE_WORK_PER_SUBMISSION, Mesh, NeighbourhoodFilter, NeighbourhoodGpu, NeighbourhoodRegion, Operation, ParallelIterator, ParallelSlice, ROWS,
     SEPARATE_MAPS, SurfaceCache, TILE_GENERATOR_OPCODE, TileImageAtlas, UvGBuffer, Vec3, WORKGROUP, Weak, WholeSetPass, Zeroable, channel_slot,
-    check_texel_work, chunk_paint, composite_band_size, coverage_word, encode_baked_normal, field_bounds, input_texture, packages, paint_windows, pipelines,
-    pre_pass_budget, pre_pass_paint_words, scratch_limit, udim, validate_triangle_grid, write_input, write_separate_bakes,
+    check_texel_work, chunk_paint, composite_band_size, coverage_word, encode_baked_normal, field_bounds, input_texture, packages, paint_windows,
+    paint_windows_for_regions, pipelines, pre_pass_budget, pre_pass_paint_words, scratch_limit, udim, validate_triangle_grid, write_input,
+    write_separate_bakes,
 };
+
+use texturecraft_compose::SeamPaddingTable;
+
+pub(super) struct CoverageKey {
+    grid: Weak<UvGBuffer>,
+    seams: Option<Weak<SeamPaddingTable>>,
+}
+
+impl CoverageKey {
+    fn is_live(&self) -> bool {
+        self.grid.strong_count() != 0 && self.seams.as_ref().is_none_or(|seams| seams.strong_count() != 0)
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.grid.ptr_eq(&other.grid)
+            && match (&self.seams, &other.seams) {
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
 
 pub(crate) struct GpuCompositor {
     pub(super) pipelines: Arc<std::sync::Mutex<CompositePipelines>>,
@@ -26,7 +49,7 @@ pub(crate) struct GpuCompositor {
     pub(super) shared_test_kernels: bool,
     pub(super) lookup: wgpu::Buffer,
     pub(super) uniform_coverage: wgpu::Buffer,
-    pub(super) coverage: Vec<(Weak<UvGBuffer>, wgpu::Buffer)>,
+    pub(super) coverage: Vec<(CoverageKey, wgpu::Buffer)>,
     pub(super) surfaces: Vec<SurfaceCache>,
     pub(super) baked: BTreeMap<usize, BakeCache>,
     /// Most bytes one set's baked-map atlas may take (`MAX_BAKED_INPUT_BYTES`; tests lower it)
@@ -331,7 +354,7 @@ impl GpuCompositor {
         self.tile_images.retain(|_, atlas| atlas.is_live());
         self.underlays.retain(|_, (material, _)| material.strong_count() != 0);
         self.surfaces.retain(|cache| cache.gbuf.strong_count() != 0);
-        self.coverage.retain(|(grid, _)| grid.strong_count() != 0);
+        self.coverage.retain(|(key, _)| key.is_live());
         self.id_bakes.retain(|_, cache| cache.data.strong_count() != 0);
         if let Some(curvature) = &mut self.curvature {
             curvature.cache.retain(|_, cache| cache.map.strong_count() != 0 && cache.gbuf.strong_count() != 0);
@@ -524,11 +547,20 @@ impl GpuCompositor {
     }
 
     pub(super) fn coverage_buffer(&mut self, device: &wgpu::Device, map: Option<&Arc<UvGBuffer>>) -> Result<wgpu::Buffer, String> {
+        self.coverage_with_seams(device, map, None)
+    }
+
+    fn coverage_with_seams(
+        &mut self,
+        device: &wgpu::Device,
+        map: Option<&Arc<UvGBuffer>>,
+        seams: Option<&Arc<SeamPaddingTable>>,
+    ) -> Result<wgpu::Buffer, String> {
         let Some(map) = map else { return Ok(self.uniform_coverage.clone()) };
         validate_triangle_grid(map)?;
-        let key = Arc::downgrade(map);
-        self.coverage.retain(|(cached, _)| cached.strong_count() != 0);
-        if let Some((_, buffer)) = self.coverage.iter().find(|(cached, _)| key.ptr_eq(cached)) {
+        let key = CoverageKey { grid: Arc::downgrade(map), seams: seams.map(Arc::downgrade) };
+        self.coverage.retain(|(cached, _)| cached.is_live());
+        if let Some((_, buffer)) = self.coverage.iter().find(|(cached, _)| key.matches(cached)) {
             return Ok(buffer.clone());
         }
 
@@ -536,12 +568,13 @@ impl GpuCompositor {
         let words_per_row = width.div_ceil(32);
         let count = words_per_row * map.height as usize;
         let limits = device.limits();
-        if (count * 4) as u64 > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) {
+        let seam_words = seams.map_or(&[][..], |table| table.words());
+        if ((count + seam_words.len()) * size_of::<u32>()) as u64 > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) {
             return Err("UV padding data exceeds the adapter's storage-buffer limit".into());
         }
 
         // Each word packs 32 coverage samples. The same buffer serves every display resolution
-        let words: Vec<u32> = if width.is_multiple_of(32) {
+        let mut words: Vec<u32> = if width.is_multiple_of(32) {
             map.tri.par_chunks(32).map(coverage_word).collect()
         } else {
             (0..count)
@@ -553,6 +586,7 @@ impl GpuCompositor {
                 })
                 .collect()
         };
+        words.extend_from_slice(seam_words);
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tc_composite_coverage"),
             contents: bytemuck::cast_slice(&words),
@@ -668,6 +702,7 @@ impl GpuCompositor {
         let captures = if program.micro.captures_anchors() { generator_p2::compose_captures(self, gpu, (ts, source_size), program)? } else { Vec::new() };
         let base = textures.first().ok_or("The GPU output textures are missing.")?;
         let extent = (base.width(), base.height());
+        let sparse = region.is_some() && !program.seam_regions.is_empty();
         let region = region.map(|r| r.viewport(shift, extent)).unwrap_or(CompositeRegion { min: [0; 2], max: [extent.0, extent.1] });
         let width = region.max[0].saturating_sub(region.min[0]);
         let height = region.max[1].saturating_sub(region.min[1]);
@@ -726,7 +761,7 @@ impl GpuCompositor {
         }
         let (pipeline, prepare) =
             self.pipelines().get(device, &self.pipeline_layout, program, self.asynchronous, &self.compiles)?.ok_or(GPU_PIPELINES_PENDING)?;
-        let coverage = self.coverage_buffer(device, program.coverage.as_ref().map(|(map, _)| map))?;
+        let coverage = self.coverage_with_seams(device, program.coverage.as_ref().map(|(map, _)| map), program.seam_padding.as_ref())?;
         let (surface, vertices) = self.surface_inputs(device, queue, program)?;
         let baked = self.baked_input(device, queue, ts, program.baked.as_ref())?;
         let curvature = self.curvature_inputs(device, queue, ts, program, &baked)?;
@@ -938,7 +973,12 @@ impl GpuCompositor {
             usage: wgpu::BufferUsages::STORAGE,
         });
         let max_words = MAX_PAINT_WORDS.min((limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) / 4) as usize);
-        let windows = paint_windows(program, region, source_size, shift, halo, max_words)?;
+        let windows = if sparse {
+            let regions = program.seam_regions.iter().map(|r| r.viewport(shift, extent)).filter(|r| r.min[0] < r.max[0] && r.min[1] < r.max[1]).collect();
+            paint_windows_for_regions(program, regions, source_size, shift, halo, max_words)?
+        } else {
+            paint_windows(program, region, source_size, shift, halo, max_words)?
+        };
 
         // The band uniform: the positional words, the field layout and the package vec4s
         let band_values =

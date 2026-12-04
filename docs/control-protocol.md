@@ -477,6 +477,10 @@ cache directory, or the profile cache for Nightly.
 For example, the `libraries` field can contain `[{"name": "Studio", "path": "/assets/studio"}]`.
 Use an absolute path on the host running TextureCraft. To change one preference, read `state.prefs`
 with `ui.inspect`, update that field and send the full `prefs` object to `ui.set`.
+`prefs.gpu_compositor_backend` accepts `"auto"`, `"cpu"` or `"gpu"`. Auto avoids shader compilers
+known to take too long, while GPU also attempts them. Both modes fall back to CPU compositing for
+unsupported devices or stacks. The existing `prefs.gpu_compositing` boolean remains valid and
+`false` always selects CPU compositing.
 A `prefs` object without `language` sets the system language (`""`), the default.
 
 ## MCP server

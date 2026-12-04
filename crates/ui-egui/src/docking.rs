@@ -486,7 +486,7 @@ pub(crate) fn input_blocked(app: &TextureCraftApp, context: &egui::Context) -> b
 }
 
 /// Draw the dock (viewport and panels) into `ui`
-pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) -> crate::viewport::PendingSync {
     // Rendering keeps disabled panels visible because it shares the painting dock
     let dock_mode = if app.ui.mode == crate::state::Mode::Rendering { crate::state::Mode::Painting } else { app.ui.mode };
     for panel in Panel::ALL {
@@ -507,9 +507,9 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     // Keep drag targets on the dock so a floating title bar only moves its window
     let config = DockConfig::default().new_dock_zones(false).title_bar_docks(false).tab_close_buttons(true);
-    let (output, focused_windows) = {
+    let (output, focused_windows, viewport) = {
         let tokens = Tokens::get(&context);
-        let mut panels = Panels { app: &mut *app, tokens, layout: shown.layout().clone(), focused_windows: Vec::new() };
+        let mut panels = Panels { app: &mut *app, tokens, layout: shown.layout().clone(), focused_windows: Vec::new(), viewport: Default::default() };
         let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config);
         if let Some(hand_over) = hand_over {
             area = area.continue_move(hand_over);
@@ -518,7 +518,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             area = area.raise(panel);
         }
         let output = area.show(ui);
-        (output, panels.focused_windows)
+        (output, panels.focused_windows, panels.viewport)
     };
 
     app.docks.specs = specs;
@@ -544,12 +544,13 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     // A layout changed by a panel takes priority over gestures from the old layout
     if app.ui.dock.workspace != *shown {
         craft_ui::runtime::drag::cancel(&context, craft_behavior::CancelReason::HostChanged);
-        return;
+        return viewport;
     }
 
     for action in output.actions.into_iter().chain(output.requested) {
         app.ui.dock.apply(action);
     }
+    viewport
 }
 
 /// Records in `focused_windows` whether a widget of the running pass's window has the keyboard, after one of the window's
@@ -580,6 +581,7 @@ struct Panels<'a> {
     layout: Layout<Panel>,
     /// The windows in which a widget had the keyboard once their panels drew
     focused_windows: Vec<ViewportId>,
+    viewport: crate::viewport::PendingSync,
 }
 
 /// Room between a panel's edges and its contents
@@ -666,7 +668,7 @@ impl DockPanels<Panel> for Panels<'_> {
         }
         crate::rail_popup::remember_viewport(ui.ctx(), ui.max_rect());
         ui.painter().rect_filled(ui.max_rect(), 0.0, self.tokens.viewport);
-        crate::viewport::central(self.app, ui);
+        self.viewport = crate::viewport::central(self.app, ui);
         Some(rect.height())
     }
 

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
-use texturecraft_compose::{Composite, PaddingMaps, SeamPaddingInput, pad_tiles};
+use texturecraft_compose::{Composite, PaddingMaps, SeamPaddingInput, SeamPaddingTable, pad_tiles};
 use texturecraft_core::{TextureSet, UvPaddingMode};
 use texturecraft_geom::{Mesh, NO_TRI, UvGBuffer};
 use texturecraft_texel::DilationMap;
@@ -14,7 +14,7 @@ use crate::session::DISPLAY_PADDING;
 
 /// The viewport's padding map. Reading the dense map explicitly also works for uniform UVs.
 pub struct DisplayPadding {
-    dense: Arc<OnceLock<PaddingMaps>>,
+    dense: Arc<OnceLock<PreparedPadding>>,
     size: (u32, u32),
     mixed: Option<Arc<UvGBuffer>>,
     block: (u32, u32),
@@ -26,6 +26,18 @@ pub struct DisplayPadding {
     worker_failed: Arc<OnceLock<String>>,
     /// All texels covered or all uncovered. Mixed coverage needs the ordinary dilation map.
     uniform: Option<bool>,
+}
+
+struct PreparedPadding {
+    maps: PaddingMaps,
+    seam_table: Option<Arc<SeamPaddingTable>>,
+}
+
+impl PreparedPadding {
+    fn new(maps: PaddingMaps, seams: bool) -> Self {
+        let seam_table = (seams && !cfg!(target_arch = "wasm32")).then(|| SeamPaddingTable::from_maps(&maps)).flatten().map(Arc::new);
+        Self { maps, seam_table }
+    }
 }
 
 impl DisplayPadding {
@@ -63,7 +75,7 @@ impl DisplayPadding {
     /// The same nearest covered source as the dense map, without constructing it for one pick.
     pub(crate) fn source_for_sample(&self, across_seams: bool, x: u32, y: u32) -> Option<(u32, u32)> {
         if let Some(dense) = self.dense.get() {
-            return dense.source(across_seams, x, y);
+            return dense.maps.source(across_seams, x, y);
         }
 
         let gbuf = self.mixed.as_ref()?;
@@ -84,7 +96,7 @@ impl DisplayPadding {
             .min_by_key(|&(sx, sy)| (sx.abs_diff(x).max(sy.abs_diff(y)), sy, sx))
     }
 
-    /// Seam continuation needs the CPU when the atlas has uncovered texels.
+    /// The mixed UV atlas has seams whose continuation depends on the mesh topology.
     pub fn needs_seam_padding(&self) -> bool {
         self.seam_geometry.is_some()
     }
@@ -99,10 +111,18 @@ impl DisplayPadding {
         self.mixed.clone()
     }
 
-    /// Whether applying CPU viewport padding can proceed without waiting for the dense map.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Whether viewport padding can proceed without waiting for the map.
     pub fn is_ready(&self) -> bool {
-        self.mixed.is_none() || self.dense.get().is_some() || self.worker_failed.get().is_some()
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.worker_failed.get().is_some() {
+            return true;
+        }
+        self.mixed.is_none() || self.dense.get().is_some()
+    }
+
+    /// The CPU oracle's exact sources, packed once for the viewport without waiting.
+    pub fn seam_table(&self) -> Option<Arc<SeamPaddingTable>> {
+        self.dense.get()?.seam_table.clone()
     }
 
     /// Why the worker failed, for the session log, when it did
@@ -134,7 +154,7 @@ impl DisplayPadding {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let (Some(dense), Some(gbuf)) = (dense.upgrade(), gbuf.upgrade()) else { return };
                 let seam_geometry = seam_geometry.and_then(|geometry| geometry.upgrade());
-                dense.get_or_init(|| build(&gbuf, block, seam_geometry.as_deref()));
+                dense.get_or_init(|| PreparedPadding::new(build(&gbuf, block, seam_geometry.as_deref()), seam_geometry.is_some()));
             }));
             if let Err(payload) = outcome {
                 let reason = payload.downcast_ref::<&str>().map(|reason| reason.to_string()).or_else(|| payload.downcast_ref::<String>().cloned());
@@ -147,25 +167,30 @@ impl DisplayPadding {
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        self.dense.get().map_or(0, PaddingMaps::bytes)
+        self.dense.get().map_or(0, |dense| dense.maps.bytes() + dense.seam_table.as_ref().map_or(0, |table| table.bytes()))
     }
 
     pub(crate) fn maps(&self) -> &PaddingMaps {
-        self.dense.get_or_init(|| {
-            #[cfg(not(target_arch = "wasm32"))]
-            if self.worker_failed.get().is_some() {
-                let (width, height) = self.size;
-                return PaddingMaps::from_flat(DilationMap { width, height, src: vec![texturecraft_texel::dilate::NONE; width as usize * height as usize] });
-            }
-            if let Some(gbuf) = &self.mixed {
-                return mixed_sources(gbuf, self.block, self.seam_geometry.as_deref());
-            }
+        &self
+            .dense
+            .get_or_init(|| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.worker_failed.get().is_some() {
+                    let (width, height) = self.size;
+                    let maps =
+                        PaddingMaps::from_flat(DilationMap { width, height, src: vec![texturecraft_texel::dilate::NONE; width as usize * height as usize] });
+                    return PreparedPadding::new(maps, false);
+                }
+                if let Some(gbuf) = &self.mixed {
+                    return PreparedPadding::new(mixed_sources(gbuf, self.block, self.seam_geometry.as_deref()), self.seam_geometry.is_some());
+                }
 
-            let (width, height) = self.size;
-            let texel_count = width as usize * height as usize;
-            let src = if self.uniform == Some(true) { (0..texel_count as u32).collect() } else { vec![texturecraft_texel::dilate::NONE; texel_count] };
-            PaddingMaps::from_flat(DilationMap { width, height, src })
-        })
+                let (width, height) = self.size;
+                let texel_count = width as usize * height as usize;
+                let src = if self.uniform == Some(true) { (0..texel_count as u32).collect() } else { vec![texturecraft_texel::dilate::NONE; texel_count] };
+                PreparedPadding::new(PaddingMaps::from_flat(DilationMap { width, height, src }), false)
+            })
+            .maps
     }
 }
 

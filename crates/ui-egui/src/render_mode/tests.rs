@@ -72,7 +72,13 @@ fn leaving_a_failed_first_render_clears_its_error() {
     assert!(app.render.texture.is_none());
 
     app.ui.mode = crate::state::Mode::Painting;
-    context.run_ui(Default::default(), |ui| crate::viewport::central(&mut app, ui)).textures_delta.clear();
+    context
+        .run_ui(Default::default(), |ui| {
+            let viewport = crate::viewport::central(&mut app, ui);
+            viewport.finish(&mut app, &context);
+        })
+        .textures_delta
+        .clear();
 
     assert!(app.render.cpu_error.is_none(), "a new render of the same scene must be able to retry");
 }

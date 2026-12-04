@@ -1153,7 +1153,7 @@ impl TextureCraftApp {
                 let gpu = self
                     .render_state
                     .as_ref()
-                    .filter(|_| self.ui.prefs.gpu_compositing && self.gpu.as_ref().is_some_and(gpu::GpuLink::supports_gpu_resize))
+                    .filter(|_| self.ui.prefs.compositor_backend().allows_gpu() && self.gpu.as_ref().is_some_and(gpu::GpuLink::supports_gpu_resize))
                     .map(|state| (state.device.clone(), state.queue.clone()));
                 let rx = spawn_worker("texturecraft-resize", move || {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -1425,11 +1425,12 @@ impl eframe::App for TextureCraftApp {
         {
             let paint_view = self.session.quick_mask.editing
                 || !matches!(self.session.view, texturecraft_engine::ViewMode::MeshMap(_) | texturecraft_engine::ViewMode::Image);
-            self.session.brush_device = if self.ui.prefs.gpu_compositing && self.ui.mode == state::Mode::Painting && paint_view && self.session.solo.is_none() {
-                self.gpu.as_ref().and_then(|gpu| gpu.brush_device(&self.session))
-            } else {
-                None
-            };
+            self.session.brush_device =
+                if self.ui.prefs.compositor_backend().allows_gpu() && self.ui.mode == state::Mode::Painting && paint_view && self.session.solo.is_none() {
+                    self.gpu.as_ref().and_then(|gpu| gpu.brush_device(&self.session))
+                } else {
+                    None
+                };
         }
         control::poll(self, ctx);
         shelf_updates::tick(self, ctx);
@@ -1567,13 +1568,8 @@ impl eframe::App for TextureCraftApp {
 
         // The dock keeps the cards' gutter from the bars and rails around it
         let panel_frame = if hide_ui { egui::Frame::NONE.fill(tokens.viewport) } else { egui::Frame::NONE.fill(tokens.chrome).inner_margin(theme::GUTTER) };
-        egui::CentralPanel::default().frame(panel_frame).show(ui, |ui| {
-            if hide_ui {
-                viewport::central(self, ui);
-            } else {
-                docking::show(self, ui);
-            }
-        });
+        let viewport =
+            egui::CentralPanel::default().frame(panel_frame).show(ui, |ui| if hide_ui { viewport::central(self, ui) } else { docking::show(self, ui) }).inner;
         dock::finish_hidden_effect_rename(self);
 
         let hovered_texture_set = self.next_hovered_texture_set.take();
@@ -1605,6 +1601,8 @@ impl eframe::App for TextureCraftApp {
         }
         pointer_lock::settle(&ctx);
 
+        // Layout passes can be discarded after the central dock has drawn its viewport.
+        viewport.finish(self, &ctx);
         let end_ms = now_ms();
         let ui_frame_ms = (end_ms - ui_start_ms) as f32;
         self.ui_ms = if self.ui_ms == 0.0 { ui_frame_ms } else { self.ui_ms * FRAME_AVERAGE_KEEP + ui_frame_ms * (1.0 - FRAME_AVERAGE_KEEP) };

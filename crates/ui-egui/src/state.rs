@@ -140,6 +140,30 @@ pub enum Unsaved {
     Load(String, std::sync::Arc<Vec<u8>>),
 }
 
+/// The layer compositor used in the material viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompositorBackend {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl CompositorBackend {
+    pub(crate) fn allows_gpu(self) -> bool {
+        self != Self::Cpu
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Cpu => "CPU",
+            Self::Gpu => "GPU",
+        }
+    }
+}
+
 /// Edit › Settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -155,8 +179,10 @@ pub struct Prefs {
     /// Viewport texture resolution: 0 full, 1 half, 2 quarter of each texture set's size (lighter
     /// on GPU memory and uploads for 4K and 8K sets; painting and export keep full resolution).
     pub viewport_texture: u8,
-    /// Prefer GPU layer compositing in the material viewport where available.
+    /// Keep the original preference usable by earlier releases and control clients.
     pub gpu_compositing: bool,
+    /// Select a GPU policy when the original GPU preference is enabled.
+    pub gpu_compositor_backend: CompositorBackend,
     /// Show a coarse view of the whole material before its detailed CPU tiles arrive.
     pub material_start_preview: bool,
     /// Interface brightness (the views keep their own background).
@@ -222,6 +248,17 @@ pub const DEFAULT_ROTATION_SPEED: f32 = 2.0;
 /// The range of the camera speed sliders.
 pub const CAMERA_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.1..=10.0;
 
+impl Prefs {
+    pub(crate) fn compositor_backend(&self) -> CompositorBackend {
+        if self.gpu_compositing { self.gpu_compositor_backend } else { CompositorBackend::Cpu }
+    }
+
+    pub(crate) fn set_compositor_backend(&mut self, backend: CompositorBackend) {
+        self.gpu_compositing = backend.allows_gpu();
+        self.gpu_compositor_backend = if self.gpu_compositing { backend } else { CompositorBackend::Auto };
+    }
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
@@ -231,6 +268,7 @@ impl Default for Prefs {
             language: crate::i18n::SYSTEM_LANGUAGE.into(),
             viewport_texture: 0,
             gpu_compositing: true,
+            gpu_compositor_backend: CompositorBackend::Auto,
             material_start_preview: true,
             brightness: crate::theme::Brightness::default(),
             accent: crate::theme::Accent::default(),

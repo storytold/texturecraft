@@ -80,7 +80,7 @@ pub(crate) fn assert_matches_cpu(gpu: &mut Headless, case: &OracleCase, toleranc
         let texture = gpu.renderer.display_textures()[case.ts][kind as usize];
         let (w, h, bytes) = Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap_or_else(|| panic!("{label}: {kind:?} readback"));
 
-        // A neutral program displays one texel
+        // A neutral or fully covered constant program displays one texel
         if (w, h) == (1, 1) { bytes.repeat((width * height) as usize) } else { bytes }
     };
     let full: Vec<Vec<u8>> = kinds.iter().map(|&kind| read(&*gpu, kind)).collect();
@@ -151,6 +151,128 @@ fn compare(actual: &[u8], expected: &[u8], kind: DisplayKind, tolerance: Toleran
             assert!(mismatches <= tolerance.flips, "{label} exceeded its mismatch allowance at texel {index}: GPU {gpu:?}, CPU {cpu:?}");
         }
     }
+}
+
+#[test]
+fn procedural_seam_padding_matches_cpu_for_normals_and_the_scalars_packed_with_them() {
+    use texturecraft_compose::{PaddingMaps, SeamPaddingInput, SeamPaddingTable, all_tiles, pad_tiles};
+    use texturecraft_core::{AoMixing, Procedural, ProceduralKind, UvPaddingMode};
+    use texturecraft_geom::{UvSeam, primitives};
+
+    let Some(mut gpu) = headless() else { return };
+    const SIZE: u32 = 256;
+    let mesh = Arc::new(primitives::material_ball());
+    let gbuf = Arc::new(UvGBuffer::new(&mesh, 1, SIZE, SIZE));
+    let seams = UvSeam::of_material(&mesh, 1);
+    let seam_input = SeamPaddingInput::with_material_seams(&mesh, 1, &gbuf.tri, &seams);
+    let padding = PaddingMaps::new(UvPaddingMode::Space3d, &gbuf.coverage_mask(), (SIZE, SIZE), Some(8), (SIZE, SIZE), Some(&seam_input));
+    assert!(!padding.crossed.is_empty(), "the test needs actual seam continuation");
+
+    let mut project = Project::new("Procedural seams", "builtin:material_ball");
+    let mut set = TextureSet::new("Pedestal", 1, SIZE);
+    let sources = BTreeMap::from([
+        (Channel::BaseColor, ([0.03, 0.2, 0.7], [0.8, 0.35, 0.05])),
+        (Channel::Roughness, ([0.18; 3], [0.73; 3])),
+        (Channel::Normal, ([0.3, 0.4, 0.94], [0.68, 0.64, 1.0])),
+        (Channel::CoatNormal, ([0.41, 0.35, 0.94], [0.58, 0.69, 1.0])),
+        (Channel::CoatRoughness, ([0.44; 3], [0.86; 3])),
+        (Channel::SheenRoughness, ([0.32; 3], [0.73; 3])),
+        (Channel::Transmission, ([0.15; 3], [0.94; 3])),
+    ]);
+    set.channels = sources.keys().map(|&channel| (channel, texturecraft_core::ChannelFormat::default_for(channel))).collect();
+    let channels = set.channel_list();
+    project.texture_sets.push(set);
+    let procedural = sources
+        .into_iter()
+        .map(|(channel, (low, high))| {
+            let mut pattern = Procedural::new(ProceduralKind::Clouds);
+            pattern.scale = 9.0;
+            (channel, Source::Procedural { pattern, low, high, ramp: Vec::new() })
+        })
+        .collect();
+    let id = project.alloc_id();
+    project.insert_layer(0, Layer::new(id, "Clouds", LayerKind::Fill(Fill { sources: procedural, ..Fill::default() }), &channels), None, false).unwrap();
+    let paint = project.alloc_id();
+    project.insert_layer(0, Layer::new(paint, "Local paint", LayerKind::Paint, &channels), Some(id), false).unwrap();
+    let pixels = PixelStore::default();
+    let baked = BakedMaps::default();
+    let images = ImageStore::default();
+    let inputs = Inputs {
+        project: &project,
+        ts: 0,
+        mesh: &mesh,
+        gbuf: &gbuf,
+        pixels: &pixels,
+        baked: &baked,
+        block_scales: project.texture_sets[0].block_scales(),
+        preview: None,
+        images: &images,
+        bounds: mesh.bounds(),
+    };
+    let tiles = all_tiles(SIZE, SIZE);
+    let mut cpu = Composite::new(&channels, SIZE);
+    composite_tiles(&inputs, &mut cpu, &tiles);
+    for channel in [Channel::BaseColor, Channel::Normal, Channel::CoatNormal, Channel::CoatRoughness, Channel::SheenRoughness, Channel::Transmission] {
+        let image = &cpu.channels[&channel];
+        let sample = |index: u32| image.get(index % SIZE, index / SIZE);
+        assert!(
+            padding.crossed.iter().any(|&(target, across)| sample(padding.flat.src[target as usize]) != sample(across)),
+            "{channel:?} must distinguish local padding from the other island"
+        );
+    }
+    pad_tiles(&mut cpu, &padding, &tiles);
+
+    let mut program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
+    program.set_coverage(Arc::clone(&gbuf), 8);
+    program.set_surface_inputs(&mesh, &gbuf, None).unwrap();
+    let table = Arc::new(SeamPaddingTable::from_maps(&padding).unwrap());
+    program.set_seam_padding(Arc::clone(&table)).unwrap();
+    gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((SIZE, SIZE), 1)], mesh.materials.len());
+    gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+
+    let verify = |gpu: &Headless, cpu: &Composite| {
+        for kind in [DisplayKind::BaseColor, DisplayKind::Orm, DisplayKind::Normal, DisplayKind::Lobes, DisplayKind::Extra] {
+            let displayed = gpu.renderer.display_textures()[0][kind as usize];
+            let (_, _, actual) = Readback::blocking_level(&gpu.device, &gpu.queue, displayed, 0).unwrap();
+            let stride = kind.bytes_per_texel();
+            for &(tx, ty) in &tiles {
+                let cpu_tile = tile_bytes(cpu, &baked, AoMixing::Multiply, kind, tx, ty);
+                for (row, expected) in cpu_tile.chunks_exact(TILE as usize * stride).enumerate() {
+                    let offset = (((ty * TILE) as usize + row) * SIZE as usize + (tx * TILE) as usize) * stride;
+                    compare(&actual[offset..offset + expected.len()], expected, kind, Tolerance::POINT, "3D seam padding");
+                }
+            }
+        }
+    };
+    verify(&gpu, &cpu);
+
+    let tile_of = |index| ((index % SIZE) / TILE, (index / SIZE) / TILE);
+    let &(destination, source) = padding
+        .crossed
+        .iter()
+        .find(|&&(destination, source)| {
+            let ((dx, dy), (sx, sy)) = (tile_of(destination), tile_of(source));
+            dx.abs_diff(sx).max(dy.abs_diff(sy)) > 1
+        })
+        .unwrap();
+    let changed = std::collections::BTreeSet::from([tile_of(source)]);
+    let affected = table.affected_tiles(&changed);
+    assert!(affected.contains(&tile_of(destination)) && affected.len() < tiles.len());
+    let mut painted = pixels.clone();
+    painted.layer_mut(paint, Channel::BaseColor, (SIZE, SIZE)).set(source % SIZE, source / SIZE, &[0, 0, u16::MAX, u16::MAX]);
+    let mut partial = CompositeProgram::try_compile_region(&project, &painted, 0, None).unwrap();
+    partial.set_coverage(Arc::clone(&gbuf), 8);
+    partial.set_surface_inputs(&mesh, &gbuf, None).unwrap();
+    partial.set_seam_padding(table).unwrap();
+    partial.restrict_seam_tiles(&changed);
+    assert_eq!(partial.seam_regions.len(), affected.len());
+    gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &partial).unwrap();
+
+    let before = cpu.value(Channel::BaseColor, destination % SIZE, destination / SIZE);
+    composite_tiles(&Inputs { pixels: &painted, ..inputs }, &mut cpu, &tiles);
+    pad_tiles(&mut cpu, &padding, &tiles);
+    assert_ne!(before, cpu.value(Channel::BaseColor, destination % SIZE, destination / SIZE));
+    verify(&gpu, &cpu);
 }
 
 /// A content or mask effect for the compile probes.

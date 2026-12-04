@@ -450,16 +450,23 @@ fn general(
 
     section(ui, n_("LAYER STACK OPTIONS"));
     row(ui, tr("Layer compositing"), |ui, label| {
+        use crate::state::CompositorBackend;
+        let current = prefs.compositor_backend();
         egui::ComboBox::from_id_salt("layer_compositor")
             .width(CONTROL_WIDTH)
-            .selected_text(if prefs.gpu_compositing { tr("GPU (Automatic)") } else { tr("CPU") })
+            .selected_text(tr(current.label()))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut prefs.gpu_compositing, true, tr("GPU (Automatic)"));
-                ui.selectable_value(&mut prefs.gpu_compositing, false, tr("CPU"));
+                for mode in [CompositorBackend::Auto, CompositorBackend::Gpu, CompositorBackend::Cpu] {
+                    if ui.selectable_label(current == mode, tr(mode.label())).clicked() {
+                        prefs.set_compositor_backend(mode);
+                    }
+                }
             })
             .response
             .labelled_by(label)
-            .on_hover_text(tr("GPU uses the CPU on unsupported devices or layer stacks. CPU forces software composition."));
+            .on_hover_text(tr(
+                "Auto avoids GPU shader compilers known to be slow. GPU also tries those compilers. Both modes use the CPU for unsupported operations.",
+            ));
     });
 
     row(ui, tr("Low-resolution material preview"), |ui, label| {
