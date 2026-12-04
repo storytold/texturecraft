@@ -189,6 +189,10 @@ pub fn authorize_command(id: &str, params: &Value) -> Result<(), AutomationError
         )));
     }
 
+    if id == "photocraft.sync" {
+        return Err(bad("photocraft.sync reads desktop hand-off files and is disabled for restricted automation"));
+    }
+
     let has_path = names_host_path(params) || params.get("files").and_then(Value::as_array).is_some_and(|files| files.iter().any(names_host_path));
 
     // `file.save` is refused even without a path: a headless session's path is workspace-relative, not a host path
@@ -325,7 +329,7 @@ mod tests {
 
     #[test]
     fn path_commands_are_denied() {
-        for id in ["file.open", "file.new", "file.save", "file.saveAs", "file.saveCopy", "file.exportTextures"] {
+        for id in ["file.open", "file.new", "file.save", "file.saveAs", "file.saveCopy", "file.exportTextures", "file.sendToPhotoCraft", "photocraft.sync"] {
             assert!(authorize_command(id, &json!({})).is_err(), "{id}");
         }
         for id in ["resource.import", "material.save", "material.load", "mask.smart.create", "mask.smart.apply", "anything.new"] {

@@ -671,6 +671,8 @@ pub struct Session {
     /// Backing files in the native template library, keyed by ASCII case-insensitive name.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) template_files: BTreeMap<String, std::path::PathBuf>,
+    /// Files sent to PhotoCraft whose saves show live (not saved with the project).
+    pub photocraft: crate::photocraft_cmds::Links,
 }
 
 impl Session {
@@ -751,6 +753,7 @@ impl Session {
             templates: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             template_files: Default::default(),
+            photocraft: Default::default(),
         })
     }
 

@@ -54,6 +54,7 @@ pub const CATALOG: &[Item] = &[
     it("File", "Import Resources", "resource.import", None),
     it("File", "Export Textures", "ui.export", Some("Ctrl+Shift+E")),
     it("File", "Export Mesh", "file.exportMesh", None),
+    it("File", "Send layers to PhotoCraft...", "ui.sendToPhotoCraft", None),
     sep("File"),
     it("File", "Quit", "ui.quit", Some("Ctrl+Q")),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
@@ -121,7 +122,10 @@ fn is_ui(id: &str) -> bool {
 
 /// Shell items that act on the open project: greyed while none is open
 fn ui_needs_project(id: &str) -> bool {
-    matches!(id, "ui.export" | "ui.projectConfig" | "ui.uvChecker" | "ui.mode.bake" | "ui.mode.paint" | "ui.mode.render" | "ui.saveAsTemplate")
+    matches!(
+        id,
+        "ui.sendToPhotoCraft" | "ui.export" | "ui.projectConfig" | "ui.uvChecker" | "ui.mode.bake" | "ui.mode.paint" | "ui.mode.render" | "ui.saveAsTemplate"
+    )
 }
 
 /// Menu items the reference has and TextureCraft has no function for yet: shown greyed with the

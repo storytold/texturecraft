@@ -322,5 +322,6 @@ pub fn session(session: &Session) -> Value {
         "memoryBytes": memory.total(),
         "geometryBytes": memory.geometry,
         "pendingTiles": session.pending_tiles(),
+        "photocraftLinks": crate::photocraft_cmds::links_json(session),
     })
 }

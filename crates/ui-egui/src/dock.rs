@@ -363,6 +363,12 @@ fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize,
     }
 }
 
+/// The channels a paint layer with no channel on can take (None when it has one on).
+fn channel_choices(app: &TextureCraftApp, layer: &Layer) -> Option<Vec<texturecraft_engine::core::Channel>> {
+    let none_on = matches!(layer.kind, texturecraft_engine::core::LayerKind::Paint) && layer.channels.values().all(|b| b.mode == BlendMode::Disable);
+    none_on.then(|| app.session.doc.project.texture_set(app.session.ts()).map(|t| t.channel_list()).unwrap_or_default())
+}
+
 /// Draw a visible thumbnail over its well, using the fallback until its picture arrives.
 fn draw_thumbnail(ui: &Ui, app: &mut TextureCraftApp, rect: Rect, target: ThumbTarget, dim: bool, fallback: impl FnOnce()) {
     if !ui.is_rect_visible(rect) {
@@ -679,7 +685,22 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     );
     let opacity_rect =
         Rect::from_min_size(pos2(rect.right() - RIGHT_COLUMN - ROW_CONTROL_GAP, rect.center().y + ROW_STACK_GAP), vec2(RIGHT_COLUMN, ROW_CONTROL_HEIGHT));
-    if let Some(channel_blend) = blend.filter(|_| show_blend) {
+    if show_blend && let Some(choices) = channel_choices(app, layer) {
+        let label = tr("Choose channel");
+        let response = ui
+            .put(mode_rect.union(opacity_rect), egui::Button::new(ic::WARNING))
+            .on_hover_text(tr("This layer has no channel on: choose the channel its painting is for"));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+        egui::Popup::menu(&response).show(|ui| {
+            ui.label(label);
+            for channel in choices {
+                if ui.button(tr(channel.label())).clicked() {
+                    app.run("layer.assignChannel", json!({"layer": layer.id.0, "channel": channel.id()}));
+                    ui.close();
+                }
+            }
+        });
+    } else if let Some(channel_blend) = blend.filter(|_| show_blend) {
         let id = ui.scope_id().with(("blend", layer.id.0));
         let (mode, opacity) = blend_controls(
             ui,
