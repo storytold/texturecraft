@@ -186,3 +186,12 @@ opt-level = 3
 opt-level = 3
 [profile.wasm-release.package.glam]
 opt-level = 3
+
+[workspace.metadata.cl]
+# Every workspace member with tests; texturecraft-web is wasm-only and xtask is a tool.
+selection = ["texturecraft", "texturecraft-ui-egui", "texturecraft-automation", "texturecraft-bake", "texturecraft-cli", "texturecraft-compose", "texturecraft-core", "texturecraft-engine", "texturecraft-formats", "texturecraft-geom", "texturecraft-paint", "texturecraft-render", "texturecraft-texel"]
+tracked = ["egui", "eframe", "craft-ui", "craft-i18n", "craft-update"]
+# Build scripts track these: a value in one command and not the next rebuilds everything above them.
+unset_env = ["TEXTURECRAFT_REQUIRE_WINRES", "TEXTURECRAFT_BUILD_SHA", "TEXTURECRAFT_BUILD_DATE", "TEXTURECRAFT_BUILD_CHANNEL", "TEXTURECRAFT_VERSION", "TEXTURECRAFT_OVERRIDE_VERSION", "SOURCE_DATE_EPOCH", "CRAFT_FONTS_REQUIRED", "CRAFT_I18N_REQUIRED"]
+# cargo test runs each test on a 2 MiB thread; CI runs every test in its own process under nextest (8 MiB main thread).
+set_env = { RUST_MIN_STACK = "8388608" }
