@@ -42,11 +42,13 @@ mod load_budget;
 mod project_open_limit;
 mod ram_operation;
 mod ram_reservation;
+mod save_progress;
 mod uv_layout;
 #[cfg(not(target_arch = "wasm32"))]
 pub use entries::{DEFAULT_RAM_PERCENT, DEFAULT_RESERVED_CORES, available_save_resources, configured_ram_budget, save_ram_budget, set_save_resources};
 pub use project_open_limit::{DEFAULT_PROJECT_OPEN_LIMIT_GIB, project_open_limit_gib, set_project_open_limit_gib};
 pub use ram_reservation::RamReservation;
+pub use save_progress::SaveProgress;
 
 const KIND: &str = "project file";
 #[cfg(test)]
@@ -56,6 +58,7 @@ const BIN_VERSION: u32 = 1;
 #[cfg(test)]
 const BIN_HEADER_BYTES: usize = 24;
 const MAX_JSON: u64 = 256 << 20;
+const STROKE_REPLAY_ENTRY: &str = "paint_strokes.json";
 const MAX_THUMBNAIL: u64 = 64 << 20;
 const MAX_RESOURCE: u64 = 512 << 20;
 const MAX_ENTRIES: usize = 100_000;
@@ -66,25 +69,30 @@ const MAX_TEXELS: u64 = 1 << 28;
 
 mod bake_paint_data;
 mod recovery;
+mod stroke_replay_data;
+mod stroke_replay_source;
 pub use bake_paint_data::BakePaintData;
+pub use stroke_replay_data::StrokeReplayData;
 
 /// Everything a project file holds.
 #[derive(Clone, Debug)]
-pub struct ProjectFile<Resource = Vec<u8>> {
+pub struct ProjectFile<Resource = Vec<u8>, MeshBytes = Vec<u8>> {
     pub project: Project,
     pub pixels: PixelStore,
+    /// Optional paint operations. Raster pixels are still saved for compatible readers.
+    pub stroke_replay: Option<StrokeReplayData>,
     /// Baked mesh maps per texture set index.
     pub baked: BTreeMap<usize, BakedMaps>,
     /// Original mesh file: (extension, bytes).
-    pub mesh: Option<(String, Vec<u8>)>,
+    pub mesh: Option<(String, MeshBytes)>,
     /// Saved UV layout of `mesh` when its UVs were rebuilt: the UV of every triangle corner, in
     /// index order, as the mesh was first imported.
     pub mesh_uvs: Option<Vec<Vec2>>,
     /// High-definition mesh files for baking: (file name, bytes). Names are
     /// [`sanitize_resource_name`]d on save.
-    pub high_poly: Vec<(String, Vec<u8>)>,
+    pub high_poly: Vec<(String, MeshBytes)>,
     /// Baking cage mesh file: (file name, bytes).
-    pub cage: Option<(String, Vec<u8>)>,
+    pub cage: Option<(String, MeshBytes)>,
     pub bake_paint: BTreeMap<(usize, BakePaintTarget), BakePaintData>,
     pub thumbnail: Option<Vec<u8>>,
     /// Imported resources (images used by fills, alphas, stencils), by name: original bytes.
@@ -93,7 +101,7 @@ pub struct ProjectFile<Resource = Vec<u8>> {
     pub warnings: Vec<String>,
 }
 
-impl<Resource> ProjectFile<Resource> {
+impl<Resource, MeshBytes> ProjectFile<Resource, MeshBytes> {
     /// Check that the mesh source and the rebuild setting agree with the saved layout.
     pub fn validate_mesh_uvs(&self) -> Result<()> {
         if self.project.mesh_rebuild_uvs != self.mesh_uvs.is_some() {
@@ -132,11 +140,15 @@ pub fn save_project(path: &std::path::Path, project_file: &ProjectFile) -> Resul
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_project_atomic(path: &std::path::Path, project_file: &ProjectFile<impl Borrow<Vec<u8>>>) -> Result<()> {
+fn write_project_atomic(
+    path: &std::path::Path,
+    project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>,
+    progress: Option<&SaveProgress>,
+) -> Result<()> {
     let (temporary_path, file) = crate::create_temp(path)?;
     let result = (|| -> Result<()> {
         let mut file = std::io::BufWriter::new(file);
-        write_project(&mut file, project_file)?;
+        write_project(&mut file, project_file, progress)?;
         file.into_inner().map_err(|error| error.into_error())?.sync_all()?;
         std::fs::rename(&temporary_path, path)?;
         Ok(())
@@ -210,7 +222,7 @@ fn write_baked(w: &mut dyn Write, res: u32, h: u32, comps: usize, data: &[f32]) 
 }
 
 /// The zip entries of a project file, in file order. Bodies run later, possibly on other threads.
-fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>>) -> Result<Vec<Entry<'_>>> {
+fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>) -> Result<Vec<Entry<'_>>> {
     project_file.validate_mesh_uvs()?;
 
     let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).large_file(true);
@@ -226,7 +238,13 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>>) -> Result<Vec<Entry
     let json = serde_json::to_vec_pretty(project.as_ref()).map_err(|e| FormatError::Invalid(e.to_string()))?;
     let mut out = vec![Entry { name: "project.json".into(), options: deflate, weight: json.len() as u64, body: Box::new(move |w| w.write_all(&json)) }];
 
+    if let Some(replay) = &project_file.stroke_replay {
+        let bytes = replay.bytes()?;
+        let weight = bytes.len() as u64;
+        out.push(Entry { name: STROKE_REPLAY_ENTRY.into(), options: deflate, weight, body: Box::new(move |w| w.write_all(&bytes)) });
+    }
     if let Some((ext, bytes)) = &project_file.mesh {
+        let bytes = bytes.borrow();
         out.push(Entry {
             name: format!("mesh.{}", sanitize_ext(ext)),
             options: deflate,
@@ -246,6 +264,7 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>>) -> Result<Vec<Entry
 
     let mut used = HashSet::new();
     for (dir, (name, bytes)) in project_file.high_poly.iter().map(|m| ("highpoly", m)).chain(project_file.cage.iter().map(|m| ("cage", m))) {
+        let bytes = bytes.borrow();
         out.push(Entry {
             name: unique_entry_name(dir, name, &mut used),
             options: deflate,
@@ -327,9 +346,13 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>>) -> Result<Vec<Entry
     Ok(out)
 }
 
-fn write_project<W: Write + Seek>(out: W, pf: &ProjectFile<impl Borrow<Vec<u8>>>) -> Result<()> {
+fn write_project<W: Write + Seek>(out: W, pf: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>, progress: Option<&SaveProgress>) -> Result<()> {
     let mut zip = ZipWriter::new(out);
-    entries::write_entries(&mut zip, entries(pf)?)?;
+    let mut entries = entries(pf)?;
+    if let Some(progress) = progress {
+        progress.track(&mut entries);
+    }
+    entries::write_entries(&mut zip, entries)?;
     zip.finish().map_err(zip_err)?;
     Ok(())
 }
@@ -369,12 +392,15 @@ fn read_all(reader: &mut impl Read, cap: u64, budget: &mut LoadBudget, what: &st
 
     // Read at most one byte beyond either limit to detect overflow without a full entry allocation
     let read_limit = cap.min(budget.remaining()).saturating_add(1);
-    reader.take(read_limit).read_to_end(&mut out).map_err(|e| malformed(KIND, format!("{what}: {e}")))?;
+    let read_result = reader.take(read_limit).read_to_end(&mut out);
     if out.len() as u64 > cap {
         return Err(FormatError::TooLarge(format!("{what} is larger than {cap} bytes")));
     }
 
+    // Charge partial reads before a caller can recover from a damaged optional entry
     budget.take(out.len() as u64).map_err(FormatError::TooLarge)?;
+    read_result.map_err(|e| malformed(KIND, format!("{what}: {e}")))?;
+
     Ok(out)
 }
 
@@ -459,6 +485,7 @@ fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget) 
 
     let mut project_file = ProjectFile {
         pixels: PixelStore::default(),
+        stroke_replay: None,
         baked: BTreeMap::new(),
         mesh: None,
         mesh_uvs: None,
@@ -480,6 +507,14 @@ fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget) 
         // Unrecognized entries from newer minor revisions may be skipped
         if name == "thumbnail.png" {
             project_file.thumbnail = Some(read_all(&mut entry, MAX_THUMBNAIL, &mut budget, &name)?);
+        } else if name == STROKE_REPLAY_ENTRY {
+            match read_all(&mut entry, u64::MAX, &mut budget, &name) {
+                Ok(bytes) => project_file.stroke_replay = Some(StrokeReplayData::loaded(bytes)),
+                Err(FormatError::Malformed { .. }) => {
+                    project_file.warnings.push("Could not read recorded paint strokes. The project's raster paint is available.".into());
+                }
+                Err(error) => return Err(error),
+            }
         } else if let Some(res_name) = name.strip_prefix("resources/") {
             if res_name.is_empty() || sanitize_resource_name(res_name) != res_name {
                 return Err(malformed(KIND, format!("bad resource name {name}")));
