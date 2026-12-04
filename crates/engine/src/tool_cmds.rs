@@ -89,9 +89,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set clone source",
             [],
             None,
-            "{x, y, viewport?: [w,h]} a point on the mesh, or {uv: [u,v]}, or {clear: true} — the Clone tool copies from here (V + click)",
+            "{x, y, viewport?: [w,h]} a point on the mesh, or {uv: [u,v]}, or {clear: true} — the Clone tool copies from here (Alt + click)",
             always,
             clone_source
+        ),
+        cmd!(
+            "tool.sampleColor",
+            "Sample brush color",
+            [],
+            None,
+            "{x, y, viewport?: [w,h]} or {uv: [u,v]} — sample base color or the active layer mask",
+            always,
+            sample_color
         ),
         cmd!("tool.fillMode", "Polygon fill mode", [], None, "{mode: triangle|polygon|uvIsland|mesh}", always, fill_mode),
         cmd!(
@@ -523,6 +532,36 @@ pub(crate) fn pair(params: &Value, key: &str) -> Option<[f32; 2]> {
     let pair = [x.as_f64()? as f32, y.as_f64()? as f32];
 
     pair.iter().all(|component| component.is_finite()).then_some(pair)
+}
+
+fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "tool.sampleColor";
+    let (ts, uv) = if let Some(pair) = pair(p, "uv").filter(|pair| pair.iter().all(|v| (0.0..=1.0).contains(v))) {
+        (s.ts(), Vec2::from(pair))
+    } else if let (Some(x), Some(y)) = (f32p(p, "x"), f32p(p, "y")) {
+        let hit = s.pick(Vec2::new(x, y), viewport_of(s, p)).ok_or_else(|| bad(CMD, "nothing under that point"))?;
+        (s.texture_set_of_material(hit.material).unwrap_or(s.ts()), hit.uv)
+    } else {
+        return Err(bad(CMD, "give a point on the mesh or UV coordinates in 0..1"));
+    };
+
+    if paints_mask(s).is_ok() && !s.quick_mask.editing {
+        if ts != s.ts() {
+            return Err(bad(CMD, "that point belongs to another texture set"));
+        }
+        let layer = s.selected_layer().ok_or_else(|| bad(CMD, "no layer selected"))?;
+        let (w, h) = s.caches.get(ts).ok_or_else(|| bad(CMD, "texture set not ready"))?.size;
+        let point = ((uv.x * w as f32) as u32, (uv.y * h as f32) as u32);
+        let mask = s
+            .mask_at(s.doc.project.mask_owner(layer), &[(point.0.min(w.saturating_sub(1)), point.1.min(h.saturating_sub(1)))])
+            .and_then(|v| v.first().copied())
+            .ok_or_else(|| bad(CMD, "no mask under that point"))?;
+        return material(s, &json!({"maskValue": mask, "maskImage": null}));
+    }
+
+    let values = s.color_at_uv(ts, uv)?;
+    let color = values.get(&Channel::BaseColor).ok_or_else(|| bad(CMD, "this texture set has no base color"))?;
+    material(s, &json!({"channel":"baseColor", "color":color}))
 }
 
 fn clone_source(s: &mut Session, p: &Value) -> Result<Value> {

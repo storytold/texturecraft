@@ -348,7 +348,7 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
 
             if tool == Tool::Clone && app.session.tool.clone_source.is_none() {
                 ui.separator();
-                ui.label(RichText::new(tr("Hold V and click the mesh to set the clone source")).color(tokens.text_dim));
+                ui.label(RichText::new(tr("Alt-click to set the clone source")).color(tokens.text_dim));
             }
 
             if tool == Tool::Path {

@@ -449,7 +449,7 @@ impl Session {
             Tool::Smudge => Ok(Some((PickupMode::Smudge { strength: self.tool.smudge_strength }, [0.0; 2]))),
             Tool::Clone => {
                 let src =
-                    self.tool.clone_source.ok_or_else(|| EngineError::Other("set a clone source first: V + click on the mesh (tool.cloneSource)".into()))?;
+                    self.tool.clone_source.ok_or_else(|| EngineError::Other("set a clone source first: Alt + click on the mesh (tool.cloneSource)".into()))?;
 
                 // Not aligned: every stroke measures the offset from its own first point
                 let kept = if self.tool.clone_aligned { src.offset } else { None };
@@ -1116,10 +1116,13 @@ impl Session {
     pub fn color_at(&self, screen: Vec2, viewport: Vec2) -> Result<BTreeMap<Channel, [f32; 3]>> {
         let hit = self.pick(screen, viewport).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
         let texture_set = self.texture_set_of_material(hit.material).unwrap_or(self.ts());
-        let cache = self.caches.get(texture_set).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        self.color_at_uv(texture_set, hit.uv)
+    }
 
+    pub(crate) fn color_at_uv(&self, texture_set: usize, uv: Vec2) -> Result<BTreeMap<Channel, [f32; 3]>> {
+        let cache = self.caches.get(texture_set).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
         let (width, height) = (cache.size.0 as f32, cache.size.1 as f32);
-        let (x, y) = ((hit.uv.x * width).clamp(0.0, width - 1.0) as u32, (hit.uv.y * height).clamp(0.0, height - 1.0) as u32);
+        let (x, y) = ((uv.x * width).clamp(0.0, width - 1.0) as u32, (uv.y * height).clamp(0.0, height - 1.0) as u32);
 
         self.document_sample(texture_set, x, y).ok_or_else(|| EngineError::Other("texture set not ready".into()))
     }

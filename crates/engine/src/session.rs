@@ -398,7 +398,7 @@ pub struct ToolState {
     /// Smudge tool: how much of the picked-up values each stamp deposits (0..1).
     #[serde(default = "default_smudge_strength")]
     pub smudge_strength: f32,
-    /// Clone tool source (V + click). It belongs to the active texture set: switching the set
+    /// Clone tool source (Alt + click). It belongs to the active texture set: switching the set
     /// (`textureSet.select`, `layer.select` into another set) clears it.
     #[serde(default)]
     pub clone_source: Option<CloneSource>,

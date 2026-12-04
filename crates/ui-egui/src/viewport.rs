@@ -1016,6 +1016,27 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let picker = crate::color_picker::blocks_view_press(ui.ctx());
     let popup = app.properties_popup.is_some() || crate::layer_pick_list::blocks_view_input(app) || rail_popup || picker;
 
+    let viewport = app.session.viewport;
+    let sample = alt_sample(
+        app,
+        ui,
+        &response,
+        popup
+            || holding
+            || focus_pick
+            || s_held
+            || r_held
+            || app.picking_color.is_some()
+            || app.picking_id_color.is_some()
+            || touch.is_some()
+            || app.picking_symmetry_plane
+            || DecalDrop::blocks_input(ui.ctx()),
+        |pos| {
+            let at = local(pos);
+            json!({"x":at.x,"y":at.y,"viewport":[viewport.x,viewport.y]})
+        },
+    );
+
     // A pending ID color pick or eyedropper takes the next click instead of the brush
     let picking = app.picking_id_color.is_some() || app.picking_color.is_some();
     if picking {
@@ -1099,7 +1120,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     let gizmo_handle = gizmo_free && !app.session.stroke_active() && began_on_handle;
 
-    let painting = tool_acts(app)
+    let painting = !sample
+        && tool_acts(app)
         && !popup
         && !alt
         && !adjusting
@@ -1843,6 +1865,45 @@ fn uv_fill_box_corners(view: crate::uv_view_map::UvViewMap, [origin, opposite]: 
     [view.to_screen(low.x, low.y), view.to_screen(high.x, low.y), view.to_screen(high.x, high.y), view.to_screen(low.x, high.y)]
 }
 
+/// A bare Alt tap samples once. Remember the modifier at contact so lifting Alt
+/// before the pen cannot turn the release into a paint dab. Drags still navigate.
+fn alt_sample(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response, blocked: bool, point: impl Fn(Pos2) -> serde_json::Value) -> bool {
+    let gesture = response.id.with("alt_sample");
+    let tool = app.session.tool.tool;
+    let allowed = !blocked
+        && app.ui.mode == crate::state::Mode::Painting
+        && matches!(tool, Tool::Paint | Tool::Clone)
+        && !app.session.stroke_active()
+        && !crate::framework::widget_has_keyboard(ui.ctx());
+    let bare_alt = |m: egui::Modifiers| m.alt && !m.shift && !m.ctrl && !m.command;
+    let (alt, down, alt_press, focused) = ui.input(|i| {
+        let alt_press = i.events.iter().any(|event| {
+            matches!(event,
+            egui::Event::PointerButton {button: PointerButton::Primary, pressed: true, modifiers, ..} if bare_alt(*modifiers))
+        });
+        (bare_alt(i.modifiers), i.pointer.primary_down(), alt_press, i.focused)
+    });
+    if alt_press && allowed && response.contains_pointer() && focused {
+        ui.data_mut(|d| d.insert_temp(gesture, true));
+    }
+    let owned = ui.data(|d| d.get_temp::<bool>(gesture)).unwrap_or(false);
+    if allowed && response.hovered() && (alt || owned) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    if owned
+        && focused
+        && allowed
+        && response.clicked_by(PointerButton::Primary)
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        app.run(if tool == Tool::Clone { "tool.cloneSource" } else { "tool.sampleColor" }, point(pos));
+    }
+    if !down || !focused {
+        ui.data_mut(|d| d.remove::<bool>(gesture));
+    }
+    owned
+}
+
 /// V held with the Clone tool in painting mode: clicks set the clone source
 fn clone_source_key(app: &TextureCraftApp, ui: &Ui) -> bool {
     tool_acts(app)
@@ -2392,8 +2453,26 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // Painting in UV space; the Projection tool only paints in the 3D view, with or without a stencil
+    let sample = alt_sample(
+        app,
+        ui,
+        &response,
+        app.properties_popup.is_some()
+            || app.picking_color.is_some()
+            || picking_id_color
+            || app.picking_symmetry_plane
+            || crate::layer_pick_list::blocks_view_input(app)
+            || crate::rail_popup::blocks_paint_input(app, ui.ctx())
+            || crate::color_picker::blocks_view_press(ui.ctx())
+            || DecalDrop::blocks_input(ui.ctx()),
+        |pos| {
+            let uv = to_uv(pos);
+            json!({"uv":[uv.x,uv.y]})
+        },
+    );
     let projection_hint = projection_hint_shown(app);
-    let painting = tool_acts(app)
+    let painting = !sample
+        && tool_acts(app)
         && !projection_hint
         && app.properties_popup.is_none()
         && !crate::layer_pick_list::blocks_view_input(app)
@@ -2420,7 +2499,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if painting {
         paint_2d_input(app, ui, &response, (shift, snap), &to_uv, &to_screen);
     }
-    if response.double_clicked() && !(painting && path_tool) {
+    if response.double_clicked() && !sample && !alt && !(painting && path_tool) {
         app.ui.uv_zoom = 1.0;
         app.ui.uv_pan = [0.0, 0.0];
         app.ui.uv_rotation = 0.0;

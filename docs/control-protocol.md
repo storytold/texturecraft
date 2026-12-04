@@ -171,6 +171,10 @@ linear. The same digits are two different colours: `"#c8102e"` is `[0.578, 0.005
 a design tool or a brand guide as hex. A single number is a linear grey.
 For a colour selection, `effect.set` accepts only linear `[r, g, b]` arrays in its `colors` list.
 
+`tool.sampleColor {uv: [u, v]}` samples the composited base color in the active texture set.
+Use `{x, y, viewport: [width, height]}` to sample the model under a screen point.
+When painting a layer mask it samples the mask value. Paint uses this command on Alt-click.
+
 `tool.cloneSource {uv: [u, v]}` (or `{x, y}` for a point on the mesh, or `{clear: true}`) sets the
 Clone tool's source. The source belongs to the active texture set: selecting another texture set
 (`textureSet.select`, or `layer.select` of a layer in another set) clears it. `tool.brush

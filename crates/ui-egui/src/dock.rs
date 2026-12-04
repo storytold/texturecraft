@@ -1982,14 +1982,14 @@ fn clone_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     let Some(source) = app.session.tool.clone_source else {
-        ui.label(tr("Source: none")).on_hover_text(tr("Hold V and click the mesh to set the source, then paint elsewhere to copy it."));
+        ui.label(tr("Source: none")).on_hover_text(tr("Hold Alt and click the mesh to set the source, then paint elsewhere to copy it."));
         return;
     };
 
     let hint = if !app.session.tool.clone_aligned {
-        tr("Not aligned: every stroke starts at the source. V + click sets a new source.")
+        tr("Not aligned: every stroke starts at the source. Alt + click sets a new source.")
     } else if source.offset.is_some() {
-        tr("Aligned: the offset set by the first stroke is kept. V + click sets a new source.")
+        tr("Aligned: the offset set by the first stroke is kept. Alt + click sets a new source.")
     } else {
         tr("The first stroke sets the offset from the source.")
     };

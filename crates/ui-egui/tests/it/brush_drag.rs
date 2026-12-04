@@ -62,6 +62,34 @@ fn app(layout: texturecraft_ui_egui::state::ViewLayout) -> Harness<'static, Text
     h
 }
 
+#[test]
+fn alt_click_picks_the_model_color_and_alt_drag_orbits() {
+    use texturecraft_engine::{Tool, core::Channel, geom::glam::Vec2};
+    let mut h = app(texturecraft_ui_egui::state::ViewLayout::Only3D);
+    let at = h.state().viewport_rect.center();
+    let local = at - h.state().viewport_rect.min;
+    let session = &mut h.state_mut().session;
+    let picked = session.color_at(Vec2::new(local.x, local.y), session.viewport).unwrap()[&Channel::BaseColor];
+    let sentinel = [1.0, 0.0, 1.0];
+    session.tool.values.insert(Channel::BaseColor, sentinel);
+    let brush = session.tool.brush.clone();
+    h.hover_at(at);
+    h.event(Event::ModifiersChanged(Modifiers::ALT));
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::ALT });
+    h.run_steps(2);
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT });
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+    assert_eq!(h.state().session.tool.tool, Tool::Paint);
+    assert_eq!(h.state().session.tool.brush, brush);
+    assert_ne!(picked, sentinel);
+    assert_eq!(h.state().session.tool.values[&Channel::BaseColor], picked);
+    let yaw = h.state().session.camera.yaw;
+    drag(&mut h, PointerButton::Primary, at, vec2(80.0, 10.0), Modifiers::ALT);
+    assert_ne!(h.state().session.camera.yaw, yaw);
+    assert_eq!(h.state().session.tool.values[&Channel::BaseColor], picked);
+}
+
 /// One wheel notch of `delta_y` points with `modifiers` held, as egui gets it from the system.
 fn wheel(h: &mut Harness<'_, TextureCraftApp>, at: Pos2, delta_y: f32, modifiers: Modifiers) {
     h.event(Event::ModifiersChanged(modifiers));

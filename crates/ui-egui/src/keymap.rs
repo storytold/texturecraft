@@ -776,6 +776,7 @@ pub fn fixed_gestures() -> Vec<(String, String)> {
         (keyed("{key} + LMB drag"), tr("Rotate the stencil").into()),
         (keyed("{key} + RMB drag"), tr("Scale the stencil").into()),
         (keyed("{key} + MMB drag"), tr("Move the stencil").into()),
+        (tr("Alt + LMB").into(), tr("Paint: sample color; Clone: pick the source").into()),
         (trf("{key} + LMB", &[("key", &clone)]), tr("Clone: pick the point to copy from").into()),
         (trf("{key} + LMB", &[("key", &pick)]), tr("Select the layer under the cursor; several there: pick one from a list").into()),
         (tr("Click (Path tool)").into(), tr("Path: add a point; on the curve it inserts one").into()),

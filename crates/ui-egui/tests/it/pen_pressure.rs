@@ -9,13 +9,24 @@ use texturecraft_ui_egui::state::ViewLayout;
 /// One frame of input: the windowing layer sends a pen sample as a touch (`pen`: its phase and
 /// force) plus the pointer events it drives, in the same frame. A mouse sends no touch.
 fn frame(harness: &mut Harness<'_, TextureCraftApp>, pen: Option<(TouchPhase, Option<f32>)>, position: Pos2, button: Option<bool>) {
+    frame_with_modifiers(harness, pen, position, button, Modifiers::NONE);
+}
+
+fn frame_with_modifiers(
+    harness: &mut Harness<'_, TextureCraftApp>,
+    pen: Option<(TouchPhase, Option<f32>)>,
+    position: Pos2,
+    button: Option<bool>,
+    modifiers: Modifiers,
+) {
+    harness.event(Event::ModifiersChanged(modifiers));
     let events = &mut harness.input_mut().events;
     if let Some((phase, force)) = pen {
         events.push(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: position, force });
     }
     events.push(Event::PointerMoved(position));
     if let Some(pressed) = button {
-        events.push(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        events.push(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed, modifiers });
     }
 
     harness.step();
@@ -71,6 +82,36 @@ fn painted(harness: &Harness<'_, TextureCraftApp>) -> f64 {
 
     let (width, height) = session.doc.project.texture_sets[session.ts()].size();
     (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| image.get(x, y)[3] as f64 / 65535.0).sum()
+}
+
+#[test]
+fn alt_taps_sample_without_leaving_the_brush_or_cloning_by_accident() {
+    for tool in [texturecraft_engine::Tool::Paint, texturecraft_engine::Tool::Clone] {
+        let gained = paint_2d(|harness| {
+            let before = painted(harness);
+            let session = &mut harness.state_mut().session;
+            session.tool.tool = tool;
+            let magenta = [1.0, 0.0, 1.0];
+            session.tool.values.insert(Channel::BaseColor, magenta);
+            let brush = session.tool.brush.clone();
+            frame_with_modifiers(harness, Some((TouchPhase::Start, Some(0.5))), STROKE_START, Some(true), Modifiers::ALT);
+            frame(harness, Some((TouchPhase::End, None)), STROKE_START, Some(false));
+            let session = &harness.state().session;
+            assert_eq!(session.tool.tool, tool);
+            assert_eq!(session.tool.brush, brush);
+            assert_eq!(painted(harness), before);
+            if tool == texturecraft_engine::Tool::Clone {
+                assert!(session.tool.clone_source.is_some());
+                assert_eq!(session.tool.values[&Channel::BaseColor], magenta);
+            } else {
+                assert_ne!(session.tool.values[&Channel::BaseColor], magenta);
+            }
+            let position = STROKE_START + egui::vec2(60.0, 20.0);
+            frame(harness, None, position, Some(true));
+            frame(harness, None, position, Some(false));
+        });
+        assert!(gained > 0.0, "next ordinary tap should paint with {tool:?}");
+    }
 }
 
 #[test]
