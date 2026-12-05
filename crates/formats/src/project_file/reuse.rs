@@ -39,7 +39,7 @@ impl EarlierEntry {
 mod native {
     use std::collections::{HashMap, HashSet};
     use std::fs::File;
-    use std::io::{BufReader, Seek, Write};
+    use std::io::{BufReader, Read, Seek, Write};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex, PoisonError, Weak};
     use std::time::SystemTime;
@@ -179,13 +179,13 @@ mod native {
     pub(in crate::project_file) fn written(file: &Path, reused: Reused) -> Option<Snapshot> {
         let file = File::open(file).ok()?;
         let metadata = file.metadata().ok()?;
-        snapshot(file, &metadata, reused.0)
+        let archive = ZipArchive::new(BufReader::new(file)).ok()?;
+        snapshot(&archive, &metadata, reused.0)
     }
 
-    /// The entries a load read from `file`, whose state before the load was `before`, with the data
-    /// the load gave.
+    /// Pair the loaded data with the index that supplied it and the file state before loading.
     pub(in crate::project_file) fn loaded(
-        file: File,
+        archive: &ZipArchive<impl Read + Seek>,
         before: &std::fs::Metadata,
         project_file: &crate::project_file::ProjectFile,
         aliased: &HashSet<String>,
@@ -197,12 +197,11 @@ mod native {
             .filter(|entry| !aliased.contains(&entry.name))
             .filter_map(|entry| Some((entry.name.clone(), entry.source.as_ref()?.hold())))
             .collect();
-        snapshot(file, before, held)
+        snapshot(archive, before, held)
     }
 
-    fn snapshot(file: File, metadata: &std::fs::Metadata, held: Vec<(String, Held)>) -> Option<Snapshot> {
+    fn snapshot(archive: &ZipArchive<impl Read + Seek>, metadata: &std::fs::Metadata, held: Vec<(String, Held)>) -> Option<Snapshot> {
         let modified = metadata.modified().ok()?;
-        let archive = ZipArchive::new(BufReader::new(file)).ok()?;
         let mut entries = HashMap::new();
         for (name, held) in held {
             let Some(entry) = archive.index_for_name(&name).and_then(|index| archive.by_index_data(index).ok()) else { continue };

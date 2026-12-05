@@ -1190,6 +1190,32 @@ fn a_file_changed_since_it_was_opened_is_not_copied_from() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn resave_compares_entries_with_the_index_used_to_load_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let opened = dir.path().join("opened.tcraft");
+    let saved = dir.path().join("saved.tcraft");
+    let Sample { mut pf, paint } = sample();
+    let original = stored_copy(&serial_bytes(&pf));
+    pf.pixels.layer_mut(paint, Channel::BaseColor, (128, 128)).set(0, 0, &[9, 8, 7, 6]);
+    std::fs::write(&opened, stored_copy(&serial_bytes(&pf))).unwrap();
+
+    // Give the decoded view the candidate's file metadata so only the entry checksum distinguishes them
+    let mut archive = open_archive(Cursor::new(&original), MAX_ZIP_METADATA_BYTES).unwrap();
+    let mut aliased = HashSet::new();
+    let loaded = load(&mut archive, Some(&mut aliased)).unwrap();
+    let before = std::fs::metadata(&opened).unwrap();
+    reuse::remember(&opened, reuse::loaded(&archive, &before, &loaded, &aliased));
+    save_project(&saved, &loaded).unwrap();
+
+    let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_same(&loaded, &saved_project);
+    let methods = raster_methods(&saved);
+    assert_eq!(methods.get(&format!("pixels/layer_{}_baseColor.bin", paint.0)), Some(&CompressionMethod::Deflated));
+    assert_eq!(methods.get("baked/0_ambientOcclusion.bin"), Some(&CompressionMethod::Stored));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn meshes_shared_with_the_document_are_copied_on_the_next_save() {
     let path = std::env::temp_dir().join(format!("texturecraft-shared-meshes-{}.tcraft", std::process::id()));
     let owned = sample().pf;

@@ -425,18 +425,23 @@ fn write_project_with<W: Write + Seek, T>(
 // Load.
 
 pub fn load_project_bytes(bytes: &[u8]) -> Result<ProjectFile> {
-    crate::guard(KIND, || load(Cursor::new(bytes), None))
+    crate::guard(KIND, || load(&mut open_archive(Cursor::new(bytes), MAX_ZIP_METADATA_BYTES)?, None))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
     let file = std::fs::File::open(path)?;
-    let before = file.metadata().ok().zip(file.try_clone().ok());
-    let mut aliased = HashSet::new();
-    let project_file = crate::guard(KIND, || load(std::io::BufReader::new(file), before.as_ref().map(|_| &mut aliased)))?;
+    let before = file.metadata().ok();
+    let (project_file, snapshot) = crate::guard(KIND, || {
+        let mut archive = open_archive(std::io::BufReader::new(file), MAX_ZIP_METADATA_BYTES)?;
+        let mut aliased = HashSet::new();
+        let project_file = load(&mut archive, before.as_ref().map(|_| &mut aliased))?;
+        let snapshot = before.and_then(|metadata| reuse::loaded(&archive, &metadata, &project_file, &aliased));
+        Ok((project_file, snapshot))
+    })?;
 
     // The next save copies what is unchanged from this file
-    reuse::remember(path, before.and_then(|(metadata, remembered)| reuse::loaded(remembered, &metadata, &project_file, &aliased)));
+    reuse::remember(path, snapshot);
 
     Ok(project_file)
 }
@@ -445,7 +450,7 @@ pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_smart_material_project(file: std::fs::File) -> Result<Option<ProjectFile>> {
     crate::guard(KIND, || {
-        let archive = open_archive(std::io::BufReader::new(file), MAX_ZIP_METADATA_BYTES)?;
+        let mut archive = open_archive(std::io::BufReader::new(file), MAX_ZIP_METADATA_BYTES)?;
         if archive.index_for_name(craft_mcmat::MANIFEST_ENTRY).is_some()
             || archive.index_for_name("package.json").is_some()
             || archive.file_names().any(|name| name.is_ok_and(|name| crate::mcmat::is_root_sbs(&name)))
@@ -454,7 +459,7 @@ pub fn load_smart_material_project(file: std::fs::File) -> Result<Option<Project
         }
 
         let budget = LoadBudget::new(u64::from(project_open_limit_gib()) << 30);
-        load_archive(archive, budget, None).map(Some)
+        load_archive(&mut archive, budget, None).map(Some)
     })
 }
 
@@ -516,9 +521,9 @@ fn texture_set_of(project: &Project, id: LayerId) -> Option<usize> {
     project.locate(owner).map(|(ts, _, _)| ts)
 }
 
-fn load<R: Read + Seek>(reader: R, aliased: Option<&mut HashSet<String>>) -> Result<ProjectFile> {
+fn load<R: Read + Seek>(archive: &mut ZipArchive<R>, aliased: Option<&mut HashSet<String>>) -> Result<ProjectFile> {
     let limit_bytes = u64::from(project_open_limit_gib()) << 30;
-    load_archive(open_archive(reader, MAX_ZIP_METADATA_BYTES)?, LoadBudget::new(limit_bytes), aliased)
+    load_archive(archive, LoadBudget::new(limit_bytes), aliased)
 }
 
 fn check_archive<R: Read + Seek>(zip: &mut ZipArchive<R>, limit_bytes: u64) -> Result<()> {
@@ -542,7 +547,7 @@ fn open_archive<R: Read + Seek>(reader: R, metadata_bytes: u64) -> Result<ZipArc
 
 #[cfg(test)]
 fn load_with_budget<R: Read + Seek>(reader: R, budget: LoadBudget) -> Result<ProjectFile> {
-    load_archive(open_archive(reader, MAX_ZIP_METADATA_BYTES)?, budget, None)
+    load_archive(&mut open_archive(reader, MAX_ZIP_METADATA_BYTES)?, budget, None)
 }
 
 /// Remember which canonical names no longer describe the loaded values. A later canonical
@@ -558,8 +563,8 @@ fn note_alias(aliased: Option<&mut HashSet<String>>, actual: &str, canonical: im
     }
 }
 
-fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget, mut aliased: Option<&mut HashSet<String>>) -> Result<ProjectFile> {
-    check_archive(&mut zip, budget.remaining())?;
+fn load_archive<R: Read + Seek>(zip: &mut ZipArchive<R>, mut budget: LoadBudget, mut aliased: Option<&mut HashSet<String>>) -> Result<ProjectFile> {
+    check_archive(zip, budget.remaining())?;
 
     let json = read_all(&mut zip.by_name("project.json").map_err(zip_err)?, u64::MAX, &mut budget, "project.json")?;
     let version = craft_tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
