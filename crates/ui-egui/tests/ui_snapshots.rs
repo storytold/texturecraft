@@ -361,6 +361,27 @@ fn rendering_mode_snapshots() {
 
 #[test]
 #[ignore]
+fn color_picker_snapshots() {
+    let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_pixels_per_point(1.0).wgpu().build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.state_mut().ui.prefs.language = "en".into();
+    h.run_steps(4);
+    let at = h.get_by_role_and_label(egui::Role::Tab, "Material").rect().center();
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run_steps(3);
+    let at = h.get_by_role_and_label(egui::Role::Button, "Base color").rect().center();
+    h.drag_at(at);
+    h.drop_at(at);
+    save(&mut h, &output_dir, "color-picker");
+    h.event(egui::Event::Paste("32,128,240".into()));
+    save(&mut h, &output_dir, "color-picker-pasted");
+}
+
+#[test]
+#[ignore]
 fn symmetry_snapshots() {
     let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
 

@@ -17,7 +17,9 @@ use craft_host::target::ShellInfo;
 use craft_host::{AppInfo, Host};
 use craft_keymap::Overrides;
 use craft_ui::fonts::{I18nScripts, SystemFonts, UiFonts};
-use craft_ui::runtime::commands::{ChromeCommand, CommandInput, CommandSet as _, EditCommands, NavCommand, QuitCommand};
+#[cfg(not(target_arch = "wasm32"))]
+use craft_ui::runtime::commands::EditCommands;
+use craft_ui::runtime::commands::{ChromeCommand, CommandInput, CommandSet as _, NavCommand, QuitCommand};
 use craft_ui::runtime::env::{RootEnv, Scale};
 use craft_ui::runtime::focus::{EditSet, KeyUse};
 use craft_ui::runtime::frame::{ChromeToggle, FrameInput, FrameOutput};
@@ -115,7 +117,7 @@ impl TextureCraftApp {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.fired_clipboard.extend(clipboard_events(&output));
+        self.fired_clipboard.extend(clipboard_events(ctx, &output));
         use crate::theme::Brightness;
         let mode = match self.ui.prefs.brightness {
             Brightness::Light | Brightness::MediumLight => craft_theme::Mode::Light,
@@ -144,10 +146,11 @@ impl TextureCraftApp {
 /// its `edit.copy`, `edit.cut` and `edit.paste`: the clipboard events TextureCraft's shortcuts read in the root window.
 /// The other edit commands are not read here: TextureCraft's own loop still forwards their keys.
 #[cfg(not(target_arch = "wasm32"))]
-fn clipboard_events(output: &FrameOutput) -> impl Iterator<Item = egui::Event> + '_ {
-    output.fired.iter().filter_map(|fired| match EditCommands::from_ref(&fired.command)? {
+fn clipboard_events<'a>(ctx: &'a egui::Context, output: &'a FrameOutput) -> impl Iterator<Item = egui::Event> + 'a {
+    output.fired.iter().filter_map(move |fired| match EditCommands::from_ref(&fired.command)? {
         EditCommands::Copy => Some(egui::Event::Copy),
         EditCommands::Cut => Some(egui::Event::Cut),
+        EditCommands::Paste if crate::color_picker::forward_paste(ctx, fired.pasted.as_ref().and_then(|clip| clip.text.as_deref())) => None,
         // The layer paste takes no content from the event; the shortcut only needs the paste chord.
         EditCommands::Paste => Some(egui::Event::Paste(String::new())),
         _ => None,
@@ -242,5 +245,41 @@ mod tests {
         h.state_mut().frame_input(&ctx, output, 1.0);
         h.run_steps(3);
         assert_eq!(layers(&h), before + 1, "the fired Paste pasted the layer once");
+    }
+
+    #[test]
+    fn a_runtime_paste_goes_to_the_open_picker() {
+        use egui::Role;
+        use egui_kittest::kittest::Queryable;
+        use texturecraft_engine::core::Channel;
+
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        texturecraft_engine::execute(&mut session, "layer.copy", &serde_json::Value::Null).unwrap();
+        let mut h =
+            Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_context_setup(install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
+        h.state_mut().ui.prefs.language = "en".into();
+        h.run_steps(4);
+        for (role, label) in [(Role::Tab, "Material"), (Role::Button, "Base color")] {
+            let at = h.get_by_role_and_label(role, label).rect().center();
+            h.drag_at(at);
+            h.drop_at(at);
+            h.run_steps(3);
+        }
+        assert!(h.query_by_role_and_label(Role::TextInput, "Hex color").is_some());
+
+        let layers = h.state().session.doc.project.layers.len();
+        let mut content = craft_ui::runtime::commands::ClipContent::default();
+        content.text = Some("#00FF00".into());
+        let mut paste = fired(EditCommands::Paste);
+        paste.pasted = Some(content);
+        let mut output = FrameOutput::default();
+        output.fired.push(paste);
+        let ctx = h.ctx.clone();
+        h.state_mut().frame_input(&ctx, output, 1.0);
+        h.run_steps(3);
+
+        assert_eq!(h.state().session.tool.values[&Channel::BaseColor], [0.0, 1.0, 0.0]);
+        assert_eq!(h.state().session.doc.project.layers.len(), layers);
     }
 }
