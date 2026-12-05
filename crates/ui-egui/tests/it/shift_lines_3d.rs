@@ -46,6 +46,10 @@ fn model_pixel_near(harness: &Harness<'_, TextureCraftApp>, near: Vec2) -> Pos2 
 /// A primary click at `pos`, with Shift held when `shift` is set
 fn click(harness: &mut Harness<'_, TextureCraftApp>, pos: Pos2, shift: bool) {
     let modifiers = if shift { Modifiers::SHIFT } else { Modifiers::NONE };
+    click_with_modifiers(harness, pos, modifiers);
+}
+
+fn click_with_modifiers(harness: &mut Harness<'_, TextureCraftApp>, pos: Pos2, modifiers: Modifiers) {
     harness.event(Event::ModifiersChanged(modifiers));
     harness.hover_at(pos);
     harness.run_steps(1);
@@ -172,4 +176,23 @@ fn a_resume_key_bound_with_alt_is_held_with_alt_down() {
     harness.run_steps(1);
 
     assert!(harness.state().session.stroke_hold.resume, "Alt+G holds Resume previous stroke, so the view paints under Alt");
+}
+
+#[test]
+fn a_resume_key_bound_with_ctrl_paints_instead_of_adjusting_the_brush() {
+    let (mut harness, _, _) = after_first_click();
+    harness.state_mut().ui.keymap.insert(texturecraft_ui_egui::keymap::RESUME_STROKE_ID.into(), "Ctrl+G".into());
+    let point = model_pixel_near(&harness, harness.state().session.viewport * 0.5 + Vec2::new(60.0, 20.0));
+    let history = harness.state().session.history_labels().len();
+    let modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+
+    click_with_modifiers(&mut harness, point, modifiers);
+    assert_eq!(harness.state().session.history_labels().len(), history, "Ctrl alone keeps its brush-adjustment gesture");
+
+    harness.event(Event::ModifiersChanged(modifiers));
+    harness.event(Event::Key { key: Key::G, physical_key: None, pressed: true, repeat: false, modifiers });
+    harness.run_steps(1);
+    assert!(harness.state().session.stroke_hold.resume, "Ctrl+G reaches the painting gesture instead of brush adjustment");
+    click_with_modifiers(&mut harness, point, modifiers);
+    assert_eq!(harness.state().session.history_labels().len(), history + 1, "the held chord let the next stroke paint");
 }

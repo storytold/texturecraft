@@ -73,17 +73,17 @@ fn is_hold(id: &str) -> bool {
 
 /// Whether the key of hold action `id` is down in `input`. A key bound with modifiers needs them down too.
 pub(crate) fn held(input: &egui::InputState, keymap: &Keymap, id: &str) -> bool {
-    let Some(shortcut) = shortcut_of(keymap, id).and_then(parse).map(|chord| chord.to_egui_shortcut()) else { return false };
-
-    input.key_down(shortcut.logical_key) && (shortcut.modifiers.is_none() || input.modifiers.matches_logically(shortcut.modifiers))
+    held_chord(input, keymap, id).is_some()
 }
 
-/// Whether a hold key bound with Alt (as Alt+G) is down in `input`: its Alt belongs to that key, not to the Alt navigation
-pub(crate) fn alt_of_held_chord(input: &egui::InputState, keymap: &Keymap) -> bool {
-    HOLD_ACTIONS.iter().any(|action| {
-        let alt = shortcut_of(keymap, action.id).and_then(parse).is_some_and(|chord| chord.to_egui_shortcut().modifiers.alt);
-        alt && held(input, keymap, action.id)
-    })
+fn held_chord(input: &egui::InputState, keymap: &Keymap, id: &str) -> Option<egui::KeyboardShortcut> {
+    let shortcut = shortcut_of(keymap, id).and_then(parse)?.to_egui_shortcut();
+    (input.key_down(shortcut.logical_key) && (shortcut.modifiers.is_none() || input.modifiers.matches_logically(shortcut.modifiers))).then_some(shortcut)
+}
+
+/// Modifiers already used by the active hold shortcuts are unavailable to mouse gestures.
+pub(crate) fn held_chord_modifiers(input: &egui::InputState, keymap: &Keymap) -> Modifiers {
+    HOLD_ACTIONS.iter().filter_map(|action| held_chord(input, keymap, action.id)).fold(Modifiers::NONE, |used, shortcut| used | shortcut.modifiers)
 }
 
 fn unavailable_before(id: &str) -> impl Iterator<Item = &'static Binding> + '_ {

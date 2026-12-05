@@ -715,7 +715,7 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
             json!(picked.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>())
         }
         Tool::GeometryMask => crate::instance_cmds::toggle_part_at(session, point, viewport)?,
-        _ => json!({ "stamps": session.stroke_points(&[point], viewport)? }),
+        _ => json!({ "stamps": with_stroke_hold(session, &Value::Null, |s| s.stroke_points(&[point], viewport))? }),
     };
     session.update();
     Ok(out)

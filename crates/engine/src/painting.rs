@@ -671,8 +671,11 @@ impl Session {
         let Some(target) = stroke.target else { return };
         let Some(settled) = &stroke.settled else { return };
 
-        self.restore_stroke_target(stroke, target);
         let tiles: BTreeSet<_> = settled.allocated().collect();
+        if tiles.is_empty() {
+            return;
+        }
+        self.restore_stroke_target(stroke, target);
         let size = (settled.width(), settled.height());
         let carried = stroke.canvas.pickup.as_ref().map(|pickup| &pickup.values);
         let carried_mask = stroke.canvas.pickup.as_ref().and_then(|pickup| pickup.mask_values());
@@ -1234,7 +1237,7 @@ impl Session {
                 return Err(self.fail_stroke(error));
             }
             self.mark_painted(stroke.ts, stroke.target, touched.iter().copied(), false);
-            if let Some(target) = stroke.target {
+            if let Some(target) = stroke.target.filter(|_| !stroke.committed_tiles.is_empty()) {
                 self.restore_stroke_target(&stroke, target);
             }
             if let Some(settled) = stroke.settled.take() {

@@ -834,11 +834,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     app.viewport_rect = rect;
     let size = rect.size();
     app.session.viewport = Vec2::new(size.x.max(MIN_CAMERA_VIEWPORT), size.y.max(MIN_CAMERA_VIEWPORT));
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
-    let alt = navigation_alt(app, ui, alt);
+    let modifiers = gesture_modifiers(app, ui);
+    let (alt, shift, snap) = (modifiers.alt, modifiers.shift, modifiers.shift && modifiers.command);
     let local = |pointer: egui::Pos2| Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
-    let adjusting = brush_drag(app, ui, &response);
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
+    let adjusting = brush_drag(app, ui, &response, modifiers);
+    let ctrl = modifiers.ctrl;
 
     // The move pad owns both pointer and wheel until release
     let holding = crate::move_on_model::holding(app, ui.ctx());
@@ -1294,9 +1294,20 @@ fn hold_keys_listening(app: &TextureCraftApp, ui: &Ui) -> bool {
     app.ui.mode == crate::state::Mode::Painting && !crate::framework::widget_has_keyboard(ui.ctx())
 }
 
-/// Whether Alt is down for navigating: a hold key bound with Alt (as Alt+G) takes its Alt for itself, so that press paints
-fn navigation_alt(app: &TextureCraftApp, ui: &Ui, alt: bool) -> bool {
-    alt && !(hold_keys_listening(app, ui) && ui.input(|input| crate::keymap::alt_of_held_chord(input, &app.ui.keymap)))
+/// A held painting chord takes the modifiers in its binding before the mouse gestures see them.
+fn gesture_modifiers(app: &TextureCraftApp, ui: &Ui) -> egui::Modifiers {
+    let listening = hold_keys_listening(app, ui);
+    ui.input(|input| {
+        let mut modifiers = input.modifiers;
+        if listening {
+            let used = crate::keymap::held_chord_modifiers(input, &app.ui.keymap);
+            modifiers.alt &= !used.alt;
+            modifiers.shift &= !used.shift;
+            modifiers.command &= !(used.command || used.ctrl);
+            modifiers.ctrl &= !(used.ctrl || used.command);
+        }
+        modifiers
+    })
 }
 
 /// Which hold keys of painting are down over a view in painting mode, outside a text field
@@ -2072,15 +2083,17 @@ fn handle_press(ctx: &egui::Context, on_handle: impl Fn(Pos2) -> bool) -> bool {
 const HANDLE_PRESS_ID: &str = "projection_handle_press";
 
 /// Ctrl (Cmd on macOS) + drag changes the brush instead of painting: true while it applies (see `adjust_brush`)
-fn brush_drag(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response) -> bool {
+fn brush_drag(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response, modifiers: egui::Modifiers) -> bool {
     // Ctrl+Shift+left is not a brush change: it is left to the snapped straight line
     let held = tool_acts(app)
         && brush_tool(app.session.tool.tool)
         && !app.session.stroke_active()
-        && ui.input(|input| input.modifiers.command && !input.modifiers.alt && (!input.modifiers.shift || input.pointer.secondary_down()));
+        && modifiers.command
+        && !modifiers.alt
+        && (!modifiers.shift || ui.input(|input| input.pointer.secondary_down()));
     if held && let Some(right) = brush_drag_button(response) {
-        let (delta, fine) = ui.input(|input| (input.pointer.delta(), input.modifiers.shift));
-        adjust_brush(&mut app.session.tool.brush, right, if fine { delta * CTRL_DRAG_FINE_FACTOR } else { delta });
+        let delta = ui.input(|input| input.pointer.delta());
+        adjust_brush(&mut app.session.tool.brush, right, if modifiers.shift { delta * CTRL_DRAG_FINE_FACTOR } else { delta });
     }
 
     held
@@ -2314,10 +2327,10 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let tokens = Tokens::get(ui.ctx());
     let response = view_widget(ui, rect, view_2d_id(), Sense::click_and_drag());
     let size = rect.size();
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
-    let alt = navigation_alt(app, ui, alt);
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
-    let adjusting = brush_drag(app, ui, &response);
+    let modifiers = gesture_modifiers(app, ui);
+    let (alt, shift, snap) = (modifiers.alt, modifiers.shift, modifiers.shift && modifiers.command);
+    let ctrl = modifiers.ctrl;
+    let adjusting = brush_drag(app, ui, &response, modifiers);
     frame_uv_view_on_request(app, size);
 
     // Middle drag and Ctrl+Alt+left pan without changing the brush

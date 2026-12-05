@@ -325,6 +325,26 @@ fn a_resumed_stroke_continues_from_where_the_last_one_ended() {
 }
 
 #[test]
+fn a_scripted_click_does_not_inherit_the_viewports_hold_keys() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 150.0, 200.0);
+
+    s.stroke_hold = StrokeHold { resume: true, ..Default::default() };
+    execute(&mut s, "tool.click", &json!({"x": 250, "y": 200})).unwrap();
+    assert!(red(color_at(&s, 250.0, 200.0)), "a scripted click makes a dab");
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the held Resume shortcut did not connect the dabs");
+    assert!(s.stroke_hold.resume, "the viewport can still use its held key");
+
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+    execute(&mut s, "tool.click", &json!({"x": 200, "y": 200})).unwrap();
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the scripted click used its stencil");
+    assert!(s.stroke_hold.ignore_stencil, "the viewport still owns the Ignore stencil key");
+}
+
+#[test]
 fn a_stroke_that_leaves_the_mesh_is_resumed_from_its_last_point_on_the_mesh() {
     let mut s = session();
     paint_red(&mut s, 6.0);
@@ -550,6 +570,39 @@ fn a_layer_added_during_a_stroke_that_settles_without_paint_stays() {
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
 
     assert_eq!(s.doc.project.layers.len(), layers, "the layer's own undo step is still there");
+}
+
+#[test]
+fn a_fill_of_the_same_layer_survives_an_empty_stencil_stroke() {
+    for fill_after_settling in [false, true] {
+        let mut s = session();
+        execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+        let layer = s.selected_layer().unwrap();
+        paint_red(&mut s, 6.0);
+        let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let history = s.history_labels().len();
+        let end = Vec2::new(200.0, 200.0);
+        let uv = s.pick(Vec2::new(250.0, 200.0), s.viewport).unwrap().uv;
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(end, 1.0);
+
+        if !fill_after_settling {
+            assert!(s.polygon_fill_uv(uv).unwrap() > 0);
+        }
+        s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+        s.continue_stroke(end, 1.0);
+        if fill_after_settling {
+            assert!(s.polygon_fill_uv(uv).unwrap() > 0);
+        }
+        assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the empty preview kept the fill");
+        s.end_stroke().unwrap();
+        assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the empty commit kept the fill");
+        assert_eq!(s.history_labels().len(), history + 1, "only the fill adds an undo step");
+
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        assert_eq!(layer_coverage(&s, layer, Channel::BaseColor), 0.0, "the fill can still be undone");
+    }
 }
 
 #[test]
