@@ -17,6 +17,7 @@ pub struct MeshMapSettings {
     pub height: MapSettings<HeightSettings>,
     pub bent_normal: MapSettings<BentNormalSettings>,
     pub opacity: MapSettings,
+    pub color_map: MapSettings,
 }
 
 impl Default for MeshMapSettings {
@@ -32,6 +33,7 @@ impl Default for MeshMapSettings {
             height: MapSettings::disabled(),
             bent_normal: MapSettings::disabled(),
             opacity: MapSettings::disabled(),
+            color_map: MapSettings::disabled(),
         }
     }
 }
@@ -39,7 +41,7 @@ impl Default for MeshMapSettings {
 impl MeshMapSettings {
     /// Whether this map reads the source mesh's material colors, independently of its enabled flag.
     pub fn reads_material_colors(&self, map: BakedMap) -> bool {
-        map == BakedMap::Opacity || (map == BakedMap::Id && self.id.parameters.source == super::IdColorSource::MaterialColor)
+        matches!(map, BakedMap::Opacity | BakedMap::ColorMap) || (map == BakedMap::Id && self.id.parameters.source == super::IdColorSource::MaterialColor)
     }
 
     pub fn is_enabled(&self, map: BakedMap) -> bool {
@@ -54,10 +56,15 @@ impl MeshMapSettings {
             BakedMap::Height => self.height.is_enabled,
             BakedMap::BentNormal => self.bent_normal.is_enabled,
             BakedMap::Opacity => self.opacity.is_enabled,
+            BakedMap::ColorMap => self.color_map.is_enabled,
         }
     }
 
+    /// Check or uncheck `map`. Checking Color Map checks Opacity too: it holds the color map's coverage (its alpha)
     pub fn set_enabled(&mut self, map: BakedMap, is_enabled: bool) {
+        if map == BakedMap::ColorMap && is_enabled {
+            self.opacity.is_enabled = true;
+        }
         let enabled = match map {
             BakedMap::Normal => &mut self.normal.is_enabled,
             BakedMap::WorldNormal => &mut self.world_normal.is_enabled,
@@ -69,6 +76,7 @@ impl MeshMapSettings {
             BakedMap::Height => &mut self.height.is_enabled,
             BakedMap::BentNormal => &mut self.bent_normal.is_enabled,
             BakedMap::Opacity => &mut self.opacity.is_enabled,
+            BakedMap::ColorMap => &mut self.color_map.is_enabled,
         };
         *enabled = is_enabled;
     }
@@ -86,6 +94,7 @@ impl MeshMapSettings {
             BakedMap::Height => self.height.parameters = source.height.parameters,
             BakedMap::BentNormal => self.bent_normal.parameters = source.bent_normal.parameters,
             BakedMap::Opacity => self.opacity.parameters = source.opacity.parameters,
+            BakedMap::ColorMap => self.color_map.parameters = source.color_map.parameters,
         }
     }
 
@@ -93,7 +102,7 @@ impl MeshMapSettings {
     pub fn parameters_json(&self, map: BakedMap) -> serde_json::Value {
         let parameters = match map {
             // These maps have no parameters of their own
-            BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity => return serde_json::Value::Null,
+            BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity | BakedMap::ColorMap => return serde_json::Value::Null,
             BakedMap::Id => serde_json::to_value(self.id.parameters),
             BakedMap::AmbientOcclusion => serde_json::to_value(self.ao.parameters),
             BakedMap::Curvature => serde_json::to_value(self.curvature.parameters),
