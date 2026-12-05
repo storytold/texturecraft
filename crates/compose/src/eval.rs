@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use texturecraft_core::{
-    AnisotropicKuwahara, BakedMap, Bevel, BevelSmooth, BlendMode, BlockScales, Channel, ChannelFormat, ChannelKind, ColorMatch, CompareSource, ContentsOffset,
-    CurvatureDetail, CurvatureMode, Effect, EffectKind, FLAT_CURVATURE, Fill, Filter, Filtering, Generator, GeneratorGlobal, GeneratorKind,
+    AnisotropicKuwahara, BakedMap, Bevel, BevelSmooth, BlendMode, BlockScales, Blur3d, Channel, ChannelFormat, ChannelKind, ColorMatch, CompareSource,
+    ContentsOffset, CurvatureDetail, CurvatureMode, Effect, EffectKind, FLAT_CURVATURE, Fill, Filter, Filtering, Generator, GeneratorGlobal, GeneratorKind,
     GrayscaleConversionParameters, HeightMask, HeightToNormal, HeightToNormalMethod, HighpassSpace, ImageInput, KindControls, Layer, LayerId, LayerKind, Mask,
     MaskBackground, MaskOutline, Mirror, NormalFormat, PreparedColorMatch, PreparedGradient, Project, Projection, RepeatMode, Sampling, SectionParameters,
     ShapeCrop, Source, SourceColorMode, SourceSlopeBlur, SourceWarp, StylizedShading, TargetColorMode, TextureSet, TileGrid, TileTransform, WarpSourceMode,
@@ -26,6 +26,7 @@ use texturecraft_texel::{TILE, TILE_AREA, TileImage, from_u16, noise, to_u16, to
 
 use crate::ProjectorDepthCache;
 use crate::below::{Band, BelowCache, Level, StackKey};
+use crate::blur_3d::blur_3d;
 use crate::curvature_sizes::{CurvatureSizes, LEVEL_RADII};
 use crate::dripping_rust;
 use crate::effect_histogram::EffectHistogram;
@@ -52,6 +53,7 @@ use crate::uv_border_distance;
 use crate::warp_texel::{Input, MIN_READ_WEIGHT, Sample, warp_texel};
 use crate::wear;
 use crate::wear_inputs::WearInputs;
+use crate::whole_set_fields::WholeSetFields;
 use draw_placement::DrawPlacement;
 use evaluation_inputs::EvaluationInputs;
 pub use layers_at::layers_at;
@@ -383,7 +385,7 @@ pub struct Field {
     comps: usize,
     data: Vec<f32>,
     /// Intermediate mask stages needed by anchors, owned by this drawn layer's final field.
-    anchor_stages: Vec<(usize, Field)>,
+    anchor_stages: Vec<(usize, Arc<Field>)>,
 }
 
 impl Field {
@@ -419,10 +421,10 @@ impl FieldKey {
         if instance != 0
             && let Some(field) = fields.get(&self.in_instance(instance))
         {
-            return Some(field);
+            return Some(field.as_ref());
         }
 
-        fields.get(&self)
+        fields.get(&self).map(Arc::as_ref)
     }
 
     /// The key of layer `id`'s mask field under the folders' offset `around`
@@ -436,7 +438,7 @@ impl FieldKey {
     }
 }
 
-pub type Fields = HashMap<FieldKey, Field>;
+pub type Fields = HashMap<FieldKey, Arc<Field>>;
 
 /// How a neighbourhood filter reads around a texel
 #[derive(Clone, Copy)]
@@ -485,6 +487,8 @@ enum Op {
     HeightToNormal(HeightToNormal),
     /// Colors moved from a source color to a target color; the source the whole set's mean in Source Color Mode Average (see [`color_match`])
     ColorMatch(ColorMatch),
+    /// World-space 3D Gaussian blur over covered surface neighbours, continuous across UV seams (see [`blur_3d`])
+    Blur3d(Blur3d),
 }
 
 /// The last neighbourhood filter of an effect stack (see [`neighbourhood_filters`])
@@ -513,6 +517,11 @@ fn neighbourhood_filters(effects: &[Effect], res: u32, channel: Option<Channel>)
         .filter(move |(_, effect)| channel.is_none_or(|channel| effect.blend_of(Some(channel)).mode != BlendMode::Disable))
         .filter_map(move |(index, effect)| match &effect.kind {
             EffectKind::Filter(Filter::Blur { radius, .. }) if *radius > 0.0 => Some((index, texels(*radius), Op::Blur(None))),
+            EffectKind::Filter(Filter::Blur3d(blur))
+                if blur.clamped_radius() > 0.0 && channel.is_none_or(|channel| channel.kind() != ChannelKind::NormalMap) =>
+            {
+                Some((index, WHOLE_SET, Op::Blur3d(*blur)))
+            }
             EffectKind::Filter(Filter::Sharpen { amount }) => {
                 Some((index, (SHARPEN_RADIUS * res as f32 / FILTER_SIZE_RESOLUTION).max(MIN_SHARPEN_RADIUS), Op::Blur(Some(*amount))))
             }
@@ -866,6 +875,7 @@ fn gather(
                     kuwahara_texel(&kuwahara, (x, y), (radius, comps), &mut acc, (&sample, &input));
                 }
                 Op::ColorMatch(_)
+                | Op::Blur3d(_)
                 | Op::Blur(_)
                 | Op::HighPass { .. }
                 | Op::Bevel
@@ -1572,12 +1582,12 @@ enum Job<'a> {
 fn field(
     inp: &EvaluationInputs,
     channels: &[Channel],
-    below: &Fields,
+    (below, whole): (&Fields, Option<&mut WholeSetFields>),
     (id, place): (LayerId, DrawPlacement),
-    job: Job,
+    (key, job): (FieldKey, Job),
     tiles: &[(u32, u32)],
     (reader_margin, reader_wrap): (u32, bool),
-) -> Option<Field> {
+) -> Option<Arc<Field>> {
     let (effects, channel) = match job {
         Job::Mask(mask) => (&mask.effects, None),
         Job::Content(channel) => (&inp.project.content_layer(id)?.content_effects, Some(channel)),
@@ -1597,12 +1607,28 @@ fn field(
         wrapping[index] |= wrapping[index + 1];
     }
 
-    let mut previous: Option<(usize, Field)> = None;
-    let mut anchor_stages = Vec::new();
-    for (((&filter, &margin), &wrap), &own_wrap) in filters.iter().zip(&margins).zip(&wrapping).zip(&own_wraps) {
+    let size = (inp.gbuf.width, inp.gbuf.height);
+    let (mut previous, mut anchor_stages, start_stage) = whole
+        .as_deref()
+        .and_then(|whole| whole.stage(&key))
+        .and_then(|(filter_index, stage_field, stage_anchors)| {
+            let stage_index = filters.iter().position(|&(index, _, _)| index == filter_index)?;
+            Some((Some((filter_index, stage_field)), stage_anchors, stage_index + 1))
+        })
+        .unwrap_or((None, Vec::new(), 0));
+    let mut last_whole = None;
+
+    for (stage_index, (((&filter, &margin), &wrap), &own_wrap)) in filters.iter().zip(&margins).zip(&wrapping).zip(&own_wraps).enumerate().skip(start_stage) {
         let region = region_around(inp, tiles, reader_margin.saturating_add(margin), reader_wrap || wrap)?;
-        let start = previous.as_ref().map(|(index, field)| (*index, field));
-        let filtered = filter_region(inp, channels, below, (id, place), job, effects, filter, own_wrap, region, start)?;
+        let output_region = if inp.whole_set_output {
+            region
+        } else {
+            let next_margin = margins.get(stage_index + 1).copied().unwrap_or(0);
+            let next_wrap = wrapping.get(stage_index + 1).copied().unwrap_or(false);
+            region_around(inp, tiles, reader_margin.saturating_add(next_margin), reader_wrap || next_wrap)?
+        };
+        let start = previous.as_ref().map(|(index, field)| (*index, field.as_ref()));
+        let mut filtered = filter_region(inp, channels, below, (id, place), job, effects, filter, own_wrap, (region, output_region), start)?;
 
         // Preserve only stages with anchors before the next filter overwrites their value
         if let Some((previous_index, previous_field)) = previous.take() {
@@ -1617,13 +1643,28 @@ fn field(
             }
         }
 
-        previous = Some((filter.0, filtered));
+        if stage_index + 1 == filters.len() {
+            filtered.anchor_stages = std::mem::take(&mut anchor_stages);
+            previous = Some((filter.0, Arc::new(filtered)));
+        } else {
+            let filtered = Arc::new(filtered);
+            if whole.is_some() && field_covers_set(&filtered, size) && anchor_stages.iter().all(|(_, stage)| field_covers_set(stage, size)) {
+                last_whole = Some((filter.0, Arc::clone(&filtered), anchor_stages.clone()));
+            }
+            previous = Some((filter.0, filtered));
+        }
     }
 
-    previous.map(|(_, mut field)| {
-        field.anchor_stages = anchor_stages;
-        field
-    })
+    let result = previous.map(|(_, field)| field)?;
+    if let Some(whole) = whole {
+        if field_covers_set(&result, size) {
+            whole.insert_field(key, Arc::clone(&result));
+        } else if let Some((filter_index, stage_field, stage_anchors)) = last_whole {
+            whole.insert_stage(key, filter_index, stage_field, stage_anchors);
+        }
+    }
+
+    Some(result)
 }
 
 /// The tile-aligned texel region `(x0, y0, w, h)` around `tiles` plus `margin` tiles, clipped to the set; with `wrap`, an axis the margin crosses an edge of spans the whole set (the filter reads the far side there)
@@ -1722,6 +1763,9 @@ fn is_box_blur(op: Op) -> bool {
     matches!(op, Op::Blur(_) | Op::HighPass { .. } | Op::Bevel | Op::Glow(_) | Op::PreBlur | Op::Halo | Op::Shadow { .. } | Op::Outline(_) | Op::Distance)
 }
 
+/// Tile-aligned texel rectangle `(x0, y0, width, height)`
+type Region = (u32, u32, u32, u32);
+
 /// The stack up to and including neighbourhood filter `filter` over texel `region`, continued from `start` (the filter below's field) when given; `wrap` when the filter reads past the set's edges from the far side
 #[allow(clippy::too_many_arguments)]
 fn filter_region(
@@ -1733,7 +1777,7 @@ fn filter_region(
     effects: &[Effect],
     (index, radius, op): (usize, f32, Op),
     wrap: bool,
-    (region_x, region_y, width, height): (u32, u32, u32, u32),
+    ((region_x, region_y, width, height), output_region): (Region, Region),
     start: Option<(usize, &Field)>,
 ) -> Option<Field> {
     let channel = match job {
@@ -1754,6 +1798,9 @@ fn filter_region(
 
     // Color Match moves colors only; other channels pass
     let opacity = if matches!(op, Op::ColorMatch(_)) && channel.map(Channel::kind) != Some(ChannelKind::Color) { 0.0 } else { opacity };
+
+    // 3D Blur skips tangent-space normal maps because their tangent frames turn across UV seams
+    let opacity = if matches!(op, Op::Blur3d(_)) && channel.map(Channel::kind) == Some(ChannelKind::NormalMap) { 0.0 } else { opacity };
     let (radius_texels, reach) = filter_extent(radius, op, inputs);
 
     // Generator stages keep their ramp beside the mask stack below
@@ -1894,6 +1941,24 @@ fn filter_region(
 
         unpremultiply(&mut stack_values, components);
         return Some(Field { x0: region_x, y0: region_y, w: width, h: height, comps: components, data: stack_values, anchor_stages: Vec::new() });
+    }
+
+    // 3D Blur operates in world space, independent of UV tile scale, reading the whole atlas and gathering output_region
+    if let Op::Blur3d(blur) = op {
+        #[cfg(test)]
+        tests::BLUR_3D_CALLS.with(|count| count.set(count.get() + 1));
+
+        let mut blurred = blur_3d(inputs, inputs.field_identity(), blur, &stack_values, components, output_region, opacity);
+        unpremultiply(&mut blurred, components);
+        return Some(Field {
+            x0: output_region.0,
+            y0: output_region.1,
+            w: output_region.2,
+            h: output_region.3,
+            comps: components,
+            data: blurred,
+            anchor_stages: Vec::new(),
+        });
     }
 
     // High pass centers on the channel's middle value (0 for signed channels like height)
@@ -2410,11 +2475,17 @@ pub fn neighbourhood_fields(inputs: &Inputs, channels: &[Channel], tiles: &[(u32
 
 fn evaluation_fields(inp: &EvaluationInputs, channels: &[Channel], tiles: &[(u32, u32)]) -> Fields {
     let stack = inp.project.texture_set(inp.ts).map(|s| s.stack.as_slice()).unwrap_or_default();
-    fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles)
+    fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles, None)
 }
 
 /// [`neighbourhood_fields`] of the layers drawn by `list` only, held by folders whose Scale and Rotation make `around`
-fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[LayerId], ContentsOffset), tiles: &[(u32, u32)]) -> Fields {
+fn fields_of(
+    inp: &EvaluationInputs,
+    channels: &[Channel],
+    (list, around): (&[LayerId], ContentsOffset),
+    tiles: &[(u32, u32)],
+    mut whole: Option<&mut WholeSetFields>,
+) -> Fields {
     let mut out = Fields::new();
     if tiles.is_empty() || inp.gbuf.width == 0 {
         return out;
@@ -2429,24 +2500,48 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
     let field_mask =
         |id, place: DrawPlacement| layer_mask(inp.project, id).filter(|mask| mask.enabled || (place.instance == 0 && inp.sampled_disabled_mask == Some(id)));
 
-    // Walk backwards to find the region each Compare needs below its position in the stack
+    // Walk backwards to find the region stack and anchor readers need below their position in the stack
     let mut below_margin = (0u32, false);
+    let widen = |margin: &mut (u32, bool), effects: &[Effect], range: std::ops::Range<usize>| {
+        for (index, radius, op) in neighbourhood_filters(effects, inp.tile_res(), None).filter(|(index, _, _)| range.contains(index)) {
+            let reach = filter_extent(radius, op, inp).1;
+            margin.0 = margin.0.saturating_add(reach.div_ceil(TILE));
+            margin.1 |= wraps(effects, index);
+        }
+    };
     let margins: Vec<_> = order
         .iter()
         .rev()
         .map(|&(id, place)| {
             let mask_margin = below_margin;
-            let effects = field_mask(id, place).map(|mask| mask.effects.as_slice()).unwrap_or_default();
-            let first_reader = effects.iter().filter(|effect| effect.visible).position(|effect| effect.kind.reads_stack());
-            if let Some(first_reader) = first_reader {
-                for (index, radius, op) in neighbourhood_filters(effects, inp.tile_res(), None).filter(|(index, _, _)| *index > first_reader) {
-                    let reach = filter_extent(radius, op, inp).1;
-                    below_margin.0 = below_margin.0.saturating_add(reach.div_ceil(TILE));
-                    below_margin.1 |= wraps(effects, index);
+            let mask_effects = field_mask(id, place).map(|mask| mask.effects.as_slice()).unwrap_or_default();
+            let first_self_compare = mask_effects.iter().filter(|effect| effect.visible).position(|effect| compares_this_layer(&effect.kind));
+            if let Some(first_self_compare) = first_self_compare {
+                widen(&mut below_margin, mask_effects, first_self_compare + 1..usize::MAX);
+            }
+
+            let content_margin = below_margin;
+            let first_compare = mask_effects.iter().filter(|effect| effect.visible).position(|effect| effect.kind.reads_stack());
+            if let Some(first_compare) = first_compare {
+                widen(&mut below_margin, mask_effects, first_compare + 1..first_self_compare.map_or(usize::MAX, |compare| compare + 1));
+            }
+            if let Some(first_anchor) = mask_effects.iter().filter(|effect| effect.visible).position(|effect| effect.reads(None)) {
+                widen(&mut below_margin, mask_effects, first_anchor..first_compare.map_or(usize::MAX, |compare| compare + 1));
+            }
+
+            if let Some(layer) = inp.project.content_layer(id).filter(|layer| !layer.is_group()) {
+                let fill_reads_anchor = matches!(&layer.kind, LayerKind::Fill(fill) if fill.sources.values().any(|source| source.reads_anchor(None)));
+                let first_reader = if fill_reads_anchor {
+                    Some(0)
+                } else {
+                    layer.content_effects.iter().filter(|effect| effect.visible).position(|effect| effect.reads(None) || lights_material(&effect.kind))
+                };
+                if let Some(from) = first_reader {
+                    widen(&mut below_margin, &layer.content_effects, from..usize::MAX);
                 }
             }
 
-            (mask_margin, below_margin)
+            (mask_margin, content_margin)
         })
         .collect();
 
@@ -2456,8 +2551,14 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
 
         // A mask comparing its own layer needs that layer's filtered content first
         let compares_content = mask.is_some_and(|mask| mask.effects.iter().any(|effect| effect.visible && compares_this_layer(&effect.kind)));
+        let lighting_reach = base_color_lighting_reach(inp, layer, channels);
         if !compares_content {
-            insert_mask_field(inp, channels, &mut out, (id, place), mask, tiles, mask_margin);
+            // A Base Color lighting prefix reads this layer's own mask across its input region
+            let mask_margin = match lighting_reach {
+                Some((lit_tiles, lit_wrap)) => (mask_margin.0.max(content_margin.0.saturating_add(lit_tiles)), mask_margin.1 || content_margin.1 || lit_wrap),
+                None => mask_margin,
+            };
+            insert_mask_field(inp, channels, (&mut out, whole.as_deref_mut()), (id, place), mask, tiles, mask_margin);
         }
 
         if !layer.is_group() && neighbourhood(&layer.content_effects, working_width).is_some() {
@@ -2474,20 +2575,87 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
                     }
                 }
 
-                if !out.contains_key(&key)
-                    && let Some(filtered) = field(inp, channels, &out, (id, place), Job::Content(*channel), tiles, content_margin)
-                {
-                    out.insert(key, filtered);
+                if !out.contains_key(&key) {
+                    if let Some(cached) = whole.as_deref().and_then(|whole| whole.field(&key)) {
+                        out.insert(key, cached);
+                    } else {
+                        let channel_margin = content_channel_margin(inp, layer, channels, *channel, content_margin, lighting_reach);
+                        if let Some(filtered) =
+                            field(inp, channels, (&out, whole.as_deref_mut()), (id, place), (key, Job::Content(*channel)), tiles, channel_margin)
+                        {
+                            out.insert(key, filtered);
+                        }
+                    }
                 }
             }
         }
 
         if compares_content {
-            insert_mask_field(inp, channels, &mut out, (id, place), mask, tiles, mask_margin);
+            insert_mask_field(inp, channels, (&mut out, whole.as_deref_mut()), (id, place), mask, tiles, mask_margin);
         }
     }
 
     out
+}
+
+/// Input reach and wrap that `layer`'s Base Color lighting prefix needs from the layer's own mask
+/// and other material channels, or `None` when no Base Color neighbourhood stage runs after lighting.
+fn base_color_lighting_reach(inp: &EvaluationInputs, layer: &Layer, channels: &[Channel]) -> Option<(u32, bool)> {
+    if layer.is_group()
+        || !channels.contains(&Channel::BaseColor)
+        || !layer.blend(Channel::BaseColor).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity > 0.0)
+    {
+        return None;
+    }
+
+    let first_light = layer.content_effects.iter().filter(|effect| effect.visible).position(|effect| lights_material(&effect.kind))?;
+    let mut reach = (0u32, false);
+    let mut has_stage = false;
+    for (index, radius, op) in
+        neighbourhood_filters(&layer.content_effects, inp.tile_res(), Some(Channel::BaseColor)).filter(|(index, _, _)| *index > first_light)
+    {
+        let extent = filter_extent(radius, op, inp).1;
+        reach.0 = reach.0.saturating_add(extent.div_ceil(TILE));
+        reach.1 |= wraps(&layer.content_effects, index);
+        has_stage = true;
+    }
+
+    has_stage.then_some(reach)
+}
+
+/// Reader margin for `channel` on `layer`: `margin`, widened on enabled non-Base Color channels by
+/// any Base Color lighting prefix's input reach, and on Height by any Height To Normal stage (and
+/// Normal filters above it) that samples this layer's Height field.
+fn content_channel_margin(
+    inp: &EvaluationInputs,
+    layer: &Layer,
+    channels: &[Channel],
+    channel: Channel,
+    mut margin: (u32, bool),
+    lighting_reach: Option<(u32, bool)>,
+) -> (u32, bool) {
+    if channel != Channel::BaseColor
+        && let Some((lit_tiles, lit_wrap)) = lighting_reach
+        && layer.blend(channel).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity > 0.0)
+    {
+        margin.0 = margin.0.saturating_add(lit_tiles);
+        margin.1 |= lit_wrap;
+    }
+
+    if channel != Channel::Height || !channels.contains(&Channel::Normal) || !layer.channels.contains_key(&Channel::Normal) {
+        return margin;
+    }
+
+    let mut normal_filters = neighbourhood_filters(&layer.content_effects, inp.tile_res(), Some(Channel::Normal));
+    if let Some(first) = normal_filters.find(|(_, _, op)| matches!(op, Op::HeightToNormal(_))) {
+        for (index, radius, op) in std::iter::once(first).chain(normal_filters) {
+            let reach = filter_extent(radius, op, inp).1;
+            margin.0 = margin.0.saturating_add(reach.div_ceil(TILE));
+            margin.1 |= wraps(&layer.content_effects, index);
+        }
+    }
+
+    margin
 }
 
 /// The order a layer's content fields are built in: the set's channels, with Height before Normal
@@ -2517,7 +2685,7 @@ fn field_channel_order(layer: &Layer, channels: &[Channel]) -> Vec<Channel> {
 fn insert_mask_field(
     inp: &EvaluationInputs,
     channels: &[Channel],
-    fields: &mut Fields,
+    (fields, whole): (&mut Fields, Option<&mut WholeSetFields>),
     (id, place): (LayerId, DrawPlacement),
     mask: Option<&Mask>,
     tiles: &[(u32, u32)],
@@ -2529,10 +2697,12 @@ fn insert_mask_field(
         key = key.in_instance(place.instance);
     }
 
-    if !fields.contains_key(&key)
-        && let Some(filtered) = field(inp, channels, fields, (id, place), Job::Mask(mask), tiles, margin)
-    {
-        fields.insert(key, filtered);
+    if !fields.contains_key(&key) {
+        if let Some(cached) = whole.as_deref().and_then(|whole| whole.field(&key)) {
+            fields.insert(key, cached);
+        } else if let Some(filtered) = field(inp, channels, (fields, whole), (id, place), (key, Job::Mask(mask)), tiles, margin) {
+            fields.insert(key, filtered);
+        }
     }
 }
 
@@ -2857,7 +3027,7 @@ fn mask_plan<'a>(inp: &EvaluationInputs<'a>, id: LayerId, mask: &'a Mask, tx: u3
     let mut effects = effect_plans(inp, &mask.effects, tx, ty, None, place, id);
     let filtered = fields.and_then(|fields| FieldKey::mask(id, place.offset).field(fields, place.instance));
     for (index, effect) in effects.iter_mut().enumerate() {
-        effect.filtered_mask = filtered.and_then(|field| field.anchor_stages.iter().find(|(stage, _)| *stage == index).map(|(_, field)| field));
+        effect.filtered_mask = filtered.and_then(|field| field.anchor_stages.iter().find(|(stage, _)| *stage == index).map(|(_, field)| field.as_ref()));
     }
 
     let start = filtered.and_then(|field| neighbourhood(&mask.effects, inp.gbuf.width).map(|(index, _, _)| (index, field)));
@@ -4473,7 +4643,7 @@ impl<'a, 'b> Texel<'a, 'b> {
             if stage < end {
                 Some((stage, field))
             } else {
-                field.anchor_stages.iter().rev().find(|(stage, _)| *stage < end).map(|(stage, field)| (*stage, field))
+                field.anchor_stages.iter().rev().find(|(stage, _)| *stage < end).map(|(stage, field)| (*stage, field.as_ref()))
             }
         });
         let (mut value, mut coverage, skip) = match start.and_then(|(stage, field)| field.get(self.x, self.y).map(|texel| (stage, texel))) {
@@ -4825,6 +4995,8 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
     let retain_fields = below.is_some() && inp.preview.is_none() && has_neighbourhood(inp, &set.stack);
     let key = if retain_fields { StackKey::new(inp.project, inp.pixels, inp.baked, inp.images, inp.ts, &set.stack).map(Arc::new) } else { None };
     let size = (inp.gbuf.width, inp.gbuf.height);
+    let has_ahead = below.as_deref().is_some_and(|cache| !cache.ahead.is_empty());
+    inp.whole_set_output = blocks.len() > 1 || has_ahead;
 
     // Release fields when a stroke or stack change disables retention
     if key.is_none()
@@ -4833,6 +5005,13 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
         cache.held = None;
     }
 
+    let mut batch_whole: Option<(bool, Arc<Fields>)> = None;
+    let mut whole_fields = below
+        .as_deref()
+        .and_then(|cache| cache.held.as_ref())
+        .filter(|held| key.as_ref().is_some_and(|key| **key == *held.key) && held.size == size)
+        .map(|held| held.whole.clone())
+        .unwrap_or_default();
     for (block_index, block) in &blocks {
         if cancelled() {
             break;
@@ -4843,34 +5022,80 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
         let held = below.as_deref().and_then(|cache| cache.held.as_ref()).filter(|held| {
             key.as_ref().is_some_and(|key| **key == *held.key)
                 && held.size == size
-                && fresh.iter().all(|tile| held.stack_tiles.contains(tile))
-                && block.iter().all(|tile| held.hot_tiles.contains(tile))
+                && (held.stack_whole_set || fresh.iter().all(|tile| held.stack_tiles.contains(tile)))
+                && (held.hot_whole_set || block.iter().all(|tile| held.hot_tiles.contains(tile)))
         });
+        let reused_batch = if held.is_none() {
+            batch_whole.as_ref().filter(|(stack_whole, _)| *stack_whole || fresh.is_empty()).map(|(_, fields)| fields.clone())
+        } else {
+            None
+        };
         let ahead: Vec<(u32, u32)> = match (&key, below.as_deref()) {
-            (Some(_), Some(cache)) if held.is_none() => {
+            (Some(_), Some(cache)) if held.is_none() && reused_batch.is_none() => {
                 cache.ahead.iter().copied().filter(|tile| (tile.1 / BLOCK, tile.0 / BLOCK) == *block_index && !block.contains(tile)).collect()
             }
             _ => Vec::new(),
         };
-        let fields: Arc<Fields> = match (held, &key) {
-            (Some(held), _) => held.fields.clone(),
-            (None, Some(key)) if !ahead.is_empty() => {
+        let fields: Arc<Fields> = match (held, reused_batch, &key) {
+            (Some(held), _, _) => held.fields.clone(),
+            (None, Some(fields), _) => fields,
+            (None, None, Some(key)) if !ahead.is_empty() => {
                 // Filter the current and following tiles as one run
                 let planned_tiles: Vec<(u32, u32)> = block.iter().chain(&ahead).copied().collect();
                 let uncached_planned_tiles: Vec<(u32, u32)> = planned_tiles.iter().copied().filter(uncached).collect();
-                let fields = Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &uncached_planned_tiles, &planned_tiles));
+                let fields =
+                    Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &uncached_planned_tiles, &planned_tiles, Some(&mut whole_fields)));
+                let all_whole = fields_cover_set(&fields, size);
+                let stack_whole_set = all_whole && (hot.is_none() || !uncached_planned_tiles.is_empty());
                 let hot_tiles: std::collections::BTreeSet<(u32, u32)> = planned_tiles.iter().copied().collect();
                 let stack_tiles = if hot.is_some() && uncached_planned_tiles.len() < planned_tiles.len() {
                     uncached_planned_tiles.into_iter().collect()
                 } else {
                     hot_tiles.clone()
                 };
+                if all_whole {
+                    batch_whole = Some((stack_whole_set, fields.clone()));
+                }
                 if let Some(cache) = below.as_deref_mut() {
-                    cache.held = Some(HeldFields { key: key.clone(), size, stack_tiles, hot_tiles, fields: fields.clone() });
+                    cache.held = Some(HeldFields {
+                        key: key.clone(),
+                        size,
+                        stack_tiles,
+                        hot_tiles,
+                        stack_whole_set,
+                        hot_whole_set: all_whole,
+                        fields: fields.clone(),
+                        whole: whole_fields.clone(),
+                    });
                 }
                 fields
             }
-            _ => Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &fresh, block)),
+            _ => {
+                let fields = Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &fresh, block, Some(&mut whole_fields)));
+                let all_whole = fields_cover_set(&fields, size);
+                let stack_whole_set = all_whole && (hot.is_none() || !fresh.is_empty());
+                if all_whole {
+                    batch_whole = Some((stack_whole_set, fields.clone()));
+                }
+                if (all_whole || !whole_fields.is_empty())
+                    && let (Some(key), Some(cache)) = (&key, below.as_deref_mut())
+                    && (blocks.len() > 1 || has_ahead)
+                {
+                    let hot_tiles: std::collections::BTreeSet<(u32, u32)> = block.iter().copied().collect();
+                    let stack_tiles = if hot.is_some() && fresh.len() < block.len() { fresh.iter().copied().collect() } else { hot_tiles.clone() };
+                    cache.held = Some(HeldFields {
+                        key: key.clone(),
+                        size,
+                        stack_tiles,
+                        hot_tiles,
+                        stack_whole_set,
+                        hot_whole_set: all_whole,
+                        fields: fields.clone(),
+                        whole: whole_fields.clone(),
+                    });
+                }
+                fields
+            }
         };
 
         let quota = match below.as_deref() {
@@ -4895,6 +5120,20 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
     if let Some(cache) = below.filter(|cache| cache.ahead.is_empty()) {
         cache.held = None;
     }
+}
+
+/// Whether `field` and every anchor stage it retains span the entire texture set
+fn field_covers_set(field: &Field, size: (u32, u32)) -> bool {
+    field.x0 == 0
+        && field.y0 == 0
+        && field.w == size.0
+        && field.h == size.1
+        && field.anchor_stages.iter().all(|(_, stage)| stage.x0 == 0 && stage.y0 == 0 && stage.w == size.0 && stage.h == size.1)
+}
+
+/// Whether `fields` holds at least one field and every field covers the entire texture set
+fn fields_cover_set(fields: &Fields, size: (u32, u32)) -> bool {
+    !fields.is_empty() && fields.values().all(|field| field_covers_set(field, size))
 }
 
 /// Whether a visible layer in this draw needs the diffuse environment before parallel tile planning.
@@ -4939,15 +5178,16 @@ fn block_fields(
     split: Option<&[Level]>,
     fresh: &[(u32, u32)],
     tiles: &[(u32, u32)],
+    mut whole: Option<&mut WholeSetFields>,
 ) -> Fields {
     let hot = split.and_then(|levels| levels.last().zip(level_offsets(inp.project, levels).last().copied()));
     match hot {
         Some((hot, around)) if fresh.len() < tiles.len() => {
-            let mut fields = fields_of(inp, channels, (stack, ContentsOffset::NONE), fresh);
-            fields.extend(fields_of(inp, channels, (&[hot.at], around), tiles));
+            let mut fields = fields_of(inp, channels, (stack, ContentsOffset::NONE), fresh, whole.as_deref_mut());
+            fields.extend(fields_of(inp, channels, (&[hot.at], around), tiles, whole));
             fields
         }
-        _ => fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles),
+        _ => fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles, whole),
     }
 }
 
@@ -5596,7 +5836,7 @@ pub fn effect_histogram(inp: &Inputs, effect: LayerId, channel: Channel, bins: u
 /// The neighbourhood fields every sampled tile of a histogram shares; None with only local neighbourhood filters below, where each tile builds its own
 fn shared_histogram_fields(inp: &EvaluationInputs, channels: &[Channel], tiles: &[(u32, u32)]) -> Option<Fields> {
     let probe = evaluation_fields(inp, channels, tiles.get(..1).unwrap_or_default());
-    let covers_set = |field: &Field| field.x0 == 0 && field.y0 == 0 && field.w == inp.gbuf.width && field.h == inp.gbuf.height;
+    let covers_set = |field: &Arc<Field>| field.x0 == 0 && field.y0 == 0 && field.w == inp.gbuf.width && field.h == inp.gbuf.height;
 
     // When every field covers the set, their inputs already span the sample
     if probe.values().all(covers_set) {
@@ -6238,6 +6478,8 @@ mod tests {
         pub(super) static COORDS_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// How many times a texel worked out how much of it a fill covers on this thread
         pub(super) static COVER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How many times `filter_region` evaluated a 3D Blur stage on this thread
+        pub(super) static BLUR_3D_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// What `counter` counts while `fixture` composites, on one thread so the count sees every texel
@@ -6331,7 +6573,7 @@ mod tests {
                 let field_bytes: usize = fields().map(|field| field.data.capacity() * std::mem::size_of::<f32>()).sum();
                 let field_count = fields().count();
                 let stage_index_bytes: usize =
-                    retained.fields.values().map(|field| field.anchor_stages.capacity() * std::mem::size_of::<(usize, Field)>()).sum();
+                    retained.fields.values().map(|field| field.anchor_stages.capacity() * std::mem::size_of::<(usize, Arc<Field>)>()).sum();
                 let weak_fields = Arc::downgrade(&retained.fields);
                 let expected_fields = if record_anchors { 6 } else { 2 };
 
@@ -9252,5 +9494,337 @@ soft {soft:?}"
             assert!(near(*m, texturecraft_core::gradient(&RAMP, t[0]).unwrap()), "{t:?} -> {m:?}");
             assert!((rough[0] - mix3(low, high, t[0])[0]).abs() < 1e-3, "roughness ignores the stops: {rough:?}");
         }
+    }
+
+    #[test]
+    fn blur_3d_height_with_height_to_normal_matches_whole_set_at_tile_edges() {
+        let res = 128;
+        let mesh = primitives::plane(1.0, 1);
+        let gbuf = UvGBuffer::new(&mesh, 0, res, res);
+        let mut project = Project::new("blur3d_h2n", "");
+        project.texture_sets.push(TextureSet::new("Plane", 0, res));
+
+        let layer_id = project.alloc_id();
+        let mut layer = Layer::new(layer_id, "Relief", LayerKind::Paint, &[Channel::Height, Channel::Normal]);
+        let blur_id = project.alloc_id();
+        layer.content_effects.push(Effect::new(blur_id, EffectKind::Filter(Filter::Blur3d(Blur3d { radius: 0.2, quality: 0.5 }))));
+        let h2n_id = project.alloc_id();
+        layer.content_effects.push(Effect::new(h2n_id, EffectKind::Filter(Filter::HeightToNormal(HeightToNormal::LIBRARY))));
+        project.insert_layer(0, layer, None, false).unwrap();
+
+        let mut pixels = PixelStore::default();
+        let mut height = TileImage::new(res, res, 2);
+        let mut normal = TileImage::new(res, res, 4);
+        let flat_normal = [to_u16(0.5), to_u16(0.5), to_u16(1.0), u16::MAX];
+        for y in 0..res {
+            for x in 0..res {
+                let h = if x < TILE && y < TILE { 0.8 } else { -0.8 };
+                height.set(x, y, &[to_u16_signed(h), u16::MAX]);
+                normal.set(x, y, &flat_normal);
+            }
+        }
+        pixels.layers.insert((layer_id, Channel::Height), height);
+        pixels.layers.insert((layer_id, Channel::Normal), normal);
+
+        let baked = BakedMaps::default();
+        let images = ImageStore::default();
+        let inputs = Inputs {
+            project: &project,
+            ts: 0,
+            mesh: &mesh,
+            gbuf: &gbuf,
+            pixels: &pixels,
+            baked: &baked,
+            block_scales: project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            bounds: mesh.bounds(),
+        };
+        let channels = project.texture_sets[0].channel_list();
+
+        let mut whole = Composite::new(&channels, res);
+        composite_tiles(&inputs, &mut whole, &all_tiles(res, res));
+
+        let mut single = Composite::new(&channels, res);
+        composite_tiles(&inputs, &mut single, &[(0, 0)]);
+
+        for y in 0..TILE {
+            for x in 0..TILE {
+                assert_eq!(single.value(Channel::Normal, x, y), whole.value(Channel::Normal, x, y), "tiled Normal must match whole-set Normal at ({x}, {y})");
+                assert_eq!(single.value(Channel::Height, x, y), whole.value(Channel::Height, x, y), "tiled Height must match whole-set Height at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn blur_3d_whole_set_field_reused_once_across_blocks_when_mixed_with_2d_blur() {
+        let (width, height) = (BLOCK * TILE * 2, TILE);
+        let mesh = primitives::plane(1.0, 1);
+        let gbuf = UvGBuffer::new(&mesh, 0, width, height);
+        let baked = BakedMaps::default();
+        let images = ImageStore::default();
+        let pixels = PixelStore::default();
+        let test_tiles = [(0, 0), (BLOCK, 0)];
+
+        let run_case = |project: &Project, label: &str| {
+            let channels = project.texture_sets[0].channel_list();
+            let inputs = Inputs {
+                project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked: &baked,
+                block_scales: project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                bounds: mesh.bounds(),
+            };
+
+            BLUR_3D_CALLS.with(|count| count.set(0));
+            let mut multi = Composite::with_size(&channels, width, height);
+            composite_tiles(&inputs, &mut multi, &test_tiles);
+            let multi_calls = BLUR_3D_CALLS.with(std::cell::Cell::get);
+            assert_eq!(multi_calls, 1, "{label}: 3D Blur must run once across blocks, ran {multi_calls} times");
+
+            // Each tile evaluated alone gives the per-block reference
+            for tile in test_tiles {
+                let mut single = Composite::with_size(&channels, width, height);
+                composite_tiles(&inputs, &mut single, &[tile]);
+                for y in tile.1 * TILE..(tile.1 + 1) * TILE {
+                    for x in tile.0 * TILE..(tile.0 + 1) * TILE {
+                        assert_eq!(multi.value(Channel::BaseColor, x, y), single.value(Channel::BaseColor, x, y), "{label}: mismatch at ({x}, {y})");
+                    }
+                }
+            }
+
+            // Sliced pass with BelowCache across blocks also computes 3D Blur once
+            let mut cache = BelowCache::default();
+            let mut sliced = Composite::with_size(&channels, width, height);
+            BLUR_3D_CALLS.with(|count| count.set(0));
+            cache.ahead = vec![test_tiles[1]];
+            composite_tiles_cached(&inputs, &mut sliced, &[test_tiles[0]], Some(&mut cache));
+            cache.ahead.clear();
+            composite_tiles_cached(&inputs, &mut sliced, &[test_tiles[1]], Some(&mut cache));
+            let sliced_calls = BLUR_3D_CALLS.with(std::cell::Cell::get);
+            assert_eq!(sliced_calls, 1, "{label} (sliced): 3D Blur must run once across cached blocks, ran {sliced_calls} times");
+            assert!(!cache.holds_fields(), "{label}: held fields must be released when ahead is empty");
+            for tile in test_tiles {
+                for y in tile.1 * TILE..(tile.1 + 1) * TILE {
+                    for x in tile.0 * TILE..(tile.0 + 1) * TILE {
+                        assert_eq!(sliced.value(Channel::BaseColor, x, y), multi.value(Channel::BaseColor, x, y), "{label} (sliced): mismatch at ({x}, {y})");
+                    }
+                }
+            }
+        };
+
+        // Separate layers: one with 3D Blur, another with a small 2D Blur
+        let mut separate = Project::new("mixed_separate", "");
+        let mut set = TextureSet::new("Wide", 0, width);
+        set.resolution_height = Some(height);
+        separate.texture_sets.push(set);
+
+        let bottom_id = separate.alloc_id();
+        let mut bottom_fill = Fill::default();
+        bottom_fill.sources.insert(
+            Channel::BaseColor,
+            Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: [0.0; 3], high: [1.0; 3], ramp: Vec::new() },
+        );
+        let mut bottom = Layer::new(bottom_id, "Bottom", LayerKind::Fill(bottom_fill), &[Channel::BaseColor]);
+        let blur3d_id = separate.alloc_id();
+        bottom.content_effects.push(Effect::new(blur3d_id, EffectKind::Filter(Filter::Blur3d(Blur3d { radius: 0.1, quality: 0.25 }))));
+        separate.insert_layer(0, bottom, None, false).unwrap();
+
+        let top_id = separate.alloc_id();
+        let mut top_fill = Fill::default();
+        top_fill.sources.insert(
+            Channel::BaseColor,
+            Source::Procedural { pattern: Procedural::new(ProceduralKind::Gradient), low: [0.2, 0.4, 0.6], high: [0.8, 0.5, 0.2], ramp: Vec::new() },
+        );
+        let mut top = Layer::new(top_id, "Top", LayerKind::Fill(top_fill), &[Channel::BaseColor]);
+        top.channels.get_mut(&Channel::BaseColor).unwrap().opacity = 0.5;
+        let blur2d_id = separate.alloc_id();
+        top.content_effects.push(Effect::new(blur2d_id, EffectKind::Filter(Filter::Blur { radius: 8.0, wrap: false })));
+        separate.insert_layer(0, top, None, false).unwrap();
+
+        run_case(&separate, "separate layers");
+
+        // Single layer: 3D Blur followed by a local 2D Blur (intermediate whole-set stage reuse)
+        let mut chained = Project::new("mixed_chained", "");
+        let mut set = TextureSet::new("Wide", 0, width);
+        set.resolution_height = Some(height);
+        chained.texture_sets.push(set);
+
+        let layer_id = chained.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(
+            Channel::BaseColor,
+            Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: [0.0; 3], high: [1.0; 3], ramp: Vec::new() },
+        );
+        let mut layer = Layer::new(layer_id, "Chained", LayerKind::Fill(fill), &[Channel::BaseColor]);
+        let blur3d_id = chained.alloc_id();
+        layer.content_effects.push(Effect::new(blur3d_id, EffectKind::Filter(Filter::Blur3d(Blur3d { radius: 0.1, quality: 0.25 }))));
+        let blur2d_id = chained.alloc_id();
+        layer.content_effects.push(Effect::new(blur2d_id, EffectKind::Filter(Filter::Blur { radius: 8.0, wrap: false })));
+        chained.insert_layer(0, layer, None, false).unwrap();
+
+        run_case(&chained, "chained 3D Blur + 2D Blur");
+    }
+
+    #[test]
+    fn lighting_before_base_color_blur_3d_expands_own_mask_field_for_single_tile() {
+        let res = TILE * 3;
+        let mesh = primitives::plane(1.0, 1);
+        let gbuf = UvGBuffer::new(&mesh, 0, res, res);
+        let mut project = Project::new("blur3d_lit_mask", "");
+        project.texture_sets.push(TextureSet::new("Plane", 0, res));
+
+        let layer_id = project.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(Channel::BaseColor, Source::Uniform([1.0, 1.0, 1.0]));
+        fill.sources.insert(Channel::Metallic, Source::Uniform([1.0; 3]));
+        let mut layer = Layer::new(layer_id, "Metal", LayerKind::Fill(fill), &[Channel::BaseColor, Channel::Metallic]);
+
+        // White mask with Edge Detect then Invert stays white everywhere; skipping Edge Detect turns it black
+        let mut mask = Mask::new(MaskBackground::White);
+        let edge_id = project.alloc_id();
+        mask.effects.push(Effect::new(edge_id, EffectKind::Filter(Filter::EdgeDetect { width: 8.0 })));
+        let invert_id = project.alloc_id();
+        mask.effects.push(Effect::new(invert_id, EffectKind::Filter(Filter::Invert)));
+        layer.mask = Some(mask);
+
+        let validate_id = project.alloc_id();
+        layer.content_effects.push(Effect::new(validate_id, EffectKind::Filter(Filter::PbrValidate(PbrValidate::LIBRARY))));
+        let blur_id = project.alloc_id();
+        layer.content_effects.push(Effect::new(blur_id, EffectKind::Filter(Filter::Blur3d(Blur3d { radius: 0.45, quality: 0.5 }))));
+        project.insert_layer(0, layer, None, false).unwrap();
+
+        let pixels = PixelStore::default();
+        let baked = BakedMaps::default();
+        let images = ImageStore::default();
+        let inputs = Inputs {
+            project: &project,
+            ts: 0,
+            mesh: &mesh,
+            gbuf: &gbuf,
+            pixels: &pixels,
+            baked: &baked,
+            block_scales: project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            bounds: mesh.bounds(),
+        };
+        let channels = project.texture_sets[0].channel_list();
+
+        let mut whole = Composite::new(&channels, res);
+        composite_tiles(&inputs, &mut whole, &all_tiles(res, res));
+
+        let mut single = Composite::new(&channels, res);
+        composite_tiles(&inputs, &mut single, &[(0, 0)]);
+
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let single_color = single.value(Channel::BaseColor, x, y);
+                let whole_color = whole.value(Channel::BaseColor, x, y);
+                assert_eq!(single_color, whole_color, "single-tile BaseColor must match whole-set at ({x}, {y})");
+                assert!(single_color.iter().all(|&component| component > 0.99), "white mask must stay valid white at ({x}, {y}): {single_color:?}");
+            }
+        }
+
+        // Without lighting before BaseColor Blur3d, the mask field stays narrow on a single-tile update
+        let mut unlit = project.clone();
+        unlit.layer_mut(layer_id).unwrap().content_effects.retain(|effect| effect.id != validate_id);
+        let unlit_inputs = Inputs { project: &unlit, ..inputs };
+        let fields = neighbourhood_fields(&unlit_inputs, &channels, &[(0, 0)]);
+        let mask_field = fields.get(&FieldKey::mask(layer_id, ContentsOffset::NONE)).expect("mask field present");
+        assert!(mask_field.w < res && mask_field.h < res, "unlit mask field must stay narrow: {}x{}", mask_field.w, mask_field.h);
+    }
+
+    #[test]
+    fn lighting_before_base_color_blur_3d_expands_material_channel_fields_for_single_tile() {
+        let res = TILE * 2;
+        let mesh = primitives::plane(1.0, 1);
+        let gbuf = UvGBuffer::new(&mesh, 0, res, res);
+        let mut project = Project::new("blur3d_lit_material", "");
+        project.texture_sets.push(TextureSet::new("Plane", 0, res));
+
+        let layer_id = project.alloc_id();
+        let mut layer = Layer::new(layer_id, "Metal", LayerKind::Paint, &[Channel::BaseColor, Channel::Metallic]);
+        let disabled = ChannelBlend { mode: BlendMode::Disable, opacity: 1.0 };
+
+        let metal_blur_id = project.alloc_id();
+        let mut metal_blur = Effect::new(metal_blur_id, EffectKind::Filter(Filter::Blur3d(Blur3d { radius: 0.35, quality: 0.5 })));
+        metal_blur.channel_blends.insert(Channel::BaseColor, disabled);
+        layer.content_effects.push(metal_blur);
+
+        let validate_id = project.alloc_id();
+        layer.content_effects.push(Effect::new(validate_id, EffectKind::Filter(Filter::PbrValidate(PbrValidate::LIBRARY))));
+
+        let color_blur_id = project.alloc_id();
+        let mut color_blur = Effect::new(color_blur_id, EffectKind::Filter(Filter::Blur3d(Blur3d { radius: 0.35, quality: 0.5 })));
+        color_blur.channel_blends.insert(Channel::Metallic, disabled);
+        layer.content_effects.push(color_blur);
+        project.insert_layer(0, layer, None, false).unwrap();
+
+        // A narrow non-metal strip in tile (1, 0) blurs above the metal threshold under Metallic Blur3d
+        let mut pixels = PixelStore::default();
+        let mut base_color = TileImage::new(res, res, 4);
+        let mut metallic = TileImage::new(res, res, 2);
+        for y in 0..res {
+            for x in 0..res {
+                base_color.set(x, y, &[u16::MAX, u16::MAX, u16::MAX, u16::MAX]);
+                let metal = if (TILE..TILE + 12).contains(&x) && y < TILE { 0.0 } else { 1.0 };
+                metallic.set(x, y, &[to_u16(metal), u16::MAX]);
+            }
+        }
+        pixels.layers.insert((layer_id, Channel::BaseColor), base_color);
+        pixels.layers.insert((layer_id, Channel::Metallic), metallic);
+
+        let baked = BakedMaps::default();
+        let images = ImageStore::default();
+        let inputs = Inputs {
+            project: &project,
+            ts: 0,
+            mesh: &mesh,
+            gbuf: &gbuf,
+            pixels: &pixels,
+            baked: &baked,
+            block_scales: project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            bounds: mesh.bounds(),
+        };
+        let channels = project.texture_sets[0].channel_list();
+
+        let mut whole = Composite::new(&channels, res);
+        composite_tiles(&inputs, &mut whole, &all_tiles(res, res));
+
+        let mut single = Composite::new(&channels, res);
+        composite_tiles(&inputs, &mut single, &[(0, 0)]);
+
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let single_color = single.value(Channel::BaseColor, x, y);
+                let whole_color = whole.value(Channel::BaseColor, x, y);
+                assert_eq!(single_color, whole_color, "single-tile BaseColor must match whole-set at ({x}, {y})");
+                assert_eq!(
+                    single.value(Channel::Metallic, x, y),
+                    whole.value(Channel::Metallic, x, y),
+                    "single-tile Metallic must match whole-set at ({x}, {y})"
+                );
+                assert!(single_color.iter().all(|&component| component > 0.99), "blurred Metallic must stay valid white at ({x}, {y}): {single_color:?}");
+            }
+        }
+
+        // Without lighting before BaseColor Blur3d, Metallic's field stays narrow to the requested tile
+        let mut unlit = project.clone();
+        unlit.layer_mut(layer_id).unwrap().content_effects.retain(|effect| effect.id != validate_id);
+        let unlit_inputs = Inputs { project: &unlit, ..inputs };
+        let projectors = ProjectorDepthCache::default();
+        let mut eval_inputs = EvaluationInputs::new(&unlit_inputs, &projectors);
+        eval_inputs.whole_set_output = false;
+        let fields = evaluation_fields(&eval_inputs, &channels, &[(0, 0)]);
+        let metallic_field = fields.get(&FieldKey::content(layer_id, Channel::Metallic, ContentsOffset::NONE)).expect("metallic field present");
+        assert_eq!((metallic_field.w, metallic_field.h), (TILE, TILE), "unlit Metallic field must stay narrow");
     }
 }

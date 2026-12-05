@@ -162,6 +162,11 @@ This changes the automation contract. `warp` uses normalized intensity, and the
 `warpDirectional` and `slopeBlur` selectors return an unknown-filter error. Saved filter
 settings still load as stored. Restore Defaults applies to the current catalog entries.
 
+3D Blur (`blur3d`) blurs over 3D world-space surface neighbours on layer content or masks so
+the result stays continuous across UV seams. It accepts `radius` (fraction of the mesh bounds'
+longest side, 0..0.5, default 0.02; 0 leaves values unchanged) and `quality` (0..1, default 0.5).
+Tangent-space normal channels are left unchanged.
+
 `edit.undo {steps?}` and `edit.redo {steps?}` go back or forward several steps at once (as far
 as the history reaches); `edit.history` lists the steps done and the undone ones, next first. Step names are English; a stroke is named by tool and layer (`Paint on Rust`,
 `Clone on Rust`, `Erase mask of Rust`).

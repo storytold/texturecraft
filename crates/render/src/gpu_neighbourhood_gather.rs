@@ -43,7 +43,10 @@ use super::{
 };
 
 /// Library filter ids P5 still leaves on the CPU with their defaults (see `gpu_composite_packages.rs`).
-pub(crate) const LIBRARY_STILL_ON_CPU: &[&str] = &[];
+pub(crate) const LIBRARY_STILL_ON_CPU: &[&str] = &[
+    // Whole-set world-space 3D blur over mesh geometry, not yet ported to the GPU
+    "blur3d",
+];
 
 pub(super) const WGSL: &str = include_str!("shaders/neighbourhood_gather.wgsl");
 

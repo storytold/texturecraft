@@ -10,11 +10,11 @@
 
 use serde_json::{Value, json};
 use texturecraft_core::{
-    AnisotropicKuwahara, Bevel, BevelBlur, BevelCorner, BevelDirection, BevelSmooth, Channel, ColorMatch, ConversionMode, CurvePreset, DirectionalDistance,
-    Effect, EffectKind, Fill, Filter, GradientInput, GrayscaleConversion, GrayscaleMode, HeightToNormal, HighpassSpace, LayerId, Levels, MaskOutline, Mirror,
-    MirrorCorner, MirrorMode, OutlinePosition, POSTERIZE_LEVELS_MAX, POSTERIZE_LEVELS_MIN, PbrValidate, Procedural, ProceduralKind, Projection, SlopeBlending,
-    Source, SourceColorMode, SourceSlopeBlur, SourceWarp, StylizedLighting, TargetColorMode, ThresholdMode, TileTransform, ValidationMode, WarpBlending,
-    WarpMode, WarpSource, WarpSourceMode,
+    AnisotropicKuwahara, Bevel, BevelBlur, BevelCorner, BevelDirection, BevelSmooth, Blur3d, Channel, ColorMatch, ConversionMode, CurvePreset,
+    DirectionalDistance, Effect, EffectKind, Fill, Filter, GradientInput, GrayscaleConversion, GrayscaleMode, HeightToNormal, HighpassSpace, LayerId, Levels,
+    MaskOutline, Mirror, MirrorCorner, MirrorMode, OutlinePosition, POSTERIZE_LEVELS_MAX, POSTERIZE_LEVELS_MIN, PbrValidate, Procedural, ProceduralKind,
+    Projection, SlopeBlending, Source, SourceColorMode, SourceSlopeBlur, SourceWarp, StylizedLighting, TargetColorMode, ThresholdMode, TileTransform,
+    ValidationMode, WarpBlending, WarpMode, WarpSource, WarpSourceMode,
 };
 
 use crate::commands::{CommandSpec, always, bad, boolp, color_of, color_param, f32p, has_layer, strp, u64p};
@@ -84,6 +84,7 @@ pub const FILTERS: &[FilterDef] = &[
     def("heightToNormal", "Height To Normal", "Adjustments", false),
     def("colorMatch", "Color Match", "Adjustments", false),
     def("blur", "Blur", "Blur and sharpen", true),
+    def("blur3d", "3D Blur", "Blur and sharpen", true),
     def("blurDirectional", "Blur Directional", "Blur and sharpen", true),
     def("blurSlope", "Blur Slope", "Blur and sharpen", true),
     def("sharpen", "Sharpen", "Blur and sharpen", true),
@@ -312,6 +313,7 @@ pub(crate) fn build_for(cmd: &str, id: &str, p: &Value) -> Result<EffectKind> {
         "invert" => Filter::Invert,
         "threshold" => Filter::Threshold { level: 0.01, mode: ThresholdMode::Greater },
         "blur" => Filter::Blur { radius: 0.3 * Filter::BLUR_INTENSITY, wrap: false },
+        "blur3d" => Filter::Blur3d(Blur3d::LIBRARY),
         "sharpen" => Filter::Sharpen { amount: 1.0 },
         "hsl" => Filter::Hsl { hue: 0.0, saturation: 0.0, lightness: 0.0, perceptive: true },
         "contrastLuminosity" => Filter::ContrastLuminosity { contrast: 0.0, luminosity: 0.0 },
@@ -402,6 +404,9 @@ fn mat_finish(id: &str) -> Option<Fill> {
 pub fn scalar_params(filter: &Filter) -> Vec<(&'static str, &'static str, f32, f32, f32)> {
     match filter {
         Filter::Blur { radius, .. } => vec![("intensity", "Blur Intensity", *radius / Filter::BLUR_INTENSITY, 0.0, BLUR_INTENSITY_SLIDER_MAX)],
+        Filter::Blur3d(blur) => {
+            vec![("radius", "Radius", blur.clamped_radius(), 0.0, Blur3d::SLIDER_MAX_RADIUS), ("quality", "Quality", blur.clamped_quality(), 0.0, 1.0)]
+        }
         Filter::Sharpen { amount } => vec![("amount", "Sharpen Intensity", *amount, 0.0, SHARPEN_SLIDER_MAX)],
         Filter::Threshold { level, .. } => vec![("level", "Threshold", *level, 0.0, 1.0)],
         Filter::Hsl { saturation, lightness, .. } => {
@@ -871,6 +876,10 @@ pub(crate) fn apply(p: &Value, filter: &mut Filter, cmd: &str) -> Result<()> {
             set(radius, "radius", 0.0, TEXELS_MAX);
             blur_intensity(radius);
             switch(wraps, "wrap")?;
+        }
+        Filter::Blur3d(blur) => {
+            set(&mut blur.radius, "radius", 0.0, Blur3d::MAX_RADIUS);
+            set(&mut blur.quality, "quality", 0.0, 1.0);
         }
         Filter::Sharpen { amount } => set(amount, "amount", 0.0, SHARPEN_AMOUNT_MAX),
         Filter::Hsl { hue, saturation, lightness, perceptive } => {
