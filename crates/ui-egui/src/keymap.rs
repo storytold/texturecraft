@@ -154,9 +154,9 @@ pub fn shortcut_of<'a>(keymap: &'a Keymap, id: &str) -> Option<&'a str> {
 }
 
 /// "Label (Shortcut)" for an icon button's tooltip.
-pub fn tip(keymap: &Keymap, label: &str, id: &str) -> String {
+pub fn tip(ctx: &egui::Context, keymap: &Keymap, label: &str, id: &str) -> String {
     match shortcut_of(keymap, id) {
-        Some(s) => format!("{label} ({s})"),
+        Some(s) => format!("{label} ({})", shown(ctx, s)),
         None => label.to_owned(),
     }
 }
@@ -172,12 +172,19 @@ pub fn parse(text: &str) -> Option<Chord> {
     Chord::parse(&crate_text(text)).ok()
 }
 
-/// "Ctrl+Shift+E" notation (the inverse of [`parse`]).
+/// "Ctrl+Shift+E" notation (the inverse of [`parse`]). On macOS "Ctrl" is Command and the
+/// Control key is "Control".
 pub fn format_shortcut(sc: &KeyboardShortcut) -> String {
     let m = sc.modifiers;
     let mut s = String::new();
-    if m.command || m.ctrl || m.mac_cmd {
-        s.push_str("Ctrl+");
+    if m.command || m.mac_cmd || m.ctrl {
+        // egui sets `command` with Ctrl off macOS; on macOS a Control key alone leaves it unset.
+        if m.command || m.mac_cmd {
+            s.push_str("Ctrl+");
+        }
+        if m.ctrl && (m.mac_cmd || !m.command) {
+            s.push_str("Control+");
+        }
     }
     if m.shift {
         s.push_str("Shift+");
@@ -458,13 +465,51 @@ pub const MOUSE_SHORTCUTS: [(&str, &str); 9] = [
 /// The hold-key modifiers the reference lists on its Shortcuts page, as (action, key); not editable yet.
 pub const MODIFIER_SHORTCUTS: [(&str, &str); 2] = [("Ignore stencil mask", "N"), ("Resume previous stroke", "A")];
 
-/// The reference's shortcut text of `text`: `>` and `<` are the shifted Period and Comma keys.
-pub fn shown(text: &str) -> &str {
+/// The shortcut text of `text` for the system the app runs on.
+pub fn shown(ctx: &egui::Context, text: &str) -> String {
+    display(text, craft_keymap::egui::platform(ctx), symbols_show(ctx))
+}
+
+/// Whether the UI fonts have the macOS modifier glyphs: `⌃ ⌥ ⇧ ⌘`. A build without craft-fonts
+/// can lack some of them, and a missing glyph draws as a box; the rows then write the names.
+fn symbols_show(ctx: &egui::Context) -> bool {
+    let font_id = egui::TextStyle::Body.resolve(&ctx.global_style());
+    ctx.fonts_mut(|fonts| fonts.has_glyphs(&font_id, "⌃⌥⇧⌘"))
+}
+
+/// `text` as `platform` writes it: `⇧⌘E` on macOS, the notation elsewhere; `>` and `<` are the
+/// shifted Period and Comma keys, as in the reference. Where `symbols` is false, a macOS chord
+/// writes its modifiers by name (`Ctrl+Option+K`).
+fn display(text: &str, platform: Platform, symbols: bool) -> String {
     match text {
-        "Shift+Period" => ">",
-        "Shift+Comma" => "<",
-        other => other,
+        "Shift+Period" => ">".into(),
+        "Shift+Comma" => "<".into(),
+        _ if platform.is_mac() && symbols => parse(text).map_or_else(|| text.into(), |chord| chord.display(platform)),
+        _ if platform.is_mac() => parse(text).map_or_else(|| text.into(), |chord| chord.spoken(platform)),
+        _ => text.into(),
     }
+}
+
+/// A mouse gesture of [`MOUSE_SHORTCUTS`] as `platform` writes it: `⌃⌥ Left` on macOS, where its
+/// "Ctrl" is the Control key. Where `symbols` is false, the names stay (`Ctrl+Alt Left`).
+fn gesture(text: &str, platform: Platform, symbols: bool) -> String {
+    let Some((mods, button)) = text.rsplit_once('+').filter(|_| platform.is_mac()) else {
+        return text.into();
+    };
+    if !symbols {
+        return format!("{mods} {button}");
+    }
+
+    let symbols: String = mods
+        .split('+')
+        .map(|m| match m {
+            "Ctrl" => "⌃",
+            "Alt" => "⌥",
+            "Shift" => "⇧",
+            other => other,
+        })
+        .collect();
+    format!("{symbols} {button}")
 }
 
 /// Whether the shortcuts in `edited` (kept in step with the working copy) have an item that
@@ -514,13 +559,13 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
         let edit = trf("Edit the shortcut of {item}", &[("item", &tr(action))]);
         ui.add_enabled_ui(false, |ui| icon_button(ui, ic::PENCIL_SIMPLE, &edit, false, 20.0)).inner.on_disabled_hover_text(tr(NOT_AVAILABLE));
     };
-    let locked_row = |ui: &mut egui::Ui, action: &str, binding: &str| {
+    let locked_row = |ui: &mut egui::Ui, action: &str, binding: String| {
         ui.horizontal(|ui| {
             cell(ui, 300.0, &mut |ui| {
                 ui.add(egui::Label::new(tr(action)).truncate());
             });
             cell(ui, 130.0, &mut |ui| {
-                ui.label(binding);
+                ui.label(&binding);
             });
             locked_pencil(ui, action);
         });
@@ -530,7 +575,7 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
     ui.add_space(4.0);
     for (i, b) in bindings().iter().enumerate() {
         for row in unavailable_before(b.id) {
-            locked_row(ui, row.label, row.default.unwrap_or(""));
+            locked_row(ui, row.label, shown(&ctx, row.default.unwrap_or("")));
         }
 
         let waiting = capture == Some(i);
@@ -542,7 +587,7 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
                 if waiting {
                     ui.label(RichText::new(tr("Press a key...")).color(tk.accent));
                 } else {
-                    ui.label(shown(shortcut(keymap, b).unwrap_or("")));
+                    ui.label(shown(&ctx, shortcut(keymap, b).unwrap_or("")));
                 }
             });
             let edit = trf("Edit the shortcut of {item}", &[("item", &tr(b.label))]);
@@ -560,14 +605,14 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
     ui.label(caption(tr("Mouse shortcuts")));
     ui.add_space(4.0);
     for (action, binding) in MOUSE_SHORTCUTS {
-        locked_row(ui, action, binding);
+        locked_row(ui, action, gesture(binding, craft_keymap::egui::platform(&ctx), symbols_show(&ctx)));
     }
 
     ui.add_space(10.0);
     ui.label(caption(tr("Modifiers shortcuts")));
     ui.add_space(4.0);
     for (action, binding) in MODIFIER_SHORTCUTS {
-        locked_row(ui, action, binding);
+        locked_row(ui, action, binding.into());
     }
 
     ui.add_space(12.0);
@@ -655,8 +700,12 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
             egui::Grid::new("keymap_grid").num_columns(3).striped(true).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
                 for (i, b) in bindings().iter().enumerate() {
                     for row in unavailable_before(b.id) {
-                        let key = row.default.unwrap_or("");
-                        if !needle.is_empty() && ![row.label, row.group, tr(row.label), tr(row.group), key].iter().any(|t| t.to_lowercase().contains(&needle)) {
+                        let key = shown(ctx, row.default.unwrap_or(""));
+                        if !needle.is_empty()
+                            && ![row.label, row.group, tr(row.label), tr(row.group), row.default.unwrap_or(""), &key]
+                                .iter()
+                                .any(|t| t.to_lowercase().contains(&needle))
+                        {
                             continue;
                         }
 
@@ -664,15 +713,15 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
                             ui.label(tr(row.label));
                             ui.label(RichText::new(tr(row.group)).size(10.5).color(tk.text_dim));
                         });
-                        let button = egui::Button::new(RichText::new(key).monospace()).min_size(vec2(130.0, 0.0));
+                        let button = egui::Button::new(RichText::new(&key).monospace()).min_size(vec2(130.0, 0.0));
                         ui.add_enabled(false, button).on_disabled_hover_text(tr(NOT_AVAILABLE));
                         ui.end_row();
                     }
 
                     let current = shortcut(&app.ui.keymap, b);
-                    let current_text = current.map(shown);
+                    let current_text = current.map(|text| shown(ctx, text));
                     if !needle.is_empty()
-                        && ![b.label, b.group, tr(b.label), tr(b.group), b.id, current.unwrap_or(""), current_text.unwrap_or("")]
+                        && ![b.label, b.group, tr(b.label), tr(b.group), b.id, current.unwrap_or(""), current_text.as_deref().unwrap_or("")]
                             .iter()
                             .any(|t| t.to_lowercase().contains(&needle))
                     {
@@ -684,7 +733,7 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
                         ui.label(RichText::new(tr(b.group)).size(10.5).color(tk.text_dim));
                     });
                     let waiting = capture == Some(i);
-                    let text = if waiting { tr("Press a key...") } else { current_text.unwrap_or("-") };
+                    let text = if waiting { tr("Press a key...") } else { current_text.as_deref().unwrap_or("-") };
                     let key = egui::Button::new(RichText::new(text).monospace()).selected(waiting).min_size(vec2(130.0, 0.0));
                     if ui.add(key).on_hover_text(tr("Click, then press the new shortcut (Esc cancels)")).clicked() {
                         stop_settings_capture(ctx);
@@ -703,7 +752,7 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
                             && icon_button(
                                 ui,
                                 ic::ARROW_COUNTER_CLOCKWISE,
-                                &trf("Reset to {shortcut}", &[("shortcut", &b.default.unwrap_or(tr("none")))]),
+                                &trf("Reset to {shortcut}", &[("shortcut", &b.default.map_or_else(|| tr("none").to_owned(), |text| shown(ctx, text)))]),
                                 false,
                                 18.0,
                             )
@@ -1061,6 +1110,39 @@ mod tests {
         assert_eq!(resolved.command_of(&press(Key::F7, Modifiers::NONE)).as_deref(), Some("file.save"));
         assert_eq!(resolved.command_of(&press(Key::S, Modifiers::COMMAND)), None);
         assert_eq!(resolved.command_of(&press(Key::Z, Modifiers::COMMAND)), None);
+    }
+
+    #[test]
+    fn macos_shows_command_and_records_the_control_key_apart() {
+        assert_eq!(display("Ctrl+O", Platform::Mac, true), "⌘O");
+        assert_eq!(display("Ctrl+Shift+S", Platform::Mac, true), "⇧⌘S");
+        assert_eq!(display("Control+Alt+K", Platform::Mac, true), "⌃⌥K");
+        assert_eq!(display("Ctrl+O", Platform::Mac, false), "Cmd+O");
+        assert_eq!(display("Control+Alt+K", Platform::Mac, false), "Ctrl+Option+K");
+        assert_eq!(display("Ctrl+O", Platform::Windows, true), "Ctrl+O");
+        assert_eq!(display("Shift+Period", Platform::Mac, true), ">");
+        assert_eq!(gesture("Ctrl+Alt+Left", Platform::Mac, true), "⌃⌥ Left");
+        assert_eq!(gesture("Ctrl+Alt+Left", Platform::Mac, false), "Ctrl+Alt Left");
+        assert_eq!(gesture("Ctrl+Alt+Left", Platform::Windows, true), "Ctrl+Alt+Left");
+        assert_eq!(gesture("Right", Platform::Mac, true), "Right");
+
+        // egui's modifiers for each press on macOS, and the notation recorded
+        let cmd = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+        let control = Modifiers::CTRL;
+        let both = Modifiers { ctrl: true, ..cmd };
+        let shortcut = |modifiers| format_shortcut(&KeyboardShortcut::new(modifiers, Key::K));
+        assert_eq!(shortcut(cmd), "Ctrl+K");
+        assert_eq!(shortcut(control), "Control+K");
+        assert_eq!(shortcut(both), "Ctrl+Control+K");
+        // Ctrl off macOS sets `command` too
+        assert_eq!(shortcut(Modifiers::CTRL | Modifiers::COMMAND), "Ctrl+K");
+
+        let mut resolved = Bindings::default();
+        let mut keymap = Keymap::new();
+        keymap.insert("file.save".into(), "Control+K".into());
+        resolved.sync(&keymap, Platform::Mac);
+        assert_eq!(resolved.command_of(&press(Key::K, control)).as_deref(), Some("file.save"));
+        assert_eq!(resolved.command_of(&press(Key::K, cmd)), None);
     }
 
     #[test]

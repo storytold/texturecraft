@@ -389,7 +389,7 @@ fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, 
     let checked = checked(app, item.id);
     let mut b = egui::Button::new((menu_mark(ui, checked), item_label(app, item)));
     if let Some(sc) = crate::keymap::shortcut_of(&app.ui.keymap, item.id) {
-        b = b.shortcut_text(sc);
+        b = b.shortcut_text(crate::keymap::shown(ctx, sc));
     }
     if let Some(c) = checked {
         // Keep the accessible checked state; the checkmark supplies the visual state
