@@ -1369,24 +1369,26 @@ impl TextureCraftApp {
     fn step_camera_glide(&mut self, ctx: &egui::Context) {
         let Some(g) = &self.camera_glide else { return };
         let t = ((self.last_time - g.start) / GLIDE_SECONDS).clamp(0.0, 1.0) as f32;
-        let e = t * t * (3.0 - 2.0 * t);
         let (a, b) = (g.from, g.to);
-        let mix = |x: f32, y: f32| x + (y - x) * e;
-        let mut c = b;
-        c.target = a.target.lerp(b.target, e);
-        c.yaw = mix(a.yaw, b.yaw);
-        c.orient = a.orient.slerp(b.orient, e);
-        c.pitch = mix(a.pitch, b.pitch);
-        c.distance = mix(a.distance, b.distance);
-        c.fov = mix(a.fov, b.fov);
-
-        // Switch orthographic mode at the end because projections cannot blend
-        c.ortho = if t >= 1.0 { b.ortho } else { a.ortho };
-        self.session.camera = c;
-        self.session.revision = self.session.revision.wrapping_add(1);
         if t >= 1.0 {
+            self.session.camera = b;
             self.camera_glide = None;
+        } else {
+            let e = t * t * (3.0 - 2.0 * t);
+            let mix = |x: f32, y: f32| x + (y - x) * e;
+            let mut c = b;
+            c.target = a.target.lerp(b.target, e);
+            c.yaw = mix(a.yaw, b.yaw);
+            c.orient = a.orient.slerp(b.orient, e);
+            c.pitch = mix(a.pitch, b.pitch);
+            c.distance = mix(a.distance, b.distance);
+            c.fov = mix(a.fov, b.fov);
+
+            // Switch orthographic mode at the end because projections cannot blend
+            c.ortho = a.ortho;
+            self.session.camera = c;
         }
+        self.session.revision = self.session.revision.wrapping_add(1);
         ctx.request_repaint();
     }
 }
@@ -1832,5 +1834,37 @@ fn toasts(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     if let Some(action) = clicked_action {
         action.run(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_camera_glide_lands_on_saved_camera_after_wide_yaw() {
+        let ctx = egui::Context::default();
+        let session = texturecraft_engine::sample_session(128, 32);
+        assert!(session.is_ok());
+        if let Ok(mut session) = session {
+            session.camera.yaw = 0.3;
+            session.camera.ortho = true;
+            let mut app = TextureCraftApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), session);
+            assert!(app.run("camera.add", serde_json::json!({ "name": "Target" })).is_some());
+
+            app.session.camera.yaw = 10_000.0;
+            app.session.camera.ortho = false;
+            assert!(app.run("camera.add", serde_json::json!({ "name": "Far" })).is_some());
+
+            assert!(app.run("camera.select", serde_json::json!({ "index": 0 })).is_some());
+            assert!(app.camera_glide.is_some());
+
+            app.last_time += GLIDE_SECONDS + 0.01;
+            app.step_camera_glide(&ctx);
+
+            assert!(app.camera_glide.is_none());
+            assert!(app.session.camera.ortho);
+            assert_eq!(texturecraft_engine::camera_cmds::current(&app.session), Some(0));
+        }
     }
 }
