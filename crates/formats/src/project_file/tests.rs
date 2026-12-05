@@ -1129,7 +1129,7 @@ fn resave_keeps_the_raster_values_loaded_from_the_last_entry() {
         data[BIN_HEADER_BYTES + 8..].fill(value);
         data
     };
-    // Generate both archive orders. Either spelling can supply the last value for a map or tile image.
+    // Generate both archive orders. Either spelling can supply the last value for a map or tile image
     for alias_last in [true, false] {
         let opened = dir.path().join(format!("opened-{alias_last}.tcraft"));
         let saved = dir.path().join(format!("saved-{alias_last}.tcraft"));

@@ -190,7 +190,7 @@ mod native {
         project_file: &crate::project_file::ProjectFile,
         aliased: &HashSet<String>,
     ) -> Option<Snapshot> {
-        // A later alias can overwrite what the archive stores under the canonical name.
+        // A later alias can overwrite what the archive stores under the canonical name
         let entries = crate::project_file::entries(project_file).ok()?;
         let held = entries
             .iter()
