@@ -108,6 +108,23 @@ impl PathState {
         true
     }
 
+    /// Reverse the point order: each corner flag and the selection stay with their point, so the curve is the same
+    /// shape drawn from its other end. A closed path keeps its first point as the start, so the stroke begins at the
+    /// same place and only runs around the loop the other way
+    pub fn reverse(&mut self) {
+        let point_count = self.points.len();
+        let fixed = usize::from(self.closed && point_count > 0);
+        self.points[fixed..].reverse();
+
+        if !self.corners.is_empty() {
+            self.corners.resize(point_count, false);
+            self.corners[fixed..].reverse();
+        }
+
+        // Point i moves to the mirrored place inside the reversed range
+        self.selected = self.selected.filter(|i| *i < point_count).map(|i| if i < fixed { i } else { point_count - 1 - i + fixed });
+    }
+
     /// Insert a control point before point `at` (on the segment ending there) and select it; None when it can't
     pub fn insert(&mut self, at: usize, point: Vec3) -> Option<usize> {
         if at > self.points.len() {
@@ -309,6 +326,15 @@ pub fn specs() -> Vec<CommandSpec> {
             path_corner
         ),
         cmd!(
+            "path.reverse",
+            "Reverse path direction",
+            ["Tools"],
+            None,
+            "{} — reverses the point order of the Path tool's curve, so a stroke starts from the other end and brush angle \"Follow path\" turns around; corner flags and the selected point stay with their points; a closed path keeps its first point as the start; one undo step, repainting the edited path at once",
+            always,
+            path_reverse
+        ),
+        cmd!(
             "path.edit",
             "Edit path",
             ["Tools"],
@@ -415,6 +441,28 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
         s.update();
     }
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
+}
+
+/// Reverse the Path tool's curve as one undoable point edit; when the repaint fails the curve and its point history stay as they were and the command adds no revision
+fn path_reverse(s: &mut Session, _p: &Value) -> Result<Value> {
+    let before = (s.tool.path.clone(), s.path_steps.clone());
+    let reversed = s.reverse_path();
+    if reversed {
+        match s.path_live() {
+            Ok(repainted) => {
+                s.revision = s.revision.wrapping_add(1);
+                if repainted {
+                    s.update();
+                }
+            }
+            Err(error) => {
+                (s.tool.path, s.path_steps) = before;
+                return Err(error);
+            }
+        }
+    }
+
+    Ok(json!({ "reversed": reversed, "points": s.tool.path.points.len() }))
 }
 
 /// The `effect` and `index` params naming a stored path, with the path.
@@ -887,6 +935,17 @@ impl Session {
 
         self.path_checkpoint();
         self.tool.path.set_corner(index, corner)
+    }
+
+    /// Reverse the order of the curve's points, with point undo; false when fewer than two points leave nothing to reverse
+    pub fn reverse_path(&mut self) -> bool {
+        if self.tool.path.points.len() < 2 {
+            return false;
+        }
+
+        self.path_checkpoint();
+        self.tool.path.reverse();
+        true
     }
 
     /// Switch the selected point between corner and smooth, with point undo; false without a selected point
