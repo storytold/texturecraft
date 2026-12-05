@@ -31,9 +31,14 @@ L5  ui-egui   the egui shell (swappable)
 
 ## GPU execution
 
+Design every new or changed feature to run all GPU-capable computation on the GPU. Trace the
+operation from its entry point to its last consumer. Extend the existing engine interfaces,
+renderer and resource caches so the desktop, web and headless callers that expose the operation
+share its implementation. Identify the specific CPU consumer or device limitation at each
+remaining CPU boundary.
+
 On a supported hardware adapter the desktop viewport and headless renders use the GPU layer
-compositor by default. Software and GL adapters use CPU layer compositing. For a new brush,
-effect, mask or preview, start at the caller that will display its pixels. The desktop
+compositor by default. Software and GL adapters use CPU layer compositing. The desktop
 [GPU integration](../crates/ui-egui/src/gpu.rs) and [headless renderer](../crates/automation/src/render.rs)
 both call the [GPU compositor](../crates/render/src/gpu_composite.rs). The CPU implementation in
 `compose` defines the expected pixel values. Document edits and undo still use sparse
@@ -44,6 +49,12 @@ when painting above a lower stack that requires CPU compositing, the viewport ca
 [lower stack as an underlay](../crates/ui-egui/src/gpu/underlay.rs) and continue painting above it
 on the GPU. Reuse that result while its inputs are unchanged. A readback to commit a stroke to
 the document serves a different purpose from a readback on every pointer movement.
+
+Optimize the time for the complete operation and the peak live bytes in both RAM and VRAM.
+Count transfers, synchronization waits and overlapping allocations. Reuse an existing buffer
+or texture when its contents and lifetime allow it. Release scratch storage after its last
+consumer. For example, when a large job runs in bands, reuse one band's scratch storage across
+passes. Compare the time and memory trade-off on the same workload.
 
 An unsupported operation can select its documented compatibility path. A device error needs
 to reach the user through the active caller. For example, on an allocation failure the compositor

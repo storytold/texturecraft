@@ -62,3 +62,5 @@ The [GPU parity workflow](../.github/workflows/gpu-parity.yml) runs a
 (Lavapipe) and a folder comparison on Windows' Microsoft Basic Render Driver (DX12/FXC).
 The script rejects skipped GPU assertions. For claims about hardware speed, memory pressure
 or a particular driver, record the physical adapter, backend and workload actually exercised.
+Compare end-to-end time and peak RAM and VRAM under the same conditions. If a memory figure
+counts cached resources only, label it as such so readers can distinguish it from total usage.

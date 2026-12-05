@@ -30,8 +30,8 @@ further shared-library adoption also require integration and regression checks.
 
 The GPU compositor, live brush and previews landed on main in [#713](https://github.com/storytold/texturecraft/pull/713),
 [#897](https://github.com/storytold/texturecraft/pull/897) and [#971](https://github.com/storytold/texturecraft/pull/971).
-Prefer the GPU when adding pixel-processing features. When extending a CPU-only case, use the
-opportunity to close the gap for that operation. Examples remaining after #971 include:
+The project-wide goal is to run every GPU-capable computation on the GPU. Extend the existing
+implementation as features change and close gaps in the operations being worked on. Examples remaining after #971 include:
 
 - A 3D stencil stroke over surfaces that share UV coordinates still uses the CPU. The GPU brush would need to select the contributing surface for each texel.
 - Fills can sample one image per UV tile on the GPU. Generators and filters that take those images as inputs still need a per-tile GPU lookup.

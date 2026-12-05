@@ -26,8 +26,9 @@ Use these preferences when reviewing and improving a PR. Follow repository requi
 
 ## Reviewing GPU paths
 
-- For new pixel work, trace a real caller to the GPU implementation. For a change to an existing CPU-only operation, identify which part could now use the GPU and whether the PR closes that gap. Check desktop and headless entry points when both expose the operation.
-- Follow the pixels from producer to consumer. Look for an unnecessary readback, repeat upload or lower-stack recomposite on each dab or frame. Ask what invalidates reused data.
+- For any new or changed computation, trace a normal caller through each stage. Does every GPU-capable stage use the existing GPU implementation or extend it where needed? Check affected desktop, web and headless callers. Identify the reason for each remaining CPU stage.
+- Follow the data from producer to consumer. Look for an unnecessary readback, repeat upload or lower-stack recomposite on each dab or frame. Ask what invalidates reused data.
+- Check the whole operation for stalls and peak live RAM and VRAM. Look for simultaneous host and device copies, per-frame allocations and scratch buffers retained past their last use. For performance claims, compare end-to-end time and the affected memory peaks on the same workload.
 - Check what happens with GPU compositing disabled, an unsupported input, and a device error. Look for changes that silently replay an entire stroke or stack on the CPU.
 - Ask which check demonstrates that the GPU actually ran and which compares its output with the CPU reference. See [GPU parity checks](testing-ci.md#gpu-parity-checks).
 

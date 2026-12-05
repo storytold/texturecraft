@@ -4,7 +4,7 @@
 
 <!-- What did you check, and what remains unverified? -->
 
-<!-- For painting, compositing, previews, baking or rendering:
-Which app or headless operation takes the GPU path? If this touches an existing CPU-only
-case, which gap does it close or leave open? Mention new transfers or fallback conditions
-and how you checked backend selection and pixel parity. -->
+<!-- For new or changed computation anywhere in the app, which stages run on the GPU and
+which existing engine or renderer path do they use? Explain any remaining CPU stage.
+What changes for end-to-end time, transfers and peak RAM/VRAM? For performance claims,
+give the workload and measurements. How did you check backend selection and output? -->

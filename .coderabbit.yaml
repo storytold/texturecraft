@@ -5,11 +5,12 @@ reviews:
     ignore_usernames:
       - "dependabot[bot]"
   path_instructions:
-    - path: "crates/**"
+    - path: "{apps,crates}/**"
       instructions: |
-        For pixel-processing changes, follow the affected desktop or headless caller
-        to its backend. Check whether a new operation uses the GPU on supported hardware
-        and whether a change to an existing CPU-only operation can close that gap.
+        For new or changed computation, trace affected callers to the backend. Check
+        that GPU-capable stages use or extend the existing GPU implementation.
+        Look for avoidable waits, duplicate host and device allocations, and buffers
+        held past their last use. Consider end-to-end time and peak RAM and VRAM.
         Flag concrete cases of repeated readback or upload, stale cache reuse, silent
         CPU replay after a device error, or parity tests that can pass on the CPU alone.
         Use docs/helpful-pr-review-guidelines.md for the GPU review checklist.

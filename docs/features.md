@@ -2,7 +2,7 @@
 
 Everything TextureCraft does today, by area. What's still missing is in [`ROADMAP.md`](../ROADMAP.md).
 
-## GPU painting and previews
+## GPU acceleration
 
 On supported hardware, the GPU composites the layer stack and shows most strokes as you paint,
 including clone and smudge. It also draws supported layer thumbnails, shelf previews and the
