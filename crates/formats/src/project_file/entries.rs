@@ -29,6 +29,11 @@ pub(super) struct Entry<'a> {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub weight: u64,
     pub body: Body<'a>,
+    /// The shared data the body writes, if an unchanged copy may stand in for it
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub source: Option<super::reuse::Source<'a>>,
+    /// The entry as an earlier file holds it, copied instead of running the body
+    pub copy: Option<super::reuse::EarlierEntry>,
 }
 
 /// How much of the machine a save may use. Native targets only; the browser saves on one thread.
@@ -146,9 +151,19 @@ pub(super) fn write_entries<W: Write + Seek>(zip: &mut ZipWriter<W>, entries: Ve
 /// One entry after the other straight into `zip`.
 pub(super) fn write_serial<W: Write + Seek>(zip: &mut ZipWriter<W>, entries: Vec<Entry<'_>>) -> Result<()> {
     for e in entries {
-        zip.start_file(e.name, e.options).map_err(zip_err)?;
-        (e.body)(zip)?;
+        write_direct(zip, e)?;
     }
+    Ok(())
+}
+
+/// Copy `entry` from its earlier file, or write its body straight into `zip`.
+fn write_direct<W: Write + Seek>(zip: &mut ZipWriter<W>, entry: Entry<'_>) -> Result<()> {
+    if let Some(copy) = entry.copy {
+        return copy.write_to(zip);
+    }
+
+    zip.start_file(entry.name, entry.options).map_err(zip_err)?;
+    (entry.body)(zip)?;
     Ok(())
 }
 
@@ -234,7 +249,7 @@ pub(super) mod parallel {
 
     fn streams_directly(entry: &Entry<'_>, budget: u64) -> bool {
         let stored_options = entry.options.compression_method(CompressionMethod::Stored);
-        entry.options == stored_options || entry.weight > budget
+        entry.copy.is_some() || entry.options == stored_options || entry.weight > budget
     }
 
     pub(in crate::project_file) fn write<W: Write + Seek>(zip: &mut ZipWriter<W>, entries: Vec<Entry<'_>>, workers: usize, budget: u64) -> Result<()> {
@@ -244,10 +259,9 @@ pub(super) mod parallel {
 
         let mut remaining = entries.into_iter().peekable();
         while let Some(entry) = remaining.next() {
-            // Storing bytes gains nothing from a worker; oversized entries must not get a whole-entry buffer
+            // Copies and stored bytes gain nothing from a worker; oversized entries must not get a whole-entry buffer
             if streams_directly(&entry, budget) {
-                zip.start_file(entry.name, entry.options).map_err(zip_err)?;
-                (entry.body)(zip)?;
+                super::write_direct(zip, entry)?;
                 continue;
             }
 
