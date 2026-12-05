@@ -191,13 +191,6 @@ impl BatchFile {
             Self::Cap(file) => file.write_all(bytes).and_then(|()| file.sync_all()),
         }
     }
-
-    fn copy_and_sync(&mut self, mut source: impl std::io::Read) -> std::io::Result<()> {
-        match self {
-            Self::Std(file) => std::io::copy(&mut source, file).and_then(|_| file.sync_all()),
-            Self::Cap(file) => std::io::copy(&mut source, file).and_then(|_| file.sync_all()),
-        }
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -249,28 +242,11 @@ impl BatchRoot<'_> {
     }
 
     fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        let link = match self {
+        // A hard link only creates a new name and publishes the already complete file
+        match self {
             Self::Ambient => std::fs::hard_link(from, to),
             Self::Dir(dir) => dir.hard_link(from, dir, to),
-        };
-        if let Err(error) = link {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err(error);
-            }
-
-            // Volumes without hard links can still create an output exclusively
-            let source: Box<dyn std::io::Read> = match self {
-                Self::Ambient => Box::new(std::fs::File::open(from)?),
-                Self::Dir(dir) => Box::new(dir.open(from)?),
-            };
-            let mut output = self.open_create_new(to, None)?;
-            let copied = output.copy_and_sync(source);
-            drop(output);
-            if let Err(error) = copied {
-                let _ = self.remove_file(to);
-                return Err(error);
-            }
-        }
+        }?;
 
         let _ = self.remove_file(from);
         Ok(())
@@ -556,8 +532,16 @@ fn publish_staged(
         if overwrite {
             root.rename(temporary, target).map_err(FormatError::from)
         } else {
-            root.publish_new(temporary, target)
-                .map_err(|error| if error.kind() == std::io::ErrorKind::AlreadyExists { export_name_collision(target) } else { error.into() })
+            root.publish_new(temporary, target).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    export_name_collision(target)
+                } else {
+                    FormatError::Io(std::io::Error::new(
+                        error.kind(),
+                        format!("Could not publish {} without replacing a file ({error}). Choose a different export folder.", target.display()),
+                    ))
+                }
+            })
         }
     };
 
