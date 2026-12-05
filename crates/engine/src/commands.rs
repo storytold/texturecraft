@@ -34,6 +34,7 @@ impl CommandSpec {
         const NOT_FROM_A_KEY: &[&str] = &[
             "project.inspect",
             "project.templates",
+            "project.autosaves",
             "project.new",
             "tool.state",
             "text.fonts",
@@ -140,6 +141,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::uv_tile_cmds::specs());
         v.extend(crate::template_cmds::specs());
         v.extend(crate::project_cmds::specs());
+        v.extend(crate::autosave_cmds::specs());
         v.extend(crate::bake::specs());
         v.extend(crate::bake_preview::specs());
         v.extend(crate::bake_log_cmds::specs());
