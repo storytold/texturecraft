@@ -393,8 +393,10 @@ fn stored_copy(zip: &[u8]) -> Vec<u8> {
 fn raster_methods(path: &std::path::Path) -> BTreeMap<String, CompressionMethod> {
     let mut archive = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     (0..archive.len())
-        .map(|index| archive.by_index_raw(index).unwrap())
-        .map(|entry| (entry.name().unwrap().into_owned(), entry.compression()))
+        .map(|index| {
+            let entry = archive.by_index_raw(index).unwrap();
+            (entry.name().unwrap().into_owned(), entry.compression())
+        })
         .filter(|(name, _)| name.starts_with("baked/") || name.starts_with("pixels/"))
         .collect()
 }
