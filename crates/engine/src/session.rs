@@ -940,6 +940,7 @@ impl Session {
     pub(crate) fn edit_if_changed<T>(&mut self, label: &str, merge: bool, change: impl FnOnce(&mut Session) -> Result<(T, bool)>) -> Result<T> {
         // A box fill under way becomes its own step first, so this edit isn't written over or folded into it
         self.end_polygon_fill_box();
+        self.finish_settled_stroke_before_edit()?;
 
         let before = self.doc.clone();
 

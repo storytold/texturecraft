@@ -223,6 +223,8 @@ fn to_all_sets(s: &mut Session, p: &Value) -> Result<Value> {
 fn flatten(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, "layer.flatten", p)?;
 
+    // The plan reads the document before the edit starts
+    s.finish_settled_stroke_before_edit()?;
     s.update();
     let plan = plan_flatten(s, id)?;
     let replacement_set = plan.replacement_set();
@@ -248,6 +250,7 @@ fn flatten_instances(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // One instance at a time: a flattened instance keeps its look, so the next one reads the same
+    s.finish_settled_stroke_before_edit()?;
     s.update();
     let mut added_images = Vec::new();
     let mut replacements = BTreeMap::new();

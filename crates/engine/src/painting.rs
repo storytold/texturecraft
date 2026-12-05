@@ -589,6 +589,13 @@ impl Session {
         }
 
         let stencil = stencil.cloned();
+        if self.stroke.as_ref().is_some_and(|stroke| self.stroke_target_edited(stroke)) {
+            // Settling puts the target back as it was before the stroke: that would take an edit of the target away
+            if let Err(error) = self.end_stroke() {
+                self.log.error("Paint", error.to_string());
+            }
+            return;
+        }
         if let Err(error) = self.settle_stroke_part() {
             self.log.error("Paint", error.to_string());
             return;
@@ -617,6 +624,32 @@ impl Session {
             }
         }
         self.stroke = Some(stroke);
+    }
+
+    /// Whether an edit made since `stroke` began changed the paint it writes into
+    fn stroke_target_edited(&self, stroke: &ActiveStroke) -> bool {
+        if self.edit_serial == stroke.start_edit_serial {
+            return false;
+        }
+
+        let (now, before) = (&self.doc.pixels, &stroke.before.pixels);
+        match stroke.target {
+            None => false,
+            Some(PaintTarget::Layer(id)) => {
+                let own = |pixels: &texturecraft_compose::PixelStore| pixels.layers.keys().filter(|(layer, _)| *layer == id).count();
+                own(now) != own(before) || before.layers.iter().filter(|((layer, _), _)| *layer == id).any(|(key, image)| now.layers.get(key) != Some(image))
+            }
+            Some(PaintTarget::Mask(effect)) => now.masks.get(&effect) != before.masks.get(&effect),
+        }
+    }
+
+    /// Commit a stroke that shows settled paint in the document before an edit starts. Otherwise the edit would capture that
+    /// preview, and the stroke's end would put its target back as it was before the stroke, over the edit.
+    pub(crate) fn finish_settled_stroke_before_edit(&mut self) -> Result<()> {
+        if self.stroke.as_ref().is_some_and(|stroke| !stroke.committed_tiles.is_empty()) {
+            self.end_stroke()?;
+        }
+        Ok(())
     }
 
     /// Add the active stroke's part so far, scaled by its stencil, to the stroke's settled coverage and show it in the document

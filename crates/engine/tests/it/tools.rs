@@ -651,6 +651,65 @@ fn a_same_layer_fill_keeps_its_pixels_and_undo_after_a_nonempty_stencil_stroke()
 }
 
 #[test]
+fn a_flatten_during_a_stencil_stroke_keeps_its_pixels_and_undo() {
+    for flatten_after_settling in [false, true] {
+        let mut s = session();
+        execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+        let layer = s.selected_layer().unwrap();
+
+        // Blue paint in a content effect, away from the stroke: flattening bakes it into the layer's own pixels
+        execute(&mut s, "effect.add.paint", &json!({"target": "content"})).unwrap();
+        paint_red(&mut s, 6.0);
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+        dab(&mut s, 250.0, 200.0);
+        execute(&mut s, "layer.select", &json!({"layer": layer.0})).unwrap();
+        s.target = StackTarget::Content;
+        paint_red(&mut s, 6.0);
+        let stencil = flat_stencil(&mut s, [255; 4]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let history = s.history_labels().len();
+        let is_blue = |s: &Session| {
+            let [r, _, b] = color_at(s, 250.0, 200.0);
+            b > 0.85 && r < 0.15
+        };
+        assert!(is_blue(&s), "the blue paint shows");
+        assert_eq!(layer_coverage(&s, layer, Channel::BaseColor), 0.0, "the blue paint is in the effect, not in the layer");
+
+        let end = Vec2::new(200.0, 200.0);
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(end, 1.0);
+        let flatten = |s: &mut Session| {
+            execute(s, "layer.flatten", &json!({"layer": layer.0})).unwrap();
+            s.update();
+        };
+        if !flatten_after_settling {
+            flatten(&mut s);
+        }
+        s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+        s.continue_stroke(end, 1.0);
+        if flatten_after_settling {
+            assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the white stencil already settled paint");
+            flatten(&mut s);
+        }
+        s.end_stroke().unwrap();
+        s.update();
+
+        assert!(is_blue(&s), "the flattened paint survived (after settling: {flatten_after_settling})");
+        assert!(red(color_at(&s, 190.0, 200.0)), "the stroke is painted (after settling: {flatten_after_settling})");
+        assert_eq!(s.history_labels().len(), history + 2, "the flatten and the stroke each get an undo step");
+
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        s.update();
+        assert_eq!(red(color_at(&s, 190.0, 200.0)), flatten_after_settling, "the newest step is undone first");
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        s.update();
+        assert!(is_blue(&s), "the effect's paint is back");
+        assert!(!red(color_at(&s, 190.0, 200.0)), "the stroke is gone");
+        assert_eq!(layer_coverage(&s, layer, Channel::BaseColor), 0.0, "both undos leave the layer as it was");
+    }
+}
+
+#[test]
 fn a_layer_added_during_a_cancelled_stroke_stays() {
     let mut s = session();
     paint_red(&mut s, 6.0);
