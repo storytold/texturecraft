@@ -23,7 +23,7 @@ impl Session {
             return Err(EngineError::Other("that surface belongs to another texture set".into()));
         }
 
-        self.fill_group_of(hit.tri)
+        self.fill_group_of(hit.tri, &self.hidden_parts())
     }
 
     /// Fill like [`Session::polygon_fill`] at texture coordinate `uv` (the 2D view): the triangle covering that texel's center, so slivers thinner than a texel can't be clicked
@@ -38,7 +38,7 @@ impl Session {
             .filter(|triangle| *triangle != NO_TRI)
             .ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
 
-        self.fill_group_of(triangle)
+        self.fill_group_of(triangle, &BTreeSet::new())
     }
 
     /// Fill what the box between viewport pixels `corner` and `opposite` selects (one undo step)
@@ -211,12 +211,15 @@ impl Session {
     }
 
     /// Fill the fill-mode group holding `triangle` and its symmetry copies (one undo step)
-    fn fill_group_of(&mut self, triangle: u32) -> Result<usize> {
+    fn fill_group_of(&mut self, triangle: u32, hidden_parts: &BTreeSet<usize>) -> Result<usize> {
         let texture_set = self.ts();
         let material = self.fill_material()?;
         let groups = self.fill_partition(material);
         let triangles: BTreeSet<u32> = groups.group(triangle).unwrap_or_default().iter().copied().collect();
-        let triangles = self.with_symmetry_copies(&groups, triangles);
+        let mut triangles = self.with_symmetry_copies(&groups, triangles);
+        for hidden_triangle in hidden_part_triangles(&self.mesh, hidden_parts) {
+            triangles.remove(&hidden_triangle);
+        }
 
         let (uv_buffer, mut canvas) = self.fill_canvas(texture_set)?;
         fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &triangles);

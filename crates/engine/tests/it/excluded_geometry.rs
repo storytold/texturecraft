@@ -143,6 +143,28 @@ fn non_occluded_box_fill_skips_excluded_parts_on_the_layer_and_quick_mask() {
 }
 
 #[test]
+fn a_mesh_fill_click_leaves_excluded_triangles_unpainted_in_the_3d_view() {
+    let obj = "o Shown\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
+               o Hidden\nv 1 1 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 2/4 4/5 3/6\n";
+    let mut session = Session::from_mesh_bytes("connected-parts.obj", obj.as_bytes(), 128, "parts").unwrap();
+    session.viewport = Vec2::new(400.0, 400.0);
+    (session.camera.yaw, session.camera.pitch) = (0.0, 0.0);
+    let (low, high) = session.mesh.bounds();
+    session.camera.frame(low, high);
+    let projected = session.camera.project(Vec3::new(0.25, 0.25, 0.0), 1.0).unwrap();
+    let point = Vec2::new(projected.x + 1.0, 1.0 - projected.y) * session.viewport * 0.5;
+    let layer = execute(&mut session, "layer.add.paint", &Value::Null).unwrap()["layer"].clone();
+    execute(&mut session, "layer.set", &json!({"layer": layer, "geometryMask": ["Shown"]})).unwrap();
+    execute(&mut session, "viewport.hideExcludedGeometry", &json!({"on": true})).unwrap();
+    execute(&mut session, "tool.polygonFill", &Value::Null).unwrap();
+    execute(&mut session, "tool.fillMode", &json!({"mode": "mesh"})).unwrap();
+
+    let hit = session.pick(point, session.viewport).unwrap();
+    assert_eq!(session.polygon_fill(point, session.viewport).unwrap(), 1);
+    assert_eq!(session.polygon_fill_uv(hit.uv).unwrap(), 2, "the UV view still fills the whole connected mesh");
+}
+
+#[test]
 fn a_visible_box_fill_reselects_the_same_box_when_hidden_parts_change() {
     let (mut s, point) = parts_session(false);
     let near = s.pick(point, s.viewport).unwrap().uv;
