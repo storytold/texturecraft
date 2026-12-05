@@ -1227,7 +1227,26 @@ impl Session {
             }
         }
 
+        self.drop_missing_channel_view();
+
         Ok(())
+    }
+
+    /// The view reconciled against texture set `ts`: an unshaded channel view absent from `ts`
+    /// falls back to the material view.
+    pub(crate) fn view_for_set(&self, ts: usize) -> ViewMode {
+        match self.view {
+            ViewMode::Channel(channel) if !channel.is_shaded() && !self.doc.project.texture_sets.get(ts).is_some_and(|set| set.has_channel(channel)) => {
+                ViewMode::Material
+            }
+            view => view,
+        }
+    }
+
+    /// Return to the material view when the viewed unshaded channel is no longer in the active
+    /// texture set (the set whose composite the channel view shows).
+    pub(crate) fn drop_missing_channel_view(&mut self) {
+        self.view = self.view_for_set(self.ts());
     }
 
     /// Whether a point edit, an uncommitted path preview, or a document edit can be undone
@@ -1765,6 +1784,82 @@ impl Session {
         Some(out)
     }
 
+    /// Unlit RGBA8 pixels of `channel` on texture set `texture_set` at `extent` (width, height),
+    /// reading the set's CPU composite (or the channel's default where unallocated or absent).
+    /// Returns None for a missing set, invalid or oversized extent, or allocation failure.
+    pub fn channel_view_rgba(&self, texture_set: usize, channel: Channel, extent: (u32, u32)) -> Option<Vec<u8>> {
+        use rayon::prelude::*;
+
+        let (columns, rows) = extent;
+        if columns == 0 || rows == 0 {
+            return None;
+        }
+
+        let set = self.doc.project.texture_sets.get(texture_set)?;
+        let cache = self.caches.get(texture_set)?;
+        let (width, height) = cache.size;
+        if width == 0 || height == 0 {
+            return None;
+        }
+
+        // A legal UV atlas can be wider or taller than a single block
+        let (set_width, set_height) = set.size();
+        if columns.max(rows) > texturecraft_core::MAX_RESOLUTION && (columns > set_width || rows > set_height) {
+            return None;
+        }
+
+        let pixel_count = usize::try_from(u64::from(columns).checked_mul(u64::from(rows))?).ok()?;
+        let byte_count = pixel_count.checked_mul(4)?;
+        let kind = channel.kind();
+        let default_pixel = encode_channel_view_pixel(kind, channel.default_value());
+
+        let mut out = Vec::new();
+        out.try_reserve_exact(byte_count).ok()?;
+        out.resize(byte_count, 0);
+
+        let Some(image) = cache.composite.channels.get(&channel) else {
+            for pixel in out.as_chunks_mut::<4>().0 {
+                *pixel = default_pixel;
+            }
+            return Some(out);
+        };
+
+        let components = channel.components();
+        let row_bytes = columns as usize * 4;
+        out.par_chunks_exact_mut(row_bytes).enumerate().for_each(|(y, row)| {
+            let sy = (y as u64 * u64::from(height) / u64::from(rows)) as u32;
+            let ty = sy / TILE;
+            let mut cached_tx = u32::MAX;
+            let mut cached_tile: Option<&[u16]> = None;
+
+            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let sx = (x as u64 * u64::from(width) / u64::from(columns)) as u32;
+                let tx = sx / TILE;
+                if tx != cached_tx {
+                    cached_tx = tx;
+                    cached_tile = image.tile(tx, ty);
+                }
+                let Some(tile) = cached_tile else {
+                    *pixel = default_pixel;
+                    continue;
+                };
+
+                let offset = ((sy % TILE) * TILE + (sx % TILE)) as usize * components;
+                let value = if components == 3 {
+                    [
+                        texturecraft_compose::store::decode(kind, tile.get(offset).copied().unwrap_or(0)),
+                        texturecraft_compose::store::decode(kind, tile.get(offset + 1).copied().unwrap_or(0)),
+                        texturecraft_compose::store::decode(kind, tile.get(offset + 2).copied().unwrap_or(0)),
+                    ]
+                } else {
+                    [texturecraft_compose::store::decode(kind, tile.get(offset).copied().unwrap_or(0)); 3]
+                };
+                *pixel = encode_channel_view_pixel(kind, value);
+            }
+        });
+        Some(out)
+    }
+
     /// Mask values at texture-set coordinates in request order; None without an enabled mask
     /// Uncovered and out-of-range texels read zero; neighbourhood filters also read surrounding texels
     pub fn mask_at(&self, id: LayerId, texels: &[(u32, u32)]) -> Option<Vec<f32>> {
@@ -1806,6 +1901,28 @@ impl Session {
             })
             .sum();
         Memory { pixels: self.doc.pixels.bytes(), composites, cache: self.caches.iter().map(|c| c.below.bytes()).sum(), geometry }
+    }
+}
+
+/// Encode a decoded channel sample for the unlit `t_aux` display pass (which shows bytes verbatim)
+fn encode_channel_view_pixel(kind: texturecraft_core::ChannelKind, value: [f32; 3]) -> [u8; 4] {
+    let byte = |component: f32| (component.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    match kind {
+        texturecraft_core::ChannelKind::Color => [
+            byte(texturecraft_texel::linear_to_srgb(value[0].clamp(0.0, 1.0))),
+            byte(texturecraft_texel::linear_to_srgb(value[1].clamp(0.0, 1.0))),
+            byte(texturecraft_texel::linear_to_srgb(value[2].clamp(0.0, 1.0))),
+            u8::MAX,
+        ],
+        texturecraft_core::ChannelKind::NormalMap => [byte(value[0]), byte(value[1]), byte(value[2]), u8::MAX],
+        texturecraft_core::ChannelKind::Scalar => {
+            let gray = byte(value[0]);
+            [gray, gray, gray, u8::MAX]
+        }
+        texturecraft_core::ChannelKind::Signed => {
+            let gray = byte(value[0] * 0.5 + 0.5);
+            [gray, gray, gray, u8::MAX]
+        }
     }
 }
 

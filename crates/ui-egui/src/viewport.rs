@@ -47,7 +47,7 @@ pub fn set_focus_picking(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(focus_pick_id(), on));
 }
 
-/// What the views' aux texture shows: the quick mask being edited, a mesh map, the image a pending ID pick reads instead of the ID mesh map, or a mask
+/// What the views' aux texture shows: the quick mask being edited, a mesh map, the image a pending ID pick reads instead of the ID mesh map, a mask, an image, or an unshaded channel
 fn aux_view(app: &TextureCraftApp) -> Option<crate::gpu::AuxView> {
     match (app.session.view, app.picking_id_color) {
         _ if quick_mask_shown(app) => Some(crate::gpu::AuxView::QuickMask),
@@ -55,6 +55,7 @@ fn aux_view(app: &TextureCraftApp) -> Option<crate::gpu::AuxView> {
         (ViewMode::MeshMap(map), _) => Some(crate::gpu::AuxView::MeshMap(map)),
         (ViewMode::Mask(id), _) => Some(crate::gpu::AuxView::Mask(id)),
         (ViewMode::Image, _) => Some(crate::gpu::AuxView::Image),
+        (ViewMode::Channel(channel), _) if !channel.is_shaded() => Some(crate::gpu::AuxView::Channel(channel)),
         _ if app.ui.mode == crate::state::Mode::Baking && app.ui.bake_visualization.bent_normal_shown() => {
             Some(crate::gpu::AuxView::MeshMap(BakedMap::BentNormal))
         }
@@ -386,8 +387,8 @@ fn shade(app: &TextureCraftApp) -> Shade {
     let (view_mode, channel) = match app.session.view {
         _ if quick_mask_shown(app) => (VIEW_MODE_AUX_TEXTURE, 0),
         ViewMode::Material => (VIEW_MODE_MATERIAL, 0),
-        ViewMode::Channel(selected_channel) => (VIEW_MODE_CHANNEL, selected_channel.index() as u32),
-        ViewMode::MeshMap(_) | ViewMode::Mask(_) | ViewMode::Image => (VIEW_MODE_AUX_TEXTURE, 0),
+        ViewMode::Channel(selected_channel) if selected_channel.is_shaded() => (VIEW_MODE_CHANNEL, selected_channel.index() as u32),
+        ViewMode::Channel(_) | ViewMode::MeshMap(_) | ViewMode::Mask(_) | ViewMode::Image => (VIEW_MODE_AUX_TEXTURE, 0),
         ViewMode::UvChecker => (VIEW_MODE_UV_CHECKER, 0),
         ViewMode::NormalHeightMesh => (VIEW_MODE_NORMAL_HEIGHT_MESH, 0),
     };
