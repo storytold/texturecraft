@@ -133,6 +133,24 @@ opt-level = 2
 debug = false
 
 [profile.dev]
+opt-level = 0
+
+[profile.dev.package.texturecraft-render]
+opt-level = 1
+
+[profile.dev.package.texturecraft-paint]
+opt-level = 1
+
+[profile.dev.package.texturecraft-texel]
+opt-level = 1
+
+[profile.dev.package.texturecraft-bake]
+opt-level = 1
+
+[profile.dev.package.texturecraft-compose]
+opt-level = 1
+
+[profile.dev.package.texturecraft-geom]
 opt-level = 1
 debug = "line-tables-only"
 
