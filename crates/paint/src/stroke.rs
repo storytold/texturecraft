@@ -218,13 +218,9 @@ pub fn uv_stamp_frame(mesh: &Mesh, camera: &OrbitCamera, hit: &SurfaceHit, angle
     tilted_frame(hit.nrm, surface_tangent(hit.nrm, up), angle_degrees.to_radians(), uv.is_some_and(|frame| frame.mirrored))
 }
 
-/// Move a stamp frame through a symmetry transform, keeping the source frame's handedness
+/// Transform each stamp axis so a symmetry copy samples the source alpha at corresponding points
 pub fn symmetry_stamp_frame(frame: Mat3, transform: Mat3) -> Mat3 {
-    let tangent = transform * frame.x_axis;
-    let normal = transform * frame.z_axis;
-    let bitangent = normal.cross(tangent);
-    let bitangent = if frame.determinant() < 0.0 { -bitangent } else { bitangent };
-    Mat3::from_cols(tangent, bitangent, normal)
+    transform * frame
 }
 
 impl Stroke {
@@ -946,7 +942,7 @@ mod tests {
     }
 
     #[test]
-    fn a_double_mirror_keeps_the_alpha_of_a_mirrored_uv_stamp() {
+    fn symmetry_copies_keep_the_alpha_at_reflected_points_on_a_mirrored_uv_stamp() {
         use crate::brush::{BrushAlpha, Shape};
 
         let mut mesh = primitives::plane(2.0, 1);
@@ -955,29 +951,35 @@ mod tests {
         let camera = OrbitCamera::default();
         let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::splat(400.0) };
         let params = crate::AlphaParams { size_x: 0.75, size_y: 0.25, rotation: 30.0, ..Default::default() };
-        let brush = BrushSettings {
+        let mut brush = BrushSettings {
             alignment: Alignment::Uv,
             angle: 20.0,
             alpha: BrushAlpha::Square,
             alpha_params: params,
             hardness: 1.0,
-            symmetry: crate::Symmetry { x: true, z: true, ..Default::default() },
+            symmetry: crate::Symmetry { x: true, ..Default::default() },
             ..Default::default()
         };
-        let mut stroke = Stroke::new(&brush, &mesh);
         let hit = SurfaceHit { pos: Vec3::new(0.25, 0.0, 0.25), nrm: Vec3::Y, tri: 0, uv: Vec2::splat(0.5), material: 0, screen: Vec2::splat(200.0) };
-        let stamps = stroke.add_surface(&ctx, hit, 1.0);
-        let map = Mat3::from_diagonal(Vec3::new(-1.0, 1.0, -1.0));
-        let source = stamps[0];
-        let copy = stamps.iter().find(|stamp| stamp.source.is_some_and(|source| source.to_source == map)).unwrap();
-        let (sin, cos) = params.rotation.to_radians().sin_cos();
-        let offset = source.tangent * (0.6 * cos) + source.bitangent * (0.6 * sin);
         let shape = Shape::new(brush.alpha, None, None, params);
         let sample = |stamp: &Stamp, offset: Vec3| shape.sample(stamp.tangent.dot(offset), stamp.bitangent.dot(offset), stamp.hardness, stamp.seed);
+        let (sin, cos) = params.rotation.to_radians().sin_cos();
 
-        assert!(source.normal.cross(source.tangent).dot(source.bitangent) < 0.0);
-        assert!(sample(&source, offset) > 0.9, "the source dab reaches the point on its long axis");
-        assert!((sample(copy, map * offset) - sample(&source, offset)).abs() < 1e-5, "the copy paints the corresponding point");
+        for mirror_z in [false, true] {
+            brush.symmetry.z = mirror_z;
+            let mut stroke = Stroke::new(&brush, &mesh);
+            let stamps = stroke.add_surface(&ctx, hit, 1.0);
+            let source = stamps[0];
+            let offset = source.tangent * (0.6 * cos) + source.bitangent * (0.6 * sin);
+            let alpha = sample(&source, offset);
+
+            assert!(source.normal.cross(source.tangent).dot(source.bitangent) < 0.0);
+            assert!(alpha > 0.9, "the source dab reaches the point on its long axis");
+            for map in brush.symmetry.transforms().into_iter().skip(1) {
+                let copy = stamps.iter().find(|stamp| stamp.source.is_some_and(|source| source.to_source == map.transpose())).unwrap();
+                assert!((sample(copy, map * offset) - alpha).abs() < 1e-5, "the copy paints the corresponding point under {map:?}");
+            }
+        }
     }
 
     #[test]
