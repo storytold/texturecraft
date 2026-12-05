@@ -38,6 +38,11 @@ const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
 /// Limit CPU-side storage for projected color to one readback batch.
 const PROJECTION_READBACK_BATCH: usize = 128;
 
+enum PaintDestination {
+    Existing(PaintTarget),
+    NewMaskEffect { layer: LayerId, before: Option<usize> },
+}
+
 impl Session {
     pub fn pick(&self, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
         let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport };
@@ -65,6 +70,21 @@ impl Session {
     /// Resolve what a stroke on the selected layer paints into, creating the mask paint effect
     /// when painting a mask. Must run inside the stroke's history snapshot.
     fn paint_target(&mut self) -> Result<PaintTarget> {
+        match self.paint_destination()? {
+            PaintDestination::Existing(target) => Ok(target),
+            PaintDestination::NewMaskEffect { layer, before } => {
+                let effect = self.doc.project.alloc_id();
+                let mask = self.doc.project.layer_mut(layer)?.mask.get_or_insert_with(|| Mask::new(MaskBackground::Black));
+                mask.effects.insert(before.unwrap_or(mask.effects.len()), Effect::new(effect, EffectKind::Paint));
+                Ok(PaintTarget::Mask(effect))
+            }
+        }
+    }
+
+    /// Resolve the pixels a new paint operation will write without creating its mask effect.
+    fn paint_destination(&self) -> Result<PaintDestination> {
+        use PaintDestination::{Existing, NewMaskEffect};
+
         let id = self.selected_layer().ok_or_else(|| EngineError::Other("select a layer to paint on".into()))?;
 
         // Painting an instance paints its source unless its own mask overrides the mask
@@ -74,41 +94,33 @@ impl Session {
             StackTarget::Content => {
                 let l = self.doc.project.layer(id)?;
                 if matches!(l.kind, LayerKind::Paint) {
-                    Ok(PaintTarget::Layer(id))
+                    Ok(Existing(PaintTarget::Layer(id)))
                 } else {
                     Err(EngineError::Other(format!("\"{}\" is a {} layer: paint on a paint layer or on its mask", l.name, l.kind.name())))
                 }
             }
             StackTarget::Effect(e) => match self.doc.project.effect(e) {
-                // Content paint effects hold channel pixels like a paint layer
-                Some((owner, eff)) if matches!(eff.kind, EffectKind::Paint) => {
+                // Content paint effects hold channel pixels like a paint layer. Path sublayers
+                // are painted only from their stored paths.
+                Some((owner, eff)) if matches!(eff.kind, EffectKind::Paint) || (self.painting_paths && matches!(eff.kind, EffectKind::Path(_))) => {
                     let content = self.doc.project.layer(owner)?.content_effects.iter().any(|x| x.id == e);
-                    Ok(if content { PaintTarget::Layer(e) } else { PaintTarget::Mask(e) })
-                }
-
-                // Path sublayers are painted only from their stored paths
-                Some((owner, eff)) if matches!(eff.kind, EffectKind::Path(_)) && self.painting_paths => {
-                    let content = self.doc.project.layer(owner)?.content_effects.iter().any(|x| x.id == e);
-                    Ok(if content { PaintTarget::Layer(e) } else { PaintTarget::Mask(e) })
+                    Ok(Existing(if content { PaintTarget::Layer(e) } else { PaintTarget::Mask(e) }))
                 }
                 Some((_, eff)) if matches!(eff.kind, EffectKind::Path(_)) => {
                     Err(EngineError::Other("a path sublayer holds paths only: edit them with the Path tool, or paint on a paint sublayer".into()))
                 }
 
                 // Paint below a selected non-paint effect so new paint passes through it
-                Some((owner, _)) => self.paint_target_below(owner, e),
+                Some((owner, _)) => self.paint_destination_below(owner, e),
                 None => Err(EngineError::Other("the selected effect is not a paint effect".into())),
             },
             StackTarget::Mask => {
-                let eid = self.doc.project.alloc_id();
-                let layer = self.doc.project.layer_mut(id)?;
-                let mask = layer.mask.get_or_insert_with(|| Mask::new(MaskBackground::Black));
-                if let Some(top) = mask.effects.last().filter(|e| matches!(e.kind, EffectKind::Paint)) {
-                    return Ok(PaintTarget::Mask(top.id));
+                let layer = self.doc.project.layer(id)?;
+                if let Some(top) = layer.mask.as_ref().and_then(|mask| mask.effects.last()).filter(|e| matches!(e.kind, EffectKind::Paint)) {
+                    return Ok(Existing(PaintTarget::Mask(top.id)));
                 }
 
-                mask.effects.push(Effect::new(eid, EffectKind::Paint));
-                Ok(PaintTarget::Mask(eid))
+                Ok(NewMaskEffect { layer: id, before: None })
             }
         }
     }
@@ -129,16 +141,17 @@ impl Session {
     /// What a stroke paints while non-paint effect `effect` of layer `owner` is selected: the
     /// nearest paint effect below it in the same stack, else the paint layer's own pixels (for
     /// content) or a new paint effect inserted just below it (for a mask).
-    fn paint_target_below(&mut self, owner: LayerId, effect: LayerId) -> Result<PaintTarget> {
-        let eid = self.doc.project.alloc_id();
-        let layer = self.doc.project.layer_mut(owner)?;
+    fn paint_destination_below(&self, owner: LayerId, effect: LayerId) -> Result<PaintDestination> {
+        use PaintDestination::{Existing, NewMaskEffect};
+
+        let layer = self.doc.project.layer(owner)?;
         let below = |effects: &[Effect], at: usize| effects.get(..at).and_then(|b| b.iter().rev().find(|x| matches!(x.kind, EffectKind::Paint))).map(|x| x.id);
         if let Some(at) = layer.content_effects.iter().position(|x| x.id == effect) {
             if let Some(id) = below(&layer.content_effects, at) {
-                return Ok(PaintTarget::Layer(id));
+                return Ok(Existing(PaintTarget::Layer(id)));
             }
             return if matches!(layer.kind, LayerKind::Paint) {
-                Ok(PaintTarget::Layer(owner))
+                Ok(Existing(PaintTarget::Layer(owner)))
             } else {
                 Err(EngineError::Other(format!(
                     "\"{}\" is a {} layer: paint on a paint layer or on its mask (a filter changes what lies below it)",
@@ -147,13 +160,12 @@ impl Session {
                 )))
             };
         }
-        let mask = layer.mask.as_mut().ok_or_else(|| EngineError::Other("the selected effect is not a paint effect".into()))?;
+        let mask = layer.mask.as_ref().ok_or_else(|| EngineError::Other("the selected effect is not a paint effect".into()))?;
         let at = mask.effects.iter().position(|x| x.id == effect).ok_or_else(|| EngineError::Other("the selected effect is not a paint effect".into()))?;
         if let Some(id) = below(&mask.effects, at) {
-            return Ok(PaintTarget::Mask(id));
+            return Ok(Existing(PaintTarget::Mask(id)));
         }
-        mask.effects.insert(at, Effect::new(eid, EffectKind::Paint));
-        Ok(PaintTarget::Mask(eid))
+        Ok(NewMaskEffect { layer: owner, before: Some(at) })
     }
 
     /// The pattern of the brush's material (`tool.material`) as a pickup over the texture, for the
@@ -1549,8 +1561,23 @@ impl Session {
             return self.paint_fill(ts, canvas, gray);
         }
 
+        self.finish_stencil_stroke_before_fill()?;
         // Each fill is its own step, never merged into a box drag's step of the same label
         self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, gray))
+    }
+
+    /// A stencil switch previews paint on the target itself. Finish a stroke sharing the fill's
+    /// target before the fill takes its own history snapshot or writes into that preview.
+    pub(crate) fn finish_stencil_stroke_before_fill(&mut self) -> Result<()> {
+        if !self.quick_mask.editing
+            && let Some(stroke) = &self.stroke
+            && stroke.held_stencil.is_some()
+            && let Some(target) = stroke.target
+            && matches!(self.paint_destination(), Ok(PaintDestination::Existing(fill_target)) if fill_target == target)
+        {
+            self.end_stroke()?;
+        }
+        Ok(())
     }
 
     /// Paint a one-shot fill with the tool's material into the paint target, or into the quick mask while it is edited (no undo step)

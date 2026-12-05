@@ -606,6 +606,51 @@ fn a_fill_of_the_same_layer_survives_an_empty_stencil_stroke() {
 }
 
 #[test]
+fn a_same_layer_fill_keeps_its_pixels_and_undo_after_a_nonempty_stencil_stroke() {
+    for fill_after_settling in [false, true] {
+        let mut s = session();
+        execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+        let layer = s.selected_layer().unwrap();
+        paint_red(&mut s, 6.0);
+        let stencil = flat_stencil(&mut s, [255; 4]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let history = s.history_labels().len();
+        let stroke_end = Vec2::new(200.0, 200.0);
+        let fill = s.pick(Vec2::new(250.0, 200.0), s.viewport).unwrap().uv;
+        let is_blue = |s: &Session| {
+            let [r, _, b] = color_at_uv(s, fill.to_array());
+            b > 0.85 && r < 0.15
+        };
+
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(stroke_end, 1.0);
+        if fill_after_settling {
+            s.stroke_hold.ignore_stencil = true;
+            s.continue_stroke(stroke_end, 1.0);
+            assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the white stencil already settled paint");
+        }
+
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+        assert!(s.polygon_fill_uv(fill).unwrap() > 0);
+        s.stroke_hold.ignore_stencil = true;
+        s.continue_stroke(stroke_end, 1.0);
+        s.end_stroke().unwrap();
+        s.update();
+
+        assert!(is_blue(&s), "the fill outside the brush stroke survived (after settling: {fill_after_settling})");
+        assert!(red(color_at(&s, 190.0, 200.0)), "the stencil stroke also survived");
+        assert_eq!(s.history_labels().len(), history + 2, "the stroke and fill each get an undo step");
+
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        s.update();
+        assert!(!is_blue(&s), "the first undo removes the fill");
+        assert!(red(color_at(&s, 190.0, 200.0)), "the earlier stroke remains");
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        assert_eq!(layer_coverage(&s, layer, Channel::BaseColor), 0.0, "the second undo removes the stroke");
+    }
+}
+
+#[test]
 fn a_layer_added_during_a_cancelled_stroke_stays() {
     let mut s = session();
     paint_red(&mut s, 6.0);
