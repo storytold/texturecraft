@@ -8,8 +8,8 @@ use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::BakedMap;
-use texturecraft_engine::geom::glam::{Vec2, Vec3};
-use texturecraft_engine::paint::stamp_radius;
+use texturecraft_engine::geom::glam::{Mat3, Vec2, Vec3};
+use texturecraft_engine::paint::{Alignment, SurfaceHit, stamp_radius, stroke::uv_stamp_frame};
 use texturecraft_engine::{Session, Tool, ViewMode};
 use texturecraft_render::{Frame, SetHighlight, Shade, ViewKind};
 
@@ -1224,8 +1224,9 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         let brush = &app.session.tool.brush;
         let object_radius = brush.size * (bounds_max - bounds_min).length();
         let radius = stamp_radius(brush, object_radius, &app.session.mesh, &app.session.camera, &hit, 1.0);
-        brush_cursor(app, ui, rect, hit.pos, hit.nrm, radius);
-        symmetry_cursor = Some((hit.pos, hit.nrm, radius));
+        let cursor_frame = brush_cursor_frame(app, &hit);
+        brush_cursor(app, ui, rect, hit.pos, cursor_frame, radius);
+        symmetry_cursor = Some((hit.pos, cursor_frame, radius));
         if app.session.tool.tool == Tool::Clone
             && let Some(source) = app.session.clone_source_point(Some(hit.uv))
         {
@@ -2142,9 +2143,13 @@ fn cursor_is_circle(brush: &texturecraft_engine::paint::BrushSettings) -> bool {
 /// stamp center in a y-up frame in units of the stamp radius: the alpha's extent (Size X and Y), the
 /// squarer corners of a Round alpha with low roundness, then turned by the brush and alpha angles.
 fn cursor_outline(brush: &texturecraft_engine::paint::BrushSettings, scale: f32) -> Vec<Vec2> {
+    cursor_outline_at_angle(brush, scale, brush.angle)
+}
+
+fn cursor_outline_at_angle(brush: &texturecraft_engine::paint::BrushSettings, scale: f32, angle_degrees: f32) -> Vec<Vec2> {
     let params = brush.alpha_params;
     let roundness = cursor_roundness(brush);
-    let (sin, cos) = (brush.angle + params.rotation).to_radians().sin_cos();
+    let (sin, cos) = (angle_degrees + params.rotation).to_radians().sin_cos();
     (0..=CURSOR_OUTLINE_SEGMENTS)
         .map(|segment| {
             let angle = segment as f32 / CURSOR_OUTLINE_SEGMENTS as f32 * std::f32::consts::TAU;
@@ -2159,19 +2164,30 @@ fn cursor_outline(brush: &texturecraft_engine::paint::BrushSettings, scale: f32)
         .collect()
 }
 
-pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position: Vec3, normal: Vec3, radius: f32) {
+fn brush_cursor_frame(app: &TextureCraftApp, hit: &SurfaceHit) -> Mat3 {
     let brush = &app.session.tool.brush;
+    if brush.alignment == Alignment::Uv { uv_stamp_frame(&app.session.mesh, &app.session.camera, hit, brush.angle) } else { tangent_cursor_frame(app, hit.nrm) }
+}
 
-    // The stamp's frame as the stroke builds it: the camera's up direction seen along the surface
+/// The camera-based cursor frame used by the non-UV brush modes
+pub(crate) fn tangent_cursor_frame(app: &TextureCraftApp, normal: Vec3) -> Mat3 {
     let forward = app.session.camera.forward();
     let camera_up = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X).cross(forward);
     let up = (camera_up - normal * normal.dot(camera_up)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
     let tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
-    let bitangent = normal.cross(tangent);
+    Mat3::from_cols(tangent, normal.cross(tangent), normal)
+}
+
+fn world_cursor_outline(brush: &texturecraft_engine::paint::BrushSettings, frame: Mat3, scale: f32) -> impl Iterator<Item = Vec3> {
+    // The UV frame already includes the brush angle, even on a mirrored UV island
+    let angle = if brush.alignment == Alignment::Uv { 0.0 } else { brush.angle };
+    cursor_outline_at_angle(brush, scale, angle).into_iter().map(move |local| frame.x_axis * local.x + frame.y_axis * local.y)
+}
+
+pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position: Vec3, frame: Mat3, radius: f32) {
+    let brush = &app.session.tool.brush;
     let to_screen = |point: Vec3| project(app, rect, point);
-    let ring = |scale: f32| -> Vec<Pos2> {
-        cursor_outline(brush, scale).into_iter().filter_map(|local| to_screen(position + (tangent * local.x + bitangent * local.y) * radius)).collect()
-    };
+    let ring = |scale: f32| -> Vec<Pos2> { world_cursor_outline(brush, frame, scale).filter_map(|offset| to_screen(position + offset * radius)).collect() };
     let outline = ring(1.0);
 
     let painter = ui.painter_at(rect);
@@ -2943,6 +2959,40 @@ mod tests {
 
         let star = BrushSettings { alpha: BrushAlpha::Star, ..square };
         assert!(cursor_outline(&star, 1.0).iter().all(|point| (point.length() - 1.0).abs() < 1e-3), "only the Round alpha has a roundness");
+    }
+
+    #[test]
+    fn the_rotated_uv_cursor_uses_the_painted_stamps_axes() {
+        use texturecraft_engine::geom::primitives;
+        use texturecraft_engine::paint::{PickCtx, Stroke};
+
+        let mut mesh = primitives::plane(2.0, 1);
+        mesh.uvs.iter_mut().for_each(|uv| *uv = Vec2::new(1.0 - uv.y, uv.x));
+        let session = Session::new_project("Rotated UV", mesh, "builtin:plane", None, 128).unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .build_eframe(|context| TextureCraftApp::new(context, session));
+        let app = harness.state_mut();
+        app.session.camera.set_angles(0.0, 1.4);
+        app.session.tool.brush = BrushSettings {
+            alignment: Alignment::Uv,
+            angle: 25.0,
+            alpha_params: AlphaParams { size_x: 0.75, size_y: 0.25, rotation: 15.0, ..Default::default() },
+            ..Default::default()
+        };
+        let brush = &app.session.tool.brush;
+        let hit = SurfaceHit { pos: Vec3::ZERO, nrm: Vec3::Y, tri: 0, uv: Vec2::splat(0.5), material: 0, screen: Vec2::splat(200.0) };
+        let ctx = PickCtx { mesh: &app.session.mesh, bvh: &app.session.bvh, camera: &app.session.camera, viewport: Vec2::splat(400.0) };
+        let stamp = Stroke::new(brush, &app.session.mesh).add_surface(&ctx, hit, 1.0)[0];
+
+        let frame = brush_cursor_frame(app, &hit);
+        let long_end = world_cursor_outline(brush, frame, 1.0).next().unwrap();
+        let (sin, cos) = brush.alpha_params.rotation.to_radians().sin_cos();
+        let painted_long_end = (stamp.tangent * cos + stamp.bitangent * sin) * brush.alpha_params.size_x;
+
+        assert!(long_end.abs_diff_eq(painted_long_end, 1e-5), "{long_end:?} must match {painted_long_end:?}");
+        let camera_end = world_cursor_outline(brush, tangent_cursor_frame(app, hit.nrm), 1.0).next().unwrap();
+        assert!(camera_end.distance(painted_long_end) > 0.4, "a camera-oriented cursor would miss the rotated footprint");
     }
 
     #[test]

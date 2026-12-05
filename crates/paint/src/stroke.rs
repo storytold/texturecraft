@@ -137,6 +137,8 @@ pub struct Stroke {
     pub radius: f32,
     center: Vec3,
     last: Option<SurfaceHit>,
+    /// The last Texture dab's unjittered hit, sized again at the current pen pressure.
+    last_texture_stamp: Option<SurfaceHit>,
     distance_since_stamp: f32,
     lazy: Option<Vec2>,
     count: u32,
@@ -146,6 +148,9 @@ pub struct Stroke {
     /// Every stamp emitted so far (for replay, inspect and tests).
     pub stamps: Vec<Stamp>,
 }
+
+const MIN_STEP_WORLD: f32 = 1e-6;
+const SNAP_RADIUS_MULTIPLIER: f32 = 2.0;
 
 /// Distances along a segment of length `len` at which stamps sit: `first`, then every `step`, up to
 /// the end. Every stamp of a long segment is yielded; the walk only ends early where a step no
@@ -188,6 +193,40 @@ fn uv_frame(mesh: &Mesh, triangle: u32, normal: Vec3) -> Option<UvFrame> {
     Some(UvFrame { up, mirrored })
 }
 
+fn camera_up(forward: Vec3) -> Vec3 {
+    forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X).cross(forward)
+}
+
+fn surface_tangent(normal: Vec3, up_source: Vec3) -> Vec3 {
+    let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+    up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector())
+}
+
+fn tilted_frame(normal: Vec3, unturned_tangent: Vec3, angle_radians: f32, mirrored: bool) -> Mat3 {
+    // The flip and reverse turn keep the stamp pointing the same way in texture space
+    let turn = Quat::from_axis_angle(normal, if mirrored { -angle_radians } else { angle_radians });
+    let turned_tangent = turn * unturned_tangent;
+    let bitangent = normal.cross(turned_tangent);
+    let tangent = if mirrored { -turned_tangent } else { turned_tangent };
+    Mat3::from_cols(tangent, bitangent, normal)
+}
+
+/// Tangent, bitangent and normal of a stationary UV-aligned stamp, before jitter and path following
+pub fn uv_stamp_frame(mesh: &Mesh, camera: &OrbitCamera, hit: &SurfaceHit, angle_degrees: f32) -> Mat3 {
+    let uv = uv_frame(mesh, hit.tri, hit.nrm);
+    let up = uv.as_ref().map_or_else(|| camera_up(camera.forward()), |frame| frame.up);
+    tilted_frame(hit.nrm, surface_tangent(hit.nrm, up), angle_degrees.to_radians(), uv.is_some_and(|frame| frame.mirrored))
+}
+
+/// Move a stamp frame through a symmetry transform, keeping the source frame's handedness
+pub fn symmetry_stamp_frame(frame: Mat3, transform: Mat3) -> Mat3 {
+    let tangent = transform * frame.x_axis;
+    let normal = transform * frame.z_axis;
+    let bitangent = normal.cross(tangent);
+    let bitangent = if frame.determinant() < 0.0 { -bitangent } else { bitangent };
+    Mat3::from_cols(tangent, bitangent, normal)
+}
+
 impl Stroke {
     pub fn new(settings: &BrushSettings, mesh: &Mesh) -> Stroke {
         let s = settings.sanitized();
@@ -198,6 +237,7 @@ impl Stroke {
             settings: s,
             center: (lo + hi) * 0.5,
             last: None,
+            last_texture_stamp: None,
             distance_since_stamp: 0.0,
             lazy: None,
             count: 0,
@@ -285,7 +325,6 @@ impl Stroke {
         const MAX_SUBDIVISION_DEPTH: u32 = 4;
         const MAX_SUBDIVISIONS: u32 = 64;
         const SUBDIVIDE_RADIUS_MULTIPLIER: f32 = 4.0;
-        const SNAP_RADIUS_MULTIPLIER: f32 = 2.0;
 
         let Some(hit) = pick(ctx, screen) else {
             self.last = None;
@@ -307,14 +346,7 @@ impl Stroke {
             }
         }
 
-        self.advance(
-            ctx,
-            hit,
-            (radius, pressure),
-            stamps,
-            |point| to_screen(ctx, point).and_then(|screen| pick(ctx, screen)).filter(|hit| hit.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER),
-            false,
-        );
+        self.advance(ctx, hit, (radius, pressure), stamps, |point| to_screen(ctx, point).and_then(|screen| pick(ctx, screen)), false);
     }
 
     /// Stamp every spacing step from the last hit to `hit`, each snapped to the surface by
@@ -328,30 +360,45 @@ impl Stroke {
         snap: impl Fn(Vec3) -> Option<SurfaceHit>,
         hidden: bool,
     ) {
-        const MIN_STEP_WORLD: f32 = 1e-6;
         const MIN_MOVEMENT_WORLD: f32 = 1e-9;
 
         let Some(last) = self.last else {
             out.push(self.stamp(ctx, &hit, radius, hidden));
             self.last = Some(hit);
+            self.last_texture_stamp = (self.settings.size_space == SizeSpace::Texture).then_some(hit);
             self.distance_since_stamp = 0.0;
             return;
         };
 
         let segment = hit.pos - last.pos;
         let length = segment.length();
-        if length < MIN_MOVEMENT_WORLD {
+        if !length.is_finite() || length < MIN_MOVEMENT_WORLD {
+            return;
+        }
+
+        self.last_direction = Some(segment / length);
+        self.last = Some(hit);
+        if self.settings.size_space == SizeSpace::Texture {
+            let sample = |stroke: &Self, offset: f32| {
+                if offset == 0.0 {
+                    return (last, stroke.radius_at(ctx, &last, pressure));
+                }
+                if offset == length {
+                    return (hit, radius);
+                }
+                let point = last.pos + segment * (offset / length);
+                if let Some(surface) = snap(point).filter(|surface| hidden || surface.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER) {
+                    return (surface, stroke.radius_at(ctx, &surface, pressure));
+                }
+                (SurfaceHit { pos: point, ..hit }, radius)
+            };
+            self.advance_texture(ctx, (length, radius, pressure), last, out, sample, hidden);
             return;
         }
 
         let step = (self.settings.spacing * 2.0 * radius).max(MIN_STEP_WORLD);
-        self.last_direction = Some(segment / length);
-
         let first = step - self.distance_since_stamp;
-        let first = if self.settings.size_space == SizeSpace::Texture {
-            // A step shrunk at a UV density seam stamps at the previous hit, never behind it
-            first.max(0.0)
-        } else if first < 0.0 {
+        let first = if first < 0.0 {
             // A walk that ended early can carry more than one step of distance into the next segment
             first.rem_euclid(step)
         } else {
@@ -361,16 +408,82 @@ impl Stroke {
         let mut last_stamp = first - step;
         for offset in stamp_distances(first, length, step) {
             let point = last.pos + segment * (offset / length);
-            let surface = snap(point).unwrap_or(SurfaceHit { pos: point, ..hit });
-
-            // A texture size follows the stamp's own triangle, whose UV density can differ from the pointer's
-            let own_radius = if self.settings.size_space == SizeSpace::Texture { self.radius_at(ctx, &surface, pressure) } else { radius };
-            out.push(self.stamp(ctx, &surface, own_radius, hidden));
+            let surface = snap(point)
+                .filter(|surface| hidden || surface.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER)
+                .unwrap_or(SurfaceHit { pos: point, ..hit });
+            out.push(self.stamp(ctx, &surface, radius, hidden));
             last_stamp = offset;
         }
 
         self.distance_since_stamp = length - last_stamp;
-        self.last = Some(hit);
+    }
+
+    fn advance_texture(
+        &mut self,
+        ctx: &PickCtx,
+        (length, end_radius, pressure): (f32, f32, f32),
+        start: SurfaceHit,
+        out: &mut Vec<Stamp>,
+        sample: impl Fn(&Self, f32) -> (SurfaceHit, f32),
+        hidden: bool,
+    ) {
+        const SEAM_REFINEMENTS: usize = 12;
+
+        let spacing = self.settings.spacing;
+        let mut previous_radius = self.radius_at(ctx, &self.last_texture_stamp.unwrap_or(start), pressure);
+        let mut walked = 0.0;
+        let mut carried = self.distance_since_stamp;
+        loop {
+            let next_offset = |radii: f32| walked + ((spacing * radii).max(MIN_STEP_WORLD) - carried).max(0.0);
+            let nominal = next_offset(2.0 * previous_radius);
+            if nominal > length && end_radius >= previous_radius {
+                break;
+            }
+
+            let mut offset = nominal.min(length);
+            let mut candidate = sample(self, offset);
+            if candidate.1 < previous_radius {
+                // The smaller dab may not reach back to the last one. Allow a shorter gap based on both radii.
+                let mut lower = next_offset(previous_radius + candidate.1);
+                if lower > offset {
+                    break;
+                }
+                // Try the shorter interval directly. If it crosses back to the large side,
+                // refine the bracket between that point and the known valid smaller dab.
+                let mut probe = lower;
+                for _ in 0..=SEAM_REFINEMENTS {
+                    if probe >= offset {
+                        break;
+                    }
+                    let earlier = sample(self, probe);
+                    if probe >= next_offset(previous_radius + earlier.1) {
+                        offset = probe;
+                        candidate = earlier;
+                    } else {
+                        lower = probe;
+                    }
+                    let midpoint = lower.midpoint(offset);
+                    if midpoint <= lower {
+                        break;
+                    }
+                    probe = midpoint;
+                }
+            } else if nominal > length {
+                break;
+            }
+
+            if offset <= walked && carried == 0.0 {
+                break;
+            }
+            let (surface, radius) = candidate;
+            out.push(self.stamp(ctx, &surface, radius, hidden));
+            self.last_texture_stamp = Some(surface);
+            previous_radius = radius;
+            walked = offset;
+            carried = 0.0;
+        }
+
+        self.distance_since_stamp = carried + (length - walked);
     }
 
     /// The next stamp at `hit`: oriented to the surface or the camera, then jittered
@@ -395,28 +508,18 @@ impl Stroke {
             Alignment::Camera => -forward,
             Alignment::Planar => *self.plane_normal.get_or_insert(hit.nrm),
         };
-        let camera_up = {
-            let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
-            right.cross(forward)
-        };
         let uv_frame = match settings.alignment {
             Alignment::Uv => uv_frame(ctx.mesh, hit.tri, normal),
             Alignment::Tangent | Alignment::Camera | Alignment::Planar => None,
         };
-        let base_up = uv_frame.as_ref().map_or(camera_up, |frame| frame.up);
+        let base_up = uv_frame.as_ref().map_or_else(|| camera_up(forward), |frame| frame.up);
         let up_source = if settings.follow_path { self.last_direction.unwrap_or(base_up) } else { base_up };
-        let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
-        let unturned_tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+        let unturned_tangent = surface_tangent(normal, up_source);
 
         // Jitter: angle, size, position and flow
         let angle = (settings.angle + jitter(JITTER_ANGLE, settings.jitter_angle) * HALF_TURN_DEGREES).to_radians();
-        let mirrored = uv_frame.is_some_and(|frame| frame.mirrored);
-
-        // A mirrored UV island shows the stamp mirrored in the texture: flip its frame and turn so the 2D view shows it as on any other island
-        let turn = Quat::from_axis_angle(normal, if mirrored { -angle } else { angle });
-        let turned_tangent = turn * unturned_tangent;
-        let bitangent = normal.cross(turned_tangent);
-        let tangent = if mirrored { -turned_tangent } else { turned_tangent };
+        let frame = tilted_frame(normal, unturned_tangent, angle, uv_frame.is_some_and(|frame| frame.mirrored));
+        let (tangent, bitangent) = (frame.x_axis, frame.y_axis);
         let jittered_radius = radius * (1.0 + jitter(JITTER_SIZE, settings.jitter_size)).max(MIN_JITTERED_SIZE);
         let offset = match settings.jitter_axis {
             JitterAxis::Both => tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, 1.0),
@@ -453,12 +556,19 @@ impl Stroke {
         let origin = symmetry.origin(self.center);
         let mut copies = Vec::new();
         let mut maps = Vec::new();
+        let frame = Mat3::from_cols(stamp.tangent, stamp.bitangent, stamp.normal);
         for sign in symmetry.mirror_signs().skip(1) {
-            let normal = stamp.normal * sign;
-            let tangent = stamp.tangent * sign;
             let map = Mat3::from_diagonal(sign);
+            let copy_frame = symmetry_stamp_frame(frame, map);
             let source = Some(StampSource { origin, to_source: map.transpose() });
-            copies.push(Stamp { center: origin + (stamp.center - origin) * sign, normal, tangent, bitangent: normal.cross(tangent), source, ..*stamp });
+            copies.push(Stamp {
+                center: origin + (stamp.center - origin) * sign,
+                normal: copy_frame.z_axis,
+                tangent: copy_frame.x_axis,
+                bitangent: copy_frame.y_axis,
+                source,
+                ..*stamp
+            });
             maps.push(map);
         }
 
@@ -836,6 +946,41 @@ mod tests {
     }
 
     #[test]
+    fn a_double_mirror_keeps_the_alpha_of_a_mirrored_uv_stamp() {
+        use crate::brush::{BrushAlpha, Shape};
+
+        let mut mesh = primitives::plane(2.0, 1);
+        mesh.uvs.iter_mut().for_each(|uv| uv.x = 1.0 - uv.x);
+        let bvh = Bvh::new(&mesh);
+        let camera = OrbitCamera::default();
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::splat(400.0) };
+        let params = crate::AlphaParams { size_x: 0.75, size_y: 0.25, rotation: 30.0, ..Default::default() };
+        let brush = BrushSettings {
+            alignment: Alignment::Uv,
+            angle: 20.0,
+            alpha: BrushAlpha::Square,
+            alpha_params: params,
+            hardness: 1.0,
+            symmetry: crate::Symmetry { x: true, z: true, ..Default::default() },
+            ..Default::default()
+        };
+        let mut stroke = Stroke::new(&brush, &mesh);
+        let hit = SurfaceHit { pos: Vec3::new(0.25, 0.0, 0.25), nrm: Vec3::Y, tri: 0, uv: Vec2::splat(0.5), material: 0, screen: Vec2::splat(200.0) };
+        let stamps = stroke.add_surface(&ctx, hit, 1.0);
+        let map = Mat3::from_diagonal(Vec3::new(-1.0, 1.0, -1.0));
+        let source = stamps[0];
+        let copy = stamps.iter().find(|stamp| stamp.source.is_some_and(|source| source.to_source == map)).unwrap();
+        let (sin, cos) = params.rotation.to_radians().sin_cos();
+        let offset = source.tangent * (0.6 * cos) + source.bitangent * (0.6 * sin);
+        let shape = Shape::new(brush.alpha, None, None, params);
+        let sample = |stamp: &Stamp, offset: Vec3| shape.sample(stamp.tangent.dot(offset), stamp.bitangent.dot(offset), stamp.hardness, stamp.seed);
+
+        assert!(source.normal.cross(source.tangent).dot(source.bitangent) < 0.0);
+        assert!(sample(&source, offset) > 0.9, "the source dab reaches the point on its long axis");
+        assert!((sample(copy, map * offset) - sample(&source, offset)).abs() < 1e-5, "the copy paints the corresponding point");
+    }
+
+    #[test]
     fn a_zero_angle_span_paints_no_radial_copies() {
         let (mesh, bvh, camera) = ctx_parts();
         let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
@@ -996,6 +1141,59 @@ mod tests {
 
         assert!(!stamps.is_empty());
         assert!(stamps.iter().all(|stamp| stamp.center.x >= previous_hit_x - 1e-5), "previous hit at {previous_hit_x}, stamps {stamps:?}");
+    }
+
+    #[test]
+    fn texture_spacing_uses_the_local_diameter_on_both_sides_of_a_seam() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::splat(400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, spacing: 0.25, ..BrushSettings::default() };
+        let walk = |points: &[f32]| {
+            let mut stroke = Stroke::new(&settings, &mesh);
+            for &x in points {
+                stroke.add(&ctx, seam_screen(&camera, viewport, x), 1.0);
+            }
+            stroke.stamps
+        };
+
+        for points in [[-0.033, -0.024, 0.023, 0.03], [0.063, 0.039, -0.017, -0.03]] {
+            let direct = walk(&[points[0], points[3]]);
+            let split = walk(&points);
+            let direction = (points[3] - points[0]).signum();
+            assert_eq!(direct.len(), split.len());
+            let centers = |stamps: &[Stamp]| stamps.iter().map(|stamp| stamp.center.x).collect::<Vec<_>>();
+            assert!(
+                direct.iter().zip(&split).all(|(direct, split)| (direct.center.x - split.center.x).abs() < 2e-5),
+                "{points:?}: direct {:?}, split {:?}",
+                centers(&direct),
+                centers(&split),
+            );
+
+            for side in [-1.0, 1.0] {
+                let same_side: Vec<_> = direct.iter().filter(|stamp| stamp.center.x * side > 0.0).collect();
+                assert!(same_side.len() >= 2, "side {side}: {direct:?}");
+                for pair in same_side.windows(2) {
+                    let distance = (pair[1].center.x - pair[0].center.x) * direction;
+                    let expected = 2.0 * pair[0].radius * settings.spacing;
+                    assert!((distance - expected).abs() < 2e-5, "distance {distance} vs {expected} on side {side}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn texture_spacing_shortens_the_first_interval_on_the_smaller_side_of_a_seam() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::splat(400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, spacing: 1.0, ..BrushSettings::default() };
+        let mut stroke = Stroke::new(&settings, &mesh);
+        let left = stroke.add(&ctx, seam_screen(&camera, viewport, -0.005), 1.0)[0];
+        let right = stroke.add(&ctx, seam_screen(&camera, viewport, 0.072), 1.0)[0];
+        assert!(left.center.x < 0.0 && right.center.x > 0.0);
+        let distance = left.center.distance(right.center);
+        assert!((distance - (left.radius + right.radius)).abs() < 2e-5, "distance {distance} for {left:?} and {right:?}");
     }
 
     #[test]
