@@ -11,13 +11,25 @@ mod placement;
 
 use placement::Placement;
 
+/// Image rows copied to the texture per queue write
+#[cfg(not(target_arch = "wasm32"))]
+const UPLOAD_ROWS_PER_WRITE: u32 = 64;
+
 #[derive(Clone, Debug)]
 pub struct GpuStencil {
     pub(crate) image: wgpu::TextureView,
     pub(crate) uniforms: wgpu::Buffer,
-    /// The Projection tool's stencil, whose colors are painted; any other stencil only shapes the stroke with its gray
+    /// The Projection tool paints the image's colors; any other tool paints through its gray
     pub(crate) colors: bool,
 }
+
+/// How the shader reads the image (`rotation_flags.w` in stencil_projection.wgsl)
+#[cfg(not(target_arch = "wasm32"))]
+const STENCIL_RAW: f32 = 0.0;
+#[cfg(not(target_arch = "wasm32"))]
+const STENCIL_SRGB: f32 = 1.0;
+#[cfg(not(target_arch = "wasm32"))]
+const STENCIL_MASK: f32 = 2.0;
 
 impl GpuStencil {
     fn from_placement(device: &wgpu::Device, image: wgpu::TextureView, placement: Placement, colors: bool) -> Self {
@@ -30,7 +42,7 @@ impl GpuStencil {
     }
 
     pub(crate) fn empty(device: &wgpu::Device) -> Self {
-        Self::from_placement(device, image_texture(device, 1, 1).create_view(&Default::default()), Placement::zeroed(), false)
+        Self::from_placement(device, image_texture(device, 1, 1).create_view(&Default::default()), Placement::zeroed(), true)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -41,19 +53,22 @@ impl GpuStencil {
 
         // Fold mesh normalization into the camera once per projection
         let world = Mat4::from_scale_rotation_translation(Vec3::splat(radius), texturecraft_geom::glam::Quat::IDENTITY, center);
-
-        // How `stencil_sample` reads the image: a Paint stencil's gray times alpha (2), or its colors, sRGB decoded (1) or as stored (0)
-        let reading = match (stencil.colors, stencil.image.srgb) {
-            (false, _) => 2.0,
-            (true, true) => 1.0,
-            (true, false) => 0.0,
-        };
         let placement = Placement {
             view_proj: (stencil.view_proj * world).to_cols_array_2d(),
             center_half: [x, y, w.max(1e-6), h.max(1e-6)],
-            rotation_flags: [sin, cos, u32::from(stencil.tile) as f32, reading],
+            rotation_flags: [sin, cos, u32::from(stencil.tile) as f32, read_mode(stencil)],
         };
         Self::from_placement(device, image, placement, stencil.colors)
+    }
+}
+
+/// A mask stencil reads the stored values; colors are linearized from sRGB images
+#[cfg(not(target_arch = "wasm32"))]
+fn read_mode(stencil: &Stencil) -> f32 {
+    match (stencil.colors, stencil.image.srgb) {
+        (false, _) => STENCIL_MASK,
+        (true, true) => STENCIL_SRGB,
+        (true, false) => STENCIL_RAW,
     }
 }
 
@@ -79,8 +94,8 @@ pub(crate) fn upload_image(device: &wgpu::Device, queue: &wgpu::Queue, image: &I
     }
 
     let texture = image_texture(device, width, height);
-    for top in (0..height).step_by(64) {
-        let rows = (height - top).min(64);
+    for top in (0..height).step_by(UPLOAD_ROWS_PER_WRITE as usize) {
+        let rows = (height - top).min(UPLOAD_ROWS_PER_WRITE);
         let first = top as usize * width as usize;
         let end = first + rows as usize * width as usize;
         let padded;

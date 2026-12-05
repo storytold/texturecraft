@@ -1,12 +1,13 @@
 // Shared by live material compositing and projected stroke commit
+// rotation_flags.w: how the image's colors are read
+const STENCIL_SRGB: f32 = 1.0;
+const STENCIL_MASK: f32 = 2.0;
+
 struct StencilProjection {
     view_proj: mat4x4<f32>,
     center_half: vec4<f32>,
     rotation_flags: vec4<f32>,
 }
-
-// compose's REC709_LUMINANCE_WEIGHTS, which Stencil::mask_world reads a Paint stencil's gray with
-const STENCIL_GRAY_WEIGHTS: vec3<f32> = vec3(0.2126, 0.7152, 0.0722);
 
 fn stencil_wrap(coordinate: i32, period: u32) -> i32 {
     let bits = bitcast<u32>(coordinate);
@@ -56,19 +57,19 @@ fn stencil_sample(image: texture_2d<f32>, placement: StencilProjection, position
     let top = a + (b - a) * f.x;
     let bottom = c + (e - c) * f.x;
     let rgba = top + (bottom - top) * f.y;
-
-    // A Paint stencil passes its stored gray (Rec. 709 weights) times its alpha, as the CPU's Stencil::mask_world
-    if placement.rotation_flags.w == 2.0 {
-        return vec4(0.0, 0.0, 0.0, clamp(dot(rgba.rgb, STENCIL_GRAY_WEIGHTS) * rgba.w, 0.0, 1.0));
-    }
-
     let alpha = clamp(rgba.w, 0.0, 1.0);
     if alpha == 0.0 {
         return vec4(0.0);
     }
 
+    // A mask stencil passes its stored gray times its alpha, like CPU `Stencil::mask_world`
+    if placement.rotation_flags.w == STENCIL_MASK {
+        let gray = dot(rgba.rgb, vec3(0.2126, 0.7152, 0.0722));
+        return vec4(rgba.rgb, clamp(gray * rgba.w, 0.0, 1.0));
+    }
+
     var color = rgba.rgb;
-    if placement.rotation_flags.w != 0.0 {
+    if placement.rotation_flags.w == STENCIL_SRGB {
         let srgb = clamp(color, vec3(0.0), vec3(1.0));
         color = select(pow((srgb + 0.055) / 1.055, vec3(2.4)), srgb / 12.92, srgb <= vec3(0.04045));
     }
