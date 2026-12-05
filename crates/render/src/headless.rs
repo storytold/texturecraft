@@ -24,7 +24,9 @@ pub struct Headless {
 /// (`high`, the default, `low` or `none`); the instance reads wgpu's other variables
 /// (`WGPU_BACKEND`, `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`, ...).
 pub fn adapter() -> Result<wgpu::Adapter, String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor.memory_budget_thresholds = crate::gpu_memory::instance_thresholds();
+    let instance = wgpu::Instance::new(descriptor);
     let power = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
     if let Ok(name) = std::env::var("WGPU_ADAPTER_NAME") {
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
@@ -32,6 +34,7 @@ pub fn adapter() -> Result<wgpu::Adapter, String> {
         if let Some(a) = pick_adapter(&infos, &name, power).and_then(|i| adapters.into_iter().nth(i)) {
             return Ok(a);
         }
+
         log::warn!("no GPU adapter matches WGPU_ADAPTER_NAME `{name}`; choosing by power preference");
     }
     pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: power, ..Default::default() }))
@@ -79,7 +82,9 @@ fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String
 }
 
 fn device_with_limits(adapter: &wgpu::Adapter, limits: wgpu::Limits) -> Result<(wgpu::Device, wgpu::Queue), String> {
-    let desc = wgpu::DeviceDescriptor { label: Some("tc_headless"), required_limits: limits, ..Default::default() };
+    // The pipeline cache where the adapter keeps one (Vulkan), as the desktop app asks for it
+    let required_features = adapter.features() & wgpu::Features::PIPELINE_CACHE;
+    let desc = wgpu::DeviceDescriptor { label: Some("tc_headless"), required_features, required_limits: limits, ..Default::default() };
     pollster::block_on(adapter.request_device(&desc)).map_err(|e| format!("no GPU device on {}: {e}", adapter.get_info().name))
 }
 
@@ -92,6 +97,17 @@ impl Headless {
         return Self::for_tests();
         #[allow(unreachable_code)]
         Self::with_limits(crate::device_limits)
+    }
+
+    /// A windowless compositor on a hardware adapter, matching the viewport's software and GL fallback
+    pub fn for_compositing() -> Result<Headless, String> {
+        let adapter = adapter()?;
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu || info.backend == wgpu::Backend::Gl {
+            return Err(format!("{} ({:?}) composites layers on the CPU", info.name, info.backend));
+        }
+
+        Self::from_adapter(adapter, crate::device_limits, None)
     }
 
     /// [`Headless::new`] for a test: the device lives in a turn of its own, so no two tests of

@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 chrono = { workspace = true }
+half = { workspace = true }
 texturecraft-core = { workspace = true }
 texturecraft-texel = { workspace = true }
 texturecraft-geom = { workspace = true }
@@ -19,6 +20,7 @@ texturecraft-bake = { workspace = true }
 texturecraft-formats = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true, features = ["rc"] }
+log = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 web-time = "1"

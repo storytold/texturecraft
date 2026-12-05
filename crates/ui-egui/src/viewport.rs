@@ -98,6 +98,8 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
         });
     app.ui.bake_paint_brush.on = bake_painting;
 
+    app.shader_compile = crate::shader_compile_notice::current(app);
+
     if !app.ui.hide_ui {
         crate::toolbar::paint_bar(app, ui);
     }
@@ -171,6 +173,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     sync.finish(app, ui, aux_view);
+    crate::shader_compile_notice::show(app, ui, full);
     crate::properties_popup::show(app, ui.ctx());
     crate::layer_pick_list::show(app, ui.ctx());
 
@@ -505,6 +508,7 @@ impl PendingSync {
             .zip(app.session.caches.get(app.session.ts()))
             .map(|(size, cache)| visible_uv_bounds(size, cache.size, app.ui.uv_zoom, app.ui.uv_pan, app.ui.uv_rotation));
         gpu.prefer_gpu_layers = app.ui.prefs.gpu_compositing;
+        gpu.memory_budget_mb = app.ui.prefs.gpu_memory_budget_mb;
         gpu.material_start_preview = app.ui.prefs.material_start_preview;
         let scene = gpu.sync_view(
             &mut app.session,
@@ -1425,20 +1429,27 @@ fn curve_on_screen(
     show: &impl Fn(&TextureCraftApp, Vec3) -> Option<Pos2>,
 ) -> ScreenCurve {
     if uv {
-        let Some(points) = path.points.iter().map(|p| show(app, *p)).collect::<Option<Vec<_>>>() else { return Vec::new() };
+        let Some(points) = path.points.iter().map(|point| show(app, *point)).collect::<Option<Vec<_>>>() else { return Vec::new() };
+
         return screen_segments(&points, &path.corners, path.closed)
             .into_iter()
             .map(|segment| segment.into_iter().map(|at| Some((at, true))).collect())
             .collect();
     }
 
-    let s = &app.session;
+    let session = &app.session;
     let surface = stored
-        .and_then(|(eid, index)| stored_surface(app, ui, eid, index))
-        .unwrap_or_else(|| Arc::new(s.path_surface_with_corners(&path.points, &path.corners, path.closed, s.camera, s.viewport)));
+        .and_then(|(effect, index)| stored_surface(app, ui, effect, index))
+        .unwrap_or_else(|| Arc::new(session.live_path_surface(path, session.camera, session.viewport)));
+
     surface
         .iter()
-        .map(|segment| segment.iter().map(|p| p.and_then(|p| show(app, p).map(|at| (at, !depth_test || path_point_visible(app, rect, p, at))))).collect())
+        .map(|segment| {
+            segment
+                .iter()
+                .map(|sample| sample.and_then(|point| show(app, point).map(|at| (at, !depth_test || path_point_visible(app, rect, point, at)))))
+                .collect()
+        })
         .collect()
 }
 
