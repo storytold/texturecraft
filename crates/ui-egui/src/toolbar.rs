@@ -93,7 +93,7 @@ fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     // Right-to-left: the UV checker is added first and sits rightmost
     ui.add_enabled_ui(project_open, |ui| {
         let checker = app.session.view == texturecraft_engine::ViewMode::UvChecker;
-        if icon_button(ui, ic::CHECKERBOARD, &tip(&app.ui.keymap, tr("UV checker"), "ui.uvChecker"), checker, button_size).clicked() {
+        if icon_button(ui, ic::CHECKERBOARD, &tip(ui.ctx(), &app.ui.keymap, tr("UV checker"), "ui.uvChecker"), checker, button_size).clicked() {
             let mode = if checker { "material" } else { "uvChecker" };
             app.run("viewport.view", json!({"mode": mode}));
         }
@@ -118,7 +118,7 @@ fn layout_dropdown(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     ];
 
     let (_, icon, label, command) = LAYOUTS.iter().find(|(layout, ..)| *layout == app.ui.layout).unwrap_or(&LAYOUTS[0]);
-    let tooltip = tip(&app.ui.keymap, tr(label), command);
+    let tooltip = tip(ui.ctx(), &app.ui.keymap, tr(label), command);
     let mut chosen = None;
     icon_dropdown(ui, "view_layout", icon, &tooltip, |ui| {
         for (layout, icon, label, command) in LAYOUTS {
@@ -194,7 +194,7 @@ pub(crate) fn icon_dropdown(ui: &mut egui::Ui, id_salt: &str, icon: &str, toolti
 fn dropdown_row(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: Option<&str>, selected: bool) -> bool {
     let mut button = egui::Button::new(format!("{icon}  {label}")).selected(selected);
     if let Some(shortcut) = shortcut {
-        button = button.shortcut_text(shortcut);
+        button = button.shortcut_text(crate::keymap::shown(ui.ctx(), shortcut));
     }
 
     ui.add(button).clicked()
@@ -380,7 +380,7 @@ fn mode_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     ] {
         // Greyed (Painting stays shown as the current mode) while no project is open
         let on = crate::menus::enabled(app, command);
-        let button = ui.add_enabled_ui(on, |ui| icon_button(ui, icon, &tip(&app.ui.keymap, label, command), app.ui.mode == mode, button_size)).inner;
+        let button = ui.add_enabled_ui(on, |ui| icon_button(ui, icon, &tip(ui.ctx(), &app.ui.keymap, label, command), app.ui.mode == mode, button_size)).inner;
         if button.clicked() {
             crate::menus::invoke(app, &ui.ctx().clone(), command);
         }
@@ -478,7 +478,7 @@ pub fn tool_shelf(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             if !tools.is_empty() {
                 for &tool in tools {
                     let command = format!("tool.{}", tool.id());
-                    let hint = tip(&app.ui.keymap, tr(tool.label()), &command);
+                    let hint = tip(ui.ctx(), &app.ui.keymap, tr(tool.label()), &command);
                     let (usable, selected) = match app.ui.mode {
                         // In bake mode Paint is the cage or skew brush while one of them is being painted
                         Mode::Baking => {
@@ -560,7 +560,7 @@ pub fn rail(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                     continue;
                 }
 
-                let response = icon_button(ui, icon, &tip(&app.ui.keymap, tr(panel.name()), id), app.ui.rail_panel == Some(panel), RAIL_ICON_SIZE);
+                let response = icon_button(ui, icon, &tip(ui.ctx(), &app.ui.keymap, tr(panel.name()), id), app.ui.rail_panel == Some(panel), RAIL_ICON_SIZE);
                 crate::rail_popup::remember_icon(ui.ctx(), panel, response.rect);
                 if response.clicked() {
                     crate::rail_popup::toggle(app, panel);

@@ -1097,7 +1097,7 @@ fn effect_row(
         ] {
             let mut button = egui::Button::new(label);
             if let Some(shortcut) = keys.and_then(|key| crate::keymap::shortcut_of(&keymap, key)) {
-                button = button.shortcut_text(shortcut);
+                button = button.shortcut_text(crate::keymap::shown(ui.ctx(), shortcut));
             }
             if ui.add_enabled(enabled, button).clicked() {
                 // Select the row so it anchors a paste and its duplicate takes focus
@@ -1342,7 +1342,7 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     let run = |app: &mut TextureCraftApp, ui: &mut Ui, label: &str, id: &str, params: Value, enabled: bool| {
         let mut button = egui::Button::new(label);
         if let Some(shortcut) = crate::keymap::shortcut_of(&keymap, id) {
-            button = button.shortcut_text(shortcut);
+            button = button.shortcut_text(crate::keymap::shown(ui.ctx(), shortcut));
         }
         if ui.add_enabled(enabled, button).clicked() {
             let batch = matches!(id, "layer.remove" | "layer.duplicate" | "layer.group");
@@ -1456,7 +1456,7 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
     ] {
         let mut button = egui::Button::new(label).selected(command == "mask.toggle" && mask_on);
         if let Some(shortcut) = crate::keymap::shortcut_of(&app.ui.keymap, command) {
-            button = button.shortcut_text(shortcut);
+            button = button.shortcut_text(crate::keymap::shown(ui.ctx(), shortcut));
         }
         if ui.add_enabled(has_mask, button).clicked() {
             app.run("layer.select", json!({"layer": layer_id, "target": target}));

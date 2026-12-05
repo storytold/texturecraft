@@ -222,7 +222,7 @@ fn remove_entries(app: &mut TextureCraftApp, mut remove: impl FnMut(usize, &LogE
 /// The right-click menu: Copy to clipboard, a separator, then Clear (General) or Clear all and
 /// Clear selected (Assets)
 fn context_menu(app: &mut TextureCraftApp, ui: &mut Ui, shown: LogChannel) {
-    let copy = egui::Button::new(tr("Copy to clipboard")).shortcut_text("Ctrl+C");
+    let copy = egui::Button::new(tr("Copy to clipboard")).shortcut_text(crate::keymap::shown(ui.ctx(), "Ctrl+C"));
     if ui.add(copy).clicked() {
         let text = selected_text(app);
         ui.ctx().copy_text(text);
