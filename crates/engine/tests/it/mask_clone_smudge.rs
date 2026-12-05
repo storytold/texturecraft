@@ -58,6 +58,45 @@ fn clone_on_a_mask_copies_the_mask_values_from_the_source() {
 }
 
 #[test]
+fn repeated_clone_on_a_gamma_corrected_mask_preserves_gray_in_preview_and_commit() {
+    let mut session = Session::new_project("mask", primitives::plane(2.0, 4), "builtin:plane", None, SIZE).unwrap();
+    session.update();
+    let layer = execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 1.0, 1.0]})).unwrap()["layer"].as_u64().unwrap();
+    execute(&mut session, "mask.add.black", &json!({"layer": layer})).unwrap();
+    execute(&mut session, "mask.gammaCorrected", &json!({"layer": layer, "enabled": true})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": layer, "target": "mask"})).unwrap();
+    execute(&mut session, "tool.brush", &json!({"size": 10, "hardness": 100, "spacing": 10})).unwrap();
+    execute(&mut session, "tool.material", &json!({"maskValue": 0.5})).unwrap();
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[0.25, 0.5], [0.25, 0.5]]})).unwrap();
+    session.update();
+
+    let expected = texturecraft_engine::texel::srgb_to_linear(0.5);
+    assert!((mask_at(&session, layer, [0.25, 0.5]) - expected).abs() < 1e-3);
+    let sample = |session: &Session, x: u32| session.caches[0].composite.value(Channel::BaseColor, x, SIZE / 2)[0];
+    let gray = sample(&session, SIZE / 4);
+    let blank = sample(&session, SIZE / 2);
+    assert!((gray - blank).abs() > 0.01, "the layer's mask affects its displayed color");
+
+    execute(&mut session, "tool.clone", &serde_json::Value::Null).unwrap();
+    for (source, destination) in [(0.25, 0.5), (0.5, 0.75)] {
+        execute(&mut session, "tool.cloneSource", &json!({"uv": [source, 0.5]})).unwrap();
+        assert_eq!(mask_at(&session, layer, [destination, 0.5]), 0.0);
+        session.begin_stroke_uv([destination, 0.5].into(), 1.0).unwrap();
+        session.update();
+        let x = (destination * SIZE as f32) as u32;
+        let preview = sample(&session, x);
+        assert!((preview - gray).abs() < 1e-3, "preview {preview} vs source {gray}");
+
+        session.end_stroke().unwrap();
+        session.update();
+        let committed = mask_at(&session, layer, [destination, 0.5]);
+        assert!((committed - expected).abs() < 1e-3, "committed {committed} vs expected {expected}");
+        assert!((sample(&session, x) - preview).abs() < 1e-3);
+        assert_eq!(mask_at(&session, layer, [destination, 0.8]), 0.0);
+    }
+}
+
+#[test]
 fn clone_on_a_mask_copies_black_over_white_too() {
     let (mut session, layer) = session_on_mask();
     paint_white_blob(&mut session, [0.75, 0.5]);
@@ -80,6 +119,25 @@ fn smudge_on_a_mask_drags_values_along_the_stroke() {
 
     assert!(mask_at(&session, layer, [0.4, 0.5]) > 0.3, "white is dragged to the right");
     assert!(mask_at(&session, layer, [0.4, 0.8]) < 0.05, "nothing beside the stroke");
+}
+
+#[test]
+fn smudge_on_a_gamma_corrected_mask_converts_the_dragged_gray_once() {
+    let dragged_gray = |gamma| {
+        let (mut session, layer) = session_on_mask();
+        execute(&mut session, "mask.gammaCorrected", &json!({"layer": layer, "enabled": gamma})).unwrap();
+        execute(&mut session, "tool.material", &json!({"maskValue": 0.5})).unwrap();
+        execute(&mut session, "tool.strokeUv", &json!({"points": [[0.25, 0.5], [0.25, 0.5]]})).unwrap();
+        assert_eq!(mask_at(&session, layer, [0.4, 0.5]), 0.0);
+        stroke_with(&mut session, "tool.smudge");
+        assert_eq!(mask_at(&session, layer, [0.4, 0.8]), 0.0);
+        mask_at(&session, layer, [0.4, 0.5])
+    };
+    let encoded = dragged_gray(false);
+    assert!(encoded > 0.1, "the stroke dragged gray to the empty destination: {encoded}");
+    let expected = texturecraft_engine::texel::srgb_to_linear(encoded);
+    let corrected = dragged_gray(true);
+    assert!((corrected - expected).abs() < 1e-3, "{corrected} vs {expected}");
 }
 
 #[test]

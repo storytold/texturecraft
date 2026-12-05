@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export channels to files...",
             [],
             None,
-            "{layer?, path: file name, format?: png|tga|tif|exr|... (default: the extension of `path`, else png)} → {files, warnings}. Writes the layer alone (the other layers of its texture set hidden, its mask applied) as one image per channel it holds: `<name>_<channel>.<ext>`, with the UV tile number before the extension for a UV-tiled set. Writes at the texture set's resolution",
+            "{layer?, path: file name, format?: png|tga|tif|exr|... (default: the extension of `path`, else png), overwrite?: bool (default: false)} → {files, warnings}. Writes the layer alone (the other layers of its texture set hidden, its mask applied) as one image per channel it holds: `<name>_<channel>.<ext>`, with the UV tile number before the extension for a UV-tiled set. Writes at the texture set's resolution. If any output exists, none are written unless `overwrite` is true",
             has_layer,
             export_channels
         ),
@@ -106,8 +106,7 @@ impl Session {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn export_channels(s: &mut Session, p: &Value) -> Result<Value> {
-    use texturecraft_formats::export::{Dest, ExportOptions, ExportPreset, FileFormat, MapSpec, SourceRef, sanitize_file_stem};
-    use texturecraft_formats::write_files;
+    use texturecraft_formats::export::{Dest, ExportOptions, ExportPreset, FileFormat, MapSpec, SourceRef, sanitize_file_stem, write_files_with_overwrite};
 
     let path = strp(p, "path").filter(|path| !path.trim().is_empty()).ok_or_else(|| bad("layer.exportChannels", "`path` is required"))?;
     let id = layer_param(s, "layer.exportChannels", p)?;
@@ -139,9 +138,8 @@ fn export_channels(s: &mut Session, p: &Value) -> Result<Value> {
 
     let files = render_alone(s, ts, id, &opts)?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| bad("layer.exportChannels", format!("cannot create {}: {e}", dir.display())))?;
     let warnings: Vec<String> = files.iter().flat_map(|f| f.warnings.iter().cloned()).collect();
-    let written = write_files(&files, dir).map_err(|e| bad("layer.exportChannels", e.to_string()))?;
+    let written = write_files_with_overwrite(&files, dir, boolp(p, "overwrite") == Some(true)).map_err(|e| bad("layer.exportChannels", e.to_string()))?;
     let written: Vec<String> = written.iter().map(|p| p.display().to_string()).collect();
     s.log.info("MapExporter", format!("Exported the channels of the layer to {}", written.join(", ")));
     Ok(json!({ "files": written, "warnings": warnings }))

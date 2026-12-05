@@ -63,17 +63,31 @@ impl StagedExport {
     }
 
     /// Move every staged file to its name, creating the folders; returns the paths in staging order
-    pub fn publish(mut self) -> Result<Vec<PathBuf>> {
+    pub fn publish(self) -> Result<Vec<PathBuf>> {
+        self.publish_with_overwrite(true)
+    }
+
+    pub(super) fn publish_with_overwrite(mut self, overwrite: bool) -> Result<Vec<PathBuf>> {
         // An error here drops `self`, which removes the staged files
         for (_, target, _) in &self.staged {
             create_export_folders(&self.root, target)?;
+        }
+
+        let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !overwrite {
+            for (_, target, _) in &self.staged {
+                match self.root.symlink_metadata(target) {
+                    Ok(_) => return Err(FormatError::Invalid(format!("{} already exists. Choose a different export name.", self.dir.join(target).display()))),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
         }
 
         let staged = std::mem::take(&mut self.staged);
         let targets: Vec<StagedFile<'_>> = staged.iter().map(|(temporary_path, target, print)| (temporary_path.clone(), target.as_path(), *print)).collect();
         let reserved = std::mem::take(&mut self.reserved);
 
-        let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         publish_staged(BatchRoot::Dir(&self.root), targets, reserved, |_, _| Ok(()))?;
 
         Ok(staged.iter().map(|(_, target, _)| self.dir.join(target)).collect())
@@ -86,5 +100,24 @@ impl Drop for StagedExport {
         for (temporary_path, _, _) in &self.staged {
             let _ = root.remove_file(temporary_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_staged_export_checks_every_name_before_publishing_without_overwrite() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str| ExportedFile { name: name.into(), bytes: b"new".to_vec(), width: 1, height: 1, warnings: Vec::new() };
+        let mut export = StagedExport::new(folder.path()).unwrap();
+        export.stage(&file("albedo.png")).unwrap();
+        export.stage(&file("roughness.png")).unwrap();
+
+        super::super::write_files(&[ExportedFile { bytes: b"existing".to_vec(), ..file("roughness.png") }], folder.path()).unwrap();
+        assert!(export.publish_with_overwrite(false).is_err());
+        assert_eq!(std::fs::read(folder.path().join("roughness.png")).unwrap(), b"existing");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }

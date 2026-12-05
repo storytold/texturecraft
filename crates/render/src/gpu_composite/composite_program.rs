@@ -133,7 +133,7 @@ impl CompositeProgram {
     /// (one channel of three components, or up to four scalar channels) as the CPU stores them
     /// (16 bits, signed values around mid gray), one RGBA16 texel per texel in the Normal map's
     /// place; texels outside the set are 0. Call on a composited-channel thumbnail (the
-    /// document's values) or a mask preview (the mask's value, `channels` its one channel).
+    /// document's values) or a mask preview (the value before its final gamma decode, `channels` its one channel).
     pub fn set_pickup_output(&mut self, channels: &[Channel]) -> Result<(), &'static str> {
         let colors = channels.iter().any(|channel| channel.components() == 3);
         if channels.is_empty() || channels.len() > 4 || ((colors || self.mask_preview) && channels.len() > 1) || !(self.mask_preview || self.thumb[0] == 2) {

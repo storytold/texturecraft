@@ -63,21 +63,23 @@ file runs it; Copy mask to clipboard puts the same mask on the system clipboard 
 grayscale image (the whole tile atlas for a UV-tiled set).
 
 `layer.lock {layer?, locked?}` locks a layer against painting (no `locked` toggles it) and returns
-`{locked}`. A stroke, a fill or a new path on a locked layer's content or mask, on a layer inside a
-locked folder, or on the mask or content of an instance whose source is locked, fails with an error
-and changes nothing; every other edit still works, and the quick mask is not part of the layer.
+`{locked}`. A stroke, a fill or a new path fails if the selected layer or the layer receiving the
+paint is locked or inside a locked folder. An instance sends content edits and inherited mask edits
+to its source. An instance with its own mask receives edits to that mask itself. Every other edit
+still works, and the quick mask is separate from the layer.
 `path.edit`, `path.remove` and committing an edited path check the lock of the layer holding the
 path sublayer first, whatever layer is selected, and fail the same way. The flag is saved with the project,
 is one undo step, and shows as `locked` in `project.inspect`.
 `mask.gammaCorrected {layer?, enabled?}` (the layer menu's Gamma corrected alpha/mask) marks the
 mask's grey values as sRGB encoded: they are converted to linear when the mask is applied. It is
 saved with the project, is one undo step and shows as `maskGammaCorrected` in `project.inspect`.
-`layer.exportChannels {layer?, path, format?}` (the layer menu's Export channels to files) writes
+`layer.exportChannels {layer?, path, format?, overwrite?}` (the layer menu's Export channels to files) writes
 the layer alone, with the other layers of its texture set hidden and its mask applied, as one image
 per channel it holds. The files are `<name>_<channel>.<ext>` (`wall_baseColor.png`) beside `path`,
 the format follows the extension of `path` (png, tga, tif, bmp, webp, exr, hdr, jpg) or `format`,
-and a UV-tiled set writes one file per tile with the tile number before the extension. The result is
-`{files, warnings}`. The document and the viewport are not changed.
+and a UV-tiled set writes one file per tile with the tile number before the extension. If any output
+already exists, the export refuses the batch unless `overwrite` is explicitly `true`. The result
+is `{files, warnings}`. The document and the viewport are not changed.
 
 `file.exportTextures`, `export.plan`, the automation `textures.export` method and the MCP
 `textures_export` tool accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.

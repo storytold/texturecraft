@@ -1141,7 +1141,15 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             if group && (layer.ids.w & OPEN_GROUP) != 0u {
                 mask = 1.0;
             } else if composite_mask_preview || !group || geometry_allows(layer.constraints.x, triangle) {
-                mask = layer_mask(layer, texel, layer.effects.y);
+                var mask_count = layer.effects.y;
+                // Pickup is deposited before the edited mask's final gamma decode
+                if composite_mask_preview && params.thumb.z != 0u && mask_count > 0u {
+                    let last = params.program.x + layer.effects.x + mask_count - 1u;
+                    if layers[last].ids.y == MASK_SRGB_DECODE_OPCODE {
+                        mask_count -= 1u;
+                    }
+                }
+                mask = layer_mask(layer, texel, mask_count);
                 if !composite_mask_preview {
                     mask = mask_with_height(layer, texel, mask);
                 }

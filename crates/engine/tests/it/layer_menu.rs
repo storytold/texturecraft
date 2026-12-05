@@ -242,6 +242,30 @@ fn export_channels_of_an_instance_writes_the_channels_of_its_source() {
 }
 
 #[test]
+fn export_channels_checks_every_target_before_writing() {
+    let mut s = session();
+    let layer = add(&mut s, "layer.add.fill", json!({"color": [1.0, 0.0, 0.0], "roughness": 0.25}));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wall.png");
+    let color = dir.path().join("wall_baseColor.png");
+    let roughness = dir.path().join("wall_roughness.png");
+    let existing = b"previous export";
+    std::fs::write(&path, existing).unwrap();
+    std::fs::write(&roughness, existing).unwrap();
+    let path_string = path.display().to_string();
+
+    let error = execute(&mut s, "layer.exportChannels", &json!({"layer": layer.0, "path": path_string})).unwrap_err();
+    assert!(error.to_string().contains("wall_roughness.png"), "{error}");
+    assert_eq!(std::fs::read(&roughness).unwrap(), existing);
+    assert!(!color.exists(), "one collision prevents writing the entire export");
+
+    execute(&mut s, "layer.exportChannels", &json!({"layer": layer.0, "path": path_string, "overwrite": true})).unwrap();
+    assert!(image::open(color).is_ok());
+    assert!(image::open(roughness).is_ok());
+    assert_eq!(std::fs::read(path).unwrap(), existing, "only the derived channel files are written");
+}
+
+#[test]
 fn export_channels_needs_a_path_and_follows_the_extension() {
     let mut s = session();
     let layer = add(&mut s, "layer.add.fill", json!({"color": [0.5, 0.5, 0.5]}));
