@@ -2072,12 +2072,18 @@ fn check_export_file_name(name: &str) -> Result<()> {
 /// names; the folders are created inside `dir`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_files(files: &[ExportedFile], dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
+    write_files_with_overwrite(files, dir, true)
+}
+
+/// Stage an export and optionally refuse targets which already exist at publication time.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_files_with_overwrite(files: &[ExportedFile], dir: &std::path::Path, overwrite: bool) -> Result<Vec<std::path::PathBuf>> {
     let mut export = StagedExport::new(dir)?;
     for file in files {
         export.stage(file)?;
     }
 
-    export.publish()
+    export.publish_with_overwrite(overwrite)
 }
 
 /// Create each folder in `rel` beneath `root`, refusing a component that is a symbolic link so two

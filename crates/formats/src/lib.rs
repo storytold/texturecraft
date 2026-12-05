@@ -241,6 +241,17 @@ impl BatchRoot<'_> {
         }
     }
 
+    fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        // A hard link only creates a new name and publishes the already complete file
+        match self {
+            Self::Ambient => std::fs::hard_link(from, to),
+            Self::Dir(dir) => dir.hard_link(from, dir, to),
+        }?;
+
+        let _ = self.remove_file(from);
+        Ok(())
+    }
+
     #[cfg(unix)]
     fn restore_symlink(self, link_target: &std::path::Path, target_path: &std::path::Path) -> std::io::Result<()> {
         match self {
@@ -500,28 +511,46 @@ fn write_batch_atomic_with_root<'a>(
         staged.push((temporary_path, path, ContentPrint::of(bytes)));
     }
 
-    publish_staged(root, staged, reserved, before_rename)
+    publish_staged(root, staged, reserved, true, before_rename)
 }
 
-/// Rename the staged files over their targets one at a time, rolling the earlier ones back when a
-/// later one fails; the caller holds [`BATCH_LOCK`]. `reserved` holds every name a backup must avoid.
+/// Publish the staged files one at a time, rolling earlier publications back when a later one
+/// fails. The caller holds [`BATCH_LOCK`]. `reserved` holds every name a backup must avoid.
 #[cfg(not(target_arch = "wasm32"))]
 fn publish_staged(
     root: BatchRoot<'_>,
     staged: Vec<StagedFile<'_>>,
     mut reserved: std::collections::HashSet<std::path::PathBuf>,
+    overwrite: bool,
     mut before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
     if staged.is_empty() {
         return Ok(());
     }
 
-    // Single-file writes have no earlier publications to roll back, so rename directly
+    let publish = |temporary: &std::path::Path, target: &std::path::Path| {
+        if overwrite {
+            root.rename(temporary, target).map_err(FormatError::from)
+        } else {
+            root.publish_new(temporary, target).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    export_name_collision(target)
+                } else {
+                    FormatError::Io(std::io::Error::new(
+                        error.kind(),
+                        format!("Could not publish {} without replacing a file ({error}). Choose a different export folder.", target.display()),
+                    ))
+                }
+            })
+        }
+    };
+
+    // Single-file writes have no earlier publications to roll back
     if staged.len() == 1 {
         let (ref temporary_path, target_path, _) = staged[0];
-        if let Err(error) = before_rename(0, target_path).and_then(|()| root.rename(temporary_path, target_path)) {
+        if let Err(error) = before_rename(0, target_path).map_err(FormatError::from).and_then(|()| publish(temporary_path, target_path)) {
             let _ = root.remove_file(temporary_path);
-            return Err(error.into());
+            return Err(error);
         }
 
         return Ok(());
@@ -530,7 +559,7 @@ fn publish_staged(
     let mut published: Vec<(&std::path::Path, ContentPrint, Option<RollbackBackup>)> = Vec::with_capacity(staged.len());
     let rollback = |published: &mut Vec<(&std::path::Path, ContentPrint, Option<RollbackBackup>)>,
                     remaining: &[(std::path::PathBuf, &std::path::Path, ContentPrint)],
-                    cause: std::io::Error|
+                    cause: FormatError|
      -> FormatError {
         let mut incomplete = Vec::new();
         for (target_path, expected, backup) in published.drain(..).rev() {
@@ -565,8 +594,12 @@ fn publish_staged(
         }
         remove_staged(root, remaining);
         if incomplete.is_empty() {
-            FormatError::Io(cause)
+            cause
         } else {
+            let cause = match cause {
+                FormatError::Io(error) => error.to_string(),
+                other => other.to_string(),
+            };
             FormatError::Io(std::io::Error::other(format!("{cause}; incomplete rollback: {}", incomplete.join("; "))))
         }
     };
@@ -575,15 +608,19 @@ fn publish_staged(
         let target_path = staged[index].1;
         let expected = staged[index].2;
         if let Err(error) = before_rename(index, target_path) {
-            return Err(rollback(&mut published, &staged[index..], error));
+            return Err(rollback(&mut published, &staged[index..], error.into()));
         }
 
-        let backup = match root.prepare_backup(target_path, &mut reserved) {
-            Ok(backup) => backup,
-            Err(error) => return Err(rollback(&mut published, &staged[index..], error)),
+        let backup = if overwrite {
+            match root.prepare_backup(target_path, &mut reserved) {
+                Ok(backup) => backup,
+                Err(error) => return Err(rollback(&mut published, &staged[index..], error.into())),
+            }
+        } else {
+            None
         };
 
-        if let Err(error) = root.rename(&staged[index].0, target_path) {
+        if let Err(error) = publish(&staged[index].0, target_path) {
             if let Some(RollbackBackup::File(ref backup_path)) = backup {
                 let _ = root.remove_file(backup_path);
             }
@@ -600,6 +637,11 @@ fn publish_staged(
     }
 
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export_name_collision(path: &std::path::Path) -> FormatError {
+    FormatError::Invalid(format!("{} already exists. Choose a different export name.", path.display()))
 }
 
 #[cfg(test)]

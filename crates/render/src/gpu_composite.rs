@@ -525,8 +525,9 @@ fn content_deposit(
     Ok(Some(op))
 }
 
-/// `mask`'s effects as operations, its fills under the Scale and Rotation `around` of the folders
-/// holding the layer, and the mask's background value.
+/// `mask`'s effects as operations (with the sRGB decode of a gamma corrected mask last), its fills
+/// under the Scale and Rotation `around` of the folders holding the layer, and the mask's background
+/// value.
 fn compile_mask(
     mask: Option<&Mask>,
     around: ContentsOffset,
@@ -536,6 +537,7 @@ fn compile_mask(
     effects: &mut Vec<Operation>,
 ) -> Result<f32, &'static str> {
     let Some(mask) = mask else { return Ok(1.0) };
+    let first = effects.len();
     for effect in mask.effects.iter().filter(|e| e.visible) {
         let mut op = match &effect.kind {
             EffectKind::Fill { source, projection, sampling } => {
@@ -644,6 +646,12 @@ fn compile_mask(
         // A lowering with a stage before its operation (`ProceduralInputs::precede_with_stage`)
         effects.extend(procedural.preceding_stage.take());
         effects.push(op);
+    }
+
+    // A gamma corrected mask decodes its finished value from sRGB, after every effect and anchor
+    // (the black and white backgrounds alone decode to themselves)
+    if mask.gamma_corrected && effects.len() > first {
+        effects.push(Operation { ids: [0, packages::MASK_SRGB_DECODE_OPCODE, 0, 0], low: [0.0, 0.0, 0.0, 1.0], ..Operation::zeroed() });
     }
     Ok(if mask.background == MaskBackground::White { 1.0 } else { 0.0 })
 }
@@ -1356,6 +1364,80 @@ mod procedural_tests {
         assert_eq!(compile(&project).err(), Some(boundary), "an inherited mask can read the anchor");
         project.layer_mut(instance).unwrap().mask = Some(Mask::new(MaskBackground::White));
         assert!(compile(&project).is_ok(), "the instance mask replaces the source mask");
+    }
+
+    #[test]
+    fn a_gamma_corrected_mask_matches_the_cpu_on_the_gpu() {
+        let mut project = Project::new("Gamma mask", "builtin:plane");
+        let mut set = TextureSet::new("Plane", 0, TILE);
+        set.channels.retain(|&(channel, _)| channel == Channel::BaseColor);
+        project.texture_sets.push(set);
+        let fill = |color: [f32; 3]| LayerKind::Fill(Fill { sources: BTreeMap::from([(Channel::BaseColor, Source::Uniform(color))]), ..Fill::default() });
+        let below = Layer::new(project.alloc_id(), "Below", fill([0.8, 0.1, 0.1]), &[Channel::BaseColor]);
+        project.insert_layer(0, below, None, false).unwrap();
+        let owner = project.alloc_id();
+        let painted = project.alloc_id();
+        let mut layer = Layer::new(owner, "Masked", fill([0.1, 0.7, 0.2]), &[Channel::BaseColor]);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(painted, EffectKind::Paint));
+        mask.gamma_corrected = true;
+        layer.mask = Some(mask);
+        project.insert_layer(0, layer, None, false).unwrap();
+
+        // Every grey level of the painted mask, across the tile
+        let mut pixels = PixelStore::default();
+        for y in 0..TILE {
+            for x in 0..TILE {
+                pixels.mask_mut(painted, (TILE, TILE)).set(x, y, &[to_u16(x as f32 / (TILE - 1) as f32), u16::MAX]);
+            }
+        }
+        assert!(CompositeProgram::try_compile_region(&project, &pixels, 0, None).is_ok(), "a gamma corrected mask composites on the GPU");
+        assert!(CompositeProgram::try_compile_mask_preview(&project, &pixels, 0, owner, None, None).is_ok(), "and previews there");
+
+        let Some(mut gpu) = super::oracle::headless() else { return };
+        let mesh = std::sync::Arc::new(primitives::plane(1.0, 1));
+        let (baked, images) = (texturecraft_compose::BakedMaps::default(), texturecraft_compose::ImageStore::default());
+        let mut case = super::oracle::OracleCase::new(&project, &pixels, &baked, &images, &mesh);
+        case.mask_owner = Some(owner);
+        super::oracle::assert_matches_cpu(&mut gpu, &case, super::oracle::Tolerance::TRANSCENDENTAL, "gamma corrected mask");
+    }
+
+    #[test]
+    fn a_gamma_corrected_mask_decodes_once_after_a_neighbourhood_stage_so_the_cpu_matches_the_gpu() {
+        let mut project = Project::new("Gamma mask blur", "builtin:plane");
+        let mut set = TextureSet::new("Plane", 0, TILE);
+        set.channels.retain(|&(channel, _)| channel == Channel::BaseColor);
+        project.texture_sets.push(set);
+        let fill = |color: [f32; 3]| LayerKind::Fill(Fill { sources: BTreeMap::from([(Channel::BaseColor, Source::Uniform(color))]), ..Fill::default() });
+        let below = Layer::new(project.alloc_id(), "Below", fill([0.8, 0.1, 0.1]), &[Channel::BaseColor]);
+        project.insert_layer(0, below, None, false).unwrap();
+        let owner = project.alloc_id();
+        let painted = project.alloc_id();
+        let mut layer = Layer::new(owner, "Masked", fill([0.1, 0.7, 0.2]), &[Channel::BaseColor]);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(painted, EffectKind::Paint));
+        mask.effects.push(Effect::new(project.alloc_id(), EffectKind::Filter(Filter::Blur { radius: 6.0, wrap: false })));
+        mask.gamma_corrected = true;
+        layer.mask = Some(mask);
+        project.insert_layer(0, layer, None, false).unwrap();
+
+        // A flat grey across the tile: the blur leaves it as it is, so a decode before the blur shows as a second decode after it
+        let mut pixels = PixelStore::default();
+        for y in 0..TILE {
+            for x in 0..TILE {
+                pixels.mask_mut(painted, (TILE, TILE)).set(x, y, &[to_u16(0.5), u16::MAX]);
+            }
+        }
+
+        assert!(CompositeProgram::try_compile_region(&project, &pixels, 0, None).is_ok(), "a gamma corrected mask with a blur composites on the GPU");
+        assert!(CompositeProgram::try_compile_mask_preview(&project, &pixels, 0, owner, None, None).is_ok(), "and previews there");
+
+        let Some(mut gpu) = super::oracle::headless() else { return };
+        let mesh = std::sync::Arc::new(primitives::plane(1.0, 1));
+        let (baked, images) = (texturecraft_compose::BakedMaps::default(), texturecraft_compose::ImageStore::default());
+        let mut case = super::oracle::OracleCase::new(&project, &pixels, &baked, &images, &mesh);
+        case.mask_owner = Some(owner);
+        super::oracle::assert_matches_cpu(&mut gpu, &case, super::oracle::Tolerance::TRANSCENDENTAL, "gamma corrected mask after a blur");
     }
 
     #[test]

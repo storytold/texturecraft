@@ -432,6 +432,7 @@ fn path_ref(s: &Session, cmd: &str, p: &Value) -> Result<(LayerId, usize, PathSh
 fn edit_path(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.edit";
     let (eid, index, shape) = path_ref(s, CMD, p)?;
+    s.check_path_unlocked(eid)?;
     let paint = read_paint(&shape)?;
 
     s.finish_path()?;
@@ -451,6 +452,7 @@ fn edit_path(s: &mut Session, p: &Value) -> Result<Value> {
 fn remove_path(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "path.remove";
     let (eid, index, _) = path_ref(s, CMD, p)?;
+    s.check_path_unlocked(eid)?;
     s.edit("Remove path", |s| {
         if let Some(Effect { kind: EffectKind::Path(shapes), .. }) = s.doc.project.effect_mut(eid)
             && index < shapes.len()
@@ -742,6 +744,7 @@ impl Session {
                 if self.path_draft.is_some() {
                     self.cancel_path();
                 } else {
+                    self.check_path_unlocked(effect)?;
                     self.edit_merging(
                         &crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string()),
                         self.tool.path.edited,
@@ -1049,6 +1052,9 @@ impl Session {
         }
 
         let selected = self.selected_layer().ok_or_else(|| EngineError::Other("select a layer to add the path to".into()))?;
+        if let Some(locked) = self.locked_error(selected) {
+            return Err(locked);
+        }
         let project = &self.doc.project;
         let mask = match self.target {
             StackTarget::Effect(effect) => match project.effect(effect) {
@@ -1063,6 +1069,9 @@ impl Session {
 
         // An instance's content and (unless it has its own) mask belong to its source
         let owner = if mask { project.mask_owner(selected) } else { project.content_layer(selected).map_or(selected, |layer| layer.id) };
+        if let Some(locked) = self.locked_error(owner) {
+            return Err(locked);
+        }
         let path_id = self.doc.project.alloc_id();
         let layer = self.doc.project.layer_mut(owner)?;
         let path = Effect::new(path_id, EffectKind::Path(Vec::new()));
@@ -1108,6 +1117,7 @@ impl Session {
     /// Replace path `index` of sublayer `eid` (append when out of range) and repaint the
     /// sublayer. Returns what painting that path reported, with the sublayer and index.
     fn put_path(&mut self, eid: LayerId, index: usize, shape: PathShape) -> Result<Value> {
+        self.check_path_unlocked(eid)?;
         let index = match self.doc.project.effect_mut(eid) {
             Some(Effect { kind: EffectKind::Path(shapes), .. }) => match shapes.get_mut(index) {
                 Some(slot) => {
