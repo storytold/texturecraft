@@ -1,6 +1,7 @@
-//! Shift+click in the 3D view paints a straight line from the model point where the last stroke ended, also after the camera moved
+//! Shift+click in the 3D view paints a straight line from the model point where the last stroke ended, also after the camera moved,
+//! and a held Resume previous stroke key tells the next stroke to start there
 
-use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use serde_json::json;
 use texturecraft_engine::Tool;
@@ -45,6 +46,10 @@ fn model_pixel_near(harness: &Harness<'_, TextureCraftApp>, near: Vec2) -> Pos2 
 /// A primary click at `pos`, with Shift held when `shift` is set
 fn click(harness: &mut Harness<'_, TextureCraftApp>, pos: Pos2, shift: bool) {
     let modifiers = if shift { Modifiers::SHIFT } else { Modifiers::NONE };
+    click_with_modifiers(harness, pos, modifiers);
+}
+
+fn click_with_modifiers(harness: &mut Harness<'_, TextureCraftApp>, pos: Pos2, modifiers: Modifiers) {
     harness.event(Event::ModifiersChanged(modifiers));
     harness.hover_at(pos);
     harness.run_steps(1);
@@ -139,4 +144,55 @@ fn opening_another_project_drops_the_anchor() {
     harness.run_steps(2);
     let session = &harness.state().session;
     assert!(anchor(&harness).and_then(|point| point.position_for(session)).is_none());
+}
+
+#[test]
+fn holding_the_resume_key_over_the_3d_view_resumes_the_next_stroke() {
+    let mut harness = view_3d_app();
+
+    harness.event(Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+
+    let held = harness.state().session.stroke_hold;
+    assert!(held.resume && !held.ignore_stencil, "A is Resume previous stroke: {held:?}");
+
+    harness.event(Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+
+    assert!(!harness.state().session.stroke_hold.resume, "released, the next stroke starts at the pointer");
+}
+
+/// A hold key bound with Alt (here Alt+G) is held while Alt and its key are down: its Alt does not navigate, so the view still paints. Alt alone does not hold it.
+#[test]
+fn a_resume_key_bound_with_alt_is_held_with_alt_down() {
+    let mut harness = view_3d_app();
+    harness.state_mut().ui.keymap.insert(texturecraft_ui_egui::keymap::RESUME_STROKE_ID.into(), "Alt+G".into());
+
+    harness.event(Event::ModifiersChanged(Modifiers::ALT));
+    harness.run_steps(1);
+    assert!(!harness.state().session.stroke_hold.resume, "Alt alone is navigation");
+
+    harness.event(Event::Key { key: Key::G, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
+    harness.run_steps(1);
+
+    assert!(harness.state().session.stroke_hold.resume, "Alt+G holds Resume previous stroke, so the view paints under Alt");
+}
+
+#[test]
+fn a_resume_key_bound_with_ctrl_paints_instead_of_adjusting_the_brush() {
+    let (mut harness, _, _) = after_first_click();
+    harness.state_mut().ui.keymap.insert(texturecraft_ui_egui::keymap::RESUME_STROKE_ID.into(), "Ctrl+G".into());
+    let point = model_pixel_near(&harness, harness.state().session.viewport * 0.5 + Vec2::new(60.0, 20.0));
+    let history = harness.state().session.history_labels().len();
+    let modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+
+    click_with_modifiers(&mut harness, point, modifiers);
+    assert_eq!(harness.state().session.history_labels().len(), history, "Ctrl alone keeps its brush-adjustment gesture");
+
+    harness.event(Event::ModifiersChanged(modifiers));
+    harness.event(Event::Key { key: Key::G, physical_key: None, pressed: true, repeat: false, modifiers });
+    harness.run_steps(1);
+    assert!(harness.state().session.stroke_hold.resume, "Ctrl+G reaches the painting gesture instead of brush adjustment");
+    click_with_modifiers(&mut harness, point, modifiers);
+    assert_eq!(harness.state().session.history_labels().len(), history + 1, "the held chord let the next stroke paint");
 }

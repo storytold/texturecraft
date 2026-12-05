@@ -138,6 +138,7 @@ impl Session {
             FillMode::Triangle | FillMode::Polygon => None,
             FillMode::UvIsland | FillMode::Mesh => Some(TrianglePartition::new(&self.mesh, material, polygon_edges)),
         };
+        self.finish_stencil_stroke_before_fill()?;
         self.polygon_fill_drag = Some(PolygonFillDrag {
             ts,
             target,

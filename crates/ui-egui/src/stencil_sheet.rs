@@ -63,6 +63,11 @@ pub(crate) fn stencil_section(app: &mut TextureCraftApp, sheet: &mut PropertyShe
     if sheet.slider(tr("Overlay opacity"), &mut opacity, 0.0..=1.0, 2).is_some() {
         app.run("tool.stencil", json!({ "opacity": opacity }));
     }
+
+    let mut hide_while_painting = stencil.hide_while_painting;
+    if sheet.toggle(tr("Hide stencil while painting"), &mut hide_while_painting) {
+        app.run("tool.stencil", json!({ "hideWhilePainting": hide_while_painting }));
+    }
 }
 
 /// What the section's reset puts back: where the stencil sits, its size and its turn

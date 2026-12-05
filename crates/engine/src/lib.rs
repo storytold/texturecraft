@@ -80,6 +80,8 @@ mod polygon_fill;
 mod polygon_fill_drag;
 mod polygon_fill_mirror;
 mod stencil_look;
+mod stroke_end;
+mod stroke_hold;
 mod stroke_replay;
 mod stroke_view;
 mod stroke_visibility;
@@ -144,6 +146,7 @@ pub use session::{
 };
 pub use set_cmds::{ResizeOutput, ResizeTask};
 pub use solo::Solo;
+pub use stroke_hold::StrokeHold;
 pub use tool_settings::ToolSettings;
 
 pub use texturecraft_compose as compose;

@@ -517,7 +517,7 @@ fn content_deposit(
             return Ok(None);
         }
 
-        let stencil_pigment = brush.is_some_and(|brush| brush.stencil.as_ref().is_some_and(|stencil| stencil.colors));
+        let stencil_pigment = brush.is_some_and(LiveBrush::stencil_pigment);
         content_paint(effect.id, channel, image, value, stencil_pigment, brush.and_then(|brush| brush.carried_slot(channel)), paint)
     };
     op.low[3] = blend.opacity.min(1.0);

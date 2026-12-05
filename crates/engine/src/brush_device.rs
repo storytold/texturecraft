@@ -13,7 +13,7 @@ use texturecraft_paint::{BrushSettings, EyeDepth, Stamp, UvStamp};
 use texturecraft_texel::TileImage;
 
 pub type BrushTiles = BTreeSet<(u32, u32)>;
-/// Stencil samples by document tile, in row-major linear RGBA.
+/// Stencil samples by document tile, row-major: linear RGB and alpha of a Projection stencil, or a Paint stencil's factor in alpha.
 pub type ProjectedTiles = BTreeMap<(u32, u32), Vec<[f32; 4]>>;
 
 mod brush_backend;

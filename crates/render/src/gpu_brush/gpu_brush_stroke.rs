@@ -317,7 +317,7 @@ impl GpuBrushStroke {
         }
         Ok(alpha)
     }
-    /// Read the projected linear RGB and image alpha of the touched tiles.
+    /// Read the projected linear RGB and image alpha of the touched tiles (a Paint stencil: its gray times alpha, in alpha).
     /// The stroke's geometric coverage remains in the separate alpha map.
     pub fn read_projection(&self, tiles: &Tiles) -> Result<ProjectedTiles, String> {
         let Some((stencil, pipeline)) = &self.projection else { return Err("The stroke has no GPU projection.".into()) };

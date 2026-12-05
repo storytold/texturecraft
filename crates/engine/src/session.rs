@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
@@ -252,6 +252,16 @@ impl Tool {
         matches!(self, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone)
     }
 
+    /// The tools that paint or fill symmetry copies
+    pub fn uses_symmetry(self) -> bool {
+        self.uses_lazy_mouse() || self == Tool::PolygonFill
+    }
+
+    /// The tools that paint along the pointer, which the lazy mouse can trail
+    pub fn uses_lazy_mouse(self) -> bool {
+        matches!(self, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone | Tool::Path)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Tool::Paint => "Paint",
@@ -338,6 +348,9 @@ pub struct StencilState {
     pub tile: bool,
     /// Overlay opacity in the viewport (display only).
     pub opacity: f32,
+    /// The viewport leaves the stencil out while a stroke is painted (display only).
+    #[serde(default, rename = "hideWhilePainting")]
+    pub hide_while_painting: bool,
 }
 
 impl StencilState {
@@ -347,11 +360,26 @@ impl StencilState {
 
     /// A stencil of `image` placed as `look` says.
     pub fn with_look(image: &str, look: StencilLook) -> StencilState {
-        StencilState { image: image.to_string(), center: look.center, scale: look.scale, rotation: look.rotation, tile: look.tile, opacity: look.opacity }
+        StencilState {
+            image: image.to_string(),
+            center: look.center,
+            scale: look.scale,
+            rotation: look.rotation,
+            tile: look.tile,
+            opacity: look.opacity,
+            hide_while_painting: look.hide_while_painting,
+        }
     }
 
     pub fn look(&self) -> StencilLook {
-        StencilLook { center: self.center, scale: self.scale, rotation: self.rotation, tile: self.tile, opacity: self.opacity }
+        StencilLook {
+            center: self.center,
+            scale: self.scale,
+            rotation: self.rotation,
+            tile: self.tile,
+            opacity: self.opacity,
+            hide_while_painting: self.hide_while_painting,
+        }
     }
 
     /// Back to the placement a new stencil starts with (center, scale and rotation); the image, tiling and opacity stay.
@@ -512,12 +540,18 @@ pub(crate) struct ActiveStroke {
     /// What a mask stroke paints, resolved once so staging, preview and commit read one image
     pub mask_gray: texturecraft_compose::MaskGray,
     pub erase: bool,
-    /// The stencil captured with the stroke's camera.
+    /// The stencil captured with the stroke's camera, None while the ignore-stencil key drops it (never for Projection).
     pub stencil: Option<texturecraft_compose::Stencil>,
+    /// The stencil the ignore-stencil key switches off and on during the stroke (None when the key cannot change it: Projection, quick mask, no stencil)
+    pub held_stencil: Option<texturecraft_compose::Stencil>,
+    /// When the ignore-stencil key was pressed or released during the stroke: the coverage of the parts before the last switch, each scaled by the stencil it had
+    pub settled: Option<texturecraft_texel::TileImage>,
+    /// Tiles of the settled parts shown in the document while the rest of the stroke is painted
+    pub committed_tiles: BTreeSet<(u32, u32)>,
     /// History snapshot taken when the stroke began.
     pub before: Document,
-    /// Document revision before any edits made during the stroke.
-    pub start_revision: u64,
+    /// [`Session::edit_serial`] when the stroke began: it differs when an edit was made during the stroke.
+    pub start_edit_serial: u64,
     pub label: String,
     /// The commit's destination tiles, copied as the stroke reaches them.
     pub staging: texturecraft_paint::Staging,
@@ -526,6 +560,8 @@ pub(crate) struct ActiveStroke {
     /// (the CPU does not redo GPU work).
     pub device_error: Option<String>,
     pub(crate) replay: Option<crate::stroke_replay::PaintPlacement>,
+    /// 3D strokes: the last point the stroke reached on the mesh
+    pub surface_end: Option<Vec3>,
 }
 
 /// History labels that name a layer, a path number or a smart mask: the UI translates the
@@ -601,6 +637,8 @@ pub struct Session {
     pub(crate) redo: Vec<(String, Document)>,
     /// New undo steps so far: it moves even when a full history keeps its length
     steps_added: u64,
+    /// Moves with every recorded document edit, merged or not, and with nothing else (`revision` also moves for tool and view changes)
+    pub(crate) edit_serial: u64,
     /// Set by [`crate::execute`] from a command's `merge` param: its edits continue the previous
     /// undo step with the same label (a slider drag is one step however many values it applies).
     pub(crate) merge_edits: bool,
@@ -678,6 +716,10 @@ pub struct Session {
     pub(crate) projector_depth_cache: texturecraft_compose::ProjectorDepthCache,
     /// The polygon fill box being dragged
     pub(crate) polygon_fill_drag: Option<crate::polygon_fill_drag::PolygonFillDrag>,
+    /// Hold keys down as the next stroke starts (set by the UI, or by the stroke commands for one stroke)
+    pub stroke_hold: crate::StrokeHold,
+    /// Where the last finished stroke ended, for a stroke that resumes it
+    pub(crate) last_stroke_end: Option<crate::stroke_end::StrokeEnd>,
     /// The user's export presets (kept when another project opens).
     pub export_presets: crate::preset_cmds::UserPresets,
     /// The user's brush presets (kept when another project opens).
@@ -723,6 +765,7 @@ impl Session {
             undo: VecDeque::new(),
             redo: Vec::new(),
             steps_added: 0,
+            edit_serial: 0,
             merge_edits: false,
             tool: ToolState::default(),
             active_set: 0,
@@ -766,6 +809,8 @@ impl Session {
             stroke_visibility: None,
             projector_depth_cache: Default::default(),
             polygon_fill_drag: None,
+            stroke_hold: Default::default(),
+            last_stroke_end: None,
             export_presets: Default::default(),
             brush_presets: Default::default(),
             templates: Default::default(),
@@ -980,6 +1025,8 @@ impl Session {
 
     /// [`Session::record`] for a change whose tiles the caller already marked for recompositing
     pub(crate) fn push_step(&mut self, label: &str, before: Document, merge: bool) {
+        self.edit_serial = self.edit_serial.wrapping_add(1);
+
         // Another change during a new path's preview makes the path its own step first
         if !self.painting_paths
             && let Some(draft) = self.path_draft.take()
@@ -1002,6 +1049,7 @@ impl Session {
 
     /// Append an undo step, dropping the oldest ones from a full history
     pub(crate) fn add_step(&mut self, label: String, before: Document) {
+        self.edit_serial = self.edit_serial.wrapping_add(1);
         self.undo.push_back((label, before));
         let over = crate::history_limit::excess_steps(self.undo.len());
         self.undo.drain(..over);
@@ -1363,6 +1411,9 @@ impl Session {
 
         // Layers picked together belong to the stack they were picked in
         self.multi.clear();
+
+        // The restored document doesn't hold the last stroke, so there is no end to resume from
+        self.last_stroke_end = None;
 
         // An undone add or duplicate takes the selected effect away
         if let StackTarget::Effect(effect_id) = self.target

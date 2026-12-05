@@ -9,7 +9,7 @@ pub struct LiveBrush {
     /// lists the channels the commit erases, with unused values.
     pub erase: bool,
     pub alpha: wgpu::TextureView,
-    /// Supplies opacity modulation and Base Color for a projection stroke.
+    /// Scales the stroke by the stencil; a projection stroke's Base Color also comes from it.
     pub stencil: Option<GpuStencil>,
     /// A clone or smudge stroke paints the values it carries on the device instead of the
     /// target's values or gray; a mask's under `MASK_CHANNEL`.
@@ -26,6 +26,11 @@ pub use carried_slot::CarriedSlot;
 pub(super) const CARRIED_ALPHA: u32 = 1 << 16;
 
 impl LiveBrush {
+    /// Whether the stencil's colors replace the painted Base Color (the Projection tool)
+    pub(crate) fn stencil_pigment(&self) -> bool {
+        self.stencil.as_ref().is_some_and(|stencil| stencil.colors)
+    }
+
     pub(super) fn validate(&self, size: (u32, u32)) -> Result<(), &'static str> {
         let alpha = self.alpha.texture();
         if (alpha.width(), alpha.height()) != size || alpha.format() != wgpu::TextureFormat::R16Uint {

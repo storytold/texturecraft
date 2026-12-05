@@ -394,7 +394,7 @@ impl CompositeProgram {
         let mut group_depth = 0;
         let mut mask_layers = Vec::new();
         let mut non_default = [first_layer != 0 || draw_neutral; Channel::ALL.len()];
-        let stencil_pigment = brush.as_ref().is_some_and(|brush| brush.stencil.as_ref().is_some_and(|stencil| stencil.colors));
+        let stencil_pigment = brush.as_ref().is_some_and(LiveBrush::stencil_pigment);
 
         // Each draw carries the Scale and Rotation of the folders holding it (an instanced folder's too)
         let mut draws = Vec::new();

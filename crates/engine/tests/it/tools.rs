@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, LayerId};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::geom::primitives;
-use texturecraft_engine::{Session, StackTarget, execute};
+use texturecraft_engine::{Session, StackTarget, StrokeHold, execute};
 
 const RES: f32 = 256.0;
 
@@ -308,6 +308,418 @@ fn a_stroke_to_the_edge_of_the_mesh_fades_without_breaking_into_dots() {
     // The stroke crosses each texture column once, also where the surface turns away from the camera
     let broken: Vec<u32> = (0..RES as u32).filter(|&x| painted_runs(&session, x) > 1).collect();
     assert!(broken.is_empty(), "columns with gaps: {broken:?}");
+}
+
+#[test]
+fn a_resumed_stroke_continues_from_where_the_last_one_ended() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 150.0, 200.0);
+
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the last stroke is a single dab");
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[250.0, 200.0]], "resume": true})).unwrap();
+
+    assert!(red(color_at(&s, 200.0, 200.0)), "paint runs from where the last stroke ended to the new point");
+    assert_eq!(s.stroke_hold, StrokeHold::default(), "the held keys of a command last for its stroke");
+}
+
+#[test]
+fn a_scripted_click_does_not_inherit_the_viewports_hold_keys() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 150.0, 200.0);
+
+    s.stroke_hold = StrokeHold { resume: true, ..Default::default() };
+    execute(&mut s, "tool.click", &json!({"x": 250, "y": 200})).unwrap();
+    assert!(red(color_at(&s, 250.0, 200.0)), "a scripted click makes a dab");
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the held Resume shortcut did not connect the dabs");
+    assert!(s.stroke_hold.resume, "the viewport can still use its held key");
+
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+    execute(&mut s, "tool.click", &json!({"x": 200, "y": 200})).unwrap();
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the scripted click used its stencil");
+    assert!(s.stroke_hold.ignore_stencil, "the viewport still owns the Ignore stencil key");
+}
+
+#[test]
+fn a_stroke_that_leaves_the_mesh_is_resumed_from_its_last_point_on_the_mesh() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 150.0, 200.0);
+    execute(&mut s, "tool.stroke", &json!({"points": [[250.0, 150.0], [395.0, 10.0]]})).unwrap();
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[250.0, 250.0]], "resume": true})).unwrap();
+
+    assert!(red(color_at(&s, 250.0, 200.0)), "paint runs on from where the stroke left the mesh");
+    assert!(!red(color_at(&s, 200.0, 225.0)), "not from the stroke before it");
+}
+
+#[test]
+fn a_stroke_is_not_resumed_when_the_model_hides_where_the_last_one_ended() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 200.0, 200.0);
+
+    // Seen from the other side, the saved end is behind the ball: its pixel shows the far side
+    s.camera.yaw = std::f32::consts::PI;
+    s.update();
+    execute(&mut s, "tool.stroke", &json!({"points": [[260.0, 200.0]], "resume": true})).unwrap();
+
+    assert!(red(color_at(&s, 260.0, 200.0)), "the stroke paints where the pointer is");
+    assert!(!red(color_at(&s, 200.0, 200.0)), "it does not run in from the hidden end, over the surface in front of it");
+}
+
+#[test]
+fn a_stroke_is_not_resumed_from_an_end_outside_the_viewport() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 270.0, 200.0);
+    s.stroke_hold = StrokeHold { resume: true, ..Default::default() };
+
+    // In a narrower view the saved end is still on the front of the ball, but right of the view
+    let narrow = Vec2::new(100.0, 400.0);
+    s.begin_stroke(Vec2::new(50.0, 200.0), narrow, 1.0).unwrap();
+    s.end_stroke().unwrap();
+    s.update();
+
+    assert!(!red(color_at(&s, 235.0, 200.0)), "no paint runs in from the end that was out of view");
+}
+
+/// Base color of the composite at texture coordinates `uv`
+fn color_at_uv(s: &Session, uv: [f32; 2]) -> [f32; 3] {
+    s.caches[0].composite.value(Channel::BaseColor, (uv[0] * RES) as u32, (uv[1] * RES) as u32)
+}
+
+#[test]
+fn a_resumed_stroke_in_the_2d_view_continues_from_where_the_last_one_ended() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    execute(&mut s, "tool.strokeUv", &json!({"points": [[0.2, 0.5]]})).unwrap();
+
+    assert!(!red(color_at_uv(&s, [0.35, 0.5])), "the last stroke is a single dab");
+
+    execute(&mut s, "tool.strokeUv", &json!({"points": [[0.5, 0.5]], "resume": true})).unwrap();
+
+    assert!(red(color_at_uv(&s, [0.35, 0.5])), "paint runs from where the last stroke ended to the new point");
+}
+
+/// A stencil of one flat color, as an imported image resource
+fn flat_stencil(s: &mut Session, rgba: [u8; 4]) -> String {
+    let mut png = Vec::new();
+    image::RgbaImage::from_fn(8, 8, |_, _| image::Rgba(rgba)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    s.import_resource_bytes("stencil.png", png).unwrap()
+}
+
+#[test]
+fn the_projection_tool_paints_through_its_stencil_while_the_stencil_is_ignored() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [255, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    execute(&mut s, "tool.projection", &Value::Null).unwrap();
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[200.0, 200.0]], "ignoreStencil": true})).unwrap();
+
+    assert!(red(color_at(&s, 200.0, 200.0)), "the stencil image is projected");
+}
+
+#[test]
+fn an_ignored_stencil_does_not_shape_the_stroke() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+
+    dab(&mut s, 200.0, 200.0);
+
+    assert!(!red(color_at(&s, 200.0, 200.0)), "a black stencil lets no paint through");
+
+    execute(&mut s, "tool.stroke", &json!({"points": [[200.0, 200.0]], "ignoreStencil": true})).unwrap();
+
+    assert!(red(color_at(&s, 200.0, 200.0)), "the stroke paints as if there were no stencil");
+}
+
+#[test]
+fn the_ignore_stencil_key_pressed_or_released_during_a_stroke_shapes_the_rest_of_it() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    let ignore_stencil = StrokeHold { ignore_stencil: true, ..Default::default() };
+    let at = |x: f32| Vec2::new(x, 200.0);
+
+    // Held, released, then held again in one stroke
+    s.stroke_hold = ignore_stencil;
+    s.begin_stroke(at(120.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(at(140.0), 1.0);
+    s.stroke_hold = StrokeHold::default();
+    s.continue_stroke(at(200.0), 1.0);
+    s.continue_stroke(at(250.0), 1.0);
+    s.stroke_hold = ignore_stencil;
+    s.continue_stroke(at(290.0), 1.0);
+    s.end_stroke().unwrap();
+    s.update();
+
+    assert!(red(color_at(&s, 125.0, 200.0)), "painted while the key was held");
+    assert!(!red(color_at(&s, 200.0, 200.0)), "the black stencil shapes the part painted after the key was released");
+    assert!(red(color_at(&s, 285.0, 200.0)), "painted after the key was pressed again");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+
+    assert!(!red(color_at(&s, 125.0, 200.0)) && !red(color_at(&s, 285.0, 200.0)), "one undo takes back the whole stroke");
+}
+
+#[test]
+fn the_stroke_opacity_applies_once_where_the_parts_on_either_side_of_the_ignore_stencil_key_overlap() {
+    let paint = |switch: bool| {
+        let mut s = session();
+        paint_red(&mut s, 6.0);
+        execute(&mut s, "tool.brush", &json!({"opacity": 50})).unwrap();
+        let stencil = flat_stencil(&mut s, [255, 255, 255, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+
+        // The white stencil lets everything through, so the switch alone must not change the paint
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+        s.stroke_hold.ignore_stencil = switch;
+        s.continue_stroke(Vec2::new(220.0, 200.0), 1.0);
+        s.end_stroke().unwrap();
+        s.update();
+        s
+    };
+    let (one_part, two_parts) = (paint(false), paint(true));
+
+    for x in [185.0, 200.0, 205.0, 215.0] {
+        let (once, switched) = (color_at(&one_part, x, 200.0), color_at(&two_parts, x, 200.0));
+        assert!(once[0] > 0.0 && once[0] < 0.9, "half opacity at {x}: {once:?}");
+        assert!(once.iter().zip(switched).all(|(a, b)| (a - b).abs() < 0.002), "at {x}: {switched:?} painted as {once:?}");
+    }
+}
+
+#[test]
+fn a_smudge_keeps_dragging_the_paint_it_carried_when_the_ignore_stencil_key_changes_mid_stroke() {
+    let smudge = |switch: bool| {
+        let mut s = session();
+        paint_red(&mut s, 24.0);
+        dab(&mut s, 160.0, 200.0);
+        let stencil = flat_stencil(&mut s, [255, 255, 255, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        execute(&mut s, "tool.smudge", &Value::Null).unwrap();
+        execute(&mut s, "tool.brush", &json!({"size": 10, "smudgeStrength": 100, "spacing": 5})).unwrap();
+
+        // The white stencil lets everything through, so the switch alone must not change what the stroke drags
+        s.begin_stroke(Vec2::new(160.0, 200.0), s.viewport, 1.0).unwrap();
+        for x in (162..=200).step_by(2) {
+            s.continue_stroke(Vec2::new(x as f32, 200.0), 1.0);
+        }
+        s.stroke_hold.ignore_stencil = switch;
+        for x in (202..=260).step_by(2) {
+            s.continue_stroke(Vec2::new(x as f32, 200.0), 1.0);
+        }
+        s.end_stroke().unwrap();
+        s.update();
+        s
+    };
+    let (one_part, two_parts) = (smudge(false), smudge(true));
+
+    for x in [205.0, 215.0, 230.0] {
+        let (once, switched) = (color_at(&one_part, x, 200.0), color_at(&two_parts, x, 200.0));
+        assert!(once[0] - once[1] > 0.1, "the stroke drags red to {x}: {once:?}");
+        assert!(once.iter().zip(switched).all(|(a, b)| (a - b).abs() < 0.02), "at {x}: {switched:?} smudged as {once:?}");
+    }
+}
+
+#[test]
+fn a_stroke_the_stencil_kept_out_until_the_key_was_pressed_leaves_no_undo_step_when_nothing_followed() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    let history = s.history_labels();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.end_stroke().unwrap();
+
+    assert_eq!(s.history_labels(), history, "the black stencil let nothing through and nothing was painted after the key");
+}
+
+#[test]
+fn a_layer_added_during_a_stroke_that_settles_without_paint_stays() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    let layers = s.doc.project.layers.len();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.end_stroke().unwrap();
+
+    assert_eq!(s.doc.project.layers.len(), layers + 1, "the stroke did not take the new layer back with it");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+
+    assert_eq!(s.doc.project.layers.len(), layers, "the layer's own undo step is still there");
+}
+
+#[test]
+fn a_fill_of_the_same_layer_survives_an_empty_stencil_stroke() {
+    for fill_after_settling in [false, true] {
+        let mut s = session();
+        execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+        let layer = s.selected_layer().unwrap();
+        paint_red(&mut s, 6.0);
+        let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let history = s.history_labels().len();
+        let end = Vec2::new(200.0, 200.0);
+        let uv = s.pick(Vec2::new(250.0, 200.0), s.viewport).unwrap().uv;
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(end, 1.0);
+
+        if !fill_after_settling {
+            assert!(s.polygon_fill_uv(uv).unwrap() > 0);
+        }
+        s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+        s.continue_stroke(end, 1.0);
+        if fill_after_settling {
+            assert!(s.polygon_fill_uv(uv).unwrap() > 0);
+        }
+        assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the empty preview kept the fill");
+        s.end_stroke().unwrap();
+        assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the empty commit kept the fill");
+        assert_eq!(s.history_labels().len(), history + 1, "only the fill adds an undo step");
+
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        assert_eq!(layer_coverage(&s, layer, Channel::BaseColor), 0.0, "the fill can still be undone");
+    }
+}
+
+#[test]
+fn a_same_layer_fill_keeps_its_pixels_and_undo_after_a_nonempty_stencil_stroke() {
+    for fill_after_settling in [false, true] {
+        let mut s = session();
+        execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+        let layer = s.selected_layer().unwrap();
+        paint_red(&mut s, 6.0);
+        let stencil = flat_stencil(&mut s, [255; 4]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let history = s.history_labels().len();
+        let stroke_end = Vec2::new(200.0, 200.0);
+        let fill = s.pick(Vec2::new(250.0, 200.0), s.viewport).unwrap().uv;
+        let is_blue = |s: &Session| {
+            let [r, _, b] = color_at_uv(s, fill.to_array());
+            b > 0.85 && r < 0.15
+        };
+
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(stroke_end, 1.0);
+        if fill_after_settling {
+            s.stroke_hold.ignore_stencil = true;
+            s.continue_stroke(stroke_end, 1.0);
+            assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the white stencil already settled paint");
+        }
+
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+        assert!(s.polygon_fill_uv(fill).unwrap() > 0);
+        s.stroke_hold.ignore_stencil = true;
+        s.continue_stroke(stroke_end, 1.0);
+        s.end_stroke().unwrap();
+        s.update();
+
+        assert!(is_blue(&s), "the fill outside the brush stroke survived (after settling: {fill_after_settling})");
+        assert!(red(color_at(&s, 190.0, 200.0)), "the stencil stroke also survived");
+        assert_eq!(s.history_labels().len(), history + 2, "the stroke and fill each get an undo step");
+
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        s.update();
+        assert!(!is_blue(&s), "the first undo removes the fill");
+        assert!(red(color_at(&s, 190.0, 200.0)), "the earlier stroke remains");
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        assert_eq!(layer_coverage(&s, layer, Channel::BaseColor), 0.0, "the second undo removes the stroke");
+    }
+}
+
+#[test]
+fn a_layer_added_during_a_cancelled_stroke_stays() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let layers = s.doc.project.layers.len();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.cancel_stroke();
+
+    assert_eq!(s.doc.project.layers.len(), layers + 1, "Esc did not take the new layer back with the stroke");
+}
+
+#[test]
+fn a_brush_setting_changed_during_the_first_mask_stroke_does_not_keep_its_mask_when_the_stroke_is_cancelled() {
+    let mut s = session();
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+    s.target = StackTarget::Mask;
+    let layer = s.selected_layer().unwrap();
+    assert!(s.doc.project.layer(layer).unwrap().mask.is_none());
+
+    // The stroke creates the mask it paints on; a tool setting is not an edit of the document
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    assert!(s.doc.project.layer(layer).unwrap().mask.is_some());
+    execute(&mut s, "tool.brush", &json!({"size": 12})).unwrap();
+    s.cancel_stroke();
+
+    assert!(s.doc.project.layer(layer).unwrap().mask.is_none(), "the cancelled stroke took back the mask it created");
+}
+
+#[test]
+fn undoing_a_stroke_keeps_a_layer_added_while_it_was_painted() {
+    let mut s = session();
+    paint_red(&mut s, 6.0);
+    let layers = s.doc.project.layers.len();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.end_stroke().unwrap();
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.project.layers.len(), layers + 1, "undoing the stroke left the new layer in place");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.project.layers.len(), layers, "and its own undo step removes it");
+}
+
+#[test]
+fn the_symmetry_and_lazy_mouse_toggles_switch_the_brush() {
+    let mut s = session();
+    let brush = json!({"symmetryOn": false, "symmetryX": false, "symmetryY": false, "symmetryZ": false, "symmetryRadial": 0, "lazy": 0});
+    execute(&mut s, "tool.brush", &brush).unwrap();
+
+    execute(&mut s, "tool.toggleSymmetry", &Value::Null).unwrap();
+
+    assert!(s.tool.brush.symmetry.any() && s.tool.brush.symmetry.x, "with nothing set it mirrors on X");
+
+    execute(&mut s, "tool.toggleSymmetry", &Value::Null).unwrap();
+
+    assert!(!s.tool.brush.symmetry.any() && s.tool.brush.symmetry.x, "off keeps the axes");
+
+    execute(&mut s, "tool.toggleLazyMouse", &Value::Null).unwrap();
+
+    assert!(s.tool.brush.lazy > 0.0);
+
+    execute(&mut s, "tool.toggleLazyMouse", &Value::Null).unwrap();
+
+    assert_eq!(s.tool.brush.lazy, 0.0);
 }
 
 #[test]

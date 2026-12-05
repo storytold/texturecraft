@@ -834,10 +834,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     app.viewport_rect = rect;
     let size = rect.size();
     app.session.viewport = Vec2::new(size.x.max(MIN_CAMERA_VIEWPORT), size.y.max(MIN_CAMERA_VIEWPORT));
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
+    let modifiers = gesture_modifiers(app, ui);
+    let (alt, shift, snap) = (modifiers.alt, modifiers.shift, modifiers.shift && modifiers.command);
     let local = |pointer: egui::Pos2| Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
-    let adjusting = brush_drag(app, ui, &response);
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
+    let adjusting = brush_drag(app, ui, &response, modifiers);
+    let ctrl = modifiers.ctrl;
 
     // The move pad owns both pointer and wheel until release
     let holding = crate::move_on_model::holding(app, ui.ctx());
@@ -1135,6 +1136,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         );
     } else if painting {
         let pressure = pen_pressure(ui);
+        update_stroke_hold(app, ui);
         if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
             // Shift+click paints a straight line from where the last stroke ended on the model; Ctrl+Shift snaps its angle
             let line_from = if shift { line_anchor_screen(app, rect) } else { None };
@@ -1287,6 +1289,36 @@ fn bake_visualization(app: &TextureCraftApp) -> Option<texturecraft_render::Bake
     Some(visualization)
 }
 
+/// Whether a hold key of painting is read now: in painting mode, outside a text field
+fn hold_keys_listening(app: &TextureCraftApp, ui: &Ui) -> bool {
+    app.ui.mode == crate::state::Mode::Painting && !crate::framework::widget_has_keyboard(ui.ctx())
+}
+
+/// A held painting chord takes the modifiers in its binding before the mouse gestures see them.
+fn gesture_modifiers(app: &TextureCraftApp, ui: &Ui) -> egui::Modifiers {
+    let listening = hold_keys_listening(app, ui);
+    ui.input(|input| {
+        let mut modifiers = input.modifiers;
+        if listening {
+            let used = crate::keymap::held_chord_modifiers(input, &app.ui.keymap);
+            modifiers.alt &= !used.alt;
+            modifiers.shift &= !used.shift;
+            modifiers.command &= !(used.command || used.ctrl);
+            modifiers.ctrl &= !(used.ctrl || used.command);
+        }
+        modifiers
+    })
+}
+
+/// Which hold keys of painting are down over a view in painting mode, outside a text field
+fn update_stroke_hold(app: &mut TextureCraftApp, ui: &Ui) {
+    let listening = hold_keys_listening(app, ui);
+    app.session.stroke_hold = texturecraft_engine::StrokeHold {
+        resume: listening && ui.input(|input| crate::keymap::held(input, &app.ui.keymap, crate::keymap::RESUME_STROKE_ID)),
+        ignore_stencil: listening && ui.input(|input| crate::keymap::held(input, &app.ui.keymap, crate::keymap::IGNORE_STENCIL_ID)),
+    };
+}
+
 /// Draw the stencil of the equipped brush tool in Paint Mode
 fn stencil_overlay(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) {
     if !tool_acts(app) || !stencil_applies(app) {
@@ -1294,6 +1326,10 @@ fn stencil_overlay(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) {
     }
 
     let Some(stencil) = &app.session.tool.stencil else { return };
+    if stencil.hide_while_painting && app.session.stroke_active() {
+        return;
+    }
+
     let Some(image) = app.session.images.get(&stencil.image) else { return };
 
     // Where the stencil's corners land on screen
@@ -2047,15 +2083,17 @@ fn handle_press(ctx: &egui::Context, on_handle: impl Fn(Pos2) -> bool) -> bool {
 const HANDLE_PRESS_ID: &str = "projection_handle_press";
 
 /// Ctrl (Cmd on macOS) + drag changes the brush instead of painting: true while it applies (see `adjust_brush`)
-fn brush_drag(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response) -> bool {
+fn brush_drag(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response, modifiers: egui::Modifiers) -> bool {
     // Ctrl+Shift+left is not a brush change: it is left to the snapped straight line
     let held = tool_acts(app)
         && brush_tool(app.session.tool.tool)
         && !app.session.stroke_active()
-        && ui.input(|input| input.modifiers.command && !input.modifiers.alt && (!input.modifiers.shift || input.pointer.secondary_down()));
+        && modifiers.command
+        && !modifiers.alt
+        && (!modifiers.shift || ui.input(|input| input.pointer.secondary_down()));
     if held && let Some(right) = brush_drag_button(response) {
-        let (delta, fine) = ui.input(|input| (input.pointer.delta(), input.modifiers.shift));
-        adjust_brush(&mut app.session.tool.brush, right, if fine { delta * CTRL_DRAG_FINE_FACTOR } else { delta });
+        let delta = ui.input(|input| input.pointer.delta());
+        adjust_brush(&mut app.session.tool.brush, right, if modifiers.shift { delta * CTRL_DRAG_FINE_FACTOR } else { delta });
     }
 
     held
@@ -2289,9 +2327,10 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let tokens = Tokens::get(ui.ctx());
     let response = view_widget(ui, rect, view_2d_id(), Sense::click_and_drag());
     let size = rect.size();
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
-    let adjusting = brush_drag(app, ui, &response);
+    let modifiers = gesture_modifiers(app, ui);
+    let (alt, shift, snap) = (modifiers.alt, modifiers.shift, modifiers.shift && modifiers.command);
+    let ctrl = modifiers.ctrl;
+    let adjusting = brush_drag(app, ui, &response, modifiers);
     frame_uv_view_on_request(app, size);
 
     // Middle drag and Ctrl+Alt+left pan without changing the brush
@@ -2603,6 +2642,7 @@ fn paint_2d_input(
     to_screen: &dyn Fn(f32, f32) -> egui::Pos2,
 ) {
     let pressure = pen_pressure(ui);
+    update_stroke_hold(app, ui);
 
     // Where the stroke under way is; it becomes the line start only when the stroke finishes
     let stroke_end = ui.scope_id().with("paint_2d_stroke_end");

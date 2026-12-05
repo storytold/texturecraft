@@ -11,6 +11,7 @@ use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, 
 use crate::fill_hit_test::FillHitTest;
 use crate::fill_mode::FillMode;
 use crate::session::{CloneFrom, CloneSource, StackTarget, Tool};
+use crate::stroke_hold::StrokeHold;
 use crate::{Result, Session, cmd};
 
 /// Brush size the UI's full size slider stands for
@@ -67,6 +68,24 @@ pub fn specs() -> Vec<CommandSpec> {
             material
         ),
         cmd!(
+            "tool.toggleSymmetry",
+            "Symmetry",
+            ["Tools"],
+            Some("L"),
+            "{} — turns symmetry off, or on with the saved axes (mirroring on X when none is set)",
+            mirrors_strokes,
+            toggle_symmetry
+        ),
+        cmd!(
+            "tool.toggleLazyMouse",
+            "Lazy mouse",
+            ["Tools"],
+            Some("D"),
+            "{} — turns the lazy mouse off, or on with the default distance",
+            follows_pointer,
+            toggle_lazy_mouse
+        ),
+        cmd!(
             "tool.swapMaskValue",
             "Invert mask value",
             ["Tools"],
@@ -80,7 +99,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Stencil",
             [],
             None,
-            "{image?: resource name, center?: [x,y] NDC, scale?: 0.01..10, rotation?: degrees, tile?, opacity?, clear?: bool}",
+            "{image?: resource name, center?: [x,y] NDC, scale?: 0.01..10, rotation?: degrees, tile?, opacity?, hideWhilePainting? (the view leaves the stencil out while a stroke is painted), clear?: bool}",
             always,
             stencil
         ),
@@ -103,13 +122,21 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             fill_selection
         ),
-        cmd!("tool.stroke", "Paint stroke", [], None, "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool", always, stroke),
+        cmd!(
+            "tool.stroke",
+            "Paint stroke",
+            [],
+            None,
+            "{points: [[x,y],...] viewport pixels, viewport?: [w,h], resume?: bool (start where the last stroke ended), ignoreStencil?: bool (paint without the stencil)} — paints with the current tool",
+            always,
+            stroke
+        ),
         cmd!(
             "tool.strokeUv",
             "Paint stroke in the 2D view",
             [],
             None,
-            "{points: [[u,v],...] texture coordinates 0..1} — paints in UV space like the 2D view",
+            "{points: [[u,v],...] texture coordinates 0..1, resume?: bool (start where the last stroke ended), ignoreStencil?: bool (paint without the stencil)} — paints in UV space like the 2D view",
             always,
             stroke_uv
         ),
@@ -131,6 +158,11 @@ pub(crate) fn set_tool(session: &mut Session, tool: Tool) -> Result<Value> {
 
     // A box fill under way keeps what it filled as one undo step
     session.end_polygon_fill_box();
+
+    // Another tool has no stroke end to resume
+    if session.tool.tool != tool {
+        session.last_stroke_end = None;
+    }
     session.tool.tool = tool;
     session.revision = session.revision.wrapping_add(1);
     Ok(json!({ "tool": tool.id() }))
@@ -467,6 +499,46 @@ fn paints_mask(session: &Session) -> std::result::Result<(), String> {
     if targets_mask { Ok(()) } else { Err("select a mask to paint on".into()) }
 }
 
+/// Pixels the pointer leads the brush when the lazy mouse is switched on
+const DEFAULT_LAZY_DISTANCE_PX: f32 = 20.0;
+
+/// The selected tool mirrors what it paints, so it has the Symmetry switch
+fn mirrors_strokes(session: &Session) -> std::result::Result<(), String> {
+    if session.tool.tool.uses_symmetry() { Ok(()) } else { Err("the selected tool has no symmetry".into()) }
+}
+
+/// The selected tool paints along the pointer, so it has the lazy mouse
+fn follows_pointer(session: &Session) -> std::result::Result<(), String> {
+    if session.tool.tool.uses_lazy_mouse() { Ok(()) } else { Err("the selected tool has no lazy mouse".into()) }
+}
+
+fn toggle_symmetry(session: &mut Session, _: &Value) -> Result<Value> {
+    let symmetry = &mut session.tool.brush.symmetry;
+    if symmetry.any() {
+        symmetry.enabled = false;
+    } else {
+        symmetry.enabled = true;
+
+        // Nothing to mirror on yet: start with the X plane
+        if !symmetry.x && !symmetry.y && !symmetry.z && symmetry.radial <= 1 {
+            symmetry.x = true;
+        }
+    }
+
+    session.revision = session.revision.wrapping_add(1);
+
+    Ok(json!({ "symmetryOn": session.tool.brush.symmetry.any() }))
+}
+
+fn toggle_lazy_mouse(session: &mut Session, _: &Value) -> Result<Value> {
+    let brush = &mut session.tool.brush;
+    brush.lazy = if brush.lazy > 0.0 { 0.0 } else { DEFAULT_LAZY_DISTANCE_PX };
+
+    session.revision = session.revision.wrapping_add(1);
+
+    Ok(json!({ "lazy": session.tool.brush.lazy }))
+}
+
 fn swap_mask_value(session: &mut Session, _: &Value) -> Result<Value> {
     session.tool.mask_value = 1.0 - session.tool.mask_value;
     session.revision = session.revision.wrapping_add(1);
@@ -511,6 +583,9 @@ fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
     }
     if let Some(opacity) = f32p(params, "opacity") {
         stencil_state.opacity = opacity.clamp(0.0, 1.0);
+    }
+    if let Some(hide_while_painting) = boolp(params, "hideWhilePainting") {
+        stencil_state.hide_while_painting = hide_while_painting;
     }
 
     session.revision = session.revision.wrapping_add(1);
@@ -606,9 +681,19 @@ pub(crate) fn points_param(command: &str, params: &Value, key: &str) -> Result<O
 fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     let points = points_param("tool.stroke", p, "points")?.ok_or_else(|| bad("tool.stroke", "`points` must be an array of [x, y]"))?;
     let vp = viewport_of(s, p);
-    let stamps = s.stroke_points(&points, vp)?;
+    let stamps = with_stroke_hold(s, p, |s| s.stroke_points(&points, vp))?;
     s.update();
     Ok(json!({ "stamps": stamps }))
+}
+
+/// Runs `paint` with the hold keys of `params` (`resume`, `ignoreStencil`) as held for that one stroke
+fn with_stroke_hold<T>(session: &mut Session, params: &Value, paint: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+    let held_before = session.stroke_hold;
+    session.stroke_hold = StrokeHold { resume: boolp(params, "resume").unwrap_or(false), ignore_stencil: boolp(params, "ignoreStencil").unwrap_or(false) };
+    let painted = paint(session);
+    session.stroke_hold = held_before;
+
+    painted
 }
 
 fn click(session: &mut Session, params: &Value) -> Result<Value> {
@@ -630,7 +715,7 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
             json!(picked.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>())
         }
         Tool::GeometryMask => crate::instance_cmds::toggle_part_at(session, point, viewport)?,
-        _ => json!({ "stamps": session.stroke_points(&[point], viewport)? }),
+        _ => json!({ "stamps": with_stroke_hold(session, &Value::Null, |s| s.stroke_points(&[point], viewport))? }),
     };
     session.update();
     Ok(out)
@@ -655,7 +740,7 @@ fn polygon_fill_click(session: &mut Session, params: &Value) -> Result<Option<us
 
 fn stroke_uv(s: &mut Session, p: &Value) -> Result<Value> {
     let points = points_param("tool.strokeUv", p, "points")?.ok_or_else(|| bad("tool.strokeUv", "`points` must be an array of [u, v]"))?;
-    let tiles = s.stroke_uv_points(&points)?;
+    let tiles = with_stroke_hold(s, p, |s| s.stroke_uv_points(&points))?;
     s.update();
     Ok(json!({ "tiles": tiles }))
 }
