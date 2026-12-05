@@ -2,7 +2,7 @@
 
 use egui::{Color32, PointerButton, Pos2, Rect, Response, Stroke, Ui};
 use texturecraft_engine::geom::glam::{Mat3, Vec3};
-use texturecraft_engine::paint::{Alignment, stroke::symmetry_stamp_frame};
+use texturecraft_engine::paint::stroke::symmetry_stamp_frame;
 use texturecraft_render::OverlayQuad;
 
 use super::ribbons::Ribbons;
@@ -158,11 +158,7 @@ pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option
         for map in symmetry.transforms().iter().skip(1) {
             let copy = origin + *map * (position - origin);
             if on_visible_surface(app, rect, copy, tolerance) {
-                let copy_frame = if app.session.tool.brush.alignment == Alignment::Uv {
-                    symmetry_stamp_frame(frame, *map)
-                } else {
-                    crate::viewport::tangent_cursor_frame(app, (*map * frame.z_axis).normalize_or_zero())
-                };
+                let copy_frame = symmetry_stamp_frame(frame, *map);
                 crate::viewport::brush_cursor(app, ui, rect, copy, copy_frame, brush_radius);
             }
         }

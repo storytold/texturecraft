@@ -2170,7 +2170,7 @@ fn brush_cursor_frame(app: &TextureCraftApp, hit: &SurfaceHit) -> Mat3 {
 }
 
 /// The camera-based cursor frame used by the non-UV brush modes
-pub(crate) fn tangent_cursor_frame(app: &TextureCraftApp, normal: Vec3) -> Mat3 {
+fn tangent_cursor_frame(app: &TextureCraftApp, normal: Vec3) -> Mat3 {
     let forward = app.session.camera.forward();
     let camera_up = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X).cross(forward);
     let up = (camera_up - normal * normal.dot(camera_up)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
@@ -2993,6 +2993,51 @@ mod tests {
         assert!(long_end.abs_diff_eq(painted_long_end, 1e-5), "{long_end:?} must match {painted_long_end:?}");
         let camera_end = world_cursor_outline(brush, tangent_cursor_frame(app, hit.nrm), 1.0).next().unwrap();
         assert!(camera_end.distance(painted_long_end) > 0.4, "a camera-oriented cursor would miss the rotated footprint");
+    }
+
+    #[test]
+    fn the_tangent_cursor_mirrors_its_tilt_with_the_stamp() {
+        use texturecraft_engine::geom::primitives;
+        use texturecraft_engine::paint::{PickCtx, Stroke, Symmetry};
+
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ctx = egui::Context::default();
+        let session = Session::new_project("Mirror cursor", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut app = TextureCraftApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), session);
+        app.session.camera.set_angles(0.0, 1.4);
+        app.session.tool.brush = BrushSettings {
+            alignment: Alignment::Tangent,
+            angle: 5.0,
+            alpha_params: AlphaParams { size_x: 0.75, size_y: 0.25, rotation: 25.0, ..Default::default() },
+            hardness: 0.0,
+            symmetry: Symmetry { x: true, ..Default::default() },
+            ..Default::default()
+        };
+        app.ui.symmetry.show_cursor = true;
+        app.ui.symmetry.show_manipulator = false;
+        let hit = SurfaceHit { pos: Vec3::new(0.35, 0.0, 0.2), nrm: Vec3::Y, tri: 0, uv: Vec2::splat(0.5), material: 0, screen: Vec2::splat(200.0) };
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0));
+        let pick = PickCtx { mesh: &app.session.mesh, bvh: &app.session.bvh, camera: &app.session.camera, viewport: Vec2::splat(400.0) };
+        let brush = &app.session.tool.brush;
+        let stamps = Stroke::new(brush, &app.session.mesh).add_surface(&pick, hit, 1.0);
+        let (source, mirror) = (stamps[0], stamps[1]);
+        let frame = brush_cursor_frame(&app, &hit);
+        let (sin, cos) = brush.alpha_params.rotation.to_radians().sin_cos();
+        let long_axis = (mirror.tangent * cos + mirror.bitangent * sin) * brush.alpha_params.size_x;
+        let painted_end = project(&app, rect, mirror.center + long_axis * mirror.radius).unwrap();
+
+        let output = ctx.run_ui(Default::default(), |ui| crate::symmetry::overlay(&app, ui, rect, Some((source.center, frame, source.radius))));
+        let cursor_end = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) => path.points.first().copied(),
+                _ => None,
+            })
+            .expect("the mirror cursor is visible on the plane");
+
+        assert!(cursor_end.distance(painted_end) < 0.01, "the mirror outline reaches {cursor_end:?} but its stamp reaches {painted_end:?}");
+        output.drop_without_applying_deltas();
     }
 
     #[test]
