@@ -991,7 +991,9 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             && let Some(pointer) = response.interact_pointer_pos()
         {
             let (at, viewport) = (local(pointer), app.session.viewport);
-            let params = json!({"effect": pick.effect, "point": pick.point, "x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y]});
+            let every_part = app.ui.mode != crate::state::Mode::Painting;
+            let params =
+                json!({"effect": pick.effect, "point": pick.point, "x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y], "everyPart": every_part});
 
             // A click off the mesh keeps it armed for the next
             if app.run("effect.generator.pickPoint", params).is_some() {

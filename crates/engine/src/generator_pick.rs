@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use texturecraft_core::{EffectKind, GeneratorKind, LayerId};
 use texturecraft_geom::glam::{Vec2, Vec3};
 
-use crate::commands::{CommandSpec, bad, f32p, has_layer, strp, u64p};
+use crate::commands::{CommandSpec, bad, boolp, f32p, has_layer, strp, u64p};
 use crate::tool_cmds::viewport_of;
 use crate::{Result, Session, cmd};
 
@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Pick generator point on mesh",
         [],
         None,
-        "{effect, point?: distance|start|end (default distance on 3dDistance, start on 3dLinearGradient), x?, y?: viewport pixels (default its centre), viewport?: [w, h]} sets a 3D Distance or 3D Linear Gradient point to the mesh under that pixel, across the mesh's bounds as the generator reads it; returns the point",
+        "{effect, point?: distance|start|end (default distance on 3dDistance, start on 3dLinearGradient), x?, y?: viewport pixels (default its centre), viewport?: [w, h], everyPart?: bool (pick excluded parts too)} sets a 3D Distance or 3D Linear Gradient point to the mesh under that pixel, across the mesh's bounds as the generator reads it; returns the point",
         has_layer,
         pick_point
     )]
@@ -49,7 +49,8 @@ fn pick_point(session: &mut Session, params: &Value) -> Result<Value> {
         (None, None) => viewport * 0.5,
         _ => return Err(bad(CMD, "give both `x` and `y`, or neither for the viewport's centre")),
     };
-    let hit = session.pick(screen, viewport).ok_or_else(|| bad(CMD, "nothing under that point: pick on the mesh"))?;
+    let every_part = boolp(params, "everyPart").unwrap_or(false);
+    let hit = session.pick_with(screen, viewport, !every_part).ok_or_else(|| bad(CMD, "nothing under that point: pick on the mesh"))?;
     let picked = across_bounds(hit.pos, session.mesh.bounds()).to_array().map(|coordinate| coordinate.clamp(0.0, 1.0));
 
     let edit = match key {
