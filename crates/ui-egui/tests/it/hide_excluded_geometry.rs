@@ -55,26 +55,36 @@ fn alt_h_reveals_far_in_the_rendered_viewport_and_the_button_restores_near() {
         execute(&mut session, "layer.set", &json!({"layer": layer, "geometryMask": [part]})).unwrap();
     }
     (session.camera.yaw, session.camera.pitch, session.camera.ortho) = (0.0, 0.0, true);
+    let (low, high) = session.mesh.bounds();
+    session.camera.frame(low, high);
     session.view = ViewMode::Channel(Channel::BaseColor);
+    session.update();
 
     let mut h = harness(session, true);
-    let colors = |h: &mut Harness<'_, TextureCraftApp>| {
-        h.run_steps(4);
-        h.render().unwrap();
-        let (_, _, png) = texturecraft_ui_egui::control::screenshot(h.state(), texturecraft_ui_egui::viewport::VIEW_3D).unwrap();
-        let image = image::load_from_memory(&png).unwrap().to_rgb8();
-        let red = image.pixels().filter(|pixel| pixel[0] > pixel[1].saturating_add(32) && pixel[0] > pixel[2].saturating_add(32)).count();
-        let green = image.pixels().filter(|pixel| pixel[1] > pixel[0].saturating_add(32) && pixel[1] > pixel[2].saturating_add(32)).count();
-        (red, green)
+    eprintln!("Rendering adapter: {}", h.state().gpu.as_ref().unwrap().adapter);
+    let colors = |h: &mut Harness<'_, TextureCraftApp>, stage: &str, ready: &dyn Fn(usize, usize) -> bool| {
+        // A rendered frame advances GPU work. UI steps alone do not submit the mesh and
+        // wait for its compositor pipelines.
+        let start = std::time::Instant::now();
+        loop {
+            h.step();
+            h.render().unwrap();
+            let (_, _, png) = texturecraft_ui_egui::control::screenshot(h.state(), texturecraft_ui_egui::viewport::VIEW_3D).unwrap();
+            let image = image::load_from_memory(&png).unwrap().to_rgb8();
+            let red = image.pixels().filter(|pixel| pixel[0] > pixel[1].saturating_add(32) && pixel[0] > pixel[2].saturating_add(32)).count();
+            let green = image.pixels().filter(|pixel| pixel[1] > pixel[0].saturating_add(32) && pixel[1] > pixel[2].saturating_add(32)).count();
+            if ready(red, green) {
+                return (red, green);
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(8), "{stage}: last frame shows {red} red and {green} green pixels");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     };
 
-    let (near, _) = colors(&mut h);
-    assert!(near > 100, "the viewport shows the red Near part");
+    let (near, _) = colors(&mut h, "red Near", &|red, _| red > 100);
     h.event(Event::Key { key: Key::H, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
-    let (after_hide, far) = colors(&mut h);
-    assert!(after_hide < near / 10 && far > 100, "Alt+H replaces the red Near part with the green Far part");
+    let (_, far) = colors(&mut h, "green Far after Alt+H", &|red, green| red < near / 10 && green > 100);
 
     h.get_by_role_and_label(Role::Button, LABEL).click();
-    let (restored, after_restore) = colors(&mut h);
-    assert!(restored > near / 2 && after_restore < far / 10, "the button restores red Near in front of green Far");
+    colors(&mut h, "red Near again after the button press", &|red, green| red > near / 2 && green < far / 10);
 }
