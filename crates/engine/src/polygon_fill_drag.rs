@@ -1,6 +1,6 @@
 //! A polygon fill box being dragged: what it filled so far and what it needs to refill each move.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use texturecraft_core::LayerId;
 use texturecraft_geom::OrbitCamera;
@@ -21,6 +21,9 @@ pub(crate) struct PolygonFillDrag {
     pub viewport: Option<Vec2>,
     /// The camera [`PolygonFillDrag::points`] and [`PolygonFillDrag::depth`] were made with
     pub camera: OrbitCamera,
+    /// Omitted parts of the 3D view and the triangles in those parts
+    pub hidden_parts: BTreeSet<usize>,
+    pub hidden_triangles: HashSet<u32>,
     /// The document before the drag, refilled each time the selection changes
     pub before: Document,
     /// The quick mask's coverage before the drag, when the drag paints the quick mask

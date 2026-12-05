@@ -104,15 +104,29 @@ pub(crate) fn scene_overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Vec<O
     quads
 }
 
+/// The closest triangle along a ray that the 3D view shows ([`texturecraft_engine::Session::shown_triangles`]), so hidden texture sets and hidden mesh parts neither catch nor cover a point
+fn closest_shown(
+    shown_triangles: Option<&dyn Fn(u32) -> bool>,
+    app: &TextureCraftApp,
+    origin: Vec3,
+    direction: Vec3,
+    reach: f32,
+) -> Option<texturecraft_engine::geom::Hit> {
+    match shown_triangles {
+        None => app.session.bvh.closest(origin, direction, reach),
+        Some(filter) => app.session.bvh.closest_filtered(origin, direction, reach, filter),
+    }
+}
+
 /// Whether `point` is on the mesh's surface where the camera sees it: in the air (a copy that missed the mesh) or hidden behind the mesh, it is not
-fn on_visible_surface(app: &TextureCraftApp, rect: Rect, point: Vec3, tolerance: f32) -> bool {
+fn on_visible_surface(shown_triangles: Option<&dyn Fn(u32) -> bool>, app: &TextureCraftApp, rect: Rect, point: Vec3, tolerance: f32) -> bool {
     let camera = &app.session.camera;
     let aspect = rect.width() / rect.height().max(1.0);
     let Some(ndc) = camera.project(point, aspect) else { return false };
 
     let ray = camera.ray(ndc.truncate(), aspect);
     let distance = (point - ray.origin).dot(ray.dir);
-    app.session.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some_and(|hit| (hit.t - distance).abs() <= tolerance)
+    closest_shown(shown_triangles, app, ray.origin, ray.dir, f32::MAX).is_some_and(|hit| (hit.t - distance).abs() <= tolerance)
 }
 
 /// Over the 3D view: where the planes or axis meet the mesh, copies of the brush `cursor` (position, normal) and the manipulator
@@ -131,6 +145,8 @@ pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option
     let tolerance = diagonal * VISIBILITY_TOLERANCE;
     let brush_radius = app.session.tool.brush.size * diagonal;
 
+    let shown_triangles = app.session.shown_triangles();
+    let shown_triangles = shown_triangles.as_ref().map(|filter| filter as &dyn Fn(u32) -> bool);
     let painter = ui.painter_at(rect);
     let line = Stroke::new(INTERSECTION_WIDTH, color(display.color, u8::MAX));
     let project = |point: Vec3| crate::viewport::project(app, rect, point);
@@ -140,9 +156,9 @@ pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option
         let axis = symmetry.radial_axis();
         let reach = diagonal;
         for (start, direction) in [(origin - axis * reach, axis), (origin + axis * reach, -axis)] {
-            if let Some(hit) = app.session.bvh.closest(start, direction, reach * 2.0)
+            if let Some(hit) = closest_shown(shown_triangles, app, start, direction, reach * 2.0)
                 && let point = start + direction * hit.t
-                && on_visible_surface(app, rect, point, tolerance)
+                && on_visible_surface(shown_triangles, app, rect, point, tolerance)
                 && let Some(at) = project(point)
             {
                 painter.circle_filled(at, INTERSECTION_POINT_RADIUS, line.color);
@@ -157,7 +173,7 @@ pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option
     {
         for map in symmetry.transforms().iter().skip(1) {
             let copy = origin + *map * (position - origin);
-            if on_visible_surface(app, rect, copy, tolerance) {
+            if on_visible_surface(shown_triangles, app, rect, copy, tolerance) {
                 crate::viewport::brush_cursor(app, ui, rect, copy, (*map * normal).normalize_or_zero(), brush_radius);
             }
         }

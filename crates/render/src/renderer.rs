@@ -369,8 +369,17 @@ pub struct Frame {
     pub shade: Shade,
     /// Visibility per texture set.
     pub visible: Vec<bool>,
+    /// Mesh parts (indices into the mesh's submeshes) the 3D view leaves out; the 2D view still shows them
+    pub hidden_parts: Vec<usize>,
     /// See-through quads in the 3D view, hidden behind the mesh
     pub overlay: Vec<OverlayQuad>,
+}
+
+impl Frame {
+    /// The mesh parts this view leaves out: [`Frame::hidden_parts`] in the 3D view, none in the 2D view
+    fn parts_left_out(&self) -> &[usize] {
+        if self.kind == ViewKind::Scene { &self.hidden_parts } else { &[] }
+    }
 }
 
 #[derive(Clone)]
@@ -563,7 +572,7 @@ struct MeshGpu {
     dense: Option<Geometry>,
     /// World length per UV unit (displacement scale).
     world_per_uv: f32,
-    /// Unique UV edges as a line list, per material: (first index, count, material).
+    /// Unique UV edges as a line list, per mesh part like `geo.draws`: (first index, count, material).
     lines: wgpu::Buffer,
     line_draws: Vec<(u32, u32, usize)>,
     /// Bounding sphere (center, radius) for fitting the shadow map.
@@ -643,9 +652,10 @@ struct ShadowMap {
     view: wgpu::TextureView,
     size: u32,
     /// What the map was rendered for: mesh id, light direction bits, displacement (its
-    /// parameters' bits and, when on, the content revision), visible sets.
+    /// parameters' bits and, when on, the content revision), visible sets and hidden mesh parts.
     key: Option<(u64, [u32; 3], [u32; 4], u64)>,
     visible: Vec<bool>,
+    hidden_parts: Vec<usize>,
     vp: Mat4,
     buf: wgpu::Buffer,
     bg: wgpu::BindGroup,
@@ -1308,6 +1318,7 @@ impl Renderer {
             size: 1,
             key: None,
             visible: Vec::new(),
+            hidden_parts: Vec::new(),
             vp: Mat4::IDENTITY,
             bg: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tc_shadow"),
@@ -1476,14 +1487,7 @@ impl Renderer {
         let ib = upload("tc_ib", bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX);
         let draws: Vec<(u32, u32, usize)> = mesh.submeshes.iter().map(|s| (s.start, s.count, s.material)).collect();
 
-        // Use polygon edges for each material's wireframe
-        let mut line_indices: Vec<u32> = Vec::new();
-        let mut line_draws = Vec::new();
-        for (material, edges) in mesh.wire_edges().into_iter().enumerate() {
-            let start = line_indices.len() as u32;
-            line_indices.extend(edges.into_iter().flat_map(|(a, b)| [a, b]));
-            line_draws.push((start, line_indices.len() as u32 - start, material));
-        }
+        let (line_indices, line_draws) = wire_lines(mesh);
         let lines = upload("tc_lines", bytemuck::cast_slice(&line_indices), wgpu::BufferUsages::INDEX);
         let (lo, hi) = mesh.bounds();
         let (center, radius) = ((lo + hi) * 0.5, ((hi - lo).length() * 0.5).max(1e-3));
@@ -2956,20 +2960,22 @@ impl Renderer {
     }
 
     /// Index ranges of `ranges` (first, count, material) whose texture set is visible (and is
-    /// `only`, when given), with that set.
+    /// `only`, when given) and that are not `hidden_parts`, with that set.
     fn drawable<'a>(
         &'a self,
         ranges: &'a [(u32, u32, usize)],
         visible: &'a [bool],
         only: Option<usize>,
+        hidden_parts: &'a [usize],
     ) -> impl Iterator<Item = (std::ops::Range<u32>, usize, &'a SetGpu)> + 'a {
-        drawable_ranges(ranges, &self.material_sets, visible, only).filter_map(|(range, texture_set)| Some((range, texture_set, self.sets.get(texture_set)?)))
+        drawable_ranges(ranges, &self.material_sets, visible, only, hidden_parts)
+            .filter_map(|(range, texture_set)| Some((range, texture_set, self.sets.get(texture_set)?)))
     }
 
     /// Keep the key-light shadow map current; returns its view-projection. `light` points to
     /// the light (world space), `disp` is the shadow pass's displacement (see shadow.wgsl).
-    /// Re-renders only when the mesh, light, displacement or visible sets changed (and, when it
-    /// displaces, the set textures).
+    /// Re-renders only when the mesh, light, displacement, visible sets or hidden mesh parts changed
+    /// (and, when it displaces, the set textures).
     /// shortcut: casters are fully opaque (the dithered opacity cut-out is ignored) and the map is
     /// one shared buffer, so two 3D views with different lights in one frame would share the last
     /// light; upgrade to a per-view map if split 3D views get their own lights.
@@ -2982,6 +2988,7 @@ impl Renderer {
         light: Vec3,
         disp: [f32; 4],
         visible: &[bool],
+        hidden_parts: &[usize],
         size: u32,
     ) -> Option<Mat4> {
         let l = light.try_normalize()?;
@@ -2996,7 +3003,7 @@ impl Renderer {
         }
         let displacing = disp[0] > 0.5;
         let key = (id, l.to_array().map(f32::to_bits), disp.map(f32::to_bits), if displacing { self.content_rev } else { 0 });
-        if self.shadow.key == Some(key) && self.shadow.visible == visible {
+        if self.shadow.key == Some(key) && self.shadow.visible == visible && self.shadow.hidden_parts == hidden_parts {
             return Some(self.shadow.vp);
         }
         // An orthographic light frustum around the mesh's bounding sphere.
@@ -3024,7 +3031,7 @@ impl Renderer {
             let geo = m.dense.as_ref().filter(|_| displacing).unwrap_or(&m.geo);
             pass.set_vertex_buffer(0, geo.vb.slice(..));
             pass.set_index_buffer(geo.ib.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, _, set) in self.drawable(&geo.draws, visible, None) {
+            for (range, _, set) in self.drawable(&geo.draws, visible, None, hidden_parts) {
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, 0..1);
             }
@@ -3032,6 +3039,7 @@ impl Renderer {
         drop(pass);
         self.shadow.key = Some(key);
         self.shadow.visible = visible.to_vec();
+        self.shadow.hidden_parts = hidden_parts.to_vec();
         self.shadow.vp = vp;
         Some(vp)
     }
@@ -3095,8 +3103,11 @@ impl Renderer {
             None => [0.0; 4],
         };
         let shadow_disp = [disp[0], disp[1] * s.height_strength, disp[2], 0.0];
-        let shadow_vp =
-            if !data && s.shadows && lw > 0.0 { self.update_shadow(device, queue, encoder, light, shadow_disp, &frame.visible, s.shadow_size) } else { None };
+        let shadow_vp = if !data && s.shadows && lw > 0.0 {
+            self.update_shadow(device, queue, encoder, light, shadow_disp, &frame.visible, &frame.hidden_parts, s.shadow_size)
+        } else {
+            None
+        };
         let radius = self.mesh.as_ref().map_or(1.0, |m| m.radius);
 
         // Perspective background rays prevent flat color in orthographic views
@@ -3247,7 +3258,7 @@ impl Renderer {
 
         // Instance index 1 lets the G-buffer mark the hovered set for the scattering composite
         let hover_set = frame.shade.set_hover.filter(|_| frame.kind == ViewKind::Scene).map(|hover| hover.set);
-        for (range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None) {
+        for (range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None, frame.parts_left_out()) {
             pass.set_bind_group(1, &set.bind_group, &[]);
             let first_instance = u32::from(hover_set == Some(texture_set));
             pass.draw_indexed(range, 0, first_instance..first_instance + 1);
@@ -3377,19 +3388,19 @@ impl Renderer {
         let (highlight, highlight_set) = highlight.filter(|(_, set)| low_poly_shown && uv_set.is_none_or(|only| only == *set)).unzip();
         let hover_set = frame.shade.set_hover.filter(|_| uv_set.is_none()).map(|hover| hover.set);
 
-        // The wireframe and the highlight draw the mesh's own edges (displaced in the vertex shader too)
+        // The wireframe and the highlight draw the mesh's own edges (displaced in the vertex shader too); each draws one range per part
         let passes = [
-            (low_poly_shown.then_some(mesh_pipeline), &geometry.vb, &geometry.ib, &geometry.draws, uv_set, 1, hover_set),
-            (wire.filter(|_| low_poly_shown), &mesh.geo.vb, &mesh.lines, &mesh.line_draws, uv_set, 1, None),
-            (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None),
+            (low_poly_shown.then_some(mesh_pipeline), &geometry.vb, &geometry.ib, &geometry.draws, uv_set, 1, hover_set, frame.parts_left_out()),
+            (wire.filter(|_| low_poly_shown), &mesh.geo.vb, &mesh.lines, &mesh.line_draws, uv_set, 1, None, frame.parts_left_out()),
+            (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None, frame.parts_left_out()),
         ];
-        for (pipeline, vertices, indices, ranges, only_set, instances, hover_set) in passes {
+        for (pipeline, vertices, indices, ranges, only_set, instances, hover_set, hidden_parts) in passes {
             let Some(pipeline) = pipeline else { continue };
 
             pass.set_pipeline(pipeline);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, texture_set, set) in self.drawable(ranges, &frame.visible, only_set) {
+            for (range, texture_set, set) in self.drawable(ranges, &frame.visible, only_set, hidden_parts) {
                 // Instance index 1 lets the mesh shader tint the hovered draw
                 let first_instance = u32::from(hover_set == Some(texture_set));
                 pass.set_bind_group(1, &set.bind_group, &[]);
@@ -3407,7 +3418,7 @@ impl Renderer {
             pass.set_pipeline(&self.uv_missing_seam_pipeline);
             pass.set_vertex_buffer(0, mesh.geo.vb.slice(..));
             pass.set_index_buffer(seams.lines.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, _, set) in self.drawable(&seams.line_draws, &frame.visible, Some(texture_set)) {
+            for (range, _, set) in self.drawable(&seams.line_draws, &frame.visible, Some(texture_set), &[]) {
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, 0..1);
             }
@@ -3441,7 +3452,7 @@ impl Renderer {
             pass.set_pipeline(&self.missing_seam_pipeline);
             pass.set_vertex_buffer(0, low_poly.geo.vb.slice(..));
             pass.set_index_buffer(seams.lines.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, _, set) in self.drawable(&seams.line_draws, &frame.visible, None) {
+            for (range, _, set) in self.drawable(&seams.line_draws, &frame.visible, None, &[]) {
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, 0..1);
             }
@@ -3516,16 +3527,29 @@ impl Renderer {
     }
 }
 
-/// Index ranges of `ranges` (first, count, material) whose texture set (from `material_sets`) is visible and is `only`, when given, with that set's index
+/// The polygon edges of `mesh` as a line list, with one draw (first index, count, material) per mesh part like the triangle draws, so a hidden part's edges stay out too
+fn wire_lines(mesh: &Mesh) -> (Vec<u32>, Vec<(u32, u32, usize)>) {
+    let mut indices: Vec<u32> = Vec::new();
+    let mut draws = Vec::new();
+    for (edges, part) in mesh.part_wire_edges().into_iter().zip(&mesh.submeshes) {
+        let start = indices.len() as u32;
+        indices.extend(edges.into_iter().flat_map(|(a, b)| [a, b]));
+        draws.push((start, indices.len() as u32 - start, part.material));
+    }
+    (indices, draws)
+}
+
+/// Index ranges of `ranges` (first, count, material) whose texture set (from `material_sets`) is visible and is `only`, when given, and whose position in `ranges` is not in `hidden_parts`, with that set's index
 fn drawable_ranges<'a>(
     ranges: &'a [(u32, u32, usize)],
     material_sets: &'a [Option<usize>],
     visible: &'a [bool],
     only: Option<usize>,
+    hidden_parts: &'a [usize],
 ) -> impl Iterator<Item = (std::ops::Range<u32>, usize)> + 'a {
-    ranges.iter().filter_map(move |&(start, count, material)| {
+    ranges.iter().enumerate().filter_map(move |(part, &(start, count, material))| {
         let ts = material_sets.get(material).copied().flatten()?;
-        if only.is_some_and(|o| o != ts) || !visible.get(ts).copied().unwrap_or(true) {
+        if only.is_some_and(|o| o != ts) || !visible.get(ts).copied().unwrap_or(true) || hidden_parts.contains(&part) {
             return None;
         }
 
@@ -4025,10 +4049,27 @@ mod tests {
     fn the_highlight_draws_only_the_highlighted_sets_edges() {
         let line_draws = [(0, 4, 0), (4, 6, 1), (10, 2, 2)];
         let material_sets = [Some(0), Some(1), Some(2)];
-        let highlighted = |visible: &[bool]| drawable_ranges(&line_draws, &material_sets, visible, Some(1)).collect::<Vec<_>>();
+        let highlighted = |visible: &[bool]| drawable_ranges(&line_draws, &material_sets, visible, Some(1), &[]).collect::<Vec<_>>();
 
         assert_eq!(highlighted(&[true; 3]), vec![(4..10, 1)]);
         assert_eq!(highlighted(&[true, false, true]), vec![], "a hidden set shows no highlight");
+    }
+
+    #[test]
+    fn a_hidden_mesh_part_leaves_out_only_its_own_draw() {
+        let draws = [(0, 3, 0), (3, 3, 0), (6, 3, 1)];
+        let drawn = drawable_ranges(&draws, &[Some(0), Some(1)], &[true; 2], None, &[1]).map(|(range, _)| range).collect::<Vec<_>>();
+
+        assert_eq!(drawn, vec![0..3, 6..9], "the other part of the same texture set still draws");
+
+        // Two parts of one material: hiding the second leaves out its edges, the first keeps all of its own
+        let mut mesh = texturecraft_geom::primitives::plane(1.0, 1);
+        mesh.append(&mesh.clone());
+        mesh.materials.truncate(1);
+        mesh.submeshes[1].material = 0;
+        let (_, line_draws) = wire_lines(&mesh);
+        let edges = |hidden: &[usize]| drawable_ranges(&line_draws, &[Some(0)], &[true], None, hidden).map(|(range, _)| range.len()).sum::<usize>();
+        assert_eq!(edges(&[1]) * 2, edges(&[]), "the hidden part's edges stay out of the wireframe and the highlight");
     }
 
     #[test]

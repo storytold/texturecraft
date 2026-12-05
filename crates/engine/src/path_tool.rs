@@ -15,11 +15,12 @@ use texturecraft_compose::cache_budget::LedgerShare;
 use texturecraft_compose::{ImageRes, PaintTarget, PixelStore};
 use texturecraft_core::{Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, PathShape};
 use texturecraft_geom::glam::{Mat3, Vec2, Vec3};
-use texturecraft_geom::{OrbitCamera, surface_at};
+use texturecraft_geom::{Mesh, OrbitCamera, surface_at};
 use texturecraft_paint::{BrushSettings, Lasso, PickCtx, fill_coverage, fill_coverage_surfaces, pick_filtered, spline_segments_stream, spline_with_corners};
 use texturecraft_texel::TileImage;
 
 use crate::commands::{CommandSpec, always, bad, boolp, has_layer, u64p};
+use crate::excluded_geometry::{PartKey, part_is_hidden, part_of};
 use crate::path_draft::PathDraft;
 use crate::session::{StackTarget, Tool};
 use crate::stroke_view::{StrokeView, visible_bvh};
@@ -286,6 +287,9 @@ struct PathPaint {
     // Older paths were painted with every material available
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden_materials: BTreeSet<usize>,
+    // The mesh parts (material and name) Hide/ignore excluded geometry left out; a part keeps both when a reimport reorders the parts. Older paths were painted with every part
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden_parts: BTreeSet<PartKey>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -554,15 +558,28 @@ fn to_pixels(ndc: Vec2, viewport: Vec2) -> Vec2 {
     Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y)
 }
 
-fn path_surface_positions(context: PickCtx, points: &[Vec3], corners: &[bool], closed: bool, hidden_materials: &BTreeSet<usize>) -> Vec<Vec<Option<Vec3>>> {
-    let path = SurfacePath::new(context, points, corners, closed, hidden_materials);
+fn path_triangle_visible(mesh: &Mesh, triangle: u32, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<PartKey>) -> bool {
+    let triangle = triangle as usize;
+    (hidden_materials.is_empty() || !hidden_materials.contains(&mesh.material_of(triangle).unwrap_or(0)))
+        && (hidden_parts.is_empty() || part_of(mesh, triangle).and_then(|part| mesh.submeshes.get(part)).is_none_or(|part| !part_is_hidden(hidden_parts, part)))
+}
+
+fn path_surface_positions(
+    context: PickCtx,
+    points: &[Vec3],
+    corners: &[bool],
+    closed: bool,
+    hidden_materials: &BTreeSet<usize>,
+    hidden_parts: &BTreeSet<PartKey>,
+) -> Vec<Vec<Option<Vec3>>> {
+    let path = SurfacePath::new(context, points, corners, closed, hidden_materials, hidden_parts);
     path.segments(SURFACE_STEP_PX)
         .enumerate()
         .map(|(index, (world, samples))| std::iter::once(path.control_sample(index, world)).chain(samples).map(|sample| path.position(sample)).collect())
         .collect()
 }
 
-fn lasso_surface_positions(context: PickCtx, path: &PathState, hidden_materials: &BTreeSet<usize>) -> Vec<Vec<Option<Vec3>>> {
+fn lasso_surface_positions(context: PickCtx, path: &PathState, hidden_materials: &BTreeSet<usize>, hidden_parts: &BTreeSet<PartKey>) -> Vec<Vec<Option<Vec3>>> {
     let viewport = context.viewport;
     let aspect = viewport.x.max(1.0) / viewport.y.max(1.0);
     let Some(screen) =
@@ -571,12 +588,8 @@ fn lasso_surface_positions(context: PickCtx, path: &PathState, hidden_materials:
         return Vec::new();
     };
 
-    let hit = |point| {
-        pick_filtered(&context, point, &|triangle| {
-            hidden_materials.is_empty() || !hidden_materials.contains(&context.mesh.material_of(triangle as usize).unwrap_or(0))
-        })
-        .map(|hit| hit.pos)
-    };
+    let hit =
+        |point| pick_filtered(&context, point, &|triangle| path_triangle_visible(context.mesh, triangle, hidden_materials, hidden_parts)).map(|hit| hit.pos);
     spline_segments_stream(&screen, &path.corners, path.closed, SURFACE_STEP_PX)
         .zip(&screen)
         .map(|(samples, &first)| std::iter::once(first).chain(samples).map(hit).collect())
@@ -609,8 +622,8 @@ impl Session {
         }
     }
 
-    /// The Path tool's curve with the current brush and material, as painted from `camera`.
-    fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> PathShape {
+    /// The Path tool's curve with the current brush and material, as painted from `camera` with the hidden materials and mesh parts ([`Session::path_visibility`]).
+    fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, (hidden_materials, hidden_parts): (BTreeSet<usize>, BTreeSet<PartKey>)) -> PathShape {
         let (t, path) = (&self.tool, &self.tool.path);
         let paint = PathPaint {
             brush: t.brush.clone(),
@@ -620,6 +633,7 @@ impl Session {
             mask_image: t.mask_image.clone(),
             camera,
             hidden_materials,
+            hidden_parts,
         };
         PathShape {
             points: path.points.iter().map(|p| p.to_array()).collect(),
@@ -657,7 +671,7 @@ impl Session {
         }
 
         let stored = self.tool.path.editing.and_then(|(effect, index)| self.paths(effect)?.get(index));
-        let hidden_materials = self.path_visibility(stored);
+        let hidden = self.path_visibility(stored);
         if let Some(draft) = self.path_draft.take() {
             // Changed settings paint again from the document before the preview
             let preview = std::mem::replace(&mut self.doc, draft.base);
@@ -665,7 +679,7 @@ impl Session {
             self.tool.path.editing = None;
         }
 
-        let shape = self.path_shape(self.camera, viewport, hidden_materials);
+        let shape = self.path_shape(self.camera, viewport, hidden);
         let editing = self.tool.path.editing;
         let label =
             editing.map_or(NEW_PATH_LABEL.to_string(), |(_, i)| crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(i + 1).to_string()));
@@ -690,23 +704,24 @@ impl Session {
         self.path_live_in_view(self.viewport)
     }
 
-    fn path_visibility(&self, stored: Option<&PathShape>) -> BTreeSet<usize> {
+    /// The materials and mesh parts a 3D path leaves out: a stored path's own, else the ones hidden now
+    fn path_visibility(&self, stored: Option<&PathShape>) -> (BTreeSet<usize>, BTreeSet<PartKey>) {
         if self.tool.path.uv {
-            return BTreeSet::new();
+            return (BTreeSet::new(), BTreeSet::new());
         }
 
         if let Some(paint) = stored.filter(|shape| !shape.uv).and_then(|shape| read_paint(shape).ok()) {
-            return paint.hidden_materials;
+            return (paint.hidden_materials, paint.hidden_parts);
         }
 
-        StrokeView::hidden_materials(&self.doc.project.texture_sets)
+        (StrokeView::hidden_materials(&self.doc.project.texture_sets), self.hidden_part_keys())
     }
 
     /// Compare curve and typed paint settings through the stored camera and viewport
     fn same_as_stored(&self, stored: &PathShape) -> bool {
         // JSON round trips can change float representation without changing the paint settings
         read_paint(stored).is_ok_and(|paint| {
-            let current = self.path_shape(paint.camera, Vec2::from_array(stored.viewport), paint.hidden_materials.clone());
+            let current = self.path_shape(paint.camera, Vec2::from_array(stored.viewport), (paint.hidden_materials.clone(), paint.hidden_parts.clone()));
 
             // Normalised like the current flags: a short, long or all-smooth stored list must not count as a change
             let stored_corners = state_of(stored).corner_flags();
@@ -1222,6 +1237,7 @@ impl Session {
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.painting_paths = false;
         self.path_hidden_materials.clear();
+        self.path_hidden_parts.clear();
         (self.tool, self.camera, self.target, self.quick_mask.editing) = saved;
         (self.undo, self.redo) = history;
         match ran {
@@ -1257,6 +1273,7 @@ impl Session {
         self.tool.mask_value = paint.mask_value;
         self.tool.mask_image = paint.mask_image;
         self.path_hidden_materials = paint.hidden_materials;
+        self.path_hidden_parts = paint.hidden_parts;
         self.camera = camera;
         self.tool.path = state_of(shape);
         self.paint_path(viewport)
@@ -1270,16 +1287,18 @@ impl Session {
     /// [`Session::path_surface`] for a curve with corner points (`corners` as [`PathState::corners`])
     pub fn path_surface_with_corners(&self, points: &[Vec3], corners: &[bool], closed: bool, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
         let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets);
+        let hidden_parts = self.hidden_part_keys();
         let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
-        path_surface_positions(context, points, corners, closed, &hidden_materials)
+        path_surface_positions(context, points, corners, closed, &hidden_materials, &hidden_parts)
     }
 
     /// Draw the active 3D path using the same choice of stroke or lasso as painting.
     pub fn live_path_surface(&self, path: &PathState, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
         if path.closed && path.fill {
             let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets);
+            let hidden_parts = self.hidden_part_keys();
             let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
-            return lasso_surface_positions(context, path, &hidden_materials);
+            return lasso_surface_positions(context, path, &hidden_materials, &hidden_parts);
         }
 
         self.path_surface_with_corners(&path.points, &path.corners, path.closed, camera, viewport)
@@ -1297,9 +1316,9 @@ impl Session {
         let path = state_of(shape);
         let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
         Some(if path.closed && path.fill {
-            lasso_surface_positions(context, &path, &paint.hidden_materials)
+            lasso_surface_positions(context, &path, &paint.hidden_materials, &paint.hidden_parts)
         } else {
-            path_surface_positions(context, &path.points, &path.corners, path.closed, &paint.hidden_materials)
+            path_surface_positions(context, &path.points, &path.corners, path.closed, &paint.hidden_materials, &paint.hidden_parts)
         })
     }
 
@@ -1317,9 +1336,10 @@ impl Session {
             let (points, corners) = (self.tool.path.points.clone(), self.tool.path.corner_flags());
             let (mesh, bvh, camera) = (self.mesh.clone(), self.bvh.clone(), self.camera);
             let hidden_materials = self.path_hidden_materials.clone();
+            let hidden_parts = self.path_hidden_parts.clone();
             let context = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
 
-            let path = SurfacePath::new(context, &points, &corners, closed, &hidden_materials);
+            let path = SurfacePath::new(context, &points, &corners, closed, &hidden_materials, &hidden_parts);
             let samples = path.first().into_iter().chain(path.segments(STEP_PX).flat_map(|(_, samples)| samples));
             return Ok(json!({ "stamps": self.stroke_surface_points(samples, viewport)? }));
         }
@@ -1356,7 +1376,7 @@ impl Session {
             let view_projection = self.camera.view_proj(viewport.x.max(1.0) / viewport.y.max(1.0));
             let inverse_view_projection = view_projection.inverse();
             let mesh = &self.mesh;
-            let bvh = visible_bvh(mesh, &self.bvh, &self.path_hidden_materials);
+            let bvh = visible_bvh(mesh, &self.bvh, &self.path_hidden_materials, &self.path_hidden_parts);
             let brush = self.tool.brush.sanitized();
 
             // A visible source inside the lasso can paint each symmetry copy

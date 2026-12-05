@@ -26,6 +26,7 @@ pub mod distance_params;
 pub mod effect_blending_cmds;
 pub mod effect_clipboard;
 mod effect_step;
+mod excluded_geometry;
 pub mod file_cmds;
 pub mod fill_alpha;
 pub mod fill_hit_test;

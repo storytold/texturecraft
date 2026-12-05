@@ -23,7 +23,7 @@ impl Session {
             return Err(EngineError::Other("that surface belongs to another texture set".into()));
         }
 
-        self.fill_group_of(hit.tri)
+        self.fill_group_of(hit.tri, &self.hidden_parts())
     }
 
     /// Fill like [`Session::polygon_fill`] at texture coordinate `uv` (the 2D view): the triangle covering that texel's center, so slivers thinner than a texel can't be clicked
@@ -38,7 +38,7 @@ impl Session {
             .filter(|triangle| *triangle != NO_TRI)
             .ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
 
-        self.fill_group_of(triangle)
+        self.fill_group_of(triangle, &BTreeSet::new())
     }
 
     /// Fill what the box between viewport pixels `corner` and `opposite` selects (one undo step)
@@ -102,10 +102,15 @@ impl Session {
 
         drag.last_box = Some((low, high));
         let selected = self.box_selection(low, high);
-        let selected = match self.polygon_fill_drag.as_ref() {
+        let mut selected = match self.polygon_fill_drag.as_ref() {
             Some(drag) => self.with_symmetry_copies(&drag.fill_groups, selected),
             None => selected,
         };
+        if let Some(drag) = &self.polygon_fill_drag
+            && !drag.hidden_triangles.is_empty()
+        {
+            selected.retain(|triangle| !drag.hidden_triangles.contains(triangle));
+        }
         self.show_box_fill(selected)
     }
 
@@ -114,15 +119,22 @@ impl Session {
         let ts = self.ts();
         let target = (self.selected_layer(), self.target);
         let quick_mask = self.quick_mask.editing;
+        let hidden_parts = if viewport.is_some() { self.hidden_parts() } else { BTreeSet::new() };
 
         // Finish the old target before another preview can restore its earlier document snapshot
         if let Some(drag) = &self.polygon_fill_drag {
             if drag.ts == ts && drag.target == target && drag.viewport == viewport && drag.quick_mask_before.is_some() == quick_mask {
-                // A camera move (a wheel zoom mid-drag) keeps the drag, which then sees the mesh from the new camera
-                if drag.camera != self.camera {
-                    let (points, depth) = self.box_space(viewport)?;
+                // A camera move or visibility change keeps the drag and rebuilds its view of the mesh.
+                let parts_changed = drag.hidden_parts != hidden_parts;
+                let visible_only = viewport.is_some() && self.tool.fill_visible_only;
+                if drag.camera != self.camera || parts_changed || visible_only != drag.depth.is_some() {
+                    let (points, depth) = self.box_space(viewport, &hidden_parts)?;
                     if let Some(drag) = self.polygon_fill_drag.as_mut() {
                         (drag.points, drag.depth, drag.camera, drag.last_box) = (points, depth, self.camera, None);
+                        if parts_changed {
+                            drag.hidden_triangles = hidden_part_triangles(&self.mesh, &hidden_parts).collect();
+                            drag.hidden_parts = hidden_parts;
+                        }
                     }
                 }
 
@@ -133,7 +145,7 @@ impl Session {
         }
 
         let material = self.fill_material()?;
-        let (points, depth) = self.box_space(viewport)?;
+        let (points, depth) = self.box_space(viewport, &hidden_parts)?;
         let polygons = match self.tool.fill_mode {
             FillMode::Triangle | FillMode::Polygon => None,
             FillMode::UvIsland | FillMode::Mesh => Some(TrianglePartition::new(&self.mesh, material, polygon_edges)),
@@ -143,6 +155,8 @@ impl Session {
             target,
             viewport,
             camera: self.camera,
+            hidden_triangles: hidden_part_triangles(&self.mesh, &hidden_parts).collect(),
+            hidden_parts,
             before: self.doc.clone(),
             quick_mask_before: quick_mask.then(|| self.quick_mask.masks.clone()),
             points,
@@ -158,7 +172,7 @@ impl Session {
     }
 
     /// Each vertex where a box sees it (viewport pixels for a 3D view of size `viewport`, else texture coordinates) and, for visible polygons only in 3D, what the camera sees
-    fn box_space(&self, viewport: Option<Vec2>) -> Result<(Vec<Option<Vec2>>, Option<EyeDepth>)> {
+    fn box_space(&self, viewport: Option<Vec2>, hidden_parts: &BTreeSet<usize>) -> Result<(Vec<Option<Vec2>>, Option<EyeDepth>)> {
         let Some(size) = viewport else { return Ok((self.mesh.uvs.iter().copied().map(Some).collect(), None)) };
 
         let view_proj = self.camera.view_proj(size.x / size.y);
@@ -167,7 +181,14 @@ impl Session {
             .tool
             .fill_visible_only
             .then(|| {
-                crate::depth_device::eye_depth(self.depth_device.as_deref(), &self.shown_mesh(), &self.camera, (size.x as u32, size.y as u32), true, &|_| true)
+                crate::depth_device::eye_depth(
+                    self.depth_device.as_deref(),
+                    &self.shown_mesh(hidden_parts),
+                    &self.camera,
+                    (size.x as u32, size.y as u32),
+                    true,
+                    &|_| true,
+                )
             })
             .transpose()
             .map_err(EngineError::Other)?;
@@ -190,12 +211,15 @@ impl Session {
     }
 
     /// Fill the fill-mode group holding `triangle` and its symmetry copies (one undo step)
-    fn fill_group_of(&mut self, triangle: u32) -> Result<usize> {
+    fn fill_group_of(&mut self, triangle: u32, hidden_parts: &BTreeSet<usize>) -> Result<usize> {
         let texture_set = self.ts();
         let material = self.fill_material()?;
         let groups = self.fill_partition(material);
         let triangles: BTreeSet<u32> = groups.group(triangle).unwrap_or_default().iter().copied().collect();
-        let triangles = self.with_symmetry_copies(&groups, triangles);
+        let mut triangles = self.with_symmetry_copies(&groups, triangles);
+        for hidden_triangle in hidden_part_triangles(&self.mesh, hidden_parts) {
+            triangles.remove(&hidden_triangle);
+        }
 
         let (uv_buffer, mut canvas) = self.fill_canvas(texture_set)?;
         fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &triangles);
@@ -204,20 +228,19 @@ impl Session {
         Ok(triangles.len())
     }
 
-    /// The mesh as the 3D view shows it: hidden texture sets' triangles collapse to a point, so nothing behind them counts as hidden
-    fn shown_mesh(&self) -> Cow<'_, Mesh> {
+    /// The mesh as the 3D view shows it: the triangles of hidden texture sets and hidden mesh parts collapse to a point, so nothing behind them counts as hidden
+    fn shown_mesh(&self, hidden_parts: &BTreeSet<usize>) -> Cow<'_, Mesh> {
         let sets = &self.doc.project.texture_sets;
-        if sets.iter().all(|set| set.visible) {
+        if sets.iter().all(|set| set.visible) && hidden_parts.is_empty() {
             return Cow::Borrowed(&self.mesh);
         }
 
         let mut mesh = (*self.mesh).clone();
-        for set in sets.iter().filter(|set| !set.visible) {
-            for triangle in self.mesh.triangles_of(set.material) {
-                if let Some(corners) = mesh.indices.get_mut(triangle * 3..triangle * 3 + 3) {
-                    let first = corners[0];
-                    corners.fill(first);
-                }
+        let hidden_sets = sets.iter().filter(|set| !set.visible).flat_map(|set| self.mesh.triangles_of(set.material));
+        for triangle in hidden_sets.chain(hidden_part_triangles(&self.mesh, hidden_parts).map(|triangle| triangle as usize)) {
+            if let Some(corners) = mesh.indices.get_mut(triangle * 3..triangle * 3 + 3) {
+                let first = corners[0];
+                corners.fill(first);
             }
         }
         Cow::Owned(mesh)
@@ -234,18 +257,26 @@ impl Session {
             Some([point(first)?, point(second)?, point(third)?])
         };
         let hit_test = self.tool.fill_hit_test;
+        let shown = |triangle: &&u32| !drag.hidden_triangles.contains(*triangle);
         let mut polygon_corners = Vec::new();
         let mut groups = BTreeSet::new();
         for polygon in &drag.polygons.as_ref().unwrap_or(&drag.fill_groups).groups {
-            let seen = visible.as_ref().is_none_or(|visible| polygon.iter().any(|triangle| visible.contains(triangle)));
+            let seen = visible.as_ref().is_none_or(|visible| polygon.iter().filter(shown).any(|triangle| visible.contains(triangle)));
             if !seen {
                 continue;
             }
 
             polygon_corners.clear();
-            polygon_corners.extend(polygon.iter().map_while(|triangle| corners(*triangle)));
-            if polygon_corners.len() == polygon.len() && hit_test.selects(&polygon_corners, low, high) {
-                groups.extend(polygon.iter().filter_map(|triangle| drag.fill_groups.index_of(*triangle)));
+            let shown_corners = polygon.iter().filter(shown).map(|triangle| corners(*triangle));
+            for corner in shown_corners {
+                let Some(corner) = corner else {
+                    polygon_corners.clear();
+                    break;
+                };
+                polygon_corners.push(corner);
+            }
+            if !polygon_corners.is_empty() && hit_test.selects(&polygon_corners, low, high) {
+                groups.extend(polygon.iter().filter(shown).filter_map(|triangle| drag.fill_groups.index_of(*triangle)));
             }
         }
 
@@ -287,6 +318,10 @@ impl Session {
 
         painted.map(|_| selected_count)
     }
+}
+
+fn hidden_part_triangles<'a>(mesh: &'a Mesh, parts: &'a BTreeSet<usize>) -> impl Iterator<Item = u32> + 'a {
+    parts.iter().filter_map(|&part| mesh.submeshes.get(part)).flat_map(|part| part.start / 3..part.start.saturating_add(part.count) / 3)
 }
 
 /// Triangles `depth` (rendered for a `viewport` pixel view) shows in the viewport pixels from `low` to `high`, both edges included
