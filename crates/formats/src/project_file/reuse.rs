@@ -37,7 +37,7 @@ impl EarlierEntry {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::fs::File;
     use std::io::{BufReader, Seek, Write};
     use std::path::{Path, PathBuf};
@@ -184,10 +184,19 @@ mod native {
 
     /// The entries a load read from `file`, whose state before the load was `before`, with the data
     /// the load gave.
-    pub(in crate::project_file) fn loaded(file: File, before: &std::fs::Metadata, project_file: &crate::project_file::ProjectFile) -> Option<Snapshot> {
-        // Names and data as the next save of this project writes them
+    pub(in crate::project_file) fn loaded(
+        file: File,
+        before: &std::fs::Metadata,
+        project_file: &crate::project_file::ProjectFile,
+        aliased: &HashSet<String>,
+    ) -> Option<Snapshot> {
+        // A later alias can overwrite what the archive stores under the canonical name.
         let entries = crate::project_file::entries(project_file).ok()?;
-        let held = entries.iter().filter_map(|entry| Some((entry.name.clone(), entry.source.as_ref()?.hold()))).collect();
+        let held = entries
+            .iter()
+            .filter(|entry| !aliased.contains(&entry.name))
+            .filter_map(|entry| Some((entry.name.clone(), entry.source.as_ref()?.hold())))
+            .collect();
         snapshot(file, before, held)
     }
 

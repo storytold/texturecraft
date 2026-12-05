@@ -425,17 +425,18 @@ fn write_project_with<W: Write + Seek, T>(
 // Load.
 
 pub fn load_project_bytes(bytes: &[u8]) -> Result<ProjectFile> {
-    crate::guard(KIND, || load(Cursor::new(bytes)))
+    crate::guard(KIND, || load(Cursor::new(bytes), None))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
     let file = std::fs::File::open(path)?;
     let before = file.metadata().ok().zip(file.try_clone().ok());
-    let project_file = crate::guard(KIND, || load(std::io::BufReader::new(file)))?;
+    let mut aliased = HashSet::new();
+    let project_file = crate::guard(KIND, || load(std::io::BufReader::new(file), before.as_ref().map(|_| &mut aliased)))?;
 
     // The next save copies what is unchanged from this file
-    reuse::remember(path, before.and_then(|(metadata, remembered)| reuse::loaded(remembered, &metadata, &project_file)));
+    reuse::remember(path, before.and_then(|(metadata, remembered)| reuse::loaded(remembered, &metadata, &project_file, &aliased)));
 
     Ok(project_file)
 }
@@ -453,7 +454,7 @@ pub fn load_smart_material_project(file: std::fs::File) -> Result<Option<Project
         }
 
         let budget = LoadBudget::new(u64::from(project_open_limit_gib()) << 30);
-        load_archive(archive, budget).map(Some)
+        load_archive(archive, budget, None).map(Some)
     })
 }
 
@@ -515,9 +516,9 @@ fn texture_set_of(project: &Project, id: LayerId) -> Option<usize> {
     project.locate(owner).map(|(ts, _, _)| ts)
 }
 
-fn load<R: Read + Seek>(reader: R) -> Result<ProjectFile> {
+fn load<R: Read + Seek>(reader: R, aliased: Option<&mut HashSet<String>>) -> Result<ProjectFile> {
     let limit_bytes = u64::from(project_open_limit_gib()) << 30;
-    load_with_budget(reader, LoadBudget::new(limit_bytes))
+    load_archive(open_archive(reader, MAX_ZIP_METADATA_BYTES)?, LoadBudget::new(limit_bytes), aliased)
 }
 
 fn check_archive<R: Read + Seek>(zip: &mut ZipArchive<R>, limit_bytes: u64) -> Result<()> {
@@ -539,11 +540,25 @@ fn open_archive<R: Read + Seek>(reader: R, metadata_bytes: u64) -> Result<ZipArc
     Ok(archive)
 }
 
+#[cfg(test)]
 fn load_with_budget<R: Read + Seek>(reader: R, budget: LoadBudget) -> Result<ProjectFile> {
-    load_archive(open_archive(reader, MAX_ZIP_METADATA_BYTES)?, budget)
+    load_archive(open_archive(reader, MAX_ZIP_METADATA_BYTES)?, budget, None)
 }
 
-fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget) -> Result<ProjectFile> {
+/// Remember which canonical names no longer describe the loaded values. A later canonical
+/// entry may replace an alias, just as a later alias may replace a canonical entry.
+fn note_alias(aliased: Option<&mut HashSet<String>>, actual: &str, canonical: impl FnOnce() -> String) {
+    if let Some(aliased) = aliased {
+        let canonical = canonical();
+        if actual == canonical {
+            aliased.remove(&canonical);
+        } else {
+            aliased.insert(canonical);
+        }
+    }
+}
+
+fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget, mut aliased: Option<&mut HashSet<String>>) -> Result<ProjectFile> {
     check_archive(&mut zip, budget.remaining())?;
 
     let json = read_all(&mut zip.by_name("project.json").map_err(zip_err)?, u64::MAX, &mut budget, "project.json")?;
@@ -647,12 +662,14 @@ fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget) 
 
             let img = read_tiles(&mut entry, size, c.components() + 1, &mut budget, &name)?;
             project_file.pixels.layers.insert((id, c), img);
+            note_alias(aliased.as_deref_mut(), &name, || format!("pixels/layer_{}_{}.bin", id.0, c.id()));
         } else if let Some(rest) = name.strip_prefix("pixels/mask_").and_then(|r| r.strip_suffix(".bin")) {
             let id = LayerId(rest.parse().map_err(|_| malformed(KIND, format!("bad entry name {name}")))?);
             let Some(size) = size_of(id) else { continue };
 
             let img = read_tiles(&mut entry, size, 2, &mut budget, &name)?;
             project_file.pixels.masks.insert(id, img);
+            note_alias(aliased.as_deref_mut(), &name, || format!("pixels/mask_{}.bin", id.0));
         } else if let Some(rest) = name.strip_prefix("baked/").and_then(|r| r.strip_suffix(".bin")) {
             let (ts, map) = rest.split_once('_').ok_or_else(|| malformed(KIND, format!("bad entry name {name}")))?;
             let ts: usize = ts.parse().map_err(|_| malformed(KIND, format!("bad entry name {name}")))?;
@@ -674,6 +691,7 @@ fn load_archive<R: Read + Seek>(mut zip: ZipArchive<R>, mut budget: LoadBudget) 
             }
 
             maps.maps.insert(m, Arc::new(data));
+            note_alias(aliased.as_deref_mut(), &name, || format!("baked/{ts}_{}.bin", m.id()));
         }
     }
 

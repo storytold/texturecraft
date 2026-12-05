@@ -1114,6 +1114,60 @@ fn saves_copy_unchanged_entries_from_the_file_opened_or_saved_before() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn resave_keeps_the_raster_values_loaded_from_the_last_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = sample();
+    let mask = fixture.pf.pixels.masks.keys().next().unwrap().0;
+    let layer = fixture.paint.0;
+    let baked = |value| {
+        let mut data = Vec::new();
+        write_baked(&mut data, 16, 16, 1, &[value; 16 * 16]).unwrap();
+        data
+    };
+    let paint = |resolution, components, value| {
+        let mut data = tile_bin(resolution, components, &[(0, 0)]);
+        data[BIN_HEADER_BYTES + 8..].fill(value);
+        data
+    };
+    // Generate both archive orders. Either spelling can supply the last value for a map or tile image.
+    for alias_last in [true, false] {
+        let opened = dir.path().join(format!("opened-{alias_last}.tcraft"));
+        let saved = dir.path().join(format!("saved-{alias_last}.tcraft"));
+        let canonical_layer = format!("pixels/layer_{layer}_baseColor.bin");
+        let alternate_layer = format!("pixels/layer_0{layer}_baseColor.bin");
+        let canonical_mask = format!("pixels/mask_{mask}.bin");
+        let alternate_mask = format!("pixels/mask_0{mask}.bin");
+        let canonical_bake = "baked/0_ambientOcclusion.bin";
+        let unchanged_bake = "baked/0_curvature.bin";
+        let mut entries = vec![(unchanged_bake, baked(0.5))];
+        for (canonical, alternate, first, last) in [
+            (canonical_bake, "baked/00_ambient_occlusion.bin", baked(0.125), baked(0.875)),
+            (&canonical_layer, &alternate_layer, paint(128, 4, 1), paint(128, 4, 2)),
+            (&canonical_mask, &alternate_mask, paint(64, 2, 1), paint(64, 2, 2)),
+        ] {
+            let (older, newer) = if alias_last { (canonical, alternate) } else { (alternate, canonical) };
+            entries.extend([(older, first), (newer, last)]);
+        }
+        std::fs::write(&opened, stored_copy(&zip_with(&entries))).unwrap();
+        let loaded = load_project(&opened).unwrap();
+        assert_eq!(loaded.baked[&0].maps[&BakedMap::AmbientOcclusion][0], 0.875);
+        assert_eq!(loaded.pixels.layer(fixture.paint, Channel::BaseColor).unwrap().get(0, 0), [0x0202; 4]);
+        assert_eq!(loaded.pixels.masks[&LayerId(mask)].get(0, 0), [0x0202, 0x0202, 0, 0]);
+
+        save_project(&saved, &loaded).unwrap();
+        let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
+        assert_same(&loaded, &saved_project);
+        let methods = raster_methods(&saved);
+        let expected = if alias_last { CompressionMethod::Deflated } else { CompressionMethod::Stored };
+        for canonical in [canonical_bake, canonical_layer.as_str(), canonical_mask.as_str()] {
+            assert_eq!(methods.get(canonical), Some(&expected), "{canonical}");
+        }
+        assert_eq!(methods.get(unchanged_bake), Some(&CompressionMethod::Stored));
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn a_file_changed_since_it_was_opened_is_not_copied_from() {
     let dir = std::env::temp_dir().join(format!("texturecraft-changed-source-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
