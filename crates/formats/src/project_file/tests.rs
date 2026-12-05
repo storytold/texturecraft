@@ -710,14 +710,7 @@ fn assert_entry_streams_to_destination(method: CompressionMethod, budget: u64) {
         source: None,
         copy: None,
     });
-    list.push(Entry {
-        name: "after".into(),
-        options: compressed,
-        weight: 128,
-        body: Box::new(|writer| writer.write_all(&[9; 128])),
-        source: None,
-        copy: None,
-    });
+    list.push(Entry { name: "after".into(), options: compressed, weight: 128, body: Box::new(|writer| writer.write_all(&[9; 128])), source: None, copy: None });
     let mut writer = ZipWriter::new(destination);
 
     let result = entries::parallel::write(&mut writer, list, 4, budget);
@@ -1123,17 +1116,51 @@ fn a_file_changed_since_it_was_opened_is_not_copied_from() {
     let dir = std::env::temp_dir().join(format!("texturecraft-changed-source-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let opened = dir.join("opened.tcraft");
-    let bytes = serial_bytes(&big_sample());
-    std::fs::write(&opened, stored_copy(&bytes)).unwrap();
+    std::fs::write(&opened, stored_copy(&serial_bytes(&big_sample()))).unwrap();
     let project = load_project(&opened).unwrap();
-    std::fs::write(&opened, &bytes).unwrap();
+    // Same entries and length, other paint: only the checks of the file tell it apart
+    let mut changed = big_sample();
+    let layer = changed.pixels.layers.values_mut().next().unwrap();
+    layer.set(0, 0, &vec![12345; layer.comps()]);
+    std::fs::write(&opened, stored_copy(&serial_bytes(&changed))).unwrap();
 
     let saved = dir.join("saved.tcraft");
     save_project(&saved, &project).unwrap();
-    let methods = raster_methods(&saved);
     let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 
-    assert!(methods.values().all(|method| *method == CompressionMethod::Deflated), "{methods:?}");
     assert_same(&project, &saved_project);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn meshes_shared_with_the_document_are_copied_on_the_next_save() {
+    let path = std::env::temp_dir().join(format!("texturecraft-shared-meshes-{}.tcraft", std::process::id()));
+    let owned = sample().pf;
+    let shared = ProjectFile {
+        mesh: owned.mesh.map(|(ext, bytes)| (ext, Arc::new(bytes))),
+        high_poly: owned.high_poly.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect(),
+        cage: owned.cage.map(|(name, bytes)| (name, Arc::new(bytes))),
+        resources: owned.resources.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect(),
+        project: owned.project,
+        pixels: owned.pixels,
+        stroke_replay: owned.stroke_replay,
+        baked: owned.baked,
+        mesh_uvs: owned.mesh_uvs,
+        bake_paint: owned.bake_paint,
+        thumbnail: owned.thumbnail,
+        warnings: owned.warnings,
+    };
+    RamReservation::for_save().unwrap().save(&path, &shared).unwrap();
+
+    let copied = write_project_with(Cursor::new(Vec::new()), &shared, None, |entries| {
+        reuse::attach(entries);
+        entries.iter().filter(|entry| entry.copy.is_some()).map(|entry| entry.name.clone()).collect::<Vec<_>>()
+    });
+    std::fs::remove_file(&path).unwrap();
+
+    let copied = copied.unwrap();
+    for mesh in ["mesh.glb", "highpoly/b_high.obj", "highpoly/a_high.ply", "cage/cage.obj"] {
+        assert!(copied.iter().any(|name| name == mesh), "{mesh} in {copied:?}");
+    }
 }

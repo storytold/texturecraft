@@ -431,12 +431,11 @@ pub fn load_project_bytes(bytes: &[u8]) -> Result<ProjectFile> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
     let file = std::fs::File::open(path)?;
-    let before = file.metadata()?;
-    let remembered = file.try_clone()?;
+    let before = file.metadata().ok().zip(file.try_clone().ok());
     let project_file = crate::guard(KIND, || load(std::io::BufReader::new(file)))?;
 
     // The next save copies what is unchanged from this file
-    reuse::remember(path, reuse::loaded(remembered, &before, &project_file));
+    reuse::remember(path, before.and_then(|(metadata, remembered)| reuse::loaded(remembered, &metadata, &project_file)));
 
     Ok(project_file)
 }
