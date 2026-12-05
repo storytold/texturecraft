@@ -292,7 +292,7 @@ impl Session {
                 };
                 let base = texturecraft_formats::sanitize_resource_name(&resource_name);
                 let unique = crate::resource_cmds::unique_resource_name(base, |name| {
-                    self.doc.resources.contains_key(name) || added.iter().any(|(added_name, _)| added_name == name)
+                    self.doc.resources.contains_key(name) || self.baked_images.contains_key(name) || added.iter().any(|(added_name, _)| added_name == name)
                 });
 
                 // Only a resource holding the file's own bytes can be compared with it later
@@ -321,10 +321,12 @@ impl Session {
         let layer_name = self.doc.project.next_layer_name(texture_set_index, &base_name);
         let resource_names: Vec<String> = added.iter().map(|(n, _)| n.clone()).collect();
         let id = self.edit("Import PBR textures", |s| {
+            let before = s.doc.clone();
             for (n, bytes) in &added {
                 s.doc.resources.insert(n.clone(), bytes.clone());
             }
             s.doc.project.resource_sources.extend(resource_sources);
+            crate::baked_image_entry::retarget_baked_map_references(&before, &mut s.doc);
             let id = s.doc.project.alloc_id();
             crate::layer_cmds::insert_selected(s, Layer::new(id, layer_name.clone(), LayerKind::Fill(fill), &channels))
         })?;

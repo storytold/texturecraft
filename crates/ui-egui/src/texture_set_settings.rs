@@ -241,7 +241,11 @@ fn mesh_maps(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, ts: usize
             }
         };
         let label = tr(baked_map_label(map));
-        let source = if present { format!("{}_{}", set.name, map.id()) } else { trf("Select {map} map", &[("map", &label.to_lowercase())]) };
+        let source = if present {
+            app.session.baked_map_resource_name(ts, map).map(str::to_owned).unwrap_or_else(|| format!("{}_{}", set.name, map.id()))
+        } else {
+            trf("Select {map} map", &[("map", &label.to_lowercase())])
+        };
         let slot = sheet.slot(&thumbnail, label, &source, None, present, false);
         sheet.close_card();
         if slot.clear {

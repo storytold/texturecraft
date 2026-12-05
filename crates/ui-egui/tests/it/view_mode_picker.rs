@@ -25,7 +25,7 @@ fn picker<'a>(h: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittest:
 /// Clicks the entry `label` of the open list (a long list scrolls inside the viewport's height)
 fn pick(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
     h.get_by_label(label).scroll_to_me();
-    h.run_steps(12);
+    h.run_steps(crate::SCROLL_FRAMES);
     h.get_by_label(label).click();
     h.run_steps(3);
 }
@@ -65,8 +65,7 @@ fn other_opens_an_image_picker_and_shows_the_chosen_image() {
 
     query_field(&h);
     h.get_by_label("reset query to default");
-    h.get_by_label(&name).click();
-    h.run_steps(3);
+    pick(&mut h, &name);
 
     assert_eq!(h.state().session.view, ViewMode::Image);
     assert_eq!(h.state().session.view_image.as_deref(), Some(name.as_str()));

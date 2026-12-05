@@ -73,6 +73,7 @@ fn import_with_budget(s: &mut Session, p: &Value, max_bytes: u64) -> Result<Valu
     }
 
     let result = s.edit("Import baked maps", |s| {
+        let before = s.doc.clone();
         let mut assigned = Vec::new();
         let mut remaining_bytes = max_bytes;
         for ((ts, map), tiles) in &slots {
@@ -108,13 +109,12 @@ fn import_with_budget(s: &mut Session, p: &Value, max_bytes: u64) -> Result<Valu
             reserve_bytes(&mut remaining_bytes, map_bytes)?;
             use_images(s, CMD, *ts, *map, &images)?;
         }
+        crate::baked_image_entry::retarget_baked_map_references(&before, &mut s.doc);
         Ok(assigned)
     });
 
-    // Forget images decoded during an edit that rolled back
-    if result.is_err() {
-        s.sync_images();
-    }
+    // Decode any preserved whole-atlas resource and drop images decoded during a rolled-back edit
+    s.sync_images();
 
     Ok(json!({ "assigned": result?, "unmatched": unmatched }))
 }

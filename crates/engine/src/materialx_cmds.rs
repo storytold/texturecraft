@@ -113,7 +113,7 @@ impl Session {
             let leaf = file.rsplit(['/', '\\']).next().unwrap_or(file);
             let base = texturecraft_formats::sanitize_resource_name(leaf);
             let unique = crate::resource_cmds::unique_resource_name(base, |name| {
-                self.doc.resources.contains_key(name) || added.iter().any(|(added_name, _)| added_name == name)
+                self.doc.resources.contains_key(name) || self.baked_images.contains_key(name) || added.iter().any(|(added_name, _)| added_name == name)
             });
 
             sources.extend(source.map(|source| (unique.clone(), source)));
@@ -182,10 +182,12 @@ impl Session {
         let layer_name = name.map(str::to_string).unwrap_or_else(|| self.doc.project.next_layer_name(ts, &material.name));
         let resource_names: Vec<String> = added.iter().map(|(n, _)| n.clone()).collect();
         let id = self.edit("Import MaterialX material", |s| {
+            let before = s.doc.clone();
             for (n, bytes) in &added {
                 s.doc.resources.insert(n.clone(), bytes.clone());
             }
             s.doc.project.resource_sources.extend(sources);
+            crate::baked_image_entry::retarget_baked_map_references(&before, &mut s.doc);
             let id = s.doc.project.alloc_id();
             crate::layer_cmds::insert_selected(s, Layer::new(id, layer_name, LayerKind::Fill(fill), &channels))
         })?;

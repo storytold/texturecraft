@@ -10,6 +10,7 @@ mod bake_out_of_date;
 mod bake_resolution;
 mod bake_settings;
 mod bake_tiles;
+mod baked_map_resources;
 mod brush_material;
 mod closed_session;
 mod color_selection;

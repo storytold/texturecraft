@@ -193,7 +193,11 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
 - **Bake mesh maps** on the GPU (ray traced, about 12× the CPU path) or on every CPU core: ambient
   occlusion, curvature, thickness, world-space normal, position, ID, bent normals, opacity, color
   and direction maps, and normal and height maps from high-poly meshes, with a cage, ray distances
-  and matching by mesh name. Or **use your own images** as mesh maps (baked in another app, or
+  and matching by mesh name. Baked maps appear as live project texture resources in the Assets
+  panel and image pickers (`<texture set>_<map>`), so any fill channel, mask, filter or generator
+  input can read them and updates automatically when you rebake. Committed path strokes painted with
+  a baked map as their mask stay as snapshots until the next path edit. Or **use your own images** as mesh
+  maps (baked in another app, or
   edited): drop one from the Assets panel on a slot of the Texture Set Settings, or pick it from
   the slot's menu. A UV-tiled set takes one image per tile, named with its tile number
   (`ao.1001.png`, `ao.1002.png`…): drop or pick any one of them.

@@ -308,6 +308,7 @@ impl Session {
         maps: BTreeMap<BakedMap, Arc<Vec<f32>>>,
         recorded: Option<(&BTreeMap<BakedMap, BakeSource>, u64)>,
     ) -> Result<()> {
+        let before = self.doc.clone();
         let stored: Vec<BakedMap> = maps.keys().copied().collect();
         let entry = self.doc.baked.entry(texture_set).or_default();
         let size_changed = entry.resolution != resolution || entry.maps.keys().any(|map| entry.height(*map) != height);
@@ -319,7 +320,9 @@ impl Session {
         entry.resolution = resolution;
         entry.maps.extend(maps);
         self.doc.project.texture_set_mut(texture_set)?.baked = entry.maps.keys().copied().collect();
-        self.record_bake_sources(texture_set, recorded, &stored)
+        self.record_bake_sources(texture_set, recorded, &stored)?;
+        crate::baked_image_entry::retarget_baked_map_references(&before, &mut self.doc);
+        Ok(())
     }
 
     /// Bake texture set `texture_set` now (blocking), on the CPU when `cpu`; returns where the rays ran

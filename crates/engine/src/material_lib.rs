@@ -2,7 +2,7 @@
 //! (the `.tcraft` container holding a one-texture-set project), and added back above the
 //! selection in any project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -106,11 +106,50 @@ impl Session {
     }
 
     /// The smart material file holding `mini` (a document from [`one_set_document`]) and the images layer `root` of it uses.
-    pub(crate) fn file_bytes(&self, mini: Document, root: LayerId) -> Result<Vec<u8>> {
+    pub(crate) fn file_bytes(&self, mut mini: Document, root: LayerId) -> Result<Vec<u8>> {
         let mut reservation = texturecraft_formats::RamReservation::for_save().map_err(fe)?;
         let mut used = Vec::new();
         images_used(&mini.project, root, &mut used, 0);
-        let resources = used.into_iter().filter_map(|name| self.doc.resources.get(&name).map(|bytes| (name, Arc::clone(bytes)))).collect();
+
+        let mut resources: BTreeMap<String, Arc<Vec<u8>>> = BTreeMap::new();
+        for name in &used {
+            if let Some(bytes) = self.doc.resources.get(name) {
+                resources.entry(name.clone()).or_insert_with(|| Arc::clone(bytes));
+            }
+        }
+
+        // Reserve every referenced name so an earlier sanitized baked map cannot take another referenced name
+        let mut reserved: HashSet<String> = resources.keys().cloned().chain(used.iter().cloned()).collect();
+        let mut processed = HashSet::new();
+        let mut snapshot_renames = BTreeMap::new();
+        let image_limit = texturecraft_formats::MAX_IMAGE_SIZE;
+        for name in used {
+            if self.doc.resources.contains_key(&name) || !processed.insert(name.clone()) {
+                continue;
+            }
+
+            if let Some(entry) = self.baked_images.get(&name)
+                && (entry.width > image_limit || entry.height > image_limit)
+            {
+                return Err(EngineError::Other(format!("baked map `{name}` is {}x{}, larger than the {image_limit}px image limit", entry.width, entry.height)));
+            }
+
+            if let Some(png) = self.baked_map_png(&name)? {
+                let sanitized = texturecraft_formats::sanitize_resource_name(&name);
+                let saved_name = crate::resource_cmds::unique_resource_name(sanitized, |candidate| {
+                    resources.contains_key(candidate) || (candidate != name && reserved.contains(candidate))
+                });
+                resources.insert(saved_name.clone(), Arc::new(png));
+                reserved.insert(saved_name.clone());
+                if saved_name != name {
+                    snapshot_renames.insert(name, saved_name);
+                }
+            }
+        }
+
+        if !snapshot_renames.is_empty() {
+            crate::resource_cmds::rename_references_with(&mut mini.project, |name| snapshot_renames.get(name).map(String::as_str));
+        }
 
         let snapshot = texturecraft_formats::ProjectFile::<Arc<Vec<u8>>> {
             project: mini.project,
@@ -165,9 +204,11 @@ impl Session {
         };
 
         let id = self.edit("Add smart material", |s| {
+            let before = s.doc.clone();
             for (name, bytes) in &source.resources {
                 s.doc.resources.entry(name.clone()).or_insert_with(|| Arc::clone(bytes));
             }
+            crate::baked_image_entry::retarget_baked_map_references(&before, &mut s.doc);
 
             let ts = s.ts();
             let sel = s.selected_layer();

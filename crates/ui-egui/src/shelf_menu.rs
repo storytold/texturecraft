@@ -70,11 +70,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, response: &Response, entry: &Shelf
         ui.set_width(width);
         let column = label_column(ui, &info);
 
-        // A saved brush or a project image is the user's own: its Name row is a field that renames it
+        // A saved brush or an imported project image is the user's own: its Name row is a field that renames it
         let mut shown_info = info.as_slice();
         let rename = match entry {
             ShelfEntry::SavedBrush { name, .. } => Some((name.as_str(), "brush.preset.rename")),
-            ShelfEntry::Image(name) => Some((name.as_str(), "resource.rename")),
+            ShelfEntry::Image(name) if !app.session.is_baked_map_resource(name) => Some((name.as_str(), "resource.rename")),
             _ => None,
         };
         if let Some((name, command)) = rename
@@ -96,18 +96,24 @@ pub(crate) fn show(app: &mut TextureCraftApp, response: &Response, entry: &Shelf
 
         match entry {
             ShelfEntry::Image(name) => {
-                let reloadable = app.session.doc.project.resource_sources.contains_key(name);
+                let baked = app.session.is_baked_map_resource(name);
+                let reloadable = !baked && app.session.doc.project.resource_sources.contains_key(name);
                 let reload = row(ui, width, tr("Reload"), reloadable, &tokens);
                 if reload.clicked() {
                     crate::shelf_updates::update_from_files(app, Some(vec![name.clone()]));
                     ui.close();
                 }
                 if !reloadable {
-                    reload.on_hover_text(tr("Not imported from a file: no file to reload from"));
+                    let reason = if baked { n_("Baked mesh maps update when you bake again") } else { n_("Not imported from a file: no file to reload from") };
+                    reload.on_hover_text(tr(reason));
                 }
-                if row(ui, width, tr("Delete"), true, &tokens).clicked() {
+                let delete = row(ui, width, tr("Delete"), !baked, &tokens);
+                if delete.clicked() {
                     app.run("resource.remove", json!({"name": name}));
                     ui.close();
+                }
+                if baked {
+                    delete.on_hover_text(tr("Clear baked mesh maps from Texture Set Settings"));
                 }
                 separator(ui, &tokens);
                 if row(ui, width, tr("Export resource..."), true, &tokens).clicked() {
@@ -385,6 +391,7 @@ fn show_in(app: &mut TextureCraftApp, ui: &mut Ui, width: f32, entry: &ShelfEntr
     let Some(folder) = folder else {
         let reason = match (file.is_some(), entry) {
             (true, _) => n_("The folder of this asset's file is gone"),
+            (false, ShelfEntry::Image(name)) if app.session.is_baked_map_resource(name) => n_("Baked mesh maps have no file on disk"),
             (false, ShelfEntry::Image(_)) => n_("Imported before this session: no file to show"),
             (false, ShelfEntry::SavedBrush { .. }) => n_("This brush isn't saved to a file"),
             (false, _) => n_("Built-in assets have no file to show"),
@@ -443,9 +450,12 @@ fn row(ui: &mut Ui, width: f32, label: &str, enabled: bool, tokens: &Tokens) -> 
 fn export_image(app: &mut TextureCraftApp, name: &str) {
     use crate::file_dialogs::{Bound, FileDialog};
 
-    let extension = std::path::Path::new(name).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_owned();
+    let baked = app.session.is_baked_map_resource(name);
+    let extension =
+        if baked { "png".to_owned() } else { std::path::Path::new(name).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_owned() };
+    let default_name = if baked { format!("{name}.png") } else { name.to_owned() };
     let name = name.to_owned();
-    let dialog = FileDialog::save().filter(tr("Image"), &[extension.as_str()]).file_name(&name);
+    let dialog = FileDialog::save().filter(tr("Image"), &[extension.as_str()]).file_name(&default_name);
     app.ask_file(dialog, Bound::Project, move |app, paths| {
         if let Some(path) = paths.first() {
             app.run("resource.export", json!({"name": name, "path": path.to_string_lossy()}));

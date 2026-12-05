@@ -1,0 +1,407 @@
+//! Live image resources derived from baked mesh maps in [`crate::Document::baked`]
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Weak};
+
+use texturecraft_compose::ImageRes;
+use texturecraft_core::{BakedMap, Project};
+
+use crate::baked_map_transitions::BakedMapTransitions;
+use crate::session::Document;
+use crate::tiled_replacement::TiledReplacement;
+use crate::{EngineError, Result, Session};
+
+/// A baked mesh map currently exposed in [`Session::images`] under its resource name
+#[derive(Clone, Debug)]
+pub(crate) struct BakedImageEntry {
+    pub texture_set: usize,
+    pub map: BakedMap,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+    /// Weak pointer to the baked buffer so unchanged maps keep their [`ImageRes`]
+    pub source: Weak<Vec<f32>>,
+    /// Weak pointer to the decoded [`ImageRes`] so stale baked entries do not evict user imports
+    pub image: Weak<ImageRes>,
+}
+
+/// Whether `(texture_set, map)` already comes from an imported image resource file
+fn is_imported_mesh_map(project: &Project, texture_set: usize, map: BakedMap) -> bool {
+    project.resource_sources.values().any(|source| source.mesh_map.is_some_and(|slot| slot.texture_set == texture_set && slot.map == map))
+}
+
+/// Disambiguate a baked map name without slicing inside multi-byte UTF-8 characters
+fn unique_baked_name(base: String, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(&base) {
+        return base;
+    }
+
+    let mut index = 2;
+    loop {
+        let candidate = format!("{index}_{base}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+
+        index += 1;
+    }
+}
+
+/// The resource names assigned to every baked mesh map in `doc` that is not backed by an imported file
+pub(crate) fn baked_map_names(doc: &Document) -> Vec<(String, usize, BakedMap)> {
+    let mut names = Vec::new();
+    let mut used = HashSet::new();
+
+    for (texture_set, set) in doc.project.texture_sets.iter().enumerate() {
+        let Some(baked) = doc.baked.get(&texture_set) else { continue };
+        if baked.resolution == 0 {
+            continue;
+        }
+
+        for (&map, data) in &baked.maps {
+            if baked.height(map) == 0 || data.is_empty() || is_imported_mesh_map(&doc.project, texture_set, map) {
+                continue;
+            }
+
+            let base = format!("{}_{}", set.name, map.id());
+            let name = unique_baked_name(base, |candidate| {
+                doc.resources.contains_key(candidate) || used.contains(candidate) || crate::fill_alpha::library_alpha_of(candidate).is_some()
+            });
+            used.insert(name.clone());
+            names.push((name, texture_set, map));
+        }
+    }
+
+    names
+}
+
+/// Imported image resources currently linked to mesh map `(texture_set, map)`, by UDIM tile, when the slot has pixels
+fn imported_mesh_map_resources(doc: &Document, texture_set: usize, map: BakedMap) -> Option<BTreeMap<u32, String>> {
+    let baked = doc.baked.get(&texture_set)?;
+    if baked.resolution == 0 || baked.height(map) == 0 || baked.maps.get(&map).is_none_or(|data| data.is_empty()) {
+        return None;
+    }
+
+    let tiles: BTreeMap<u32, String> = doc
+        .project
+        .resource_sources
+        .iter()
+        .filter_map(|(name, source)| {
+            let slot = source.mesh_map?;
+            (slot.texture_set == texture_set && slot.map == map && doc.resources.contains_key(name)).then(|| (slot.tile, name.clone()))
+        })
+        .collect();
+    (!tiles.is_empty()).then_some(tiles)
+}
+
+/// How generated baked-map identities changed between `previous` and `current`
+pub(crate) fn baked_map_transitions(previous: &Document, current: &Document) -> BakedMapTransitions {
+    let previous_names = baked_map_names(previous);
+    if previous_names.is_empty() {
+        return BakedMapTransitions::default();
+    }
+
+    let current_by_slot: BTreeMap<(usize, BakedMap), String> =
+        baked_map_names(current).into_iter().map(|(name, texture_set, map)| ((texture_set, map), name)).collect();
+
+    let mut transitions = BakedMapTransitions::default();
+    for (old_name, texture_set, map) in previous_names {
+        if let Some(new_name) = current_by_slot.get(&(texture_set, map)) {
+            if new_name != &old_name {
+                transitions.renames.insert(old_name, new_name.clone());
+            }
+        } else if let Some(imported) = imported_mesh_map_resources(current, texture_set, map) {
+            if imported.len() == 1 {
+                if let Some(new_name) = imported.into_values().next()
+                    && new_name != old_name
+                {
+                    transitions.renames.insert(old_name, new_name);
+                }
+            } else {
+                transitions.tiled_replacements.insert(old_name, TiledReplacement { texture_set, map, tiles: imported });
+            }
+        } else {
+            transitions.removed.insert(old_name);
+        }
+    }
+
+    // Deleted imported resources whose names a surviving baked map took over must not silently bind to that baked map
+    for taken_name in transitions.renames.values() {
+        if let Some(previous_bytes) = previous.resources.get(taken_name)
+            && !current.resources.contains_key(taken_name)
+            && !current.resources.values().any(|current_bytes| Arc::ptr_eq(current_bytes, previous_bytes))
+        {
+            transitions.removed.insert(taken_name.clone());
+        }
+    }
+
+    transitions
+}
+
+/// Retarget every project reference whose baked-map resource identity was replaced, removed or renamed between `previous` and `current`
+pub(crate) fn retarget_baked_map_references(previous: &Document, current: &mut Document) {
+    let mut transitions = baked_map_transitions(previous, current);
+
+    // Upgrade owning-set UV-tiled references to ImageTiles; preserve a whole-atlas resource for any other consumer that still reads the atlas
+    if !transitions.tiled_replacements.is_empty() {
+        crate::resource_cmds::replace_with_tiled_references(&mut current.project, &transitions.tiled_replacements);
+
+        let remaining: HashSet<String> = crate::resource_cmds::project_images(&current.project).into_iter().collect();
+        let current_baked: HashSet<String> = baked_map_names(current).into_iter().map(|(name, _, _)| name).collect();
+        for (old_name, replacement) in &transitions.tiled_replacements {
+            if !remaining.contains(old_name) {
+                transitions.removed.insert(old_name.clone());
+                continue;
+            }
+
+            let preserved = current.baked.get(&replacement.texture_set).and_then(|baked| {
+                let data = baked.maps.get(&replacement.map)?;
+                let height = baked.height(replacement.map);
+                let limit = texturecraft_formats::MAX_IMAGE_SIZE;
+                if baked.resolution == 0 || height == 0 || baked.resolution > limit || height > limit {
+                    return None;
+                }
+
+                texturecraft_formats::mcmat::mesh_map_png(baked.resolution, replacement.map.components(), data).ok()
+            });
+            if let Some(png) = preserved {
+                let sanitized = texturecraft_formats::sanitize_resource_name(old_name);
+                let saved_name = crate::resource_cmds::unique_resource_name(sanitized, |candidate| {
+                    current.resources.contains_key(candidate)
+                        || current_baked.contains(candidate)
+                        || (candidate != old_name && remaining.contains(candidate))
+                        || crate::fill_alpha::library_alpha_of(candidate).is_some()
+                });
+                current.resources.insert(saved_name.clone(), Arc::new(png));
+                if saved_name != *old_name {
+                    transitions.renames.insert(old_name.clone(), saved_name);
+                }
+            } else {
+                transitions.removed.insert(old_name.clone());
+            }
+        }
+    }
+
+    if !transitions.removed.is_empty() {
+        crate::resource_cmds::clear_references(&mut current.project, |name| transitions.removed.contains(name));
+    }
+
+    if !transitions.renames.is_empty() {
+        crate::resource_cmds::rename_references_with(&mut current.project, |name| transitions.renames.get(name).map(String::as_str));
+    }
+}
+
+/// Expand a baked 1- or 3-component float map into a decoded [`ImageRes`]
+fn baked_map_to_image(width: u32, height: u32, components: usize, data: &[f32]) -> Option<Arc<ImageRes>> {
+    let texel_count = usize::try_from(width).ok()?.checked_mul(usize::try_from(height).ok()?)?;
+    if texel_count == 0 || data.len() < texel_count.checked_mul(components)? {
+        return None;
+    }
+
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(texel_count).ok()?;
+    if components == 3 {
+        for texel in data[..texel_count * 3].as_chunks::<3>().0 {
+            rgba.push([texel[0], texel[1], texel[2], 1.0]);
+        }
+    } else {
+        for &value in &data[..texel_count] {
+            rgba.push([value, value, value, 1.0]);
+        }
+    }
+
+    // Stored data maps display as-is in previews, 2D/3D image views and BaseColor fills, and stay out of HDR environments
+    Some(Arc::new(ImageRes::new(width, height, rgba, true)))
+}
+
+fn same_baked_buffer(previous: &BakedImageEntry, width: u32, height: u32, data: &Arc<Vec<f32>>) -> bool {
+    previous.width == width && previous.height == height && previous.source.upgrade().is_some_and(|existing| Arc::ptr_eq(&existing, data))
+}
+
+impl Session {
+    /// Decoded project image resource names in display order (imported images and baked mesh maps)
+    pub fn image_resource_names(&self) -> Vec<String> {
+        let names: BTreeSet<&str> =
+            self.doc.resources.keys().chain(self.baked_images.keys()).filter(|name| self.images.contains_key(name.as_str())).map(String::as_str).collect();
+        names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// Whether `name` is a live resource derived from a baked mesh map
+    pub fn is_baked_map_resource(&self, name: &str) -> bool {
+        self.baked_images.contains_key(name)
+    }
+
+    /// The live resource name of texture set `texture_set`'s baked `map`, if exposed as a resource
+    pub fn baked_map_resource_name(&self, texture_set: usize, map: BakedMap) -> Option<&str> {
+        self.baked_images.iter().find_map(|(name, entry)| (entry.texture_set == texture_set && entry.map == map).then_some(name.as_str()))
+    }
+
+    /// Encode baked mesh map resource `name` as a 16-bit PNG, or `None` when `name` is not a baked map resource
+    pub(crate) fn baked_map_png(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let Some(entry) = self.baked_images.get(name) else { return Ok(None) };
+        let Some(baked) = self.doc.baked.get(&entry.texture_set) else { return Ok(None) };
+        let Some(data) = baked.maps.get(&entry.map) else { return Ok(None) };
+        let png = texturecraft_formats::mcmat::mesh_map_png(baked.resolution, entry.map.components(), data)
+            .map_err(|error| EngineError::Other(format!("cannot encode {name}: {error}")))?;
+        Ok(Some(png))
+    }
+
+    /// Keep [`Session::images`] and [`Session::baked_images`] synchronized with [`Document::baked`].
+    /// Returns `(removed_or_replaced, added_names, changed_names)` for cache invalidation.
+    pub(crate) fn sync_baked_images(&mut self) -> (bool, Vec<String>, HashSet<String>) {
+        let desired = baked_map_names(&self.doc);
+        let mut next_entries = BTreeMap::new();
+        let mut next_images = Vec::new();
+        let mut removed_or_replaced = false;
+        let mut added = Vec::new();
+        let mut changed = HashSet::new();
+
+        for (name, texture_set, map) in desired {
+            let Some(baked) = self.doc.baked.get(&texture_set) else { continue };
+            let Some(data) = baked.maps.get(&map) else { continue };
+            let height = baked.height(map);
+
+            if let Some(previous) = self.baked_images.get(&name)
+                && same_baked_buffer(previous, baked.resolution, height, data)
+                && previous.image.upgrade().is_some_and(|existing| self.images.get(&name).is_some_and(|current| Arc::ptr_eq(current, &existing)))
+            {
+                next_entries.insert(name, BakedImageEntry { texture_set, map, ..previous.clone() });
+                continue;
+            }
+
+            // Reuse the decoded buffer when a texture set rename or collision change moved the same baked map under a new name
+            let moved_image = self
+                .baked_images
+                .values()
+                .find_map(|previous| same_baked_buffer(previous, baked.resolution, height, data).then(|| previous.image.upgrade()).flatten());
+            let image = match moved_image {
+                Some(existing) => Some(existing),
+                None => baked_map_to_image(baked.resolution, height, map.components(), data),
+            };
+            let Some(image) = image else {
+                self.log.warn(crate::log::LIBRARY_SOURCE, format!("baked map resource {name}: out of memory"));
+                continue;
+            };
+
+            if self.baked_images.contains_key(&name) {
+                removed_or_replaced = true;
+            } else {
+                added.push(name.clone());
+            }
+            changed.insert(name.clone());
+
+            next_entries.insert(
+                name.clone(),
+                BakedImageEntry {
+                    texture_set,
+                    map,
+                    width: baked.resolution,
+                    height,
+                    bytes: data.len().saturating_mul(std::mem::size_of::<f32>()),
+                    source: Arc::downgrade(data),
+                    image: Arc::downgrade(&image),
+                },
+            );
+            next_images.push((name, image));
+        }
+
+        // Drop stale baked entries without removing decoded user resources already stored under `old_name`
+        for (old_name, old_entry) in &self.baked_images {
+            if !next_entries.contains_key(old_name) {
+                removed_or_replaced = true;
+                changed.insert(old_name.clone());
+                let still_baked_image =
+                    old_entry.image.upgrade().is_some_and(|baked_image| self.images.get(old_name).is_some_and(|current| Arc::ptr_eq(current, &baked_image)));
+                if !self.doc.resources.contains_key(old_name) || still_baked_image {
+                    self.images.remove(old_name);
+                }
+            }
+        }
+
+        for (name, image) in next_images {
+            self.images.insert(name, image);
+        }
+
+        self.baked_images = next_entries;
+        (removed_or_replaced, added, changed)
+    }
+
+    /// Point tool image selections at renamed baked maps and renamed imported resources, and clear removed ones, in one non-cascading pass
+    pub(crate) fn follow_renamed_baked_resources(&mut self, other: &Document) {
+        if self.tool.stencil.is_none() && self.tool.brush.alpha_image.is_none() && self.tool.mask_image.is_none() && self.view_image.is_none() {
+            return;
+        }
+
+        let mut transitions = baked_map_transitions(other, &self.doc);
+        transitions.removed.extend(transitions.tiled_replacements.keys().filter(|name| !self.doc.resources.contains_key(*name)).cloned());
+
+        // Undoing a single-file mesh map import moves tool selections back from the removed imported file to the restored generated map
+        for (new_name, texture_set, map) in baked_map_names(&self.doc) {
+            if let Some(imported) = imported_mesh_map_resources(other, texture_set, map)
+                && imported.len() == 1
+                && let Some(old_imported) = imported.into_values().next()
+                && !self.doc.resources.contains_key(&old_imported)
+            {
+                transitions.renames.entry(old_imported).or_insert(new_name);
+            }
+        }
+
+        // `None`: keep as is, `Some(Some(next))`: rename, `Some(None)`: clear
+        let resolve = |name: &str| -> Option<Option<String>> {
+            // Baked map names and imported resource names are disjoint in `other`
+            if let Some(new_name) = transitions.renames.get(name) {
+                return Some(Some(new_name.clone()));
+            }
+
+            if !self.doc.resources.contains_key(name)
+                && let Some(bytes) = other.resources.get(name)
+                && let Some((here, _)) = self.doc.resources.iter().find(|(_, here)| Arc::ptr_eq(here, bytes))
+            {
+                return Some(Some(here.clone()));
+            }
+
+            if transitions.removed.contains(name) {
+                return Some(None);
+            }
+
+            None
+        };
+
+        let next_stencil = self.tool.stencil.as_ref().and_then(|stencil| resolve(&stencil.image));
+        let next_alpha = self.tool.brush.alpha_image.as_deref().and_then(resolve);
+        let next_mask = self.tool.mask_image.as_deref().and_then(resolve);
+        let next_view = self.view_image.as_deref().and_then(resolve);
+
+        match next_stencil {
+            Some(Some(next)) => {
+                if let Some(stencil) = &mut self.tool.stencil {
+                    stencil.image = next;
+                }
+            }
+            Some(None) => {
+                if let Some(cleared) = self.tool.stencil.take() {
+                    self.tool.stencil_look = cleared.look();
+                }
+            }
+            None => {}
+        }
+
+        if let Some(next) = next_alpha {
+            self.tool.brush.alpha_image = next;
+        }
+        if let Some(next) = next_mask {
+            self.tool.mask_image = next;
+        }
+
+        match next_view {
+            Some(Some(next)) => self.view_image = Some(next),
+            Some(None) => {
+                self.view_image = None;
+                if self.view == crate::ViewMode::Image {
+                    self.view = crate::ViewMode::Material;
+                }
+            }
+            None => {}
+        }
+    }
+}

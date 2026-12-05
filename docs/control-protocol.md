@@ -685,14 +685,16 @@ modification time, each check compares its contents.
 
 | Command | Params and result |
 |---|---|
+| `resource.list` | `{}` → `[{name, bytes, width, height, baked?, ts?, map?}]`: imported resources and live baked mesh map resources (base name `<textureSet>_<mapId>`, disambiguated when it collides with another resource; clients must use the returned `name` rather than build it themselves; `baked: true`, `ts`, `map`). Baked mesh maps stay in the list while their bake exists and the slot is not backed by an imported file (`file.removeUnused` keeps them; importing a file into the slot replaces the generated entry with the imported resource), update in place on rebake, follow texture set renames, are removed by `textureSet.meshMap.clear` or by undoing the bake that created them (undoing a rebake restores the earlier map and undoing a clear restores the cleared map), cannot be removed or renamed by `resource.remove`/`resource.rename`, and export as 16-bit PNG through `resource.export` |
 | `resource.status` | `{}` → `{resources: [{name, status, path?, error?}], total, outdated}`; `status` is `outdated` (the file's size or contents differ from the resource), `missing` (the file is gone or unreadable, `error` says why), `upToDate`, `noSource` (made in the app or imported without a path) or `material` (the package of a linked MaterialCraft material, stored in the project without a source file); outdated first, then by name. An equal-size file is compared when its modification time changed or is unknown |
 | `resource.update` | `{names?: [name]}` (default: every outdated resource) → `{updated, failed: [{name, error}]}`: reads the files again and replaces the resources' bytes and pixels under the same names, so every layer, mask and view using them recomposites; one undo step, none when nothing changed. A file that cannot be read fails alone; when none could be read the command is an error. Unknown names and resources without a file are refused |
 | `resource.relink` | `{name, path}` → `{name, path}`: an image resource takes the image file's pixels (within the image import limits) and follows that file from then on; one undo step |
 
 For linked fill layers, `material.link.cook` refreshes the separate cooked image maps from the stored package.
 
-These commands read host paths stored in the project, so MCP and `serve` refuse them through
-`command_run`; the desktop app's control channel and the trusted local CLI run them.
+`resource.status`, `resource.update` and `resource.relink` read host paths stored in the project, so
+MCP and `serve` refuse them through `command_run`; the desktop app's control channel and the trusted
+local CLI run them (`resource.list` reads session state only and is allowed everywhere).
 
 ## PBR texture folders
 

@@ -176,6 +176,9 @@ const SLIDER_END_INSET: f32 = 5.0;
 /// Frames for an input that redraws Properties (another selection, source or operator) to show
 const REDRAW_FRAMES: usize = 4;
 
+/// Frames for an animated ScrollArea scroll to bring a tile or option into view
+const SCROLL_FRAMES: usize = 25;
+
 /// One wheel notch over the view, in points
 const WHEEL_NOTCH: f32 = 60.0;
 
