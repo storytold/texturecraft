@@ -151,7 +151,7 @@ signed release installation remain outside the November 25 test evidence.
 
 ## Languages
 
-The [picker](crates/ui-egui/src/i18n.rs) contains eleven languages. Shared catalogs are optional at
+The [picker](crates/ui-egui/src/i18n.rs) contains twelve languages. Shared catalogs are optional at
 build time; missing entries fall back to English, and builds without catalogs offer English only.
 The older [coverage table](docs/localization-parity.md) predates catalog migration, so its “100%”
 rows are not a current measurement. The November 16 live audit ran an English build without external catalogs.

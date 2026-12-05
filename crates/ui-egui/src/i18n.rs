@@ -37,7 +37,7 @@ pub struct Language {
     pub english: &'static str,
 }
 
-const COUNT: usize = 11;
+const COUNT: usize = 12;
 
 pub static LANGUAGES: [Language; COUNT] = [
     Language { code: "en", name: "English", english: "English" },
@@ -51,6 +51,7 @@ pub static LANGUAGES: [Language; COUNT] = [
     Language { code: "zh-Hans", name: "简体中文", english: "Chinese (Simplified)" },
     Language { code: "ko", name: "한국어", english: "Korean" },
     Language { code: "ar", name: "العربية", english: "Arabic" },
+    Language { code: "ka", name: "ქართული", english: "Georgian" },
 ];
 
 // Rendering and preferences use the UI thread, including independent test harnesses.
@@ -458,6 +459,7 @@ mod tests",
             ("ja", "ja"),
             ("ko_KR", "ko"),
             ("ar-EG", "ar"),
+            ("ka-GE", "ka"),
             ("ru-SK", "ru"),
             ("ru_RU.UTF-8", "ru"),
             ("nl-NL", "en"),
