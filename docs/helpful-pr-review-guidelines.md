@@ -24,6 +24,13 @@ Use these preferences when reviewing and improving a PR. Follow repository requi
 - Make regression tests fail before the fix and pass afterward; verify that the earlier failure demonstrates the defect rather than a broken build or test setup
 - Confirm tests exercise the intended path, especially fallbacks and error handling, and assert observable behavior
 
+## Reviewing GPU paths
+
+- For new pixel work, trace a real caller to the GPU implementation. For a change to an existing CPU-only operation, identify which part could now use the GPU and whether the PR closes that gap. Check desktop and headless entry points when both expose the operation.
+- Follow the pixels from producer to consumer. Look for an unnecessary readback, repeat upload or lower-stack recomposite on each dab or frame. Ask what invalidates reused data.
+- Check what happens with GPU compositing disabled, an unsupported input, and a device error. Look for changes that silently replay an entire stroke or stack on the CPU.
+- Ask which check demonstrates that the GPU actually ran and which compares its output with the CPU reference. See [GPU parity checks](testing-ci.md#gpu-parity-checks).
+
 ## Optimization and simplicity
 
 - Prefer the smallest complete solution that is efficient and easy to understand

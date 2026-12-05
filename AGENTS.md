@@ -79,7 +79,8 @@ xtask/  layers | wasm | ci | version | ico | icns | parity
 - `unsafe`: the workspace forbids it (`unsafe_code = "forbid"`). The one exception is `crates/render/src/pipeline_cache.rs`: wgpu's pipeline cache constructor is unsafe, so `texturecraft-render` sets `unsafe_code = "deny"` and only that module's one block allows it, with a `// SAFETY:` comment. Every production crate root carries the `#![deny(clippy::unwrap_used, ...)]` attribute.
 - Attribution file: `ATTRIBUTION.md`. Brand files in `docs/brand/` are under `docs/brand/LICENSE-brand.txt`. Fonts come from storytold/craft-fonts.
 - `plan/` and `log/` are gitignored local notebooks; the dev log is `log/devlog.md`. There is no committed progress-log directory.
-- Layers are sparse copy-on-write 64x64 tiles; compositing, painting and baking run on the CPU per dirty tile, and dirty tiles upload to wgpu textures for the viewport.
+- Prefer the GPU for new pixel work in brushes, layers, masks, effects, previews, baking and rendering. Extend the GPU path used by the app and check affected headless callers. When editing a CPU-only operation, look for a chance to close its GPU gap in the same change.
+- Keep intermediate pixels on the device across passes and pointer events. Preserve the CPU reference for parity and explicit compatibility paths. Distinguish an unsupported operation from a GPU failure and surface the latter. See [GPU execution](docs/architecture.md#gpu-execution) and the [review checklist](docs/helpful-pr-review-guidelines.md#reviewing-gpu-paths).
 - `project.inspect` / `session.inspect` list layers, masks, effects, fill sources and painted tile counts.
 
 ### Checks

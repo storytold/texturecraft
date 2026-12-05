@@ -47,3 +47,18 @@ Windows: formatting, Clippy, workspace tests (including doctests), layering and
 isolated per-package WebAssembly checks. The caller disables the shared
 workflow's optional tool installation because this gate uses `cargo test` and
 does not use nextest.
+
+## GPU parity checks
+
+For changes to pixel output, exercise the normal caller with GPU compositing enabled.
+Check which backend handled the operation, then compare the affected pixels with the CPU
+reference using the operation's tolerance. A useful example is
+`headless_renders_composite_layers_on_the_gpu` in the [headless renderer](../crates/automation/src/render.rs).
+For fallback changes also exercise a device failure and an unsupported input. The
+[brush session tests](../crates/engine/tests/session.rs) cover the difference at stroke start.
+
+The [GPU parity workflow](../.github/workflows/gpu-parity.yml) runs a
+[focused script](../.github/scripts/gpu-parity.sh) on Ubuntu's Vulkan software adapter
+(Lavapipe) and a folder comparison on Windows' Microsoft Basic Render Driver (DX12/FXC).
+The script rejects skipped GPU assertions. For claims about hardware speed, memory pressure
+or a particular driver, record the physical adapter, backend and workload actually exercised.

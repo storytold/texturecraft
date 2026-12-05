@@ -4,3 +4,12 @@ reviews:
     # Dependabot bumps are checked by CI; skip CodeRabbit reviews on them.
     ignore_usernames:
       - "dependabot[bot]"
+  path_instructions:
+    - path: "crates/**"
+      instructions: |
+        For pixel-processing changes, follow the affected desktop or headless caller
+        to its backend. Check whether a new operation uses the GPU on supported hardware
+        and whether a change to an existing CPU-only operation can close that gap.
+        Flag concrete cases of repeated readback or upload, stale cache reuse, silent
+        CPU replay after a device error, or parity tests that can pass on the CPU alone.
+        Use docs/helpful-pr-review-guidelines.md for the GPU review checklist.

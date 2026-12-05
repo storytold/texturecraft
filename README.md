@@ -118,8 +118,9 @@ traced on the GPU by `texturecraft-cli render`.
 - **Familiar.** The layout, tools, menus, panels and shortcuts texture artists already know: texture
   sets, a layer stack with per-channel blending, masks and generators, smart materials, the tool
   shelf, the 3D and 2D views. You already know how to use it.
-- **Fast.** A tiled, copy-on-write texel engine on every CPU core and a wgpu viewport (Vulkan,
-  Metal, DX12, WebGPU). Mesh maps bake on the GPU about 12× faster than on the CPU, Rendering mode
+- **GPU painting.** On supported hardware the GPU composites layers, previews most brush strokes
+  and draws the viewport. See [how the GPU path works](docs/architecture.md#gpu-execution).
+  Mesh maps bake on the GPU about 12× faster than on the CPU, Rendering mode
   path traces about 25× faster, and 8K texture sets stay responsive while you paint.
 - **Seamless.** Brush stamps live on the 3D surface, so strokes flow across UV seams, and the
   camera's visibility keeps paint off the back of your model.

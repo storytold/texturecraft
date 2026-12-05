@@ -20,7 +20,7 @@ L2  formats   mesh import (glTF/GLB, OBJ, PLY, STL), texture export presets, .tc
               image resources
 L3  engine    Session (document + caches + history + tools), the command registry
 L3  render    wgpu viewport renderer (PBR, IBL, post effects, UV view), headless renders,
-              GPU path tracing and GPU mesh-map ray casts (compute)
+              GPU layer compositor, brush, path tracing and mesh-map ray casts
 L4  automation MCP server, JSON-lines RPC, bridge to the running app
 L5  ui-egui   the egui shell (swappable)
     apps      texturecraft (desktop), texturecraft-cli, texturecraft-web
@@ -28,6 +28,28 @@ L5  ui-egui   the egui shell (swappable)
 
 `cargo xtask layers` enforces that a crate depends only on lower layers and that nothing below
 `ui-egui` touches egui, eframe, winit or rfd.
+
+## GPU execution
+
+On a supported hardware adapter the desktop viewport and headless renders use the GPU layer
+compositor by default. Software and GL adapters use CPU layer compositing. For a new brush,
+effect, mask or preview, start at the caller that will display its pixels. The desktop
+[GPU integration](../crates/ui-egui/src/gpu.rs) and [headless renderer](../crates/automation/src/render.rs)
+both call the [GPU compositor](../crates/render/src/gpu_composite.rs). The CPU implementation in
+`compose` defines the expected pixel values. Document edits and undo still use sparse
+copy-on-write tiles.
+
+Keep intermediate textures on the device when the next stage consumes them there. For example,
+when painting above a lower stack that requires CPU compositing, the viewport can cache the
+[lower stack as an underlay](../crates/ui-egui/src/gpu/underlay.rs) and continue painting above it
+on the GPU. Reuse that result while its inputs are unchanged. A readback to commit a stroke to
+the document serves a different purpose from a readback on every pointer movement.
+
+An unsupported operation can select its documented compatibility path. A device error needs
+to reach the user through the active caller. For example, on an allocation failure the compositor
+can evict cached inputs and retry on the GPU. A failed retry reports the error. When extending
+an operation that still uses the CPU, prefer closing the gap for the affected callers. Record
+any remaining case precisely enough to reproduce it. See [current GPU gaps](../ROADMAP.md#gpu-coverage).
 
 ## The UV-space G-buffer: one source of truth
 
@@ -39,6 +61,10 @@ texel is which surface point. Texels whose centers fall outside UV islands are f
 (`texel::DilationMap`, a multi-source BFS computed once per layout).
 
 ## Painting
+
+The [GPU brush](../crates/render/src/gpu_brush.rs) processes supported strokes on the device.
+The viewport can read its live textures directly for the preview. Clone and smudge can keep
+their sampled values there until stroke commit. The CPU reference follows these steps:
 
 1. A `paint::Stroke` turns pointer samples into world-space stamps: picking through the BVH,
    lazy mouse, spacing measured along the surface (re-projected and re-picked so stamps stay on
@@ -54,7 +80,7 @@ texel is which surface point. Texels whose centers fall outside UV islands are f
 
 ## Compositing
 
-`compose::composite_tiles` evaluates a texture set's stack per 64x64 tile in parallel. For each
+The CPU reference, `compose::composite_tiles`, evaluates a texture set's stack per 64x64 tile in parallel. For each
 covered texel it walks the stack bottom to top: paint layers are unpremultiplied from their
 (value, coverage) tiles, fill layers evaluate uniform values, procedurals (through UV, tri-planar,
 planar, spherical or cylindrical projections) or image resources; masks evaluate their effect
@@ -83,8 +109,7 @@ the folders holding it are flattened as if shown, on the GPU and on the CPU. The
 GPU compositing is off, the adapter cannot composite, or on the web (the result is read back with a
 blocking wait). Otherwise a case the GPU cannot flatten (anything the GPU compositor does not compile)
 stops the flatten with its reason. Out of GPU memory, a
-capture frees its texture and the compositor's buffers and tries once more. The smudge and clone
-brushes' composite pickup, layer thumbnails and export stay on the CPU.
+capture frees its texture and the compositor's buffers and tries once more.
 
 The CPU compositor is the reference for everything users see and export. Export
 (`formats::export`) reads the same composite, adds height-to-normal (Sobel) combined with the
@@ -93,13 +118,15 @@ normal channel and baked normals by reoriented normal mapping, and packs channel
 ### Layer-panel thumbnails
 
 The Layers panel shows each layer's content (in the displayed channel), its mask and every effect
-stage as small pictures. `compose::thumb::render` runs the same compositor on a *cut* copy of the
+stage as small pictures. The thumbnail worker sends supported jobs to the compositor through
+`CompositeDevice::thumbnail` and samples a reduced image. Without a suitable device or when
+the GPU refuses a thumbnail plan, the CPU renders it. Both paths use a *cut* copy of the
 project: the requested layer is forced visible at Normal / 100 %, without its mask for content,
 and with its effect list truncated after the previewed effect (a hidden effect shows the result
 it bypasses). Lower layers remain available when the preview reads anchor points; only the requested
 layer is drawn. Instances use their source's channels. Paint and fill layers are flattened to
 (value, coverage), so empty texels are transparent; folders composite their children. Colors are
-encoded linear to sRGB, data channels raw. Everything is evaluated on a 64 px G-buffer of the mesh
+encoded linear to sRGB, data channels raw. The CPU reference evaluates the thumbnail on a 64 px G-buffer of the mesh
 (painted tiles are resampled), never at the set's resolution, and the main composite is never touched.
 
 `engine::thumbs::ThumbService` runs it off the UI thread: an immutable `ThumbSnapshot` (the
@@ -107,8 +134,8 @@ project, copy-on-write pixel tiles, baked maps, images and the cached 64 px G-bu
 only when the document really differs (compared at most every 120 ms while it keeps changing), a
 worker thread renders one job at a time (inline, one per frame, on wasm32), results of an older
 snapshot are dropped. At most two jobs, including stale generations, retain snapshots in the worker.
-Collecting a result requests another frame to display it. An LRU of 96 pictures keeps the out-of-date
-picture on screen until its replacement arrives. Only rows on screen ask for pictures; queued rows
+Collecting a result requests another frame to display it. The cache keeps a previous picture on screen until its replacement arrives.
+The cache ledger tracks its bytes and can evict off-screen rows. Only rows on screen ask for pictures; queued rows
 that scrolled away are dropped. Baked-map changes are checked by shared buffer identity, without
 scanning full-resolution float arrays on the UI thread. Run `perf::bench_layer_thumbs_4k` in release mode to measure snapshot
 construction and content, mask and stage rendering on a ten-layer 4096 set. Run

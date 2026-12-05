@@ -2,6 +2,14 @@
 
 Everything TextureCraft does today, by area. What's still missing is in [`ROADMAP.md`](../ROADMAP.md).
 
+## GPU painting and previews
+
+On supported hardware, the GPU composites the layer stack and shows most strokes as you paint,
+including clone and smudge. It also draws supported layer thumbnails, shelf previews and the
+material overview. Headless renders from the CLI and MCP can use the GPU compositor too.
+The CPU provides a reference and handles operations the adapter or compositor cannot run.
+See [GPU execution](architecture.md#gpu-execution) and the [remaining GPU gaps](../ROADMAP.md#gpu-coverage).
+
 ## Paint in 3D
 
 - **Brushes** with size, flow, stroke opacity, spacing, hardness, angle and follow path; size,

@@ -26,6 +26,18 @@ MaterialCraft and TextureCraft have landed procedural `.mcmat` v3 support. The s
 a supported release pair and artist workflow checks. ArtCraft UI refactoring and
 further shared-library adoption also require integration and regression checks.
 
+## GPU coverage
+
+The GPU compositor, live brush and previews landed on main in [#713](https://github.com/storytold/texturecraft/pull/713),
+[#897](https://github.com/storytold/texturecraft/pull/897) and [#971](https://github.com/storytold/texturecraft/pull/971).
+Prefer the GPU when adding pixel-processing features. When extending a CPU-only case, use the
+opportunity to close the gap for that operation. Examples remaining after #971 include:
+
+- A 3D stencil stroke over surfaces that share UV coordinates still uses the CPU. The GPU brush would need to select the contributing surface for each texel.
+- Fills can sample one image per UV tile on the GPU. Generators and filters that take those images as inputs still need a per-tile GPU lookup.
+
+See [GPU execution](docs/architecture.md#gpu-execution) for the execution model.
+
 ## Headline numbers
 
 | | Value | Kind |
