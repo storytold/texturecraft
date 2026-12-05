@@ -242,13 +242,46 @@ impl BatchRoot<'_> {
     }
 
     fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        // A hard link only creates a new name and publishes the already complete file
-        match self {
+        self.publish_new_with(from, to, |root, from, to| match root {
             Self::Ambient => std::fs::hard_link(from, to),
             Self::Dir(dir) => dir.hard_link(from, dir, to),
-        }?;
+        })
+    }
+
+    /// Publish `from` under the new name `to` without ever replacing an existing file.
+    ///
+    /// A hard link only creates a new name and publishes the already complete file. File systems without
+    /// hard links (FAT32, exFAT) fail it, so the file is then copied into an exclusively created name instead.
+    fn publish_new_with(
+        self,
+        from: &std::path::Path,
+        to: &std::path::Path,
+        link: impl FnOnce(Self, &std::path::Path, &std::path::Path) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        match link(self, from, to) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(error),
+            Err(_) => self.copy_new(from, to)?,
+        }
 
         let _ = self.remove_file(from);
+        Ok(())
+    }
+
+    /// Copy `from` into the new file `to`; an existing `to` is kept and reported as `AlreadyExists`.
+    fn copy_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        let bytes = match self {
+            Self::Ambient => std::fs::read(from),
+            Self::Dir(dir) => dir.read(from),
+        }?;
+
+        let mut file = self.open_create_new(to, None)?;
+        if let Err(error) = file.write_and_sync(&bytes) {
+            drop(file);
+            let _ = self.remove_file(to);
+            return Err(error);
+        }
+
         Ok(())
     }
 
@@ -711,6 +744,45 @@ mod batch_atomic_tests {
         assert!(std::fs::read_dir(&directory)?.all(|entry| !entry.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
 
         let _ = std::fs::remove_dir_all(&directory);
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod publish_new_tests {
+    use super::BatchRoot;
+    use std::path::Path;
+
+    /// A hard link that file systems like FAT32 and exFAT refuse
+    fn no_hard_links(_: BatchRoot<'_>, _: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    #[test]
+    fn publishing_without_replacing_copies_the_file_when_hard_links_are_unsupported() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = cap_std::fs::Dir::open_ambient_dir(folder.path(), cap_std::ambient_authority())?;
+
+        for root in [BatchRoot::Ambient, BatchRoot::Dir(&dir)] {
+            let (staged, fresh, taken) = match root {
+                BatchRoot::Ambient => (folder.path().join("staged.tmp"), folder.path().join("fresh.png"), folder.path().join("taken.png")),
+                BatchRoot::Dir(_) => ("staged.tmp".into(), "fresh.png".into(), "taken.png".into()),
+            };
+            let on_disk = |name: &Path| folder.path().join(name.file_name().unwrap());
+            std::fs::remove_file(on_disk(&fresh)).ok();
+            std::fs::write(on_disk(&staged), b"complete")?;
+            std::fs::write(on_disk(&taken), b"other writer")?;
+
+            root.publish_new_with(&staged, &fresh, no_hard_links)?;
+            assert_eq!(std::fs::read(on_disk(&fresh))?, b"complete");
+            assert!(!on_disk(&staged).exists());
+
+            std::fs::write(on_disk(&staged), b"complete")?;
+            let error = root.publish_new_with(&staged, &taken, no_hard_links).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(on_disk(&taken))?, b"other writer");
+        }
+
         Ok(())
     }
 }
