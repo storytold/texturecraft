@@ -11,7 +11,9 @@ use texturecraft_core::{
 use texturecraft_geom::glam::{Quat, Vec2, Vec3};
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, f32p, layer_param, strp, u64p, vec3};
+use crate::decal_image::DecalImage;
 use crate::layer_cmds::{FULL_TURN_DEGREES, MAX_PROJECTION_DEPTH};
+use crate::normal_map_picture::NormalMapPicture;
 use crate::tool_cmds::{pair, viewport_of};
 use crate::{Result, Session, StackTarget, cmd};
 
@@ -22,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add decal",
             [],
             None,
-            "{image: resource name, channel?: a channel id (default baseColor) | \"mask\" (a new fill layer masked by the image's gray), x?, y?: viewport pixels (default: the view center; a point on another texture set selects it), viewport?: [w,h] | position?: [x,y,z], normal?: [x,y,z] (on the selected texture set), up?: [x,y,z] (the image's up; default the view's up, or the view direction when that is along the normal), size?: height | [w,h] (world units; default a quarter of the mesh), keepProportions?: true makes the height follow the width by the image's aspect, flipU?, flipV?: mirror the image left to right / top to bottom inside the frame, rotation?: degrees, depth?, symmetry?: x|y|z|off (also place a mirrored copy across the mesh center, perpendicular to that axis; it follows this decal), symmetryFlip?: none|u|v (flip the copy's image on top of the reflection), symmetryOffset?: world units from the mesh center along the axis to the mirror plane (default 0, within the mesh), name?} → {layer, decal, maskEffect: the mask fill effect holding the image with channel \"mask\", else null} — a fill layer projecting the image from a frame placed on the surface; seen from the front, the image reads the right way round",
+            "{image: resource name | normalMap: a library normal map's id or label (resource.normalMaps), added to the project in the same step and placed on the Normal channel, channel?: a channel id (default baseColor) | \"mask\" (a new fill layer masked by the image's gray), x?, y?: viewport pixels (default: the view center; a point on another texture set selects it), viewport?: [w,h] | position?: [x,y,z], normal?: [x,y,z] (on the selected texture set), up?: [x,y,z] (the image's up; default the view's up, or the view direction when that is along the normal), size?: height | [w,h] (world units; default a quarter of the mesh), keepProportions?: true makes the height follow the width by the image's aspect, flipU?, flipV?: mirror the image left to right / top to bottom inside the frame, rotation?: degrees, depth?, symmetry?: x|y|z|off (also place a mirrored copy across the mesh center, perpendicular to that axis; it follows this decal), symmetryFlip?: none|u|v (flip the copy's image on top of the reflection), symmetryOffset?: world units from the mesh center along the axis to the mirror plane (default 0, within the mesh), name?} → {layer, decal, maskEffect: the mask fill effect holding the image with channel \"mask\", else null} — a fill layer projecting the image from a frame placed on the surface; seen from the front, the image reads the right way round",
             always,
             add
         ),
@@ -156,16 +158,17 @@ fn carried_up(s: &Session, from: (Vec3, Vec3), to: Vec3) -> Vec3 {
 
 fn add(session: &mut Session, params: &Value) -> Result<Value> {
     let command = "layer.add.decal";
-    let image = strp(params, "image").ok_or_else(|| bad(command, "`image` is required"))?.to_string();
-    let resource = session.images.get(&image).ok_or_else(|| bad(command, format!("no image resource `{image}` (import it first)")))?;
-    let aspect = resource.width as f32 / resource.height.max(1) as f32;
+    let (picked, aspect) = DecalImage::param(session, command, params)?;
     let (center, normal, texture_set) = placement(session, command, params, session.ts(), false)?.ok_or_else(|| bad(command, "no placement"))?;
 
     // None: the image masks a new fill layer
     let target = match strp(params, "channel") {
         Some("mask") => None,
-        _ => Some(channel_param(command, params, "channel")?.unwrap_or(Channel::BaseColor)),
+        _ => Some(channel_param(command, params, "channel")?.unwrap_or_else(|| picked.default_channel())),
     };
+    if matches!(picked, DecalImage::NormalMap(_)) && target != Some(Channel::Normal) {
+        return Err(bad(command, "a library normal map goes on the Normal channel"));
+    }
     let set_channels = session.doc.project.texture_set(texture_set)?.channel_list();
     if let Some(channel) = target
         && !set_channels.contains(&channel)
@@ -194,16 +197,25 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
         symmetry: symmetry_param(command, params, None, bounds)?,
     };
 
+    // Made only once the placement is accepted: the first use of a library map renders it
+    let picture = match &picked {
+        DecalImage::Resource(_) => None,
+        DecalImage::NormalMap(map) => Some(NormalMapPicture::of(map)?),
+    };
+
     // A decal dropped on another texture set goes there and selects it, as a dropped material does
     if texture_set != session.ts() {
         crate::set_cmds::select_set(session, texture_set)?;
     }
 
-    let base = strp(params, "name")
-        .map(str::to_string)
-        .unwrap_or_else(|| std::path::Path::new(&image).file_stem().and_then(|stem| stem.to_str()).unwrap_or("Decal").to_string());
+    let base = strp(params, "name").map(str::to_string).unwrap_or_else(|| picked.layer_name());
     let name = session.doc.project.next_layer_name(texture_set, &base);
     let (id, mask_effect) = session.edit("Add decal", |session| {
+        let image = match (picture, picked) {
+            (Some(picture), _) => picture.add_to(session)?,
+            (None, DecalImage::Resource(image)) => image,
+            (None, DecalImage::NormalMap(map)) => NormalMapPicture::of(map)?.add_to(session)?,
+        };
         let id = session.doc.project.alloc_id();
         let Some(channel) = target else {
             let effect_id = session.doc.project.alloc_id();
