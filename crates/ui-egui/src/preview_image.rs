@@ -5,7 +5,7 @@ use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::core::ProceduralKind;
 use texturecraft_engine::geom::glam::Vec3;
 use texturecraft_engine::paint::alphas::{LibraryAlpha, LibraryAlphaParams};
-use texturecraft_engine::paint::{BrushSettings, Shape};
+use texturecraft_engine::paint::{BrushSettings, JitterAxis, Shape};
 use texturecraft_engine::preview::{self, Sample};
 use texturecraft_engine::texel::linear_to_srgb;
 
@@ -201,6 +201,16 @@ pub fn stroke_strip(
     ColorImage::new(size, pixels)
 }
 
+/// Random channels of a preview stamp's jitters
+const JITTER_SIZE: u32 = 1;
+const JITTER_ANGLE: u32 = 2;
+const JITTER_ACROSS: u32 = 3;
+const JITTER_ALONG: u32 = 4;
+const JITTER_FLOW: u32 = 5;
+
+/// Added to a jitter's channel for the second random number a Gaussian value needs
+const SECOND_NUMBER_CHANNEL_OFFSET: u32 = 16;
+
 /// Paint coverage 0..1 of the brush's stamps (`radius` 0..1 to pixels, its alpha, hardness, spacing, flow, angle and jitters) along `curve` in a `width` × `height` image
 fn stamp_coverage(
     brush: &BrushSettings,
@@ -239,14 +249,27 @@ fn stamp_coverage(
 
         travelled = 0.0;
         stamp_index += 1;
-        let stamp_radius = radius(t) * (1.0 - brush.jitter_size * jitter_sample(stamp_index, 1));
-        let tangent = if brush.follow_path { (curve(t).1 - point.1).atan2(curve(t).0 - point.0) } else { 0.0 };
-        let angle = brush.angle.to_radians() + tangent + brush.jitter_angle * std::f32::consts::TAU * jitter_sample(stamp_index, 2);
-        let (center_x, center_y) = (
-            point.0 + brush.jitter_position * radius(t) * (jitter_sample(stamp_index, 3) * 2.0 - 1.0),
-            point.1 + brush.jitter_position * radius(t) * (jitter_sample(stamp_index, 4) * 2.0 - 1.0),
-        );
-        let flow = brush.flow * (1.0 - brush.jitter_flow * jitter_sample(stamp_index, 5));
+        // Each jitter from -1 to 1 in the brush's Distribution, as on the model; size only shrinks here so the dabs stay inside the picture
+        let jitter = |channel: u32| {
+            brush.jitter_distribution.sample(jitter_sample(stamp_index, channel), jitter_sample(stamp_index, channel + SECOND_NUMBER_CHANNEL_OFFSET))
+        };
+        let stamp_radius = radius(t) * (1.0 - brush.jitter_size * jitter(JITTER_SIZE).abs());
+        let (path_x, path_y) = (curve(t).0 - point.0, curve(t).1 - point.1);
+        let tangent = if brush.follow_path { path_y.atan2(path_x) } else { 0.0 };
+        let angle = brush.angle.to_radians() + tangent + brush.jitter_angle * std::f32::consts::PI * jitter(JITTER_ANGLE);
+        let reach = brush.jitter_position * radius(t);
+        let (offset_x, offset_y) = match brush.jitter_axis {
+            JitterAxis::Both => (jitter(JITTER_ACROSS), jitter(JITTER_ALONG)),
+            JitterAxis::Single => {
+                // Across the curve: its direction turned a quarter, straight down where it stays put
+                let length = path_x.hypot(path_y);
+                let (across_x, across_y) = if length > 0.0 { (-path_y / length, path_x / length) } else { (0.0, 1.0) };
+                let across = jitter(JITTER_ACROSS);
+                (across_x * across, across_y * across)
+            }
+        };
+        let (center_x, center_y) = (point.0 + reach * offset_x, point.1 + reach * offset_y);
+        let flow = brush.flow * (1.0 - brush.jitter_flow * jitter(JITTER_FLOW).abs());
         let (sin, cos) = angle.sin_cos();
         let (x0, x1) = ((center_x - stamp_radius).floor().max(0.0) as usize, ((center_x + stamp_radius).ceil() as usize).min(width));
         let (y0, y1) = ((center_y - stamp_radius).floor().max(0.0) as usize, ((center_y + stamp_radius).ceil() as usize).min(height));
@@ -277,4 +300,33 @@ pub fn environment_image(name: &str, size: usize) -> ColorImage {
         }
     }
     image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use texturecraft_engine::paint::JitterDistribution;
+
+    /// The coverage of `brush`'s stroke along a level line through a 120 × 60 picture
+    fn level_stroke(brush: &BrushSettings) -> Vec<u8> {
+        let image = stroke_strip(brush, None, [120, 60], |_| 5.0, |t| (10.0 + t * 100.0, 30.0), |_| [u8::MAX; 3]);
+        image.pixels.iter().map(|pixel| pixel.a()).collect()
+    }
+
+    /// Rows of a 120-pixel-wide coverage any stamp reaches
+    fn painted_rows(coverage: &[u8]) -> usize {
+        coverage.chunks(120).filter(|row| row.iter().any(|&alpha| alpha > 0)).count()
+    }
+
+    #[test]
+    fn the_preview_follows_the_jitter_distribution_and_axis() {
+        let size_jitter = BrushSettings { jitter_size: 1.0, ..BrushSettings::default() };
+        let gaussian = BrushSettings { jitter_distribution: JitterDistribution::Gaussian, ..size_jitter.clone() };
+        assert_ne!(level_stroke(&size_jitter), level_stroke(&gaussian), "Distribution shapes the size jitter too");
+
+        // Single scatters the dabs across the level line, so they reach more rows than the steady line
+        let steady = BrushSettings { jitter_axis: JitterAxis::Single, ..BrushSettings::default() };
+        let scattered = BrushSettings { jitter_position: 1.0, ..steady.clone() };
+        assert!(painted_rows(&level_stroke(&scattered)) > painted_rows(&level_stroke(&steady)) + 4);
+    }
 }

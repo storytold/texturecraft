@@ -6,7 +6,7 @@ use texturecraft_geom::glam::{Mat3, Quat, Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, surface_at};
 use texturecraft_texel::noise::pcg3d;
 
-use crate::brush::{Alignment, BrushSettings};
+use crate::brush::{Alignment, BrushSettings, JitterAxis, SizeSpace};
 use crate::stamp_source::StampSource;
 
 /// Scene access for picking.
@@ -44,6 +44,23 @@ pub fn pick_filtered(ctx: &PickCtx, screen: Vec2, filter: &dyn Fn(u32) -> bool) 
     Some(SurfaceHit { pos: s.pos, nrm: s.nrm, tri: hit.tri, uv: s.uv, material: ctx.mesh.material_of(hit.tri as usize).unwrap_or(0), screen })
 }
 
+/// World radius of a stamp at `hit` under pen `pressure` 0..1: `object_radius` scaled by the view (Viewport) or the hit's UV density (Texture).
+/// Texture takes the material's density where the hit triangle has no UV area, and the object radius only without any.
+pub fn stamp_radius(settings: &BrushSettings, object_radius: f32, mesh: &Mesh, camera: &OrbitCamera, hit: &SurfaceHit, pressure: f32) -> f32 {
+    // Keeps the viewport scale finite with the camera on its target
+    const MIN_CAMERA_DISTANCE: f32 = 1e-4;
+
+    let radius = object_radius * settings.pressure_size(pressure);
+    match settings.size_space {
+        SizeSpace::Object => radius,
+        SizeSpace::Viewport => radius * (hit.pos.distance(camera.eye()) / camera.distance.max(MIN_CAMERA_DISTANCE)),
+        SizeSpace::Texture => mesh
+            .triangle_uv_density(hit.tri as usize)
+            .or_else(|| mesh.uv_density(hit.material))
+            .map_or(radius, |density| settings.uv_stamp_radius(pressure) * density),
+    }
+}
+
 /// Viewport pixel of world point `p`, or None behind the camera
 fn to_screen(ctx: &PickCtx, p: Vec3) -> Option<Vec2> {
     let aspect = ctx.viewport.x.max(1.0) / ctx.viewport.y.max(1.0);
@@ -71,6 +88,9 @@ const JITTER_SIZE: u32 = 2;
 const JITTER_ACROSS: u32 = 3;
 const JITTER_ALONG: u32 = 4;
 const JITTER_FLOW: u32 = 5;
+
+/// Added to a jitter's channel for the second random number a Gaussian value needs
+const SECOND_NUMBER_CHANNEL_OFFSET: u32 = 16;
 
 /// Full angle jitter turns a stamp this far either way (degrees)
 const HALF_TURN_DEGREES: f32 = 180.0;
@@ -117,13 +137,20 @@ pub struct Stroke {
     pub radius: f32,
     center: Vec3,
     last: Option<SurfaceHit>,
+    /// The last Texture dab's unjittered hit, sized again at the current pen pressure.
+    last_texture_stamp: Option<SurfaceHit>,
     distance_since_stamp: f32,
     lazy: Option<Vec2>,
     count: u32,
     last_direction: Option<Vec3>,
+    /// The surface normal where the stroke started, which a Planar stroke keeps
+    plane_normal: Option<Vec3>,
     /// Every stamp emitted so far (for replay, inspect and tests).
     pub stamps: Vec<Stamp>,
 }
+
+const MIN_STEP_WORLD: f32 = 1e-6;
+const SNAP_RADIUS_MULTIPLIER: f32 = 2.0;
 
 /// Distances along a segment of length `len` at which stamps sit: `first`, then every `step`, up to
 /// the end. Every stamp of a long segment is yielded; the walk only ends early where a step no
@@ -136,6 +163,66 @@ fn rand01(n: u32, k: u32) -> f32 {
     pcg3d(n, k, 0x5EED)[0] as f32 / u32::MAX as f32
 }
 
+/// The texture's axes on triangle `triangle` seen from the side `normal` points to
+struct UvFrame {
+    /// The texture's up direction (towards smaller v, as the 2D view shows it), in world space
+    up: Vec3,
+    /// Whether the triangle's UVs are a mirror image of the surface, as on a mirrored UV island
+    mirrored: bool,
+}
+
+/// The texture's axes on triangle `triangle`, None without UV area
+fn uv_frame(mesh: &Mesh, triangle: u32, normal: Vec3) -> Option<UvFrame> {
+    let [a, b, c] = mesh.tri(triangle as usize)?;
+    let (position_a, position_b, position_c) = (*mesh.positions.get(a)?, *mesh.positions.get(b)?, *mesh.positions.get(c)?);
+    let (uv_a, uv_b, uv_c) = (*mesh.uvs.get(a)?, *mesh.uvs.get(b)?, *mesh.uvs.get(c)?);
+    let (edge_b, edge_c) = (position_b - position_a, position_c - position_a);
+    let (uv_edge_b, uv_edge_c) = (uv_b - uv_a, uv_c - uv_a);
+
+    // Solve the edges for the direction of growing v; only the determinant's sign matters for tiny UV triangles
+    let determinant = uv_edge_b.x * uv_edge_c.y - uv_edge_c.x * uv_edge_b.y;
+    if determinant == 0.0 {
+        return None;
+    }
+
+    let along_v = (edge_c * uv_edge_b.x - edge_b * uv_edge_c.x) * determinant.signum();
+    let up = (-along_v).try_normalize()?;
+
+    // With u to the right and v down, as the 2D view shows them, growing u and v turn against the normal unless the island is mirrored
+    let mirrored = edge_b.cross(edge_c).dot(normal) * determinant > 0.0;
+    Some(UvFrame { up, mirrored })
+}
+
+fn camera_up(forward: Vec3) -> Vec3 {
+    forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X).cross(forward)
+}
+
+fn surface_tangent(normal: Vec3, up_source: Vec3) -> Vec3 {
+    let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+    up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector())
+}
+
+fn tilted_frame(normal: Vec3, unturned_tangent: Vec3, angle_radians: f32, mirrored: bool) -> Mat3 {
+    // The flip and reverse turn keep the stamp pointing the same way in texture space
+    let turn = Quat::from_axis_angle(normal, if mirrored { -angle_radians } else { angle_radians });
+    let turned_tangent = turn * unturned_tangent;
+    let bitangent = normal.cross(turned_tangent);
+    let tangent = if mirrored { -turned_tangent } else { turned_tangent };
+    Mat3::from_cols(tangent, bitangent, normal)
+}
+
+/// Tangent, bitangent and normal of a stationary UV-aligned stamp, before jitter and path following
+pub fn uv_stamp_frame(mesh: &Mesh, camera: &OrbitCamera, hit: &SurfaceHit, angle_degrees: f32) -> Mat3 {
+    let uv = uv_frame(mesh, hit.tri, hit.nrm);
+    let up = uv.as_ref().map_or_else(|| camera_up(camera.forward()), |frame| frame.up);
+    tilted_frame(hit.nrm, surface_tangent(hit.nrm, up), angle_degrees.to_radians(), uv.is_some_and(|frame| frame.mirrored))
+}
+
+/// Transform each stamp axis so a symmetry copy samples the source alpha at corresponding points
+pub fn symmetry_stamp_frame(frame: Mat3, transform: Mat3) -> Mat3 {
+    transform * frame
+}
+
 impl Stroke {
     pub fn new(settings: &BrushSettings, mesh: &Mesh) -> Stroke {
         let s = settings.sanitized();
@@ -146,10 +233,12 @@ impl Stroke {
             settings: s,
             center: (lo + hi) * 0.5,
             last: None,
+            last_texture_stamp: None,
             distance_since_stamp: 0.0,
             lazy: None,
             count: 0,
             last_direction: None,
+            plane_normal: None,
             stamps: Vec::new(),
         }
     }
@@ -186,7 +275,7 @@ impl Stroke {
     /// samples snap to the nearest surface. The caller rasterizes these stamps without view culling.
     /// Returns new stamps.
     pub fn add_surface(&mut self, ctx: &PickCtx, hit: SurfaceHit, pressure: f32) -> Vec<Stamp> {
-        let radius = self.radius_at(ctx, hit.pos, pressure);
+        let radius = self.radius_at(ctx, &hit, pressure);
 
         // A later screen sample resumes from this projection or starts a run if it is missing
         let hit = SurfaceHit { screen: to_screen(ctx, hit.pos).unwrap_or(Vec2::NAN), ..hit };
@@ -196,7 +285,7 @@ impl Stroke {
         let half_chord = self.last.map_or(0.0, |last| last.pos.distance(hit.pos) * 0.5);
         let snap_reach = (radius * 2.0).max(half_chord + radius);
         let mut stamps = Vec::new();
-        self.advance(ctx, hit, radius, &mut stamps, |point| nearest_surface_filtered(ctx.mesh, ctx.bvh, point, snap_reach, &|_| true), true);
+        self.advance(ctx, hit, (radius, pressure), &mut stamps, |point| nearest_surface_filtered(ctx.mesh, ctx.bvh, point, snap_reach, &|_| true), true);
         self.finish(stamps)
     }
 
@@ -223,27 +312,22 @@ impl Stroke {
         stamps
     }
 
-    /// The stamp radius at `pos` under `pressure`, scaled by its distance from the camera for a screen-space brush
-    fn radius_at(&self, ctx: &PickCtx, pos: Vec3, pressure: f32) -> f32 {
-        // Keeps the screen-space scale finite with the camera on its target
-        const MIN_CAMERA_DISTANCE: f32 = 1e-4;
-
-        let radius = self.radius * self.settings.pressure_size(pressure);
-        if self.settings.screen_space { radius * (pos.distance(ctx.camera.eye()) / ctx.camera.distance.max(MIN_CAMERA_DISTANCE)) } else { radius }
+    /// The stamp radius at `hit` under `pressure`
+    fn radius_at(&self, ctx: &PickCtx, hit: &SurfaceHit, pressure: f32) -> f32 {
+        stamp_radius(&self.settings, self.radius, ctx.mesh, ctx.camera, hit, pressure)
     }
 
     fn feed(&mut self, ctx: &PickCtx, screen: Vec2, pressure: f32, subdivision_depth: u32, stamps: &mut Vec<Stamp>) {
         const MAX_SUBDIVISION_DEPTH: u32 = 4;
         const MAX_SUBDIVISIONS: u32 = 64;
         const SUBDIVIDE_RADIUS_MULTIPLIER: f32 = 4.0;
-        const SNAP_RADIUS_MULTIPLIER: f32 = 2.0;
 
         let Some(hit) = pick(ctx, screen) else {
             self.last = None;
             return;
         };
 
-        let radius = self.radius_at(ctx, hit.pos, pressure);
+        let radius = self.radius_at(ctx, &hit, pressure);
         if let Some(last) = self.last {
             let distance = hit.pos.distance(last.pos);
             if distance > SUBDIVIDE_RADIUS_MULTIPLIER * radius && subdivision_depth < MAX_SUBDIVISION_DEPTH {
@@ -258,54 +342,144 @@ impl Stroke {
             }
         }
 
-        self.advance(
-            ctx,
-            hit,
-            radius,
-            stamps,
-            |point| to_screen(ctx, point).and_then(|screen| pick(ctx, screen)).filter(|hit| hit.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER),
-            false,
-        );
+        self.advance(ctx, hit, (radius, pressure), stamps, |point| to_screen(ctx, point).and_then(|screen| pick(ctx, screen)), false);
     }
 
     /// Stamp every spacing step from the last hit to `hit`, each snapped to the surface by
     /// `snap`. Hidden runs orient camera-aligned stamps toward the sampled surface.
-    fn advance(&mut self, ctx: &PickCtx, hit: SurfaceHit, radius: f32, out: &mut Vec<Stamp>, snap: impl Fn(Vec3) -> Option<SurfaceHit>, hidden: bool) {
-        const MIN_STEP_WORLD: f32 = 1e-6;
+    fn advance(
+        &mut self,
+        ctx: &PickCtx,
+        hit: SurfaceHit,
+        (radius, pressure): (f32, f32),
+        out: &mut Vec<Stamp>,
+        snap: impl Fn(Vec3) -> Option<SurfaceHit>,
+        hidden: bool,
+    ) {
         const MIN_MOVEMENT_WORLD: f32 = 1e-9;
 
         let Some(last) = self.last else {
             out.push(self.stamp(ctx, &hit, radius, hidden));
             self.last = Some(hit);
+            self.last_texture_stamp = (self.settings.size_space == SizeSpace::Texture).then_some(hit);
             self.distance_since_stamp = 0.0;
             return;
         };
 
         let segment = hit.pos - last.pos;
         let length = segment.length();
-        if length < MIN_MOVEMENT_WORLD {
+        if !length.is_finite() || length < MIN_MOVEMENT_WORLD {
+            return;
+        }
+
+        self.last_direction = Some(segment / length);
+        self.last = Some(hit);
+        if self.settings.size_space == SizeSpace::Texture {
+            let sample = |stroke: &Self, offset: f32| {
+                if offset == 0.0 {
+                    return (last, stroke.radius_at(ctx, &last, pressure));
+                }
+                if offset == length {
+                    return (hit, radius);
+                }
+                let point = last.pos + segment * (offset / length);
+                if let Some(surface) = snap(point).filter(|surface| hidden || surface.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER) {
+                    return (surface, stroke.radius_at(ctx, &surface, pressure));
+                }
+                (SurfaceHit { pos: point, ..hit }, radius)
+            };
+            self.advance_texture(ctx, (length, radius, pressure), last, out, sample, hidden);
             return;
         }
 
         let step = (self.settings.spacing * 2.0 * radius).max(MIN_STEP_WORLD);
-        self.last_direction = Some(segment / length);
-
-        // A walk that ended early can carry more than one step of distance into the next segment
-        let mut first = step - self.distance_since_stamp;
-        if first < 0.0 {
-            first = first.rem_euclid(step);
-        }
+        let first = step - self.distance_since_stamp;
+        let first = if first < 0.0 {
+            // A walk that ended early can carry more than one step of distance into the next segment
+            first.rem_euclid(step)
+        } else {
+            first
+        };
 
         let mut last_stamp = first - step;
         for offset in stamp_distances(first, length, step) {
             let point = last.pos + segment * (offset / length);
-            let surface = snap(point).unwrap_or(SurfaceHit { pos: point, ..hit });
+            let surface = snap(point)
+                .filter(|surface| hidden || surface.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER)
+                .unwrap_or(SurfaceHit { pos: point, ..hit });
             out.push(self.stamp(ctx, &surface, radius, hidden));
             last_stamp = offset;
         }
 
         self.distance_since_stamp = length - last_stamp;
-        self.last = Some(hit);
+    }
+
+    fn advance_texture(
+        &mut self,
+        ctx: &PickCtx,
+        (length, end_radius, pressure): (f32, f32, f32),
+        start: SurfaceHit,
+        out: &mut Vec<Stamp>,
+        sample: impl Fn(&Self, f32) -> (SurfaceHit, f32),
+        hidden: bool,
+    ) {
+        const SEAM_REFINEMENTS: usize = 12;
+
+        let spacing = self.settings.spacing;
+        let mut previous_radius = self.radius_at(ctx, &self.last_texture_stamp.unwrap_or(start), pressure);
+        let mut walked = 0.0;
+        let mut carried = self.distance_since_stamp;
+        loop {
+            let next_offset = |radii: f32| walked + ((spacing * radii).max(MIN_STEP_WORLD) - carried).max(0.0);
+            let nominal = next_offset(2.0 * previous_radius);
+            if nominal > length && end_radius >= previous_radius {
+                break;
+            }
+
+            let mut offset = nominal.min(length);
+            let mut candidate = sample(self, offset);
+            if candidate.1 < previous_radius {
+                // The smaller dab may not reach back to the last one. Allow a shorter gap based on both radii.
+                let mut lower = next_offset(previous_radius + candidate.1);
+                if lower > offset {
+                    break;
+                }
+                // Try the shorter interval directly. If it crosses back to the large side,
+                // refine the bracket between that point and the known valid smaller dab.
+                let mut probe = lower;
+                for _ in 0..=SEAM_REFINEMENTS {
+                    if probe >= offset {
+                        break;
+                    }
+                    let earlier = sample(self, probe);
+                    if probe >= next_offset(previous_radius + earlier.1) {
+                        offset = probe;
+                        candidate = earlier;
+                    } else {
+                        lower = probe;
+                    }
+                    let midpoint = lower.midpoint(offset);
+                    if midpoint <= lower {
+                        break;
+                    }
+                    probe = midpoint;
+                }
+            } else if nominal > length {
+                break;
+            }
+
+            if offset <= walked && carried == 0.0 {
+                break;
+            }
+            let (surface, radius) = candidate;
+            out.push(self.stamp(ctx, &surface, radius, hidden));
+            self.last_texture_stamp = Some(surface);
+            previous_radius = radius;
+            walked = offset;
+            carried = 0.0;
+        }
+
+        self.distance_since_stamp = carried + (length - walked);
     }
 
     /// The next stamp at `hit`: oriented to the surface or the camera, then jittered
@@ -313,31 +487,45 @@ impl Stroke {
         let settings = &self.settings;
         let seed = self.count;
         self.count = self.count.wrapping_add(1);
-        let jitter = |channel: u32, amount: f32| if amount > 0.0 { (rand01(seed, channel) * 2.0 - 1.0) * amount } else { 0.0 };
+        let jitter = |channel: u32, amount: f32| {
+            if amount > 0.0 {
+                settings.jitter_distribution.sample(rand01(seed, channel), rand01(seed, channel + SECOND_NUMBER_CHANNEL_OFFSET)) * amount
+            } else {
+                0.0
+            }
+        };
 
-        // Frame: the normal, and an up direction from the camera or the stroke's path
+        // Frame: the normal, and an up direction from the camera, the texture or the stroke's path
         let forward = ctx.camera.forward();
         let normal = match settings.alignment {
-            Alignment::Tangent => hit.nrm,
+            Alignment::Tangent | Alignment::Uv => hit.nrm,
             // Use the camera axis from the side that faces the hidden surface
             Alignment::Camera if hidden && hit.nrm.dot(forward) > 0.0 => forward,
             Alignment::Camera => -forward,
+            Alignment::Planar => *self.plane_normal.get_or_insert(hit.nrm),
         };
-        let camera_up = {
-            let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
-            right.cross(forward)
+        let uv_frame = match settings.alignment {
+            Alignment::Uv => uv_frame(ctx.mesh, hit.tri, normal),
+            Alignment::Tangent | Alignment::Camera | Alignment::Planar => None,
         };
-        let up_source = if settings.follow_path { self.last_direction.unwrap_or(camera_up) } else { camera_up };
-        let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
-        let unturned_tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+        let base_up = uv_frame.as_ref().map_or_else(|| camera_up(forward), |frame| frame.up);
+        let up_source = if settings.follow_path { self.last_direction.unwrap_or(base_up) } else { base_up };
+        let unturned_tangent = surface_tangent(normal, up_source);
 
         // Jitter: angle, size, position and flow
         let angle = (settings.angle + jitter(JITTER_ANGLE, settings.jitter_angle) * HALF_TURN_DEGREES).to_radians();
-        let turn = Quat::from_axis_angle(normal, angle);
-        let tangent = turn * unturned_tangent;
-        let bitangent = normal.cross(tangent);
+        let frame = tilted_frame(normal, unturned_tangent, angle, uv_frame.is_some_and(|frame| frame.mirrored));
+        let (tangent, bitangent) = (frame.x_axis, frame.y_axis);
         let jittered_radius = radius * (1.0 + jitter(JITTER_SIZE, settings.jitter_size)).max(MIN_JITTERED_SIZE);
-        let offset = (tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, 1.0)) * settings.jitter_position * radius;
+        let offset = match settings.jitter_axis {
+            JitterAxis::Both => tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, 1.0),
+            JitterAxis::Single => {
+                // Across the stroke's direction, whatever the stamp's turn; the first stamp has no direction yet
+                let across = self.last_direction.and_then(|direction| normal.cross(direction).try_normalize()).unwrap_or(unturned_tangent);
+                across * jitter(JITTER_ACROSS, 1.0)
+            }
+        } * settings.jitter_position
+            * radius;
         let flow = (settings.flow * (1.0 - jitter(JITTER_FLOW, settings.jitter_flow).abs())).clamp(0.0, 1.0);
 
         Stamp {
@@ -364,12 +552,19 @@ impl Stroke {
         let origin = symmetry.origin(self.center);
         let mut copies = Vec::new();
         let mut maps = Vec::new();
+        let frame = Mat3::from_cols(stamp.tangent, stamp.bitangent, stamp.normal);
         for sign in symmetry.mirror_signs().skip(1) {
-            let normal = stamp.normal * sign;
-            let tangent = stamp.tangent * sign;
             let map = Mat3::from_diagonal(sign);
+            let copy_frame = symmetry_stamp_frame(frame, map);
             let source = Some(StampSource { origin, to_source: map.transpose() });
-            copies.push(Stamp { center: origin + (stamp.center - origin) * sign, normal, tangent, bitangent: normal.cross(tangent), source, ..*stamp });
+            copies.push(Stamp {
+                center: origin + (stamp.center - origin) * sign,
+                normal: copy_frame.z_axis,
+                tangent: copy_frame.x_axis,
+                bitangent: copy_frame.y_axis,
+                source,
+                ..*stamp
+            });
             maps.push(map);
         }
 
@@ -406,6 +601,7 @@ impl Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::JitterDistribution;
     use texturecraft_geom::primitives;
 
     fn ctx_parts() -> (Mesh, Bvh, OrbitCamera) {
@@ -583,6 +779,65 @@ mod tests {
     }
 
     #[test]
+    fn size_spaces_measure_the_stamp_on_the_object_the_view_or_the_texture() {
+        let (mesh, bvh, camera) = ctx_parts();
+
+        // Off the sphere's vertex rows and columns, so every view's center hits inside one triangle
+        let near = OrbitCamera { yaw: camera.yaw + 0.03, pitch: 0.05, ..camera };
+        let far = OrbitCamera { distance: near.distance * 2.0, ..near };
+        let mut large = mesh.clone();
+        large.positions.iter_mut().for_each(|position| *position *= 2.0);
+        let large_bvh = Bvh::new(&large);
+        let mut large_view = near;
+        large_view.frame(Vec3::splat(-2.0), Vec3::splat(2.0));
+        let mut half_uvs = mesh.clone();
+        half_uvs.uvs.iter_mut().for_each(|uv| *uv *= 0.5);
+
+        // The first stamp at the view's center: its radius, the object radius and the view scale at its hit
+        let stamp_in = |size_space: SizeSpace, mesh: &Mesh, bvh: &Bvh, camera: &OrbitCamera| {
+            let ctx = PickCtx { mesh, bvh, camera, viewport: Vec2::new(400.0, 400.0) };
+            let settings = BrushSettings { size_space, ..BrushSettings::default() };
+            let mut stroke = Stroke::new(&settings, mesh);
+            let radius = stroke.add(&ctx, Vec2::new(200.0, 200.0), 1.0)[0].radius;
+            let hit = pick(&ctx, Vec2::new(200.0, 200.0)).unwrap();
+            (radius, stroke.radius, hit.pos.distance(camera.eye()) / camera.distance)
+        };
+
+        let (object_near, object_size, near_view_scale) = stamp_in(SizeSpace::Object, &mesh, &bvh, &near);
+        let (object_far, ..) = stamp_in(SizeSpace::Object, &mesh, &bvh, &far);
+        let (object_half_uvs, ..) = stamp_in(SizeSpace::Object, &half_uvs, &bvh, &near);
+        let (viewport_near, ..) = stamp_in(SizeSpace::Viewport, &mesh, &bvh, &near);
+        let (viewport_far, _, far_view_scale) = stamp_in(SizeSpace::Viewport, &mesh, &bvh, &far);
+        let (texture_near, ..) = stamp_in(SizeSpace::Texture, &mesh, &bvh, &near);
+        let (texture_far, ..) = stamp_in(SizeSpace::Texture, &mesh, &bvh, &far);
+        let (texture_large, ..) = stamp_in(SizeSpace::Texture, &large, &large_bvh, &large_view);
+        let (texture_half_uvs, ..) = stamp_in(SizeSpace::Texture, &half_uvs, &bvh, &near);
+
+        // Object keeps the world size, Viewport scales it by the hit's distance from the camera
+        assert_eq!((object_near, object_far, object_half_uvs), (object_size, object_size, object_size));
+        assert_eq!((viewport_near, viewport_far), (object_size * near_view_scale, object_size * far_view_scale));
+        assert!(viewport_far > viewport_near, "{viewport_far} vs {viewport_near}");
+
+        // Texture ignores the zoom and grows with the world each texel covers: twice the mesh or half the UVs double it
+        assert_eq!(texture_far, texture_near);
+        for doubled in [texture_large, texture_half_uvs] {
+            assert!((doubled / texture_near - 2.0).abs() < 1e-3, "{doubled} vs {texture_near}");
+        }
+
+        // Brushes saved with the earlier flag load as Object or Viewport
+        let mut saved = serde_json::to_value(BrushSettings::default()).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("size_space");
+        let load = |fields: &serde_json::Map<String, serde_json::Value>| serde_json::from_value::<BrushSettings>(fields.clone().into()).unwrap().size_space;
+        let mut flagged = fields.clone();
+        flagged.insert("screen_space".into(), true.into());
+        assert_eq!(load(&flagged), SizeSpace::Viewport);
+        flagged.insert("screen_space".into(), false.into());
+        assert_eq!(load(&flagged), SizeSpace::Object);
+        assert_eq!(load(fields), SizeSpace::Object);
+    }
+
+    #[test]
     fn misses_produce_nothing_and_stamps_lie_on_the_surface() {
         let (m, b, c) = ctx_parts();
         let ctx = PickCtx { mesh: &m, bvh: &b, camera: &c, viewport: Vec2::new(400.0, 400.0) };
@@ -592,6 +847,39 @@ mod tests {
         assert_eq!(st.len(), 1);
         assert!((st[0].center.length() - 1.0).abs() < 0.01);
         assert!((st[0].tangent.dot(st[0].normal)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn planar_keeps_the_start_plane_and_uv_turns_to_the_texture_axes() {
+        let (mut mesh, bvh, camera) = ctx_parts();
+
+        // Swapped UVs put the texture's up along the sphere's latitudes, across the camera's up
+        mesh.uvs.iter_mut().for_each(|uv| *uv = Vec2::new(uv.y, uv.x));
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
+        let stroke_stamps = |alignment: Alignment| {
+            let mut stroke = Stroke::new(&BrushSettings { alignment, ..BrushSettings::default() }, &mesh);
+            for step in 0..=40 {
+                stroke.add(&ctx, Vec2::new(150.0 + step as f32 * 2.5, 200.0), 1.0);
+            }
+            stroke.stamps
+        };
+        let north_alignment = |stamp: &Stamp| stamp.bitangent.dot((Vec3::Y - stamp.normal * stamp.normal.dot(Vec3::Y)).normalize()).abs();
+
+        let wrapped = stroke_stamps(Alignment::Tangent);
+        let planar = stroke_stamps(Alignment::Planar);
+        let uv = stroke_stamps(Alignment::Uv);
+        assert!(wrapped.len() > 2 && planar.len() == wrapped.len() && uv.len() == wrapped.len(), "{} {} {}", wrapped.len(), planar.len(), uv.len());
+
+        // Wrap turns with the curved surface; Planar keeps the first stamp's plane
+        let (first, last) = (wrapped[0].normal, wrapped[wrapped.len() - 1].normal);
+        assert!(first.dot(last) < 0.95, "the stroke crosses a curve: {first} {last}");
+        assert!(planar.iter().all(|stamp| stamp.normal == planar[0].normal));
+        assert_eq!(planar[0].normal, first, "the plane is the surface's where the stroke starts");
+
+        // The camera's up runs along the meridians; the texture's up runs across them, towards smaller v
+        let texture_up = |stamp: &Stamp| stamp.bitangent.dot(stamp.normal.cross(Vec3::Y).normalize());
+        assert!(wrapped.iter().all(|stamp| north_alignment(stamp) > 0.9));
+        assert!(uv.iter().all(|stamp| texture_up(stamp) > 0.9), "{:?}", uv.iter().map(texture_up).collect::<Vec<_>>());
     }
 
     #[test]
@@ -654,6 +942,47 @@ mod tests {
     }
 
     #[test]
+    fn symmetry_copies_keep_the_alpha_at_reflected_points_on_a_mirrored_uv_stamp() {
+        use crate::brush::{BrushAlpha, Shape};
+
+        let mut mesh = primitives::plane(2.0, 1);
+        mesh.uvs.iter_mut().for_each(|uv| uv.x = 1.0 - uv.x);
+        let bvh = Bvh::new(&mesh);
+        let camera = OrbitCamera::default();
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::splat(400.0) };
+        let params = crate::AlphaParams { size_x: 0.75, size_y: 0.25, rotation: 30.0, ..Default::default() };
+        let mut brush = BrushSettings {
+            alignment: Alignment::Uv,
+            angle: 20.0,
+            alpha: BrushAlpha::Square,
+            alpha_params: params,
+            hardness: 1.0,
+            symmetry: crate::Symmetry { x: true, ..Default::default() },
+            ..Default::default()
+        };
+        let hit = SurfaceHit { pos: Vec3::new(0.25, 0.0, 0.25), nrm: Vec3::Y, tri: 0, uv: Vec2::splat(0.5), material: 0, screen: Vec2::splat(200.0) };
+        let shape = Shape::new(brush.alpha, None, None, params);
+        let sample = |stamp: &Stamp, offset: Vec3| shape.sample(stamp.tangent.dot(offset), stamp.bitangent.dot(offset), stamp.hardness, stamp.seed);
+        let (sin, cos) = params.rotation.to_radians().sin_cos();
+
+        for mirror_z in [false, true] {
+            brush.symmetry.z = mirror_z;
+            let mut stroke = Stroke::new(&brush, &mesh);
+            let stamps = stroke.add_surface(&ctx, hit, 1.0);
+            let source = stamps[0];
+            let offset = source.tangent * (0.6 * cos) + source.bitangent * (0.6 * sin);
+            let alpha = sample(&source, offset);
+
+            assert!(source.normal.cross(source.tangent).dot(source.bitangent) < 0.0);
+            assert!(alpha > 0.9, "the source dab reaches the point on its long axis");
+            for map in brush.symmetry.transforms().into_iter().skip(1) {
+                let copy = stamps.iter().find(|stamp| stamp.source.is_some_and(|source| source.to_source == map.transpose())).unwrap();
+                assert!((sample(copy, map * offset) - alpha).abs() < 1e-5, "the copy paints the corresponding point under {map:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_zero_angle_span_paints_no_radial_copies() {
         let (mesh, bvh, camera) = ctx_parts();
         let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
@@ -664,6 +993,228 @@ mod tests {
 
         // Six copies with no angle between them would all paint over the stroke
         assert_eq!(stroke.add(&ctx, Vec2::new(250.0, 180.0), 1.0).len(), 1);
+    }
+
+    /// Where Position Jitter puts each stamp of a stroke through the view's center along screen `direction`, relative to its
+    /// unjittered place: (across, along) the stroke in stamp radii, from the second stamp on (the first has no direction yet)
+    fn position_jitter_offsets(axis: JitterAxis, distribution: JitterDistribution, direction: Vec2) -> Vec<(f32, f32)> {
+        let (mesh, bvh, camera) = ctx_parts();
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
+        let stamps_with = |jitter_position: f32| {
+            let settings = BrushSettings { spacing: 0.01, jitter_position, jitter_axis: axis, jitter_distribution: distribution, ..BrushSettings::default() };
+            let mut stroke = Stroke::new(&settings, &mesh);
+
+            (0..=40).flat_map(|step| stroke.add(&ctx, Vec2::splat(200.0) + direction * (step as f32 * 2.5 - 50.0), 1.0)).collect::<Vec<_>>()
+        };
+        let (unjittered, jittered) = (stamps_with(0.0), stamps_with(1.0));
+        assert_eq!(unjittered.len(), jittered.len());
+        assert!(jittered.len() >= 100, "{} stamps", jittered.len());
+
+        unjittered
+            .windows(2)
+            .zip(&jittered[1..])
+            .map(|(steady, moved)| {
+                let normal = steady[1].normal;
+                let path = steady[1].center - steady[0].center;
+                let along_path = (path - normal * normal.dot(path)).normalize();
+                let offset = moved.center - steady[1].center;
+                (offset.dot(normal.cross(along_path)) / moved.radius, offset.dot(along_path) / moved.radius)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn position_jitter_follows_its_axis_and_distribution() {
+        let spread = |values: Vec<f32>| (values.iter().map(|value| value * value).sum::<f32>() / values.len() as f32).sqrt();
+        let across = |offsets: &[(f32, f32)]| offsets.iter().map(|offset| offset.0).collect::<Vec<_>>();
+        let along = |offsets: &[(f32, f32)]| offsets.iter().map(|offset| offset.1).collect::<Vec<_>>();
+        let (horizontal, vertical) = (Vec2::X, Vec2::Y);
+
+        // Both moves the stamps along the stroke too; Single only across it, whichever way the stroke runs (Follow Path off)
+        let both = position_jitter_offsets(JitterAxis::Both, JitterDistribution::Uniform, horizontal);
+        assert!(spread(along(&both)) > 0.3);
+        for direction in [horizontal, vertical] {
+            let single = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Uniform, direction);
+            assert!(spread(across(&single)) > 0.3, "{direction}");
+            assert!(spread(along(&single)) < 0.1 * spread(across(&single)), "{direction}: {} along", spread(along(&single)));
+        }
+
+        // Gaussian bunches the stamps nearer the stroke than Uniform and never passes the full amount
+        let uniform = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Uniform, horizontal);
+        let gaussian = position_jitter_offsets(JitterAxis::Single, JitterDistribution::Gaussian, horizontal);
+        assert!(spread(across(&gaussian)) < 0.7 * spread(across(&uniform)));
+        assert!(gaussian.iter().all(|offset| offset.0.hypot(offset.1) <= 1.0 + 1e-4));
+    }
+
+    /// The direction world vector `vector` on triangle `triangle` has in the texture
+    fn texture_direction(mesh: &Mesh, triangle: u32, vector: Vec3) -> Vec2 {
+        let [a, b, c] = mesh.tri(triangle as usize).unwrap();
+        let (edge_b, edge_c) = (mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]);
+        let (uv_edge_b, uv_edge_c) = (mesh.uvs[b] - mesh.uvs[a], mesh.uvs[c] - mesh.uvs[a]);
+
+        // The vector as a mix of the two edges, carried over to their UV edges
+        let (bb, bc, cc) = (edge_b.dot(edge_b), edge_b.dot(edge_c), edge_c.dot(edge_c));
+        let (vb, vc) = (vector.dot(edge_b), vector.dot(edge_c));
+        let determinant = bb * cc - bc * bc;
+        let (weight_b, weight_c) = ((vb * cc - vc * bc) / determinant, (vc * bb - vb * bc) / determinant);
+        (uv_edge_b * weight_b + uv_edge_c * weight_c).normalize()
+    }
+
+    #[test]
+    fn uv_alignment_shows_the_same_stamp_on_a_mirrored_uv_island() {
+        let (mesh, bvh, camera) = ctx_parts();
+        let camera = OrbitCamera { yaw: camera.yaw + 0.03, pitch: 0.05, ..camera };
+        let mut mirrored = mesh.clone();
+        mirrored.uvs.iter_mut().for_each(|uv| uv.x = 1.0 - uv.x);
+
+        // The first stamp of a turned UV-aligned brush, with its tangent and bitangent as the 2D view shows them
+        let stamp_on = |mesh: &Mesh| {
+            let ctx = PickCtx { mesh, bvh: &bvh, camera: &camera, viewport: Vec2::new(400.0, 400.0) };
+            let mut stroke = Stroke::new(&BrushSettings { alignment: Alignment::Uv, angle: 30.0, ..BrushSettings::default() }, mesh);
+            let stamp = stroke.add(&ctx, Vec2::splat(200.0), 1.0)[0];
+            let triangle = pick(&ctx, Vec2::splat(200.0)).unwrap().tri;
+            (texture_direction(mesh, triangle, stamp.tangent), texture_direction(mesh, triangle, stamp.bitangent))
+        };
+
+        let (tangent, bitangent) = stamp_on(&mesh);
+        let (mirrored_tangent, mirrored_bitangent) = stamp_on(&mirrored);
+
+        // The unmirrored island keeps the stamp's frame: its tangent runs towards growing u
+        assert!(tangent.x > 0.0, "{tangent}");
+
+        // Equal up to the smooth normal leaning off the triangle; a mirrored stamp would turn the tangent around
+        assert!(tangent.distance(mirrored_tangent) < 1e-2, "{tangent} vs {mirrored_tangent}");
+        assert!(bitangent.distance(mirrored_bitangent) < 1e-2, "{bitangent} vs {mirrored_bitangent}");
+    }
+
+    /// Two unit planes side by side, the right one with twice the UV per unit (half the texture-size stamp radius), seen from above
+    fn uv_density_seam() -> (Mesh, Bvh, OrbitCamera) {
+        let mut mesh = primitives::plane(1.0, 1);
+        mesh.positions.iter_mut().for_each(|position| position.x -= 0.5);
+        let mut right_plane = primitives::plane(1.0, 1);
+        right_plane.positions.iter_mut().for_each(|position| position.x += 0.5);
+        right_plane.uvs.iter_mut().for_each(|uv| *uv *= 2.0);
+        mesh.append(&right_plane);
+        let bvh = Bvh::new(&mesh);
+        let mut camera = OrbitCamera { yaw: 0.03, pitch: 1.4, ..OrbitCamera::default() };
+        camera.frame(Vec3::new(-1.0, 0.0, -0.5), Vec3::new(1.0, 0.0, 0.5));
+        (mesh, bvh, camera)
+    }
+
+    /// The pixel showing the point at `x` on the seam planes' center line
+    fn seam_screen(camera: &OrbitCamera, viewport: Vec2, x: f32) -> Vec2 {
+        let ndc = camera.project(Vec3::new(x, 0.0, 0.0), 1.0).unwrap();
+        Vec2::new((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y)
+    }
+
+    #[test]
+    fn texture_size_measures_each_stamp_on_its_own_triangle() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::new(400.0, 400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let screen = |x: f32| seam_screen(&camera, viewport, x);
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, ..BrushSettings::default() };
+
+        // One pointer move across the seam, ending on the right plane
+        let mut stroke = Stroke::new(&settings, &mesh);
+        stroke.add(&ctx, screen(-0.03), 1.0);
+        let stamps = stroke.add(&ctx, screen(0.03), 1.0);
+        let (left_stamps, right_stamps): (Vec<&Stamp>, Vec<&Stamp>) = stamps.iter().partition(|stamp| stamp.center.x < 0.0);
+
+        assert!(!left_stamps.is_empty() && !right_stamps.is_empty(), "{} stamps left, {} right of the seam", left_stamps.len(), right_stamps.len());
+        assert!(left_stamps.iter().all(|stamp| (stamp.radius - 0.04).abs() < 1e-4), "{left_stamps:?}");
+        assert!(right_stamps.iter().all(|stamp| (stamp.radius - 0.02).abs() < 1e-4), "{right_stamps:?}");
+    }
+
+    #[test]
+    fn texture_size_never_stamps_behind_the_previous_hit_when_the_step_shrinks_at_a_seam() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::new(400.0, 400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let screen = |x: f32| seam_screen(&camera, viewport, x);
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, spacing: 1.0, ..BrushSettings::default() };
+
+        // Steps of 0.08 left and 0.04 right: stop 0.07 after the first stamp, then cross the seam
+        let mut stroke = Stroke::new(&settings, &mesh);
+        stroke.add(&ctx, screen(-0.1), 1.0);
+        assert!(stroke.add(&ctx, screen(-0.03), 1.0).is_empty());
+        let previous_hit_x = stroke.last.unwrap().pos.x;
+        let stamps = stroke.add(&ctx, screen(0.01), 1.0);
+
+        assert!(!stamps.is_empty());
+        assert!(stamps.iter().all(|stamp| stamp.center.x >= previous_hit_x - 1e-5), "previous hit at {previous_hit_x}, stamps {stamps:?}");
+    }
+
+    #[test]
+    fn texture_spacing_uses_the_local_diameter_on_both_sides_of_a_seam() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::splat(400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, spacing: 0.25, ..BrushSettings::default() };
+        let walk = |points: &[f32]| {
+            let mut stroke = Stroke::new(&settings, &mesh);
+            for &x in points {
+                stroke.add(&ctx, seam_screen(&camera, viewport, x), 1.0);
+            }
+            stroke.stamps
+        };
+
+        for points in [[-0.033, -0.024, 0.023, 0.03], [0.063, 0.039, -0.017, -0.03]] {
+            let direct = walk(&[points[0], points[3]]);
+            let split = walk(&points);
+            let direction = (points[3] - points[0]).signum();
+            assert_eq!(direct.len(), split.len());
+            let centers = |stamps: &[Stamp]| stamps.iter().map(|stamp| stamp.center.x).collect::<Vec<_>>();
+            assert!(
+                direct.iter().zip(&split).all(|(direct, split)| (direct.center.x - split.center.x).abs() < 2e-5),
+                "{points:?}: direct {:?}, split {:?}",
+                centers(&direct),
+                centers(&split),
+            );
+
+            for side in [-1.0, 1.0] {
+                let same_side: Vec<_> = direct.iter().filter(|stamp| stamp.center.x * side > 0.0).collect();
+                assert!(same_side.len() >= 2, "side {side}: {direct:?}");
+                for pair in same_side.windows(2) {
+                    let distance = (pair[1].center.x - pair[0].center.x) * direction;
+                    let expected = 2.0 * pair[0].radius * settings.spacing;
+                    assert!((distance - expected).abs() < 2e-5, "distance {distance} vs {expected} on side {side}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn texture_spacing_shortens_the_first_interval_on_the_smaller_side_of_a_seam() {
+        let (mesh, bvh, camera) = uv_density_seam();
+        let viewport = Vec2::splat(400.0);
+        let ctx = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, size: 0.02, spacing: 1.0, ..BrushSettings::default() };
+        let mut stroke = Stroke::new(&settings, &mesh);
+        let left = stroke.add(&ctx, seam_screen(&camera, viewport, -0.005), 1.0)[0];
+        let right = stroke.add(&ctx, seam_screen(&camera, viewport, 0.072), 1.0)[0];
+        assert!(left.center.x < 0.0 && right.center.x > 0.0);
+        let distance = left.center.distance(right.center);
+        assert!((distance - (left.radius + right.radius)).abs() < 2e-5, "distance {distance} for {left:?} and {right:?}");
+    }
+
+    #[test]
+    fn texture_size_on_a_triangle_without_uv_area_takes_the_material_density() {
+        let (mut mesh, _, camera) = ctx_parts();
+        let triangle = mesh.triangle_count() / 2;
+        let corners = mesh.tri(triangle).unwrap();
+        let collapsed = mesh.uvs[corners[0]];
+        corners.into_iter().for_each(|corner| mesh.uvs[corner] = collapsed);
+        let hit =
+            SurfaceHit { pos: mesh.positions[corners[0]], nrm: mesh.normals[corners[0]], tri: triangle as u32, uv: collapsed, material: 0, screen: Vec2::ZERO };
+        let settings = BrushSettings { size_space: SizeSpace::Texture, ..BrushSettings::default() };
+        let object_radius = 100.0;
+        assert_eq!(mesh.triangle_uv_density(triangle), None);
+
+        let radius = stamp_radius(&settings, object_radius, &mesh, &camera, &hit, 1.0);
+
+        let material_radius = settings.uv_stamp_radius(1.0) * mesh.uv_density(0).unwrap();
+        assert!((radius / material_radius - 1.0).abs() < 1e-4, "{radius} vs {material_radius}");
     }
 
     #[test]

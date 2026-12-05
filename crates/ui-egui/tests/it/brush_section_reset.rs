@@ -2,7 +2,7 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, StampBlending, Symmetry};
+use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, JitterAxis, JitterDistribution, SizeSpace, StampBlending, Symmetry};
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The default window; Properties shows only the top of the brush there, so lower bands are scrolled to
@@ -25,12 +25,12 @@ const SECTIONS: [(&str, &str, bool, SectionReset); 5] = [
     ("Opacity", "Stroke opacity", true, |brush, defaults| (brush.flow, brush.opacity) = (defaults.flow, defaults.opacity)),
     ("Orientation", "Follow Path", true, |brush, defaults| (brush.angle, brush.follow_path) = (defaults.angle, defaults.follow_path)),
     ("Jitter", "Size Jitter", true, |brush, defaults| {
-        (brush.jitter_size, brush.jitter_angle, brush.jitter_flow, brush.jitter_position) =
-            (defaults.jitter_size, defaults.jitter_angle, defaults.jitter_flow, defaults.jitter_position)
+        (brush.jitter_size, brush.jitter_angle, brush.jitter_flow, brush.jitter_position, brush.jitter_axis, brush.jitter_distribution) =
+            (defaults.jitter_size, defaults.jitter_angle, defaults.jitter_flow, defaults.jitter_position, defaults.jitter_axis, defaults.jitter_distribution)
     }),
     ("Projection", "Backface culling", true, |brush, defaults| {
-        (brush.alignment, brush.backface_culling, brush.angle_fade, brush.screen_space, brush.depth) =
-            (defaults.alignment, defaults.backface_culling, defaults.angle_fade, defaults.screen_space, defaults.depth)
+        (brush.alignment, brush.backface_culling, brush.angle_fade, brush.size_space, brush.depth) =
+            (defaults.alignment, defaults.backface_culling, defaults.angle_fade, defaults.size_space, defaults.depth)
     }),
 ];
 
@@ -40,7 +40,7 @@ fn changed_brush() -> BrushSettings {
         size: 0.1,
         min_size: 0.5,
         size_pressure: false,
-        screen_space: true,
+        size_space: SizeSpace::Texture,
         flow: 0.5,
         opacity: 0.6,
         spacing: 0.5,
@@ -51,6 +51,8 @@ fn changed_brush() -> BrushSettings {
         jitter_angle: 0.4,
         jitter_flow: 0.3,
         jitter_position: 1.0,
+        jitter_axis: JitterAxis::Single,
+        jitter_distribution: JitterDistribution::Gaussian,
         alignment: Alignment::Camera,
         backface_culling: false,
         angle_fade: (30.0, 60.0),
@@ -321,4 +323,37 @@ fn overflowing_contents_do_not_push_resets_outside_the_panel() {
 
         assert_eq!(*harness.state(), 1, "overflowing contents must not block the reset");
     }
+}
+
+/// The dropdown whose row is named `row`
+fn dropdown<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, row: &str) -> egui_kittest::Node<'tree> {
+    harness
+        .query_all_by_role(egui::Role::ComboBox)
+        .find(|node| node.accesskit_node().description().as_deref() == Some(row))
+        .unwrap_or_else(|| panic!("no {row} dropdown"))
+}
+
+/// Opens the Projection band's dropdown named `row`, checks its entries in order, and picks `choice`
+fn pick_in_dropdown(harness: &mut Harness<'_, TextureCraftApp>, row: &str, entries: &[&str], choice: &str) {
+    dropdown(harness, row).scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    dropdown(harness, row).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    let listed: Vec<String> = harness.query_all_by_role(egui::Role::ListBoxOption).filter_map(|node| node.accesskit_node().label()).collect();
+    assert_eq!(listed, entries, "the {row} entries in order");
+
+    harness.get_by_role_and_label(egui::Role::ListBoxOption, choice).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn the_alignment_and_size_space_dropdowns_list_every_mode() {
+    let mut harness = app_with_brush(BrushSettings::default());
+
+    pick_in_dropdown(&mut harness, "Alignment", &["Camera", "Tangent | Wrap", "Tangent | Planar", "UV"], "UV");
+    assert_eq!(harness.state().session.tool.brush.alignment, Alignment::Uv);
+
+    pick_in_dropdown(&mut harness, "Size space", &["Object", "Viewport", "Texture"], "Texture");
+    assert_eq!(harness.state().session.tool.brush.size_space, SizeSpace::Texture);
 }

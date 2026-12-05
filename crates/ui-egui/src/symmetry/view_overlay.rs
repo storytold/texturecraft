@@ -1,7 +1,8 @@
 //! What the 3D view draws for symmetry: the plane or axis, where they meet the mesh, the cursor copies and the manipulator
 
 use egui::{Color32, PointerButton, Pos2, Rect, Response, Stroke, Ui};
-use texturecraft_engine::geom::glam::Vec3;
+use texturecraft_engine::geom::glam::{Mat3, Vec3};
+use texturecraft_engine::paint::stroke::symmetry_stamp_frame;
 use texturecraft_render::OverlayQuad;
 
 use super::ribbons::Ribbons;
@@ -115,8 +116,8 @@ fn on_visible_surface(app: &TextureCraftApp, rect: Rect, point: Vec3, tolerance:
     app.session.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some_and(|hit| (hit.t - distance).abs() <= tolerance)
 }
 
-/// Over the 3D view: where the planes or axis meet the mesh, copies of the brush `cursor` (position, normal) and the manipulator
-pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option<(Vec3, Vec3)>) {
+/// Over the 3D view: where the planes or axis meet the mesh, copies of the brush `cursor` (position, frame, radius) and the manipulator
+pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option<(Vec3, Mat3, f32)>) {
     if !shown(app) {
         return;
     }
@@ -129,7 +130,6 @@ pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option
     // Every cursor copy uses the same scale and visibility tolerance
     let diagonal = (hi - lo).length();
     let tolerance = diagonal * VISIBILITY_TOLERANCE;
-    let brush_radius = app.session.tool.brush.size * diagonal;
 
     let painter = ui.painter_at(rect);
     let line = Stroke::new(INTERSECTION_WIDTH, color(display.color, u8::MAX));
@@ -153,12 +153,13 @@ pub(crate) fn overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, cursor: Option
     let painting = app.session.stroke_active();
     if display.show_cursor
         && !(display.hide_while_painting && painting)
-        && let Some((position, normal)) = cursor
+        && let Some((position, frame, brush_radius)) = cursor
     {
         for map in symmetry.transforms().iter().skip(1) {
             let copy = origin + *map * (position - origin);
             if on_visible_surface(app, rect, copy, tolerance) {
-                crate::viewport::brush_cursor(app, ui, rect, copy, (*map * normal).normalize_or_zero(), brush_radius);
+                let copy_frame = symmetry_stamp_frame(frame, *map);
+                crate::viewport::brush_cursor(app, ui, rect, copy, copy_frame, brush_radius);
             }
         }
     }

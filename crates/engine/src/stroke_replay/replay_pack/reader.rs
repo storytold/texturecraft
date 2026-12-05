@@ -56,9 +56,13 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn world_dab(&mut self, (flow, hardness, depth, seed): DabValues) -> Option<Stamp> {
         let center = Vec3::new(self.f32()?, self.f32()?, self.f32()?);
-        let radius = self.f32()?;
+        let signed_radius = self.f32()?;
         let normal = octahedron_decode([self.u16()?, self.u16()?]);
         let tangent = tangent_from_turn(normal, self.u16()?);
-        Some(Stamp { center, normal, tangent, bitangent: normal.cross(tangent), radius, flow, hardness, depth, seed, source: None })
+
+        // A negative radius marks a mirrored frame, as on a mirrored UV island
+        let bitangent = if signed_radius.is_sign_negative() { tangent.cross(normal) } else { normal.cross(tangent) };
+        let radius = signed_radius.abs();
+        Some(Stamp { center, normal, tangent, bitangent, radius, flow, hardness, depth, seed, source: None })
     }
 }

@@ -7,7 +7,7 @@
 //! (`path.edit`, live while the points, brush or material change) or removed (`path.remove`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +16,9 @@ use texturecraft_compose::{ImageRes, PaintTarget, PixelStore};
 use texturecraft_core::{Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, PathShape};
 use texturecraft_geom::glam::{Mat3, Vec2, Vec3};
 use texturecraft_geom::{OrbitCamera, surface_at};
-use texturecraft_paint::{BrushSettings, Lasso, PickCtx, fill_coverage, fill_coverage_surfaces, pick_filtered, spline_segments_stream, spline_with_corners};
+use texturecraft_paint::{
+    BrushSettings, Lasso, PickCtx, SizeSpace, fill_coverage, fill_coverage_surfaces, pick_filtered, spline_segments_stream, spline_with_corners,
+};
 use texturecraft_texel::TileImage;
 
 use crate::commands::{CommandSpec, always, bad, boolp, has_layer, u64p};
@@ -1366,14 +1368,23 @@ impl Session {
             let inverses: Vec<_> = symmetry.transforms().iter().map(|transform| transform.inverse()).collect();
 
             // Copies can leave the source surface, within the same depth allowed for brush stamps
-            let copy_depth = brush.size * (bounds_max - bounds_min).length().max(MIN_BRUSH_SCALE) * brush.depth;
+            let object_copy_depth = brush.size * (bounds_max - bounds_min).length().max(MIN_BRUSH_SCALE) * brush.depth;
+            let material = self.doc.project.texture_set(texture_set)?.material;
+            let texture_depth_per_uv = brush.uv_stamp_radius(1.0) * brush.depth;
+            let material_densities: BTreeMap<_, OnceLock<Option<f32>>> = if brush.size_space == SizeSpace::Texture && inverses.len() > 1 {
+                mesh.submeshes.iter().map(|part| part.material).chain([0]).map(|material| (material, OnceLock::new())).collect()
+            } else {
+                BTreeMap::new()
+            };
             let eye = self.camera.eye();
             let camera_distance = self.camera.distance.max(MIN_BRUSH_SCALE);
-            let material = self.doc.project.texture_set(texture_set)?.material;
 
-            // Bound the search using the farthest bounding-box corner; acceptance still uses the actual hit
-            let max_copy_depth =
-                if brush.screen_space { copy_depth * (bounds_min - eye).abs().max((bounds_max - eye).abs()).length() / camera_distance } else { copy_depth };
+            // The farthest bounding-box corner gives a conservative Viewport displacement
+            let max_viewport_depth = if brush.size_space == SizeSpace::Viewport {
+                object_copy_depth * (bounds_min - eye).abs().max((bounds_max - eye).abs()).length() / camera_distance
+            } else {
+                0.0
+            };
 
             // Test lasso coverage and occlusion for each surface that shares the texel
             fill_coverage_surfaces(&mut canvas, mesh, material, &uv_buffer, |_, surface| {
@@ -1400,16 +1411,28 @@ impl Session {
                     let Some(direction) = to_surface.try_normalize() else { continue };
                     let is_copy = *inverse != Mat3::IDENTITY;
                     let max_distance = distance * (1.0 + RAY_HIT_RELATIVE_TOLERANCE);
-                    let search_depth = if is_copy { max_copy_depth } else { 0.0 };
-                    let Some(hit) = bvh.closest(origin, direction, max_distance + search_depth) else { continue };
+                    let search_end = match (is_copy, brush.size_space) {
+                        (false, _) => max_distance,
+                        // The material average cannot bound a hit triangle's UV scale
+                        (true, SizeSpace::Texture) => f32::MAX,
+                        (true, SizeSpace::Object) => max_distance + object_copy_depth,
+                        (true, SizeSpace::Viewport) => max_distance + max_viewport_depth,
+                    };
+                    let Some(hit) = bvh.closest(origin, direction, search_end) else { continue };
 
                     // Keep identity copies exact and reject occluders beyond the bounded displacement
-                    let off_surface = if !is_copy {
-                        0.0
-                    } else if brush.screen_space {
-                        copy_depth * (origin + direction * hit.t).distance(eye) / camera_distance
-                    } else {
-                        copy_depth
+                    let off_surface = match (is_copy, brush.size_space) {
+                        (false, _) => 0.0,
+                        (true, SizeSpace::Object) => object_copy_depth,
+                        (true, SizeSpace::Viewport) => object_copy_depth * (origin + direction * hit.t).distance(eye) / camera_distance,
+                        (true, SizeSpace::Texture) => {
+                            let triangle = hit.tri as usize;
+                            let density = mesh.triangle_uv_density(triangle).or_else(|| {
+                                let material = mesh.material_of(triangle).unwrap_or(0);
+                                material_densities.get(&material).and_then(|density| *density.get_or_init(|| mesh.uv_density(material)))
+                            });
+                            density.map_or(object_copy_depth, |density| texture_depth_per_uv * density)
+                        }
                     };
                     if hit.t < distance * (1.0 - RAY_HIT_RELATIVE_TOLERANCE) - off_surface || hit.t > max_distance + off_surface {
                         continue;
@@ -1553,6 +1576,63 @@ mod tests {
         execute(&mut s, "tool.path", &json!({"uvPoints": [[0.1, 0.7], [0.5, 0.7], [0.5, 0.9], [0.1, 0.9]], "closed": true, "fill": true, "commit": true}))
             .unwrap();
         assert_eq!(edit_row(&mut s, eid, 0, 0.22), [true, false], "the fill above comes from the cache, with its pixels");
+    }
+
+    #[test]
+    fn a_texture_sized_path_fill_checks_copy_depth_at_the_source_triangle() {
+        let panel = |center_x: f32, uv_start: Vec2, uv_span: f32| {
+            let mut mesh = texturecraft_geom::primitives::plane(1.0, 1);
+            for position in &mut mesh.positions {
+                *position = Vec3::new(position.x + center_x, -position.z, 0.0);
+            }
+            mesh.normals.fill(Vec3::Z);
+            for uv in &mut mesh.uvs {
+                *uv = uv_start + *uv * uv_span;
+            }
+            mesh
+        };
+
+        // Two equal panels in one material with disjoint UV islands of unequal size
+        let mut mesh = panel(-0.6, Vec2::splat(0.05), 0.25);
+        let mut right = panel(0.6, Vec2::new(0.35, 0.05), 0.60);
+        right.materials.clear();
+        right.submeshes.clear();
+        mesh.append(&right);
+        mesh.submeshes[0].count = mesh.indices.len() as u32;
+
+        // At size 8, the local allowances are about 0.067 and 0.160, with a material average of about 0.087
+        for (source_x, displacement, copy_paints) in [(0.6, 0.08, false), (-0.6, 0.12, true)] {
+            let texture_side = 128;
+            let viewport = Vec2::splat(400.0);
+            let mut session = Session::new_project("t", mesh.clone(), "builtin:test", None, texture_side).unwrap();
+            session.viewport = viewport;
+            session.camera.set_angles(0.0, 0.0);
+            session.camera.ortho = true;
+            session.update();
+            execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+            execute(
+                &mut session,
+                "tool.brush",
+                &json!({"size": 8, "sizeSpace": "texture", "stampDepth": 1.0, "symmetryRadial": 2, "symmetryAxis": "y",
+                        "symmetryOffset": [0.0, 0.0, displacement * 0.5]}),
+            )
+            .unwrap();
+
+            let project = |session: &Session, x, y| to_pixels(session.camera.project(Vec3::new(x, y, 0.0), 1.0).unwrap().truncate(), viewport);
+            let corners = [(-0.15, -0.15), (-0.15, 0.15), (0.15, 0.15), (0.15, -0.15)];
+            let points = corners.map(|(x, y)| project(&session, source_x + x, y).to_array());
+            let corners = [true; 4];
+            execute(&mut session, "tool.path", &json!({"points": points, "corners": corners, "closed": true, "fill": true, "commit": true})).unwrap();
+
+            let is_red = |x| {
+                let hit = session.pick(project(&session, x, 0.0), viewport).unwrap();
+                let pixel = hit.uv * texture_side as f32;
+                let color = session.caches[0].composite.value(Channel::BaseColor, pixel.x as u32, pixel.y as u32);
+                color[0] > 0.85 && color[1] < 0.15
+            };
+            assert!(is_red(source_x), "the source fill paints at {source_x}");
+            assert_eq!(is_red(-source_x), copy_paints, "source at {source_x}, ray displacement {displacement}");
+        }
     }
 
     #[test]

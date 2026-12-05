@@ -2,7 +2,8 @@
 //! index; their dabs and samples, nearly all of the data, are packed as little-endian numbers after it.
 //!
 //! A world dab keeps its center and radius as `f32`, its normal octahedron-encoded in two `u16` and its turn about the
-//! normal as one `u16` (both well under a texel at 8K). Its bitangent is `normal × tangent`, as the brush makes it.
+//! normal as one `u16` (both well under a texel at 8K). Its bitangent is `normal × tangent`, as the brush makes it,
+//! or `tangent × normal` when the stored radius is negative: a UV-aligned dab on a mirrored UV island has a mirrored frame.
 //! Flow, hardness, depth and seed are stored once per stroke when every dab shares them (seeds counting up), else per dab.
 //!
 //! Layout: `TCSR`, the JSON length as `u64`, the JSON (`PackedArchive`), then contiguous lists in operation order.
@@ -115,7 +116,10 @@ fn put_f32(blob: &mut Vec<u8>, value: f32) {
 }
 
 fn put_world_dab(blob: &mut Vec<u8>, stamp: &Stamp) {
-    [stamp.center.x, stamp.center.y, stamp.center.z, stamp.radius].into_iter().for_each(|value| put_f32(blob, value));
+    // The radius's sign keeps a mirrored frame mirrored; older archives have none, so their frames read back as before
+    let mirrored = stamp.bitangent.dot(stamp.normal.cross(stamp.tangent)) < 0.0;
+    let radius = if mirrored { -stamp.radius } else { stamp.radius };
+    [stamp.center.x, stamp.center.y, stamp.center.z, radius].into_iter().for_each(|value| put_f32(blob, value));
     let encoded = octahedron_encode(stamp.normal);
     encoded.into_iter().for_each(|value| blob.extend(value.to_le_bytes()));
 
