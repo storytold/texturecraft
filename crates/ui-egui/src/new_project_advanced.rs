@@ -71,6 +71,32 @@ fn close(app: &mut TextureCraftApp) {
     app.ui.new_project.clear_mesh();
 }
 
+/// The OS window New Project shows in on macOS, as a sheet of the project window. Elsewhere, and where viewports are
+/// embedded (tests, the web), it is an in-app window.
+pub(crate) fn sheet_viewport(app: &TextureCraftApp, ctx: &egui::Context) -> Option<egui::ViewportId> {
+    (cfg!(target_os = "macos") && app.ui.windows.new_project && !ctx.embed_viewports()).then(|| egui::ViewportId::from_hash_of("texturecraft_new_project"))
+}
+
+/// The sheet's keys, which the main window's shortcuts never see: Escape cancels and Return creates (taken before a
+/// focused button sees it), unless an open list takes them first. Gives the keyboard to the first
+/// control when the form opens, so it lands in the sheet. Returns (create, cancel).
+fn sheet_keys(ui: &Ui, can_create: bool, opening_id: u64) -> (bool, bool) {
+    let shown = egui::Id::unique("texturecraft_new_project_focused");
+    if ui.ctx().data(|data| data.get_temp::<u64>(shown)) != Some(opening_id) {
+        ui.ctx().data_mut(|data| data.insert_temp(shown, opening_id));
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::Next));
+    }
+    // The form has no text field; egui's keyboard-wanted flag is set by any focused control, so it is not checked
+    if egui::Popup::is_any_open(ui.ctx()) {
+        return (false, false);
+    }
+    // With nothing framework-focused the runtime turns the keys into the window's cancel and submit
+    let ctx = ui.ctx();
+    let cancel = crate::framework::take_window_cancel(ctx) || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let create = can_create && (crate::framework::take_window_submit(ctx) || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)));
+    (create, cancel)
+}
+
 /// The New project dialog.
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if !app.ui.windows.new_project {
@@ -83,40 +109,61 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     // Start with a form that fits the viewport; subsequent sizes follow the user's resize
     let form_height = (ctx.content_rect().height() - DIALOG_VIEWPORT_MARGIN_POINTS - DIALOG_CHROME_HEIGHT_POINTS)
         .clamp(crate::project_form::MIN_FORM_HEIGHT_POINTS, crate::project_form::FORM_HEIGHT_POINTS);
-    dialog(ctx, "new_project", tr("New Project"), &mut open).default_size(vec2(DIALOG_WIDTH_POINTS, form_height + DIALOG_CHROME_HEIGHT_POINTS)).show(
-        ctx,
-        |ui| {
-            // Lay out the actual footer first so it cannot make the window grow each frame
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                let can_create = app.ui.new_project.file.is_some();
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        create = ui
-                            .add_enabled(can_create, primary_button(ui, tr("Create")).min_size(vec2(BUTTON_WIDTH_POINTS, 0.0)))
-                            .on_disabled_hover_text(tr("Select a 3D mesh first"))
-                            .clicked();
-                        cancel = ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(BUTTON_WIDTH_POINTS, 0.0))).clicked();
-                    });
-                });
-                ui.separator();
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    let form_height = ui.available_height().max(0.0);
-                    egui::ScrollArea::both()
-                        .id_salt("np_form")
-                        .content_margin(crate::windows::dialog_scroll_margin(ui))
-                        .min_scrolled_width(0.0)
-                        .min_scrolled_height(0.0)
-                        .max_height(form_height)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            basic_settings(app, ui);
-                            ui.add_space(8.0);
-                            advanced_settings(app, ui);
-                        });
+    let size = vec2(DIALOG_WIDTH_POINTS, form_height + DIALOG_CHROME_HEIGHT_POINTS);
+    let sheet = sheet_viewport(app, ctx);
+    let (can_create, opening_id) = (app.ui.new_project.file.is_some(), app.ui.new_project.opening_id);
+    let mut content = |ui: &mut Ui| {
+        // Lay out the actual footer first so it cannot make the window grow each frame
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    create = ui
+                        .add_enabled(can_create, primary_button(ui, tr("Create")).min_size(vec2(BUTTON_WIDTH_POINTS, 0.0)))
+                        .on_disabled_hover_text(tr("Select a 3D mesh first"))
+                        .clicked();
+                    cancel = ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(BUTTON_WIDTH_POINTS, 0.0))).clicked();
                 });
             });
-        },
-    );
+            ui.separator();
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                let form_height = ui.available_height().max(0.0);
+                egui::ScrollArea::both()
+                    .id_salt("np_form")
+                    .content_margin(crate::windows::dialog_scroll_margin(ui))
+                    .min_scrolled_width(0.0)
+                    .min_scrolled_height(0.0)
+                    .max_height(form_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        basic_settings(app, ui);
+                        ui.add_space(8.0);
+                        advanced_settings(app, ui);
+                    });
+            });
+        });
+    };
+    let title = tr("New Project");
+    if let Some(viewport) = sheet {
+        let parent = ctx.input_for(egui::ViewportId::ROOT, |input| input.viewport().title.clone()).unwrap_or_default();
+        // Hidden until AppKit shows it as the sheet, so it never flashes as a window of its own
+        let keys = ctx.show_viewport_immediate(viewport, crate::os_window::builder().with_title(title).with_inner_size(size).with_visible(false), |ui, _| {
+            let keys = sheet_keys(ui, can_create, opening_id);
+            let frame = egui::Frame::central_panel(ui.style()).fill(ui.visuals().window_fill);
+            egui::CentralPanel::default().frame(frame).show(ui, &mut content);
+            keys
+        });
+        create |= keys.0;
+        cancel |= keys.1;
+        // The sheet steps aside while the Unsaved Changes question waits in the window it covers
+        let closing = cancel || (create && app.ui.windows.unsaved.is_none());
+        if closing || app.ui.windows.unsaved.is_some() {
+            craft_window::mac::end_sheet(title);
+        } else {
+            craft_window::mac::begin_sheet(&parent, title);
+        }
+    } else {
+        dialog(ctx, "new_project", title, &mut open).default_size(size).show(ctx, content);
+    }
 
     if cancel || !open {
         app.ui.new_project.baked_maps = Vec::new();
@@ -424,3 +471,47 @@ fn ask_baked_map_files(app: &mut TextureCraftApp) {
 
 #[cfg(target_arch = "wasm32")]
 fn ask_baked_map_files(_app: &mut TextureCraftApp) {}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use crate::TextureCraftApp;
+
+    /// With OS windows, New Project is drawn in its own window (the sheet), not in the project window, and keys pressed
+    /// there answer it: Escape cancels.
+    #[test]
+    fn on_macos_new_project_is_its_own_window_that_escape_cancels() {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1600.0, 960.0))
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                ctx.set_embed_viewports(false);
+            })
+            .build_eframe(|cc| TextureCraftApp::new(cc, texturecraft_engine::sample_session(128, 32).unwrap()));
+        h.state_mut().ui.prefs.language = "en".into();
+
+        // Runs the window's pass inside the root's, as eframe does, with the keys sent to it
+        let keys = Rc::new(RefCell::new(Vec::new()));
+        let sent = Rc::clone(&keys);
+        egui::Context::set_immediate_viewport_renderer(move |context, viewport| {
+            let mut input = egui::RawInput { viewport_id: viewport.ids.this, events: sent.take(), ..Default::default() };
+            input.viewports.insert(viewport.ids.this, egui::ViewportInfo { parent: Some(viewport.ids.parent), ..Default::default() });
+            let mut output = context.run_ui(input, viewport.viewport_ui_cb);
+            output.textures_delta.clear();
+        });
+
+        let ctx = h.ctx.clone();
+        crate::menus::invoke(h.state_mut(), &ctx, "ui.newProject");
+        h.run_steps(3);
+        assert!(super::sheet_viewport(h.state(), &h.ctx).is_some(), "New Project has an OS window of its own");
+        assert!(h.query_by_label("Create").is_none(), "the form is not drawn in the project window");
+
+        let escape = egui::Key::Escape;
+        keys.borrow_mut().push(egui::Event::Key { key: escape, physical_key: Some(escape), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+        assert!(!h.state().ui.windows.new_project, "Escape in the sheet cancels it");
+    }
+}
