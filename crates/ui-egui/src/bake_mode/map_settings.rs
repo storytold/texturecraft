@@ -17,13 +17,13 @@ const SHORTEST_DISTANCE: f32 = 0.00001;
 
 /// Whether `map` has parameters (and so a Restore Defaults)
 pub(super) fn has_parameters(map: BakedMap) -> bool {
-    !matches!(map, BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity)
+    !matches!(map, BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity | BakedMap::ColorMap)
 }
 
 /// Draw `map`'s parameters; `restore` sets them back to the defaults. Maps without parameters say so
 pub(super) fn show(sheet: &mut PropertySheet<'_>, map: BakedMap, settings: &mut MeshMapSettings, restore: bool) -> Option<Value> {
     match map {
-        BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity => {
+        BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity | BakedMap::ColorMap => {
             sheet.dim_line(tr("No Parameters"));
             None
         }

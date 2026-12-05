@@ -1219,6 +1219,53 @@ fn opacity_samples_the_high_poly_base_color_texture() {
     assert_eq!(half.maps[&BakedMap::Opacity][left], 0.5);
 }
 
+#[test]
+fn color_map_samples_the_high_poly_base_color_texture() {
+    let low = quad();
+    let mut high = quad();
+    high.positions.iter_mut().for_each(|p| p.y += 0.005);
+
+    // Four texels across u: red, red, blue (half transparent), blue
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 128];
+    let texture = BaseColor { factor: Vec4::ONE, width: 4, height: 1, texels: vec![red, red, blue, blue] };
+    let high_bvh = Bvh::new(&high);
+    let low_bvh = Bvh::new(&low);
+    let bake_settings = settings(32, &[BakedMap::ColorMap, BakedMap::Opacity]);
+    let bake_with = |base_color: BaseColor| {
+        let base_color = [Some(Arc::new(base_color))];
+        let request = BakeRequest {
+            low_base_color: &[],
+            mesh: &low,
+            bvh: &low_bvh,
+            material: 0,
+            settings: &bake_settings,
+            high: Some(HighPoly { file_ids: &[], mesh: &high, bvh: &high_bvh, base_color: &base_color }),
+            cage: None,
+            skew: None,
+            cage_paint: None,
+            tiles: (1, 1),
+        };
+        bake(&request, &Progress::new()).unwrap()
+    };
+
+    // Row 16 (v ≈ 0.5); columns 8 and 24 sit inside the red and blue halves
+    let (left, right) = (16 * 32 + 8, 16 * 32 + 24);
+    let out = bake_with(texture);
+    let color = &out.maps[&BakedMap::ColorMap];
+    let near = |texel: usize, expected: [f32; 3]| color[texel * 3..texel * 3 + 3].iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-3);
+    assert!(near(left, [1.0, 0.0, 0.0]), "{:?}", &color[left * 3..left * 3 + 3]);
+    assert!(near(right, [0.0, 0.0, 1.0]), "{:?}", &color[right * 3..right * 3 + 3]);
+    // The texture's alpha goes to the opacity map, not into the color
+    assert!(out.maps[&BakedMap::Opacity][right] < out.maps[&BakedMap::Opacity][left]);
+
+    // A material color alone tints in linear light; the map holds it display-encoded, like a texture
+    let tinted = bake_with(BaseColor { factor: Vec4::new(0.5, 1.0, 1.0, 1.0), width: 0, height: 0, texels: Vec::new() });
+    let red_channel = tinted.maps[&BakedMap::ColorMap][left * 3];
+    assert!((red_channel - texturecraft_texel::linear_to_srgb(0.5)).abs() < 1e-4, "{red_channel}");
+    assert!(red_channel > 0.5, "encoded brighter than the linear factor");
+}
+
 struct Broken;
 
 impl Tracer for Broken {
