@@ -373,6 +373,32 @@ fn serial_bytes(pf: &ProjectFile) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// `zip` with every entry stored uncompressed: the same project in other entry bytes.
+#[cfg(not(target_arch = "wasm32"))]
+fn stored_copy(zip: &[u8]) -> Vec<u8> {
+    let mut archive = ZipArchive::new(Cursor::new(zip)).unwrap();
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        out.start_file(entry.name().unwrap().into_owned(), SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).unwrap();
+        out.write_all(&data).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// The compression of every baked map and paint entry of the file at `path`.
+#[cfg(not(target_arch = "wasm32"))]
+fn raster_methods(path: &std::path::Path) -> BTreeMap<String, CompressionMethod> {
+    let mut archive = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|index| archive.by_index_raw(index).unwrap())
+        .map(|entry| (entry.name().unwrap().into_owned(), entry.compression()))
+        .filter(|(name, _)| name.starts_with("baked/") || name.starts_with("pixels/"))
+        .collect()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn parallel_bytes(pf: &ProjectFile, workers: usize, budget: u64) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -605,6 +631,8 @@ fn a_failing_entry_is_an_error_not_a_hang() {
                     }
                     w.write_all(&[i as u8; 100])
                 }),
+                source: None,
+                copy: None,
             })
             .collect();
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -626,6 +654,8 @@ fn a_late_failing_entry_after_good_ones_is_its_own_error() {
                     options: opts,
                     weight: 10,
                     body: Box::new(move |w| if i == 9 { Err(std::io::Error::other("late boom")) } else { w.write_all(&[i as u8; 100]) }),
+                    source: None,
+                    copy: None,
                 })
                 .collect();
             let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -657,7 +687,14 @@ fn assert_entry_streams_to_destination(method: CompressionMethod, budget: u64) {
         .collect();
     let compressed = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut list: Vec<Entry<'_>> = (0..2)
-        .map(|index| Entry { name: format!("before{index}"), options: compressed, weight: 128, body: Box::new(|writer| writer.write_all(&[7; 128])) })
+        .map(|index| Entry {
+            name: format!("before{index}"),
+            options: compressed,
+            weight: 128,
+            body: Box::new(|writer| writer.write_all(&[7; 128])),
+            source: None,
+            copy: None,
+        })
         .collect();
     list.push(Entry {
         name: "target".into(),
@@ -670,8 +707,17 @@ fn assert_entry_streams_to_destination(method: CompressionMethod, budget: u64) {
             reached_destination.store(observed_destination.metadata()?.len() > before_bytes, Ordering::Relaxed);
             Ok(())
         }),
+        source: None,
+        copy: None,
     });
-    list.push(Entry { name: "after".into(), options: compressed, weight: 128, body: Box::new(|writer| writer.write_all(&[9; 128])) });
+    list.push(Entry {
+        name: "after".into(),
+        options: compressed,
+        weight: 128,
+        body: Box::new(|writer| writer.write_all(&[9; 128])),
+        source: None,
+        copy: None,
+    });
     let mut writer = ZipWriter::new(destination);
 
     let result = entries::parallel::write(&mut writer, list, 4, budget);
@@ -1037,4 +1083,57 @@ fn rebuilt_uvs_without_a_valid_saved_layout_are_refused() {
         let error = load_project_bytes(&bytes).unwrap_err();
         assert!(!is_guard_error(&error), "{case}: {error}");
     }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn saves_copy_unchanged_entries_from_the_file_opened_or_saved_before() {
+    let dir = std::env::temp_dir().join(format!("texturecraft-copied-entries-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Stored entries mark what was copied: a fresh save deflates every one of them
+    let opened = dir.join("opened.tcraft");
+    std::fs::write(&opened, stored_copy(&serial_bytes(&big_sample()))).unwrap();
+    let mut project = load_project(&opened).unwrap();
+    let edited = *project.pixels.layers.keys().find(|(_, channel)| *channel == Channel::BaseColor).unwrap();
+    project.pixels.layers.get_mut(&edited).unwrap().set(5, 5, &[9, 9, 9, 9]);
+    let edited_entry = format!("pixels/layer_{}_{}.bin", edited.0.0, edited.1.id());
+
+    let saved = dir.join("saved.tcraft");
+    save_project(&saved, &project).unwrap();
+    let after_open = raster_methods(&saved);
+    let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
+
+    // Only the file the first save wrote is left to copy from
+    std::fs::remove_file(&opened).unwrap();
+    save_project(&saved, &project).unwrap();
+    let after_save = raster_methods(&saved);
+    let saved_again = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(after_open.get(&edited_entry), Some(&CompressionMethod::Deflated), "the edited layer is compressed again");
+    assert_eq!(after_open.values().filter(|method| **method == CompressionMethod::Stored).count(), after_open.len() - 1, "{after_open:?}");
+    assert_same(&project, &saved_project);
+    assert_eq!(after_save, after_open, "a second save copies every entry from the first");
+    assert_same(&project, &saved_again);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_file_changed_since_it_was_opened_is_not_copied_from() {
+    let dir = std::env::temp_dir().join(format!("texturecraft-changed-source-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let opened = dir.join("opened.tcraft");
+    let bytes = serial_bytes(&big_sample());
+    std::fs::write(&opened, stored_copy(&bytes)).unwrap();
+    let project = load_project(&opened).unwrap();
+    std::fs::write(&opened, &bytes).unwrap();
+
+    let saved = dir.join("saved.tcraft");
+    save_project(&saved, &project).unwrap();
+    let methods = raster_methods(&saved);
+    let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(methods.values().all(|method| *method == CompressionMethod::Deflated), "{methods:?}");
+    assert_same(&project, &saved_project);
 }

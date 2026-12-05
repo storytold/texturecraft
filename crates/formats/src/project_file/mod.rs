@@ -42,6 +42,7 @@ mod load_budget;
 mod project_open_limit;
 mod ram_operation;
 mod ram_reservation;
+mod reuse;
 mod save_progress;
 mod uv_layout;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,6 +71,23 @@ mod stroke_replay_data;
 mod stroke_replay_source;
 pub use bake_paint_data::BakePaintData;
 pub use stroke_replay_data::StrokeReplayData;
+
+/// Mesh bytes a project file holds: its own, or shared with the document. Shared bytes that a
+/// file this process saved or opened still holds are copied from that file on the next save.
+pub trait ArchiveBytes: Borrow<Vec<u8>> {
+    /// The shared allocation, when the bytes are shared
+    fn shared(&self) -> Option<&Arc<Vec<u8>>> {
+        None
+    }
+}
+
+impl ArchiveBytes for Vec<u8> {}
+
+impl ArchiveBytes for Arc<Vec<u8>> {
+    fn shared(&self) -> Option<&Arc<Vec<u8>>> {
+        Some(self)
+    }
+}
 
 /// Everything a project file holds.
 #[derive(Clone, Debug)]
@@ -139,15 +157,18 @@ pub fn save_project(path: &std::path::Path, project_file: &ProjectFile) -> Resul
 #[cfg(not(target_arch = "wasm32"))]
 fn write_project_atomic(
     path: &std::path::Path,
-    project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>,
+    project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>,
     progress: Option<&SaveProgress>,
 ) -> Result<()> {
     let (temporary_path, file) = crate::create_temp(path)?;
     let result = (|| -> Result<()> {
         let mut file = std::io::BufWriter::new(file);
-        write_project(&mut file, project_file, progress)?;
+        // Unchanged entries come from a file this process saved or opened, still compressed
+        let reused = write_project_with(&mut file, project_file, progress, reuse::attach)?;
         file.into_inner().map_err(|error| error.into_error())?.sync_all()?;
+        let written = reuse::written(&temporary_path, reused);
         std::fs::rename(&temporary_path, path)?;
+        reuse::remember(path, written);
         Ok(())
     })();
 
@@ -219,7 +240,7 @@ fn write_baked(w: &mut dyn Write, res: u32, h: u32, comps: usize, data: &[f32]) 
 }
 
 /// The zip entries of a project file, in file order. Bodies run later, possibly on other threads.
-fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>) -> Result<Vec<Entry<'_>>> {
+fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) -> Result<Vec<Entry<'_>>> {
     project_file.validate_mesh_uvs()?;
 
     let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).large_file(true);
@@ -233,20 +254,29 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
     }
 
     let json = serde_json::to_vec_pretty(project.as_ref()).map_err(|e| FormatError::Invalid(e.to_string()))?;
-    let mut out = vec![Entry { name: "project.json".into(), options: deflate, weight: json.len() as u64, body: Box::new(move |w| w.write_all(&json)) }];
+    let mut out = vec![Entry {
+        name: "project.json".into(),
+        options: deflate,
+        weight: json.len() as u64,
+        body: Box::new(move |w| w.write_all(&json)),
+        source: None,
+        copy: None,
+    }];
 
     if let Some(replay) = &project_file.stroke_replay {
         let bytes = replay.bytes()?;
         let weight = bytes.len() as u64;
-        out.push(Entry { name: STROKE_REPLAY_ENTRY.into(), options: deflate, weight, body: Box::new(move |w| w.write_all(&bytes)) });
+        out.push(Entry { name: STROKE_REPLAY_ENTRY.into(), options: deflate, weight, body: Box::new(move |w| w.write_all(&bytes)), source: None, copy: None });
     }
-    if let Some((ext, bytes)) = &project_file.mesh {
-        let bytes = bytes.borrow();
+    if let Some((ext, mesh)) = &project_file.mesh {
+        let bytes = mesh.borrow();
         out.push(Entry {
             name: format!("mesh.{}", sanitize_ext(ext)),
             options: deflate,
             weight: bytes.len() as u64,
             body: Box::new(move |w| w.write_all(bytes)),
+            source: mesh.shared().map(reuse::Source::Bytes),
+            copy: None,
         });
     }
 
@@ -256,17 +286,21 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
             options: deflate,
             weight: uv_layout_bytes(layout.len()),
             body: Box::new(move |w| write_uv_layout(w, layout)),
+            source: None,
+            copy: None,
         });
     }
 
     let mut used = HashSet::new();
-    for (dir, (name, bytes)) in project_file.high_poly.iter().map(|m| ("highpoly", m)).chain(project_file.cage.iter().map(|m| ("cage", m))) {
-        let bytes = bytes.borrow();
+    for (dir, (name, mesh)) in project_file.high_poly.iter().map(|m| ("highpoly", m)).chain(project_file.cage.iter().map(|m| ("cage", m))) {
+        let bytes = mesh.borrow();
         out.push(Entry {
             name: unique_entry_name(dir, name, &mut used),
             options: deflate,
             weight: bytes.len() as u64,
             body: Box::new(move |w| w.write_all(bytes)),
+            source: mesh.shared().map(reuse::Source::Bytes),
+            copy: None,
         });
     }
 
@@ -285,6 +319,8 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
             options: deflate,
             weight: map.values.len() as u64 * 4,
             body: Box::new(move |w| write_baked(w, map.width, map.height, 1, &map.values)),
+            source: None,
+            copy: None,
         });
     }
 
@@ -297,6 +333,8 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
             options: deflate,
             weight,
             body: Box::new(move |mut w| write_tiles(&mut w, img)),
+            source: Some(reuse::Source::Tiles(img)),
+            copy: None,
         });
     }
 
@@ -304,7 +342,14 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
     masks.sort_by_key(|(k, _)| **k);
     for (id, img) in masks {
         let weight = (img.allocated_count() * (TILE_AREA * img.comps() * 2 + 8)) as u64;
-        out.push(Entry { name: format!("pixels/mask_{}.bin", id.0), options: deflate, weight, body: Box::new(move |mut w| write_tiles(&mut w, img)) });
+        out.push(Entry {
+            name: format!("pixels/mask_{}.bin", id.0),
+            options: deflate,
+            weight,
+            body: Box::new(move |mut w| write_tiles(&mut w, img)),
+            source: Some(reuse::Source::Tiles(img)),
+            copy: None,
+        });
     }
     for (ts, maps) in &project_file.baked {
         let r = maps.resolution;
@@ -321,12 +366,21 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
                 options: deflate,
                 weight: data.len() as u64 * 4,
                 body: Box::new(move |w| write_baked(w, r, h, comps, data)),
+                source: Some(reuse::Source::Floats(data, (r, h, comps))),
+                copy: None,
             });
         }
     }
 
     if let Some(png) = &project_file.thumbnail {
-        out.push(Entry { name: "thumbnail.png".into(), options: stored, weight: png.len() as u64, body: Box::new(move |w| w.write_all(png)) });
+        out.push(Entry {
+            name: "thumbnail.png".into(),
+            options: stored,
+            weight: png.len() as u64,
+            body: Box::new(move |w| w.write_all(png)),
+            source: None,
+            copy: None,
+        });
     }
 
     used.clear();
@@ -337,21 +391,34 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
             options: stored,
             weight: bytes.len() as u64,
             body: Box::new(move |w| w.write_all(bytes)),
+            source: None,
+            copy: None,
         });
     }
 
     Ok(out)
 }
 
-fn write_project<W: Write + Seek>(out: W, pf: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>, progress: Option<&SaveProgress>) -> Result<()> {
+fn write_project<W: Write + Seek>(out: W, pf: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>, progress: Option<&SaveProgress>) -> Result<()> {
+    write_project_with(out, pf, progress, |_| ())
+}
+
+/// Write the archive after `prepare` has seen its entries.
+fn write_project_with<W: Write + Seek, T>(
+    out: W,
+    pf: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>,
+    progress: Option<&SaveProgress>,
+    prepare: impl FnOnce(&mut [Entry<'_>]) -> T,
+) -> Result<T> {
     let mut zip = ZipWriter::new(out);
     let mut entries = entries(pf)?;
+    let prepared = prepare(&mut entries);
     if let Some(progress) = progress {
         progress.track(&mut entries);
     }
     entries::write_entries(&mut zip, entries)?;
     zip.finish().map_err(zip_err)?;
-    Ok(())
+    Ok(prepared)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -364,7 +431,14 @@ pub fn load_project_bytes(bytes: &[u8]) -> Result<ProjectFile> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
     let file = std::fs::File::open(path)?;
-    crate::guard(KIND, || load(std::io::BufReader::new(file)))
+    let before = file.metadata()?;
+    let remembered = file.try_clone()?;
+    let project_file = crate::guard(KIND, || load(std::io::BufReader::new(file)))?;
+
+    // The next save copies what is unchanged from this file
+    reuse::remember(path, reuse::loaded(remembered, &before, &project_file));
+
+    Ok(project_file)
 }
 
 /// Read a native smart material in place. MaterialCraft packages go to the bounded cook reader.
