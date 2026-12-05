@@ -545,6 +545,8 @@ fn recovery_loads_legacy_bake_settings_and_map_names() {
             .replace("_bentNormal.bin", "_bent_normals.bin");
     });
 
+    // The Color Map is a mesh map again, so its old declaration is kept; World Direction is still dropped (the warning)
+    expected.project.texture_sets[0].baked.insert(BakedMap::ColorMap);
     let recovered = load_project_bytes(&bytes).unwrap();
     assert_eq!(recovered.warnings.len(), 1);
     assert_same(&expected, &recovered);
