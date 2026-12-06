@@ -584,7 +584,24 @@ fn move_window_from(ui: &egui::Ui, rect: egui::Rect) {
     // A surface of the window, not a button.
     drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Window, true, tr("Status bar")));
 
-    if drag.drag_started_by(egui::PointerButton::Primary) {
+    // egui hands a drag that starts on a click-only control (a button) to the drag surface under it: a press on a
+    // smaller widget that senses clicks or drags stays with that widget.
+    if drag.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed()) {
+        let at = ui.input(|i| i.pointer.interact_pos());
+        let on_control = at.is_some_and(|at| {
+            ui.ctx().viewport(|v| {
+                v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
+                    w.id != drag.id
+                        && (w.sense.senses_click() || w.sense.senses_drag())
+                        && w.interact_rect.width() < drag.rect.width() * 0.9
+                        && w.interact_rect.contains(at)
+                })
+            })
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(drag.id, on_control));
+    }
+    let on_control = ui.ctx().data(|d| d.get_temp::<bool>(drag.id)).unwrap_or(false);
+    if drag.drag_started_by(egui::PointerButton::Primary) && !on_control {
         WindowHost::of(ui.ctx()).act(ui.ctx().viewport_id(), WindowAction::StartMove);
     }
 }
@@ -692,10 +709,18 @@ mod tests {
         harness.run();
         let button = harness.get_by_label("Cancel").rect();
 
-        harness.get_by_label("Cancel").click();
-
-        harness.step();
-        assert!(!moved(&harness), "a click on the button does not move the window");
+        let at = button.center();
+        let mut sent = false;
+        for event in [
+            Event::PointerMoved(at),
+            Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ] {
+            harness.event(event);
+            harness.step();
+            sent |= moved(&harness);
+        }
+        assert!(!sent, "a click on the button does not move the window");
         harness.run();
         assert!(*harness.state(), "the button keeps its click");
         assert!(drag_moves_window(&mut harness, pos2(button.center().x, button.bottom() + 40.0)), "a drag beside it moves the window");
