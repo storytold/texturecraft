@@ -178,16 +178,38 @@ fn add_text(session: &mut Session, params: &Value) -> Result<Value> {
 mod tests {
     use serde_json::json;
 
+    /// The fallback is only at work where a default family lacks Thai and a Thai family is installed;
+    /// elsewhere the test has nothing to check and returns.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn default_font_draws_thai_when_a_thai_face_is_installed() {
+    fn default_font_gives_way_to_a_thai_face_for_thai_text() {
         use texturecraft_paint::text::covers;
 
         let thai = "ภาษาไทย";
-        let Some(face) = super::installed().iter().find(|f| super::THAI_FAMILIES.iter().any(|t| t.eq_ignore_ascii_case(&f.family))) else { return };
+        let faces = super::installed();
+        let regular = |family: &str| {
+            let of: Vec<_> = faces.iter().filter(|f| f.family.eq_ignore_ascii_case(family)).collect();
+            of.iter().find(|f| ["Regular", "Normal", "Book", "Roman"].iter().any(|r| f.style.eq_ignore_ascii_case(r))).or(of.first()).copied()
+        };
+        let Some(default) = super::DEFAULT_FAMILIES.iter().find_map(|f| regular(f)) else { return };
+        let default_bytes = std::fs::read(&default.path).unwrap();
+        if covers(&default_bytes, default.index, thai) {
+            return;
+        }
+        let expected = super::THAI_FAMILIES.iter().filter_map(|f| regular(f)).find_map(|face| {
+            let bytes = std::fs::read(&face.path).ok()?;
+            covers(&bytes, face.index, thai).then_some((bytes, face.index))
+        });
+        let Some((expected_bytes, expected_index)) = expected else { return };
+
         let (bytes, index) = super::font_bytes(None, None, thai).unwrap();
 
-        assert!(covers(&bytes, index, thai), "the default font for Thai text should cover it ({} is installed)", face.family);
+        assert_eq!(
+            (bytes.as_ref(), index),
+            (expected_bytes.as_slice(), expected_index),
+            "Thai text should be drawn with the first Thai face that covers it, not {}",
+            default.family
+        );
     }
 
     #[test]
