@@ -88,10 +88,10 @@ impl ChannelManager {
             return;
         };
 
-        if manager.mesh_id != app.session.mesh_id || manager.ts >= app.session.set_count() {
+        let Some(set) = app.session.doc.project.texture_sets.get(manager.ts).cloned().filter(|_| manager.mesh_id == app.session.mesh_id) else {
             ctx.data_mut(|data| data.remove::<Option<ChannelManager>>(Self::id()));
             return;
-        }
+        };
 
         let opening = ctx.memory(|memory| memory.top_modal_layer().is_none());
         let tokens = Tokens::get(ctx);
@@ -112,7 +112,7 @@ impl ChannelManager {
             let window_height = ctx.content_rect().height();
             let room = window_height - TITLE_BAR_HEIGHT - BODY_AIR - FOOTER_AIR - footer.height() - EDGE_AIR;
             let max_height = (window_height * MAX_HEIGHT_SHARE).min(room).max(0.0);
-            egui::ScrollArea::both().auto_shrink([false, true]).min_scrolled_height(0.0).max_height(max_height).show(ui, |ui| manager.columns(ui));
+            egui::ScrollArea::both().auto_shrink([false, true]).min_scrolled_height(0.0).max_height(max_height).show(ui, |ui| manager.columns(ui, &set));
             ui.add_space(FOOTER_AIR);
             let (apply, cancel) = manager.footer(ui, &tokens, footer);
             ui.add_space(EDGE_AIR);
@@ -120,8 +120,8 @@ impl ChannelManager {
         });
 
         let (apply, cancel) = modal.inner;
-        if apply && let Some(set) = app.session.doc.project.texture_sets.get(manager.ts) {
-            let (add, remove) = manager.edits(set);
+        if apply {
+            let (add, remove) = manager.edits(&set);
             if !add.is_empty() || !remove.is_empty() {
                 let ids = |list: Vec<Channel>| list.into_iter().map(Channel::id).collect::<Vec<_>>();
                 app.run("textureSet.channels", json!({ "ts": manager.ts, "add": ids(add), "remove": ids(remove), "allSets": manager.all_sets }));
@@ -151,7 +151,7 @@ impl ChannelManager {
     }
 
     /// The groups side by side, a check per channel; a dim ⊘ marks the material channels our shader doesn't read
-    fn columns(&mut self, ui: &mut Ui) {
+    fn columns(&mut self, ui: &mut Ui, set: &TextureSet) {
         let mut user_rows_top = None;
         ui.horizontal_top(|ui| {
             for (column, (groups, width)) in COLUMNS.iter().enumerate() {
@@ -163,7 +163,7 @@ impl ChannelManager {
                             let channels = group.channels();
                             let shown = if *group == ChannelGroup::User { &channels[..USER_ROWS_PER_COLUMN] } else { channels };
                             for (row, channel) in shown.iter().enumerate() {
-                                let response = self.check(sheet, *channel);
+                                let response = self.check(sheet, set, *channel);
                                 if *group == ChannelGroup::User && row == 0 {
                                     user_rows_top = Some(response.rect.top());
                                 }
@@ -181,25 +181,26 @@ impl ChannelManager {
                 }
                 PropertySheet::show(ui, ("channel_manager", COLUMNS.len()), |sheet| {
                     for channel in &ChannelGroup::User.channels()[USER_ROWS_PER_COLUMN..] {
-                        self.check(sheet, *channel);
+                        self.check(sheet, set, *channel);
                     }
                 });
             });
         });
     }
 
-    fn check(&mut self, sheet: &mut PropertySheet<'_>, channel: Channel) -> egui::Response {
+    fn check(&mut self, sheet: &mut PropertySheet<'_>, set: &TextureSet, channel: Channel) -> egui::Response {
         let Some(on) = self.ticked.get(channel.index()).copied() else {
             return sheet.ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
         };
 
         // User channels are the user's own data for export: reading them is never the shader's job, so they carry no mark
-        let user = ChannelGroup::User.channels().contains(&channel);
+        let user = channel.is_user();
         let note = (!channel.is_shaded() && !user).then_some(icon::PROHIBIT);
 
         // Base color stays: every set has it
         let fixed = channel == Channel::BaseColor;
-        let response = sheet.greyed(!fixed, fixed.then(|| tr("Base color can't be removed")), |sheet| sheet.check_noted(tr(channel.label()), Some(on), note));
+        let label = crate::texture_set_settings::channel_display_name(set, channel);
+        let response = sheet.greyed(!fixed, fixed.then(|| tr("Base color can't be removed")), |sheet| sheet.check_noted(label, Some(on), note));
         if note.is_some() {
             sheet.ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(tr("Not used by the shader")));
         }

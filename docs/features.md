@@ -175,7 +175,9 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
 - **Texture sets** from 128 to 8192 px per material, square or with a height of their own
   (`textureSet.resolution {resolution, height}`), resampled when you change them, with 72 channel
   types to add or remove: the 21 the shader reads, more material channels that are stored and
-  exported, and User0 to User31 (*Add or remove channels*, `textureSet.channels`). Each channel
+  exported, and User0 to User31 (*Add or remove channels*, `textureSet.channels`;
+  double-click, press F2 or right-click a user channel in Texture Set Settings to
+  rename it or reset its name, `textureSet.renameChannel`). Each channel
   has a storage format (`textureSet.channel.format`), and each set its normal mixing, ambient
   occlusion mixing, height to normal method and UV padding, across seams (3D) or from island
   edges (2D) (`textureSet.settings`). Rename a set in the list, or reset it to the mesh

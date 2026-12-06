@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Inspect texture set",
             [],
             None,
-            "{ts?} → {index, name, originalName, description, resolution, height, size: [w, h], blockResolution, uvTiles: [UDIM numbers] (empty: no UV tiles), tiles: [{udim, block: [x, y], resolution, bakeEnabled}], channels: [{channel, format, shaded}], layers, parts, baked, visible, normalMixing, aoMixing, heightToNormal, uvPadding, active}",
+            "{ts?} → {index, name, originalName, description, resolution, height, size: [w, h], blockResolution, uvTiles: [UDIM numbers] (empty: no UV tiles), tiles: [{udim, block: [x, y], resolution, bakeEnabled}], channels: [{channel, name, format, shaded}], layers, parts, baked, visible, normalMixing, aoMixing, heightToNormal, uvPadding, active}",
             always,
             |s, p| Ok(crate::inspect::texture_set(s, ts_param(s, p, "textureSet.inspect")?))
         ),
@@ -57,6 +57,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{ts?, name} or {ts?, reset: true} (back to the mesh material's name, `originalName` in inspect)",
             always,
             rename
+        ),
+        cmd!(
+            "textureSet.renameChannel",
+            "Rename user channel",
+            [],
+            None,
+            "{ts?, channel, name} or {ts?, channel, reset: true} (empty name or reset restores the default label)",
+            always,
+            rename_channel
         ),
         cmd!(
             "textureSet.settings",
@@ -386,7 +395,7 @@ fn channel(s: &mut Session, p: &Value, add: bool) -> Result<Value> {
             return Err(bad("textureSet.channel.remove", "base color can't be removed"));
         }
 
-        s.doc.project.texture_set_mut(ts)?.channels.retain(|(x, _)| *x != c);
+        s.doc.project.texture_set_mut(ts)?.remove_channel(c);
         Ok(())
     })?;
     Ok(Value::Null)
@@ -434,7 +443,10 @@ fn channels(s: &mut Session, p: &Value) -> Result<Value> {
                     add_channel(s, ts, c)?;
                 }
             }
-            s.doc.project.texture_set_mut(ts)?.channels.retain(|(c, _)| !remove.contains(c));
+            let set = s.doc.project.texture_set_mut(ts)?;
+            for &c in &remove {
+                set.remove_channel(c);
+            }
         }
         Ok(())
     })?;
@@ -527,6 +539,41 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
     };
     s.edit("Rename texture set", |s| {
         s.doc.project.texture_set_mut(ts)?.name = name;
+        Ok(())
+    })?;
+    Ok(Value::Null)
+}
+
+fn rename_channel(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "textureSet.renameChannel";
+    let ts = ts_param(s, p, cmd)?;
+    let channel = channel_param(cmd, p, "channel")?.ok_or_else(|| bad(cmd, "`channel` is required"))?;
+    if !channel.is_user() {
+        return Err(bad(cmd, format!("{} is not a user channel", channel.label())));
+    }
+
+    if !s.doc.project.texture_set(ts)?.has_channel(channel) {
+        return Err(bad(cmd, format!("the texture set has no {} channel", channel.label())));
+    }
+
+    let custom = if boolp(p, "reset") == Some(true) {
+        None
+    } else {
+        let name = strp(p, "name").ok_or_else(|| bad(cmd, "`name` or `reset: true` is required"))?.trim();
+        if name.chars().count() > MAX_NAME_CHARS {
+            return Err(bad(cmd, format!("`name` is at most {MAX_NAME_CHARS} characters")));
+        }
+
+        (!name.is_empty() && name != channel.label()).then(|| name.to_owned())
+    };
+
+    // Already so (e.g. resetting a default name): no undo step, the redo history stays.
+    if s.doc.project.texture_set(ts)?.custom_channel_name(channel) == custom.as_deref() {
+        return Ok(Value::Null);
+    }
+
+    s.edit("Rename channel", |s| {
+        s.doc.project.texture_set_mut(ts)?.set_channel_name(channel, custom);
         Ok(())
     })?;
     Ok(Value::Null)

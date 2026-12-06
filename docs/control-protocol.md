@@ -275,10 +275,16 @@ mode keep island-edge padding.
 
 `textureSet.channels {ts: 0, add: ["user0"]}` adds a stored, exportable channel.
 Use `remove` to remove channels and `allSets: true` to apply the same edits to
-every set. Inspect reports `shaded: false` for channels the viewport shader
-does not use. `textureSet.channel.format {ts: 0, channel: "user0", format: "L8"}`
-sets the composite format without lowering the precision of the painted layer
-data. Float format selections currently store 16-bit precision.
+every set. Inspect reports each channel's display `name` and `shaded: false` for
+channels the viewport shader does not use. `textureSet.channel.format {ts: 0,
+channel: "user0", format: "L8"}` sets the composite format without lowering the
+precision of the painted layer data. Float format selections currently store
+16-bit precision. `textureSet.renameChannel {ts?, channel, name}` (or `{ts?,
+channel, reset: true}`) gives a user channel (`user0`..`user31`) present in the
+set a custom display name of up to 128 characters after trimming; an empty
+`name` or `reset: true` restores the default label. Renaming is one undo step,
+removing the channel drops its custom name, and export `$channel` naming stays
+unchanged.
 
 ## Control channel (desktop app)
 
