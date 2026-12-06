@@ -1,5 +1,6 @@
 //! Context controls, view and mode buttons, tool shelf, icon rail and status bar
 
+use craft_ui::runtime::windows::{WindowAction, WindowHost};
 use egui::{RichText, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::json;
@@ -570,6 +571,40 @@ pub fn rail(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     });
 }
 
+/// Padding inside the status bar
+const STATUS_BAR_PADDING: egui::Margin = egui::Margin::symmetric(10, 0);
+
+/// A drag that starts in `rect` moves the window `ui` is in, as its title bar does. Call it before the widgets over
+/// `rect`, so they keep their own clicks and drags. Drag only, so Tab does not stop on it.
+fn move_window_from(ui: &egui::Ui, rect: egui::Rect) {
+    let drag = ui.interact(rect, ui.scope_id().with("move_window"), egui::Sense::DRAG);
+    // A surface of the window, not a button.
+    drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Window, true, tr("Status bar")));
+
+    // egui hands a drag that starts on a click-only control (a button) to the drag surface under it: a press on a
+    // smaller widget that senses clicks or drags stays with that widget.
+    // Classified once, on the primary press, at the press's own position: egui starts the drag from there, and a
+    // later secondary press or a pointer that has moved on must not change the answer.
+    if drag.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+        let at = ui.input(|i| i.pointer.press_origin());
+        let on_control = at.is_some_and(|at| {
+            ui.ctx().viewport(|v| {
+                v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
+                    w.id != drag.id
+                        && (w.sense.senses_click() || w.sense.senses_drag())
+                        && w.interact_rect.width() < drag.rect.width() * 0.9
+                        && w.interact_rect.contains(at)
+                })
+            })
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(drag.id, on_control));
+    }
+    let on_control = ui.ctx().data(|d| d.get_temp::<bool>(drag.id)).unwrap_or(false);
+    if drag.drag_started_by(egui::PointerButton::Primary) && !on_control {
+        WindowHost::of(ui.ctx()).act(ui.ctx().viewport_id(), WindowAction::StartMove);
+    }
+}
+
 pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     const PROGRESS_WIDTH_PT: f32 = 160.0;
     const PROGRESS_HEIGHT_PT: f32 = 10.0;
@@ -579,8 +614,13 @@ pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     egui::Panel::bottom("status_bar")
         .exact_size(22.0)
         .show_separator_line(false)
-        .frame(egui::Frame::NONE.fill(tk.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
+        .frame(egui::Frame::NONE.fill(tk.chrome).inner_margin(STATUS_BAR_PADDING))
         .show(ui, |ui| {
+            if cfg!(target_os = "macos") {
+                move_window_from(ui, ui.max_rect() + STATUS_BAR_PADDING);
+                // The bar's text is empty bar: a press on it moves the window instead of selecting it.
+                ui.style_mut().interaction.selectable_labels = false;
+            }
             ui.horizontal_centered(|ui| {
                 if app.session.project_open {
                     let (label, reason) = app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
@@ -642,4 +682,62 @@ pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Event, Modifiers, PointerButton, ViewportCommand, ViewportId, pos2, vec2};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    /// Presses at `from`, drags 40 points right and lets go; whether the window was asked to move on the way
+    fn drag_moves_window(harness: &mut Harness<'_, bool>, from: egui::Pos2) -> bool {
+        let to = from + vec2(40.0, 0.0);
+        let mut sent = false;
+        for event in [
+            Event::PointerMoved(from),
+            Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            Event::PointerMoved(to),
+            Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ] {
+            harness.event(event);
+            harness.step();
+            sent |= moved(harness);
+        }
+        sent
+    }
+
+    /// Whether the last frame asked the window to move
+    fn moved(harness: &Harness<'_, bool>) -> bool {
+        harness.output().viewport_output.get(&ViewportId::ROOT).is_some_and(|v| v.commands.contains(&ViewportCommand::StartDrag))
+    }
+
+    #[test]
+    fn a_click_on_a_bar_button_stays_with_the_button() {
+        let mut harness = Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, clicked: &mut bool| {
+                super::move_window_from(ui, ui.max_rect());
+                *clicked |= ui.button("Cancel").clicked();
+            },
+            false,
+        );
+        harness.run();
+        let button = harness.get_by_label("Cancel").rect();
+
+        let at = button.center();
+        let mut sent = false;
+        for event in [
+            Event::PointerMoved(at),
+            Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ] {
+            harness.event(event);
+            harness.step();
+            sent |= moved(&harness);
+        }
+        assert!(!sent, "a click on the button does not move the window");
+        harness.run();
+        assert!(*harness.state(), "the button keeps its click");
+        assert!(drag_moves_window(&mut harness, pos2(button.center().x, button.bottom() + 40.0)), "a drag beside it moves the window");
+    }
 }

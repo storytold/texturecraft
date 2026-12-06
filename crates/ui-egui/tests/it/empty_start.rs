@@ -425,3 +425,28 @@ fn close_releases_the_layer_thumbnail_snapshot() {
         );
     }
 }
+
+#[test]
+fn on_macos_a_drag_on_the_empty_status_bar_moves_the_window() {
+    let mut harness = empty();
+    let version = harness.query_by_label_contains("Version:").unwrap().rect();
+    let window = harness.ctx.content_rect();
+    // Left of the version label, in the bar's row: empty bar
+    let from = egui::pos2(window.center().x, version.center().y);
+    assert!(from.x < version.left() && from.y > window.center().y);
+
+    let to = from + egui::vec2(40.0, 0.0);
+    let mut sent = false;
+    for event in [
+        egui::Event::PointerMoved(from),
+        egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        egui::Event::PointerMoved(to),
+        egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+    ] {
+        harness.event(event);
+        harness.step();
+        sent |= harness.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::StartDrag));
+    }
+
+    assert_eq!(sent, cfg!(target_os = "macos"), "the status bar moves the window on macOS only");
+}
