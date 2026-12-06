@@ -164,7 +164,11 @@ fn mcp_and_serve_search_repeated_read_roots_in_launch_order() {
     let replies: Vec<serde_json::Value> = String::from_utf8(mcp_out.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     for id in [2, 3, 4] {
         let reply = replies.iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("missing reply id {id}: {replies:?}"));
-        assert_ne!(reply["result"]["isError"], true, "id {id} failed: {reply}");
+        assert!(reply.get("error").is_none(), "id {id} is an error reply: {reply}");
+        let result = reply
+            .get("result")
+            .unwrap_or_else(|| panic!("id {id} has no result object: {reply}"));
+        assert_ne!(result["isError"], true, "id {id} failed: {reply}");
     }
 
     // Mixed `--read-root` + `--automation-read-root` also works in `serve`, including duplicate roots.
@@ -193,9 +197,15 @@ fn mcp_and_serve_search_repeated_read_roots_in_launch_order() {
     }
     let serve_out = serve.wait_with_output().unwrap();
     assert!(serve_out.status.success(), "{}", String::from_utf8_lossy(&serve_out.stderr));
-    for line in String::from_utf8(serve_out.stdout).unwrap().lines() {
-        let reply: serde_json::Value = serde_json::from_str(line).unwrap();
-        assert_eq!(reply["ok"], true, "{reply}");
+    let replies: Vec<serde_json::Value> = String::from_utf8(serve_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for id in [1, 2, 3] {
+        let matching: Vec<&serde_json::Value> = replies.iter().filter(|r| r["id"] == id).collect();
+        assert_eq!(matching.len(), 1, "id {id}: expected exactly one reply: {replies:?}");
+        assert_eq!(matching[0]["ok"], true, "id {id} failed: {replies:?}");
     }
 
     // A missing repeated read root fails at launch before serving requests.
