@@ -1,4 +1,4 @@
-//! Native release probe for the CPU/GPU crossover measurements in docs/optimization-refactor.
+//! Native release probe for the CPU/GPU crossover measurements in docs/texturecraft-optimization.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;

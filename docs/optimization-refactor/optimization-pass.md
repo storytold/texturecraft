@@ -1,23 +1,31 @@
-# Project-wide optimization and refactor pass
+# Plan and carry out a project-wide optimization pass
 
-Review the entire codebase for performance, resource use, correctness and maintainability. Every subsystem gets a review, including infrequently used code and paths that existing benchmarks never exercise.
+## Build the plan from the repository
 
-1. **Map the project.** Inventory subsystems, tests, tooling, supported entry points, platform-specific paths and shared dependencies. Trace how data and work cross subsystem boundaries. Record the behavior, compatibility, accessibility and architectural requirements that apply.
-2. **Establish a project baseline.** Pin the starting revision. Cover the major workflows, input sizes and operating conditions, including the shipped configuration with its assets and resource limits. Capture reference outputs, time to usable output and full completion, throughput and relevant CPU, GPU and memory measurements. Confirm which paths each workload actually exercises.
-3. **Audit every subsystem.** Look for unnecessary or repeated work, poor scaling, allocation and copy costs, excessive peak or retained memory, I/O, contention and missed cache reuse. Exercise failure, cancellation and retry. After repeated use, let pending work drain and check that live memory settles at the expected level and late results cannot overwrite newer state. Inspect code outside the measured paths and add a focused measurement when a suspected cost needs evidence.
-4. **Refactor the findings.** Use impact to order the work. Apply the project's current style and testing standards across the codebase. Verify callers before removing dead or duplicate code. Fix defects, fill gaps in behavioral tests and preserve coverage when consolidating implementations. Work within the existing framework and dependency constraints. Document improvements that belong in a shared dependency.
-5. **Optimize measured bottlenecks.** Reduce avoidable work and data movement first. Where applicable, evaluate CPU vectorization, threading and GPU parallelism. Compare supported execution paths across work sizes and cold or warm states, including setup, transfer and synchronization. Preserve fallback behavior. Document which measured crossovers guide runtime decisions and what the caller knows when choosing a path.
+Identify what people depend on the project to do. Trace its supported entry points through the subsystems, dependencies and platform-specific paths that perform the work. Include infrequently used code and areas that existing benchmarks omit. Record the behavior, compatibility commitments, architecture, dependency constraints, and style and testing standards that apply.
+
+Use that inventory to define the workstreams. For each area, identify the question worth investigating, the code or behavior that prompted it, and what evidence would change the decision. Choose workloads, tools, priorities and acceptance criteria that fit the project. Keep track of what has been inspected so an unmeasured subsystem stays visible. Revise the plan as findings change the priorities.
+
+## Find deficiencies across the project
+
+Choose the questions that apply to each subsystem and add any the inventory reveals. Follow costs across subsystem boundaries to find where the work originates and where users experience it.
+
+| Area | What to investigate |
+| --- | --- |
+| Work and scaling | How does cost grow with useful work, unrelated data and load? What is repeated, done eagerly, or still running when idle? Would a simpler algorithm or data representation avoid that work? |
+| Memory and resource lifetime | Where do allocation, copying, locality and data movement dominate? What overlaps at peak use, what should stay resident, and what remains after completion, cancellation or replacement? |
+| I/O and responsiveness | Where do reads, writes, round trips, queues or synchronization delay useful output or full completion? How does competing background work affect the caller? |
+| Concurrency and execution paths | Where is work independent, and where do coordination or bandwidth limit it? Where relevant, evaluate parallelism, CPU vectorization or GPU execution against the existing path, including startup, transfers and synchronization. |
+| Correctness and maintainability | Which paths duplicate work or behavior, carry unused code, or diverge from current style and test standards? Which failures, retries or changes of ownership could produce incorrect results? |
 
 ## Exercise cache lifetimes
 
-Review existing caches and opportunities to reuse expensive results. Measure cold builds, warm hits and rebuilds after a dependency changes. Verify that unrelated changes preserve valid entries and cached results agree with fresh computation. Where recomputation is available, compare a representative sequence with and without reuse. Include misses, eviction, retained memory and reuse across runs where applicable.
+Look for expensive results that can be reused and inspect the caches already present. Determine what identifies a valid entry, when it becomes stale and who owns its storage. Compare the cost of building, finding, retaining and invalidating results with recomputation under representative use. Check that unrelated changes preserve valid results, relevant changes invalidate them, and reuse agrees with fresh computation. Where eviction or reuse across restarts matters, verify what was actually evicted or restored.
 
-## Record results
+## Prioritize and carry out changes
 
-Verify each change against its predecessor with repeated runs under matched conditions. Treat a gain as established when it exceeds run-to-run variation and quantify any cost on other affected workloads. Check whether suspected defects also occur on the baseline. Verify intentional output changes against an independent reference. Rerun the baseline workloads and behavioral checks on the integrated refactor. Report gains, regressions and inconclusive results against the original revision, with the tested versions, environment, replay steps, sample counts, spread and output checks.
+Rank findings by their effect on users and resource use, the strength of the evidence, and the cost and risk of changing the code. Establish a baseline before changing an affected path. Prefer the simplest change that addresses the cause. If a shared dependency owns the bottleneck, record the evidence and the proposed upstream work. [Verification method](verification.md)
 
-| Workload | Starting conditions | Metric and unit | Baseline | Candidate | Change |
-| --- | --- | --- | ---: | ---: | ---: |
-| | | | | | |
+Apply the project's style and testing standards across the reviewed code. Before removing or consolidating implementations, trace their callers, including conditional and indirect uses. Preserve ordering, errors, ownership and observable output. Review tests for gaps and duplication, and identify the surviving behavioral coverage before consolidating them.
 
-For each subsystem, point to the code inspected, test or replay supporting the review, including areas with no finding. Record which fixes were verified on each affected target, which checks failed or skipped the affected path, and why any findings remain open.
+When multiple execution paths are viable, measure where each wins under conditions the caller can observe before choosing. Include setup and fallback costs. Record the range and uncertainty of any crossover, then verify the decision through the real entry point. Reassess the remaining work after each material change.

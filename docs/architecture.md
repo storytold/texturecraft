@@ -29,7 +29,7 @@ L5  ui-egui   the egui shell (swappable)
 `cargo xtask layers` enforces that a crate depends only on lower layers and that nothing below
 `ui-egui` touches egui, eframe, winit or rfd.
 
-Features with both CPU and GPU paths can measure the cost of device startup, scene upload and resident execution at their caller boundary. The routing guide provides the calibration command and the measured brackets. [CPU/GPU routing measurements](optimization-refactor/performance-routing.md)
+Features with both CPU and GPU paths can measure the cost of device startup, scene upload and resident execution at their caller boundary. The routing guide provides the calibration command and the measured brackets. [CPU/GPU routing measurements](texturecraft-optimization/performance-routing.md)
 
 ## The UV-space G-buffer: one source of truth
 

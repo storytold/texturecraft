@@ -37,7 +37,7 @@ This profile is for local verification. Use `--release` for release validation a
 performance measurements; its compiler settings remain unchanged. The regular
 debug test profile and CI gates also remain unchanged.
 
-The opt-in route probe compares CPU and GPU paths in a release build across workload sizes and device states. The refactor reports document the measured crossovers for each adapter and CPU worker count. [Review the optimization refactor](optimization-refactor/README.md) · [Calibration method](optimization-refactor/performance-routing.md)
+The opt-in route probe compares CPU and GPU paths in a release build across workload sizes and device states. The TextureCraft reports document the measured crossovers for each adapter and CPU worker count. [Project-wide workflow](optimization-refactor/README.md) · [TextureCraft reports](texturecraft-optimization/README.md) · [Calibration method](texturecraft-optimization/performance-routing.md)
 
 The engine `session`, UI `ui_snapshots` and automation `perf` targets have
 documented commands. The UI autosave, resource-limit and persistence suites
@@ -77,7 +77,7 @@ For a hot-path change, compare base and branch in `--release` on the same
 workload and hardware. Match the cache state (cold or warm) and confirm
 the outputs agree. Alternate runs and report their spread. When choosing
 between CPU and GPU paths, measure the crossover across input sizes and
-resource states the caller can observe before dispatch. [Routing measurements](optimization-refactor/performance-routing.md)
+resource states the caller can observe before dispatch. [Routing measurements](texturecraft-optimization/performance-routing.md)
 
 When a feature would force an accelerated operation back to the CPU, or
 profiling shows a CPU bottleneck with work that can run in parallel,
@@ -131,7 +131,7 @@ matters, revisit an evicted entry. For persistent caches, start with an
 empty cache and verify that the restarted process restored the saved data
 before it began rebuilding. Record any fallback to an empty cache.
 Hold the driver cache state fixed when measuring application cache reuse.
-[Cache checks](optimization-refactor/optimization-pass.md#exercise-cache-lifetimes) · [TextureCraft replays](optimization-refactor/optimization-verification.md#texturecraft-cache-replays)
+[Cache checks](optimization-refactor/optimization-pass.md#exercise-cache-lifetimes) · [TextureCraft replays](texturecraft-optimization/optimization-verification.md#texturecraft-cache-replays)
 
 ### Project size and I/O
 
@@ -139,7 +139,7 @@ Hold the useful work fixed while increasing the amount of unrelated data.
 Count items visited, rebuilt or copied and time until the caller can
 use the result. If a stall occurs during background work, replay the same input
 with the worker idle and busy. Record input-to-visible latency and time
-to full completion. [Project-size replay](optimization-refactor/optimization-verification.md#project-size-and-save-costs)
+to full completion. [Project-size replay](texturecraft-optimization/optimization-verification.md#project-size-and-save-costs)
 
 For open, save or export changes, use identical input bytes, storage and
 cache conditions on both builds. Measure through the promised completion
@@ -148,7 +148,7 @@ Record bytes read and written and peak memory. For a write, remove the prior
 run's output or restore the workload's starting file. Require a successful
 write before reopening the result. Identify expected format migrations and
 save-time defaults, then compare the binary payloads and parsed metadata.
-[Native save fixture and checksums](optimization-refactor/optimization-verification.md#reproduce-the-native-save-fixture)
+[Native save fixture and checksums](texturecraft-optimization/optimization-verification.md#reproduce-the-native-save-fixture)
 
 ### Memory optimization and leak detection
 
