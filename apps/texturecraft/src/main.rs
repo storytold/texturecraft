@@ -16,6 +16,8 @@ mod process_identity;
 mod profile_root;
 mod window_frame;
 #[cfg(target_os = "linux")]
+mod tablet_x11;
+#[cfg(target_os = "linux")]
 mod xwayland_pen;
 
 use std::ffi::OsString;
@@ -230,6 +232,9 @@ struct Shell {
     /// Cmd+Q ends the process inside AppKit's terminate, after eframe's `on_exit` and before
     /// `eframe::run_native` returns, so the Nightly session record is finished here, not there.
     exit_hook: Option<Box<dyn FnOnce()>>,
+    /// XI2 pen pressure feed on Linux X11 / Xwayland: injects egui Touch force each frame.
+    #[cfg(target_os = "linux")]
+    tablet_feed: Option<tablet_x11::TabletFeed>,
 }
 
 impl eframe::App for Shell {
@@ -245,6 +250,12 @@ impl eframe::App for Shell {
         // Restore the frameless style after winit changes the window flags
         if let Some(guard) = self.window_frame.as_mut() {
             guard();
+        }
+
+        // Inject pen pressure as an egui Touch force from the XI2 reader thread
+        #[cfg(target_os = "linux")]
+        if let Some(feed) = &self.tablet_feed {
+            feed.inject(raw);
         }
 
         // The app's own hook: a drag holding the pointer reads its moves from it
@@ -555,7 +566,25 @@ fn main() {
                 });
                 notice_shown_in_window.store(previous_nightly_unclean, std::sync::atomic::Ordering::Relaxed);
             }
-            Ok(Box::new(Shell { app, window_frame: frame_guard, exit_hook: Some(Box::new(finish_at_exit)) }))
+
+            // Start the XInput2 pen pressure reader whenever $DISPLAY is set. On X11 / Xwayland
+            // the app window is itself X11; on native Wayland the compositor still forwards
+            // tablet events to Xwayland, so the same XI2 reader on a separate connection reads
+            // pressure while the Wayland compositor supplies the pen cursor position to the app.
+            #[cfg(target_os = "linux")]
+            let tablet_feed = if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+                Some(tablet_x11::spawn(cc.egui_ctx.clone()))
+            } else {
+                None
+            };
+
+            Ok(Box::new(Shell {
+                app,
+                window_frame: frame_guard,
+                exit_hook: Some(Box::new(finish_at_exit)),
+                #[cfg(target_os = "linux")]
+                tablet_feed,
+            }))
         }),
     );
 
@@ -764,7 +793,13 @@ mod tests {
         let builder = egui_kittest::Harness::builder()
             .with_size(egui::vec2(DEFAULT_SIZE[0], DEFAULT_SIZE[1]))
             .with_context_setup(texturecraft_ui_egui::framework::install_headless);
-        let mut harness = builder.build_eframe(|cc| Shell { app: TextureCraftApp::new(cc, session), window_frame: None, exit_hook: None });
+        let mut harness = builder.build_eframe(|cc| Shell {
+            app: TextureCraftApp::new(cc, session),
+            window_frame: None,
+            exit_hook: None,
+            #[cfg(target_os = "linux")]
+            tablet_feed: None,
+        });
         harness.run_steps(4);
         let layer = harness.state_mut().app.run("layer.add.fill", serde_json::json!({})).unwrap()["layer"].clone();
         harness.state_mut().app.run("layer.fill.projection", serde_json::json!({"layer": layer, "projection": "triplanar"})).unwrap();

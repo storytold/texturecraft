@@ -41,11 +41,13 @@ winsafe = { version = "0.0.29", default-features = false, features = ["user", "s
 # The update helper is a copy of this program (`main`).
 craft-update = { workspace = true }
 
-# X11 setup probing and event loop selection for Wayland pen support
+# X11 setup probing, event loop selection, and XI2 tablet pressure for Wayland pen support
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["net", "system"] }
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 x11rb-protocol = "0.13"
+# XI2 raw events for pen pressure on X11 / Xwayland (pure-Rust RustConnection path, no unsafe)
+x11rb = { version = "=0.13.2", default-features = false, features = ["xinput"] }
 
 # Quit (Cmd+Q) asks about unsaved changes (src/main.rs); winit's own Quit does not.
 [target.'cfg(target_os = "macos")'.dependencies]
