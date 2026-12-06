@@ -526,7 +526,9 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
         name.to_string()
     };
     s.edit("Rename texture set", |s| {
+        let before = s.doc.clone();
         s.doc.project.texture_set_mut(ts)?.name = name;
+        s.retarget_baked_map_references(&before);
         Ok(())
     })?;
     Ok(Value::Null)

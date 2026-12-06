@@ -1060,7 +1060,9 @@ fn the_row_menu_adds_a_bitmap_to_the_clicked_layers_mask() {
     right_click(&mut h, row.center());
     crate::click_widget(&mut h, egui::Role::Button, "Add bitmap mask");
     let alpha = texturecraft_engine::paint::alphas::find("round_soft").unwrap();
-    let tile = h.get_by_label(&alpha.label).rect();
+    h.get_by_role_and_label(egui::Role::ListBoxOption, &alpha.label).scroll_to_me();
+    h.run_steps(crate::SCROLL_FRAMES);
+    let tile = h.get_by_role_and_label(egui::Role::ListBoxOption, &alpha.label).rect();
     crate::click_at(&mut h, tile.center());
 
     let mask = h.state().session.doc.project.layers[&layer].mask.clone().unwrap();

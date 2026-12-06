@@ -1,11 +1,12 @@
 //! Image resources: import (PNG, JPEG, TGA, TIFF, BMP, WEBP, EXR, HDR), list, remove, and use as
 //! fill sources.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use texturecraft_compose::ImageRes;
-use texturecraft_core::{Channel, Fill, Layer, LayerKind, Source};
+use texturecraft_core::{Channel, DisplaySettings, Effect, EffectKind, Fill, KindControls, Layer, LayerKind, Project, Projection, Source};
 use texturecraft_formats::{MAX_RESOURCE_NAME_LEN, sanitize_resource_name};
 
 use crate::commands::{CommandSpec, always, bad, channel_param, strp};
@@ -22,9 +23,25 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             import
         ),
-        cmd!("resource.list", "List resources", [], None, "{}", always, |s, _| Ok(list(s))),
+        cmd!(
+            "resource.list",
+            "List resources",
+            [],
+            None,
+            "{} → [{name, bytes, width, height, baked?, ts?, map?}] — imported resources and baked mesh maps",
+            always,
+            |s, _| Ok(list(s))
+        ),
         cmd!("resource.remove", "Remove resource", [], None, "{name}", always, remove),
-        cmd!("resource.export", "Export resource", [], None, "{name, path} — the resource's file as it was imported", always, export),
+        cmd!(
+            "resource.export",
+            "Export resource",
+            [],
+            None,
+            "{name, path} — the resource's file as imported, or a 16-bit PNG for a baked mesh map",
+            always,
+            export
+        ),
         cmd!(
             "resource.rename",
             "Rename resource",
@@ -67,7 +84,8 @@ pub(crate) fn unique_resource_name(base: String, taken: impl Fn(&str) -> bool) -
 
         // An unusually long extension must leave room for the name itself
         let (stem, extension) = if extension.len() < available { (stem, extension) } else { (base.as_str(), "") };
-        let stem = &stem[..stem.len().min(available - extension.len())];
+        let stem_end = stem.floor_char_boundary(stem.len().min(available - extension.len()));
+        let stem = &stem[..stem_end];
         let name = format!("{discriminator}{stem}{extension}");
         if !taken(&name) {
             return name;
@@ -85,7 +103,12 @@ impl Session {
 
     /// Like [`Self::import_resource_bytes`], with `prefix` put in front of the resource's name
     pub fn import_resource_bytes_prefixed(&mut self, prefix: &str, file_name: &str, bytes: Vec<u8>) -> Result<String> {
-        self.edit("Import resource", |session| session.add_image_resource_prefixed(prefix, file_name, bytes))
+        self.edit("Import resource", |session| {
+            let before = session.doc.clone();
+            let name = session.add_image_resource_prefixed(prefix, file_name, bytes)?;
+            session.retarget_baked_map_references(&before);
+            Ok(name)
+        })
     }
 
     /// [`Self::import_resource_bytes`] while the bytes and the decoded pixels fit in `budget` bytes
@@ -128,7 +151,9 @@ impl Session {
             base.insert_str(0, &prefix);
         }
 
-        let name = unique_resource_name(base, |name| self.doc.resources.contains_key(name) || crate::fill_alpha::library_alpha_of(name).is_some());
+        let name = unique_resource_name(base, |name| {
+            self.doc.resources.contains_key(name) || self.baked_images.contains_key(name) || crate::fill_alpha::library_alpha_of(name).is_some()
+        });
 
         self.doc.resources.insert(name.clone(), Arc::new(bytes));
         name
@@ -136,8 +161,8 @@ impl Session {
 
     /// Decode resources that are not decoded yet and forget removed ones (after undo, redo, load).
     pub fn sync_images(&mut self) {
-        self.images.retain(|name, _| self.doc.resources.contains_key(name));
-        self.library_alphas.retain(|name| self.images.contains_key(name));
+        self.images.retain(|name, _| self.doc.resources.contains_key(name) || self.baked_images.contains_key(name));
+        self.library_alphas.retain(|name| self.doc.resources.contains_key(name) && self.images.contains_key(name));
 
         let mut linked_packages = std::collections::HashSet::new();
         let mut linked_images = std::collections::HashMap::new();
@@ -178,6 +203,7 @@ impl Session {
             }
         }
 
+        self.sync_baked_images();
         self.drop_missing_image_view();
     }
 
@@ -202,16 +228,27 @@ impl Session {
 }
 
 fn list(s: &Session) -> Value {
-    json!(
-        s.doc
-            .resources
-            .iter()
-            .map(|(k, v)| {
-                let (w, h) = s.images.get(k).map(|i| (i.width, i.height)).unwrap_or((0, 0));
-                json!({"name": k, "bytes": v.len(), "width": w, "height": h})
-            })
-            .collect::<Vec<_>>()
-    )
+    let imported = s.doc.resources.iter().map(|(k, v)| {
+        let (w, h) = s.images.get(k).map(|i| (i.width, i.height)).unwrap_or((0, 0));
+        (k.as_str(), json!({"name": k, "bytes": v.len(), "width": w, "height": h}))
+    });
+    let baked = s.baked_images.iter().map(|(name, entry)| {
+        (
+            name.as_str(),
+            json!({
+                "name": name,
+                "bytes": entry.bytes,
+                "width": entry.width,
+                "height": entry.height,
+                "baked": true,
+                "ts": entry.texture_set,
+                "map": entry.map.id(),
+            }),
+        )
+    });
+    let mut entries: Vec<(&str, Value)> = imported.chain(baked).collect();
+    entries.sort_by_key(|(name, _)| *name);
+    json!(entries.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -246,8 +283,10 @@ fn import_file_within(s: &mut Session, path: &str, prefix: &str, budget: u64) ->
     check_decode_budget(path, &bytes, budget, 0)?;
 
     s.edit("Import resource", |session| {
+        let before = session.doc.clone();
         let name = session.add_image_resource_prefixed(prefix, path, bytes)?;
         session.doc.project.resource_sources.insert(name.clone(), source);
+        session.retarget_baked_map_references(&before);
         Ok(name)
     })
 }
@@ -313,28 +352,39 @@ fn import(_: &mut Session, _: &Value) -> Result<Value> {
 
 fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let name = strp(p, "name").ok_or_else(|| bad("resource.remove", "`name` is required"))?.to_string();
+    if s.baked_images.contains_key(&name) {
+        return Err(bad("resource.remove", format!("`{name}` is a baked mesh map: clear it with textureSet.meshMap.clear")));
+    }
     if !s.doc.resources.contains_key(&name) {
         return Err(bad("resource.remove", format!("no resource `{name}`")));
     }
 
     s.edit("Remove resource", |s| {
+        let before = s.doc.clone();
         s.doc.resources.remove(&name);
         s.doc.project.resource_sources.remove(&name);
+        s.retarget_baked_map_references(&before);
         Ok(())
     })?;
     s.sync_images();
     Ok(Value::Null)
 }
 
-/// Writes resource `name`'s bytes, as imported, to `path`
+/// Writes resource `name`'s bytes (or a 16-bit PNG for a baked mesh map) to `path`
 #[cfg(not(target_arch = "wasm32"))]
 fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let command = "resource.export";
     let name = strp(p, "name").ok_or_else(|| bad(command, "`name` is required"))?;
     let path = strp(p, "path").ok_or_else(|| bad(command, "`path` is required"))?;
-    let bytes = s.doc.resources.get(name).ok_or_else(|| bad(command, format!("no resource `{name}`")))?;
+    let bytes: std::borrow::Cow<'_, [u8]> = if let Some(bytes) = s.doc.resources.get(name) {
+        std::borrow::Cow::Borrowed(bytes.as_slice())
+    } else if let Some(png) = s.baked_map_png(name).map_err(|error| bad(command, error.to_string()))? {
+        std::borrow::Cow::Owned(png)
+    } else {
+        return Err(bad(command, format!("no resource `{name}`")));
+    };
 
-    std::fs::write(path, bytes.as_slice()).map_err(|error| bad(command, format!("cannot write {path}: {error}")))?;
+    std::fs::write(path, bytes.as_ref()).map_err(|error| bad(command, format!("cannot write {path}: {error}")))?;
 
     Ok(json!({ "path": path }))
 }
@@ -349,6 +399,9 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
     let command = "resource.rename";
     let name = strp(p, "name").ok_or_else(|| bad(command, "`name` is required"))?.to_string();
     let to = strp(p, "to").ok_or_else(|| bad(command, "`to` is required"))?.trim();
+    if s.baked_images.contains_key(&name) {
+        return Err(bad(command, format!("`{name}` is a baked mesh map and cannot be renamed")));
+    }
     if !s.doc.resources.contains_key(&name) {
         return Err(bad(command, format!("no resource `{name}`")));
     }
@@ -366,11 +419,13 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({ "name": name }));
     }
 
-    if s.doc.resources.contains_key(&to) || crate::fill_alpha::library_alpha_of(&to).is_some() {
+    if s.doc.resources.contains_key(&to) || s.baked_images.contains_key(&to) || crate::fill_alpha::library_alpha_of(&to).is_some() {
         return Err(bad(command, format!("a resource named `{to}` exists already")));
     }
 
+    let cached_image = s.images.get(&name).cloned();
     s.edit("Rename resource", |s| {
+        let before = s.doc.clone();
         let bytes = s.doc.resources.remove(&name).ok_or_else(|| bad(command, format!("no resource `{name}`")))?;
         s.doc.resources.insert(to.clone(), bytes);
 
@@ -385,15 +440,15 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(command, format!("`{name}` is used somewhere it can't be renamed")));
         }
 
+        s.retarget_baked_map_references(&before);
         Ok(())
     })?;
 
-    for tool_image in s.tool_images_mut().filter(|tool_image| **tool_image == name) {
-        tool_image.clone_from(&to);
+    // The decoded pixels are the same: move them without dropping a baked map that took over `name`
+    if !s.baked_images.contains_key(&name) {
+        s.images.remove(&name);
     }
-
-    // The decoded pixels are the same: they move instead of decoding again
-    if let Some(image) = s.images.remove(&name) {
+    if let Some(image) = cached_image {
         s.images.insert(to.clone(), image);
     }
     if s.library_alphas.remove(&name) {
@@ -404,32 +459,179 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "name": to }))
 }
 
-/// Points every layer, effect, stored path and the environment that read image resource `from` at `to`
-fn rename_references(project: &mut texturecraft_core::Project, from: &str, to: &str) {
-    for layer in project.layers.values_mut() {
-        let fill_images: Vec<&mut String> = match &mut layer.kind {
-            LayerKind::Fill(fill) => fill.images_mut().collect(),
-            _ => Vec::new(),
-        };
-        let effects = layer.mask.iter_mut().flat_map(|mask| mask.effects.iter_mut()).chain(&mut layer.content_effects);
-        let mut images = fill_images;
-        for effect in effects {
-            crate::path_tool::rename_path_images(&mut effect.kind, from, to);
-            images.extend(effect.images_mut());
+/// Points every image reference inside `effect` (sources, Tile Generator inputs, filter inputs, color selection ID map, and stored paths) at its replacement
+pub(crate) fn rename_effect_images<'a>(effect: &mut Effect, remap: &impl Fn(&str) -> Option<&'a str>) {
+    crate::path_tool::rename_path_images(&mut effect.kind, remap);
+    for image in effect.images_mut() {
+        if let Some(next) = remap(image.as_str()) {
+            *image = next.to_owned();
         }
-
-        for image in images.into_iter().filter(|image| *image == from) {
-            *image = to.to_string();
-        }
-    }
-
-    if project.display.environment_resource() == Some(from) {
-        project.display.environment = format!("{}{to}", texturecraft_core::project::ENV_RESOURCE_PREFIX);
     }
 }
 
+/// Points every layer, effect, stored path and the environment that read an image mapped by `remap` at its replacement, in one pass
+pub(crate) fn rename_references_with<'a>(project: &mut Project, remap: impl Fn(&str) -> Option<&'a str>) {
+    for layer in project.layers.values_mut() {
+        if let LayerKind::Fill(fill) = &mut layer.kind {
+            for image in fill.images_mut() {
+                if let Some(next) = remap(image.as_str()) {
+                    *image = next.to_owned();
+                }
+            }
+        }
+
+        let effects = layer.mask.iter_mut().flat_map(|mask| mask.effects.iter_mut()).chain(&mut layer.content_effects);
+        for effect in effects {
+            rename_effect_images(effect, &remap);
+        }
+    }
+
+    if let Some(next) = project.display.environment_resource().and_then(&remap) {
+        project.display.environment = format!("{}{next}", texturecraft_core::project::ENV_RESOURCE_PREFIX);
+    }
+}
+
+/// Whether `source` still holds an image or non-image value after clearing every reference matching `is_removed`
+fn keep_source_after_clear(source: &mut Source, is_removed: &impl Fn(&str) -> bool) -> bool {
+    match source {
+        Source::Image { name, .. } => !is_removed(name),
+        Source::ImageTiles { tiles, .. } => {
+            tiles.retain(|_, name| !is_removed(name));
+            !tiles.is_empty()
+        }
+        Source::Procedural { pattern, .. } => {
+            if let Some(tile) = &mut pattern.tile {
+                tile.inputs.retain(|name| !is_removed(name));
+                if tile.background_image.as_deref().is_some_and(is_removed) {
+                    tile.background_image = None;
+                }
+            }
+            true
+        }
+        Source::Uniform(_) | Source::Anchor { .. } => true,
+    }
+}
+
+fn clear_optional_source(slot: &mut Option<Source>, is_removed: &impl Fn(&str) -> bool) {
+    if let Some(source) = slot.as_mut()
+        && !keep_source_after_clear(source, is_removed)
+    {
+        *slot = None;
+    }
+}
+
+fn clear_fill_references(fill: &mut Fill, is_removed: &impl Fn(&str) -> bool) {
+    fill.sources.retain(|_, source| keep_source_after_clear(source, is_removed));
+}
+
+/// Unbinds every layer, effect, stored path and environment reference whose image name matches `is_removed`
+pub(crate) fn clear_references(project: &mut Project, is_removed: impl Fn(&str) -> bool) {
+    for layer in project.layers.values_mut() {
+        if let LayerKind::Fill(fill) = &mut layer.kind {
+            clear_fill_references(fill, &is_removed);
+        }
+
+        let effects = layer.mask.iter_mut().flat_map(|mask| mask.effects.iter_mut()).chain(&mut layer.content_effects);
+        for effect in effects {
+            effect.inputs.retain(|_, source| keep_source_after_clear(source, &is_removed));
+            match &mut effect.kind {
+                EffectKind::Fill { source, .. } => {
+                    if !keep_source_after_clear(source, &is_removed) {
+                        *source = Source::Uniform([0.5; 3]);
+                    }
+                }
+                EffectKind::Material(fill) => clear_fill_references(fill, &is_removed),
+                EffectKind::Generator(generator) => {
+                    generator.inputs.retain(|_, source| keep_source_after_clear(source, &is_removed));
+                    if let Some(texture) = &mut generator.texture {
+                        clear_optional_source(&mut texture.source, &is_removed);
+                    }
+                    clear_optional_source(&mut generator.grunge, &is_removed);
+                    if let Some(micro) = &mut generator.micro {
+                        clear_optional_source(&mut micro.height_source, &is_removed);
+                        clear_optional_source(&mut micro.normal_source, &is_removed);
+                    }
+                    if let Some(KindControls::Grayscale(grayscale)) = generator.controls.as_deref_mut() {
+                        clear_optional_source(&mut grayscale.source, &is_removed);
+                    }
+                }
+                EffectKind::ColorSelection(selection) => {
+                    if selection.id_map.as_deref().is_some_and(&is_removed) {
+                        selection.id_map = None;
+                    }
+                }
+                EffectKind::Path(_) => crate::path_tool::clear_path_images(&mut effect.kind, &is_removed),
+                _ => {}
+            }
+        }
+    }
+
+    if project.display.environment_resource().is_some_and(&is_removed) {
+        project.display.environment = DisplaySettings::default().environment;
+    }
+}
+
+/// Whether `projection` samples the source in UV space (so per-tile UDIM images match the whole-atlas layout)
+fn is_uv_projection(projection: &Projection) -> bool {
+    matches!(projection, Projection::Uv { .. } | Projection::UvTile)
+}
+
+/// Replaces UV-projected `Source::Image` references in the owning texture set with `Source::ImageTiles` when a UV-tiled baked map is replaced by per-tile imported resources
+pub(crate) fn replace_with_tiled_references(project: &mut Project, replacements: &BTreeMap<String, crate::tiled_replacement::TiledReplacement>) {
+    let layer_sets: std::collections::HashMap<texturecraft_core::LayerId, usize> =
+        project.layers.keys().filter_map(|&id| project.locate(id).map(|(ts, _, _)| (id, ts))).collect();
+
+    for (&layer_id, layer) in &mut project.layers {
+        let Some(&texture_set) = layer_sets.get(&layer_id) else { continue };
+        let upgrade = |source: &mut Source| {
+            if let Source::Image { name, normal_format } = source
+                && let Some(replacement) = replacements.get(name.as_str())
+                && replacement.texture_set == texture_set
+            {
+                *source = Source::ImageTiles { tiles: replacement.tiles.clone(), normal_format: *normal_format };
+            }
+        };
+
+        if let LayerKind::Fill(fill) = &mut layer.kind
+            && is_uv_projection(&fill.projection)
+        {
+            for source in fill.sources.values_mut() {
+                upgrade(source);
+            }
+        }
+
+        let effects = layer.mask.iter_mut().flat_map(|mask| mask.effects.iter_mut()).chain(&mut layer.content_effects);
+        for effect in effects {
+            for source in effect.inputs.values_mut() {
+                upgrade(source);
+            }
+            match &mut effect.kind {
+                EffectKind::Fill { source, projection, .. } if is_uv_projection(projection) => upgrade(source),
+                EffectKind::Material(fill) if is_uv_projection(&fill.projection) => {
+                    for source in fill.sources.values_mut() {
+                        upgrade(source);
+                    }
+                }
+                EffectKind::Generator(generator) => {
+                    // Only mesh-map override inputs read through `Source::ImageTiles`; texture, custom grunge,
+                    // micro details and Grayscale Conversion require `Source::Image` for their own samplers
+                    for source in generator.inputs.values_mut() {
+                        upgrade(source);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Points every layer, effect, stored path and the environment that read image resource `from` at `to`
+pub(crate) fn rename_references(project: &mut texturecraft_core::Project, from: &str, to: &str) {
+    rename_references_with(project, |name| (name == from).then_some(to));
+}
+
 /// Every image resource a layer, mask effect, stored path or the environment of `project` uses
-fn project_images(project: &texturecraft_core::Project) -> Vec<String> {
+pub(crate) fn project_images(project: &texturecraft_core::Project) -> Vec<String> {
     let mut used = Vec::new();
     for set in &project.texture_sets {
         for root in &set.stack {
@@ -461,10 +663,12 @@ fn remove_unused(session: &mut Session, _: &Value) -> Result<Value> {
 
     if !unused.is_empty() {
         session.edit("Remove unused resources", |session| {
+            let before = session.doc.clone();
             for name in &unused {
                 session.doc.resources.remove(name);
                 session.doc.project.resource_sources.remove(name);
             }
+            session.retarget_baked_map_references(&before);
 
             Ok(())
         })?;
@@ -701,7 +905,8 @@ mod tests {
 
         let reopened = Session::from_project_bytes(&session.to_project_bytes().unwrap()).unwrap();
 
-        assert_eq!(reopened.images.len(), names.len());
+        assert_eq!(reopened.doc.resources.len(), names.len());
+        assert_eq!(reopened.images.len(), session.images.len());
         for name in names {
             assert!(reopened.images.contains_key(&name), "missing image after reload: {name}");
             assert!(name.ends_with(".png"));

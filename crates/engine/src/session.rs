@@ -35,6 +35,10 @@ pub struct Document {
     /// Skew and cage paint bounds since each set's last Auto-rebake. Undo restores the bounds
     /// with their maps. The project file omits these bounds.
     pub(crate) painted_regions: BTreeMap<usize, crate::bake::PaintedRegion>,
+    /// Whole-atlas resource names saved when a UV-tiled baked mesh map was replaced by per-tile
+    /// imports. Undo restores this mapping so live selections follow it without layer references.
+    /// The project file omits this mapping.
+    pub(crate) preserved_atlases: BTreeMap<(usize, texturecraft_core::BakedMap), String>,
 }
 
 mod display_stroke_end;
@@ -641,8 +645,10 @@ pub struct Session {
     pub blending_clipboard: Option<crate::effect_blending_cmds::CopiedBlending>,
     /// Mask copied from a layer (see [`crate::mask_clipboard`])
     pub mask_clipboard: Option<crate::copied_mask::CopiedMask>,
-    /// Decoded image resources (rebuilt from `doc.resources` by `Session::sync_images`).
+    /// Decoded image resources (rebuilt from `doc.resources` and `doc.baked` by `Session::sync_images`).
     pub images: texturecraft_compose::ImageStore,
+    /// Baked mesh maps currently exposed in `images`, keyed by their resource name.
+    pub(crate) baked_images: BTreeMap<String, crate::baked_image_entry::BakedImageEntry>,
     /// Resource names whose decoded pixels match a library alpha.
     pub(crate) library_alphas: BTreeSet<String>,
     /// Resources whose file was read for the Resources Updater, by name: the verdict stays while the file's size and time do
@@ -755,6 +761,7 @@ impl Session {
             blending_clipboard: None,
             mask_clipboard: None,
             images: Default::default(),
+            baked_images: BTreeMap::new(),
             library_alphas: BTreeSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
             resource_checks: std::collections::HashMap::new(),
@@ -858,6 +865,7 @@ impl Session {
                 baked: BTreeMap::new(),
                 resources: BTreeMap::new(),
                 painted_regions: Default::default(),
+                preserved_atlases: BTreeMap::new(),
             },
             mesh,
             mesh_source,
@@ -941,11 +949,13 @@ impl Session {
 
     /// Put `before` back after an edit failed or panicked. The edit may have recomposited the
     /// discarded document (draining the dirty tiles) or cached path tiles from it, so mark what
-    /// differs between the two dirty again, as undo does.
+    /// differs between the two dirty again without retargeting live selections against the discarded document.
     fn restore_after_failed_edit(&mut self, before: Document) {
         let discarded = std::mem::replace(&mut self.doc, before);
         self.path_cache = None;
-        self.invalidate_changed(&discarded);
+        if let Err(error) = self.try_invalidate_changed_inner(&discarded, false) {
+            self.log.error("Texture set", error.to_string());
+        }
     }
 
     pub(crate) fn push_history(&mut self, label: &str, before: Document) {
@@ -1042,26 +1052,41 @@ impl Session {
 
     /// [`Session::invalidate_changed`] that returns the error when a rebuilt set's cache does not fit in memory
     pub(crate) fn try_invalidate_changed(&mut self, previous_document: &Document) -> Result<()> {
+        self.try_invalidate_changed_inner(previous_document, true)
+    }
+
+    fn try_invalidate_changed_inner(&mut self, previous_document: &Document, retarget_selections: bool) -> Result<()> {
         self.follow_uv_layouts(&previous_document.project)?;
         self.sync_caches()?;
+        let (baked_removed_or_replaced, added_baked_names, changed_baked_names) = self.sync_baked_images();
+        if retarget_selections {
+            self.follow_renamed_baked_resources(previous_document);
+        }
+        if baked_removed_or_replaced && !self.view_image.as_ref().is_some_and(|name| self.doc.resources.contains_key(name)) {
+            self.drop_missing_image_view();
+        }
 
         // Removed path effects must release their cached painted tiles
         if self.path_cache.as_ref().is_some_and(|cache| self.paths(cache.eid).is_none()) {
             self.path_cache = None;
         }
 
-        // Cached path pixels were painted with the mask images their paths name
-        let resource_changed = |name: &str| match (previous_document.resources.get(name), self.doc.resources.get(name)) {
-            (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
-            (previous, current) => previous.is_some() != current.is_some(),
+        // Committed paths keep their painted pixels as snapshots across rebakes and resource edits
+        // Drop the incremental path cache so the next path edit repaints against the updated mask image
+        let resource_changed = |name: &str| {
+            changed_baked_names.contains(name)
+                || match (previous_document.resources.get(name), self.doc.resources.get(name)) {
+                    (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
+                    (previous, current) => previous.is_some() != current.is_some(),
+                }
         };
         if self.path_cache.as_ref().is_some_and(|cache| cache.images().any(resource_changed)) {
             self.path_cache = None;
         }
 
         // Removed or replaced resources may change any set's rendered content
-        let removed_or_replaced_resource =
-            previous_document.resources.iter().any(|(name, previous)| !self.doc.resources.get(name).is_some_and(|current| Arc::ptr_eq(previous, current)));
+        let removed_or_replaced_resource = baked_removed_or_replaced
+            || previous_document.resources.iter().any(|(name, previous)| !self.doc.resources.get(name).is_some_and(|current| Arc::ptr_eq(previous, current)));
         if removed_or_replaced_resource {
             for cache in &mut self.caches {
                 cache.invalidate_all();
@@ -1070,8 +1095,14 @@ impl Session {
             return Ok(());
         }
 
-        let added_resource_names: BTreeSet<&str> =
-            self.doc.resources.keys().filter(|name| !previous_document.resources.contains_key(*name)).map(String::as_str).collect();
+        let added_resource_names: BTreeSet<&str> = self
+            .doc
+            .resources
+            .keys()
+            .filter(|name| !previous_document.resources.contains_key(*name))
+            .map(String::as_str)
+            .chain(added_baked_names.iter().map(String::as_str))
+            .collect();
         let is_added = |name: &str| added_resource_names.contains(name);
         let added_environment = self.doc.project.display.environment_resource().is_some_and(is_added);
         let uses_added_resource = |texture_set_index: usize| {
@@ -1365,7 +1396,6 @@ impl Session {
     /// modified, invalidate what changed, and keep the paint target valid.
     fn after_history(&mut self, other: &Document) -> Result<()> {
         self.try_invalidate_changed(other)?;
-        self.follow_renamed_resources(other);
 
         // Pending operations may still hold layer IDs from the discarded snapshot
         self.doc.project.next_id = self.doc.project.next_id.max(other.project.next_id);
@@ -1421,38 +1451,6 @@ impl Session {
 
         if self.target == StackTarget::Mask && !has_current_mask {
             self.target = StackTarget::Content;
-        }
-    }
-
-    /// The image names the tools and the 2D view read, which a resource rename follows
-    pub(crate) fn tool_images_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        [
-            self.tool.stencil.as_mut().map(|stencil| &mut stencil.image),
-            self.tool.brush.alpha_image.as_mut(),
-            self.tool.mask_image.as_mut(),
-            self.view_image.as_mut(),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    /// Points tool images at a resource's name on this side of an undone or redone rename
-    fn follow_renamed_resources(&mut self, other: &Document) {
-        let names: Vec<String> = self.tool_images_mut().map(|name| name.clone()).collect();
-        let renames: Vec<(String, String)> = names
-            .into_iter()
-            .filter(|name| !self.doc.resources.contains_key(name))
-            .filter_map(|name| {
-                let bytes = other.resources.get(&name)?;
-                let to = self.doc.resources.iter().find(|(_, here)| Arc::ptr_eq(here, bytes)).map(|(here, _)| here.clone())?;
-                Some((name, to))
-            })
-            .collect();
-
-        for (name, to) in renames {
-            for tool_image in self.tool_images_mut().filter(|tool_image| **tool_image == name) {
-                tool_image.clone_from(&to);
-            }
         }
     }
 

@@ -693,10 +693,12 @@ impl Session {
                 }
             }
 
+            let before = session.doc.clone();
             for name in old_names.iter().filter(|name| !used_names.contains(name)) {
                 session.doc.resources.remove(name);
                 session.doc.project.resource_sources.remove(name);
             }
+            session.retarget_baked_map_references(&before);
 
             Ok(names)
         })?;
@@ -727,7 +729,7 @@ fn unique(session: &Session, stem: &str, suffix: &str) -> String {
         let stem_limit = texturecraft_formats::MAX_RESOURCE_NAME_LEN.saturating_sub(prefix.len() + suffix.len());
         let stem = stem.get(..stem.len().min(stem_limit)).unwrap_or(stem);
         let name = format!("{prefix}{stem}{suffix}");
-        if !session.doc.resources.contains_key(&name) {
+        if !session.doc.resources.contains_key(&name) && !session.baked_images.contains_key(&name) {
             return name;
         }
     }

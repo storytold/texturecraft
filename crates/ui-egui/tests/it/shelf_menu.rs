@@ -26,6 +26,8 @@ fn shelf(tab: usize) -> Harness<'static, TextureCraftApp> {
 }
 
 fn right_click(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    harness.get_all_by_label(label).next().unwrap_or_else(|| panic!("no tile {label}")).scroll_to_me();
+    harness.run_steps(crate::SCROLL_FRAMES);
     harness.get_all_by_label(label).next().unwrap_or_else(|| panic!("no tile {label}")).click_secondary();
     harness.run_steps(3);
 }
