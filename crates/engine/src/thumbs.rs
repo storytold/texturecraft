@@ -263,6 +263,7 @@ fn spawn_worker() -> Option<Worker> {
                 }
             }
         })
+        .map_err(|e| log::warn!("cannot start the thumbnail worker: {e}"))
         .ok()?;
     Some(Worker { tx, rx })
 }

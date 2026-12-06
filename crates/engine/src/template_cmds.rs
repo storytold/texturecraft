@@ -239,9 +239,15 @@ impl Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_templates(&mut self, dir: PathBuf) -> Vec<String> {
         let mut warnings = Vec::new();
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|entries| entries.flatten().map(|entry| entry.path()).filter(|path| is_template_file(path)).collect())
-            .unwrap_or_default();
+        let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries.flatten().map(|entry| entry.path()).filter(|path| is_template_file(path)).collect(),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warnings.push(format!("{}: {e}", dir.display()));
+                }
+                Vec::new()
+            }
+        };
         files.sort();
 
         // Index built-in and accepted template names and labels once per load

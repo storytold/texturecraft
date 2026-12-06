@@ -363,7 +363,9 @@ impl Session {
 
             // Release large caches without blocking the UI
             #[cfg(not(target_arch = "wasm32"))]
-            let _ = std::thread::Builder::new().name("texturecraft-free".into()).spawn(move || drop(old));
+            if let Err(e) = std::thread::Builder::new().name("texturecraft-free".into()).spawn(move || drop(old)) {
+                log::warn!("cannot start the cache release thread: {e}");
+            }
             #[cfg(target_arch = "wasm32")]
             drop(old);
         }

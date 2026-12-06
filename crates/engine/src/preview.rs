@@ -61,7 +61,13 @@ const CHANNELS: [Channel; 4] = [Channel::BaseColor, Channel::Metallic, Channel::
 pub fn material(id: &str, size: usize) -> Option<Vec<Option<Sample>>> {
     let plain = crate::materials::find(id).filter(|found| !found.smart)?;
     let mut project = Project::new("preview", "");
-    let layers = build(&mut Builder { p: &mut project, channels: CHANNELS.to_vec() }, plain.id).ok()?;
+    let layers = match build(&mut Builder { p: &mut project, channels: CHANNELS.to_vec() }, plain.id) {
+        Ok(layers) => layers,
+        Err(e) => {
+            log::debug!("cannot build the preview of material {id}: {e}");
+            return None;
+        }
+    };
 
     // Pixels evaluate independently and big previews take long on one core
     let normal_at = sphere_normal_at(size);
