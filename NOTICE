@@ -18,6 +18,13 @@ Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE).
 
+PhotoCraft XInput2 tablet state machine and background reader, adapted in
+apps/texturecraft/src/tablet_x11.rs from storytold/photocraft at
+f706a67cc3f82139d95287e18e0d210657dd9f10.
+Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
+Licensed under the MIT License or the Apache License, Version 2.0, at your option
+(LICENSE-MIT, LICENSE-APACHE).
+
 Linux X11 setup probe components:
 - rustix — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 - x11rb-protocol — MIT OR Apache-2.0. Copyright 2019 x11rb contributors.
