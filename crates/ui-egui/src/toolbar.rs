@@ -586,8 +586,10 @@ fn move_window_from(ui: &egui::Ui, rect: egui::Rect) {
 
     // egui hands a drag that starts on a click-only control (a button) to the drag surface under it: a press on a
     // smaller widget that senses clicks or drags stays with that widget.
-    if drag.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed()) {
-        let at = ui.input(|i| i.pointer.interact_pos());
+    // Classified once, on the primary press, at the press's own position: egui starts the drag from there, and a
+    // later secondary press or a pointer that has moved on must not change the answer.
+    if drag.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+        let at = ui.input(|i| i.pointer.press_origin());
         let on_control = at.is_some_and(|at| {
             ui.ctx().viewport(|v| {
                 v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
