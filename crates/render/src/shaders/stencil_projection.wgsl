@@ -16,8 +16,15 @@ fn stencil_wrap(coordinate: i32, period: u32) -> i32 {
     return i32(select(remainder, period - remainder, negative && remainder != 0u));
 }
 
-fn stencil_texel(image: texture_2d<f32>, pixel: vec2<i32>, size: vec2<u32>) -> vec4<f32> {
-    return textureLoad(image, vec2(stencil_wrap(pixel.x, size.x), stencil_wrap(pixel.y, size.y)), 0);
+fn stencil_coord(coordinate: i32, period: u32, wrap: bool) -> i32 {
+    if !wrap {
+        return clamp(coordinate, 0, i32(period) - 1);
+    }
+    return stencil_wrap(coordinate, period);
+}
+
+fn stencil_texel(image: texture_2d<f32>, pixel: vec2<i32>, size: vec2<u32>, wrap: vec2<bool>) -> vec4<f32> {
+    return textureLoad(image, vec2(stencil_coord(pixel.x, size.x, wrap.x), stencil_coord(pixel.y, size.y, wrap.y)), 0);
 }
 
 fn stencil_sample(image: texture_2d<f32>, placement: StencilProjection, position: vec3<f32>) -> vec4<f32> {
@@ -30,7 +37,9 @@ fn stencil_sample(image: texture_2d<f32>, placement: StencilProjection, position
     let sn = placement.rotation_flags.x;
     let cs = placement.rotation_flags.y;
     let local = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) / placement.center_half.zw;
-    if placement.rotation_flags.z == 0.0 && any(abs(local) > vec2(1.0)) {
+    let tile_bits = u32(placement.rotation_flags.z);
+    let tile_axes = vec2((tile_bits & 1u) != 0u, (tile_bits & 2u) != 0u);
+    if (!tile_axes.x && abs(local.x) > 1.0) || (!tile_axes.y && abs(local.y) > 1.0) {
         return vec4(0.0);
     }
 
@@ -50,10 +59,10 @@ fn stencil_sample(image: texture_2d<f32>, placement: StencilProjection, position
     }
     let at = vec2<i32>(base_grid);
     let f = grid - floor_grid;
-    let a = stencil_texel(image, at, size);
-    let b = stencil_texel(image, at + vec2(1, 0), size);
-    let c = stencil_texel(image, at + vec2(0, 1), size);
-    let e = stencil_texel(image, at + vec2(1, 1), size);
+    let a = stencil_texel(image, at, size, tile_axes);
+    let b = stencil_texel(image, at + vec2(1, 0), size, tile_axes);
+    let c = stencil_texel(image, at + vec2(0, 1), size, tile_axes);
+    let e = stencil_texel(image, at + vec2(1, 1), size, tile_axes);
     let top = a + (b - a) * f.x;
     let bottom = c + (e - c) * f.x;
     let rgba = top + (bottom - top) * f.y;

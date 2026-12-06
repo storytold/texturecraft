@@ -144,6 +144,7 @@ pub use session::{
 };
 pub use set_cmds::{ResizeOutput, ResizeTask};
 pub use solo::Solo;
+pub use texturecraft_compose::StencilTile;
 pub use tool_settings::ToolSettings;
 
 pub use texturecraft_compose as compose;
