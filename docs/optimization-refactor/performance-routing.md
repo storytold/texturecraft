@@ -18,6 +18,8 @@ The native lighting and regional repaint gates do run in the application. Lighti
 4. Sweep realistic sizes on both sides of the expected crossing. Alternate which backend goes first, vary size order and collect repeated pairs with the same CPU worker count. Check explicit CPU selection, software fallback, budgets and correctness using their normal entry points. Benchmark rejected GPU submissions as refusals. Preserve the existing fallback on rejection.
 5. Record the versioned fixture, per-pair order, measured durations and any refusal reason. The repository's native release probe accepts `FEATURE WORKLOAD STATE WORK cpu|gpu`. The last argument selects the route that runs first. It verifies hits or pixels and reports the actual worker count and tracer. [Probe source](../../crates/render/examples/route_probe/native.rs)
 
+If cache readiness shifts the crossover, measure both states and use a routing condition the caller can check cheaply before dispatch. [Cache checks](optimization-pass.md#exercise-cache-lifetimes)
+
 For example, run these commands in the same shell with a fixed Rayon worker count. In PowerShell set `$env:RAYON_NUM_THREADS = "8"`. Each timing command starts a fresh process and warms the scene for its resident pair. Swap the last argument to reverse the order.
 
 ```sh

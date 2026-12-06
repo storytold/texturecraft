@@ -343,7 +343,7 @@ The physical GPU timings in this report cover one NVIDIA architecture under Linu
 
 A contributor tested TextureCraft 0.6.1 at `42b4e84f` on an Apple M5 Max Mac Studio running macOS 27.3 (26C5047e) with Metal 4. They built the arm64 package locally in release mode with LTO disabled, verified its ad-hoc signature, and installed and launched the application. [Original hardware report](https://github.com/storytold/texturecraft/pull/1000#issuecomment-7451269346)
 
-| Check | Result on the Mac |
+| Check | Result on the Mac at `42b4e84f` |
 | --- | --- |
 | Packaged CLI | Created and reopened a 512 px Material Ball, rendered an 800 × 600 PNG, added a fill layer, and saved to a separate archive. Reopening that archive produced a valid second PNG with a different hash. |
 | Engine mask history | All 11 tests passed, including undo and redo of the first sparse mask dab through blur with a full recomposition comparison. |
@@ -354,13 +354,13 @@ The live tests used four distinct compositor shaders. On Linux, Naga 30.0.1 tran
 
 With RTX 3070 Vulkan selected, the six live cases, the packed UV brush case and the projection checks for uncovered texels and high-quality bilinear sampling passed. The adapter-independent shader suite also validated the WGSL and emitted GLES 3.1 and desktop GLSL 4.3. [Projection checks](../../crates/render/src/gpu_composite_projection.rs) · [Shader suite](../../crates/render/src/composite_pipeline/mod.rs)
 
-For the hardware retest, run the six live compositor cases on the updated PR revision on the same Mac. Record the commit, adapter, pass/fail counts, any GPU skips and the first compiler error if one remains.
+At the final PR revision `3f0c7e21`, all six live compositor tests passed on the same Mac with Metal 4. The native arm64 run used a clean release build with LTO disabled and 16 codegen units. The runner reported zero ignored tests and no GPU skips. [Final hardware retest](https://github.com/storytold/texturecraft/pull/1000#issuecomment-7451810908)
 
 ```sh
-WGPU_BACKEND=metal CARGO_PROFILE_RELEASE_LTO=false cargo test --release --locked -p texturecraft-render --lib '::tests::a_live_' -- --test-threads=1 --nocapture
+WGPU_BACKEND=metal CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --release --locked --target aarch64-apple-darwin -p texturecraft-render --lib '::tests::a_live_' -- --test-threads=1 --nocapture
 ```
 
-Live compositor parity on this Metal configuration awaits that run. The low-memory replay still needs cold-open, mid-upload set-switch and preview-recovery results. Paired performance benchmarks and manual pen and screen-reader checks also remain open. [Desktop replay](windows.md#low-memory-desktop-replay-on-dx12-and-metal)
+The low-memory replay still needs cold-open, mid-upload set-switch and preview-recovery results. Paired performance benchmarks and manual pen and screen-reader checks also remain open. [Desktop replay](windows.md#low-memory-desktop-replay-on-dx12-and-metal)
 
 ## Remaining optimization work
 

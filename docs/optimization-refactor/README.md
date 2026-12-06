@@ -1,8 +1,14 @@
 # Reviewing the TextureCraft optimization refactor
 
-The refactor was developed on `perf/optimization-refactor` from `40f898b2438bb3560edc77484cedc5c46c346d3f`. The first report measures changes against that commit. Later reports compare successive working-tree versions. The performance tables record Linux measurements and identify the hardware, workload and timing boundary. The raw runs and scratch tools live in the author’s gitignored `plans/` notebook.
+## Start a project-wide optimization pass
+
+Copy the standalone plan into the target project. Use its subsystem inventory to track coverage and its own workloads to verify the refactor. [Project-wide plan](optimization-pass.md) · [TextureCraft subsystem workstreams](optimization-workstreams.md) · [TextureCraft verification notes](optimization-verification.md)
+
+> Use `docs/optimization-refactor/optimization-pass.md` to plan a project-wide optimization refactor. Inventory every subsystem and supported entry point. Describe how to find performance, caching, correctness, style and test deficiencies throughout the codebase, how to prioritize fixes, and how to verify the integrated result against the original baseline.
 
 ## Prompt for a reviewer
+
+The refactor was developed on `perf/optimization-refactor` from `40f898b2438bb3560edc77484cedc5c46c346d3f`. The first report measures changes against that commit. Later reports compare successive working-tree versions. The performance tables record Linux measurements and identify the hardware, workload and timing boundary. The raw runs and scratch tools live in the author’s gitignored `plans/` notebook.
 
 > Review the TextureCraft optimization refactor in this checkout. Start with `docs/optimization-refactor/README.md`. Compare the implementation, including new source files, with `40f898b2438bb3560edc77484cedc5c46c346d3f`. Use the linked reports to check the performance claims.
 >

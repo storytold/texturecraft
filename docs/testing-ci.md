@@ -119,6 +119,12 @@ cargo test -p texturecraft-render --release --lib bench_gather_filters -- --igno
 The [headless benchmarks](../crates/automation/tests/perf.rs) cover bake and
 composite stages used by the CLI and MCP.
 
+### Cache effectiveness
+
+When expensive work repeats, compare first use, a warm repeat and an edit
+that invalidates the result. Check output against a fresh computation and
+record elapsed time and bytes retained. [Cache checks](optimization-refactor/optimization-pass.md#exercise-cache-lifetimes) · [TextureCraft replays](optimization-refactor/optimization-verification.md#texturecraft-cache-replays)
+
 ### Memory optimization and leak detection
 
 When a change allocates on a hot path, handles large buffers or changes

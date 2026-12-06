@@ -22,6 +22,21 @@ Use the bundled Material Ball, built-in analytic meshes and small project fixtur
 - **4K mask edit.** Open a fresh copy of the bundled 1K Material Ball, resize the selected set to 4096, let the viewport settle, then add a fill with a black mask, a paint effect and a blur. Record the set, effect order, blur radius and dab coordinates. Compare preview, commit, undo and redo, including the displayed pixels and the route for that set. The existing `bench_filtered_mask_edits` provides a separate 1K plane measurement ending when CPU display tiles are ready. [Bundled sample](../../assets/samples/README.md) · [Mask benchmark](../../crates/engine/tests/it/perf.rs)
 - **8K resize and replacement.** Start a fresh process with a 2K project and recorded paint. Measure `textureSet.resolution` and, for the desktop worker, measure from preparation through `apply_resize`. Capture live owners before, during and after the operation. Repeat with a same-project edit that triggers a retry and a replacement project that rejects the old result. Use `bench_8k_resize` for stage timings. After the final resize it builds an extra 8K UV G-buffer and dilation map alongside the live session. The two extra G-buffer arrays alone total 768 MiB, so a peak taken across the entire benchmark cannot identify the resize peak. [Resize path](../../crates/engine/src/set_cmds.rs) · [Resize benchmark](../../crates/engine/tests/it/perf.rs) · [G-buffer storage](../../crates/geom/src/gbuffer.rs)
 
+## Project size and save costs
+
+- **Layer count.** Replay the same dab in a settled 2K project with 8, 16 and 32 hidden fills below the active paint layer. Compare input-to-visible time on the same route and verify the pixels after commit and undo. [2K stroke replay](#first-three-measurements)
+- **Native save.** Save the 138 MiB Material Ball fixture to the same filesystem on both builds. Time through the temporary file's sync and rename, then reopen and compare the archive entries. If memory is the concern, measure cumulative allocations as well as peak memory. [Archive workload](optimization-followthrough.md#large-projects-and-mesh-import) · [Native save path](../../crates/formats/src/project_file/mod.rs)
+
+## TextureCraft cache replays
+
+- **Layer reuse.** On a build with GPU layer caching, paint above a blurred layer on an 8K sphere, edit the lower blur, then undo. Count pages reused or rebuilt, time the first correct frame and compare it with a fresh composite. Vangel observed four upper-layer edits retaining all 4,096 ready pages. [CPU cache reference](../../crates/compose/tests/it/cache_and_instances.rs) · [Layer-cache measurements in #1002](https://github.com/storytold/texturecraft/pull/1002)
+- **Pipeline reuse after restart.** On a build and backend with persistent pipeline caching, run the release CLI twice from a scratch directory. Start with an empty application cache, reuse it for the second process and hold the adapter and driver cache policy fixed. Verify reuse, time each process through exit and compare the PNGs. Vangel's 128 × 128 CLI render on Vulkan took 0.83 s cold and 0.28 s after restart. [Restart measurements in #1004](https://github.com/storytold/texturecraft/pull/1004)
+
+```sh
+texturecraft-cli render builtin:cube cold.png --size 128x128
+texturecraft-cli render builtin:cube restart.png --size 128x128
+```
+
 ## Release comparison procedure
 
 1. Build each comparison pair with the same toolchain, dependency revisions, target and production profile. Use native `--release` and the packaged `wasm-release` build for browser measurements. Record OS, CPU, RAM, thread counts, GPU, driver and backend, adapter limits, window size and scaling, settings, seeds and build SHA. Use isolated data folders and equivalent CPU, shader, input file and driver cache conditions. Measure first launch, first operation and warm steady state separately.
