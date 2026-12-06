@@ -216,7 +216,14 @@ fn saved_prefs(ui_file: Option<&std::path::Path>, persistence_path: Option<&std:
     }
 
     let file = persistence_path.map(std::path::Path::to_path_buf).or_else(|| storage_dir().map(|folder| folder.join("app.ron")));
-    let saved = file.and_then(|file| std::fs::read_to_string(file).ok());
+    let saved = file.and_then(|file| match std::fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            log::warn!("cannot read the saved preferences {}: {error}", file.display());
+            None
+        }
+    });
     let entries = saved.and_then(|text| ron::from_str::<std::collections::HashMap<String, String>>(&text).ok());
     entries.and_then(|entries| ron::from_str::<UiState>(entries.get("ui")?).ok()).map(|ui| ui.prefs).unwrap_or_default()
 }
