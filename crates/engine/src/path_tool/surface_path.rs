@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_paint::{PickCtx, SurfaceHit, nearest_surface_filtered, pick_filtered, spline_segments_3d_stream, spline_segments_stream};
 
-use super::{MIN_BRUSH_SCALE, SurfaceSample, to_pixels};
+use super::{MIN_BRUSH_SCALE, SurfaceSample, path_triangle_visible, to_pixels};
+use crate::excluded_geometry::PartKey;
 
 /// Finest world-space sample spacing as a share of the mesh diagonal.
 const MIN_SURFACE_STEP_SHARE: f32 = 1e-4;
@@ -19,14 +20,22 @@ pub(super) struct SurfacePath<'a> {
     corners: &'a [bool],
     closed: bool,
     hidden_materials: &'a BTreeSet<usize>,
+    hidden_parts: &'a BTreeSet<PartKey>,
     screen: Vec<Vec2>,
     visible: Vec<bool>,
     diagonal: f32,
 }
 
 impl<'a> SurfacePath<'a> {
-    pub(super) fn new(context: PickCtx<'a>, points: &'a [Vec3], corners: &'a [bool], closed: bool, hidden_materials: &'a BTreeSet<usize>) -> Self {
-        let mut path = Self { context, points, corners, closed, hidden_materials, screen: Vec::new(), visible: Vec::new(), diagonal: 0.0 };
+    pub(super) fn new(
+        context: PickCtx<'a>,
+        points: &'a [Vec3],
+        corners: &'a [bool],
+        closed: bool,
+        hidden_materials: &'a BTreeSet<usize>,
+        hidden_parts: &'a BTreeSet<PartKey>,
+    ) -> Self {
+        let mut path = Self { context, points, corners, closed, hidden_materials, hidden_parts, screen: Vec::new(), visible: Vec::new(), diagonal: 0.0 };
 
         let aspect = path.context.viewport.x.max(1.0) / path.context.viewport.y.max(1.0);
         let camera = path.context.camera;
@@ -124,6 +133,6 @@ impl<'a> SurfacePath<'a> {
     }
 
     fn triangle_visible(&self, triangle: u32) -> bool {
-        self.hidden_materials.is_empty() || !self.hidden_materials.contains(&self.context.mesh.material_of(triangle as usize).unwrap_or(0))
+        path_triangle_visible(self.context.mesh, triangle, self.hidden_materials, self.hidden_parts)
     }
 }

@@ -27,9 +27,9 @@ impl Session {
     /// The stroke view's BVH and camera depth; the depth device's error when it reports one.
     pub(crate) fn stroke_visibility(&mut self, viewport: Vec2) -> Result<(Arc<Bvh>, Arc<EyeDepth>), String> {
         let view = if self.painting_paths {
-            StrokeView::with_hidden_materials(self.camera, viewport, self.path_hidden_materials.clone())
+            StrokeView::with_hidden_materials(self.camera, viewport, self.path_hidden_materials.clone()).hiding_parts(self.path_hidden_parts.clone())
         } else {
-            StrokeView::capture(self.camera, viewport, &self.doc.project.texture_sets)
+            StrokeView::capture(self.camera, viewport, &self.doc.project.texture_sets).hiding_parts(self.hidden_part_keys())
         };
         let cached = self.stroke_visibility.as_ref().filter(|scene| scene.mesh_id == self.mesh_id);
         // The camera depth is reused on the backend that rasterized it; the BVH on any

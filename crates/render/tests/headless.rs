@@ -78,8 +78,16 @@ fn setup_with(create: impl FnOnce() -> Result<Headless, String>) -> Option<(Head
     let mut cam = OrbitCamera { yaw: 0.6, pitch: 0.25, ..OrbitCamera::default() };
     let (lo, hi) = mesh.bounds();
     cam.frame(lo, hi);
-    let frame =
-        Frame { view_id: 1, size: [480, 360], kind: ViewKind::Scene, camera: cam, shade: Shade::default(), visible: vec![true, true], overlay: Vec::new() };
+    let frame = Frame {
+        view_id: 1,
+        size: [480, 360],
+        kind: ViewKind::Scene,
+        camera: cam,
+        shade: Shade::default(),
+        visible: vec![true, true],
+        hidden_parts: Vec::new(),
+        overlay: Vec::new(),
+    };
     Some((h, frame))
 }
 
@@ -296,6 +304,7 @@ fn the_height_y_factor_steepens_slopes_down_the_texture_only() {
         camera,
         shade: Shade { view_mode: 4, ..Shade::default() },
         visible: vec![true],
+        hidden_parts: Vec::new(),
         overlay: Vec::new(),
     };
     let doubled = shaded(&normal_view, |shade| shade.height_y_factor = 2.0);

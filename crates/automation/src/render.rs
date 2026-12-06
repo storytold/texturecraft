@@ -228,6 +228,7 @@ impl Gpu {
             camera,
             shade: Shade { background, ..shade(s) },
             visible: s.doc.project.texture_sets.iter().map(|t| t.visible).collect(),
+            hidden_parts: s.hidden_parts().into_iter().collect(),
             overlay: Vec::new(),
         };
         self.h.render(&frame).ok_or_else(|| "the GPU returned no image".to_string())
