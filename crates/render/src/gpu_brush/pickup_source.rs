@@ -138,7 +138,7 @@ mod tests {
     }
 
     /// The GPU compositor writes a smudge's source as the CPU composites it: the document's color
-    /// and scalar channels (signed ones included, four scalars per layer) and a mask's values
+    /// and scalar channels (signed ones included, four scalars per layer) and a mask's encoded values
     #[test]
     fn smudge_sources_composite_on_the_gpu_as_on_the_cpu() {
         let Some(gpu) = Headless::for_required_tests() else { return };
@@ -154,6 +154,7 @@ mod tests {
         let id = project.alloc_id();
         let mut layer = Layer::new(id, "clouds", LayerKind::Fill(fill), &channels);
         let mut mask = Mask::new(MaskBackground::Black);
+        mask.gamma_corrected = true;
         let effect =
             Effect::new(project.alloc_id(), EffectKind::Fill { source: clouds(3.0, [0.8; 3]), projection: Default::default(), sampling: Default::default() });
         mask.effects.push(effect);
@@ -188,7 +189,12 @@ mod tests {
         let mut cpu = Composite::with_size(&channels, SIZE, SIZE);
         composite_tiles(&inputs, &mut cpu, &all_tiles(SIZE, SIZE));
         let mut mask_values = TileImage::new(SIZE, SIZE, 1);
-        texturecraft_compose::eval::mask_values_into(&inputs, id, &all_tiles(SIZE, SIZE), &mut mask_values);
+        texturecraft_compose::eval::mask_values_into(&inputs, id, &all_tiles(SIZE, SIZE), &mut mask_values).unwrap();
+        let display = texturecraft_compose::eval::mask_texels(&inputs, id).unwrap();
+        assert!(display.iter().enumerate().any(|(index, decoded)| {
+            let (x, y) = (index as u32 % SIZE, index as u32 / SIZE);
+            uv.covered(index) && (mask_values.get(x, y)[0] as f32 / u16::MAX as f32 - decoded).abs() > 0.1
+        }));
         let mask_channel = texturecraft_compose::MASK_CHANNEL;
 
         let mut compositor = GpuCompositor::new(&gpu.device);

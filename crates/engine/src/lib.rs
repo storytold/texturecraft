@@ -46,6 +46,7 @@ pub mod id_mask_view;
 pub mod inspect;
 pub mod instance_cmds;
 pub mod layer_cmds;
+pub mod layer_menu_cmds;
 pub mod layer_ops;
 mod layer_pick;
 pub mod layer_selection;

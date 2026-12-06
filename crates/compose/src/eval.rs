@@ -366,6 +366,8 @@ impl EffectPlan<'_> {
 
 struct MaskPlan<'a> {
     background: f32,
+    /// The mask's values are gamma encoded: the result is converted to linear.
+    gamma_corrected: bool,
     effects: Vec<EffectPlan<'a>>,
     /// The layer's own content in the channels its compare effects read (planned only when one reads the stack)
     layer: Option<(Content<'a>, Vec<ChanPlan<'a>>)>,
@@ -1805,6 +1807,9 @@ fn filter_region(
 
                     generator_maps = mask_stack.effects.get(index).map(|effect| effect.maps.clone()).unwrap_or_default();
                     mask_stack.effects.truncate(index);
+
+                    // The filter reads the mask values before a gamma corrected mask's final decode; the finished mask decodes the filtered field once
+                    mask_stack.gamma_corrected = false;
                     mask_stack.start = start;
                     mask = Some(mask_stack);
                 }
@@ -2868,7 +2873,7 @@ fn mask_plan<'a>(inp: &EvaluationInputs<'a>, id: LayerId, mask: &'a Mask, tx: u3
     } else {
         inp.project.content_layer(id).and_then(|l| plan_content(inp, id, l, &compared, tx, ty, 0, fields, false, place, None))
     };
-    MaskPlan { background, effects, layer, start }
+    MaskPlan { background, gamma_corrected: mask.gamma_corrected, effects, layer, start }
 }
 
 /// The plans of sibling layers `list` (under the Scale and Rotation of the folders holding them)
@@ -4109,7 +4114,8 @@ impl<'a, 'b> Texel<'a, 'b> {
         if let Some(last) = plan.effects.iter().take(skip).rposition(|e| matches!(*e.kind, EffectKind::Anchor)) {
             self.mask_effects(plan, plan.background, 0, last + 1);
         }
-        self.mask_effects(plan, value, skip, plan.effects.len())
+        let value = self.mask_effects(plan, value, skip, plan.effects.len());
+        if plan.gamma_corrected { texturecraft_texel::srgb_to_linear(value) } else { value }
     }
 
     /// Mask effects `from..to` of `plan` over `value`, recording the anchors among them
@@ -5272,7 +5278,7 @@ pub fn mask_texels(inputs: &Inputs, id: LayerId) -> Option<Vec<f32>> {
     // Write each tile into disjoint atlas rows without temporary tile buffers
     output.par_chunks_mut(width_usize.max(1) * tile_side).enumerate().for_each(|(tile_y, rows)| {
         for tile_x in 0..width.div_ceil(TILE) {
-            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, (tile_x, tile_y as u32), 0..TILE_AREA) {
+            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, (tile_x, tile_y as u32), (0..TILE_AREA, true)) {
                 let x = tile_x as usize * tile_side + offset % tile_side;
                 if x < width_usize
                     && let Some(destination) = rows.get_mut((offset / tile_side) * width_usize + x)
@@ -5320,7 +5326,7 @@ pub fn mask_image_sized(inputs: &Inputs, id: LayerId, extent: (u32, u32)) -> Opt
     // Write each tile row into disjoint atlas rows
     atlas.par_chunks_mut(width_usize.max(1) * tile_side).enumerate().for_each(|(tile_y, rows)| {
         for tile_x in 0..width.div_ceil(TILE) {
-            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, (tile_x, tile_y as u32), 0..TILE_AREA) {
+            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, (tile_x, tile_y as u32), (0..TILE_AREA, true)) {
                 let x = tile_x as usize * tile_side + offset % tile_side;
                 if x < width_usize
                     && let Some(destination) = rows.get_mut((offset / tile_side) * width_usize + x)
@@ -5385,7 +5391,7 @@ fn downsample_mask(inputs: &EvaluationInputs, id: LayerId, mask: &Mask, channels
                 let y = source_at(row, height, row_count) % TILE;
                 (first_column..past_column).map(move |column| (y * TILE + source_at(column, width, columns) % TILE) as usize)
             });
-            let texels = mask_tile(inputs, id, mask, channels, fields, (tile_x, tile_y), offsets);
+            let texels = mask_tile(inputs, id, mask, channels, fields, (tile_x, tile_y), (offsets, true));
             let pixels = rows.chunks_exact_mut(columns as usize).flat_map(|row| &mut row[first_column as usize..past_column as usize]);
             for (pixel, (_, value)) in pixels.zip(texels) {
                 *pixel = (value * 255.0 + 0.5) as u8;
@@ -5397,15 +5403,15 @@ fn downsample_mask(inputs: &EvaluationInputs, id: LayerId, mask: &Mask, channels
 }
 
 /// The layer mask as one-component values at the texture set's full resolution over `tiles`
-/// (uncovered texels read zero). Clone and smudge read it. Unlike [`mask_image`] it also reads a
-/// disabled mask; None when the layer has no mask.
+/// (uncovered texels read zero). Clone and smudge deposit these values before the mask's final
+/// gamma decode. Unlike [`mask_image`] it also reads a disabled mask; None without a mask.
 pub fn mask_values(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Option<TileImage> {
     let mut image = TileImage::new(inputs.gbuf.width, inputs.gbuf.height, 1);
     mask_values_into(inputs, id, tiles, &mut image)?;
     Some(image)
 }
 
-/// Evaluate requested tiles directly into the stroke's mask image.
+/// Evaluate requested tiles into the stroke's mask carry, before the final gamma decode.
 pub fn mask_values_into(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)], image: &mut TileImage) -> Option<()> {
     let projectors = ProjectorDepthCache::default();
     let inputs = &mut EvaluationInputs::new(inputs, &projectors);
@@ -5425,7 +5431,7 @@ pub fn mask_values_into(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)], imag
         .par_iter()
         .map(|&tile| {
             let mut values = vec![0u16; TILE_AREA];
-            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, tile, 0..TILE_AREA) {
+            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, tile, (0..TILE_AREA, false)) {
                 if let Some(destination) = values.get_mut(offset) {
                     *destination = to_u16(value.clamp(0.0, 1.0));
                 }
@@ -5477,7 +5483,7 @@ pub fn mask_at(inputs: &Inputs, id: LayerId, texels: &[(u32, u32)]) -> Option<Ve
             requests.sort_unstable_by_key(|&(offset, _)| offset);
             let groups = requests.chunk_by(|left, right| left.0 == right.0);
             let offsets = groups.clone().filter_map(|group| group.first().map(|&(offset, _)| offset));
-            mask_tile(inputs, id, mask, &channels, &fields, tile, offsets)
+            mask_tile(inputs, id, mask, &channels, &fields, tile, (offsets, true))
                 .zip(groups)
                 .flat_map(|((_, value), group)| group.iter().map(move |&(_, index)| (index, value)))
         })
@@ -5499,9 +5505,10 @@ fn mask_tile<'a>(
     channels: &[Channel],
     fields: &'a Fields,
     (tile_x, tile_y): (u32, u32),
-    offsets: impl Iterator<Item = usize> + 'a,
+    (offsets, decode_gamma): (impl Iterator<Item = usize> + 'a, bool),
 ) -> impl Iterator<Item = (usize, f32)> + 'a {
-    let plan = mask_plan(inputs, id, mask, tile_x, tile_y, Some(fields), inputs.project.contents_around(id).into());
+    let mut plan = mask_plan(inputs, id, mask, tile_x, tile_y, Some(fields), inputs.project.contents_around(id).into());
+    plan.gamma_corrected &= decode_gamma;
     let anchor_stack = anchor_plan(inputs, (id, 0), channels, tile_x, tile_y, Some(fields));
     offsets.map(move |offset| {
         let x = tile_x * TILE + (offset % TILE as usize) as u32;
@@ -5635,7 +5642,9 @@ fn cut_below(project: &Project, owner: LayerId, effect: LayerId) -> Option<(Proj
     layer.visible = true;
     let in_mask = match layer.mask.as_mut().and_then(|mask| mask.effects.iter().position(|entry| entry.id == effect).map(|index| (mask, index))) {
         Some((mask, effect_index)) => {
+            // The effect reads the mask values before a gamma corrected mask's final decode
             mask.enabled = true;
+            mask.gamma_corrected = false;
             mask.effects.truncate(effect_index);
             true
         }

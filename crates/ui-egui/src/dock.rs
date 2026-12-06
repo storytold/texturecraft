@@ -403,6 +403,9 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row_height));
     let row = ui.interact(rect, ui.scope_id().with(("layer_row", layer.id.0)), Sense::click_and_drag());
     row.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, highlighted, &layer.name));
+    if layer.locked {
+        ui.ctx().accesskit_node_builder(row.id, |node| node.set_description(tr("Locked")));
+    }
 
     // Add bitmap mask's texture picker, opened from the empty mask slot or the context menus
     let picker = ui.make_persistent_id(("bitmap_mask_picker", layer.id.0));
@@ -618,7 +621,25 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     x = mask_rect.right() + THUMBNAIL_GAP;
 
     // Name (or rename editor) with the quieter subtitle under it
-    let (name_rect, show_blend) = layer_name_layout(rect, x);
+    let (mut name_rect, show_blend) = layer_name_layout(rect, x);
+
+    // A locked layer shows a lock at the right end of the name, which gives way first when the
+    // row is narrow; a click unlocks it
+    if layer.locked && name_rect.width() >= LOCK_ICON_SIZE {
+        let lock = Rect::from_center_size(
+            pos2(name_rect.right() - LOCK_ICON_SIZE * 0.5, rect.center().y - NAME_LINE_GAP - LOCK_ICON_SIZE * 0.5),
+            vec2(LOCK_ICON_SIZE, LOCK_ICON_SIZE),
+        );
+        name_rect.set_right(name_rect.right() - LOCK_ICON_SIZE);
+        let lock_response =
+            ui.interact(lock, ui.scope_id().with(("lock", layer.id.0)), Sense::click()).on_hover_text(tr("Locked against painting: click to unlock"));
+        lock_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Unlock layer")));
+        painter.text(lock.center(), egui::Align2::CENTER_CENTER, ic::LOCK_SIMPLE, egui::FontId::proportional(LOCK_ICON_SIZE), tokens.text_dim);
+        if lock_response.clicked() {
+            app.run("layer.lock", json!({"layer": layer.id.0, "locked": false}));
+        }
+    }
+
     let show_name = name_rect.width() >= MIN_NAME_WIDTH;
     if !show_name {
         row.clone().on_hover_text(&layer.name);
@@ -1240,6 +1261,34 @@ fn export_mask_file(app: &mut TextureCraftApp, layer: &Layer) {
     });
 }
 
+/// Ask for a file name and write `layer`'s channels there, one image per channel (`<name>_<channel>.<ext>`).
+#[cfg(not(target_arch = "wasm32"))]
+fn export_channels_files(app: &mut TextureCraftApp, layer: &Layer) {
+    use crate::file_dialogs::{Bound, FileDialog};
+    let lid = layer.id.0;
+    let set = app.session.doc.project.locate(layer.id).and_then(|(ts, _, _)| app.session.doc.project.texture_sets.get(ts).map(|set| set.name.clone()));
+    let name = format!("{}.png", texturecraft_engine::formats::export::sanitize_file_stem(&format!("{}_{}", set.unwrap_or_default(), layer.name)));
+    app.ask_file(
+        FileDialog::save().filter(tr("Image"), &["png", "tga", "tif", "bmp", "webp", "exr", "hdr", "jpg"]).file_name(name),
+        Bound::Project,
+        move |app, paths| {
+            let Some(path) = paths.first() else { return };
+            let Some(done) = app.run("layer.exportChannels", json!({"layer": lid, "path": path.display().to_string()})) else { return };
+            let count = done.get("files").and_then(Value::as_array).map_or(0, Vec::len);
+
+            // The export's warnings go to the log, each once, as the texture export does
+            let mut shown: Vec<&str> = Vec::new();
+            for warning in done.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                if !shown.contains(&warning) {
+                    shown.push(warning);
+                    app.session.log.warn("MapExporter", warning);
+                }
+            }
+            app.toast(trf("Saved {count} channel images", &[("count", &count)]), false);
+        },
+    );
+}
+
 /// Put the evaluated mask of layer `id` on the system clipboard as an 8-bit grayscale image (the
 /// whole texture set; a UV-tiled set copies its tile atlas).
 fn copy_mask(app: &mut TextureCraftApp, ctx: &egui::Context, id: texturecraft_engine::core::LayerId) {
@@ -1252,6 +1301,9 @@ fn copy_mask(app: &mut TextureCraftApp, ctx: &egui::Context, id: texturecraft_en
         Err(e) => app.toast(e.to_string(), true),
     }
 }
+
+/// Size of the lock icon on a locked layer's row
+const LOCK_ICON_SIZE: f32 = 14.0;
 
 /// Width of the outline round a soloed layer's row
 const SOLO_OUTLINE_WIDTH: f32 = 2.0;
@@ -1372,6 +1424,15 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
         mask_management_menu(app, ui, layer, false);
     }
     geometry_mask_menu(app, ui, layer);
+    #[cfg(not(target_arch = "wasm32"))]
+    if ui.button(tr("Export channels to files")).clicked() {
+        export_channels_files(app, layer);
+        ui.close();
+    }
+    if ui.add(egui::Button::new(tr("Lock layer")).selected(layer.locked)).clicked() {
+        app.run("layer.lock", json!({"layer": layer_id}));
+        ui.close();
+    }
 
     ui.separator();
     solo_menu(app, ui, layer.id);
@@ -1446,6 +1507,7 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
     let project = &app.session.doc.project;
     let mask = project.layers.get(&project.mask_owner(layer.id)).and_then(|owner| owner.mask.as_ref());
     let (has_mask, mask_on) = (mask.is_some(), mask.is_some_and(|mask| mask.enabled));
+    let gamma = mask.is_some_and(|mask| mask.gamma_corrected);
     let layer_id = layer.id.0;
     let target = if mask_thumbnail { "mask" } else { "content" };
     for (label, command) in [
@@ -1491,6 +1553,11 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
     }
     if ui.add_enabled(mask_on, egui::Button::new(tr("Copy mask to clipboard"))).clicked() {
         copy_mask(app, ui.ctx(), layer.id);
+        ui.close();
+    }
+    if ui.add_enabled(has_mask, egui::Button::new(tr("Gamma corrected alpha/mask")).selected(gamma)).clicked() {
+        app.run("layer.select", json!({"layer": layer_id, "target": target}));
+        app.run("mask.gammaCorrected", json!({"layer": layer_id}));
         ui.close();
     }
 }

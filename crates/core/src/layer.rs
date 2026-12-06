@@ -130,6 +130,9 @@ pub struct Layer {
     /// The folder (instance) a Flatten made this fill layer of, so a later Flatten all instances leaves that one alone
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flattened_from: Option<LayerId>,
+    /// Locked against painting: strokes and fills on the layer (content or mask) are refused.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
 }
 
 /// Mask with height: partial mask values follow the layer's own height, so a transition
@@ -222,6 +225,7 @@ impl Layer {
             height_mask: HeightMask::default(),
             geometry_mask: None,
             flattened_from: None,
+            locked: false,
         }
     }
 
@@ -910,11 +914,15 @@ pub struct Mask {
     pub background: MaskBackground,
     /// Effects bottom → top. Paint effects hold bitmap data keyed by their id.
     pub effects: Vec<Effect>,
+    /// The mask's grey values are gamma encoded (sRGB): they are converted to linear when the
+    /// mask is applied. Off reads them as they are.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub gamma_corrected: bool,
 }
 
 impl Mask {
     pub fn new(background: MaskBackground) -> Mask {
-        Mask { enabled: true, background, effects: Vec::new() }
+        Mask { enabled: true, background, effects: Vec::new(), gamma_corrected: false }
     }
 }
 

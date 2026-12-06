@@ -16,7 +16,9 @@
 //!
 //! Shared layouts defined here once:
 //! - Effect opcodes are classified by range (see the comment at `FIRST_GENERATOR`). The packages'
-//!   effects live in [`EXTENDED_EFFECTS`]; 160..192 stay spare. Existing opcodes never move.
+//!   effects live in [`EXTENDED_EFFECTS`]; 160..192 stay spare. 192, just past that range, is
+//!   reserved for a gamma corrected mask's sRGB decode ([`MASK_SRGB_DECODE_OPCODE`]). Existing
+//!   opcodes never move.
 //! - `Operation::ext[0]` is the offset of the operation's parameters in the side table
 //!   (`ProceduralInputs::pack_params`/`pack_words`, read in WGSL with `param(op, i)` and
 //!   `param_word(op, i)`). The table is the lookup buffer at binding 2, so it needs no binding of
@@ -67,6 +69,10 @@ pub(super) const WHOLE_COMPACT: usize = WHOLE_SET + 3 * 4;
 
 /// Opcodes of the packages' effects (`is_extended_effect` in WGSL).
 pub(super) const EXTENDED_EFFECTS: Range<u32> = 128..192;
+/// Reserved outside the packages: the last mask operation of a gamma corrected mask, its value
+/// from sRGB to linear (`MASK_SRGB_DECODE_OPCODE` in composite_packages.wgsl, read by
+/// `scalar_filter` in composite.wgsl).
+pub(super) const MASK_SRGB_DECODE_OPCODE: u32 = 192;
 /// P2: point filters and gradients.
 pub(super) const POINT_OPCODES: Range<u32> = 128..144;
 /// P3: stack plumbing and mask effects (soft compare, colour selection output, …).

@@ -31,7 +31,7 @@ fn menu_item(h: &mut Harness<'_, TextureCraftApp>, layer: LayerId, item: &str) {
     let name = h.state().session.doc.project.layers[&layer].name.clone();
     h.get_by_label(&name).click_secondary();
     h.run_steps(3);
-    h.get_all_by_label("Blending options").last().unwrap().click();
+    h.get_all_by_label("Blending options").last().unwrap().hover();
     h.run_steps(3);
     h.get_all_by_label(item).last().unwrap().click();
     h.run_steps(3);
@@ -94,7 +94,7 @@ fn paste_is_disabled_until_something_is_copied() {
     let name = h.state().session.doc.project.layers[&layer].name.clone();
     h.get_by_label(&name).click_secondary();
     h.run_steps(3);
-    h.get_all_by_label("Blending options").last().unwrap().click();
+    h.get_all_by_label("Blending options").last().unwrap().hover();
     h.run_steps(3);
     assert!(h.get_all_by_label("Paste channel blending settings").last().unwrap().accesskit_node().is_disabled(), "nothing copied yet");
     assert!(h.state().ui.blend_clipboard.is_none());

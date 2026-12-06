@@ -64,6 +64,7 @@ mod inactive_set_hint;
 mod instance_properties;
 mod layer_blending_options;
 mod layer_clipboard;
+mod layer_menu;
 mod layer_multi_select;
 mod layer_rename;
 mod layer_toolbar;
