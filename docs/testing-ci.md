@@ -75,7 +75,9 @@ path exercised, observed result and remaining gaps.
 
 For a hot-path change, compare base and branch in `--release` on the same
 workload and hardware. Match the cache state (cold or warm) and confirm
-the outputs agree.
+the outputs agree. Alternate runs and report their spread. When choosing
+between CPU and GPU paths, measure the crossover across input sizes and
+resource states the caller can observe before dispatch. [Routing measurements](optimization-refactor/performance-routing.md)
 
 When a feature would force an accelerated operation back to the CPU, or
 profiling shows a CPU bottleneck with work that can run in parallel,
@@ -121,9 +123,27 @@ composite stages used by the CLI and MCP.
 
 ### Cache effectiveness
 
-When expensive work repeats, compare first use, a warm repeat and an edit
-that invalidates the result. Check output against a fresh computation and
-record elapsed time and bytes retained. [Cache checks](optimization-refactor/optimization-pass.md#exercise-cache-lifetimes) · [TextureCraft replays](optimization-refactor/optimization-verification.md#texturecraft-cache-replays)
+When expensive work repeats, time the same sequence with and without
+reuse where possible. Include the first build, a warm hit, an unrelated
+edit and an edit that invalidates the result. Count rebuilds, record
+retained bytes and check output against fresh computation. If eviction
+matters, revisit an evicted entry. For persistent caches, start with an
+empty application cache, reopen it in a fresh process and record the
+driver cache policy for both runs. [Cache checks](optimization-refactor/optimization-pass.md#exercise-cache-lifetimes) · [TextureCraft replays](optimization-refactor/optimization-verification.md#texturecraft-cache-replays)
+
+### Project size and I/O
+
+Hold the useful work fixed while increasing the amount of unrelated data.
+Count items visited, rebuilt or copied and time until the caller can
+use the result. If a stall occurs during background work, replay the same input
+with the worker idle and busy. Record input-to-visible latency and time
+to full completion. [Project-size replay](optimization-refactor/optimization-verification.md#project-size-and-save-costs)
+
+For open, save or export changes, use identical input bytes, storage and
+cache conditions on both builds. Measure through the promised completion
+point, including file sync and replacement for native project saves.
+Record bytes read and written and peak memory. Reopen the output and
+compare its payloads. [Native save fixture and checksums](optimization-refactor/optimization-verification.md#reproduce-the-native-save-fixture)
 
 ### Memory optimization and leak detection
 

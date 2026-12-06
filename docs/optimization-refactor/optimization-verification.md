@@ -25,7 +25,63 @@ Use the bundled Material Ball, built-in analytic meshes and small project fixtur
 ## Project size and save costs
 
 - **Layer count.** Replay the same dab in a settled 2K project with 8, 16 and 32 hidden fills below the active paint layer. Compare input-to-visible time on the same route and verify the pixels after commit and undo. [2K stroke replay](#first-three-measurements)
-- **Native save.** Save the 138 MiB Material Ball fixture to the same filesystem on both builds. Time through the temporary file's sync and rename, then reopen and compare the archive entries. If memory is the concern, measure cumulative allocations as well as peak memory. [Archive workload](optimization-followthrough.md#large-projects-and-mesh-import) · [Native save path](../../crates/formats/src/project_file/mod.rs)
+- **Native save.** Generate the embedded-resource fixture below and use the same file and filesystem for both builds. The recorded 138 MiB round trip includes CLI startup, opening the archive and saving through the temporary file's sync and rename. Compare the saved payloads after timing. [Archive workload](optimization-followthrough.md#large-projects-and-mesh-import) · [Native save path](../../crates/formats/src/project_file/mod.rs)
+
+### Reproduce the native-save fixture
+
+Run this CPython 3.9+ block from the repository root. It copies the shipped Material Ball and adds eight original 2048 × 2048 RGBA8 images generated from seeds 0 through 7. The two SHA-256 checks identify the source archive and the concatenated pixel rows in seed order. The output ZIP uses fixed timestamps. [Sample provenance](../../assets/samples/README.md)
+
+```python
+import json
+import random
+import struct
+import tempfile
+import zlib
+from hashlib import sha256
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+
+sample = Path("assets/samples/Material Ball.tcraft")
+assert sha256(sample.read_bytes()).hexdigest() == "47f106308c1cb9031b6b77377b936035f41911b42869c64aad78dc137fade18a"
+folder = Path(tempfile.mkdtemp(prefix="texturecraft-save-")).resolve()
+fixture = folder / "resources.tcraft"
+
+def entry(name):
+    info = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    info.create_system = 3
+    return info
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+pixels = sha256()
+with ZipFile(sample) as source, ZipFile(fixture, "x") as target:
+    for name in source.namelist():
+        target.writestr(entry(name), source.read(name), compress_type=ZIP_DEFLATED, compresslevel=1)
+    for seed in range(8):
+        rng = random.Random(seed)
+        encoder = zlib.compressobj(1)
+        png = bytearray(b"\x89PNG\r\n\x1a\n")
+        png.extend(chunk(b"IHDR", struct.pack(">IIBBBBB", 2048, 2048, 8, 6, 0, 0, 0)))
+        for _ in range(2048):
+            row = rng.randbytes(2048 * 4)
+            pixels.update(row)
+            block = encoder.compress(b"\0" + row)
+            if block:
+                png.extend(chunk(b"IDAT", block))
+        png.extend(chunk(b"IDAT", encoder.flush()))
+        png.extend(chunk(b"IEND", b""))
+        target.writestr(entry(f"resources/calibration-{seed}.png"), png, compress_type=ZIP_STORED)
+
+assert pixels.hexdigest() == "bd86466a63007058b6ac93c33823377e51024217dca3f9d78c3f3c2817476e34"
+batch = {"open": str(fixture), "steps": [], "save": str(folder / "saved.tcraft")}
+(folder / "roundtrip.json").write_text(json.dumps(batch), encoding="utf-8")
+print(folder)
+```
+
+The original benchmark recorded 144,579,691 bytes. With CPython 3.14.10 and zlib runtime `1.3.1.zlib-ng`, this recipe reproduces that size with archive SHA-256 `bd3f6a32153d4a501e76cd9302099d94df21d5a7c2fae39d98e1bb6516577b11`. Other compressors can encode the same pixels differently. Reuse the generated file for both builds.
+
+From the printed directory, run each release binary with `texturecraft-cli batch --no-prefs --threads 8 roundtrip.json`. After each run, reopen `resources.tcraft` and `saved.tcraft` as ZIP files. Compare member names and the SHA-256 of the uncompressed contents of all 22 binary entries, excluding `project.json`.
 
 ## TextureCraft cache replays
 
