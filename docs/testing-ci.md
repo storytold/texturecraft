@@ -127,8 +127,9 @@ When expensive work repeats, time the same sequence with and without
 reuse where possible. Include the first build, a warm hit, an unrelated
 edit and an edit that invalidates the result. Count rebuilds, record
 retained bytes and check output against fresh computation. If eviction
-matters, revisit an evicted entry. For persistent caches, verify the chosen
-entry point writes a snapshot into an empty cache and reads it on restart.
+matters, revisit an evicted entry. For persistent caches, start with an
+empty cache and verify that the restarted process restored the saved data
+before it began rebuilding. Record any fallback to an empty cache.
 Hold the driver cache state fixed when measuring application cache reuse.
 [Cache checks](optimization-refactor/optimization-pass.md#exercise-cache-lifetimes) · [TextureCraft replays](optimization-refactor/optimization-verification.md#texturecraft-cache-replays)
 
@@ -143,9 +144,11 @@ to full completion. [Project-size replay](optimization-refactor/optimization-ver
 For open, save or export changes, use identical input bytes, storage and
 cache conditions on both builds. Measure through the promised completion
 point, including file sync and replacement for native project saves.
-Record bytes read and written and peak memory. Reopen the output and
-compare its binary payloads and parsed metadata. Identify any expected
-format migrations or save-time defaults before comparing. [Native save fixture and checksums](optimization-refactor/optimization-verification.md#reproduce-the-native-save-fixture)
+Record bytes read and written and peak memory. For a write, remove the prior
+run's output or restore the workload's starting file. Require a successful
+write before reopening the result. Identify expected format migrations and
+save-time defaults, then compare the binary payloads and parsed metadata.
+[Native save fixture and checksums](optimization-refactor/optimization-verification.md#reproduce-the-native-save-fixture)
 
 ### Memory optimization and leak detection
 

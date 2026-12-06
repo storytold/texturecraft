@@ -29,7 +29,7 @@ Use the bundled Material Ball, built-in analytic meshes and small project fixtur
 
 ### Reproduce the native-save fixture
 
-Run this CPython 3.9+ block from the repository root. It copies the shipped Material Ball and adds eight original 2048 × 2048 RGBA8 images generated from seeds 0 through 7. The two SHA-256 checks identify the source archive and the concatenated pixel rows in seed order. The output ZIP uses fixed timestamps. [Sample provenance](../../assets/samples/README.md)
+Use CPython 3.9+ with assertions enabled for both blocks. Run the first from the repository root. It copies the shipped Material Ball and adds eight original 2048 × 2048 RGBA8 images generated from seeds 0 through 7. The two SHA-256 checks identify the source archive and the concatenated pixel rows in seed order. The output ZIP uses fixed timestamps. [Sample provenance](../../assets/samples/README.md)
 
 ```python
 import json
@@ -81,14 +81,27 @@ print(folder)
 
 The original benchmark recorded 144,579,691 bytes. With CPython 3.14.10 and zlib runtime `1.3.1.zlib-ng`, this recipe reproduces that size with archive SHA-256 `bd3f6a32153d4a501e76cd9302099d94df21d5a7c2fae39d98e1bb6516577b11`. Other compressors can encode the same pixels differently. Reuse the generated file for both builds.
 
-From the printed directory, run each release binary with `texturecraft-cli batch --no-prefs --threads 8 roundtrip.json`. Run this check there after each save. It compares the member names, all 22 binary payloads and the parsed project metadata. The save fills in one display setting and four defaults for each of the sample's two texture sets. Apply those defaults to the source before comparing. Object key order and whitespace may vary. Layer order, IDs and settings must match. [Project defaults](../../crates/core/src/project.rs) · [Bake sync defaults](../../crates/core/src/bake/bake_sync.rs)
+In the printed scratch directory, set `TC_BENCH_CLI` to the absolute path of the baseline release executable and run the next block. Then set it to the candidate executable and run the whole block again. Each run removes the previous output, requires a successful CLI exit and opens the newly written archive. Only the CLI run is timed.
+
+Compare the member names, all 22 binary payloads and the parsed project metadata. The save fills in one display setting and four defaults for each of the sample's two texture sets. Apply those defaults to the source before comparing. Object key order and whitespace may vary. Layer order, IDs and settings must match. [Project defaults](../../crates/core/src/project.rs) · [Bake sync defaults](../../crates/core/src/bake/bake_sync.rs)
 
 ```python
 import json
+import os
+import subprocess
 from hashlib import sha256
+from pathlib import Path
+from time import perf_counter
 from zipfile import ZipFile
 
-with ZipFile("resources.tcraft") as source, ZipFile("saved.tcraft") as saved:
+cli = os.environ["TC_BENCH_CLI"]
+output = Path("saved.tcraft")
+output.unlink(missing_ok=True)
+start = perf_counter()
+subprocess.run([cli, "batch", "--no-prefs", "--threads", "8", "roundtrip.json"], check=True)
+elapsed = perf_counter() - start
+
+with ZipFile("resources.tcraft") as source, ZipFile(output) as saved:
     assert sorted(saved.namelist()) == sorted(source.namelist()), "archive members changed"
     for name in source.namelist():
         if name != "project.json":
@@ -106,18 +119,35 @@ for texture_set in expected["texture_sets"]:
         "maps": ["Normal", "WorldNormal", "Id", "AmbientOcclusion", "Curvature", "Position", "Thickness", "Height", "BentNormal", "Opacity"],
     })
 assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True), "project.json changed"
+print(f"Verified save in {elapsed:.3f} s")
 ```
 
 ## TextureCraft cache replays
 
 - **Layer reuse.** On a build with GPU layer caching, paint above a blurred layer on an 8K sphere, edit the lower blur, then undo. Count pages reused or rebuilt, time the first correct frame and compare it with a fresh composite. Vangel observed four upper-layer edits retaining all 4,096 ready pages. [CPU cache reference](../../crates/compose/tests/it/cache_and_instances.rs) · [Layer-cache measurements in #1002](https://github.com/storytold/texturecraft/pull/1002)
-- **Pipeline reuse after restart.** Use the release compositor benchmark on a Vulkan adapter with pipeline cache support. It opens the same disk cache as the desktop app and supplies it to each timed pipeline creation. Set `TC_BENCH_PIPELINE_CACHE` to the absolute path of an empty scratch directory. Run the command twice in separate processes with the same directory, binary and adapter. Give both runs the same initial driver cache state or disable the driver's disk cache for both (`__GL_SHADER_DISK_CACHE=0` on NVIDIA). [Benchmark](../../crates/render/src/composite_pipeline/mod.rs) · [Desktop cache setup](../../crates/ui-egui/src/shader_compile_notice.rs)
+- **Pipeline reuse after restart.** Use the release compositor benchmark on a Vulkan adapter with pipeline cache support. It opens the desktop compositor's disk cache and supplies it to each timed pipeline creation. Set `TC_BENCH_PIPELINE_CACHE` to the absolute path of a private, empty scratch directory. Give each process the same initial driver cache state or disable the driver's disk cache for all runs (`__GL_SHADER_DISK_CACHE=0` on NVIDIA). [Benchmark](../../crates/render/src/composite_pipeline/mod.rs) · [Desktop cache setup](../../crates/ui-egui/src/shader_compile_notice.rs)
+
+In the verification checkout, insert this diagnostic immediately before the final `Some(Self { ... })` in `DiskPipelineCache::open`, after it handles validation errors. Here `snapshot` holds the checksum-validated payload from the file this process read. `cache` is the handle the benchmark will use, including when the driver falls back to an empty cache. The comparison runs before the first timed pipeline creation. [Disk cache open and fallback](../../crates/render/src/pipeline_cache/disk_pipeline_cache.rs)
+
+```rust
+#[cfg(test)]
+if app_version == "bench" {
+    let live = cache.get_data();
+    let matches = snapshot.is_some() && live.as_deref() == snapshot;
+    eprintln!(
+        "CACHE {} saved={:?} live={:?} matches={matches}",
+        path.display(), snapshot.map(|bytes| bytes.len()), live.as_ref().map(Vec::len)
+    );
+}
+```
+
+Run the command once to populate the directory and record the snapshot's path and SHA-256. Verify the digest before starting the second process in the same directory, with no other writers. Run a third process with a new empty directory as a control. Use the same instrumented release build and adapter for all three.
 
 ```sh
 cargo test --locked -p texturecraft-render --release --lib -- --ignored --exact gpu_composite::pipelines::tests::bench_cold_pipeline_compile --nocapture
 ```
 
-Both runs must print the same Vulkan adapter and `app pipeline cache: true`. Verify that the cold run wrote a `.bin` snapshot and that the restart read that file. A file-access trace such as Process Monitor on Windows or `strace` on Linux can show the read in a separate untimed replay. Run `a_saved_cache_comes_back_on_the_next_open` on the same adapter to check that compiled data survives reopening. If the driver exports no pipeline payload, record file reopening only. Compare matching `COMPILE` lines and `TOTAL pipeline compiles` with a fresh empty-directory control before attributing a speedup to the application cache. [Cache reopen test](../../crates/render/src/pipeline_cache/disk_pipeline_cache.rs)
+Record the `ADAPTER` and `CACHE` lines for all three processes. The empty runs should show `saved=None` and establish the live byte count of a fresh cache. Count the restart as verified only if its path matches the cold snapshot, `matches=true` and its live payload is larger than both empty controls. That proves the returned handle held the saved, nonempty payload before the benchmark compiled anything with it. If the driver cannot export comparable bytes, or any check fails, record snapshot acceptance as unverified. Compare matching `COMPILE` lines and `TOTAL pipeline compiles` to quantify the effect of verified reuse.
 
 The 128 × 128 CLI render that took 0.83 s cold and 0.28 s after restart used the cache-enabled headless path in #1004. Those figures measure CLI launch through PNG output on that revision. [Headless cache setup in #1004](https://github.com/storytold/texturecraft/blob/7be8c12c8648424a8cbe4f1d21797511395ed899/crates/render/src/headless.rs#L159-L182) · [Reported CLI measurements](https://github.com/storytold/texturecraft/pull/1004)
 
