@@ -380,9 +380,11 @@ impl TextureSet {
         self.channels.iter().map(|(c, _)| *c).collect()
     }
 
-    /// Channels the viewport can display individually, in texture-set order.
+    /// Channels the viewport can display individually: shaded channels first, then unshaded ones, each in texture-set order.
     pub fn viewport_channels(&self) -> impl Iterator<Item = Channel> + '_ {
-        self.channels.iter().map(|(channel, _)| *channel).filter(|channel| channel.is_shaded())
+        let shaded = self.channels.iter().map(|(channel, _)| *channel).filter(|channel| channel.is_shaded());
+        let unshaded = self.channels.iter().map(|(channel, _)| *channel).filter(|channel| !channel.is_shaded());
+        shaded.chain(unshaded)
     }
 
     /// The channels with the formats they are stored in (8-bit ones read as 16-bit without `format_precision`)
@@ -1429,6 +1431,29 @@ mod tests {
         // The same size both ways is stored as square
         p.texture_sets[0].set_size(512, 512);
         assert_eq!(p.texture_sets[0].resolution_height, None);
+    }
+
+    #[test]
+    fn viewport_channels_lists_shaded_then_unshaded_in_set_order() {
+        let mut set = TextureSet::new("a", 0, 256);
+        set.add_channel(Channel::User2);
+        set.add_channel(Channel::User0);
+        set.add_channel(Channel::Diffuse);
+
+        let listed: Vec<Channel> = set.viewport_channels().collect();
+        let shaded_count = listed.iter().filter(|channel| channel.is_shaded()).count();
+        assert_eq!(shaded_count, Channel::DEFAULT_SET.len());
+        assert!(listed[..shaded_count].iter().all(|channel| channel.is_shaded()));
+        assert_eq!(&listed[shaded_count..], &[Channel::Diffuse, Channel::User0, Channel::User2]);
+
+        // Even an out-of-order loaded set yields shaded channels first, then unshaded ones, keeping each group's order
+        set.channels = vec![
+            (Channel::User2, ChannelFormat::L8),
+            (Channel::Roughness, ChannelFormat::L8),
+            (Channel::User0, ChannelFormat::L8),
+            (Channel::BaseColor, ChannelFormat::Srgb8),
+        ];
+        assert_eq!(set.viewport_channels().collect::<Vec<_>>(), vec![Channel::Roughness, Channel::BaseColor, Channel::User2, Channel::User0]);
     }
 
     #[test]

@@ -51,6 +51,8 @@ pub enum AuxView {
     QuickMask,
     /// The project image of the view picker's "Other..." (`Session::view_image`)
     Image,
+    /// An unshaded channel composited on the CPU and shown unlit through the aux texture
+    Channel(Channel),
     /// The image a color selection reads as its ID mask on its texture set, the ID mesh map on the others (its pick mode)
     IdMask(LayerId),
 }
@@ -1297,6 +1299,21 @@ impl GpuLink {
                     self.aux.insert(texture_set, ("image".into(), 0));
                 }
             }
+            Some(AuxView::Channel(channel)) => {
+                for (texture_set, cache) in session.caches.iter().enumerate() {
+                    let has_channel = session.doc.project.texture_sets.get(texture_set).is_some_and(|set| set.has_channel(channel));
+                    let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
+                    let key = (format!("channel{}:{has_channel}", channel.index()), if has_channel { cache.revision } else { 0 });
+                    if self.aux.get(&texture_set) == Some(&key) {
+                        continue;
+                    }
+
+                    if let Some(rgba) = session.channel_view_rgba(texture_set, channel, extent) {
+                        out.aux.push((texture_set, extent, rgba));
+                        self.aux.insert(texture_set, key);
+                    }
+                }
+            }
             Some(AuxView::QuickMask) => {
                 for texture_set in 0..session.caches.len() {
                     let Some(cache) = session.caches.get(texture_set) else { continue };
@@ -1864,6 +1881,29 @@ pub(crate) mod tests {
         let out = gpu.sync(&mut s, Some(AuxView::Mask(layer)), None, 0, 0.0);
         assert_eq!(out.aux.len(), 1, "re-enabling the mask uploads its values again");
         assert!(out.aux[0].2.chunks(4).any(|pixel| pixel != MASK_VIEW_BLANK));
+    }
+
+    #[test]
+    fn the_unshaded_channel_view_uploads_and_refreshes_on_edits() {
+        let mut gpu = link();
+        let mut s = session(false);
+        execute(&mut s, "textureSet.channel.add", &json!({"channel": "user0"})).unwrap();
+        execute(&mut s, "viewport.view", &json!({"mode": "user0"})).unwrap();
+        s.update();
+
+        let first = gpu.sync(&mut s, Some(AuxView::Channel(Channel::User0)), None, 0, 0.0);
+        assert_eq!(first.aux.len(), 1);
+        assert!(first.aux[0].2.as_chunks::<4>().0.iter().all(|pixel| *pixel == [0, 0, 0, 255]));
+        drop(first);
+
+        assert!(gpu.sync(&mut s, Some(AuxView::Channel(Channel::User0)), None, 0, 0.0).aux.is_empty(), "unchanged view reuses upload");
+
+        execute(&mut s, "layer.add.fill", &json!({})).unwrap();
+        execute(&mut s, "layer.fill.set", &json!({"channel": "user0", "value": 0.75})).unwrap();
+        s.update();
+        let updated = gpu.sync(&mut s, Some(AuxView::Channel(Channel::User0)), None, 0, 0.0);
+        assert_eq!(updated.aux.len(), 1, "editing the channel refreshes the aux upload");
+        assert!(updated.aux[0].2.as_chunks::<4>().0.iter().any(|pixel| pixel[0] > 180 && pixel[0] == pixel[1] && pixel[1] == pixel[2]));
     }
 
     #[test]

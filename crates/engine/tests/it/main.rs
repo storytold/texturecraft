@@ -91,5 +91,6 @@ mod tools;
 mod udim;
 mod undo_mask_then_stroke;
 mod usd_asset;
+mod user_channel_view;
 mod user_smart_mask;
 mod uv_strokes;

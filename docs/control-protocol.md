@@ -844,10 +844,12 @@ tracers and F0 map export. Path-traced transmission uses its own Fresnel calcula
 interfaces. The setting defaults to false and is saved with the project and its templates.
 
 `viewport.view {mode: "image", image: <image resource>}` shows a project image as it is, stretched over
-the UV square, on the mesh and in the 2D view (the view picker's "Other..."). `display.set {soloUnlit}`
+the UV square, on the mesh and in the 2D view (the view picker's "Other..."). `viewport.view {mode: <channel id>}`
+accepts any shaded channel id, or any unshaded channel (such as `user0`..`user31` or `diffuse`) present in the active
+texture set, shown unlit. `display.set {soloUnlit}`
 (default true) says whether a single-channel view is flat; off, Base color, Metallic, Roughness, Normal
 and Height are shaded on a lit neutral material in the 3D view. `viewport.nextChannel` and
-`viewport.previousChannel` (C, Shift+C) visit the set's channels, then "Normal+height+mesh", and wrap.
+`viewport.previousChannel` (C, Shift+C) visit the set's channels (shaded, then unshaded), then "Normal+height+mesh", and wrap.
 
 `viewport.view {mode: "normalHeightMesh"}` is the combined "Normal+height+mesh" view: the surface normal
 the shading uses (mesh normal, Height channel slope and Normal channel), unlit; the 2D view shows its
