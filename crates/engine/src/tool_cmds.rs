@@ -80,7 +80,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Stencil",
             [],
             None,
-            "{image?: resource name, center?: [x,y] NDC, scale?: 0.01..10, rotation?: degrees, tile?, opacity?, clear?: bool}",
+            "{image?: resource name, center?: [x,y] NDC, scale?: 0.01..10, rotation?: degrees, tile?: none|horizontal|vertical|both, opacity?, clear?: bool}",
             always,
             stencil
         ),
@@ -506,8 +506,8 @@ fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
     if let Some(rotation) = f32p(params, "rotation") {
         stencil_state.rotation = rotation.rem_euclid(360.0);
     }
-    if let Some(tile) = boolp(params, "tile") {
-        stencil_state.tile = tile;
+    if let Some(tile_value) = params.get("tile").filter(|value| !value.is_null()) {
+        stencil_state.tile = parse_stencil_tile(tile_value)?;
     }
     if let Some(opacity) = f32p(params, "opacity") {
         stencil_state.opacity = opacity.clamp(0.0, 1.0);
@@ -515,6 +515,16 @@ fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
 
     session.revision = session.revision.wrapping_add(1);
     Ok(serde_json::to_value(&session.tool.stencil).unwrap_or(Value::Null))
+}
+
+fn parse_stencil_tile(value: &Value) -> Result<crate::StencilTile> {
+    match value {
+        Value::Bool(tile) => Ok(crate::StencilTile::from_bool(*tile)),
+        Value::String(name) => {
+            crate::StencilTile::parse(name).ok_or_else(|| bad("tool.stencil", format!("unknown tiling mode `{name}` (none, horizontal, vertical or both)")))
+        }
+        _ => Err(bad("tool.stencil", "`tile` must be none, horizontal, vertical, both or a boolean")),
+    }
 }
 
 /// A `[a, b]` param of two finite numbers.

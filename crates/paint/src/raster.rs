@@ -1498,7 +1498,7 @@ mod tests {
                 center: [0.0; 2],
                 half: [1.0; 2],
                 rotation: 0.0,
-                tile: true,
+                tile: texturecraft_compose::StencilTile::Both,
                 colors: true,
                 surface_samples: None,
             };

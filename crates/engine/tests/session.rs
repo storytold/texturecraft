@@ -1707,9 +1707,12 @@ fn resetting_a_stencil_puts_back_its_placement_only() {
     stencil.scale = 2.0;
     stencil.rotation = 30.0;
     stencil.opacity = 0.9;
-    stencil.tile = true;
+    stencil.tile = texturecraft_engine::StencilTile::Horizontal;
     stencil.reset_placement();
-    assert_eq!((stencil.center, stencil.scale, stencil.rotation, stencil.opacity, stencil.tile), ([0.0, 0.0], 0.8, 0.0, 0.9, true));
+    assert_eq!(
+        (stencil.center, stencil.scale, stencil.rotation, stencil.opacity, stencil.tile),
+        ([0.0, 0.0], 0.8, 0.0, 0.9, texturecraft_engine::StencilTile::Horizontal),
+    );
 }
 
 #[test]
