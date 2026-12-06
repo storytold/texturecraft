@@ -74,8 +74,6 @@ pub struct Mesh {
 const QUAD_FIRST_MARK: u8 = 0b100;
 const QUAD_SECOND_MARK: u8 = 0b001;
 
-/// Hard cap on mesh size accepted from files (triangles).
-pub const MAX_TRIANGLES: usize = 20_000_000;
 /// Largest UV coordinate a mesh may carry (UDIM tiles stop at 10 columns; this is far beyond any
 /// real layout). Texel lookups turn UVs into integers, which a UV like 1e30 would overflow.
 pub const MAX_UV: f32 = 1.0e6;
@@ -94,6 +92,7 @@ impl Mesh {
         if self.positions.is_empty() {
             return (Vec3::ZERO, Vec3::ZERO);
         }
+
         self.positions.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
     }
 
@@ -205,13 +204,14 @@ impl Mesh {
 
     /// Material of triangle `t`.
     pub fn material_of(&self, t: usize) -> Option<usize> {
-        let idx = (t * 3) as u32;
-        self.submeshes.iter().find(|s| idx >= s.start && idx < s.start.saturating_add(s.count)).map(|s| s.material)
+        // Compared as usize like `triangles_of`, so a range that ends past u32::MAX keeps its triangles
+        let offset = t.checked_mul(3)?;
+        self.submeshes.iter().find(|s| offset >= s.start as usize && offset - (s.start as usize) < s.count as usize).map(|s| s.material)
     }
 
     /// Triangle index range belonging to material `m` (all submeshes of that material).
     pub fn triangles_of(&self, m: usize) -> impl Iterator<Item = usize> + '_ {
-        self.submeshes.iter().filter(move |s| s.material == m).flat_map(|s| (s.start / 3) as usize..((s.start + s.count) / 3) as usize)
+        self.submeshes.iter().filter(move |s| s.material == m).flat_map(|s| s.start as usize / 3..(s.start as usize + s.count as usize) / 3)
     }
 
     /// Check that attribute arrays agree and every index is in range.
@@ -226,32 +226,42 @@ impl Mesh {
                 self.tangents.len()
             )));
         }
+
         if !self.colors.is_empty() && self.colors.len() != n {
             return Err(GeomError::Invalid(format!("{} vertex colors for {n} vertices", self.colors.len())));
         }
+
         if !self.indices.len().is_multiple_of(3) {
             return Err(GeomError::Invalid("index count is not a multiple of 3".into()));
         }
-        if self.triangle_count() > MAX_TRIANGLES {
-            return Err(GeomError::Invalid(format!("mesh has more than {MAX_TRIANGLES} triangles")));
+
+        // Triangle numbers are u32 with the largest marking "no triangle"
+        if self.triangle_count() >= crate::NO_TRI as usize {
+            return Err(GeomError::Invalid(format!("mesh has {} triangles, more than a triangle number can hold", self.triangle_count())));
         }
+
         if let Some(bad) = self.indices.iter().find(|i| **i as usize >= n) {
             return Err(GeomError::Invalid(format!("index {bad} out of range ({n} vertices)")));
         }
+
         if self.positions.iter().any(|p| !p.is_finite()) {
             return Err(GeomError::Invalid("mesh has non-finite positions".into()));
         }
+
         if self.normals.iter().any(|n| !n.is_finite()) {
             return Err(GeomError::Invalid("mesh has non-finite normals".into()));
         }
+
         if self.uvs.iter().any(|uv| !uv.is_finite() || uv.x.abs() > MAX_UV || uv.y.abs() > MAX_UV) {
             return Err(GeomError::Invalid(format!("mesh has non-finite UVs or UVs beyond ±{MAX_UV}")));
         }
+
         for s in &self.submeshes {
             if s.start as usize + s.count as usize > self.indices.len() || s.material >= self.materials.len().max(1) {
                 return Err(GeomError::Invalid(format!("submesh {} is out of range", s.name)));
             }
         }
+
         Ok(())
     }
 
@@ -326,6 +336,7 @@ impl Mesh {
         if !self.diagonals.contains(&QUAD_FIRST_MARK) || !(0..triangles).any(|t| self.quad_at(t).is_some()) {
             return Vec::new();
         }
+
         let mut faces = Vec::with_capacity(triangles);
         let mut t = 0;
         while t < triangles {
@@ -334,6 +345,7 @@ impl Mesh {
                 t += 2;
                 continue;
             }
+
             let c = |k: usize| self.indices.get(t * 3 + k).copied().unwrap_or(0);
             faces.push(TangentFace { corners: [c(0), c(1), c(2), 0], count: 3 });
             t += 1;
@@ -350,15 +362,18 @@ impl Mesh {
         if self.diagonals.get(t).copied()? != QUAD_FIRST_MARK || self.diagonals.get(t + 1).copied()? != QUAD_SECOND_MARK {
             return None;
         }
+
         let a = self.indices.get(t * 3..t * 3 + 3)?;
         let b = self.indices.get(t * 3 + 3..t * 3 + 6)?;
         if a[0] != b[0] || a[2] != b[1] {
             return None;
         }
+
         let corners = [a[0], a[1], a[2], b[2]];
         if (1..4).any(|i| corners[..i].contains(&corners[i])) {
             return None;
         }
+
         let point = |c: usize| self.positions.get(corners[c] as usize).copied();
         let (p0, p1, p2, p3) = (point(0)?, point(1)?, point(2)?, point(3)?);
         let points = [p0, p1, p2, p3];
@@ -367,6 +382,7 @@ impl Mesh {
         if (1..4).any(|i| points[..i].contains(&points[i])) {
             return None;
         }
+
         let area = |p: Vec3, q: Vec3, r: Vec3| (q - p).cross(r - p).length_squared() > 0.0;
         if area(p0, p1, p2) && area(p0, p2, p3) && corners.iter().all(|&c| self.uvs.get(c as usize).is_some_and(|uv| uv.is_finite())) {
             Some(corners)
@@ -529,8 +545,25 @@ impl Mesh {
         i
     }
 
+    /// [`Mesh::append`] that refuses, changing nothing, when the vertices or indices together are
+    /// more than `u32` indices and submesh offsets can address
+    pub fn try_append(&mut self, other: &Mesh) -> Result<()> {
+        let addressable = |held: usize, added: usize| held.checked_add(added).is_some_and(|total| u32::try_from(total).is_ok());
+        if !addressable(self.positions.len(), other.positions.len()) || !addressable(self.indices.len(), other.indices.len()) {
+            return Err(GeomError::Invalid(format!(
+                "{} more vertices and {} more indices are more than one mesh can address",
+                other.positions.len(),
+                other.indices.len()
+            )));
+        }
+
+        self.append(other);
+        Ok(())
+    }
+
     /// Append `other`, offsetting indices; its submeshes keep their material indices shifted by
-    /// this mesh's material count.
+    /// this mesh's material count. Both together must stay addressable by `u32` (see
+    /// [`Mesh::try_append`] for meshes from files).
     pub fn append(&mut self, other: &Mesh) {
         let base = self.positions.len() as u32;
         let ibase = self.indices.len() as u32;
@@ -573,7 +606,8 @@ impl Mesh {
         if let Some(bad) = indices.iter().find(|&&i| i as usize >= positions.len()) {
             return Err(GeomError::Invalid(format!("index {bad} out of range ({} vertices)", positions.len())));
         }
-        let count = indices.len() as u32;
+
+        let count = u32::try_from(indices.len()).map_err(|_| GeomError::Invalid(format!("{} indices, more than a submesh can hold", indices.len())))?;
         let mut m = Mesh {
             normals: normals.unwrap_or_default(),
             uvs,
@@ -590,6 +624,7 @@ impl Mesh {
         }
         m.compute_tangents();
         m.validate()?;
+
         Ok(m)
     }
 }
@@ -620,21 +655,26 @@ impl mikktspace::Geometry for Mikk<'_> {
     fn num_faces(&self) -> usize {
         if self.faces.is_empty() { self.mesh.indices.len() / 3 } else { self.faces.len() }
     }
+
     fn num_vertices_of_face(&self, face: usize) -> usize {
         self.faces.get(face).map_or(3, |f| f.count)
     }
+
     fn position(&self, face: usize, vert: usize) -> [f32; 3] {
         self.mesh.positions.get(self.vi(face, vert)).copied().unwrap_or_default().to_array()
     }
+
     fn normal(&self, face: usize, vert: usize) -> [f32; 3] {
         self.mesh.normals.get(self.vi(face, vert)).copied().unwrap_or(Vec3::Y).to_array()
     }
+
     fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
         // MikkTSpace expects OpenGL texture coordinates (v up); our UVs are glTF (v down). With
         // v flipped, the bitangent `cross(N, T) * w` points up the image, as glTF requires.
         let uv = self.mesh.uvs.get(self.vi(face, vert)).copied().unwrap_or_default();
         [uv.x, 1.0 - uv.y]
     }
+
     fn set_tangent_encoded(&mut self, tangent: [f32; 4], face: usize, vert: usize) {
         let i = self.vi(face, vert);
         if let Some(t) = self.mesh.tangents.get_mut(i) {
@@ -680,8 +720,23 @@ mod tests {
         for t in &m.tangents {
             assert!((t.truncate() - Vec3::X).length() < 1e-4, "{t:?}");
         }
+
         assert_eq!(m.material_of(1), Some(0));
         assert_eq!(m.triangles_of(0).collect::<Vec<_>>(), vec![0, 1]);
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn material_of_finds_triangles_of_a_range_that_ends_past_u32_max() {
+        let submesh = |material, start, count| SubMesh { name: String::new(), material, start, count };
+        let near_end = u32::MAX - 3;
+        let mesh = Mesh { submeshes: vec![submesh(1, 0, 3), submesh(5, near_end, 9)], ..Mesh::default() };
+        let first_triangle = near_end as usize / 3;
+
+        // The third triangle starts past u32::MAX and must not wrap onto the first submesh
+        assert_eq!([0, 1, 2].map(|i| mesh.material_of(first_triangle + i)), [Some(5); 3]);
+        assert_eq!(mesh.material_of(first_triangle + 3), None);
+        assert_eq!(mesh.material_of(0), Some(1));
     }
 
     #[test]
@@ -803,18 +858,23 @@ mod tests {
         fn num_faces(&self) -> usize {
             1
         }
+
         fn num_vertices_of_face(&self, _face: usize) -> usize {
             4
         }
+
         fn position(&self, _face: usize, vert: usize) -> [f32; 3] {
             self.mesh.positions[vert].to_array()
         }
+
         fn normal(&self, _face: usize, vert: usize) -> [f32; 3] {
             self.mesh.normals[vert].to_array()
         }
+
         fn tex_coord(&self, _face: usize, vert: usize) -> [f32; 2] {
             [self.mesh.uvs[vert].x, 1.0 - self.mesh.uvs[vert].y]
         }
+
         fn set_tangent_encoded(&mut self, tangent: [f32; 4], _face: usize, vert: usize) {
             self.out[vert] = Vec4::from_array(tangent);
         }

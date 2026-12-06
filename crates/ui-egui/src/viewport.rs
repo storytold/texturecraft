@@ -97,6 +97,8 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
         });
     app.ui.bake_paint_brush.on = bake_painting;
 
+    app.shader_compile = crate::shader_compile_notice::current(app);
+
     if !app.ui.hide_ui {
         crate::toolbar::paint_bar(app, ui);
     }
@@ -170,6 +172,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     sync.finish(app, ui, aux_view);
+    crate::shader_compile_notice::show(app, ui, full);
     crate::properties_popup::show(app, ui.ctx());
     crate::layer_pick_list::show(app, ui.ctx());
 
@@ -504,6 +507,7 @@ impl PendingSync {
             .zip(app.session.caches.get(app.session.ts()))
             .map(|(size, cache)| visible_uv_bounds(size, cache.size, app.ui.uv_zoom, app.ui.uv_pan, app.ui.uv_rotation));
         gpu.prefer_gpu_layers = app.ui.prefs.gpu_compositing;
+        gpu.memory_budget_mb = app.ui.prefs.gpu_memory_budget_mb;
         gpu.material_start_preview = app.ui.prefs.material_start_preview;
         let scene = gpu.sync_view(
             &mut app.session,
@@ -1465,6 +1469,7 @@ fn path_hit(app: &TextureCraftApp, ui: &Ui, (rect, uv): (Rect, bool), at: Pos2, 
         if let Some(i) = path.points.iter().position(|p| show(app, *p).is_some_and(|s| s.distance(at) < HANDLE_GRAB)) {
             return PathHit::Point(i);
         }
+
         if let Some((i, on)) = segment_near(&curve_on_screen(app, ui, (rect, uv, false), path, path.editing, show), at) {
             return PathHit::Curve(i, on);
         }
@@ -2652,6 +2657,7 @@ fn bake_paint_input(app: &mut TextureCraftApp, ui: &Ui, resp: &egui::Response, t
     if !(started || resp.dragged_by(PointerButton::Primary)) {
         return;
     }
+
     let Some(p) = resp.interact_pointer_pos() else { return };
     let uv = to_uv(p);
     let previous: Option<[f32; 2]> = if started { None } else { ui.data(|d| d.get_temp(last)) };

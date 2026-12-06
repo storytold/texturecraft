@@ -8,7 +8,7 @@ use crate::TextureCraftApp;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::file_dialogs::{Bound, FileDialog};
 use crate::i18n::{LANGUAGES, SYSTEM_LANGUAGE, n_, tr, trf};
-use crate::state::{CAMERA_SPEED_RANGE, LibraryLocation, MAX_RECENT_PROJECTS, Prefs};
+use crate::state::{CAMERA_SPEED_RANGE, LibraryLocation, Prefs};
 use crate::theme::{Tokens, caption};
 use crate::unavailable::NOT_AVAILABLE;
 use crate::widgets::icon_button;
@@ -33,6 +33,9 @@ pub const DEFAULT_LIBRARY_NOTE: &str = n_("Cannot remove the default library.");
 pub const GPU_RAYTRACING_UNAVAILABLE: &str = n_("GPU raytracing not available for your hardware.");
 /// The footer's text while two shortcuts share a key combination.
 pub const SHORTCUT_ERRORS: &str = n_("One or several errors have been found in Shortcuts settings");
+
+/// MiB per point of dragging the cache budget
+const CACHE_BUDGET_DRAG_SPEED: f64 = 8.0;
 
 /// The width of the left column of a row and of a page's controls.
 const LABEL_WIDTH: f32 = 176.0;
@@ -204,6 +207,7 @@ fn apply_agent_settings(app: &mut TextureCraftApp, draft: &SettingsDraft) {
     if &next == agents.settings() {
         return;
     }
+
     if let Err(error) = agents.set(next) {
         app.toast(trf("The AI agent settings were not saved: {error}", &[("error", &error)]), true);
     }
@@ -294,6 +298,9 @@ fn page_button(ui: &mut Ui, page: SettingsPage, selected: bool, warn: bool) -> R
 fn not_available(response: Response) -> Response {
     response.on_disabled_hover_text(tr(NOT_AVAILABLE))
 }
+
+/// The GPU memory budget a user starts from when turning Auto off
+const CHOSEN_GPU_MEMORY_START_MB: u32 = 4096;
 
 /// A row of a section: `label` on the left, `control` beside it.
 fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui, egui::Id) -> R) -> R {
@@ -395,7 +402,7 @@ fn general(
     #[cfg(not(target_arch = "wasm32"))] (available_cores, available_ram_bytes): (u32, u64),
     #[cfg(not(target_arch = "wasm32"))] pick: &mut Option<SettingsFolder>,
 ) {
-    let tk = Tokens::get(ui.ctx());
+    let tokens = Tokens::get(ui.ctx());
     section(ui, n_("INTERFACE OPTIONS"));
     row(ui, tr("Language"), |ui, label| {
         let selected = if prefs.language == SYSTEM_LANGUAGE {
@@ -459,9 +466,26 @@ fn general(
             .on_hover_text(tr("GPU uses the CPU on unsupported devices or layer stacks. CPU forces software composition."));
     });
 
+    row(ui, tr("GPU memory budget"), |ui, label| {
+        let mut automatic = prefs.gpu_memory_budget_mb == 0;
+        let toggle = ui.checkbox(&mut automatic, tr("Auto"));
+        toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, toggle.enabled(), automatic, tr("Auto GPU memory budget")));
+        toggle.on_hover_text(tr(
+            "How much GPU memory cached layer inputs (baked maps, images, Micro Details) may hold. Auto keeps them until the GPU refuses more memory (on Direct3D 12, and on Vulkan with memory budget support, at 90% of the system's GPU memory budget; elsewhere when an allocation fails), then frees them and composites again on the GPU. A number in megabytes frees those of the least recently used other texture sets once they hold that much; the texture set being composited keeps its own, so on its own it can hold more.",
+        ));
+        prefs.gpu_memory_budget_mb = match (automatic, prefs.gpu_memory_budget_mb) {
+            (true, _) => 0,
+            (false, 0) => CHOSEN_GPU_MEMORY_START_MB,
+            (false, chosen) => chosen,
+        };
+        if !automatic {
+            ui.add(egui::DragValue::new(&mut prefs.gpu_memory_budget_mb).range(1..=u32::MAX).suffix(" MB")).labelled_by(label);
+        }
+    });
+
     row(ui, tr("Low-resolution material preview"), |ui, label| {
         ui.checkbox(&mut prefs.material_start_preview, "").labelled_by(label).on_hover_text(tr(
-            "Show a quick preview while detailed CPU tiles are prepared after opening or resizing. Sets composited on the GPU skip it. Turn off to see the finished tiles as they arrive.",
+            "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives.",
         ));
     });
 
@@ -516,7 +540,7 @@ fn general(
     if !gpu_raytracing_enabled {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
-            ui.label(RichText::new(tr(GPU_RAYTRACING_UNAVAILABLE)).color(tk.danger));
+            ui.label(RichText::new(tr(GPU_RAYTRACING_UNAVAILABLE)).color(tokens.danger));
         });
     }
 
@@ -546,14 +570,46 @@ fn general(
     });
 
     #[cfg(not(target_arch = "wasm32"))]
-    ui.small(tr("The local cache directory is saved for future use."));
+    ui.small(tr("Cooked material maps and packages for MaterialCraft go to its work folder."));
 
     row(ui, tr("Local cache budget (in MB)"), |ui, label| {
-        let mut budget = 4000_u32;
         ui.spacing_mut().item_spacing.x = 2.0;
-        not_available(ui.add_enabled(false, egui::Button::new("−").frame(false)));
-        not_available(ui.add_enabled(false, egui::Button::new("+").frame(false)));
-        not_available(ui.add_enabled(false, egui::DragValue::new(&mut budget))).labelled_by(label);
+
+        // − halves the cap and goes back to Auto below 1 MB; + doubles it, starting from what the caches hold now
+        let smaller = ui.add(egui::Button::new("−").frame(false)).on_hover_text(tr("Smaller cache budget"));
+        let name = format!("−, {}", tr("Smaller cache budget"));
+        smaller.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if smaller.clicked() {
+            prefs.cache_budget_mib = prefs.cache_budget_mib.map(|mib| mib / 2).filter(|&mib| mib > 0);
+        }
+        let larger = ui.add(egui::Button::new("+").frame(false)).on_hover_text(tr("Larger cache budget"));
+        let name = format!("+, {}", tr("Larger cache budget"));
+        larger.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if larger.clicked() {
+            let held_mib = texturecraft_engine::compose::cache_budget::ledger().held_bytes().div_ceil(1 << 20);
+            let held_mib = u32::try_from(held_mib).unwrap_or(u32::MAX).max(1);
+
+            // A saved 0 is Auto too
+            prefs.cache_budget_mib = Some(prefs.cache_budget_mib.filter(|&mib| mib > 0).map_or(held_mib, |mib| mib.saturating_mul(2)));
+        }
+
+        // 0 shows and types as Auto: no cap
+        let mut mib = prefs.cache_budget_mib.unwrap_or(0);
+        let auto = tr("Auto");
+        let changed = ui
+            .add(
+                egui::DragValue::new(&mut mib)
+                    .range(0..=u32::MAX)
+                    .speed(CACHE_BUDGET_DRAG_SPEED)
+                    .custom_formatter(move |value, _| if value < 1.0 { auto.to_owned() } else { format!("{value:.0}") })
+                    .custom_parser(move |text| if text.trim().eq_ignore_ascii_case(auto) { Some(0.0) } else { text.trim().parse().ok() }),
+            )
+            .labelled_by(label)
+            .on_hover_text(tr("Memory for maps TextureCraft can rebuild: generator fields, curvature and micro details, layers below the painted one, path tiles and thumbnails. On Auto they are kept while the system has memory to spare and the least recently used go first when it gets tight or they pass Max RAM for file work. A number caps them in MB as well."))
+            .changed();
+        if changed {
+            prefs.cache_budget_mib = (mib > 0).then_some(mib);
+        }
     });
     row(ui, tr("Material preview shader"), |ui, _| {
         let text = format!("{}\n{}", tr("Select a preview shader"), tr("(default)"));
@@ -575,7 +631,7 @@ fn general(
     row(ui, tr("Data folder"), |ui, label| {
         // The launcher fixes the Nightly data folder before the app starts
         if crate::has_data_root() {
-            ui.label(RichText::new(crate::data_dir().display().to_string()).small().color(tk.text_dim))
+            ui.label(RichText::new(crate::data_dir().display().to_string()).small().color(tokens.text_dim))
                 .labelled_by(label)
                 .on_hover_text(tr("TextureCraft Nightly keeps its data in its own profile."));
             return;
@@ -608,13 +664,15 @@ fn general(
             cores_in_total(ui, available_cores);
         });
         row(ui, tr("Cores kept for the UI"), |ui, label| {
-            ui.add(egui::Slider::new(&mut prefs.reserved_cores, 0..=available_cores).step_by(1.0)).labelled_by(label);
+            ui.add(egui::Slider::new(&mut prefs.reserved_cores, 0..=available_cores).step_by(1.0))
+                .labelled_by(label)
+                .on_hover_text(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive."));
             cores_in_total(ui, available_cores);
         });
-        row(ui, tr("Max RAM while saving"), |ui, label| {
+        row(ui, tr("Max RAM for file work"), |ui, label| {
             ui.add(egui::Slider::new(&mut prefs.save_ram_percent, 0..=100).step_by(1.0).suffix(" %"))
                 .labelled_by(label)
-                .on_hover_text(tr("0 % uses at least 1 %"));
+                .on_hover_text(tr("Share of free memory that saving and imports may use. 0 % uses at least 1 %"));
             let budget_bytes = texturecraft_engine::formats::save_ram_budget(available_ram_bytes, prefs.save_ram_percent);
             ui.label(format!("≈ {:.2} GiB", budget_bytes as f64 / (1_u64 << 30) as f64));
         });
@@ -624,8 +682,13 @@ fn general(
             .labelled_by(label)
             .on_hover_text(tr("Maximum decompressed project data. Increase this limit to open larger projects."));
     });
+    row(ui, tr("Undo history steps"), |ui, label| {
+        ui.add(egui::DragValue::new(&mut prefs.undo_history_steps).range(0..=u32::MAX))
+            .labelled_by(label)
+            .on_hover_text(tr("Undo steps each project keeps; the oldest are dropped beyond them. 0 keeps every step."));
+    });
     row(ui, tr("Recent projects limit"), |ui, label| {
-        ui.add(egui::DragValue::new(&mut prefs.recent_projects_limit).range(0..=MAX_RECENT_PROJECTS))
+        ui.add(egui::DragValue::new(&mut prefs.recent_projects_limit).range(0..=u16::MAX))
             .labelled_by(label)
             .on_hover_text(tr("Number of recent projects to remember. 0 disables recent-project history."));
     });
@@ -634,7 +697,7 @@ fn general(
     {
         section(ui, n_("AUTOSAVE"));
         row(ui, tr("Autosave every"), |ui, label| {
-            ui.add(egui::DragValue::new(&mut prefs.autosave_minutes).range(0..=120).suffix(format!(" {}", tr("min")))).labelled_by(label);
+            ui.add(egui::DragValue::new(&mut prefs.autosave_minutes).range(0..=u32::MAX).suffix(format!(" {}", tr("min")))).labelled_by(label);
         });
     }
 }
@@ -642,18 +705,22 @@ fn general(
 /// The built-in library locations as (name, path): the user's assets in the data folder, the
 /// assets built into TextureCraft, and the font folders text alphas read.
 pub fn built_in_locations() -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    #[cfg(not(target_arch = "wasm32"))]
-    out.push(("your_assets".to_owned(), crate::data_dir().display().to_string()));
-    out.push(("starter_assets".to_owned(), tr("(built in)").to_owned()));
+    let starter = ("starter_assets".to_owned(), tr("(built in)").to_owned());
+    #[cfg(target_arch = "wasm32")]
+    {
+        vec![starter]
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let (system, user) = texturecraft_engine::formats::fonts::font_folders();
         let joined = |dirs: Vec<std::path::PathBuf>| dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>().join("; ");
-        out.push(("system_fonts".to_owned(), joined(system)));
-        out.push(("user_fonts".to_owned(), joined(user)));
+        vec![
+            ("your_assets".to_owned(), crate::data_dir().display().to_string()),
+            starter,
+            ("system_fonts".to_owned(), joined(system)),
+            ("user_fonts".to_owned(), joined(user)),
+        ]
     }
-    out
 }
 
 /// `text` cut at its start with "…" to fit `width` points in `font`.

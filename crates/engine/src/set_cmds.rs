@@ -157,6 +157,9 @@ pub struct ResizeTask {
     project_id: u64,
     /// The revision and mesh used to calculate this result.
     from: (u64, u64),
+    /// The session's brush and depth devices: recorded strokes repaint on the GPU when present
+    brush: Option<Arc<dyn crate::brush_device::BrushDevice>>,
+    depth: Option<Arc<dyn crate::depth_device::DepthDevice>>,
 }
 
 /// What [`ResizeTask::run`] computed.
@@ -170,9 +173,18 @@ pub struct ResizeOutput {
     log: crate::log::SessionLog,
     project_id: u64,
     from: (u64, u64),
+    /// The task's brush device, kept for a rerun when edits arrived while it ran
+    brush: Option<Arc<dyn crate::brush_device::BrushDevice>>,
 }
 
 impl ResizeTask {
+    /// Repaint recorded strokes on `brush` (the app's GPU brush, also outside paint views); None
+    /// repaints them on the CPU
+    pub fn with_brush_device(mut self, brush: Option<Arc<dyn crate::brush_device::BrushDevice>>) -> Self {
+        self.brush = brush;
+        self
+    }
+
     /// Repaint recorded strokes at the new size, resample the other images, and build the set's
     /// caches. Progress goes from 0 to 1.
     pub fn run(self, progress: &texturecraft_bake::Progress) -> Result<ResizeOutput> {
@@ -187,7 +199,7 @@ impl ResizeTask {
         mut accelerate: impl FnMut(&texturecraft_texel::TileImage, (u32, u32), &[u16]) -> Option<std::result::Result<texturecraft_texel::TileImage, String>>,
     ) -> Result<ResizeOutput> {
         let start = Instant::now();
-        let ResizeTask { ts, resolution, height, mut doc, mesh, bvh, project_id, from } = self;
+        let ResizeTask { ts, resolution, height, mut doc, mesh, bvh, project_id, from, brush, depth } = self;
         let set = doc.project.texture_set_mut(ts)?;
         let old = set.clone();
         set.set_size(resolution, height);
@@ -197,7 +209,8 @@ impl ResizeTask {
 
         crate::session::check_size(set)?;
         let size = set.size();
-        let scene = ReplayScene { mesh: &mesh, bvh: &bvh, material: set.material };
+        let scene = ReplayScene { mesh: &mesh, bvh: &bvh, material: set.material, brush: brush.as_deref(), depth: depth.as_deref() };
+        let kept_brush = brush.clone();
         let mut log = crate::log::SessionLog::new();
         let mut gpu_ms = 0;
         let mut gpu_images = 0;
@@ -250,10 +263,11 @@ impl ResizeTask {
             return Err(crate::EngineError::Other("Texture set resize was cancelled".into()));
         }
 
-        progress.done.store(3_000, std::sync::atomic::Ordering::Relaxed);
+        const RESAMPLED_BASIS_POINTS: u32 = 3_000;
+        progress.done.store(RESAMPLED_BASIS_POINTS, std::sync::atomic::Ordering::Relaxed);
         let resampled = Instant::now();
         let set = doc.project.texture_set(ts)?;
-        let cache = (crate::session::uv_layout(&old) == crate::session::uv_layout(set)).then(|| SetCache::new(&mesh, set));
+        let cache = (crate::session::uv_layout(&old) == crate::session::uv_layout(set)).then(|| SetCache::new(&mesh, set)).transpose()?;
         let cache_built = Instant::now();
         if let Some(cache) = &cache {
             let replayed = replay.run(&mut doc.pixels, &mut doc.stroke_replays, &cache.gbuf, &scene, progress)?;
@@ -268,7 +282,7 @@ impl ResizeTask {
             return Err(crate::EngineError::Other("Texture set resize was cancelled".into()));
         }
 
-        progress.done.store(10_000, std::sync::atomic::Ordering::Relaxed);
+        progress.done.store(texturecraft_bake::Progress::DONE, std::sync::atomic::Ordering::Relaxed);
         if let Some(reason) = fallback {
             log.performance(format!("GPU paint resize used CPU fallback: {reason}"));
         }
@@ -284,7 +298,7 @@ impl ResizeTask {
             gpu_ms,
             if cache.is_some() { format!("{} ms", cache_built.duration_since(resampled).as_millis()) } else { "rebuilt on apply".into() }
         ));
-        Ok(ResizeOutput { ts, resolution, height, doc, cache, log, project_id, from })
+        Ok(ResizeOutput { ts, resolution, height, doc, cache, log, project_id, from, brush: kept_brush })
     }
 }
 
@@ -319,6 +333,8 @@ impl Session {
             bvh: self.bvh.clone(),
             project_id: self.project_id,
             from: (self.revision, self.mesh_id),
+            brush: self.brush_device.as_ref().map(|backend| backend.device.clone()),
+            depth: self.depth_device.clone(),
         })
     }
 
@@ -333,8 +349,9 @@ impl Session {
             let (ts, width, height) = (out.ts, out.resolution, out.height);
 
             // Release the stale pixels and cache before building their replacement
+            let brush = out.brush.take();
             drop(out);
-            out = self.resize_task_to(ts, width, height)?.run(&texturecraft_bake::Progress::new())?;
+            out = self.resize_task_to(ts, width, height)?.with_brush_device(brush).run(&texturecraft_bake::Progress::new())?;
         }
 
         let ResizeOutput { ts, resolution, height, doc, cache, log, .. } = out;
@@ -351,7 +368,8 @@ impl Session {
             drop(old);
         }
         self.log.append(log);
-        self.push_history("Texture set size", before);
+        self.try_push_history("Texture set size", before)?;
+
         Ok(json!({ "ts": ts, "resolution": resolution, "height": height }))
     }
 }
@@ -363,9 +381,11 @@ fn channel(s: &mut Session, p: &Value, add: bool) -> Result<Value> {
         if add {
             return add_channel(s, ts, c);
         }
+
         if c == Channel::BaseColor {
             return Err(bad("textureSet.channel.remove", "base color can't be removed"));
         }
+
         s.doc.project.texture_set_mut(ts)?.channels.retain(|(x, _)| *x != c);
         Ok(())
     })?;

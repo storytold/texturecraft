@@ -50,6 +50,7 @@ fn version() -> String {
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 {
         return build_flavor::version(build_flavor::COMPILED);
     }
+
     let sha = env!("TEXTURECRAFT_BUILD_SHA");
     let short = sha.get(..7).unwrap_or(sha);
     let date = env!("TEXTURECRAFT_BUILD_DATE");
@@ -74,24 +75,25 @@ struct Args {
 fn parse_args_from<I: IntoIterator<Item = String>>(it: I) -> Result<Option<Args>, String> {
     let mut args = Args { file: None, control: None, roots: false, empty: false, gpu: None, power_pref: None };
     let mut it = it.into_iter();
-    // Everything after `--` is a file, even when it looks like an option: the Launcher's nightly
-    // protocol passes the selected file that way (and a file may be called `--version`).
+
+    // The launcher passes file names after the option terminator
     let mut after_delimiter = false;
     while let Some(a) = it.next() {
         if after_delimiter {
-            // A Launcher hand-off may carry more than one file. Opening the first one beats a
-            // silent exit on a Windows build, which has no console to show the refusal on.
+            // Open the first file from a multi-file launcher handoff
             if args.file.is_none() {
                 args.file = Some(a);
             }
             continue;
         }
+
         match a.as_str() {
             "--" => after_delimiter = true,
             "--version" | "-V" => {
                 println!("{}", version());
                 return Ok(None);
             }
+
             "--help" | "-h" => {
                 println!(
                     "{}\n\nUsage: texturecraft [project.tcraft | mesh file] [--control <port> [--read-root <dir>] [--write-root <dir>]] [--gpu <name>] [--power-pref <high|low|none>] [--empty]",
@@ -99,13 +101,15 @@ fn parse_args_from<I: IntoIterator<Item = String>>(it: I) -> Result<Option<Args>
                 );
                 return Ok(None);
             }
+
             "--control" => {
                 let p = it.next().ok_or("--control needs a port")?;
                 args.control = Some(p.parse().map_err(|_| format!("invalid port `{p}`"))?);
             }
             "--read-root" | "--write-root" | "--automation-read-root" | "--automation-write-root" => {
                 let dir = it.next().ok_or_else(|| format!("{a} needs a directory"))?;
-                // Same fail-closed check as `texturecraft-cli serve`: the root must open.
+
+                // Same fail-closed check as `texturecraft-cli serve`: the root must open
                 let root = Some(std::path::Path::new(&dir));
                 let opened = if a.ends_with("read-root") { AuthorizedWorkspace::new(root, None) } else { AuthorizedWorkspace::new(None, root) };
                 opened.map_err(|e| e.to_string())?;
@@ -124,6 +128,7 @@ fn parse_args_from<I: IntoIterator<Item = String>>(it: I) -> Result<Option<Args>
             other => return Err(format!("unknown option `{other}`")),
         }
     }
+
     Ok(Some(args))
 }
 
@@ -256,6 +261,11 @@ impl eframe::App for Shell {
     }
 
     fn on_exit(&mut self) {
+        // MaterialCraft cooks must not outlive the desktop process
+        texturecraft_engine::link_cmds::stop_running_cooks();
+
+        self.app.save_shader_cache();
+
         if let Some(hook) = self.exit_hook.take() {
             hook();
         }
@@ -318,6 +328,7 @@ fn report_launch_profile_error(error: &str) {
             eprintln!("texturecraft: {error}");
             return;
         }
+
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let _ = rfd::MessageDialog::new()
             .set_title(os_window::name_for(LaunchIdentity::NightlyV1))
@@ -340,6 +351,7 @@ fn prepare_launch() -> Option<Vec<OsString>> {
         let _ = writeln!(std::io::stdout(), "{}", build_flavor::version(build_flavor::COMPILED));
         return None;
     }
+
     let early = launch_profile::prepare(build_flavor::COMPILED, argv).unwrap_or_else(|error| {
         report_launch_profile_error(&error.to_string());
         std::process::exit(2)
@@ -351,6 +363,7 @@ fn prepare_launch() -> Option<Vec<OsString>> {
         let _ = writeln!(std::io::stdout(), "{}", build_flavor::version(build_flavor::COMPILED));
         return None;
     }
+
     let identity = if early.profile.is_nightly() { LaunchIdentity::NightlyV1 } else { LaunchIdentity::Stable };
     if let Err(error) = initialize_nightly_process_identity().map_err(|error| error.to_string()).and_then(|()| os_window::select_identity(identity)) {
         report_launch_profile_error(&error);
@@ -415,9 +428,10 @@ fn main() {
     }));
 
     // Scripted runs use temporary files to protect saved settings
-    // An explicit eframe path keeps app.ron with ui.json and errors.log despite the app ID
     let no_prefs_path =
         std::env::var_os("TEXTURECRAFT_NO_PREFS").map(|_| std::env::temp_dir().join(format!("texturecraft-noprefs-{}.ron", std::process::id())));
+
+    // An explicit eframe path keeps app.ron beside ui.json despite the app ID
     let persistence_path = no_prefs_path.clone().or_else(|| storage_dir().map(|dir| dir.join("app.ron")));
     let ui_file = no_prefs_path.as_ref().map(|path| path.with_extension("json")).or_else(|| storage_dir().map(|folder| folder.join("ui.json")));
     if let Some(file) = &ui_file {
@@ -475,12 +489,11 @@ fn main() {
 
     let control = args.control;
     let confined = args.roots;
-    // A Nightly profile is not the app the launcher's switch names, and a scripted run keeps no
-    // settings: neither takes agents.
+
+    // Agent discovery applies only to the persistent non-nightly profile
     let agents_dir = (!nightly && no_prefs_path.is_none()).then(storage_dir);
 
-    // Nightly records one owner per profile so the next launch can report an unclean exit
-    // The record carries no document name, path or diagnostics
+    // A per-profile owner record detects unclean exits without recording document details
     let (nightly_session, session_health_warning) = match nightly_session::Session::begin_with_health(
         launch_profile::current().root(),
         build_flavor::BUILT_VERSION,
@@ -524,6 +537,7 @@ fn main() {
             texturecraft_ui_egui::framework::install(&cc.egui_ctx, frame_decision, backend)?;
             let frame_guard = window_frame::service(cc, matches!(title_bar, TitleBar::App(_)));
             let mut app = TextureCraftApp::new(cc, session);
+            app.open_shader_cache(build_flavor::BUILT_VERSION);
             app.title_bar = title_bar;
             app.set_startup_update_check(checks_for_updates_at_start(control));
             if let Some(port) = control {
@@ -597,13 +611,16 @@ mod tests {
     #[test]
     fn parses_gpu_and_power_preference_args() {
         let args = parse_args_from(["--gpu".to_string(), "nvidia".to_string()]).unwrap().unwrap();
+
         assert_eq!(args.gpu.as_deref(), Some("nvidia"));
         assert_eq!(args.power_pref, None);
 
         let args = parse_args_from(["--power-pref".to_string(), "high".to_string()]).unwrap().unwrap();
+
         assert_eq!(args.power_pref, Some(eframe::wgpu::PowerPreference::HighPerformance));
 
         let args = parse_args_from(["--power-pref".to_string(), "low".to_string(), "--gpu".to_string(), "3080".to_string()]).unwrap().unwrap();
+
         assert_eq!(args.power_pref, Some(eframe::wgpu::PowerPreference::LowPower));
         assert_eq!(args.gpu.as_deref(), Some("3080"));
     }
@@ -612,6 +629,7 @@ mod tests {
     fn parses_and_validates_control_roots() {
         let dir = std::env::current_dir().unwrap().to_string_lossy().into_owned();
         let file = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+
         assert!(!parse_args_from(["--empty".to_owned()]).unwrap().unwrap().roots);
         for flag in ["--read-root", "--write-root", "--automation-read-root", "--automation-write-root"] {
             let args = parse_args_from([flag.to_owned(), dir.clone()]).unwrap().unwrap();

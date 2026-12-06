@@ -63,9 +63,6 @@ const RECORD_WORDS: usize = 5;
 const SLOT_WORDS: usize = 10;
 const SLOT_OPERATION: usize = 9;
 
-/// Layers of the micro map texture: two per generator (its curvature term, its occlusion factor)
-const MAX_MICRO_LAYERS: u32 = 256;
-
 /// How steeply the micro height tilts the normal it is turned into, per unit of Height Details
 /// Intensity (compose's `HEIGHT_NORMAL_STRENGTH`)
 const HEIGHT_NORMAL_STRENGTH: f32 = 5.9;
@@ -163,11 +160,8 @@ fn micro_record(generator: &Generator, inputs: &mut ProceduralInputs) -> Option<
     let plan = &mut inputs.micro;
     let index = match plan.requests.iter().position(|existing| *existing == request) {
         Some(index) => index,
+        // Each request takes two layers of the micro map array, which the device's limit bounds (`map_extent`)
         None => {
-            if (plan.requests.len() as u32 + 1) * 2 > MAX_MICRO_LAYERS {
-                return None;
-            }
-
             plan.requests.push(request.clone());
             plan.requests.len() - 1
         }
@@ -441,7 +435,7 @@ pub(super) fn compile_captures(
 
     for anchor in anchors {
         let captured = capture_project(project, ts, anchor)?;
-        let mut program = CompositeProgram::compile_with_capture_budget(&captured, pixels, ts, 0, None, None, remaining)?;
+        let mut program = CompositeProgram::compile_with_capture_budget(&captured, pixels, ts, (0, None), None, None, remaining)?;
         program.micro.capture = true;
         program.display_outputs |= display_bit(DisplayKind::Height);
         plan.captures.push(MicroCapture { anchor, program: Box::new(program) });
@@ -542,7 +536,7 @@ pub(super) fn compose_captures(
         let targets: Vec<&wgpu::Texture> = textures.iter().collect();
 
         // A cache key of its own beside the set's, so the set's caches keep theirs
-        compositor.compose(gpu, &capture.program, (usize::MAX - ts, size, 0, None), &targets, &mut None)?;
+        compositor.compose(gpu, &capture.program, (usize::MAX - ts, size, 0, None), &targets, &mut crate::mips_dirty::MipsDirty::Clean)?;
         let height = textures.get(DisplayKind::Height as usize).ok_or("The micro anchor height capture is missing.")?;
         heights.push((capture.anchor, height.create_view(&Default::default())));
     }

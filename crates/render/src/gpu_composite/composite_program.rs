@@ -1,19 +1,26 @@
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use super::INPUT_LAYER;
 use super::{MaterialUnderlay, generator_p2, generator_p3a, gpu_curvature, p3b};
+use std::sync::OnceLock;
 
 use super::{
     ANCHOR_PUBLISH_LAYER, ANCHOR_PUBLISH_MASK, Arc, BEGIN_GROUP, BTreeMap, BakedInputs, BakedMaps, BlendMode, COLOR_SELECTION_OPCODE, Channel, CompositeRegion,
     ContentsOffset, DisplayKind, END_GROUP, Effect, EffectKind, EnvironmentSh, FilterPlan, GeometryMasks, GpuStencil, GroupPlan, IdBake, ImageStore,
     LOOKUP_WORDS, LateEnvironment, LayerId, LayerKind, LiveBrush, MaterialImages, Mesh, NO_TRI, NOOP_EFFECT_OPCODE, Operation, PaintInputs, PixelStore,
-    ProceduralInputs, Project, Source, StackWork, TILE_GENERATOR_OPCODE, TileImage, TilePatterns, UvGBuffer, Zeroable, bind_generator_sources,
+    ProceduralInputs, Project, Source, StackWork, TILE, TILE_GENERATOR_OPCODE, TileImage, TilePatterns, UvGBuffer, Zeroable, bind_generator_sources,
     bind_input_sources, bind_tile_source, blend_code, blends_per_channel, channel_filter, channel_slot, compile_mask, content_depends_on_channel,
-    content_deposit, content_filter, content_paint, display_bit, fill_projection, groups, needs_surface, packages, placed, register_decal, source_operation,
-    sparse_channel, stack, udim,
+    content_deposit, content_filter, content_paint, display_bit, fill_projection, fill_source_operation, groups, needs_surface, packages, placed,
+    register_decal, sparse_channel, stack, udim,
 };
+
+/// Farthest an island-padding texel looks for covered texels (texels): the shader tests the whole
+/// search window, 2 * radius + 1 columns, with one 32-bit mask
+const MAX_PADDING_SEARCH_RADIUS: u32 = 15;
 
 #[derive(Debug)]
 pub struct CompositeProgram {
+    /// Allocated only after an OOM and retired when the submission's inputs or output change
+    pub(crate) retry_identity: OnceLock<Arc<()>>,
     pub(super) underlay: Option<Arc<MaterialUnderlay>>,
     pub(super) operations: Vec<Operation>,
     pub(super) layer_count: u32,
@@ -27,7 +34,10 @@ pub struct CompositeProgram {
     pub(super) material_images: MaterialImages,
     pub(super) brush_alpha: Option<wgpu::TextureView>,
     pub(super) brush_stencil: Option<GpuStencil>,
+    /// A live clone's or smudge's carried values on the device
+    pub(super) brush_carried: Option<super::LiveCarried>,
     pub(crate) region: Option<CompositeRegion>,
+    pub(super) separate_regions: Option<[CompositeRegion; 2]>,
     pub(super) coverage: Option<(Arc<UvGBuffer>, u32)>,
     pub(super) surface: Option<(Arc<Mesh>, Arc<UvGBuffer>)>,
     pub(super) needs_surface: bool,
@@ -54,9 +64,75 @@ pub struct CompositeProgram {
     pub(super) p3b_fields: p3b::FieldPlan,
     /// P2: the micro details the generators read
     pub(super) micro: generator_p2::MicroPlan,
+    /// A layer thumbnail's output (`set_thumbnail`): mode, channel slot, display encoding, 0
+    pub(super) thumb: [u32; 4],
+    /// A flatten capture's f32 output in place of the display maps
+    pub(super) capture: Option<super::FlattenCapture>,
+    /// A flatten program's layer draws: each stack layer and the operation its draw starts at
+    pub(super) draws: Vec<(LayerId, u32)>,
 }
 
 impl CompositeProgram {
+    pub(crate) fn output(&self) -> super::CompositeOutput {
+        if self.is_mask_preview() {
+            super::CompositeOutput::Mask
+        } else if self.is_thumbnail() {
+            super::CompositeOutput::Thumbnail
+        } else {
+            super::CompositeOutput::Material
+        }
+    }
+
+    pub(crate) fn surface_grid(&self) -> Option<&Arc<UvGBuffer>> {
+        self.surface.as_ref().map(|(_, grid)| grid)
+    }
+
+    /// The part of the set the program composites; None for the whole set
+    pub fn region(&self) -> Option<CompositeRegion> {
+        self.region
+    }
+
+    /// Split a sparse paint update only when both expanded regions save substantial display work.
+    pub fn separate_dirty_tiles(&mut self, tiles: &std::collections::BTreeSet<(u32, u32)>, size: (u32, u32), shift: u32, padding: u32) {
+        const MIN_JOINED_TILE_AREAS: u64 = 2;
+        const FILTERED_SAVING_DIVISOR: u64 = 3;
+        const POINTWISE_SAVING_DIVISOR: u64 = 2;
+        self.retry_identity.take();
+        self.separate_regions = None;
+        let Some(whole) = self.region else { return };
+        if tiles.len() < 2 {
+            return;
+        }
+
+        let extent = crate::renderer::display_dims(size, shift);
+        let area = |region: CompositeRegion| {
+            let (min, max) = region.viewport(shift, extent).bounds();
+            u64::from(max[0].saturating_sub(min[0])) * u64::from(max[1].saturating_sub(min[1]))
+        };
+        let joined = area(whole);
+
+        let tile_area = u64::from(TILE).pow(2);
+        if joined <= MIN_JOINED_TILE_AREAS * tile_area {
+            return;
+        }
+
+        // The filtered two-tile replay amortizes a second dispatch at a smaller area saving
+        let divisor = if self.filters.reach > 0 { FILTERED_SAVING_DIVISOR } else { POINTWISE_SAVING_DIVISOR };
+        let minimum_saving = joined.div_ceil(divisor).max(tile_area);
+        let axis = usize::from(whole.max[1] - whole.min[1] > whole.max[0] - whole.min[0]);
+        let middle = whole.min[axis].midpoint(whole.max[axis]);
+        let left = |&(x, y): &(u32, u32)| [x, y][axis].saturating_mul(TILE) < middle;
+        let bounds = |part| {
+            let region = CompositeRegion::from_tiles(tiles.iter().copied().filter(|tile| left(tile) == part))?;
+            self.filters.expand(Some(region.expanded(padding)), size)
+        };
+        if let (Some(a), Some(b)) = (bounds(true), bounds(false))
+            && joined.saturating_sub(area(a).saturating_add(area(b))) >= minimum_saving
+        {
+            self.separate_regions = Some([a, b]);
+        }
+    }
+
     /// Maximum size of a resident linear material underlay for this device.
     pub fn material_underlay_limit(limits: &wgpu::Limits) -> u64 {
         if limits.max_storage_buffers_per_shader_stage >= 7 && limits.max_bindings_per_bind_group >= 20 {
@@ -72,6 +148,7 @@ impl CompositeProgram {
             return Err("The GPU layer stack reads across the CPU material boundary.");
         }
 
+        self.retry_identity.take();
         for channel in Channel::ALL.into_iter().filter(|&channel| underlay.has_channel(channel)) {
             self.display_outputs |= display_bit(DisplayKind::of_channel(channel));
         }
@@ -81,6 +158,7 @@ impl CompositeProgram {
 
     pub fn is_neutral(&self) -> bool {
         !self.mask_preview
+            && !self.is_thumbnail()
             && !self.glossiness
             && self.underlay.is_none()
             && self.layer_count == 0
@@ -89,6 +167,85 @@ impl CompositeProgram {
 
     pub fn is_mask_preview(&self) -> bool {
         self.mask_preview
+    }
+
+    /// Write a layer thumbnail of `channel` into the grayscale view's slot instead of the display
+    /// maps: with `flat`, the program's draws of `channel` composited over nothing (straight
+    /// value, coverage as alpha; a paint or fill layer drawn alone); otherwise the composited
+    /// channel (a folder over the channel defaults). Texels no triangle covers are transparent.
+    /// Call before `set_surface_inputs`, which then reads coverage without padding.
+    pub fn set_thumbnail(&mut self, channel: Channel, flat: bool) -> Result<(), &'static str> {
+        if self.mask_preview || self.underlay.is_some() {
+            return Err("A thumbnail reads a material program's own draws.");
+        }
+
+        let encoding = match channel.kind() {
+            super::ChannelKind::Color => 0,
+            super::ChannelKind::Signed => 1,
+            super::ChannelKind::Scalar | super::ChannelKind::NormalMap => 2,
+        };
+        self.retry_identity.take();
+        self.thumb = [if flat { 1 } else { 2 }, super::channel_slot(channel), encoding, 0];
+        self.display_outputs = display_bit(DisplayKind::BaseColor);
+        Ok(())
+    }
+
+    /// Write a brush's pickup source instead of the display maps or the thumbnail: `channels`
+    /// (one channel of three components, or up to four scalar channels) as the CPU stores them
+    /// (16 bits, signed values around mid gray), one RGBA16 texel per texel in the Normal map's
+    /// place; texels outside the set are 0. Call on a composited-channel thumbnail (the
+    /// document's values) or a mask preview (the mask's value, `channels` its one channel).
+    pub fn set_pickup_output(&mut self, channels: &[Channel]) -> Result<(), &'static str> {
+        let colors = channels.iter().any(|channel| channel.components() == 3);
+        if channels.is_empty() || channels.len() > 4 || ((colors || self.mask_preview) && channels.len() > 1) || !(self.mask_preview || self.thumb[0] == 2) {
+            return Err("A pickup source is one channel of three components or up to four scalar channels (a mask's value is one).");
+        }
+
+        let (mut slots, mut encodings) = (0, 0);
+        for (k, &channel) in channels.iter().enumerate() {
+            let encoding = match channel.kind() {
+                _ if channel.components() == 3 => 0,
+                super::ChannelKind::Signed => 1,
+                _ => 2,
+            };
+            slots |= super::channel_slot(channel) << (8 * k);
+            encodings |= encoding << (2 * k);
+        }
+        self.retry_identity.take();
+        self.thumb[1..4].copy_from_slice(&[slots, encodings, channels.len() as u32]);
+        self.display_outputs = display_bit(DisplayKind::Normal);
+        Ok(())
+    }
+
+    /// Whether the program writes a layer thumbnail ([`Self::set_thumbnail`])
+    pub fn is_thumbnail(&self) -> bool {
+        self.thumb[0] != 0
+    }
+
+    /// Write `capture`'s four f32 per texel in place of the display maps (a mask preview: its mask)
+    pub fn set_capture(&mut self, capture: super::FlattenCapture) {
+        self.retry_identity.take();
+        self.capture = Some(capture);
+        self.display_outputs = display_bit(DisplayKind::BaseColor);
+    }
+
+    pub fn is_capture(&self) -> bool {
+        self.capture.is_some()
+    }
+
+    /// Whether the program has a draw of layer `id` (flatten programs only), also one at the end of the program
+    pub fn has_draw(&self, id: LayerId) -> bool {
+        self.draws.iter().any(|(draw, _)| *draw == id)
+    }
+
+    /// The operation where the first draw of layer `id` starts (flatten programs only); none when it draws nothing at the end of the program
+    pub fn draw_start(&self, id: LayerId) -> Option<u32> {
+        self.draws.iter().find(|(draw, _)| *draw == id).map(|(_, start)| *start).filter(|&start| start < self.layer_count)
+    }
+
+    /// The operation where folder `id`'s first draw opens its group (flatten programs only); none when it draws no group there
+    pub fn group_start(&self, id: LayerId) -> Option<u32> {
+        self.draw_start(id).filter(|&start| self.operations.get(start as usize).is_some_and(|op| op.ids[1] == BEGIN_GROUP))
     }
 
     /// Work per output texel that sizes bands and submissions: Tile Generator placements per
@@ -113,12 +270,14 @@ impl CompositeProgram {
 
     /// Let the shader sample the nearest covered UV texel for island padding.
     pub fn set_coverage(&mut self, coverage: Arc<UvGBuffer>, radius: u32) {
-        self.coverage = Some((coverage, if self.mask_preview { 0 } else { radius.min(15) }));
+        self.retry_identity.take();
+        self.coverage = Some((coverage, if self.mask_preview || self.is_thumbnail() { 0 } else { radius.min(MAX_PADDING_SEARCH_RADIUS) }));
     }
 
     /// Resolve named images used by authored fills, decals and Tile Generators, and the
     /// environment's diffuse light (an imported environment is an image).
     pub fn set_tile_images(&mut self, images: &ImageStore) {
+        self.retry_identity.take();
         self.tile_patterns.set_images(images);
         self.material_images.set_images(images);
         self.micro.set_images(images);
@@ -159,21 +318,23 @@ impl CompositeProgram {
     #[cfg(test)]
     pub(super) fn set_environment(&mut self, environment: &EnvironmentSh) {
         if let Some(late) = &mut self.environment {
+            self.retry_identity.take();
             late.set(environment);
         }
     }
 
     /// Mesh-space projections and generators share the viewport's surface and bake inputs.
     pub fn set_surface_inputs(&mut self, mesh: &Arc<Mesh>, gbuf: &Arc<UvGBuffer>, baked: Option<&BakedMaps>) -> Result<(), &'static str> {
-        // P1's projector depth grids, before the atlas reads them
-        self.material_images.set_surface(mesh);
+        self.retry_identity.take();
+        let bounds = mesh.bounds();
+        self.material_images.set_surface(mesh, bounds);
         if self.needs_surface || !self.geometry.parts.is_empty() {
             self.surface = Some((mesh.clone(), gbuf.clone()));
         }
         self.geometry.resolve(mesh);
 
         // P3a and P1: the mesh's bounds the 3D generators and the generator controls scale their position by
-        generator_p3a::bind_bounds(&mut self.operations, mesh);
+        generator_p3a::bind_bounds(&mut self.operations, bounds);
 
         // P3b: what the whole-map generator fields read
         self.p3b_fields.set_inputs(mesh, gbuf, baked);
@@ -183,12 +344,17 @@ impl CompositeProgram {
 
         // Texels no triangle covers keep the channels' defaults, as the CPU leaves them
         let partly_covered = gbuf.tri.contains(&NO_TRI);
-        if self.mask_preview || ((partly_covered || !self.filters.stages.is_empty() || !self.geometry.parts.is_empty()) && self.coverage.is_none()) {
+        if self.mask_preview
+            || self.is_thumbnail()
+            || ((partly_covered || !self.filters.stages.is_empty() || !self.geometry.parts.is_empty()) && self.coverage.is_none())
+        {
             self.set_coverage(gbuf.clone(), 0);
         }
         self.baked = baked.map(|baked| BakedInputs::new(baked, self.bake_rows)).transpose()?.flatten();
         self.id_bake = baked.filter(|_| self.operations.iter().any(|op| op.ids[1] == COLOR_SELECTION_OPCODE && op.procedural[2] != 0)).and_then(IdBake::new);
-        if !self.mask_preview && self.baked.as_ref().is_some_and(|baked| baked.maps[1].is_some()) {
+
+        // A thumbnail writes only its own output (a pickup source selects the Normal map itself)
+        if !self.mask_preview && !self.is_thumbnail() && self.baked.as_ref().is_some_and(|baked| baked.maps[1].is_some()) {
             self.display_outputs |= display_bit(DisplayKind::Normal);
         }
         Ok(())
@@ -229,14 +395,47 @@ impl CompositeProgram {
         brush: Option<LiveBrush>,
     ) -> Result<Self, &'static str> {
         let mut remaining = generator_p2::MAX_CAPTURE_PROGRAMS;
-        Self::compile_with_capture_budget(project, pixels, ts, first_layer, region, brush, &mut remaining)
+        Self::compile_with_capture_budget(project, pixels, ts, (first_layer, None), region, brush, &mut remaining)
     }
 
+    /// [`Self::try_compile_region`] for a flatten capture ([`Self::set_capture`]): every fill
+    /// draws, also one at its channel's default with nothing under it, as the CPU's flatten lays it
+    /// down. The folders `open` draw their contents whole: their masks still publish their anchor
+    /// points, but neither hide the folder nor limit its contents to its geometry.
+    pub fn try_compile_flatten(project: &Project, pixels: &PixelStore, ts: usize, open: &[LayerId]) -> Result<Self, &'static str> {
+        let mut remaining = generator_p2::MAX_CAPTURE_PROGRAMS;
+        Self::compile_with_capture_budget(project, pixels, ts, (0, Some(open)), None, None, &mut remaining)
+    }
+
+    /// `first_layer`, and for a flatten (every fill draws) its open folders
     pub(super) fn compile_with_capture_budget(
         project: &Project,
         pixels: &PixelStore,
         ts: usize,
-        first_layer: usize,
+        (first_layer, flatten): (usize, Option<&[LayerId]>),
+        region: Option<CompositeRegion>,
+        brush: Option<LiveBrush>,
+        remaining: &mut usize,
+    ) -> Result<Self, &'static str> {
+        Self::compile_draws(project, pixels, ts, (first_layer, false, flatten), region, brush, remaining)
+    }
+
+    /// A layer thumbnail of `channel` ([`Self::set_thumbnail`]). A flat thumbnail draws fills
+    /// of the channel's default value too: over nothing they show it with full coverage.
+    pub fn try_compile_thumbnail(project: &Project, pixels: &PixelStore, ts: usize, channel: Channel, flat: bool) -> Result<Self, &'static str> {
+        let mut remaining = generator_p2::MAX_CAPTURE_PROGRAMS;
+        let mut program = Self::compile_draws(project, pixels, ts, (0, flat, None), None, None, &mut remaining)?;
+        program.set_thumbnail(channel, flat)?;
+        Ok(program)
+    }
+
+    /// The draws of the stack from `first_layer`; with `draw_neutral`, also fills that only
+    /// reset a channel to its default before anything wrote it
+    fn compile_draws(
+        project: &Project,
+        pixels: &PixelStore,
+        ts: usize,
+        (first_layer, draw_neutral, flatten): (usize, bool, Option<&[LayerId]>),
         region: Option<CompositeRegion>,
         brush: Option<LiveBrush>,
         remaining: &mut usize,
@@ -261,18 +460,24 @@ impl CompositeProgram {
         let mut groups = GroupPlan::default();
         let mut group_depth = 0;
         let mut mask_layers = Vec::new();
-        let mut non_default = [first_layer != 0; Channel::ALL.len()];
-        let stencil_pigment = brush.as_ref().is_some_and(|brush| brush.stencil.is_some());
+        let mut non_default = [first_layer != 0 || draw_neutral; Channel::ALL.len()];
+        let stencil_pigment = brush.as_ref().is_some_and(|brush| brush.stencil.as_ref().is_some_and(|stencil| stencil.colors));
 
         // Each draw carries the Scale and Rotation of the folders holding it (an instanced folder's too)
+        let mut draws = Vec::new();
         let mut layers: Vec<_> = stack.iter().rev().map(|&id| (StackWork::Layer(id, 0, 0), ContentsOffset::NONE)).collect();
         while let Some((work, around)) = layers.pop() {
             let (id, depth, inherited_geometry) = match work {
-                StackWork::Layer(id, depth, geometry) => (id, depth, geometry),
+                StackWork::Layer(id, depth, geometry) => {
+                    if flatten.is_some() {
+                        draws.push((id, operations.len() as u32));
+                    }
+                    (id, depth, geometry)
+                }
                 StackWork::EndGroup(start) => {
                     let end = operations.len() as u32 + 1;
                     let weights = operations[start].ids[2];
-                    operations[start].ids[3] = end;
+                    operations[start].ids[3] |= end;
                     operations.push(Operation { ids: [0, END_GROUP, weights, 0], ..Operation::zeroed() });
                     group_depth -= 1;
                     continue;
@@ -296,6 +501,9 @@ impl CompositeProgram {
                 // A folder's Scale and Rotation (an instanced folder's too) re-place every fill inside it
                 let children_around = around.then(*contents);
 
+                // An open folder's contents keep only the geometry of the folders around it
+                let open = flatten.is_some_and(|open| open.contains(&id));
+
                 // Keep the group boundary when anchors escape its geometry restriction
                 if mask.is_none()
                     && set.channels.iter().all(|&(channel, _)| {
@@ -303,7 +511,8 @@ impl CompositeProgram {
                     })
                     && (geometry_mask == 0 || !groups::children_publish_anchors(project, children, depth + 1))
                 {
-                    layers.extend(children.iter().rev().map(|&child| (StackWork::Layer(child, depth + 1, geometry_mask), children_around)));
+                    let children_geometry = if open { inherited_geometry } else { geometry_mask };
+                    layers.extend(children.iter().rev().map(|&child| (StackWork::Layer(child, depth + 1, children_geometry), children_around)));
                     continue;
                 }
 
@@ -349,23 +558,24 @@ impl CompositeProgram {
                     .and_then(|len| LOOKUP_WORDS.checked_add(len))
                     .ok_or("The GPU group settings are too large.")?;
                 procedural.ramp_words.extend(weights.map(f32::to_bits));
-                let open = operations.len();
+                let begin_at = operations.len();
                 let mut op = Operation {
-                    ids: [0, BEGIN_GROUP, weight_offset, 0],
+                    ids: [0, BEGIN_GROUP, weight_offset, if open { groups::OPEN_GROUP } else { 0 }],
                     effects: [begin, count, 0, 0],
                     constraints: [geometry_mask, 0, height_params[0], height_params[1]],
                     ..Operation::zeroed()
                 };
                 op.balance[1] = background;
                 operations.push(op);
-                mask_layers.push((id, around, open as u32));
-                procedural.anchors.draw_ranges.push(open as u32..open as u32 + 1);
+                mask_layers.push((id, around, begin_at as u32));
+                procedural.anchors.draw_ranges.push(begin_at as u32..begin_at as u32 + 1);
                 group_depth += 1;
                 groups.depth = groups.depth.max(group_depth);
-                layers.push((StackWork::EndGroup(open), ContentsOffset::NONE));
+                layers.push((StackWork::EndGroup(begin_at), ContentsOffset::NONE));
 
-                // The group tests its geometry before entering. Children still apply their own masks
-                layers.extend(children.iter().rev().map(|&child| (StackWork::Layer(child, depth + 1, 0), children_around)));
+                // An open group applies its geometry only when publishing anchors
+                let children_geometry = if open { inherited_geometry } else { 0 };
+                layers.extend(children.iter().rev().map(|&child| (StackWork::Layer(child, depth + 1, children_geometry), children_around)));
                 continue;
             }
 
@@ -435,7 +645,7 @@ impl CompositeProgram {
                 LayerKind::Paint => None,
                 _ => return Err("A group or another layer type uses CPU compositing."),
             };
-            let decal = fill.map(|fill| register_decal(fill, &mut procedural.materials)).transpose()?.flatten();
+            let decal = fill.map(|fill| register_decal(fill, &mut procedural)).transpose()?.flatten();
 
             let height = layer.height_mask;
             let height_params = if height.enabled && mask_count != 0 {
@@ -506,7 +716,8 @@ impl CompositeProgram {
                 let slot = channel_slot(channel);
 
                 // Neutral fills can reset a channel only after its first contribution
-                if !non_default[slot as usize]
+                if flatten.is_none()
+                    && !non_default[slot as usize]
                     && painted.is_none()
                     && brush_value.is_none()
                     && content_count == 0
@@ -518,10 +729,13 @@ impl CompositeProgram {
 
                 non_default[slot as usize] = true;
                 let mut op = if fill.is_none() {
-                    content_paint(layer.id, channel, painted, brush_value, stencil_pigment, &mut paint)
+                    let carried = brush.as_ref().filter(|_| brush_value.is_some()).and_then(|brush| brush.carried_slot(channel));
+                    content_paint(layer.id, channel, painted, brush_value, stencil_pigment, carried, &mut paint)
                 } else {
-                    fill.and_then(|fill| source_operation(source, &placed(around, &fill.projection), fill.sampling, default, channel.kind(), &mut procedural))
-                        .ok_or("A fill source or projection uses CPU compositing.")?
+                    fill.and_then(|fill| {
+                        fill_source_operation(source, &placed(around, &fill.projection), fill.sampling, default, channel.kind(), &mut procedural)
+                    })
+                    .ok_or("A fill source or projection uses CPU compositing.")?
                 };
                 if let Some(decal) = decal {
                     op.uv[0] = decal as f32;
@@ -609,12 +823,13 @@ impl CompositeProgram {
             display_outputs |= display_bit(DisplayKind::Extra);
         }
         let region = filters.expand(region, project.texture_sets.get(ts).map_or((0, 0), texturecraft_core::TextureSet::size));
-        let (brush_alpha, brush_stencil) = brush.map_or((None, None), |brush| (Some(brush.alpha), brush.stencil));
+        let (brush_alpha, brush_stencil, brush_carried) = brush.map_or((None, None, None), |brush| (Some(brush.alpha), brush.stencil, brush.carried));
         let needs_surface = brush_stencil.is_some() || needs_surface(&operations);
 
         generator_p2::compile_captures(&mut procedural.micro, project, pixels, ts, remaining, brush_alpha.is_some())?;
 
         Ok(Self {
+            retry_identity: OnceLock::new(),
             underlay: None,
             operations,
             layer_count,
@@ -628,7 +843,9 @@ impl CompositeProgram {
             material_images: procedural.materials,
             brush_alpha,
             brush_stencil,
+            brush_carried,
             region,
+            separate_regions: None,
             coverage: None,
             surface: None,
             needs_surface,
@@ -640,6 +857,7 @@ impl CompositeProgram {
             mask_preview: false,
             mask_layer: 0,
             mask_layers,
+            thumb: [0; 4],
             image_words: procedural.image_words,
             environment: LateEnvironment::new(procedural.environment_word, &project.display),
             bake_rows: procedural.bake_rows,
@@ -647,6 +865,8 @@ impl CompositeProgram {
             udim_layout: layout,
             p3b_fields: p3b::FieldPlan::new(procedural.p3b_fields, set.material),
             micro: procedural.micro,
+            capture: None,
+            draws,
         })
     }
 
@@ -704,13 +924,14 @@ impl CompositeProgram {
         filters.bind_anchors(&mut operations);
         let udim = udim::bind(layout.as_ref(), &mut filters, &mut procedural).ok_or("The UV tile layout exceeds the GPU parameter table.")?;
         let region = filters.expand(region, project.texture_sets.get(ts).map_or((0, 0), texturecraft_core::TextureSet::size));
-        let (brush_alpha, brush_stencil) = brush.map_or((None, None), |brush| (Some(brush.alpha), brush.stencil));
+        let (brush_alpha, brush_stencil, brush_carried) = brush.map_or((None, None, None), |brush| (Some(brush.alpha), brush.stencil, brush.carried));
         let needs_surface = brush_stencil.is_some() || needs_surface(&operations);
 
         let mut remaining = generator_p2::MAX_CAPTURE_PROGRAMS;
         generator_p2::compile_captures(&mut procedural.micro, project, pixels, ts, &mut remaining, brush_alpha.is_some())?;
 
         Ok(Self {
+            retry_identity: OnceLock::new(),
             underlay: None,
             operations,
             layer_count: 1,
@@ -724,7 +945,9 @@ impl CompositeProgram {
             material_images: procedural.materials,
             brush_alpha,
             brush_stencil,
+            brush_carried,
             region,
+            separate_regions: None,
             coverage: None,
             surface: None,
             needs_surface,
@@ -737,6 +960,7 @@ impl CompositeProgram {
             mask_preview: true,
             mask_layer: 0,
             mask_layers: Vec::new(),
+            thumb: [0; 4],
             image_words: procedural.image_words,
             environment: LateEnvironment::new(procedural.environment_word, &project.display),
             bake_rows: procedural.bake_rows,
@@ -744,6 +968,43 @@ impl CompositeProgram {
             udim_layout: layout,
             p3b_fields: p3b::FieldPlan::new(procedural.p3b_fields, set.material),
             micro: procedural.micro,
+            capture: None,
+            draws: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::gpu_composite::*;
+    use texturecraft_core::{Channel, Fill, Layer, LayerKind, Mask, MaskBackground, TextureSet};
+
+    /// A thumbnail on a set with a baked normal map writes only its thumbnail, not the Normal map
+    #[test]
+    fn a_thumbnail_with_a_baked_normal_writes_only_the_thumbnail() {
+        let mut project = Project::new("Thumbnail", "builtin:plane");
+        project.texture_sets.push(TextureSet::new("Plane", 0, 64));
+        let mesh = Arc::new(texturecraft_geom::primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, 64, 64));
+        let baked = BakedMaps { resolution: 64, maps: BTreeMap::from([(BakedMap::Normal, Arc::new(vec![0.5; 64 * 64 * 3]))]) };
+        let mut program = CompositeProgram::try_compile_region(&project, &PixelStore::default(), 0, None).unwrap();
+        program.set_thumbnail(Channel::Roughness, false).unwrap();
+        program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+        assert!(program.writes_display(DisplayKind::BaseColor), "the thumbnail's own output");
+        assert!(!program.writes_display(DisplayKind::Normal), "no copy into the Normal map");
+    }
+
+    /// A mask preview writes the mask's value as its one channel, so a pickup of several is refused
+    #[test]
+    fn a_mask_preview_pickup_is_one_channel() {
+        let mut project = Project::new("Mask pickup", "builtin:plane");
+        project.texture_sets.push(TextureSet::new("Plane", 0, 64));
+        let id = project.alloc_id();
+        let mut layer = Layer::new(id, "masked", LayerKind::Fill(Fill::default()), &[Channel::Roughness]);
+        layer.mask = Some(Mask::new(MaskBackground::White));
+        project.insert_layer(0, layer, None, false).unwrap();
+        let mut program = CompositeProgram::try_compile_mask_preview(&project, &PixelStore::default(), 0, id, None, None).unwrap();
+        assert!(program.set_pickup_output(&[Channel::Roughness, Channel::Height]).is_err(), "a mask has one value");
+        assert!(program.set_pickup_output(&[Channel::Roughness]).is_ok());
     }
 }

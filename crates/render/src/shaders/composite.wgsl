@@ -51,6 +51,22 @@ struct Params {
     whole_compact: vec4<u32>,
     // Mask-view slots are one-based so zero can mark an inactive view
     mask_view: vec4<u32>,
+
+    // Thumbnail and pickup outputs share channel slots and encoding words
+    thumb: vec4<u32>,
+
+    // Band origins locate surface, coverage and bake rows, with zero bake rows denoting a whole bake
+    inputs: vec4<u32>,
+}
+
+// A set texel's place in the UV surface input, which may hold only a band's rows
+fn surface_texel(pixel: vec2<u32>) -> vec2<i32> {
+    return vec2<i32>(vec2(pixel.x, pixel.y - params.inputs.x));
+}
+
+// The first coverage word of a set row, whose input may hold only a band's rows
+fn coverage_row(row: u32) -> u32 {
+    return (row - params.inputs.x) * params.coverage.y;
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -91,7 +107,10 @@ struct Surface {
     tangent: vec4<f32>,
 }
 
-const NO_SURFACE = Surface(vec3(0.0), vec3(0.0, 1.0, 0.0), false, vec4(1.0, 0.0, 0.0, 1.0));
+// Keep the normal's packed_float3 conversion out of Metal's global initializers
+fn no_surface() -> Surface {
+    return Surface(vec3(0.0), vec3(0.0, 1.0, 0.0), false, vec4(1.0, 0.0, 0.0, 1.0));
+}
 
 // The tangent of vertex `vertex` from the block after the vertices
 fn surface_tangent(vertex: u32) -> vec4<f32> {
@@ -116,12 +135,12 @@ fn edge(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
 
 fn surface_at(pixel: vec2<u32>) -> Surface {
     if (params.coverage.w & 1u) == 0u || any(pixel >= params.source.xy) {
-        return NO_SURFACE;
+        return no_surface();
     }
 
-    let hit = textureLoad(surface_uv, vec2<i32>(pixel), 0).xy;
+    let hit = textureLoad(surface_uv, surface_texel(pixel), 0).xy;
     if hit.x == 0xffffffffu {
-        return NO_SURFACE;
+        return no_surface();
     }
 
     let a = surface_vertices[hit.x * 3u];
@@ -150,10 +169,24 @@ fn surface_at(pixel: vec2<u32>) -> Surface {
     return Surface(position, unit, true, vec4(direction, select(1.0, -1.0, ta.w < 0.0)));
 }
 
-// A zero block height selects the entire bake texture
+// A zero block height selects the entire bake texture; a banded bake names its full height
 fn bake_block_size() -> vec2<u32> {
     let size = textureDimensions(bake_maps);
+    if params.inputs.z != 0u {
+        return vec2(size.x, params.inputs.w);
+    }
+
     return vec2(size.x, select(params.id_bake.z, size.y, params.id_bake.z == 0u));
+}
+
+// A bake texel of block `block` in the bake input, which may hold only a band's rows per block
+fn bake_texel(at: vec2<u32>, block: u32) -> vec2<i32> {
+    if params.inputs.z == 0u {
+        return vec2<i32>(at + vec2(0u, block * bake_block_size().y));
+    }
+
+    let row = min(at.y - min(at.y, params.inputs.y), params.inputs.z - 1u);
+    return vec2<i32>(vec2(at.x, row + block * params.inputs.z));
 }
 
 fn bake_pixel_at(pixel: vec2<u32>) -> vec2<u32> {
@@ -184,8 +217,7 @@ fn baked_block_at(pixel: vec2<u32>, block: u32) -> vec4<u32> {
         return udim_separate_bake(pixel, block);
     }
 
-    let at = bake_pixel_at(pixel) + vec2(0u, block * bake_block_size().y);
-    return textureLoad(bake_maps, vec2<i32>(at), 0);
+    return textureLoad(bake_maps, bake_texel(bake_pixel_at(pixel), block), 0);
 }
 
 fn baked_at(pixel: vec2<u32>) -> vec4<u32> {
@@ -283,9 +315,52 @@ fn value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec3<f32> {
     return procedural_value(layer, uv, surface);
 }
 
+// A UV tile without its image in a tile-image table (TILE_IMAGE_ABSENT in Rust)
+const TILE_IMAGE_ABSENT: u32 = 0xfffffffeu;
+// A decal alpha word naming a list of alpha candidates, or a list entry naming a tile-image table (DECAL_ALPHA_LIST in Rust)
+const DECAL_ALPHA_LIST: u32 = 0x80000000u;
+
+// Tile-image tables list atlas block images in row-major order after the grid dimensions
+fn uv_tile_image(table: u32, uv: vec2<f32>) -> u32 {
+    let grid = max(vec2(srgb[table], srgb[table + 1u]), vec2(1u));
+    let pixel = vec2<u32>(uv * vec2<f32>(params.source.xy));
+    let block = min(pixel / max(params.source.xy / grid, vec2(1u)), grid - 1u);
+    return srgb[table + 2u + block.y * grid.x + block.x];
+}
+
+// Use the frame's own alpha or the first matching image from its candidate list
+fn decal_alpha_image(word: u32, uv: vec2<f32>) -> u32 {
+    if word == 0xffffffffu || (word & DECAL_ALPHA_LIST) == 0u {
+        return word;
+    }
+
+    let list = word & ~DECAL_ALPHA_LIST;
+    for (var i = 0u; i < srgb[list]; i++) {
+        var image = srgb[list + 1u + i];
+        if image < TILE_IMAGE_ABSENT && (image & DECAL_ALPHA_LIST) != 0u {
+            image = uv_tile_image(image & ~DECAL_ALPHA_LIST, uv);
+        }
+        if image < TILE_IMAGE_ABSENT {
+            return image;
+        }
+    }
+    return 0xffffffffu;
+}
+
 fn fill_value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec4<f32> {
+    // One image per UV tile: the texel's tile's image, and nothing where its tile has none (compose Texel::fill_texel)
+    var tiled = layer;
+    if layer.ids.y == IMAGE_SOURCE_OPCODE && layer.ext.w != 0u {
+        tiled.ids.z = uv_tile_image(layer.ext.w, uv);
+        if tiled.ids.z == TILE_IMAGE_ABSENT {
+            return vec4(0.0);
+        }
+
+        tiled.ext.w = 0u;
+    }
+
     // P8: a reduced pattern's texels per repeat follow the UV tile at the texel
-    let placed = udim_placed(layer, uv);
+    let placed = udim_placed(tiled, uv);
 
     // P1 (composite_projection.wgsl) evaluates fills that carry projection or sampling flags
     if placed.ext.y != 0u {
@@ -300,7 +375,10 @@ fn fill_value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec4<f32> {
     return decal_fill_value(placed, uv, surface);
 }
 
-fn stored_sample(layer: Operation, table: u32, origin: vec2<u32>, size: vec2<u32>, pixel: vec2<u32>, empty: vec4<f32>) -> vec4<f32> {
+// Sampled paint tiles store only display-step texels in row-major order
+const SAMPLED_PAINT = 0x80000000u;
+
+fn stored_sample(layer: Operation, table: u32, origin: vec2<u32>, size: vec2<u32>, pixel: vec2<u32>, empty: vec4<f32>, sampled: bool) -> vec4<f32> {
     let atlas_tile = pixel / 64u;
     if any(atlas_tile < origin) {
         return empty;
@@ -317,7 +395,12 @@ fn stored_sample(layer: Operation, table: u32, origin: vec2<u32>, size: vec2<u32
         return empty;
     }
 
-    let texel = offset + (local.y * 64u + local.x) * (layer.ids.w / 2u);
+    var at = local.y * 64u + local.x;
+    if sampled {
+        let sub = min(params.source.z, 64u);
+        at = (local.y / sub) * (64u / sub) + local.x / sub;
+    }
+    let texel = offset + at * (layer.ids.w / 2u);
     let first = paint[texel];
     if layer.ids.w == 4u {
         let second = paint[texel + 1u];
@@ -333,7 +416,7 @@ fn resampled_sample(layer: Operation, image: u32, pixel: vec2<u32>, empty: vec4<
     let window = vec2(paint[image + 4u], paint[image + 5u]);
     let table = image + 6u;
     if all(texels == params.source.xy) {
-        return stored_sample(layer, table, origin, window, pixel, empty);
+        return stored_sample(layer, table, origin, window, pixel, empty, false);
     }
 
     let pos = max((vec2<f32>(pixel) + 0.5) * vec2<f32>(texels) / vec2<f32>(params.source.xy) - 0.5, vec2(0.0));
@@ -343,10 +426,10 @@ fn resampled_sample(layer: Operation, image: u32, pixel: vec2<u32>, empty: vec4<
     let base = vec2<u32>(cell);
     let weights = clamp(pos - cell, vec2(0.0), vec2(1.0));
     let last = texels - 1u;
-    let a = stored_sample(layer, table, origin, window, min(base, last), empty);
-    let b = stored_sample(layer, table, origin, window, min(base + vec2(1u, 0u), last), empty);
-    let c = stored_sample(layer, table, origin, window, min(base + vec2(0u, 1u), last), empty);
-    let d = stored_sample(layer, table, origin, window, min(base + 1u, last), empty);
+    let a = stored_sample(layer, table, origin, window, min(base, last), empty, false);
+    let b = stored_sample(layer, table, origin, window, min(base + vec2(1u, 0u), last), empty, false);
+    let c = stored_sample(layer, table, origin, window, min(base + vec2(0u, 1u), last), empty, false);
+    let d = stored_sample(layer, table, origin, window, min(base + 1u, last), empty, false);
     let top = a * (1.0 - weights.x) + b * weights.x;
     let bottom = c * (1.0 - weights.x) + d * weights.x;
     return min(floor(top * (1.0 - weights.y) + bottom * weights.y + 0.5), vec4(65535.0));
@@ -363,7 +446,8 @@ fn stored_paint(layer: Operation, pixel: vec2<u32>) -> vec4<f32> {
         if params.paint_window.x == 0xffffffffu {
             raw = resampled_sample(layer, image, pixel, empty);
         } else {
-            raw = stored_sample(layer, image, params.paint_window.xy, params.paint_window.zw, pixel, empty);
+            let window = vec2(params.paint_window.z & ~SAMPLED_PAINT, params.paint_window.w);
+            raw = stored_sample(layer, image, params.paint_window.xy, window, pixel, empty, (params.paint_window.z & SAMPLED_PAINT) != 0u);
         }
     }
     let p = raw / 65535.0;
@@ -398,7 +482,22 @@ fn painted(layer: Operation, pixel: vec2<u32>, projected: ProjectedBrush) -> vec
             stored = live_brush_paint(layer, stored, m, projected, pixel, uv);
         } else if m > 0.0 {
             // Match the paint commit's premultiplied over and 16-bit channel encoding
-            let value = select(layer.uv.xxx, layer.uv.xyz, layer.ids.w == 4u);
+            var value = select(layer.uv.xxx, layer.uv.xyz, layer.ids.w == 4u);
+
+            // A clone or smudge carries values on the device (composite_brush.wgsl carried_value)
+            if layer.ext.w != 0u {
+                let carried = carried_value(layer, pixel);
+                if carried.a <= 0.0 {
+                    m = 0.0;
+                } else {
+                    value = carried.rgb;
+
+                    // A channel with its own stroke alpha deposits by it (bit 16, CARRIED_ALPHA)
+                    if (layer.ext.w & 0x10000u) != 0u {
+                        m = carried.a * layer.uv.w;
+                    }
+                }
+            }
             let pigment = select(value, projected.rgba.rgb, layer.projection.w == 2.0);
             let remaining = 1.0 - m;
             let premul = pigment * m + stored.rgb * remaining;
@@ -737,7 +836,7 @@ fn geometry_allows(offset: u32, triangle: u32) -> bool {
 }
 
 fn uv_texel_covered(pixel: vec2<u32>) -> bool {
-    let word = uv_coverage[pixel.y * params.coverage.y + pixel.x / 32u];
+    let word = uv_coverage[coverage_row(pixel.y) + pixel.x / 32u];
     return (word & (1u << (pixel.x % 32u))) != 0u;
 }
 
@@ -758,6 +857,18 @@ fn pack_srgb(color: vec3<f32>, alpha: f32) -> u32 {
 
 fn writes_display(kind: u32) -> bool {
     return (params.program.z & (1u << kind)) != 0u;
+}
+
+// A flatten capture's x for the mask of the folder whose group opens at operation w
+const MASK_CAPTURE: u32 = 0xffffffffu;
+
+// A flatten capture's texel: four f32 in the first output plane
+fn write_capture(index: u32, value: vec4<f32>) {
+    let at = 4u * index;
+    output[at] = bitcast<u32>(value.x);
+    output[at + 1u] = bitcast<u32>(value.y);
+    output[at + 2u] = bitcast<u32>(value.z);
+    output[at + 3u] = bitcast<u32>(value.w);
 }
 
 fn display_index(kind: u32, index: u32) -> u32 {
@@ -793,7 +904,7 @@ fn padded_source(pixel: vec2<u32>) -> vec2<u32> {
             continue;
         }
 
-        let index = row * pitch + start_word;
+        let index = coverage_row(row) + start_word;
         var bits = uv_coverage[index] >> start_bit;
         if right / 32u != start_word {
             bits |= uv_coverage[index + 1u] << (32u - start_bit);
@@ -824,6 +935,60 @@ fn padded_source(pixel: vec2<u32>) -> vec2<u32> {
 
 // Keep mask preview evaluation out of the material pipeline
 override composite_mask_preview: bool = false;
+
+// Content thumbnails use layer coverage as alpha while folder thumbnails use the composited channel
+override composite_thumb: u32 = 0u;
+
+// The value of destination `slot` (`channel_slot` in Rust) among the material values
+fn thumb_slot_value(values: MaterialValues, slot: u32) -> vec3<f32> {
+    var scalars = values.scalars;
+    var lobe_colors = values.lobe_colors;
+    var lobe_values = values.lobe_values;
+    if slot == 0u {
+        return values.base;
+    }
+    if slot == 7u {
+        return values.normal;
+    }
+    if slot >= 12u {
+        return vec3(lobe_values[min(slot - 12u, 8u)]);
+    }
+    if slot >= 8u {
+        return lobe_colors[slot - 8u];
+    }
+    return vec3(scalars[slot - 1u]);
+}
+
+// Encode straight alpha with sRGB colors and signed zero at mid gray
+fn thumb_texel(value: vec3<f32>, alpha: f32) -> u32 {
+    let a = u32(clamp(alpha, 0.0, 1.0) * 255.0 + 0.5) << 24u;
+    if params.thumb.y == 0u {
+        return (pack_srgb(value, 0.0) & 0x00ffffffu) | a;
+    }
+    var shown = value;
+    if params.thumb.y == 1u {
+        shown = value * 0.5 + 0.5;
+    }
+    return (pack4x8unorm(vec4(clamp(shown, vec3(0.0), vec3(1.0)), 0.0)) & 0x00ffffffu) | a;
+}
+
+// Pickup slots occupy bytes in thumb.x and their encodings occupy two bits each in thumb.y
+fn pickup_component(values: MaterialValues, k: u32) -> u32 {
+    if k >= params.thumb.z {
+        return 0u;
+    }
+    let value = thumb_slot_value(values, (params.thumb.x >> (8u * k)) & 0xffu).x;
+    return select(to_u16(value), to_u16(value * 0.5 + 0.5), ((params.thumb.y >> (2u * k)) & 3u) == 1u);
+}
+
+// One RGBA16 texel: a channel of three components alone, or up to four scalar channels
+fn pickup_texel(values: MaterialValues) -> vec2<u32> {
+    if (params.thumb.y & 3u) == 0u {
+        let color = thumb_slot_value(values, params.thumb.x & 0xffu);
+        return vec2(to_u16(color.r) | (to_u16(color.g) << 16u), to_u16(color.b));
+    }
+    return vec2(pickup_component(values, 0u) | (pickup_component(values, 1u) << 16u), pickup_component(values, 2u) | (pickup_component(values, 3u) << 16u));
+}
 
 @compute @workgroup_size(8, 8)
 fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -861,8 +1026,20 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let index = id.y * params.program.y + id.x;
     let texel = LayerTexel(pixel, uv, surface, mask_bakes, projected);
+    if params.thumb.z != 0u && !covered {
+        output[2u * index] = 0u;
+        output[2u * index + 1u] = 0u;
+        return;
+    }
+
+    // FlattenCapture::band_uniform defines the capture slots, start modes and mask sentinel
+    let capture = params.packages[3];
     if composite_mask_preview && !covered {
         output[index] = 0xff000000u;
+        return;
+    }
+    if composite_thumb != 0u && !covered {
+        output[index] = 0u;
         return;
     }
 
@@ -890,13 +1067,32 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             lobe_values[index] = underlay_value(underlay, pixel, index + 12u, vec3(lobe_values[index])).x;
         }
     }
+    if capture.z == 1u {
+        let start = bitcast<f32>(capture.w);
+        base = vec3(start);
+        normal = vec3(start);
+        for (var slot = 0u; slot < 6u; slot++) {
+            scalars[slot] = start;
+        }
+        for (var slot = 0u; slot < 4u; slot++) {
+            lobe_colors[slot] = vec3(start);
+        }
+        for (var slot = 0u; slot < 9u; slot++) {
+            lobe_values[slot] = start;
+        }
+    }
+
+    // The layer alone: premultiplied value and coverage over nothing
+    var alone = vec4(0.0);
     var last_mask = 0xffffffffu;
     var mask_value = 1.0;
     var triangle = 0xffffffffu;
     if covered && (params.coverage.w & GEOMETRY_MASKS) != 0u {
-        triangle = textureLoad(surface_uv, vec2<i32>(pixel), 0).x;
+        triangle = textureLoad(surface_uv, surface_texel(pixel), 0).x;
     }
     var group_depth = 0u;
+    var thumb_value = vec3(0.0);
+    var thumb_cover = 0.0;
 
     // Share the mask call site to avoid inlining a separate copy for each mask
     var first = 0u;
@@ -906,6 +1102,21 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         end = first + 1u;
     }
     for (var i = first; covered && i < end; i++) {
+        // A folder flatten over the stack below starts every slot again where the folder draws
+        if capture.z >= 2u && i + 2u == capture.z {
+            let start = bitcast<f32>(capture.w);
+            base = vec3(start);
+            normal = vec3(start);
+            for (var slot = 0u; slot < 6u; slot++) {
+                scalars[slot] = start;
+            }
+            for (var slot = 0u; slot < 4u; slot++) {
+                lobe_colors[slot] = vec3(start);
+            }
+            for (var slot = 0u; slot < 9u; slot++) {
+                lobe_values[slot] = start;
+            }
+        }
         let layer = layers[i];
         let group = composite_groups && layer.ids.y == BEGIN_GROUP;
         if composite_groups && layer.ids.y == END_GROUP {
@@ -924,13 +1135,25 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         // A folder's mask, or a layer's mask when its mask range changes
         if composite_mask_preview || group || (layer.effects.y != 0u && last_mask != layer.effects.x) {
             var mask = 0.0;
-            if composite_mask_preview || !group || geometry_allows(layer.constraints.x, triangle) {
+            if group && (layer.ids.w & OPEN_GROUP) != 0u {
+                mask = 1.0;
+            } else if composite_mask_preview || !group || geometry_allows(layer.constraints.x, triangle) {
                 mask = layer_mask(layer, texel, layer.effects.y);
                 if !composite_mask_preview {
                     mask = mask_with_height(layer, texel, mask);
                 }
             }
+            if group && capture.x == MASK_CAPTURE && i == capture.w {
+                write_capture(index, vec4(mask, 0.0, 0.0, 0.0));
+                return;
+            }
+
             if composite_mask_preview {
+                if params.thumb.z != 0u {
+                    output[2u * index] = to_u16(mask);
+                    output[2u * index + 1u] = 0u;
+                    return;
+                }
                 output[index] = (u32(mask * 255.0 + 0.5) * 0x00010101u) | 0xff000000u;
                 return;
             }
@@ -941,7 +1164,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             } else {
                 if mask <= 0.0 {
                     // The instruction stores the first operation after its END_GROUP
-                    i = layer.ids.w - 1u;
+                    i = (layer.ids.w & ~OPEN_GROUP) - 1u;
                     continue;
                 }
 
@@ -963,6 +1186,24 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         if weight <= 0.0 { continue; }
         let source = content.rgb;
         let destination = layer.ids.x;
+        if composite_thumb == 1u && destination == params.thumb.x {
+            // Over nothing: premultiplied value and coverage
+            let own = select(vec3(source.x), source, destination == 0u || destination == 7u || (destination >= 8u && destination < 12u));
+            thumb_value = mix(thumb_value, own, weight);
+            thumb_cover = mix(thumb_cover, 1.0, weight);
+        }
+        if capture.y != 0u {
+            // Only the captured slot of the layer's draw (every draw, or from operation y - 2 on), its blending left out
+            if destination == capture.x - 1u && (capture.y == 1u || i + 2u >= capture.y) {
+                let shown = clamp(weight, 0.0, 1.0);
+                alone = vec4(alone.rgb * (1.0 - shown) + source * shown, alone.a + shown * (1.0 - alone.a));
+            }
+
+            // From an operation on, the stack composites as usual for the layer's anchor points and material
+            if capture.y == 1u {
+                continue;
+            }
+        }
 
         // FXC tries to unroll the layer loop if its local array writes use dynamic indices
         if destination == 0u {
@@ -1007,6 +1248,51 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
+    if composite_thumb == 1u {
+        // Nothing drawn: transparent black, as the CPU leaves it
+        output[index] = select(0u, thumb_texel(thumb_value / max(thumb_cover, 1e-6), thumb_cover), thumb_cover > 0.0);
+        return;
+    }
+    if composite_thumb == 2u && params.thumb.z != 0u {
+        let words = pickup_texel(MaterialValues(base, normal, scalars, lobe_colors, lobe_values));
+        output[2u * index] = words.x;
+        output[2u * index + 1u] = words.y;
+        return;
+    }
+    if composite_thumb == 2u {
+        output[index] = thumb_texel(thumb_slot_value(MaterialValues(base, normal, scalars, lobe_colors, lobe_values), params.thumb.x), 1.0);
+        return;
+    }
+    if capture.x != 0u {
+        if capture.y != 0u {
+            write_capture(index, alone);
+            return;
+        }
+
+        // A folder's mask that never opened its group: nothing shown
+        if capture.x == MASK_CAPTURE {
+            write_capture(index, vec4(0.0));
+            return;
+        }
+
+        // The captured slot's composited value
+        let slot = capture.x - 1u;
+        var value = vec3(0.0);
+        if slot == 0u {
+            value = base;
+        } else if slot == 7u {
+            value = normal;
+        } else if slot >= 12u {
+            value = vec3(lobe_values[slot - 12u]);
+        } else if slot >= 8u {
+            value = lobe_colors[slot - 8u];
+        } else {
+            value = vec3(scalars[slot - 1u]);
+        }
+        write_capture(index, vec4(value, 1.0));
+        return;
+    }
+
     output[index] = pack_srgb(base, scalars[0]);
     let ao = clamp(display_ao * f32(to_u16(scalars[1])) / 65535.0, 0.0, 1.0);
     let roughness = select(to_u16(scalars[2]) >> 8u, 255u - (to_u16(lobe_values[8]) >> 8u), params.source.w != 0u);

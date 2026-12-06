@@ -13,6 +13,7 @@ texturecraft-engine = { workspace = true }
 texturecraft-render = { workspace = true }
 texturecraft-formats = { workspace = true }
 serde = { workspace = true }
+log = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 image = { workspace = true }
@@ -37,3 +38,4 @@ rustix = { workspace = true }
 [dev-dependencies]
 tempfile = "3"
 rmcp = { workspace = true, features = ["client"] }
+texturecraft-render = { workspace = true, features = ["test-support"] }

@@ -178,12 +178,15 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
             if let Err(e) = texturecraft_automation::workspace::authorize_command(id, params.get("params").unwrap_or(&Value::Null)) {
                 return err(e);
             }
+
             if WRITES_LIBRARY.contains(&id) {
                 return library_refusal(id);
             }
+
             if REPLACES_PROJECT.contains(&id) && app.session.modified {
                 return err(UNSAVED);
             }
+
             handle(app, ctx, method, params)
         }
         "ui.menu.invoke" if WRITES_LIBRARY.contains(&id) => library_refusal(id),
@@ -212,9 +215,11 @@ fn agent_files(app: &mut TextureCraftApp, method: &str, params: &Value, scope: &
     if replaces && app.session.modified {
         return Err(UNSAVED.into());
     }
+
     if app.save_job.is_some() && method == "project.save" {
         return Err("A manual project save is already running".into());
     }
+
     let workspace = &scope.workspace;
     let mut params = params.clone();
     // The project's own file, when it is in the write folder.
@@ -262,9 +267,12 @@ fn project_replaced(app: &mut TextureCraftApp) {
 }
 
 pub(crate) fn encode_png(w: u32, h: u32, rgba: Vec<u8>) -> Option<(u32, u32, Vec<u8>)> {
-    let img = craft_image_codecs::Image::from_u8(w, h, craft_image_codecs::ChannelLayout::Rgba, rgba).ok()?;
-    let png = craft_image_codecs::encode(&img, craft_image_codecs::Format::Png, &Default::default()).ok()?;
-    Some((w, h, png))
+    let image = craft_image_codecs::Image::from_u8(w, h, craft_image_codecs::ChannelLayout::Rgba, rgba).ok()?;
+    Some((w, h, encode_png_image(&image)?))
+}
+
+pub(crate) fn encode_png_image(image: &craft_image_codecs::Image) -> Option<Vec<u8>> {
+    craft_image_codecs::encode(image, craft_image_codecs::Format::Png, &Default::default()).ok()
 }
 
 fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Prefs) {
@@ -288,6 +296,7 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
         language,
         viewport_texture,
         gpu_compositing,
+        gpu_memory_budget_mb,
         material_start_preview,
         brightness,
         accent,
@@ -297,6 +306,8 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
         project_open_limit_gib,
         save_ram_percent,
         work_threads,
+        undo_history_steps,
+        cache_budget_mib,
         rotation_speed,
         zoom_speed,
         zoom_inverse,
@@ -392,6 +403,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
                 "toasts": app.toasts.iter().map(|toast| json!({"text": toast.text, "error": toast.error})).collect::<Vec<_>>(),
                 "agents": agents_state(app),
+                "shaderCompile": crate::shader_compile_notice::current(app),
             }))
         }
         "ui.bake.start" => {

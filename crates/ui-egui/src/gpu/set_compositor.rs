@@ -2,7 +2,7 @@
 use super::{GpuBrushStroke, LiveBrush, LiveBrushTarget, PaintTarget};
 
 use super::{
-    Arc, AtomicBool, CompositeKey, CompositeProgram, CompositeRegion, CompositeSubmission, GPU_COMPOSITE_ERROR, LayerId, LitEnvironment, NO_COVERED_TEXELS,
+    Arc, AtomicBool, CompositeKey, CompositeProgram, CompositeRegion, CompositeSubmission, GPU_COMPOSITE_REFUSED, LayerId, LitEnvironment, NO_COVERED_TEXELS,
     Ordering, Session, n_, view_project,
 };
 
@@ -21,16 +21,26 @@ pub(super) struct SetCompositor {
     /// The environment the current program lights with, when it reads it (P6's Baked Lighting
     /// Environment): a turned or changed environment compiles the program again
     pub(super) environment: Option<LitEnvironment>,
-    /// The GPU reported the program's pipelines still compiling: keep the last result (no CPU
-    /// fallback) and plan the program again
-    pub(super) pending: Arc<AtomicBool>,
+    /// The renderer needs another frame to finish this submission
+    pending: super::composite_submission::PendingComposite,
+    /// The GPU reported a device error for the last composite, whose dirty tiles were already taken: the next
+    /// composite redraws the whole set (no CPU fallback) so what that one missed shows with it
+    pub(super) missed: Arc<AtomicBool>,
     /// Whether the renderer has drawn the current hybrid material.
     pub(super) underlay_drawn: Option<Arc<AtomicBool>>,
 }
 
 impl SetCompositor {
-    pub(super) fn submission(&self, ts: usize, program: CompositeProgram) -> CompositeSubmission {
-        CompositeSubmission { ts, program, failed: self.failed.clone(), pending: self.pending.clone(), underlay_drawn: self.underlay_drawn.clone() }
+    pub(super) fn submission(&self, ts: usize, program: Arc<CompositeProgram>) -> CompositeSubmission {
+        CompositeSubmission {
+            ts,
+            program,
+            failed: self.failed.clone(),
+            pending: self.pending.clone(),
+            missed: self.missed.clone(),
+            underlay_drawn: self.underlay_drawn.clone(),
+            written: Default::default(),
+        }
     }
 
     pub(super) fn uses_gpu(&self) -> bool {
@@ -65,7 +75,13 @@ impl SetCompositor {
         global_reason: &'static str,
         mask: Option<LayerId>,
         underlay_budget: u64,
-    ) -> Result<Option<CompositeProgram>, &'static str> {
+    ) -> Result<Option<Arc<CompositeProgram>>, &'static str> {
+        let submitted = self.pending.get().cloned();
+        let waited = submitted.is_some();
+        if waited {
+            self.pending = Arc::default();
+        }
+
         let cache = session.caches.get(ts).ok_or(n_("The texture set is missing."))?;
         let key = CompositeKey { mesh: session.mesh_id, revision: cache.material_revision, size: cache.size, shift };
         if self.failed.load(Ordering::Acquire) {
@@ -80,7 +96,7 @@ impl SetCompositor {
 
         if self.failed_key == Some(key) {
             self.drop_underlay();
-            return Err(GPU_COMPOSITE_ERROR);
+            return Err(GPU_COMPOSITE_REFUSED);
         }
 
         if mask.is_none() && cache.dilation.needs_seam_padding() {
@@ -147,17 +163,27 @@ impl SetCompositor {
         };
 
         // A program lit by the environment is current only while the environment stays as it was
-        let waited = self.pending.swap(false, Ordering::AcqRel);
         let underlay_drawn = self.underlay_drawn.as_ref().is_none_or(|drawn| drawn.load(Ordering::Acquire));
 
         // If the frame was dropped before drawing, its acknowledgement has only this owner
         let dropped = self.underlay_drawn.as_ref().is_some_and(|drawn| Arc::strong_count(drawn) == 1 && !drawn.load(Ordering::Acquire));
-        let current = self.current == Some(key) && !waited && !dropped && same_underlay && self.environment.as_ref().is_none_or(|lit| lit.matches(session));
+        let same_inputs = self.current == Some(key) && same_underlay && self.environment.as_ref().is_none_or(|lit| lit.matches(session));
+        let current = same_inputs && !waited && !dropped;
         let unchanged_stroke = self.stroke == stroke_id;
-        if current && unchanged_stroke && stroke.is_none_or(|(_, tiles)| tiles.is_empty()) {
-            return Ok(None);
+        if same_inputs && unchanged_stroke && stroke.is_none_or(|(_, tiles)| tiles.is_empty()) {
+            if !self.missed.load(Ordering::Acquire)
+                && let Some(program) = submitted
+            {
+                return Ok(Some(program));
+            }
+
+            if current {
+                return Ok(None);
+            }
         }
 
+        // A composite that failed on the device left its tiles off the display texture
+        let missed = self.missed.swap(false, Ordering::AcqRel);
         let rejected = self.rejected.filter(|(rejected, _)| *rejected == key).map(|(_, reason)| reason);
         #[cfg(not(target_arch = "wasm32"))]
         let can_try_underlay = underlay_layer.is_some();
@@ -171,6 +197,7 @@ impl SetCompositor {
         }
 
         let changed_tiles = if current
+            && !missed
             && underlay_drawn
             && (unchanged_stroke || self.stroke.is_none())
             && let Some((_, tiles)) = stroke
@@ -179,6 +206,7 @@ impl SetCompositor {
         } else if stroke.is_none()
             // Only over a preview the renderer accepted: a pending one never wrote its tiles
             && !waited
+            && !missed
             && underlay_drawn
             && same_underlay
             && let Some(previous_id) = self.stroke
@@ -212,8 +240,8 @@ impl SetCompositor {
             session.display_stroke_pixels(ts, bounds)
         });
         let pixels = preview.as_ref().unwrap_or(&session.doc.pixels);
-        #[cfg(not(target_arch = "wasm32"))]
         // The stroke's coverage serves every set it feeds, in the same texels
+        #[cfg(not(target_arch = "wasm32"))]
         let brush = if let Some(brush) = session.device_stroke().filter(|_| stroke.is_some()) {
             let coverage = brush.stroke.as_any().downcast_ref::<GpuBrushStroke>().ok_or(n_("This painting tool uses CPU compositing."))?;
             let target = match brush.target {
@@ -223,9 +251,18 @@ impl SetCompositor {
                     LiveBrushTarget::Layer { layer, values: channels.into_iter().map(|channel| (channel, [0.0; 3])).collect() }
                 }
                 PaintTarget::Layer(layer) => LiveBrushTarget::Layer { layer, values: brush.values.clone() },
-                PaintTarget::Mask(effect) => LiveBrushTarget::Mask { effect, value: brush.mask_value, image: brush.mask_image.map(str::to_owned) },
+                // A clone or smudge paints its carried values, not the tool's mask image
+                PaintTarget::Mask(effect) => {
+                    let image = brush.mask_image.filter(|_| !brush.pickup).map(str::to_owned);
+                    LiveBrushTarget::Mask { effect, value: brush.mask_value, image }
+                }
             };
-            Some(LiveBrush { target, opacity: brush.opacity, erase: brush.erase, alpha: coverage.view(), stencil: coverage.stencil() })
+            let carried = coverage.carried();
+            if brush.pickup && carried.is_none() {
+                return Err(n_("This painting tool uses CPU compositing."));
+            }
+
+            Some(LiveBrush { target, opacity: brush.opacity, erase: brush.erase, alpha: coverage.view(), stencil: coverage.stencil(), carried })
         } else {
             None
         };
@@ -269,6 +306,10 @@ impl SetCompositor {
                 return Err(reason);
             }
         };
+        if let Some(tiles) = changed_tiles {
+            let margin = if padding.is_some() { texturecraft_engine::texel::TILE } else { 0 };
+            program.separate_dirty_tiles(tiles, key.size, shift, margin);
+        }
         if let Some(padding) = padding {
             program.set_coverage(padding, texturecraft_engine::session::DISPLAY_PADDING);
         }
@@ -291,6 +332,7 @@ impl SetCompositor {
         }
         self.current = Some(key);
         self.stroke = stroke_id;
-        Ok(Some(program))
+        self.pending = Arc::default();
+        Ok(Some(Arc::new(program)))
     }
 }

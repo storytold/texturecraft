@@ -56,9 +56,15 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
 - **Flatten folder:** a folder's right-click menu (or Ctrl+M) adds a fill layer holding the
   folder's result as one image per channel, with the folder's mask painted into the new layer's
   mask; the folder is kept and hidden. Layers that blend over the layers below the folder are baked
-  as they look over them at that moment. Flattening is refused for a texture set with several UV
+  as they look over them at that moment, also inside a hidden folder (as when it is shown).
+  Flattening is refused for a texture set with several UV
   tiles, when an outside layer reads one of the folder's anchor points, or when the resulting
   values cannot be reproduced within the generated images' value ranges.
+- **Flatten all instances** (right-click a layer that has instances) flattens every instance of
+  it, in every texture set, in one undo step; the layer itself stays as it is.
+- **Copy mask** (Ctrl+Alt+C) and **Paste mask** (Ctrl+Alt+V), in the mask menus, put one layer's
+  mask, painted pixels included, on another layer in any texture set, replacing its own mask.
+  **Add bitmap mask** is also in the layer's right-click menu.
 - **Effect rows:** a generator is named after its kind; the cross removes an effect; the menu's
   Move up / down / to top / to bottom and Alt+Up / Alt+Down reorder its stack.
 - **Smart materials from the Layers panel:** the toolbar's button opens a picker of the built-in
@@ -339,8 +345,8 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
 - A **Settings window** (Edit › Settings) with General, Shortcuts and Libraries pages; changes
   apply on OK and Cancel drops them. General holds the language (or the system's), the 3D view's
   rotation, zoom and wheel speeds with inverse directions, GPU or CPU bake rays, resource limits
-  (worker threads, cores kept for the UI, RAM while saving, project size on open) and the autosave
-  interval. Reset UI restores the system language. The General page also controls the automatic
+  (worker threads, cores kept for the UI, RAM for file work, project size on open, undo history
+  steps) and the autosave interval; the preview options hold the local cache budget. Reset UI restores the system language. The General page also controls the automatic
   Bake mode map preview. Shortcuts rebinds any command in the sections Actions, Mouse shortcuts and Modifiers shortcuts (Delete clears a binding, a shared shortcut warns and keeps OK disabled, Reset all to default restores every key); the window reopens on the page it was closed on. Libraries adds or removes folders whose saved smart
   materials and masks the shelf lists.
 - The **shortcut list** (Settings › Shortcuts and Help › Shortcuts list) names the actions as the reference does and starts with its default keys (Switch to baking mode F8, Select next and previous camera `>` and `<`, Viewers layout F1 to F4); Show mesh wireframe is a bindable command.

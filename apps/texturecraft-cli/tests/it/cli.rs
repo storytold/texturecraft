@@ -29,6 +29,27 @@ fn usage_error(args: &[&str]) -> String {
     got.err
 }
 
+#[cfg(unix)]
+#[test]
+fn relative_data_folder_in_a_non_unicode_working_directory_reports_a_usage_error() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = workdir("relative-data-folder");
+    let cwd = root.join(std::ffi::OsStr::from_bytes(b"cwd-\xff"));
+    std::fs::create_dir(&cwd).unwrap();
+
+    let output = std::process::Command::new(super::cli_binary())
+        .current_dir(cwd)
+        .args(["--no-prefs", "--data-folder", "studio", "info", "builtin:cube"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--data-folder"));
+    assert!(output.stdout.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn help_and_the_version_go_to_stdout_with_exit_0() {
     for args in [&["--help"][..], &["-h"], &["help"], &["--version"], &["-V"]] {
@@ -66,7 +87,7 @@ fn every_subcommand_takes_the_version_and_there_is_no_version_subcommand() {
 fn no_arguments_is_a_usage_error_that_prints_the_help_on_stderr() {
     let got = invoke(Vec::<OsString>::new());
     assert_eq!((got.code, got.out.as_str()), (2, ""));
-    assert!(got.err.contains("Usage: texturecraft-cli <COMMAND>"), "{}", got.err);
+    assert!(got.err.contains("Usage: texturecraft-cli [OPTIONS] <COMMAND>"), "{}", got.err);
 }
 
 #[test]
@@ -306,6 +327,7 @@ fn a_closed_stdout_is_not_an_error() {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
             Err(std::io::ErrorKind::BrokenPipe.into())
         }
+
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }

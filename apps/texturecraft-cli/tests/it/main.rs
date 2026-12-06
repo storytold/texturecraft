@@ -4,10 +4,18 @@
 
 mod cli;
 mod man_and_completions;
+mod process;
 mod protocol;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+
+/// Nextest supplies the runtime path when a test archive runs on another machine.
+fn cli_binary() -> OsString {
+    std::env::var_os("CARGO_BIN_EXE_texturecraft-cli")
+        .or_else(|| std::env::var_os("NEXTEST_BIN_EXE_texturecraft-cli"))
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_texturecraft-cli").into())
+}
 
 /// What `run` returned and wrote.
 pub struct Outcome {
@@ -21,8 +29,14 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
+    // The tests must not depend on the desktop settings of the machine running them; no arguments stays no arguments
+    let mut args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    if !args.is_empty() {
+        args.insert(0, OsString::from("--no-prefs"));
+    }
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    // As on a computer without the AI-MCP flag, whatever flags this one has: `mcp` never looks for the open window.
+
+    // As on a computer without the AI-MCP flag, whatever flags this one has: `mcp` never looks for the open window
     let code = texturecraft_cli::run_without_window(args, &mut out, &mut err);
     Outcome { code, out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned() }
 }
