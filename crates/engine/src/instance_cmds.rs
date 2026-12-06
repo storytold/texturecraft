@@ -21,9 +21,9 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(
             "layer.pasteInstance",
-            "Paste as instance",
+            "Paste layer as instance",
             ["Layers"],
-            None,
+            Some("Ctrl+Shift+V"),
             "{} — an instance of the copied layer above the selection",
             can_paste_instance,
             paste_instance
@@ -49,7 +49,7 @@ pub(crate) fn make_instance(s: &mut Session, source: LayerId, ts: usize) -> Resu
     let sel = s.selected.get(&ts).copied().filter(|l| s.doc.project.locate(*l).is_some_and(|(t, _, _)| t == ts));
     let inside = sel.and_then(|l| s.doc.project.layer(l).ok()).is_some_and(Layer::is_group);
     s.doc.project.insert_layer(ts, Layer::new(id, name, LayerKind::Instance { source: src_id }, &[]), sel, inside)?;
-    s.selected.insert(ts, id);
+    s.select_one(ts, id);
     if ts == s.ts() {
         s.target = StackTarget::Content;
     }
@@ -78,7 +78,7 @@ fn can_paste_instance(s: &Session) -> std::result::Result<(), String> {
 fn paste_instance(s: &mut Session, _: &Value) -> Result<Value> {
     let id = s.clipboard.as_ref().map(|(_, id)| *id).ok_or_else(|| EngineError::Other("the layer clipboard is empty".into()))?;
     let ts = s.ts();
-    let new = s.edit("Paste as instance", |s| make_instance(s, id, ts))?;
+    let new = s.edit("Paste layer as instance", |s| make_instance(s, id, ts))?;
     Ok(json!({ "layer": new.0 }))
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn detach(s: &mut Session, src: &Document, inst: LayerId) -> Result<L
     }
     s.doc.project.remove_layer(inst)?;
     if s.selected.get(&ts) == Some(&inst) {
-        s.selected.insert(ts, copy);
+        s.select_one(ts, copy);
     }
     Ok(copy)
 }
@@ -119,6 +119,7 @@ pub(crate) fn detach_orphans(s: &mut Session, before: &Document) -> Result<()> {
         if orphans.is_empty() {
             break;
         }
+
         for inst in orphans {
             detach(s, before, inst)?;
         }
@@ -152,6 +153,7 @@ pub(crate) fn toggle_part_at(s: &mut Session, screen: texturecraft_geom::glam::V
     if !parts.contains(&part) {
         return Err(bad(cmd, format!("mesh part `{part}` is not in the selected layer's texture set")));
     }
+
     let mut shown = s.doc.project.layers.get(&layer).and_then(|l| l.geometry_mask.clone()).unwrap_or_else(|| parts.clone());
     let on = !shown.contains(&part);
     if on {
@@ -191,6 +193,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(unknown) = names.iter().find(|n| !known.contains(n)) {
                 return Err(bad(cmd, format!("unknown mesh part `{unknown}` (parts: {})", known.join(", "))));
             }
+
             Some(Some(names))
         }
         Some(_) => return Err(bad(cmd, "`geometryMask` must be a list of part names or null")),
@@ -198,6 +201,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     if hm.is_none() && geometry.is_none() {
         return Err(bad(cmd, "give `heightMask` or `geometryMask`"));
     }
+
     let out = s.edit("Layer properties", |s| {
         if let Some(g) = geometry {
             s.doc.project.layer_mut(own)?.geometry_mask = g;

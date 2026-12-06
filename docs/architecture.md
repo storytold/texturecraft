@@ -29,6 +29,8 @@ L5  ui-egui   the egui shell (swappable)
 `cargo xtask layers` enforces that a crate depends only on lower layers and that nothing below
 `ui-egui` touches egui, eframe, winit or rfd.
 
+Features with both CPU and GPU paths can measure the cost of device startup, scene upload and resident execution at their caller boundary. The routing guide provides the calibration command and the measured brackets. [CPU/GPU routing measurements](optimization-refactor/performance-routing.md)
+
 ## The UV-space G-buffer: one source of truth
 
 For every texture set (one per mesh material) `geom::UvGBuffer` rasterizes the mesh's UV layout
@@ -61,9 +63,33 @@ planar, spherical or cylindrical projections) or image resources; masks evaluate
 stack (painted bitmaps, fills, mesh-map generators, levels, filters, ID color selection,
 compare); a layer's geometry mask (mesh part names) zeroes its mask on texels whose triangle, from
 the UV G-buffer, lies in another part; each enabled channel blends with its mode and opacity. Only
-dirty tiles are recomposited
-(a stroke dirties the tiles it touches), then padded, converted to display formats and uploaded to
-the GPU.
+dirty tiles are recomposited. Interactive CPU evaluation works in bounded groups when filters
+need neighboring tiles. The viewport prioritizes touched tiles during display conversion and
+limits the aligned payload it queues in one frame. On an eligible GPU layer stack, two distant
+edits can use separate dispatches when their filter-expanded regions save enough work. Each
+dispatch samples the same layer inputs and retains the surrounding display pixels.
+
+Flatten layer, Flatten folder, Flatten all instances and Clone from layer work out their pixels on
+the GPU while GPU compositing is on: `engine::flatten_device` is the hook, which the desktop app (its
+viewport device) and the CLI and MCP server (`automation::headless_flattener`, a device of its own)
+set. `render::gpu_flatten` runs the compositor's capture programs, which write four f32 per texel
+instead of the display maps, in bands of rows. The renderer reuses a texture that holds one band.
+A capture returns a layer's content times its mask over nothing (over
+the stack below it, composited as usual, when it reads anchor points or the stack or lights its own
+material), or one channel's composited value over the layers drawn before a folder, or over black or
+white (every slot started again where the folder draws when a layer in it reads anchor points or the
+stack). A folder's mask, with its geometry and height parts, is captured where its group opens, over
+the stack composited below it. The probes draw copies of what they change (the folders holding the
+target and the target's content; a paint layer's copy shares its tiles), so other instances keep
+drawing the layers as they are. They draw the folders holding the target, and a flattened folder,
+whole: their masks still publish their anchor points but hide nothing (`OPEN_GROUP`). The target and
+the folders holding it are flattened as if shown, on the GPU and on the CPU. The CPU flattens only when
+GPU compositing is off, the adapter cannot composite, or on the web (the result is read back with a
+blocking wait). Otherwise a case the GPU cannot flatten (anything the GPU compositor does not compile)
+stops the flatten with its reason. Out of GPU memory, a
+capture frees its texture and the compositor's buffers and tries once more. Eligible native smudge
+and clone strokes can have the GPU compositor prepare their pickup source. The CPU compositor
+also supports pickup and serves layer thumbnails and export.
 
 The CPU compositor is the reference for everything users see and export. Export
 (`formats::export`) reads the same composite, adds height-to-normal (Sobel) combined with the
@@ -96,20 +122,25 @@ construction and content, mask and stage rendering on a ten-layer 4096 set. Run
 ## Undo
 
 `Session::edit` snapshots the `Document` (project + pixels + baked maps + resources) before a
-change and restores it if the change fails. Pixel data is copy-on-write (`Arc` tiles), so a
-snapshot costs one reference-count bump per allocated tile, and an undo step only keeps the tiles
-that actually changed.
+change and restores it if the change fails. Pixel images are copy-on-write at two levels: an
+image's tile table and each 64×64 tile are `Arc`-shared, so cloning an image costs one
+reference-count bump. Unchanged tables and tiles stay shared across undo steps; the
+first write to a cloned image copies its table. Mutable access to an existing shared tile also
+copies that tile's texels.
 
 ## Rendering
 
-`render::Renderer` draws the mesh with metal/roughness PBR: GGX specular with height-correlated
-Smith visibility, Lambert diffuse, image-based lighting from procedural studio environments
-(prefiltered on the CPU into a mip chain for specular, nine spherical-harmonic coefficients for
-diffuse), the analytic split-sum environment BRDF, horizon fading, baked AO, height-to-normal and
-the painted normal channel. Debug views show any channel, any baked mesh map or a UV checker.
-The 2D view draws the UV layout with the material and a wireframe. Everything is fragment passes,
-so it runs on Vulkan, Metal, DX12, WebGPU and WebGL2. `render::headless` renders without a window
-(CLI, MCP, tests).
+`render::Renderer` draws the mesh with metal/roughness PBR, GGX specular with height-correlated
+Smith visibility, Lambert diffuse, the analytic split-sum environment BRDF, horizon fading, baked
+AO, height-to-normal and the painted normal channel. The environment supplies a prefiltered mip
+chain for specular and nine spherical-harmonic coefficients for diffuse. A native viewport prepares
+lighting changes on a worker and shows the previous environment until both parts are ready. Large
+imported HDRs can use compute on the existing device. The CPU path also serves small imports,
+procedural skies, software renderers and the browser. Headless lighting changes complete synchronously.
+
+Debug views show any channel, any baked mesh map or a UV checker. The 2D view draws the UV layout
+with the material and a wireframe. The drawing passes support Vulkan, Metal, DX12, WebGPU and
+WebGL2. `render::headless` renders without a window for the CLI, MCP and tests.
 
 Displacement draws a dense, flat subdivision of the mesh (wgpu has no tessellation stage) and moves
 it along the normals by the height channel in the vertex shader of the 3D view and of the
@@ -120,11 +151,7 @@ on the CPU by `render::displace` from the composited height.
 ## MaterialCraft materials
 
 A fill can carry a `MaterialLink` (`core::layer`): a MaterialCraft graph whose cooked maps are the
-fill's image sources. `engine::link_cmds` imports `.mcmat` files (`formats::mcmat`), keeps the
-`.mcraft` package as a resource, and re-cooks by running `materialcraft-cli` with the link's
-values, the texture set's resolution and its baked mesh maps (`LinkJob::run`, on a worker thread
-in the UI). Every cook stores its maps under fresh resource names, so undo, redo and the decoded
-image cache never disagree. The apps share the file format and the command line, never code.
+fill's image sources. `engine::link_cmds` imports a procedural MCMAT v3 by asking MaterialCraft to bake the entry graph. It keeps the archive and the interface reported by the CLI with the layer. Parameter edits can re-cook at the texture set's resolution. After a bake or a resize, run `material.link.cook` to use the new mesh maps or resolution. Each bake installs fresh map resources so duplicates, undo and redo preserve their own results. Both apps use the shared `craft-mcmat` library and communicate through the CLI.
 
 ## Commands and automation
 

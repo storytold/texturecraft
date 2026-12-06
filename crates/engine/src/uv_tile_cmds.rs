@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use texturecraft_compose::BakedMaps;
-use texturecraft_core::{TextureSet, udim_at};
+use texturecraft_core::{TextureSet, TileGrid, udim_at};
 use texturecraft_texel::TileImage;
 
 use crate::commands::{CommandSpec, always, bad, boolp, u64p};
@@ -50,12 +50,17 @@ fn tile_resolution(session: &mut Session, params: &Value) -> Result<Value> {
         return Err(bad(COMMAND, format!("texture set \"{}\" has no UV tile {tile} (tiles: {:?})", texture_set.name, texture_set.uv_tiles)));
     }
 
+    if texture_set.resolution_height.is_some() && resolution != texture_set.resolution {
+        return Err(bad(COMMAND, format!("UV tiles of a non-square texture set (\"{}\") can't have their own size", texture_set.name)));
+    }
+
     let removes_override = resolution == texture_set.resolution && texture_set.tile_resolutions.contains_key(&tile);
     if texture_set.tile_resolution(tile) == resolution && !removes_override {
         return Ok(json!({ "ts": texture_set_index, "tile": tile, "resolution": resolution, "size": texture_set.size() }));
     }
 
     session.cancel_stroke();
+    let mut warnings = crate::SessionLog::new();
     let size = session.edit("UV tile resolution", |session| {
         let texture_set = session.doc.project.texture_set_mut(texture_set_index)?;
         let previous = texture_set.clone();
@@ -67,10 +72,11 @@ fn tile_resolution(session: &mut Session, params: &Value) -> Result<Value> {
         check_size(texture_set)?;
         let size = texture_set.size();
         if previous.tile_resolution(tile) != resolution {
-            relayout(&mut session.doc, texture_set_index, &previous, &mut session.log)?;
+            relayout(&mut session.doc, texture_set_index, &previous, &mut warnings)?;
         }
         Ok(size)
     })?;
+    session.log.append(warnings);
     Ok(json!({ "ts": texture_set_index, "tile": tile, "resolution": resolution, "size": size }))
 }
 
@@ -80,7 +86,7 @@ fn uv_tiles(session: &mut Session, params: &Value) -> Result<Value> {
     let enabled = boolp(params, "enabled").ok_or_else(|| bad(COMMAND, "`enabled` (true or false) is required"))?;
     let texture_set = session.doc.project.texture_set(texture_set_index)?;
     let tiles = if enabled {
-        detect_uv_tiles(&session.source, texture_set.material, Some(true), &mut Vec::new())
+        detect_uv_tiles(&session.source, texture_set.material, Some(true), &mut crate::log::SessionLog::new())
             .map_err(|error| bad(COMMAND, format!("texture set \"{}\": {error}", texture_set.name)))?
     } else {
         Vec::new()
@@ -92,6 +98,7 @@ fn uv_tiles(session: &mut Session, params: &Value) -> Result<Value> {
     // Leaving UV tile mode keeps tile 1001, the area a classic set paints
     let dropped: Vec<u32> = texture_set.uv_tiles.iter().copied().filter(|tile| !enabled && *tile != 1001).collect();
     session.cancel_stroke();
+    let mut warnings = crate::SessionLog::new();
     session.edit(if enabled { "Use UV tiles" } else { "Stop using UV tiles" }, |session| {
         let texture_set = session.doc.project.texture_set_mut(texture_set_index)?;
         let previous = texture_set.clone();
@@ -99,38 +106,43 @@ fn uv_tiles(session: &mut Session, params: &Value) -> Result<Value> {
         texture_set.bake_excluded_tiles.retain(|tile| tiles.contains(tile));
         texture_set.uv_tiles = tiles.clone();
         check_size(texture_set)?;
-        relayout(&mut session.doc, texture_set_index, &previous, &mut session.log)
+        relayout(&mut session.doc, texture_set_index, &previous, &mut warnings)
     })?;
+    session.log.append(warnings);
     Ok(json!({ "ts": texture_set_index, "uvTiles": tiles, "dropped": dropped }))
 }
 
 /// Mesh UV → normalized atlas position of UV tile layout `set` (None where the layout holds
 /// no texel for it): classic sets cover UV 0..1.
-fn to_layout(set: &TextureSet, m: [f32; 2]) -> Option<[f32; 2]> {
-    match set.tile_grid() {
-        Some(g) => udim_at(m).filter(|u| set.uv_tiles.contains(u)).map(|_| set.to_atlas(&g, m, m)),
-        None => (m.iter().all(|v| (0.0..=1.0).contains(v))).then_some(m),
+fn to_layout(set: &TextureSet, grid: Option<&TileGrid>, mesh_uv: [f32; 2]) -> Option<[f32; 2]> {
+    match grid {
+        Some(grid) => udim_at(mesh_uv).filter(|tile| set.uv_tiles.contains(tile)).map(|_| set.to_atlas(grid, mesh_uv, mesh_uv)),
+        None => mesh_uv.iter().all(|value| (0.0..=1.0).contains(value)).then_some(mesh_uv),
     }
 }
 
-/// Normalized atlas position of layout `new` → the mesh UV it shows (None in the unused part of
-/// a block or a block without a tile).
-fn from_layout(set: &TextureSet, a: [f32; 2]) -> Option<[f32; 2]> {
-    let Some(g) = set.tile_grid() else { return Some(a) };
-    let (bx, by) = ((a[0] * g.cols as f32).floor(), (a[1] * g.rows as f32).floor());
-    if bx < 0.0 || by < 0.0 {
+/// Map an atlas position to mesh UV, excluding missing tiles and unused parts of a block.
+fn from_layout(set: &TextureSet, grid: Option<&TileGrid>, atlas_uv: [f32; 2]) -> Option<[f32; 2]> {
+    let Some(grid) = grid else { return Some(atlas_uv) };
+    let block_x = atlas_uv[0] * grid.cols as f32;
+    let block_y = atlas_uv[1] * grid.rows as f32;
+    let (column, row) = (block_x.floor(), block_y.floor());
+    if column < 0.0 || row < 0.0 {
         return None;
     }
-    let udim = g.udim(bx as u32, by as u32);
-    let scale = set.tile_scale(udim);
-    let local = (a[0] * g.cols as f32 - bx, a[1] * g.rows as f32 - by);
-    (set.uv_tiles.contains(&udim) && local.0 <= scale && local.1 <= scale).then(|| set.from_atlas(&g, a))
+
+    let tile = grid.udim(column as u32, row as u32);
+    let scale = set.tile_scale(tile);
+    (set.uv_tiles.contains(&tile) && block_x - column <= scale && block_y - row <= scale).then(|| set.from_atlas(grid, atlas_uv))
 }
 
 /// Move painted images into the working layout and baked maps only when the tile grid changes
-pub(crate) fn relayout(doc: &mut Document, ts: usize, old: &TextureSet, log: &mut Vec<String>) -> Result<()> {
+pub(crate) fn relayout(doc: &mut Document, ts: usize, old: &TextureSet, log: &mut crate::log::SessionLog) -> Result<()> {
     let new = doc.project.texture_set(ts)?.clone();
-    let map = |uv: [f32; 2]| from_layout(&new, uv).and_then(|mesh_uv| to_layout(old, mesh_uv));
+    let old_grid = old.tile_grid();
+    let new_grid = new.tile_grid();
+    let map = |uv| from_layout(&new, new_grid.as_ref(), uv).and_then(|mesh_uv| to_layout(old, old_grid.as_ref(), mesh_uv));
+
     let (old_size, new_size) = (old.size(), new.size());
     let texel = |x: f32, y: f32| map([x / new_size.0 as f32, y / new_size.1 as f32]).map(|uv| (uv[0] * old_size.0 as f32, uv[1] * old_size.1 as f32));
     let all = TileImage::new(new_size.0, new_size.1, 1);
@@ -147,7 +159,7 @@ pub(crate) fn relayout(doc: &mut Document, ts: usize, old: &TextureSet, log: &mu
         let mut new_bake = new.clone();
         old_bake.tile_resolutions.clear();
         new_bake.tile_resolutions.clear();
-        let bake_map = |uv| from_layout(&new_bake, uv).and_then(|mesh_uv| to_layout(&old_bake, mesh_uv));
+        let bake_map = |uv| from_layout(&new_bake, new_grid.as_ref(), uv).and_then(|mesh_uv| to_layout(&old_bake, old_grid.as_ref(), mesh_uv));
         match remap_baked(baked, &old_bake, &new_bake, &bake_map) {
             Some(baked) => {
                 doc.baked.insert(ts, baked);
@@ -155,10 +167,11 @@ pub(crate) fn relayout(doc: &mut Document, ts: usize, old: &TextureSet, log: &mu
             None => {
                 doc.baked.remove(&ts);
                 doc.project.texture_set_mut(ts)?.baked.clear();
-                log.push(format!("Texture set \"{}\": the baked mesh maps no longer fit; bake them again", new.name));
+                log.warn("Project", format!("Texture set \"{}\": the baked mesh maps no longer fit; bake them again", new.name));
             }
         }
     }
+
     Ok(())
 }
 
@@ -201,7 +214,7 @@ pub(crate) fn remap_image(
 }
 
 /// Baked maps of layout `old` resampled (nearest texel) into layout `new` at the same density
-/// per UV tile; None when that is beyond what bakes may hold.
+/// per UV tile; None when their size cannot be recorded or memory for them cannot be had.
 fn remap_baked(baked: &BakedMaps, old: &TextureSet, new: &TextureSet, map: &(dyn Fn([f32; 2]) -> Option<[f32; 2]> + Sync)) -> Option<BakedMaps> {
     let first_map = baked.maps.keys().next()?;
     let (width, height) = remapped_size((baked.resolution, baked.height(*first_map)), old, new)?;
@@ -209,7 +222,7 @@ fn remap_baked(baked: &BakedMaps, old: &TextureSet, new: &TextureSet, map: &(dyn
     for (kind, data) in &baked.maps {
         let (component_count, old_width, old_height) = (kind.components(), baked.resolution as usize, baked.height(*kind) as usize);
         let neutral = kind.neutral();
-        let mut texels = vec![0.0f32; width as usize * height as usize * component_count];
+        let mut texels = texturecraft_bake::texel_buffer(width, height, component_count, 0.0f32).ok()?;
         texels.par_chunks_mut(width as usize * component_count).enumerate().for_each(|(y, row)| {
             for (x, pixel) in row.chunks_mut(component_count).enumerate() {
                 let source = map([(x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32]).and_then(|uv| {
@@ -223,6 +236,7 @@ fn remap_baked(baked: &BakedMaps, old: &TextureSet, new: &TextureSet, map: &(dyn
         });
         output.maps.insert(*kind, Arc::new(texels));
     }
+
     Some(output)
 }
 
@@ -231,7 +245,8 @@ fn remapped_size((width, height): (u32, u32), old: &TextureSet, new: &TextureSet
     let ((old_columns, old_rows), (new_columns, new_rows)) = (grid(old), grid(new));
     let width = (width / old_columns.max(1)).max(1).checked_mul(new_columns)?;
     let height = (height / old_rows.max(1)).max(1).checked_mul(new_rows)?;
-    (u64::from(width) * u64::from(height) <= texturecraft_bake::MAX_TEXELS).then_some((width, height))
+
+    Some((width, height))
 }
 
 fn remap_bake_paint(
@@ -247,13 +262,14 @@ fn remap_bake_paint(
         if *index != texture_set {
             continue;
         }
+
         let (width, height) = remapped_size((painted.width, painted.height), old, new)
-            .ok_or_else(|| bad("textureSet.uvTiles", "painted bake maps would exceed the supported size"))?;
+            .ok_or_else(|| bad("textureSet.uvTiles", "painted bake maps would be wider than their size can record"))?;
         let empty = match target {
             BakePaintTarget::Cage => 1.0,
             BakePaintTarget::Skew => 0.0,
         };
-        let mut values = vec![empty; width as usize * height as usize];
+        let mut values = texturecraft_bake::texel_buffer(width, height, 1, empty).map_err(|error| bad("textureSet.uvTiles", error.to_string()))?;
         values.par_chunks_mut(width as usize).enumerate().for_each(|(y, row)| {
             for (x, value) in row.iter_mut().enumerate() {
                 if let Some(uv) = map([(x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32]) {
@@ -263,6 +279,7 @@ fn remap_bake_paint(
         });
         *painted = Arc::new(BakePaintMap { width, height, values });
     }
+
     Ok(())
 }
 
@@ -293,6 +310,11 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Width and height of a PNG file, read from its header
+    fn png_size(bytes: &[u8]) -> (u32, u32) {
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png).into_dimensions().unwrap()
     }
 
     /// Mean painted alpha over the covered texels of the set's current layout.
@@ -370,13 +392,39 @@ mod tests {
         execute(&mut s, "textureSet.tile.resolution", &json!({"tile": 1002, "resolution": 128})).unwrap();
         let opts = crate::file_cmds::export_options(&s, &json!({"preset": "Document channels + Normal + AO", "format": "png"}), "t").unwrap();
         let files = s.export_files(&[0], &opts).unwrap();
-        // PNG: width and height are the big-endian words after the IHDR tag.
-        let png_size = |b: &[u8]| (u32::from_be_bytes(b[16..20].try_into().unwrap()), u32::from_be_bytes(b[20..24].try_into().unwrap()));
         assert!(files.len() >= 4);
         for f in &files {
             let want = if f.name.contains("1002") { 128 } else { 256 };
             assert_eq!(png_size(&f.bytes), (want, want), "{}", f.name);
         }
+    }
+
+    #[test]
+    fn non_square_sets_keep_their_paint_export_wide_tiles_and_refuse_tile_sizes() {
+        let mut s = udim_session();
+        paint_all(&mut s, 50000);
+        execute(&mut s, "textureSet.resolution", &json!({"resolution": 256, "height": 128})).unwrap();
+        s.update();
+        let (w, h) = s.doc.project.texture_sets[0].size();
+        assert!(w > 2 * h, "two tiles side by side, each wider than tall: {:?}", (w, h));
+        assert_eq!((s.caches[0].gbuf.width, s.caches[0].gbuf.height), (w, h));
+        assert!(painted_fraction(&s) > 0.97);
+        let inspect = execute(&mut s, "textureSet.inspect", &json!({})).unwrap();
+        assert!(inspect["height"].as_u64() < inspect["resolution"].as_u64());
+
+        let opts = crate::file_cmds::export_options(&s, &json!({"preset": "Document channels + Normal + AO", "format": "png"}), "t").unwrap();
+        for f in &s.export_files(&[0], &opts).unwrap() {
+            let (fw, fh) = png_size(&f.bytes);
+            assert!(fw > fh, "{} is {fw}x{fh}", f.name);
+        }
+
+        assert!(execute(&mut s, "textureSet.tile.resolution", &json!({"tile": 1002, "resolution": 128})).is_err());
+        s.undo().unwrap();
+        assert_eq!(s.doc.project.texture_sets[0].size(), (512, 256));
+
+        // A set whose tiles have their own sizes stays square
+        execute(&mut s, "textureSet.tile.resolution", &json!({"tile": 1002, "resolution": 128})).unwrap();
+        assert!(execute(&mut s, "textureSet.resolution", &json!({"resolution": 256, "height": 128})).is_err());
     }
 
     /// Paint channel `c` of the first layer over every covered texel as `f(u)`, `u` the texel's
