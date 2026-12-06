@@ -188,10 +188,15 @@ procedural, library and imported alphas alike and are returned by `tool.brush` w
 values. The alpha's rotation is the brush `angle`. The Projection settings of the Brush section go
 through `tool.brush` too and come back with it: `angleFade` (`[from, to]` in degrees, 0..90: with
 `backfaceCulling` on, faces turned further than `from` from the view fade out until `to`),
-`screenSpace` (Size Space Viewport: the size follows the view instead of the object) and
-`stampDepth` (0.05..4). `sizePressure` (default `true`) lets pen pressure shrink the size towards
+`sizeSpace` (Size space: `object` keeps the size on the object, `viewport` makes it follow the view,
+`texture` makes it a share of the painted texture, so a stroke covers the same texels on every UV
+island whatever the mesh scale or zoom; `screenSpace` true or false still picks `viewport` or
+`object`) and `stampDepth` (0.05..4). `sizePressure` (default `true`) lets pen pressure shrink the size towards
 `minSize`. Setting `sizePressure` to `false` removes pen-pressure scaling. In 3D, `jitterSize`
-still varies stamp size independently.
+still varies stamp size independently. `jitterAxis` (`both`, the default, or `single`) lets
+`jitterPosition` move a stamp across and along it, or across the stroke only, and `jitterDistribution`
+(`uniform`, the default, or `gaussian`) sets how the jitters spread their values: evenly, or in a
+bell curve around the stroke.
 
 `tool.brush {stampBlending}` controls coverage where stamps overlap within a stroke.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest

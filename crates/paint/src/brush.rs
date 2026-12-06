@@ -7,10 +7,14 @@ use texturecraft_compose::ImageRes;
 use texturecraft_geom::glam::{Mat3, Vec3};
 use texturecraft_texel::noise;
 
+pub use crate::jitter_axis::JitterAxis;
+pub use crate::jitter_distribution::JitterDistribution;
+pub use crate::size_space::SizeSpace;
 pub use crate::stamp_blending::StampBlending;
 
 use crate::alpha_params::AlphaParams;
 use crate::alphas::{self, AlphaImage, LibraryAlpha, LibraryAlphaParams};
+use crate::stored_size_space::deserialize_size_space;
 
 /// How the stamp plane is oriented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -20,6 +24,29 @@ pub enum Alignment {
     Tangent,
     /// Facing the camera (stable on noisy geometry).
     Camera,
+    /// Flat on the tangent plane where the stroke starts, kept for the whole stroke.
+    Planar,
+    /// Along the surface, turned to the texture's UV axes instead of the camera.
+    Uv,
+}
+
+impl Alignment {
+    /// The modes in the order the brush settings list them
+    pub const ALL: [Alignment; 4] = [Alignment::Camera, Alignment::Tangent, Alignment::Planar, Alignment::Uv];
+
+    /// The id `tool.brush` takes and reports
+    pub fn id(self) -> &'static str {
+        match self {
+            Alignment::Camera => "camera",
+            Alignment::Tangent => "tangent",
+            Alignment::Planar => "planar",
+            Alignment::Uv => "uv",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Alignment> {
+        Alignment::ALL.into_iter().find(|alignment| alignment.id() == id)
+    }
 }
 
 /// The stamp shape (multiplied by the hardness falloff).
@@ -311,6 +338,12 @@ pub struct BrushSettings {
     pub jitter_flow: f32,
     /// Position jitter as a fraction of the radius.
     pub jitter_position: f32,
+    /// Whether Position Jitter moves a stamp across and along it or across only; both for projects saved before the choice
+    #[serde(default)]
+    pub jitter_axis: JitterAxis,
+    /// How the jitters spread their values; uniform for projects saved before the choice
+    #[serde(default)]
+    pub jitter_distribution: JitterDistribution,
     pub alpha: BrushAlpha,
     /// Image resource used as the stamp shape instead of `alpha` (grayscale, rotated with the stamp).
     #[serde(default)]
@@ -329,8 +362,9 @@ pub struct BrushSettings {
     /// Half-depth of the stamp volume relative to the radius (thinner = less bleed into folds).
     pub depth: f32,
     pub symmetry: Symmetry,
-    /// Size in screen space (constant on screen) instead of world space.
-    pub screen_space: bool,
+    /// What the size is measured in; projects and presets saved before stored a `screen_space` flag
+    #[serde(default, alias = "screen_space", deserialize_with = "deserialize_size_space")]
+    pub size_space: SizeSpace,
 }
 
 impl Default for BrushSettings {
@@ -353,6 +387,8 @@ impl Default for BrushSettings {
             jitter_angle: 0.0,
             jitter_flow: 0.0,
             jitter_position: 0.0,
+            jitter_axis: JitterAxis::default(),
+            jitter_distribution: JitterDistribution::default(),
             alpha: BrushAlpha::Round,
             alpha_image: None,
             alpha_library: None,
@@ -361,7 +397,7 @@ impl Default for BrushSettings {
             backface_culling: true,
             depth: 1.0,
             symmetry: Symmetry::default(),
-            screen_space: false,
+            size_space: SizeSpace::Object,
         }
     }
 }
@@ -442,6 +478,19 @@ mod tests {
         let loaded: BrushSettings = serde_json::from_value(saved).unwrap();
 
         assert!(loaded.size_pressure);
+    }
+
+    #[test]
+    fn settings_saved_before_the_jitter_choices_keep_both_axes_and_uniform_values() {
+        let chosen = BrushSettings { jitter_axis: JitterAxis::Single, jitter_distribution: JitterDistribution::Gaussian, ..BrushSettings::default() };
+        let mut saved = serde_json::to_value(chosen).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("jitter_axis");
+        fields.remove("jitter_distribution");
+
+        let loaded: BrushSettings = serde_json::from_value(saved).unwrap();
+
+        assert_eq!((loaded.jitter_axis, loaded.jitter_distribution), (JitterAxis::Both, JitterDistribution::Uniform));
     }
 
     #[test]

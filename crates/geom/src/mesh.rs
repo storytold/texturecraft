@@ -78,6 +78,17 @@ const QUAD_SECOND_MARK: u8 = 0b001;
 /// real layout). Texel lookups turn UVs into integers, which a UV like 1e30 would overflow.
 pub const MAX_UV: f32 = 1.0e6;
 
+/// sqrt(surface area / UV area), None without UV area or when it overflows
+fn density_of(surface_area: f32, uv_area: f32) -> Option<f32> {
+    if !(uv_area > 0.0 && uv_area.is_finite() && surface_area.is_finite()) {
+        return None;
+    }
+
+    // The area ratio can exceed f32 even when its square root fits
+    let density = (f64::from(surface_area) / f64::from(uv_area)).sqrt() as f32;
+    density.is_finite().then_some(density)
+}
+
 impl Mesh {
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
@@ -452,22 +463,26 @@ impl Mesh {
 
     /// Mesh units one UV unit covers on material `m`'s triangles: sqrt(surface area / UV area), None without UV area
     pub fn uv_density(&self, m: usize) -> Option<f32> {
-        let (mut surface_area, mut uv_area) = (0.0_f32, 0.0_f32);
-        for [a, b, c] in self.triangles_of(m).filter_map(|t| self.tri(t)) {
-            let (Some(pa), Some(pb), Some(pc)) = (self.positions.get(a), self.positions.get(b), self.positions.get(c)) else { continue };
-            let (Some(ua), Some(ub), Some(uc)) = (self.uvs.get(a), self.uvs.get(b), self.uvs.get(c)) else { continue };
+        let (surface_area, uv_area) = self
+            .triangles_of(m)
+            .filter_map(|t| self.triangle_areas(t))
+            .fold((0.0_f32, 0.0_f32), |(surface_sum, uv_sum), (surface, uv)| (surface_sum + surface, uv_sum + uv));
 
-            surface_area += (*pb - *pa).cross(*pc - *pa).length() * 0.5;
-            uv_area += (*ub - *ua).perp_dot(*uc - *ua).abs() * 0.5;
-        }
+        density_of(surface_area, uv_area)
+    }
 
-        if !(uv_area > 0.0 && uv_area.is_finite() && surface_area.is_finite()) {
-            return None;
-        }
+    /// Mesh units one UV unit covers on triangle `t`, None without UV area
+    pub fn triangle_uv_density(&self, t: usize) -> Option<f32> {
+        let (surface_area, uv_area) = self.triangle_areas(t)?;
+        density_of(surface_area, uv_area)
+    }
 
-        // The area ratio can exceed f32 even when its square root fits
-        let density = (f64::from(surface_area) / f64::from(uv_area)).sqrt() as f32;
-        density.is_finite().then_some(density)
+    /// Surface and UV area of triangle `t`, None when a corner is missing
+    fn triangle_areas(&self, t: usize) -> Option<(f32, f32)> {
+        let [a, b, c] = self.tri(t)?;
+        let (pa, pb, pc) = (self.positions.get(a)?, self.positions.get(b)?, self.positions.get(c)?);
+        let (ua, ub, uc) = (self.uvs.get(a)?, self.uvs.get(b)?, self.uvs.get(c)?);
+        Some(((*pb - *pa).cross(*pc - *pa).length() * 0.5, (*ub - *ua).perp_dot(*uc - *ua).abs() * 0.5))
     }
 
     /// Remap the UVs of material `m`'s triangles with `f`. Vertices they share with other

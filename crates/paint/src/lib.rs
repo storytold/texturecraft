@@ -17,18 +17,25 @@ pub mod alpha_params;
 pub mod alphas;
 pub mod brush;
 pub mod commit;
+mod jitter_axis;
+mod jitter_distribution;
 pub mod path;
 pub mod pickup;
 pub mod presets;
 pub mod raster;
+mod size_space;
 mod stamp_blending;
 pub mod stamp_source;
+mod stored_size_space;
 pub mod stroke;
 pub mod text;
 pub mod visibility;
 
 pub use alpha_params::AlphaParams;
-pub use brush::{Alignment, BrushAlpha, BrushSettings, FULL_TURN_DEGREES, MAX_RADIAL_COPIES, Shape, StampBlending, Symmetry, image_alpha};
+pub use brush::{
+    Alignment, BrushAlpha, BrushSettings, FULL_TURN_DEGREES, JitterAxis, JitterDistribution, MAX_RADIAL_COPIES, Shape, SizeSpace, StampBlending, Symmetry,
+    image_alpha,
+};
 pub use commit::{CommitSource, Staging, TexelFn, commit_coverage, commit_layer, commit_mask};
 pub use path::{Lasso, spline, spline_segments, spline_segments_3d_stream, spline_segments_stream, spline_segments_with_corners, spline_with_corners};
 pub use pickup::{CloneSource, PICKUP_SOURCE_REFUSED, Pickup, PickupMode, SmudgeLane, SmudgeSource};
@@ -36,5 +43,5 @@ pub use raster::{
     RasterCtx, StrokeCanvas, UvStamp, fill_coverage, fill_coverage_surfaces, fill_triangle_surfaces, fill_triangles, non_owner_covers, rasterize, rasterize_uv,
 };
 pub use stamp_source::StampSource;
-pub use stroke::{PickCtx, Stamp, Stroke, SurfaceHit, nearest_surface_filtered, pick, pick_filtered};
+pub use stroke::{PickCtx, Stamp, Stroke, SurfaceHit, nearest_surface_filtered, pick, pick_filtered, stamp_radius};
 pub use visibility::{DepthRaster, EyeDepth, screen_point};
