@@ -704,13 +704,16 @@ impl Session {
         self.path_live_in_view(self.viewport)
     }
 
-    /// The materials and mesh parts a 3D path leaves out: a stored path's own, else the ones hidden now
+    /// The materials and mesh parts a 3D path leaves out: a stored path's own, else the ones hidden now.
+    /// A new path's draft follows the hidden ones live, like its overlay and its picks (and its camera): its preview and its commit are painted through whatever Alt+H and the geometry mask hide at that moment
     fn path_visibility(&self, stored: Option<&PathShape>) -> (BTreeSet<usize>, BTreeSet<PartKey>) {
         if self.tool.path.uv {
             return (BTreeSet::new(), BTreeSet::new());
         }
 
-        if let Some(paint) = stored.filter(|shape| !shape.uv).and_then(|shape| read_paint(shape).ok()) {
+        if self.path_draft.is_none()
+            && let Some(paint) = stored.filter(|shape| !shape.uv).and_then(|shape| read_paint(shape).ok())
+        {
             return (paint.hidden_materials, paint.hidden_parts);
         }
 
@@ -721,7 +724,9 @@ impl Session {
     fn same_as_stored(&self, stored: &PathShape) -> bool {
         // JSON round trips can change float representation without changing the paint settings
         read_paint(stored).is_ok_and(|paint| {
-            let current = self.path_shape(paint.camera, Vec2::from_array(stored.viewport), (paint.hidden_materials.clone(), paint.hidden_parts.clone()));
+            // A draft is painted through what is hidden now, so a change of that counts like a moved point
+            let hidden = if self.path_draft.is_some() { self.path_visibility(None) } else { (paint.hidden_materials.clone(), paint.hidden_parts.clone()) };
+            let current = self.path_shape(paint.camera, Vec2::from_array(stored.viewport), hidden);
 
             // Normalised like the current flags: a short, long or all-smooth stored list must not count as a change
             let stored_corners = state_of(stored).corner_flags();

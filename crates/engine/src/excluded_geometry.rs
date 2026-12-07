@@ -1,6 +1,6 @@
 //! Hide/ignore excluded geometry: while on, the mesh parts the geometry mask of the selected layer
-//! or of a folder holding it excludes are not drawn in the 3D view, and strokes and picking go
-//! through them to the parts behind.
+//! or of a folder holding it excludes are not drawn in the 3D view while painting (the Render and
+//! Bake modes draw every part), and strokes and picking go through them to the parts behind.
 
 use std::collections::BTreeSet;
 
@@ -50,7 +50,7 @@ impl Session {
     /// The mesh parts (indices into `mesh.submeshes`) Hide/ignore excluded geometry leaves out:
     /// the parts of the active texture set that the selected layer's geometry mask or the mask of
     /// a folder holding it excludes (a part shows only where every one of them shows it, as the
-    /// layer stack composites it). None while it is off, or when no mask restricts the layer.
+    /// layer stack composites it). Empty while it is off, or when no mask restricts the layer.
     pub fn hidden_parts(&self) -> BTreeSet<usize> {
         if !self.hide_excluded_geometry {
             return BTreeSet::new();

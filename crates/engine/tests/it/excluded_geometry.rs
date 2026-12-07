@@ -217,3 +217,40 @@ fn a_stored_path_keeps_its_hidden_part_when_a_reimport_reorders_the_parts() {
     assert!(green_at(far_uv), "the repaint still goes through Near to Far");
     assert!(!green_at(near_uv), "Near stays unpainted");
 }
+
+/// A new path's draft follows Alt+H like its overlay and picks do: after the toggle flips while the draft is open, points picked again land on the other part and the preview paints through to it, and the commit paints the same part as the preview (front to back, and back to front; as a preview first, and as a direct commit)
+#[test]
+fn a_path_draft_follows_the_hidden_parts_and_commits_what_it_previews() {
+    for (hide_first, preview_before_commit) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (mut s, point) = parts_session(false);
+        let near = s.pick(point, s.viewport).unwrap().uv;
+        execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": true})).unwrap();
+        let far = s.pick(point, s.viewport).unwrap().uv;
+        execute(&mut s, "viewport.hideExcludedGeometry", &json!({"on": hide_first})).unwrap();
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+        execute(&mut s, "tool.brush", &json!({"size": 5, "hardness": 100})).unwrap();
+
+        // The path's own sublayer is read, because the geometry mask hides Near in the composite
+        let points = json!({"points": [[point.x, point.y], [point.x + 2.0, point.y]]});
+        let draft = execute(&mut s, "tool.path", &points).unwrap();
+        let effect = LayerId(draft["editing"]["effect"].as_u64().unwrap());
+        let (first, second) = if hide_first { (far, near) } else { (near, far) };
+        let painted = |s: &Session, effect: LayerId, uv: Vec2| s.doc.pixels.layer(effect, Channel::BaseColor).is_some_and(|image| coverage_at(image, uv) > 0);
+        assert!(painted(&s, effect, first) && !painted(&s, effect, second), "the draft first paints the part that shows (hide first: {hide_first})");
+
+        // Flip the toggle while the draft is open, then pick the same screen points again
+        execute(&mut s, "viewport.hideExcludedGeometry", &Value::Null).unwrap();
+        let committed = if preview_before_commit {
+            execute(&mut s, "tool.path", &points).unwrap();
+            assert!(painted(&s, effect, second) && !painted(&s, effect, first), "the preview retargets to the part that shows now (hide first: {hide_first})");
+            execute(&mut s, "tool.path", &json!({"commit": true})).unwrap()
+        } else {
+            execute(&mut s, "tool.path", &json!({"points": points["points"], "commit": true})).unwrap()
+        };
+        let effect = LayerId(committed["committed"]["effect"].as_u64().unwrap());
+        assert!(
+            painted(&s, effect, second) && !painted(&s, effect, first),
+            "the commit paints the part that shows now (hide first: {hide_first}, preview first: {preview_before_commit})"
+        );
+    }
+}
