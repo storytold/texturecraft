@@ -710,6 +710,76 @@ fn a_flatten_during_a_stencil_stroke_keeps_its_pixels_and_undo() {
 }
 
 #[test]
+fn a_flatten_of_a_masked_layer_during_a_stencil_stroke_keeps_its_pixels_and_undo() {
+    for flatten_after_settling in [false, true] {
+        let mut s = session();
+        execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+        let layer = s.selected_layer().unwrap();
+
+        // Blue paint in the layer's own pixels at 250 and 280, and a mask that hides the one at 250
+        execute(&mut s, "tool.paint", &Value::Null).unwrap();
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+        execute(&mut s, "tool.brush", &json!({"size": 8, "hardness": 90})).unwrap();
+        dab(&mut s, 250.0, 200.0);
+        dab(&mut s, 280.0, 200.0);
+        execute(&mut s, "mask.add.white", &json!({"layer": layer.0})).unwrap();
+        s.target = StackTarget::Mask;
+        s.tool.mask_value = 0.0;
+        execute(&mut s, "tool.brush", &json!({"size": 16})).unwrap();
+        dab(&mut s, 250.0, 200.0);
+        s.target = StackTarget::Content;
+        paint_red(&mut s, 6.0);
+        let stencil = flat_stencil(&mut s, [255; 4]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        let history = s.history_labels().len();
+        let is_blue = |s: &Session, x: f32| {
+            let [r, _, b] = color_at(s, x, 200.0);
+            b > 0.85 && r < 0.15
+        };
+        assert!(is_blue(&s, 280.0) && !is_blue(&s, 250.0), "the mask hides the paint at 250");
+        assert!(layer_coverage_at(&s, layer, 250.0, 200.0) > 0.5, "the layer still holds that paint");
+
+        let end = Vec2::new(200.0, 200.0);
+        s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+        s.continue_stroke(end, 1.0);
+        let flatten = |s: &mut Session| {
+            execute(s, "layer.flatten", &json!({"layer": layer.0})).unwrap();
+            s.update();
+        };
+        if !flatten_after_settling {
+            flatten(&mut s);
+        }
+        s.stroke_hold = StrokeHold { ignore_stencil: true, ..Default::default() };
+        s.continue_stroke(end, 1.0);
+        if flatten_after_settling {
+            assert!(layer_coverage(&s, layer, Channel::BaseColor) > 0.5, "the white stencil already settled paint");
+            flatten(&mut s);
+        }
+        s.end_stroke().unwrap();
+        s.update();
+
+        let tag = format!("(after settling: {flatten_after_settling})");
+        assert!(s.doc.project.layer(layer).unwrap().mask.is_none(), "the flatten baked the mask {tag}");
+        assert!(is_blue(&s, 280.0), "the flattened paint survived {tag}");
+        assert!(!is_blue(&s, 250.0), "the stroke did not put the paint back that the mask hid {tag}");
+        assert_eq!(layer_coverage_at(&s, layer, 250.0, 200.0), 0.0, "the layer's pixels are the flattened ones {tag}");
+        assert!(red(color_at(&s, 190.0, 200.0)), "the stroke is painted {tag}");
+        assert_eq!(s.history_labels().len(), history + 2, "the flatten and the stroke each get an undo step {tag}");
+
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        s.update();
+        assert_eq!(red(color_at(&s, 190.0, 200.0)), flatten_after_settling, "the newest step is undone first {tag}");
+        assert_eq!(s.doc.project.layer(layer).unwrap().mask.is_some(), flatten_after_settling, "the mask is back only once the flatten is undone {tag}");
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        s.update();
+        assert!(s.doc.project.layer(layer).unwrap().mask.is_some(), "the mask is back {tag}");
+        assert!(is_blue(&s, 280.0) && !is_blue(&s, 250.0), "the layer looks as it did before {tag}");
+        assert!(layer_coverage_at(&s, layer, 250.0, 200.0) > 0.5, "the paint the mask hid is back in the layer {tag}");
+        assert!(!red(color_at(&s, 190.0, 200.0)), "the stroke is gone {tag}");
+    }
+}
+
+#[test]
 fn a_smudge_part_the_stencil_keeps_out_leaves_the_paint_the_parts_before_it_carried() {
     let smudge = |blocked_part: bool| {
         let mut s = session();
@@ -761,27 +831,31 @@ fn layer_coverage_at(s: &Session, layer: LayerId, x: f32, y: f32) -> f32 {
     texturecraft_engine::texel::from_u16(image.get((hit.uv.x * RES) as u32, (hit.uv.y * RES) as u32)[image.comps() - 1])
 }
 
-/// A red stroke with a white stencil on a new paint layer: painted from 180 to 200, the stencil key switched (the paint so
-/// far shows in the layer), then painted on to 230 (not in the layer until the stroke ends)
-fn stroke_past_a_stencil_switch() -> (Session, LayerId) {
+/// A new paint layer with a red brush and a white stencil
+fn stencil_layer() -> (Session, LayerId) {
     let mut s = session();
     execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
     let layer = s.selected_layer().unwrap();
     paint_red(&mut s, 6.0);
     let stencil = flat_stencil(&mut s, [255; 4]);
     execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+    (s, layer)
+}
 
+/// A red stroke on `layer` of [`stencil_layer`]: painted from 180 to 200, the stencil key switched (the paint so far shows in
+/// the layer), then painted on to 230 (not in the layer until the stroke ends)
+fn stroke_past_a_stencil_switch(s: &mut Session, layer: LayerId) {
     s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
     s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
     s.stroke_hold.ignore_stencil = true;
     s.continue_stroke(Vec2::new(230.0, 200.0), 1.0);
-    assert!(layer_coverage_at(&s, layer, 190.0, 200.0) > 0.5, "the part before the switch shows in the layer");
-    (s, layer)
+    assert!(layer_coverage_at(s, layer, 190.0, 200.0) > 0.5, "the part before the switch shows in the layer");
 }
 
 #[test]
 fn an_edit_during_a_stencil_stroke_comes_after_the_stroke_in_the_undo_history() {
-    let (mut s, _) = stroke_past_a_stencil_switch();
+    let (mut s, layer) = stencil_layer();
+    stroke_past_a_stencil_switch(&mut s, layer);
     let (layers, history) = (s.doc.project.layers.len(), s.history_labels().len());
 
     execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
@@ -798,7 +872,8 @@ fn an_edit_during_a_stencil_stroke_comes_after_the_stroke_in_the_undo_history() 
 
 #[test]
 fn a_layer_duplicated_during_a_stencil_stroke_copies_the_whole_stroke() {
-    let (mut s, layer) = stroke_past_a_stencil_switch();
+    let (mut s, layer) = stencil_layer();
+    stroke_past_a_stencil_switch(&mut s, layer);
 
     let copy = LayerId(execute(&mut s, "layer.duplicate", &json!({"layer": layer.0})).unwrap()["layer"].as_u64().unwrap());
 
@@ -809,14 +884,20 @@ fn a_layer_duplicated_during_a_stencil_stroke_copies_the_whole_stroke() {
 
 #[test]
 fn flattening_instances_during_a_stencil_stroke_bakes_the_whole_stroke() {
-    let (mut s, layer) = stroke_past_a_stencil_switch();
+    // The instance exists before the stroke: the flatten is the first edit the stroke meets
+    let (mut s, layer) = stencil_layer();
     let instance = LayerId(execute(&mut s, "layer.instance", &json!({"layer": layer.0, "ts": 0})).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut s, "layer.select", &json!({"layer": layer.0})).unwrap();
+    let history = s.history_labels().len();
+    stroke_past_a_stencil_switch(&mut s, layer);
 
     execute(&mut s, "layer.flattenInstances", &json!({"layer": layer.0})).unwrap();
 
     for x in [190.0, 225.0] {
         assert!(layer_coverage_at(&s, instance, x, 200.0) > 0.5, "the flattened instance has the stroke's paint at {x}");
+        assert!(layer_coverage_at(&s, layer, x, 200.0) > 0.5, "the source keeps the stroke's paint at {x}");
     }
+    assert_eq!(s.history_labels().len(), history + 2, "the stroke and the flatten each get an undo step");
 }
 
 #[test]
