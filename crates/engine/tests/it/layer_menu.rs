@@ -176,6 +176,30 @@ fn locking_while_a_stroke_is_active_finishes_the_stroke_and_keeps_the_lock() {
     assert_ne!(base_colors(&s), blank, "the stroke that began before the lock was kept");
 }
 
+#[test]
+fn toggling_a_gamma_corrected_mask_while_a_stroke_is_active_finishes_the_stroke_and_keeps_the_toggle() {
+    let mut s = session();
+    let masked = add(&mut s, "layer.add.fill", json!({"color": [1.0, 1.0, 1.0]}));
+    execute(&mut s, "mask.add.black", &Value::Null).unwrap();
+    add(&mut s, "layer.add.paint", json!({"name": "Paint"}));
+    execute(&mut s, "tool.material", &json!({"material": "copper"})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"size": 60, "hardness": 100})).unwrap();
+    s.update();
+    let blank = base_colors(&s);
+    let viewport = s.viewport;
+    s.begin_stroke(Vec2::new(150.0, 200.0), viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(250.0, 200.0), 1.0);
+
+    execute(&mut s, "mask.gammaCorrected", &json!({"layer": masked.0})).unwrap();
+    assert!(!s.stroke_active(), "the stroke ended before the toggle");
+
+    // Cancelling finds no stroke whose snapshot would take the toggle back
+    s.cancel_stroke();
+    assert!(s.doc.project.layer(masked).unwrap().mask.as_ref().unwrap().gamma_corrected, "still gamma corrected");
+    s.update();
+    assert_ne!(base_colors(&s), blank, "the stroke that began before the toggle was kept");
+}
+
 fn temp_dir(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("texturecraft-layer-channels-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

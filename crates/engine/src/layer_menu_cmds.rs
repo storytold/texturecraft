@@ -64,6 +64,11 @@ fn gamma_corrected(s: &mut Session, p: &Value) -> Result<Value> {
     let layer = s.doc.project.layer(owner)?;
     let mask = layer.mask.as_ref().ok_or_else(|| EngineError::Other(format!("\"{}\" has no mask", layer.name)))?;
     let now = boolp(p, "enabled").unwrap_or(!mask.gamma_corrected);
+
+    // As for the lock: a stroke under way finishes first, so cancelling it cannot take the change back
+    if s.stroke_active() && now != mask.gamma_corrected {
+        s.end_stroke()?;
+    }
     s.edit("Gamma corrected mask", |s| {
         if let Some(mask) = s.doc.project.layer_mut(owner)?.mask.as_mut() {
             mask.gamma_corrected = now;

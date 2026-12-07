@@ -191,6 +191,18 @@ impl BatchFile {
             Self::Cap(file) => file.write_all(bytes).and_then(|()| file.sync_all()),
         }
     }
+
+    /// Stream all of `source` into this file and sync it
+    fn copy_and_sync(&mut self, source: &mut Self) -> std::io::Result<()> {
+        let source: &mut dyn std::io::Read = match source {
+            Self::Std(file) => file,
+            Self::Cap(file) => file,
+        };
+        match self {
+            Self::Std(file) => std::io::copy(source, file).and_then(|_| file.sync_all()),
+            Self::Cap(file) => std::io::copy(source, file).and_then(|_| file.sync_all()),
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -269,14 +281,19 @@ impl BatchRoot<'_> {
     }
 
     /// Copy `from` into the new file `to`; an existing `to` is kept and reported as `AlreadyExists`.
+    ///
+    /// Unlike the hard link, this publication is not atomic: `to` exists from the exclusive create on, so
+    /// another reader can see it partly written until the copy finishes, and a failed copy removes it again.
+    /// An atomic no-replace rename would close that window, but it differs per platform (`renameat2` on Linux,
+    /// `renamex_np` on macOS) and needs a direct `rustix` or `libc` dependency, so the copy stays the fallback.
     fn copy_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        let bytes = match self {
-            Self::Ambient => std::fs::read(from),
-            Self::Dir(dir) => dir.read(from),
+        let mut source = match self {
+            Self::Ambient => std::fs::File::open(from).map(BatchFile::Std),
+            Self::Dir(dir) => dir.open(from).map(BatchFile::Cap),
         }?;
 
         let mut file = self.open_create_new(to, None)?;
-        if let Err(error) = file.write_and_sync(&bytes) {
+        if let Err(error) = file.copy_and_sync(&mut source) {
             drop(file);
             let _ = self.remove_file(to);
             return Err(error);
