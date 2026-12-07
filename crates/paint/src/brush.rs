@@ -14,7 +14,7 @@ pub use crate::stamp_blending::StampBlending;
 
 use crate::alpha_params::AlphaParams;
 use crate::alphas::{self, AlphaImage, LibraryAlpha, LibraryAlphaParams};
-use crate::stored_size_space::deserialize_size_space;
+use crate::stored_size_space::{deserialize_size_space, serialize_size_space};
 
 /// How the stamp plane is oriented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -362,8 +362,9 @@ pub struct BrushSettings {
     /// Half-depth of the stamp volume relative to the radius (thinner = less bleed into folds).
     pub depth: f32,
     pub symmetry: Symmetry,
-    /// What the size is measured in; projects and presets saved before stored a `screen_space` flag
-    #[serde(default, alias = "screen_space", deserialize_with = "deserialize_size_space")]
+    /// What the size is measured in. Stored as `size_space` and as the `screen_space` flag older builds require (see
+    /// `stored_size_space`); projects and presets saved before have the flag alone.
+    #[serde(flatten, serialize_with = "serialize_size_space", deserialize_with = "deserialize_size_space")]
     pub size_space: SizeSpace,
 }
 
@@ -491,6 +492,48 @@ mod tests {
         let loaded: BrushSettings = serde_json::from_value(saved).unwrap();
 
         assert_eq!((loaded.jitter_axis, loaded.jitter_distribution), (JitterAxis::Both, JitterDistribution::Uniform));
+    }
+
+    #[test]
+    fn a_saved_brush_keeps_the_screen_space_flag_older_builds_require() {
+        // Builds from before the three size spaces require `screen_space` and fail to read a brush without it
+        #[derive(Deserialize)]
+        struct OlderBuild {
+            screen_space: bool,
+        }
+
+        for (size_space, older_build_reads_viewport) in [(SizeSpace::Object, false), (SizeSpace::Viewport, true), (SizeSpace::Texture, false)] {
+            let saved = serde_json::to_value(BrushSettings { size_space, ..BrushSettings::default() }).unwrap();
+
+            // Files are read from text, not from a value
+            let text = saved.to_string();
+            let older: OlderBuild = serde_json::from_str(&text).unwrap();
+            let loaded: BrushSettings = serde_json::from_str(&text).unwrap();
+
+            assert_eq!(older.screen_space, older_build_reads_viewport, "{size_space:?}");
+            assert_eq!(loaded.size_space, size_space, "{size_space:?} survives the round trip");
+        }
+    }
+
+    #[test]
+    fn a_stored_size_space_reads_from_its_name_the_flag_or_both() {
+        let stored = |keys: &[(&str, serde_json::Value)]| {
+            let mut saved = serde_json::to_value(BrushSettings::default()).unwrap();
+            let fields = saved.as_object_mut().unwrap();
+            fields.remove("size_space");
+            fields.remove("screen_space");
+            keys.iter().for_each(|(key, value)| {
+                fields.insert((*key).into(), value.clone());
+            });
+            serde_json::from_value::<BrushSettings>(saved).unwrap().size_space
+        };
+
+        assert_eq!(stored(&[]), SizeSpace::Object, "a brush with neither key");
+        assert_eq!(stored(&[("screen_space", true.into())]), SizeSpace::Viewport, "the flag alone, as an older build saves it");
+        assert_eq!(stored(&[("screen_space", false.into())]), SizeSpace::Object);
+        assert_eq!(stored(&[("size_space", "Texture".into())]), SizeSpace::Texture);
+        assert_eq!(stored(&[("size_space", "Texture".into()), ("screen_space", false.into())]), SizeSpace::Texture, "the name wins");
+        assert_eq!(stored(&[("size_space", "Object".into()), ("screen_space", true.into())]), SizeSpace::Object, "the name wins");
     }
 
     #[test]

@@ -12,6 +12,10 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   tablets; on Linux, macOS and desktop browsers a pen works as a mouse for now).
   Ctrl+drag in a view sets them on the fly: right-drag the size and hardness, left-drag the flow
   and angle.
+  Brushes saved with Object or Viewport size and Camera or Tangent | Wrap alignment still open in earlier builds (the
+  `screen_space` flag is saved next to `size_space`). Earlier builds read Texture size as Object and cannot read a brush with
+  Tangent | Planar or UV alignment; a project whose stroke history holds such a brush opens there without that history, so
+  a resize resamples the painted layers instead of painting the strokes again.
   **67 procedural brush alphas** in their own shelf tab, or any imported image as the alpha. Every alpha has Parameters (Properties › Alpha): hardness, size X and Y,
   roundness for the Round shape, contrast and invert, with Restore defaults.
   **17 brush presets** (basic, wear and grunge, details) in the shelf's Brushes tab set the
