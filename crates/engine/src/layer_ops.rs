@@ -172,12 +172,15 @@ fn remap_seed_records(source: &texturecraft_core::Project, destination: &mut tex
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, "layer.copy", p)?;
+    // The clipboard keeps the stroke's whole paint, not the preview of its settled part
+    s.finish_settled_stroke_before_edit()?;
     s.clipboard = Some((s.doc.clone(), id));
     Ok(json!({ "copied": id.0 }))
 }
 
 fn cut(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, "layer.cut", p)?;
+    s.finish_settled_stroke_before_edit()?;
     s.clipboard = Some((s.doc.clone(), id));
     crate::execute(s, "layer.remove", &json!({ "layer": id.0 }))?;
     Ok(json!({ "cut": id.0 }))
@@ -200,8 +203,12 @@ fn paste(s: &mut Session, _: &Value) -> Result<Value> {
 fn to_all_sets(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, "layer.instantiateAll", p)?;
     let (from, _, _) = s.doc.project.locate(id).ok_or_else(|| EngineError::Other("layer not in a stack".into()))?;
-    let src = s.doc.clone();
     let copy = boolp(p, "copy").unwrap_or(false);
+    if copy {
+        // The copies read the document before the edit starts
+        s.finish_settled_stroke_before_edit()?;
+    }
+    let src = s.doc.clone();
     let label = if copy { "Copy layer to all texture sets" } else { "Instantiate across texture sets" };
     let made = s.edit(label, |s| {
         let mut made = Vec::new();
@@ -250,7 +257,6 @@ fn flatten_instances(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // One instance at a time: a flattened instance keeps its look, so the next one reads the same
-    s.finish_settled_stroke_before_edit()?;
     s.update();
     let mut added_images = Vec::new();
     let mut replacements = BTreeMap::new();

@@ -546,6 +546,8 @@ pub(crate) struct ActiveStroke {
     pub held_stencil: Option<texturecraft_compose::Stencil>,
     /// When the ignore-stencil key was pressed or released during the stroke: the coverage of the parts before the last switch, each scaled by the stencil it had
     pub settled: Option<texturecraft_texel::TileImage>,
+    /// What a clone or smudge stroke's settled parts carried, each part's values weighed by the coverage it settled with
+    pub settled_values: Option<BTreeMap<texturecraft_core::Channel, texturecraft_texel::TileImage>>,
     /// Tiles of the settled parts shown in the document while the rest of the stroke is painted
     pub committed_tiles: BTreeSet<(u32, u32)>,
     /// History snapshot taken when the stroke began.

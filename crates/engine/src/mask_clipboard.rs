@@ -48,6 +48,8 @@ fn can_paste(s: &Session) -> std::result::Result<(), String> {
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     let layer = layer_param(s, "mask.copy", p)?;
+    // The clipboard keeps the stroke's whole paint, not the preview of its settled part
+    s.finish_settled_stroke_before_edit()?;
     let owner = s.doc.project.mask_owner(layer);
     let mask = s.doc.project.layer(owner)?.mask.clone().ok_or_else(|| EngineError::Other("the layer has no mask".into()))?;
     let paint = mask.effects.iter().filter_map(|effect| s.doc.pixels.masks.get(&effect.id).map(|image| (effect.id, image.clone()))).collect();

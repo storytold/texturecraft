@@ -523,6 +523,7 @@ impl Session {
             stencil,
             held_stencil,
             settled: None,
+            settled_values: None,
             committed_tiles: BTreeSet::new(),
             before,
             start_edit_serial: self.edit_serial,
@@ -591,6 +592,7 @@ impl Session {
         let stencil = stencil.cloned();
         if self.stroke.as_ref().is_some_and(|stroke| self.stroke_target_edited(stroke)) {
             // Settling puts the target back as it was before the stroke: that would take an edit of the target away
+            self.log.info("Paint", "The stroke ended at the stencil key because its layer or mask was edited while it was painted.");
             if let Err(error) = self.end_stroke() {
                 self.log.error("Paint", error.to_string());
             }
@@ -696,6 +698,8 @@ impl Session {
     fn fold_stroke_part(&self, stroke: &mut ActiveStroke, tiles: &BTreeSet<(u32, u32)>, device: Option<&dyn DeviceStroke>) -> std::result::Result<(), String> {
         let (width, height) = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
         let mut settled = stroke.settled.take().unwrap_or_else(|| TileImage::new(width, height, 1));
+        let pickup = stroke.canvas.pickup.as_ref();
+        let mut values = pickup.map(|pickup| stroke.settled_values.take().unwrap_or_else(|| pickup.empty_values()));
         let gbuf = self.caches.get(stroke.ts).map(|cache| cache.gbuf.as_ref());
         let blending = stroke.stroke.settings.stamp_blending;
         let tiles: Vec<_> = tiles.iter().copied().collect();
@@ -703,11 +707,13 @@ impl Session {
         for batch in tiles.chunks(PROJECTION_READBACK_BATCH) {
             let batch: BrushTiles = batch.iter().copied().collect();
             let projection = gpu_readback.map(|device| read_stencil_samples(device, &batch)).transpose()?;
+            let carried = pickup.zip(values.as_mut());
             with_commit_source(stroke, gbuf, &self.mesh, &batch, projection.as_ref(), |source| {
-                accumulate_stencil_segment(&mut settled, source, blending);
+                accumulate_stencil_segment(&mut settled, carried, source, blending);
             });
         }
         stroke.settled = Some(settled);
+        stroke.settled_values = values;
         Ok(())
     }
 
@@ -722,8 +728,10 @@ impl Session {
         }
         self.restore_stroke_target(stroke, target);
         let size = (settled.width(), settled.height());
-        let carried = stroke.canvas.pickup.as_ref().map(|pickup| &pickup.values);
-        let carried_mask = stroke.canvas.pickup.as_ref().and_then(|pickup| pickup.mask_values());
+        // Each settled part shows what it carried, not what later stamps carry on the same texels
+        let pickup = stroke.canvas.pickup.as_ref();
+        let carried = stroke.settled_values.as_ref().or(pickup.map(|pickup| &pickup.values));
+        let carried_mask = pickup.zip(carried).and_then(|(pickup, values)| pickup.mask_values_in(values));
         let source = CommitSource {
             alpha: settled,
             tiles: &tiles,
@@ -1289,6 +1297,11 @@ impl Session {
                 stroke.canvas.dirty = settled.allocated().collect();
                 stroke.canvas.alpha = settled;
             }
+
+            // Each part commits what it carried, though a later part the stencil kept out picked up other values there
+            if let (Some(pickup), Some(values)) = (stroke.canvas.pickup.as_mut(), stroke.settled_values.take()) {
+                pickup.values = values;
+            }
             stroke.stencil = None;
             stroke.staging = Staging::default();
             device = None;
@@ -1729,19 +1742,31 @@ fn device_stencil_supported(uv_mode: bool, gbuffer: &UvGBuffer, stencil: Option<
 }
 
 /// Accumulate one segment's stencil-weighted coverage with the brush's stamp blending
-fn accumulate_stencil_segment(settled: &mut TileImage, source: CommitSource, blending: StampBlending) {
+/// and, for a clone or smudge, the values it carried weighed the same way
+fn accumulate_stencil_segment(
+    settled: &mut TileImage,
+    mut carried: Option<(&Pickup, &mut BTreeMap<Channel, TileImage>)>,
+    source: CommitSource,
+    blending: StampBlending,
+) {
     for &(tile_x, tile_y) in source.tiles {
         let Some(alpha) = source.alpha.tile(tile_x, tile_y) else { continue };
         let mut coverage = settled.tile(tile_x, tile_y).map_or_else(|| vec![0; TILE_AREA], <[u16]>::to_vec);
         for (index, (slot, &part)) in coverage.iter_mut().zip(alpha).enumerate() {
             let mut part = from_u16(part);
+            let (x, y) = (tile_x * TILE + index as u32 % TILE, tile_y * TILE + index as u32 / TILE);
             if part > 0.0
                 && let Some(per_texel) = source.per_texel
             {
-                let (x, y) = (tile_x * TILE + index as u32 % TILE, tile_y * TILE + index as u32 / TILE);
                 part *= per_texel(x, y).map_or(0.0, |(_, factor)| factor);
             }
-            *slot = to_u16(blending.accumulate(from_u16(*slot), part));
+            let previous = from_u16(*slot);
+            if part > 0.0
+                && let Some((pickup, values)) = carried.as_mut()
+            {
+                pickup.settle_values(values, x, y, previous, part, blending);
+            }
+            *slot = to_u16(blending.accumulate(previous, part));
         }
 
         // A tile the stencil let nothing through stays empty

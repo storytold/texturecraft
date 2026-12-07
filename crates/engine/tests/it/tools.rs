@@ -710,6 +710,141 @@ fn a_flatten_during_a_stencil_stroke_keeps_its_pixels_and_undo() {
 }
 
 #[test]
+fn a_smudge_part_the_stencil_keeps_out_leaves_the_paint_the_parts_before_it_carried() {
+    let smudge = |blocked_part: bool| {
+        let mut s = session();
+        paint_red(&mut s, 24.0);
+        dab(&mut s, 160.0, 200.0);
+        execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+        execute(&mut s, "tool.brush", &json!({"size": 60})).unwrap();
+        dab(&mut s, 280.0, 200.0);
+
+        // A Pass through layer smudges what lies below it, which a stroke can carry across stencil switches
+        let top = layer_id(execute(&mut s, "layer.add.paint", &json!({})).unwrap());
+        execute(&mut s, "layer.blend", &json!({"layer": top, "channel": "all", "mode": "passthrough"})).unwrap();
+        execute(&mut s, "layer.select", &json!({"layer": top})).unwrap();
+        let stencil = flat_stencil(&mut s, [0, 0, 0, 255]);
+        execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+        select_smudge(&mut s);
+
+        // Held: the stroke drags the red dab to the right
+        s.stroke_hold.ignore_stencil = true;
+        s.begin_stroke(Vec2::new(160.0, 200.0), s.viewport, 1.0).unwrap();
+        for x in (162..=200).step_by(2) {
+            s.continue_stroke(Vec2::new(x as f32, 200.0), 1.0);
+        }
+
+        // Released: the black stencil keeps out a pass that drags the blue dab back over the red smear
+        if blocked_part {
+            s.stroke_hold.ignore_stencil = false;
+            for x in (202..=300).step_by(2).chain((170..=298).rev().step_by(2)) {
+                s.continue_stroke(Vec2::new(x as f32, 200.0), 1.0);
+            }
+        }
+        s.end_stroke().unwrap();
+        s.update();
+        s
+    };
+    let (held_only, with_blocked_part) = (smudge(false), smudge(true));
+
+    for x in [175.0, 185.0, 195.0] {
+        let (held, blocked) = (color_at(&held_only, x, 200.0), color_at(&with_blocked_part, x, 200.0));
+        assert!(red(held), "the held part dragged red to {x}: {held:?}");
+        assert!(held.iter().zip(blocked).all(|(a, b)| (a - b).abs() < 0.02), "at {x}: {blocked:?} instead of {held:?}");
+    }
+}
+
+/// Coverage of `layer`'s own base color paint under a viewport point
+fn layer_coverage_at(s: &Session, layer: LayerId, x: f32, y: f32) -> f32 {
+    let hit = s.pick(Vec2::new(x, y), s.viewport).unwrap();
+    let Some(image) = s.doc.pixels.layer(layer, Channel::BaseColor) else { return 0.0 };
+    texturecraft_engine::texel::from_u16(image.get((hit.uv.x * RES) as u32, (hit.uv.y * RES) as u32)[image.comps() - 1])
+}
+
+/// A red stroke with a white stencil on a new paint layer: painted from 180 to 200, the stencil key switched (the paint so
+/// far shows in the layer), then painted on to 230 (not in the layer until the stroke ends)
+fn stroke_past_a_stencil_switch() -> (Session, LayerId) {
+    let mut s = session();
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+    let layer = s.selected_layer().unwrap();
+    paint_red(&mut s, 6.0);
+    let stencil = flat_stencil(&mut s, [255; 4]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    s.stroke_hold.ignore_stencil = true;
+    s.continue_stroke(Vec2::new(230.0, 200.0), 1.0);
+    assert!(layer_coverage_at(&s, layer, 190.0, 200.0) > 0.5, "the part before the switch shows in the layer");
+    (s, layer)
+}
+
+#[test]
+fn an_edit_during_a_stencil_stroke_comes_after_the_stroke_in_the_undo_history() {
+    let (mut s, _) = stroke_past_a_stencil_switch();
+    let (layers, history) = (s.doc.project.layers.len(), s.history_labels().len());
+
+    execute(&mut s, "layer.add.fill", &Value::Null).unwrap();
+    s.end_stroke().unwrap();
+    assert_eq!(s.history_labels().len(), history + 2, "the stroke and the new layer each get an undo step");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+
+    assert_eq!(s.doc.project.layers.len(), layers, "two undos take back the new layer");
+    assert!(!red(color_at(&s, 190.0, 200.0)), "and the stroke, none of its paint left behind");
+}
+
+#[test]
+fn a_layer_duplicated_during_a_stencil_stroke_copies_the_whole_stroke() {
+    let (mut s, layer) = stroke_past_a_stencil_switch();
+
+    let copy = LayerId(execute(&mut s, "layer.duplicate", &json!({"layer": layer.0})).unwrap()["layer"].as_u64().unwrap());
+
+    for x in [190.0, 225.0] {
+        assert!(layer_coverage_at(&s, copy, x, 200.0) > 0.5, "the copy has the stroke's paint at {x}");
+    }
+}
+
+#[test]
+fn flattening_instances_during_a_stencil_stroke_bakes_the_whole_stroke() {
+    let (mut s, layer) = stroke_past_a_stencil_switch();
+    let instance = LayerId(execute(&mut s, "layer.instance", &json!({"layer": layer.0, "ts": 0})).unwrap()["layer"].as_u64().unwrap());
+
+    execute(&mut s, "layer.flattenInstances", &json!({"layer": layer.0})).unwrap();
+
+    for x in [190.0, 225.0] {
+        assert!(layer_coverage_at(&s, instance, x, 200.0) > 0.5, "the flattened instance has the stroke's paint at {x}");
+    }
+}
+
+#[test]
+fn a_mask_stroke_ends_at_the_stencil_key_when_its_mask_was_replaced_during_the_stroke() {
+    let mut s = session();
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+    let layer = s.selected_layer().unwrap();
+    s.target = StackTarget::Mask;
+    paint_red(&mut s, 6.0);
+    dab(&mut s, 250.0, 200.0);
+    execute(&mut s, "mask.copy", &json!({"layer": layer.0})).unwrap();
+    let stencil = flat_stencil(&mut s, [255; 4]);
+    execute(&mut s, "tool.stencil", &json!({"image": stencil})).unwrap();
+
+    s.begin_stroke(Vec2::new(180.0, 200.0), s.viewport, 1.0).unwrap();
+    s.continue_stroke(Vec2::new(200.0, 200.0), 1.0);
+    execute(&mut s, "mask.paste", &json!({"layer": layer.0})).unwrap();
+    let pasted = s.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects[0].id;
+    let pasted_paint = s.doc.pixels.masks.get(&pasted).cloned();
+    s.stroke_hold.ignore_stencil = true;
+    s.continue_stroke(Vec2::new(230.0, 200.0), 1.0);
+
+    assert!(!s.stroke_active(), "settling would put the replaced mask's paint back");
+    assert!(s.log.entries().iter().any(|entry| entry.message.starts_with("The stroke ended at the stencil key")), "the log says why the stroke ended");
+    assert_eq!(s.doc.pixels.masks.get(&pasted), pasted_paint.as_ref(), "the pasted mask keeps its paint");
+}
+
+#[test]
 fn a_layer_added_during_a_cancelled_stroke_stays() {
     let mut s = session();
     paint_red(&mut s, 6.0);

@@ -253,6 +253,8 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = batch_param(s, "layer.duplicate", p, true)?;
     let first = ids.first().copied().ok_or_else(|| bad("layer.duplicate", "no layer to duplicate"))?;
     let (ts, _, _) = s.doc.project.locate(first).ok_or(EngineError::Other("layer not in a stack".into()))?;
+    // The copies read the document before the edit starts
+    s.finish_settled_stroke_before_edit()?;
     let src = s.doc.clone();
     let copies = s.edit("Duplicate layer", |s| {
         // Insert copies in order above the topmost selected layer, at its folder level

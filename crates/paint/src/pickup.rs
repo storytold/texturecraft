@@ -224,7 +224,34 @@ impl Pickup {
 
     /// Only a mask pickup can supply coverage to a mask preview or commit.
     pub fn mask_values(&self) -> Option<&TileImage> {
-        self.mask.then(|| self.values.get(&MASK_CHANNEL)).flatten()
+        self.mask_values_in(&self.values)
+    }
+
+    /// [`Pickup::mask_values`] among `values`, values of this pickup's channels kept apart from it ([`Pickup::settle_values`])
+    pub fn mask_values_in<'a>(&self, values: &'a BTreeMap<Channel, TileImage>) -> Option<&'a TileImage> {
+        self.mask.then(|| values.get(&MASK_CHANNEL)).flatten()
+    }
+
+    /// Empty images of the channels this pickup carries, to settle its values into
+    pub fn empty_values(&self) -> BTreeMap<Channel, TileImage> {
+        self.values.iter().map(|(channel, image)| (*channel, TileImage::new(image.width(), image.height(), channel.components()))).collect()
+    }
+
+    /// Blend the values carried at texel (`x`, `y`) into `settled`, as the stamps of a stroke part with coverage `part` would
+    /// have deposited them over the earlier parts' coverage `previous` on one canvas. A part the stencil kept out (`part` 0)
+    /// leaves the earlier parts' values, though later stamps changed what the pickup carries there.
+    pub fn settle_values(&self, settled: &mut BTreeMap<Channel, TileImage>, x: u32, y: u32, previous: f32, part: f32, blending: StampBlending) {
+        let (previous, stamp) = blending.weights(previous, part);
+        if stamp <= 0.0 {
+            return;
+        }
+
+        let weight = previous + stamp;
+        for (channel, carried) in &self.values {
+            let Some(image) = settled.get_mut(channel) else { continue };
+            let (source, destination) = (get(carried, *channel, x, y), get(image, *channel, x, y));
+            put(image, *channel, x, y, std::array::from_fn(|component| (source[component] * stamp + destination[component] * previous) / weight));
+        }
     }
 
     /// Sample straight values and coverage from one source channel.

@@ -45,6 +45,8 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     if s.doc.project.effect(eid).is_none() {
         return Err(bad(CMD, format!("no effect {}", eid.0)));
     }
+    // The clipboard keeps the stroke's whole paint, not the preview of its settled part
+    s.finish_settled_stroke_before_edit()?;
     s.clipboard = Some((s.doc.clone(), eid));
     Ok(json!({ "copied": eid.0 }))
 }
