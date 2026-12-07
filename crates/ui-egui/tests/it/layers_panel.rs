@@ -469,6 +469,8 @@ fn thumbnail_menus_apply_actions_to_the_clicked_layer_and_stack() {
 
     // The same items as the toolbar's Add effect on the content: a generator can't go there, so it is greyed
     assert!(h.get_by_label_contains("Add generator").accesskit_node().is_disabled());
+    h.get_by_label_contains("Add levels").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label_contains("Add levels").click();
     h.run_steps(3);
     let layer = &h.state().session.doc.project.layers[&clicked];

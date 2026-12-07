@@ -69,6 +69,42 @@ fn lock_layer_locks_the_row_and_its_lock_icon_unlocks() {
     assert!(h.query_by_label("Unlock layer").is_none(), "the icon goes with the lock");
 }
 
+/// Height of the window the layer menu is checked in
+const WINDOW_HEIGHT: f32 = 960.0;
+
+/// The menu holds more rows with Export channels to files, Lock layer and Gamma corrected alpha/mask. In the
+/// 960-point window it scrolls, so Blending options still opens by a click (not only by hovering it) and the
+/// items below it, up to the last effect item, can be brought into the window and clicked.
+#[test]
+fn blending_options_opens_by_click_and_the_items_below_it_stay_reachable_in_a_960_point_window() {
+    let (mut h, id) = harness(true);
+    open_menu(&mut h);
+
+    let options = h.get_all_by_label("Blending options").last().unwrap();
+    assert!(options.rect().bottom() > WINDOW_HEIGHT, "the menu is taller than the window, so it has to scroll: {:?}", options.rect());
+    options.scroll_to_me();
+    h.run_steps(3);
+    let options = h.get_all_by_label("Blending options").last().unwrap();
+    assert!(options.rect().bottom() <= WINDOW_HEIGHT, "Blending options is inside the window once scrolled to: {:?}", options.rect());
+    options.click();
+    h.run_steps(3);
+    h.get_all_by_label("Copy channel blending settings").last().unwrap().click();
+    h.run_steps(3);
+    assert!(h.state().ui.blend_clipboard.is_some(), "the click opened the submenu and its item ran");
+
+    // The last item of the menu is Add anchor point: it needs the scroll too
+    let before = serde_json::to_value(layer(&h, id)).unwrap();
+    open_menu(&mut h);
+    let last = h.get_by_label_contains("Add anchor point");
+    last.scroll_to_me();
+    h.run_steps(3);
+    let last = h.get_by_label_contains("Add anchor point");
+    assert!(last.rect().bottom() <= WINDOW_HEIGHT, "the last menu item is inside the window once scrolled to: {:?}", last.rect());
+    last.click();
+    h.run_steps(3);
+    assert_ne!(serde_json::to_value(layer(&h, id)).unwrap(), before, "the last menu item ran");
+}
+
 fn temp_file(test: &str, name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("texturecraft-layer-menu-ui-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

@@ -41,6 +41,10 @@ base64 = { workspace = true }
 cap-std = { workspace = true }
 sysinfo = { workspace = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+# The no-replace rename that publishes an export on file systems without hard links
+rustix = { workspace = true }
+
 [dev-dependencies]
 gltf = { workspace = true }
 

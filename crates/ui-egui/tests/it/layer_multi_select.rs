@@ -179,6 +179,9 @@ fn row_menu(harness: &mut Harness<'_, TextureCraftApp>, name: &str, item: &str) 
 
     harness.get_by_label(name).click_secondary();
     harness.run_steps(3);
+    // The menu scrolls in the room the window leaves, so bring the item into view first
+    harness.get_by(|node| node.label().is_some_and(|label| label.starts_with(item))).scroll_to_me();
+    harness.run_steps(3);
     harness.get_by(|node| node.label().is_some_and(|label| label.starts_with(item))).click();
     harness.run_steps(3);
 }

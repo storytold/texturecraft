@@ -27,12 +27,19 @@ fn set_distinct(h: &mut Harness<'_, TextureCraftApp>, layer: LayerId) {
     texturecraft_engine::execute(s, "layer.blend", &json!({"layer": layer.0, "channel": "roughness", "mode": "Overlay", "opacity": 0.7})).unwrap();
 }
 
+/// Opens the submenu with a click, after the longer menu is scrolled so that Blending options is in the window
+fn open_blending_options(h: &mut Harness<'_, TextureCraftApp>) {
+    h.get_all_by_label("Blending options").last().unwrap().scroll_to_me();
+    h.run_steps(3);
+    h.get_all_by_label("Blending options").last().unwrap().click();
+    h.run_steps(3);
+}
+
 fn menu_item(h: &mut Harness<'_, TextureCraftApp>, layer: LayerId, item: &str) {
     let name = h.state().session.doc.project.layers[&layer].name.clone();
     h.get_by_label(&name).click_secondary();
     h.run_steps(3);
-    h.get_all_by_label("Blending options").last().unwrap().hover();
-    h.run_steps(3);
+    open_blending_options(h);
     h.get_all_by_label(item).last().unwrap().click();
     h.run_steps(3);
 }
@@ -94,8 +101,7 @@ fn paste_is_disabled_until_something_is_copied() {
     let name = h.state().session.doc.project.layers[&layer].name.clone();
     h.get_by_label(&name).click_secondary();
     h.run_steps(3);
-    h.get_all_by_label("Blending options").last().unwrap().hover();
-    h.run_steps(3);
+    open_blending_options(&mut h);
     assert!(h.get_all_by_label("Paste channel blending settings").last().unwrap().accesskit_node().is_disabled(), "nothing copied yet");
     assert!(h.state().ui.blend_clipboard.is_none());
 }

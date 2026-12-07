@@ -254,38 +254,80 @@ impl BatchRoot<'_> {
     }
 
     fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        self.publish_new_with(from, to, |root, from, to| match root {
-            Self::Ambient => std::fs::hard_link(from, to),
-            Self::Dir(dir) => dir.hard_link(from, dir, to),
-        })
+        self.publish_new_with(
+            from,
+            to,
+            |root, from, to| match root {
+                Self::Ambient => std::fs::hard_link(from, to),
+                Self::Dir(dir) => dir.hard_link(from, dir, to),
+            },
+            Self::rename_noreplace,
+        )
     }
 
     /// Publish `from` under the new name `to` without ever replacing an existing file.
     ///
-    /// A hard link only creates a new name and publishes the already complete file. File systems without
-    /// hard links (FAT32, exFAT) fail it, so the file is then copied into an exclusively created name instead.
+    /// The first two steps publish the already complete file, so no reader sees it partly written:
+    /// 1. a hard link, which only adds a name;
+    /// 2. a rename that refuses an existing name, for file systems without hard links (FAT32, exFAT)
+    ///    on Linux, Android and Apple systems;
+    /// 3. a copy into an exclusively created name, the last resort where neither exists.
     fn publish_new_with(
         self,
         from: &std::path::Path,
         to: &std::path::Path,
         link: impl FnOnce(Self, &std::path::Path, &std::path::Path) -> std::io::Result<()>,
+        rename: impl FnOnce(Self, &std::path::Path, &std::path::Path) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        match link(self, from, to) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(error),
-            Err(_) => self.copy_new(from, to)?,
-        }
+        let published = match link(self, from, to) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+            Err(_) => match rename(self, from, to) {
+                Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => self.copy_new(from, to),
+                other => other,
+            },
+        };
+        published?;
 
         let _ = self.remove_file(from);
         Ok(())
     }
 
+    /// Rename `from` to the new name `to` in one step that fails with `AlreadyExists` instead of replacing a file
+    /// (`renameat2` with `RENAME_NOREPLACE` on Linux and Android, `renameatx_np` with `RENAME_EXCL` on Apple systems).
+    ///
+    /// A directory handle only stays the limit of what can be touched if the final names are opened through it:
+    /// the parent folders are opened with the handle, and only their file names go to the system call.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    fn rename_noreplace(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+        let parent_and_name = |dir: &cap_std::fs::Dir, path: &std::path::Path| -> std::io::Result<(cap_std::fs::Dir, std::ffi::OsString)> {
+            let name = path.file_name().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+            let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+            Ok((dir.open_dir(parent)?, name.to_os_string()))
+        };
+
+        match self {
+            Self::Ambient => renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(std::io::Error::from),
+            Self::Dir(dir) => {
+                let (from_dir, from_name) = parent_and_name(dir, from)?;
+                let (to_dir, to_name) = parent_and_name(dir, to)?;
+                renameat_with(&from_dir, from_name, &to_dir, to_name, RenameFlags::NOREPLACE).map_err(std::io::Error::from)
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    fn rename_noreplace(self, _from: &std::path::Path, _to: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
     /// Copy `from` into the new file `to`; an existing `to` is kept and reported as `AlreadyExists`.
     ///
-    /// Unlike the hard link, this publication is not atomic: `to` exists from the exclusive create on, so
-    /// another reader can see it partly written until the copy finishes, and a failed copy removes it again.
-    /// An atomic no-replace rename would close that window, but it differs per platform (`renameat2` on Linux,
-    /// `renamex_np` on macOS) and needs a direct `rustix` or `libc` dependency, so the copy stays the fallback.
+    /// Unlike the hard link and the no-replace rename, this publication is not atomic: `to` exists from the
+    /// exclusive create on, so another reader can see it partly written until the copy finishes, and a failed
+    /// copy removes it again. It only runs where neither of those works (for example FAT32 or exFAT on Windows).
     fn copy_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
         let mut source = match self {
             Self::Ambient => std::fs::File::open(from).map(BatchFile::Std),
@@ -768,39 +810,111 @@ mod batch_atomic_tests {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod publish_new_tests {
     use super::BatchRoot;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     /// A hard link that file systems like FAT32 and exFAT refuse
     fn no_hard_links(_: BatchRoot<'_>, _: &Path, _: &Path) -> std::io::Result<()> {
         Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
     }
 
-    #[test]
-    fn publishing_without_replacing_copies_the_file_when_hard_links_are_unsupported() -> std::io::Result<()> {
+    /// A rename that refuses to replace is missing too
+    fn no_rename(_: BatchRoot<'_>, _: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
+    /// The staged file, a free name and a taken name, as the root addresses them (`sub/` when `nested`)
+    fn names(root: BatchRoot<'_>, folder: &Path, nested: bool) -> std::io::Result<[PathBuf; 3]> {
+        let relative = |name: &str| if nested { Path::new("sub").join(name) } else { PathBuf::from(name) };
+        if nested {
+            std::fs::create_dir_all(folder.join("sub"))?;
+        }
+        let name = |name: &str| match root {
+            BatchRoot::Ambient => folder.join(relative(name)),
+            BatchRoot::Dir(_) => relative(name),
+        };
+        Ok([name("staged.tmp"), name("fresh.png"), name("taken.png")])
+    }
+
+    /// Runs `check` once for each way a folder is addressed: by path, by directory handle, and inside a subfolder
+    fn each_root(check: impl Fn(BatchRoot<'_>, &Path, [PathBuf; 3]) -> std::io::Result<()>) -> std::io::Result<()> {
         let folder = tempfile::tempdir()?;
         let dir = cap_std::fs::Dir::open_ambient_dir(folder.path(), cap_std::ambient_authority())?;
-
-        for root in [BatchRoot::Ambient, BatchRoot::Dir(&dir)] {
-            let (staged, fresh, taken) = match root {
-                BatchRoot::Ambient => (folder.path().join("staged.tmp"), folder.path().join("fresh.png"), folder.path().join("taken.png")),
-                BatchRoot::Dir(_) => ("staged.tmp".into(), "fresh.png".into(), "taken.png".into()),
-            };
-            let on_disk = |name: &Path| folder.path().join(name.file_name().unwrap());
-            std::fs::remove_file(on_disk(&fresh)).ok();
-            std::fs::write(on_disk(&staged), b"complete")?;
-            std::fs::write(on_disk(&taken), b"other writer")?;
-
-            root.publish_new_with(&staged, &fresh, no_hard_links)?;
-            assert_eq!(std::fs::read(on_disk(&fresh))?, b"complete");
-            assert!(!on_disk(&staged).exists());
-
-            std::fs::write(on_disk(&staged), b"complete")?;
-            let error = root.publish_new_with(&staged, &taken, no_hard_links).unwrap_err();
-            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-            assert_eq!(std::fs::read(on_disk(&taken))?, b"other writer");
+        for (root, nested) in [(BatchRoot::Ambient, false), (BatchRoot::Dir(&dir), false), (BatchRoot::Dir(&dir), true)] {
+            let names = names(root, folder.path(), nested)?;
+            check(root, folder.path(), names)?;
         }
-
         Ok(())
+    }
+
+    fn on_disk(folder: &Path, root: BatchRoot<'_>, name: &Path) -> PathBuf {
+        match root {
+            BatchRoot::Ambient => name.to_path_buf(),
+            BatchRoot::Dir(_) => folder.join(name),
+        }
+    }
+
+    #[test]
+    fn publishing_without_replacing_copies_the_file_when_neither_link_nor_rename_work() -> std::io::Result<()> {
+        each_root(|root, folder, [staged, fresh, taken]| {
+            let disk = |name: &Path| on_disk(folder, root, name);
+            std::fs::remove_file(disk(&fresh)).ok();
+            std::fs::write(disk(&staged), b"complete")?;
+            std::fs::write(disk(&taken), b"other writer")?;
+
+            root.publish_new_with(&staged, &fresh, no_hard_links, no_rename)?;
+            assert_eq!(std::fs::read(disk(&fresh))?, b"complete");
+            assert!(!disk(&staged).exists());
+
+            std::fs::write(disk(&staged), b"complete")?;
+            let error = root.publish_new_with(&staged, &taken, no_hard_links, no_rename).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(disk(&taken))?, b"other writer");
+            Ok(())
+        })
+    }
+
+    /// A name another writer took is reported as it is: the copy fallback does not start on an `AlreadyExists` rename
+    #[test]
+    fn a_rename_that_finds_the_name_taken_does_not_start_the_copy() -> std::io::Result<()> {
+        each_root(|root, folder, [staged, fresh, _]| {
+            let disk = |name: &Path| on_disk(folder, root, name);
+            std::fs::remove_file(disk(&fresh)).ok();
+            std::fs::write(disk(&staged), b"complete")?;
+
+            let taken = |_: BatchRoot<'_>, _: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+            let error = root.publish_new_with(&staged, &fresh, no_hard_links, taken).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert!(!disk(&fresh).exists(), "nothing was copied to the name");
+            assert!(disk(&staged).exists());
+            Ok(())
+        })
+    }
+
+    /// Without hard links the complete staged file is renamed into place, not copied, so no reader sees it partly written
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn publishing_without_hard_links_renames_the_complete_file_and_keeps_a_taken_name() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+
+        each_root(|root, folder, [staged, fresh, taken]| {
+            let disk = |name: &Path| on_disk(folder, root, name);
+            std::fs::remove_file(disk(&fresh)).ok();
+            std::fs::write(disk(&staged), b"complete")?;
+            std::fs::write(disk(&taken), b"other writer")?;
+            let staged_inode = std::fs::metadata(disk(&staged))?.ino();
+
+            root.publish_new_with(&staged, &fresh, no_hard_links, BatchRoot::rename_noreplace)?;
+            assert_eq!(std::fs::read(disk(&fresh))?, b"complete");
+            assert_eq!(std::fs::metadata(disk(&fresh))?.ino(), staged_inode, "the staged file itself was published");
+            assert!(!disk(&staged).exists());
+
+            std::fs::write(disk(&staged), b"complete")?;
+            let error = root.publish_new_with(&staged, &taken, no_hard_links, BatchRoot::rename_noreplace).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(disk(&taken))?, b"other writer", "the file another writer created is kept");
+            assert!(disk(&staged).exists(), "a refused name leaves the staged file for the caller to clean up");
+            Ok(())
+        })
     }
 }
 

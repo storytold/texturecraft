@@ -795,7 +795,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         }
         Some(Asset::Alpha(_) | Asset::Texture(_)) | None => {}
     }
-    row.context_menu(|ui| layer_context_menu(app, ui, layer, false, picker));
+    egui::Popup::context_menu(&row).max_height_from_constrain(true).show(|ui| layer_context_menu(app, ui, layer, false, picker));
     crate::layer_toolbar::bitmap_picker(app, &row, picker, layer.id);
 }
 
@@ -803,7 +803,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
 fn thumbnail_context_menu(ui: &Ui, response: &egui::Response, label: &str, layer_name: &str, selected: bool, contents: impl FnOnce(&mut Ui)) {
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("{label} ({layer_name})")));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_has_popup(egui::accesskit::HasPopup::Menu));
-    let mut popup = egui::Popup::context_menu(response).anchor(response);
+    let mut popup = egui::Popup::context_menu(response).anchor(response).max_height_from_constrain(true);
     let return_focus = popup.is_open() && ui.input(|input| input.key_pressed(egui::Key::Escape));
     if response.has_focus() {
         ui.painter().rect_stroke(response.rect.shrink(1.0), THUMBNAIL_ROUNDING, ui.visuals().widgets.active.fg_stroke, egui::StrokeKind::Inside);
@@ -1382,8 +1382,14 @@ const CONTEXT_MENU_MIN_WIDTH: f32 = 230.0;
 const TAG_SWATCH_SIZE: f32 = 16.0;
 const TAG_SWATCH_RADIUS: f32 = 2.0;
 
-/// `picker`: the row's Add bitmap mask texture picker
+/// `picker`: the row's Add bitmap mask texture picker. The popups that show this menu offer it the height the
+/// window leaves on their side, and the list scrolls once it is taller than that, so Blending options, the
+/// colour tags and the effect items stay reachable below the longer menu.
 fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, content_thumbnail: bool, picker: egui::Id) {
+    egui::ScrollArea::vertical().id_salt("layer_context_menu").show(ui, |ui| layer_context_menu_items(app, ui, layer, content_thumbnail, picker));
+}
+
+fn layer_context_menu_items(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, content_thumbnail: bool, picker: egui::Id) {
     let tokens = Tokens::get(ui.ctx());
     ui.set_min_width(CONTEXT_MENU_MIN_WIDTH);
     let layer_id = layer.id.0;
