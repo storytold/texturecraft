@@ -801,9 +801,11 @@ fn reversing_a_path_repaints_the_stroke_from_its_other_end() {
     assert_eq!(at(&s, [0.2, 0.38]), [true, true], "stamps run from the first point");
     assert_eq!(at(&s, [0.8, 0.62]), [false, false]);
 
+    let revision = s.revision;
     let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
     s.update();
     assert_eq!(report["reversed"], true);
+    assert_ne!(s.revision, revision, "a reversal that happened is a new revision");
     assert_eq!(at(&s, [0.8, 0.62]), [true, true], "stamps run from the old last point");
     assert_eq!(at(&s, [0.2, 0.38]), [false, false]);
 
@@ -822,16 +824,23 @@ fn reversing_a_path_is_one_undo_step() {
     let pixels_before = s.doc.pixels.clone();
     let history = s.history_labels().len();
 
+    let revision = s.revision;
     execute(&mut s, "path.reverse", &json!({})).unwrap();
     let reversed = s.paths(effect).unwrap()[0].clone();
-    assert_ne!(reversed.points, before.points);
+    assert_eq!(reversed.points, before.points.iter().rev().copied().collect::<Vec<_>>());
     assert_eq!(s.history_labels().len(), history + 1);
+    assert_ne!(s.revision, revision);
 
+    let revision = s.revision;
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     assert_eq!(s.paths(effect).unwrap()[0], before);
     assert_eq!(s.doc.pixels.layers, pixels_before.layers);
+    assert_ne!(s.revision, revision);
+
+    let revision = s.revision;
     execute(&mut s, "edit.redo", &Value::Null).unwrap();
     assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    assert_ne!(s.revision, revision);
 }
 
 /// A repaint error must not leave the curve reversed: no point change, no checkpoint, and a retry reverses once
@@ -853,12 +862,14 @@ fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {
     let before = s.doc.clone();
     let path = s.tool.path.clone();
     let undo_steps = s.history_undo_steps(s.history_labels().len());
+    let (revision, modified) = (s.revision, s.modified);
 
     let error = execute(&mut s, "path.reverse", &json!({})).unwrap_err();
 
     assert!(error.to_string().contains("unreadable path settings"), "{error}");
     assert_eq!(s.tool.path, path, "the curve is not reversed");
     assert_eq!(s.history_undo_steps(s.history_labels().len()), undo_steps, "no point checkpoint is left behind");
+    assert_eq!((s.revision, s.modified), (revision, modified), "a failed reversal is not a change");
     assert_eq!(s.doc.project, before.project);
     assert_eq!(s.doc.pixels.layers, before.pixels.layers);
 
@@ -867,6 +878,64 @@ fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {
     paths[1].paint = paint;
     execute(&mut s, "path.reverse", &json!({})).unwrap();
     assert_eq!(s.paths(effect).unwrap()[0].points, vec![[0.8, 0.5, 0.0], [0.2, 0.5, 0.0]]);
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0].points, vec![[0.2, 0.5, 0.0], [0.8, 0.5, 0.0]]);
+}
+
+/// With another tool active the stored path is not repainted, so the command is refused and nothing changes; with the Path tool back it reverses
+#[test]
+fn reversing_with_another_tool_active_is_refused_and_changes_nothing() {
+    let mut s = session(wall());
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.2], [0.5, 0.8], [0.8, 0.3]], "commit": true}));
+    let stored = s.paths(effect).unwrap()[0].clone();
+    let history = s.history_labels();
+    let undo_steps = s.history_undo_steps(history.len());
+    let redo_steps = s.history_redo_steps(1);
+    execute(&mut s, "tool.select", &json!({"tool": "paint"})).unwrap();
+    let path = s.tool.path.clone();
+    let (revision, modified) = (s.revision, s.modified);
+
+    let error = execute(&mut s, "path.reverse", &json!({})).unwrap_err();
+
+    assert!(error.to_string().contains("Path tool"), "{error}");
+    assert_eq!(s.paths(effect).unwrap()[0], stored, "the stored path is unchanged");
+    assert_eq!(s.tool.path, path, "the curve is not reversed");
+    assert_eq!(s.history_labels(), history);
+    assert_eq!((s.revision, s.modified), (revision, modified));
+
+    // Point steps only count while the Path tool is active: no checkpoint was left behind
+    execute(&mut s, "tool.select", &json!({"tool": "path"})).unwrap();
+    assert_eq!(s.history_undo_steps(history.len()), undo_steps, "no point checkpoint is left behind");
+    assert_eq!(s.history_redo_steps(1), redo_steps);
+    let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(report["reversed"], true);
+    assert_eq!(s.paths(effect).unwrap()[0].points, stored.points.iter().rev().copied().collect::<Vec<_>>());
+}
+
+/// A curve that reads the same both ways (a closed pair, a mirror-symmetric point list) has nothing to reverse: it reports false and keeps the redo history and the revision
+#[test]
+fn reversing_a_curve_that_reads_the_same_both_ways_changes_nothing() {
+    let pair = [[0.2, 0.5], [0.8, 0.5]];
+    let mirror = [[0.2, 0.5], [0.5, 0.8], [0.2, 0.5]];
+    for (points, closed) in [(pair.as_slice(), true), (mirror.as_slice(), false)] {
+        let mut s = session(wall());
+        execute(&mut s, "tool.path", &json!({"uvPoints": points, "closed": closed})).unwrap();
+        // Undo one point edit so that the point history holds something to redo
+        s.select_path_point(0);
+        execute(&mut s, "path.corner", &json!({})).unwrap();
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        let (path, undo_steps, redo_steps) = (s.tool.path.clone(), s.history_undo_steps(s.history_labels().len()), s.history_redo_steps(1));
+        assert!(redo_steps > 1, "there is a point edit to redo");
+        let (revision, modified) = (s.revision, s.modified);
+
+        let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+
+        assert_eq!(report["reversed"], false, "{points:?}");
+        assert_eq!(s.tool.path, path);
+        assert_eq!(s.history_undo_steps(s.history_labels().len()), undo_steps);
+        assert_eq!(s.history_redo_steps(1), redo_steps, "the redo history survives");
+        assert_eq!((s.revision, s.modified), (revision, modified));
+    }
 }
 
 /// A closed path keeps its first point as the start of the stroke and runs the loop the other way

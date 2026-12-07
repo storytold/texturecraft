@@ -346,6 +346,12 @@ fn reverse_button_needs_two_points_and_flips_their_order() {
     assert!(disabled(&h), "one point");
 
     click(&mut h, B);
+    assert!(!disabled(&h), "two points");
+    h.state_mut().session.set_path_closed(true);
+    h.run_steps(2);
+    assert!(disabled(&h), "a closed pair reads the same both ways");
+    h.state_mut().session.set_path_closed(false);
+    h.run_steps(2);
     click(&mut h, C);
     assert!(!disabled(&h), "two or more points");
     let placed = h.state().session.tool.path.points.clone();

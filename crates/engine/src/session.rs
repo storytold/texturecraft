@@ -1116,6 +1116,23 @@ impl Session {
         }
     }
 
+    /// The marks that tell the UI and the saver the document changed, to put back with [`Session::restore_change_marks`] after a command that failed
+    pub(crate) fn change_marks(&self) -> (u64, bool, u64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let save_revision = self.save_revision;
+        #[cfg(target_arch = "wasm32")]
+        let save_revision = 0;
+        (self.revision, self.modified, save_revision)
+    }
+
+    pub(crate) fn restore_change_marks(&mut self, marks: (u64, bool, u64)) {
+        (self.revision, self.modified) = (marks.0, marks.1);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.save_revision = marks.2;
+        }
+    }
+
     /// Make caches agree with the project's texture sets (resolution or channel changes).
     pub fn sync_caches(&mut self) {
         let sets = &self.doc.project.texture_sets;
