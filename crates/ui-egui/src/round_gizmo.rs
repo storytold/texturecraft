@@ -597,7 +597,7 @@ pub(crate) mod tests {
 
         let along = along.expect("the height handle is a double arrow");
         assert!(along.y.abs() > 0.99, "drawn upright, along the upright axis: {along:?}");
-        assert_eq!(cylinder.cursor(RoundGrab::Size(axes), false), egui::CursorIcon::ResizeVertical);
+        assert_eq!(cylinder.cursor(RoundGrab::Size(axes), false), craft::behavior::CursorIcon::ResizeVertical);
 
         drag(&mut harness, top, cylinder.center + (top - cylinder.center) * 0.5, Modifiers::NONE);
         let (projector, _) = projector_and_offset(&projection(&harness, layer));
