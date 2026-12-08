@@ -87,7 +87,7 @@ pub(crate) fn rows(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter) -> b
     let (mut scaling, mut offset) = (PairEdit::default(), PairEdit::default());
     Row::new().show(ui, |ui, _| {
         Picture::painter(Label::from(tr("Tile preview").to_owned()), ThumbAspect::SQUARE, move |cx, rect| lattice_preview(cx, rect, map, repeat))
-            .size(PictureSize::Thumb(ThumbSize::Medium))
+            .extent(PictureSize::Thumb(ThumbSize::Medium))
             .revision(Revision::of(&revision))
             .show(ui);
         Stack::new().show(ui, |ui, _| {

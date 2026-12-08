@@ -2,11 +2,10 @@
 
 use craft_behavior::IconId;
 use craft_ui::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::Icon;
-use craft_ui::layout::{BodyLayout, RowAlign};
-use craft_ui::layout_components::Row;
+use craft_ui::form::Field;
 use craft_ui::primitives::IconSpec;
 use craft_ui::sections::{DialogRole, FooterButton};
 use egui::Ui;
@@ -40,7 +39,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 option(
                     ui,
                     tr("Apply triangulation"),
-                    Checkbox::new(Bind::given(true)).label(tr("Apply triangulation")).enabled(false).tooltip(TooltipSpec::new(tr("Apply triangulation")).disabled_text(tr(NOT_AVAILABLE))),
+                    |ui| {
+                        Checkbox::new(Bind::given(true))
+                            .enabled(false)
+                            .tooltip(TooltipSpec::new(tr("Apply triangulation")).disabled_text(tr(NOT_AVAILABLE)))
+                            .show(ui);
+                    },
                     &[
                         tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
                         tr("TextureCraft keeps meshes as triangles, so the exported mesh is always triangulated."),
@@ -49,7 +53,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 option(
                     ui,
                     tr("Recompute vertex normals"),
-                    Checkbox::new(Bind::bound(&mut app.ui.mesh_recompute_normals)).label(tr("Recompute vertex normals")),
+                    |ui| {
+                        Checkbox::new(Bind::bound(&mut app.ui.mesh_recompute_normals)).show(ui);
+                    },
                     &[
                         tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
                         tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
@@ -72,14 +78,17 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// An option row under the "Without displacement" choice: the check box at the start edge, inset as a child of the radio,
-/// and an info icon at the end edge whose tooltip holds the paragraphs `info`, separated by a blank line. The icon is
-/// named for its option, so each one is told apart.
-fn option(ui: &mut Ui, name: &str, check: impl craft_ui::contract::Show, info: &[&str]) {
-    // PLAN: assumed `Props::child_level(self, level: u8) -> Self`, the framework's child inset role (decision 20, controls-w1)
-    // PLAN: assumed `Row::layout(BodyLayout)`, forwarded from `ContainerProps::layout`, with `BodyLayout`/`RowAlign` in `craft_ui::layout`
-    Row::new().child_level(1).layout(BodyLayout::row().align(RowAlign::SpaceBetween)).show(ui, |ui, _| {
-        check.show(ui);
-        Icon::new(IconSpec::svg(IconId::new("info"))).label(trf("About {option}", &[("option", name)])).tooltip(TooltipSpec::new(info.join("\n\n"))).show(ui);
-    });
+/// An option row under the "Without displacement" choice, named `name`: the check box `check` shows, its name after
+/// it, the row a child of the radio, and an info icon at the line's end whose tooltip holds the paragraphs `info`,
+/// separated by a blank line. The icon is named for its option, so each one is told apart.
+fn option(ui: &mut Ui, name: &str, mut check: impl FnMut(&mut Ui), info: &[&str]) {
+    let about = trf("About {option}", &[("option", &name)]);
+    let note = info.join("\n\n");
+    Field::new(name.to_owned())
+        .level(1)
+        .layout(FieldLayout::After)
+        .trailing(move |ui, _| {
+            Icon::new(IconSpec::svg(IconId::new("info"))).label(about.clone()).tooltip(TooltipSpec::new(note.clone())).show(ui);
+        })
+        .show(ui, |ui, _| check(ui));
 }
