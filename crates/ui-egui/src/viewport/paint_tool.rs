@@ -306,9 +306,8 @@ fn with_delegate<R>(app: &mut TextureCraftApp, target: ViewTarget, space: Option
     match delegate(app, target)? {
         Delegate::Path => {
             let view = match (target, space) {
-                (ViewTarget::Scene, _) => PathView::view_3d(space.map_or(Rect::NOTHING, |space| space.view.rect)),
                 (ViewTarget::Uv, Some(space)) => PathView::view_2d(space.clone(), atlas(app)),
-                (ViewTarget::Uv, None) => return None,
+                (ViewTarget::Scene, _) | (ViewTarget::Uv, None) => PathView::view_3d(space.map_or(Rect::NOTHING, |space| space.view.rect)),
             };
             let mut drag = std::mem::take(&mut app.viewport_tool.path);
             let result = run(&mut PathTool::new(app, &view, &mut drag));
