@@ -165,6 +165,10 @@ fn write_project_atomic(
         let mut file = std::io::BufWriter::new(file);
         // Unchanged entries come from a file this process saved or opened, still compressed
         let reused = write_project_with(&mut file, project_file, progress, reuse::attach)?;
+        // Copied entries keep the checksum of the file they came from: never keep them from a file that changed meanwhile
+        if !reuse::unchanged_sources(&reused) {
+            return Err(FormatError::Invalid(format!("{} changed while it was saved: try again", path.display())));
+        }
         file.into_inner().map_err(|error| error.into_error())?.sync_all()?;
         let written = reuse::written(&temporary_path, reused);
         std::fs::rename(&temporary_path, path)?;

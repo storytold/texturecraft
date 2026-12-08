@@ -6,7 +6,8 @@
 //! data while a weak reference exists always moves it to a new allocation, so a remembered entry
 //! matches only data that is still exactly what the file holds. The next save copies a matching
 //! entry from that file as it is compressed, if the file still has the length, modification time
-//! and entry checksum it had; anything else is compressed again.
+//! and entry checksum it had; anything else is compressed again. A save whose source file changes
+//! while the entries are copied fails before it replaces the target, and the file is forgotten.
 
 use std::sync::Arc;
 
@@ -22,7 +23,7 @@ pub(super) enum Source<'a> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) use native::{EarlierEntry, attach, loaded, remember, written};
+pub(super) use native::{EarlierEntry, attach, loaded, remember, unchanged_sources, written};
 
 /// Entries are never copied on the web: a save there builds the file in memory.
 #[cfg(target_arch = "wasm32")]
@@ -120,23 +121,60 @@ mod native {
         }
     }
 
-    /// Entries of a save, by name, with the data they are written from.
-    pub(in crate::project_file) struct Reused(Vec<(String, Held)>);
+    /// A remembered file opened for copying, with a second handle on the same file to see whether
+    /// it changed while entries were copied.
+    struct Opened {
+        archive: Archive,
+        probe: Probe,
+    }
+
+    /// A file entries are copied from, as it was when it was opened.
+    struct Probe {
+        path: PathBuf,
+        file: File,
+        len: u64,
+        modified: SystemTime,
+    }
+
+    /// Entries of a save, by name, with the data they are written from, and the files they are
+    /// copied from.
+    pub(in crate::project_file) struct Reused {
+        held: Vec<(String, Held)>,
+        sources: Vec<Probe>,
+    }
+
+    /// Whether every file the save copied from still has the length and modification time it had
+    /// when it was opened. A file that changed is forgotten, so the next save writes it afresh.
+    pub(in crate::project_file) fn unchanged_sources(reused: &Reused) -> bool {
+        let mut unchanged = true;
+        for probe in &reused.sources {
+            let same =
+                probe.file.metadata().is_ok_and(|metadata| metadata.len() == probe.len && metadata.modified().is_ok_and(|modified| modified == probe.modified));
+            if !same {
+                records().retain(|record| record.path != probe.path);
+                unchanged = false;
+            }
+        }
+
+        unchanged
+    }
 
     /// Give every entry whose data a remembered file still holds a copy from that file. Returns
     /// what the entries were written from, for [`remember`] once the save is in place.
     pub(in crate::project_file) fn attach(entries: &mut [Entry<'_>]) -> Reused {
         let mut records = records();
-        let mut opened: Vec<Option<Option<Archive>>> = records.iter().map(|_| None).collect();
+        let mut opened: Vec<Option<Option<Opened>>> = records.iter().map(|_| None).collect();
+        let mut copied = vec![false; records.len()];
         let mut held = Vec::new();
         for entry in entries.iter_mut() {
             let Some(source) = &entry.source else { continue };
             held.push((entry.name.clone(), source.hold()));
-            for (record, archive) in records.iter().zip(opened.iter_mut()) {
+            for ((record, archive), copied) in records.iter().zip(opened.iter_mut()).zip(copied.iter_mut()) {
                 let Some(remembered) = record.entries.get(&entry.name).filter(|remembered| source.is(&remembered.held)) else { continue };
                 let Some(archive) = archive.get_or_insert_with(|| open_unchanged(record)) else { continue };
-                if let Some(index) = matching_index(archive, &entry.name, remembered) {
-                    entry.copy = Some(EarlierEntry { archive: Arc::clone(archive), index });
+                if let Some(index) = matching_index(&archive.archive, &entry.name, remembered) {
+                    entry.copy = Some(EarlierEntry { archive: Arc::clone(&archive.archive), index });
+                    *copied = true;
                     break;
                 }
             }
@@ -146,19 +184,23 @@ mod native {
         let mut stale = opened.iter().map(|archive| matches!(archive, Some(None)));
         records.retain(|_| !stale.next().unwrap_or(false));
 
-        Reused(held)
+        let sources =
+            opened.into_iter().zip(copied).filter_map(|(archive, copied)| archive.flatten().filter(|_| copied).map(|archive| archive.probe)).collect();
+
+        Reused { held, sources }
     }
 
     /// The remembered file, if it is still as this process left it.
-    fn open_unchanged(record: &FileRecord) -> Option<Archive> {
+    fn open_unchanged(record: &FileRecord) -> Option<Opened> {
         let file = File::open(&record.path).ok()?;
         let metadata = file.metadata().ok()?;
         if metadata.len() != record.len || metadata.modified().ok()? != record.modified {
             return None;
         }
 
+        let probe = Probe { path: record.path.clone(), file: file.try_clone().ok()?, len: record.len, modified: record.modified };
         let archive = ZipArchive::new(BufReader::new(file)).ok()?;
-        Some(Arc::new(Mutex::new(archive)))
+        Some(Opened { archive: Arc::new(Mutex::new(archive)), probe })
     }
 
     fn matching_index(archive: &Archive, name: &str, remembered: &Remembered) -> Option<usize> {
@@ -180,7 +222,7 @@ mod native {
         let file = File::open(file).ok()?;
         let metadata = file.metadata().ok()?;
         let archive = ZipArchive::new(BufReader::new(file)).ok()?;
-        snapshot(&archive, &metadata, reused.0)
+        snapshot(&archive, &metadata, reused.held)
     }
 
     /// Pair the loaded data with the index that supplied it and the file state before loading.
