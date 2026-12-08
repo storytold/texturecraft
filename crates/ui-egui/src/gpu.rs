@@ -33,6 +33,7 @@ use texturecraft_render::gpu_quick_mask::{QuickMaskAlpha, QuickMaskOverlay};
 
 use crate::bake_scene::{BakeSceneLink, CageUpload};
 use crate::i18n::n_;
+use crate::jobs::AppJobs;
 use crate::viewport::MaterialPriority;
 
 mod composite_submission;
@@ -562,8 +563,8 @@ fn gpu_composite_refusal(backend: wgpu::Backend, device_type: wgpu::DeviceType, 
     }
 }
 
-/// `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
-pub(crate) fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context, activity: Arc<crate::user_activity::UserActivity>) -> Result<GpuLink, String> {
+/// `jobs`: the app's job handle, on which bake mode's visualization works out the high poly's reach. `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
+pub(crate) fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context, jobs: &AppJobs, activity: Arc<crate::user_activity::UserActivity>) -> Result<GpuLink, String> {
     // Only devices that can register a pipeline cache need the shared wgpu resource namespace
     #[cfg(not(target_arch = "wasm32"))]
     if rs.device.features().contains(wgpu::Features::PIPELINE_CACHE) && !texturecraft_render::headless::use_window_instance(&rs.instance) {
@@ -686,7 +687,7 @@ pub(crate) fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context, activity: A
         gpu_composite_in_flight: Arc::default(),
         cpu_composite_started: None,
         cpu_padding_pending: false,
-        bake_scene: BakeSceneLink::default(),
+        bake_scene: BakeSceneLink::new(jobs),
     })
 }
 
@@ -842,11 +843,6 @@ impl GpuLink {
             }
             session.log.performance(line);
         }
-    }
-
-    /// Whether bake mode's visualization is still being worked out off the UI thread
-    pub fn bake_busy(&self) -> bool {
-        self.bake_scene.busy()
     }
 
     fn cpu_sets<'a>(&'a self, session: &'a Session) -> impl Iterator<Item = &'a texturecraft_engine::session::SetCache> {
@@ -2043,13 +2039,15 @@ pub(crate) mod tests {
         assert!(!dx12_composite_allowed(None, None));
     }
 
-    /// The status text names the refusal (here Direct3D 12) instead of the generic "unavailable" sentence.
+    /// The status text names the refusal (here Direct3D 12) and its remedy instead of the generic reason.
     #[test]
     fn the_status_names_why_the_gpu_compositor_is_off() {
         let mut gpu = link();
-        assert_eq!(gpu.gpu_composite_reason(false), "GPU compositing is unavailable on this device.");
+        let generic = gpu.gpu_composite_reason(false);
         gpu.composite_refusal = gpu_composite_refusal(wgpu::Backend::Dx12, wgpu::DeviceType::DiscreteGpu, false);
-        assert!(gpu.gpu_composite_reason(false).contains("WGPU_DX12_COMPILER=Dxc"));
+        let refused = gpu.gpu_composite_reason(false);
+        assert_ne!(refused, generic, "a refusal replaces the generic reason");
+        assert!(refused.contains("WGPU_DX12_COMPILER=Dxc"), "the refusal names its override: {refused}");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2182,7 +2180,7 @@ pub(crate) mod tests {
             gpu_composite_in_flight: Arc::default(),
             cpu_composite_started: None,
             cpu_padding_pending: false,
-            bake_scene: BakeSceneLink::default(),
+            bake_scene: BakeSceneLink::new(&AppJobs::new(craft::host::default_jobs(), craft::host::Wake::none())),
         }
     }
 
@@ -2459,8 +2457,10 @@ pub(crate) mod tests {
         let all = texturecraft_engine::compose::all_tiles(1024, 1024);
         let mut gpu = link();
 
-        // The zoomed square spans four by four tiles at the lower right of the atlas
-        let bounds = crate::viewport::visible_uv_bounds([512, 512], (1024, 1024), 4.0 / 0.92, [-3.0, 3.0], 0.0);
+        // The zoomed square spans four by four tiles at the lower right of the atlas: 64-texel tiles 12..16 are texels 768..1024, a 512 pt pane at 2 pt per texel centred on texel 896
+        let saved = crate::uv_view::SavedUvView { center: [896.0, 896.0], zoom: 2.0, rotation: 0.0, frame_request: false };
+        let view = saved.into_view(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512.0, 512.0)), (1024, 1024));
+        let bounds = crate::uv_view::uv_visible_bounds(&view, (1024, 1024));
         let out = gpu.sync_view(&mut s, None, None, 0, FRAME_BUDGET_MS, Some(bounds));
         let coords: BTreeSet<_> = out.tiles.iter().map(|t| (t.2, t.3)).collect();
         for x in 12..16 {
@@ -4508,9 +4508,10 @@ pub(crate) mod tests {
         harness.run_steps(2);
 
         assert!(!harness.state().session.stroke_active());
-        let toast = harness.state().toasts.iter().find(|toast| toast.error && toast.text.contains("test readback failure")).unwrap();
-
-        assert!(harness.get_all_by_label(&toast.text).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+        let shown = harness.state().notices.shown();
+        let toast = shown.iter().find(|notice| notice.error && notice.text.contains("test readback failure")).expect("the failure is posted as an error notice");
+        let announced = harness.query_all_by_label_contains(&toast.text).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
+        assert!(announced, "the failed stroke's error shows as a toast in a polite live region");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
