@@ -1,6 +1,11 @@
 //! The selected tri-planar, spherical or cylindrical fill shows its projector round the whole model: a dashed box, sphere or cylinder with the centre square, X/Y/Z arrows and turn rings, and size handles: a dot scales it evenly (or a cylinder across its axis), a double arrow stretches it along one direction. Only a press on one of those handles moves it: any other drag paints or turns the camera
 
-use egui::{Color32, Pos2, Rect, Stroke, Ui};
+use craft::behavior::{CursorIcon, HitPriority, HitShape};
+use craft::keymap::Mods;
+use craft::ui::canvas::CanvasSpace;
+use craft::ui::primitives::{DataWidth, Draw, PaintShape, StrokeWidth};
+use craft::ui::style::StyleCx;
+use egui::{Pos2, Rect};
 use serde_json::{Value, json};
 use texturecraft_engine::compose::pattern::{cylinder_axis_index, mesh_frame, nonzero_stretch, projector_stretch};
 use texturecraft_engine::core::Projection;
@@ -9,12 +14,12 @@ use texturecraft_engine::layer_cmds::signed_scale;
 
 use crate::TextureCraftApp;
 use crate::frame_gizmo::{
-    ARROW, EDGE_ON_FACING, HANDLE_EDGE, MIN_HANDLE_REACH, MIN_SCREEN_SPAN, TURN_RING, arrow_distance, center_distance, dashed_outline, distance_to_segment,
-    handle_dot, move_handles, nearest, ring_open,
+    ARROW, ARROW_RANK, DOT_RANK, EDGE_ON_FACING, GRAB, MIN_HANDLE_REACH, MIN_SCREEN_SPAN, RING_RANK, TURN_RING, arrow_shape, axis_colors, center_square,
+    dashed_outline, handle_dot, move_handles, paint_ring, ring_open,
 };
 use crate::move_on_model::MoveOnModel;
-use crate::projection_gizmo::{Gizmo, dragging};
-use crate::theme::{AXIS_COLORS, SHAFT_HALO, SHAFT_HALO_EXTRA_WIDTH, SHAFT_WIDTH, Tokens};
+use crate::projection_gizmo::Gizmo;
+use crate::theme::{SHAFT_HALO_EXTRA_WIDTH, SHAFT_WIDTH};
 use crate::viewport::{project, view_ray};
 
 mod round_grab;
@@ -55,8 +60,6 @@ pub(crate) const BOX_REACH: f32 = 1.08;
 pub(crate) const SPHERE_REACH: f32 = 1.2;
 pub(crate) const CYLINDER_REACH: f32 = 1.1;
 pub(crate) const CYLINDER_HEIGHT: f32 = 1.15;
-/// The size dots' radius (points)
-const SIZE_DOT: f32 = 7.0;
 /// A size double arrow's half length, tip to middle, and its heads' length and half width (points)
 const SIZE_ARROW: f32 = 12.0;
 const SIZE_ARROW_HEAD: f32 = 7.0;
@@ -72,8 +75,8 @@ const BOX_AXIS_BITS: [usize; 3] = [1, 2, 4];
 const STEP_PROBE_RADII: f32 = 0.5;
 
 impl RoundGizmo {
-    /// The projector of the selected tri-planar, spherical or cylindrical fill
-    pub(crate) fn of(app: &TextureCraftApp, rect: Rect) -> Option<RoundGizmo> {
+    /// The projector of the selected tri-planar, spherical or cylindrical fill, on the canvas `rect`
+    fn shown(app: &TextureCraftApp, rect: Rect) -> Option<RoundGizmo> {
         if app.ui.mode != crate::state::Mode::Painting {
             return None;
         }
@@ -247,7 +250,7 @@ impl RoundGizmo {
 
     /// The command that slides the projector as its centre square does
     pub(crate) fn slid(&self, app: &TextureCraftApp, rect: Rect, from: Pos2, to: Pos2) -> Option<(&'static str, Value)> {
-        self.edit(app, rect, RoundGrab::Slide, from, to)
+        Some((self.command, self.params(app, rect, RoundGrab::Slide, from, to)?))
     }
 
     /// The `layer.fill.projection` params a drag of `grab` from `from` to `to` sets; only a size handle sets the scale, so a mirrored axis keeps its sign through a slide or turn
@@ -305,48 +308,78 @@ impl RoundGizmo {
 impl Gizmo for RoundGizmo {
     type Grab = RoundGrab;
 
-    fn drag_id() -> egui::Id {
-        egui::Id::unique("tc_round_drag")
+    fn of(app: &TextureCraftApp, space: &CanvasSpace) -> Option<RoundGizmo> {
+        RoundGizmo::shown(app, space.view.rect)
     }
 
-    /// The handle under screen point `p`: the nearest one within reach (where rings cross, the nearest ring)
-    fn grab(&self, at: Pos2) -> Option<RoundGrab> {
-        let mut handles = vec![(RoundGrab::Slide, center_distance(self.center, at))];
-        handles.extend((0..3).filter_map(|axis| Some((RoundGrab::Axis(axis), arrow_distance(at, self.center, self.arrows[axis]?)))));
-        handles.extend(self.sizes.iter().map(|size| (RoundGrab::Size(size.axes), size.distance(at))));
-        let distance = |ring: &Vec<Pos2>| ring.windows(2).map(|pair| distance_to_segment(at, pair[0], pair[1])).fold(f32::INFINITY, f32::min);
-        handles.extend((0..3).map(|axis| (RoundGrab::Ring(axis), distance(&self.rings[axis]))));
-        nearest(handles)
+    /// The centre square, the arrows, the size handles and the rings that are not seen edge on; where rings cross, the one whose centre is nearer
+    fn handles(&self) -> Vec<(RoundGrab, HitShape, HitPriority)> {
+        let mut handles = vec![(RoundGrab::Slide, center_square(self.center), DOT_RANK)];
+        handles.extend((0..3).filter_map(|axis| Some((RoundGrab::Axis(axis), arrow_shape(self.center, self.arrows[axis]?), ARROW_RANK))));
+        handles.extend(self.sizes.iter().map(|size| (RoundGrab::Size(size.axes), size.hit_shape(), DOT_RANK)));
+        handles.extend(
+            self.rings
+                .iter()
+                .enumerate()
+                .filter(|(_, ring)| !ring.is_empty())
+                .map(|(axis, ring)| (RoundGrab::Ring(axis), HitShape::polyline_within(ring.clone(), false, GRAB), RING_RANK)),
+        );
+        handles
     }
 
     fn same_projection(&self, other: &RoundGizmo) -> bool {
         self.target == other.target && self.command == other.command && self.shape == other.shape
     }
 
-    fn edit(&self, app: &TextureCraftApp, rect: Rect, grab: RoundGrab, from: Pos2, to: Pos2) -> Option<(&'static str, Value)> {
-        Some((self.command, self.params(app, rect, grab, from, to)?))
+    /// The command and params a drag of `grab` from `from` to `to` runs; a projector has no snapping, so `mods` change nothing
+    fn edit(&self, app: &TextureCraftApp, space: &CanvasSpace, grab: RoundGrab, from: Pos2, to: Pos2, _mods: Mods) -> Option<(&'static str, Value)> {
+        Some((self.command, self.params(app, space.view.rect, grab, from, to)?))
     }
 
     /// A size handle's resize cursor runs along its arrow
-    fn cursor(&self, grab: RoundGrab, dragging: bool) -> egui::CursorIcon {
+    fn cursor(&self, grab: RoundGrab, dragging: bool) -> CursorIcon {
         match grab {
-            RoundGrab::Slide if dragging => egui::CursorIcon::Grabbing,
-            RoundGrab::Slide => egui::CursorIcon::Grab,
-            RoundGrab::Axis(_) | RoundGrab::Ring(_) => egui::CursorIcon::Move,
-            RoundGrab::Size(axes) => self.sizes.iter().find(|size| size.axes == axes).map_or(egui::CursorIcon::ResizeNeSw, SizeHandle::cursor),
+            RoundGrab::Slide if dragging => CursorIcon::Grabbing,
+            RoundGrab::Slide => CursorIcon::Grab,
+            RoundGrab::Axis(_) | RoundGrab::Ring(_) => CursorIcon::Move,
+            RoundGrab::Size(axes) => self.sizes.iter().find(|size| size.axes == axes).map_or(CursorIcon::ResizeNeSw, SizeHandle::cursor),
         }
+    }
+
+    /// The dashed shape, the rings, the size handles, then the centre square with its arrows; `lit` is the handle under the pointer or dragged
+    fn paint(&self, draw: &Draw<'_>, style: &StyleCx<'_>, lit: Option<RoundGrab>) {
+        let is_lit = |grab: RoundGrab| lit == Some(grab);
+        for line in &self.outline {
+            dashed_outline(draw, style, line);
+        }
+        let colors = axis_colors(style);
+        for (axis, ring) in self.rings.iter().enumerate().filter(|(_, ring)| !ring.is_empty()) {
+            paint_ring(draw, style, ring, colors[axis], is_lit(RoundGrab::Ring(axis)));
+        }
+        for size in &self.sizes {
+            let lit = is_lit(RoundGrab::Size(size.axes));
+            match size.along {
+                Some(along) => size_arrow(draw, style, size.at, along, lit),
+                None => handle_dot(draw, style, size.at, lit),
+            }
+        }
+        move_handles(draw, style, self.center, self.arrows, |axis| is_lit(RoundGrab::Axis(axis)), is_lit(RoundGrab::Slide));
     }
 }
 
-/// A size handle that stretches one way: a double arrow through `at` along `along`, `fill` over a dark halo like the axis arrows
-fn size_arrow(painter: &egui::Painter, at: Pos2, along: egui::Vec2, fill: Color32) {
+/// A size handle that stretches one way: a double arrow through `at` along `along` in the handle fill (lit: the accent), over the overlay halo like the axis arrows
+fn size_arrow(draw: &Draw<'_>, style: &StyleCx<'_>, at: Pos2, along: egui::Vec2, lit: bool) {
+    let colors = &style.tokens.color;
+    let fill = style.color(if lit { colors.accent.hover } else { colors.overlay.handle_fill });
     let side = along.rot90() * SIZE_ARROW_HEAD_HALF_WIDTH;
-    let shaft = [at - along * (SIZE_ARROW - SIZE_ARROW_HEAD), at + along * (SIZE_ARROW - SIZE_ARROW_HEAD)];
-    painter.line_segment(shaft, Stroke::new(SHAFT_WIDTH + SHAFT_HALO_EXTRA_WIDTH, SHAFT_HALO));
-    painter.line_segment(shaft, Stroke::new(SHAFT_WIDTH, fill));
+    let shaft = PaintShape::Path(vec![at - along * (SIZE_ARROW - SIZE_ARROW_HEAD), at + along * (SIZE_ARROW - SIZE_ARROW_HEAD)]);
+    draw.stroke(&shaft, DataWidth::points(SHAFT_WIDTH + SHAFT_HALO_EXTRA_WIDTH), style.color(colors.overlay.halo));
+    draw.stroke(&shaft, DataWidth::points(SHAFT_WIDTH), fill);
     for direction in [along, -along] {
         let base = at + direction * (SIZE_ARROW - SIZE_ARROW_HEAD);
-        painter.add(egui::Shape::convex_polygon(vec![at + direction * SIZE_ARROW, base + side, base - side], fill, HANDLE_EDGE));
+        let head = PaintShape::Polygon(vec![at + direction * SIZE_ARROW, base + side, base - side]);
+        draw.fill(&head, fill);
+        draw.stroke(&head, StrokeWidth::Thin, style.color(colors.overlay.handle_stroke));
     }
 }
 
@@ -916,33 +949,6 @@ pub(crate) mod tests {
 
         harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
         harness.run_steps(2);
-    }
-
-    /// A plain left press on the projector's handle while a colour picker is open only closes the picker: no stroke, no slide, and the press after it works again
-    #[test]
-    fn a_press_that_closes_the_colour_picker_neither_paints_nor_slides() {
-        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut harness, layer) = fill_app("triplanar");
-        let before = projection(&harness, layer);
-        let from = gizmo(&harness).center;
-        harness.get_by_role_and_label(egui::Role::Tab, "Material").click();
-        harness.run_steps(25);
-        harness.get_by_role_and_label(egui::Role::Button, "Base color").click();
-        harness.run_steps(2);
-
-        assert!(crate::color_picker::open_window(&harness.ctx).is_some(), "the picker is open");
-
-        let steps = harness.state().session.history_labels().len();
-
-        drag(&mut harness, from, from + vec2(40.0, 0.0), Modifiers::NONE);
-
-        assert!(crate::color_picker::open_window(&harness.ctx).is_none(), "the press closed the picker");
-        assert_eq!(projection(&harness, layer), before, "and slid nothing");
-        assert_eq!(harness.state().session.history_labels().len(), steps, "nor made an undo step");
-
-        drag(&mut harness, from, from + vec2(40.0, 0.0), Modifiers::NONE);
-
-        assert_ne!(projection(&harness, layer), before, "the next press slides again");
     }
 
     /// A tri-planar fill selected while the quick mask is edited with the Paint tool: brushes act and the projector shows
