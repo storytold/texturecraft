@@ -823,7 +823,6 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        use craft::ui::notices::NoticeCenter;
         use texturecraft_engine::compose::{DisplayKind, ThumbImage, ThumbOutput};
         use texturecraft_engine::composite_device::{CompositeDevice, CompositeJob, DisplayMaps};
         use texturecraft_engine::gpu_failure::GpuFailure;
@@ -871,7 +870,7 @@ mod tests {
         fn a_filter_that_fails_on_the_gpu_settles_as_an_empty_picture() {
             let _only = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
             let device: Arc<dyn CompositeDevice> = Arc::new(FailingDevice);
-            crate::preview_device::set(Some(Arc::clone(&device)), &NoticeCenter::new());
+            crate::preview_device::set(Some(Arc::clone(&device)), &crate::notices::Notices::new());
 
             let made = finish(thumbs().source.render(&AppThumbKey::shelf(ShelfPreview::Filter("blur")), &request()));
 
@@ -887,7 +886,7 @@ mod tests {
                 let (entered, started) = mpsc::channel();
                 let (finished, completion) = mpsc::channel();
                 let device: Arc<dyn CompositeDevice> = Arc::new(PausedPreviewDevice { activity: Arc::clone(&activity), entered, finished });
-                crate::preview_device::set(Some(Arc::clone(&device)), &NoticeCenter::new());
+                crate::preview_device::set(Some(Arc::clone(&device)), &crate::notices::Notices::new());
                 let thumbs = Thumbs::new(&Context::default(), Arc::clone(&activity));
                 let label = if matches!(preview, ShelfPreview::Filter(_)) { "filter" } else { "smart material" };
                 let ThumbRender::Later(job) = thumbs.source.render(&AppThumbKey::shelf(preview), &request()) else { panic!("a job") };

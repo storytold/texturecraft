@@ -1214,7 +1214,7 @@ pub(crate) mod tests {
         let (mut harness, layer) = fill_app_with(json!({"projection": "planar", "scale": 3}));
         let shown = gizmo(&harness);
         let eye_on = |harness: &egui_kittest::Harness<'_, TextureCraftApp>| {
-            harness.get_by_label("Show projection gizmos").accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+            egui_kittest::kittest::NodeT::accesskit_node(&harness.get_by_label("Show projection gizmos")).toggled() == Some(egui::accesskit::Toggled::True)
         };
         assert!(eye_on(&harness), "the eye is on while the gizmos show");
         let eye = harness.get_by_label("Show projection gizmos").rect();
