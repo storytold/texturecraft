@@ -76,13 +76,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         crate::shelf_drop::drop(app, drop, AssetZone::View3d);
     }
 
-    // GPU material warmup prepares the area under the pointer first: the UV of the active texture set the pointer is over
+    // GPU material warmup prepares the area under the brush outline first, as the tool found it this pass
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(at) = response.hover_pos()
-        && let Some(hit) = app.session.pick(Vec2::new(at.x - rect.left(), at.y - rect.top()), app.session.viewport)
-        && app.session.texture_set_of_material(hit.material) == Some(app.session.ts())
     {
-        sync.hover_uv = Some(hit.uv);
+        sync.hover_uv = app.viewport_tool.hover_uv.take();
     }
 
     // PLAN: the Frame's highlight needs the canvas `Response`, which exists only after the body; the picture goes in after `show_at` through the output's space, whose picture slot is the body's (ui-canvas canvas/mod.rs:958)

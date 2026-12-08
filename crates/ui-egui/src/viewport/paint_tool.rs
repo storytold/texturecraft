@@ -74,6 +74,12 @@ pub(crate) struct ViewportToolState {
     last: Option<Pos2>,
     /// The layer label last announced while R was held.
     announced: Option<String>,
+    /// The texture coordinates under the 3D view's brush outline this pass ([`brush_cursor::hover_uv`]), which the
+    /// pane takes for the GPU material warmup after its tool ran.
+    ///
+    /// [`brush_cursor::hover_uv`]: super::brush_cursor::hover_uv
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) hover_uv: Option<Vec2>,
 }
 
 /// The gesture a press began.
@@ -492,6 +498,10 @@ impl CanvasTool for ViewportTool<'_> {
         with_delegate(app, target, space.as_ref(), |tool| tool.each_pass(cx));
         if target == ViewTarget::Scene {
             layer_label(app, cx, rect);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                app.viewport_tool.hover_uv = super::brush_cursor::hover_uv(app, cx);
+            }
         }
     }
 
