@@ -16,9 +16,9 @@ use texturecraft_core::Project;
 use texturecraft_geom::{Mesh, UvGBuffer};
 
 use crate::gpu_composite::{CompositeProgram, GPU_PIPELINES_PENDING};
-use crate::readback::Readback;
 use crate::renderer::Renderer;
 
+mod histogram;
 mod preview_inputs;
 pub use preview_inputs::PreviewInputs;
 
@@ -36,6 +36,9 @@ pub use preview_result::PreviewResult;
 
 mod preview_compositor;
 pub use preview_compositor::PreviewCompositor;
+
+mod preview_copies;
+use preview_copies::PreviewCopies;
 
 /// The display maps' size and each map's bytes
 pub type DisplayMaps = ((u32, u32), Vec<Vec<u8>>);
@@ -71,14 +74,6 @@ thread_local! {
     static FAIL_SETUP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Read `texture` back; the staging allocation and copy run in an error scope, so a GPU that
-/// refuses them is a device error
-fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Result<(u32, u32, Vec<u8>), PreviewFailure> {
-    crate::gpu_trace::scoped(device, "preview readback", || Readback::blocking(device, queue, texture))
-        .map_err(PreviewFailure::Device)?
-        .ok_or_else(|| PreviewFailure::Device(crate::gpu_memory::device_error("preview readback", "the map could not be read")))
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -94,7 +89,7 @@ mod tests {
     use super::*;
 
     /// A procedural fill with a blur over it, the kind of material the shelf previews show
-    fn material(size: u32) -> Project {
+    pub(super) fn material(size: u32) -> Project {
         let mut project = Project::new("preview", "");
         project.texture_sets.push(TextureSet::new("preview", 0, size));
         let mut fill = Fill::default();
@@ -157,6 +152,7 @@ mod tests {
         let bytes = |result| match result {
             PreviewResult::Maps((_, mut maps)) => maps.remove(0),
             PreviewResult::Thumbnail(_, _, rgba) => rgba,
+            PreviewResult::Histogram(_) => panic!("these jobs make display maps and thumbnails"),
         };
 
         for shift in [4, 5] {
@@ -167,7 +163,7 @@ mod tests {
             compositor.renderer.as_mut().unwrap().release_all_composite_inputs();
 
             let mut results = [None, None];
-            let slices = (size as usize * size as usize * 8).div_ceil(crate::gpu_memory::UploadBudget::BYTES);
+            let slices = (size as usize * size as usize * 8).div_ceil(crate::gpu_memory::StagingBudget::BYTES);
             for _ in 0..jobs.len() * (slices + 1) {
                 gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 for (job, result) in jobs.iter().zip(&mut results) {
