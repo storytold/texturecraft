@@ -97,11 +97,11 @@ pub(crate) fn include_all(app: &mut TextureCraftApp) {
 
 /// Show the output folder in the system's file manager (created first when missing)
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn open_output_directory(app: &mut TextureCraftApp) {
+pub(crate) fn open_output_directory(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let settings = &app.ui.export;
     let directory = settings.job.as_ref().filter(|job| !job.preview.is_empty()).map_or(&settings.dir, |job| &job.directory);
     let dir = std::path::PathBuf::from(directory);
-    let opened = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| app.reveal_in_folder(&dir));
+    let opened = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| app.reveal_in_folder(ctx, &dir));
     if let Err(e) = opened {
         app.toast(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]), true);
     }

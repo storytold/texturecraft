@@ -160,11 +160,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     // A question the host closed from outside (automation's cancel) answers Cancel; a replaced project's already
     // cleared `unsaved`, so its closing finds nothing pending below
-    let answer = match app.framework_dialogs.take::<HostedUnsavedChangesDialog>() {
-        Some(DialogResult::Ok(answer)) => Some(answer.answer),
-        Some(DialogResult::Cancel) => Some(CloseAnswer::Cancel),
-        None => None,
-    };
+    let answer = app.framework_dialogs.take::<HostedUnsavedChangesDialog>().map(|result| result.ok().map_or(CloseAnswer::Cancel, |answer| answer.answer));
     let Some(pending) = app.ui.windows.unsaved.clone() else {
         // The wait ended elsewhere (a save that let the close go on): the question goes with it
         if app.framework_dialogs.cancel::<HostedUnsavedChangesDialog>(ctx) {

@@ -31,7 +31,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
-use craft_automation::screenshot::{ScreenshotParams, settle_ms};
+use craft_automation::screenshot::{ScreenshotForm, ScreenshotParams, settle_ms};
 use craft_automation::{ControlChannel, ControlRequest, Reply};
 use craft_ui::dialog::DialogHost;
 use craft_ui::runtime::motion;
@@ -208,12 +208,12 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
     match method {
         "ui.screenshot" => {
             return match ScreenshotParams::from_params(params) {
-                // PLAN: assumed `ScreenshotParams::png_alias(self) -> Self` (the reply also carries `png`, the key docs/control-protocol.md documents) and `fit(self, side: u32) -> Self` (the PNG's longest side, as the agent link's reply size needs); decision #37 adds both in craft-automation screenshot.rs.
+                // The reply also carries `png`, the key docs/control-protocol.md documents; an agent's fits the size it reads
                 Ok(shot) => {
-                    let shot = shot.png_alias();
+                    let form = ScreenshotForm::default().png_key();
                     #[cfg(not(target_arch = "wasm32"))]
-                    let shot = if matches!(scope, Scope::Agent(_)) { shot.fit(texturecraft_automation::budgets::MAX_PNG_SIDE) } else { shot };
-                    Reply::screenshot(next_capture_token(), shot, ViewportId::ROOT)
+                    let form = if matches!(scope, Scope::Agent(_)) { form.fit(texturecraft_automation::budgets::MAX_PNG_SIDE) } else { form };
+                    Reply::screenshot(next_capture_token(), shot.form(form), ViewportId::ROOT)
                 }
                 Err(e) => Reply::from_result(Err(e)),
             };
@@ -760,14 +760,14 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "baking": app.bake_progress(),
                 "bakeStatus": app.bake_status(),
                 "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
-                "toasts": app.notices.shown().into_iter().map(|(text, error)| json!({"text": text, "error": error})).collect::<Vec<_>>(),
+                "toasts": app.notices.shown().into_iter().map(|notice| json!({"text": notice.text, "error": notice.error})).collect::<Vec<_>>(),
                 "banner": app.banner.map(crate::Banner::key),
                 "screenPick": app.screen_pick.armed(),
                 "pick": pending_pick(app),
                 "dialogs": craft_automation::dialogs::inspect(&app.framework_dialogs),
                 "dock": dock_state(app),
                 "widgets": widgets,
-                "render": {"samples": app.render.samples, "maxSamples": app.ui.render.max_samples, "gpu": app.render.gpu.is_some()},
+                "render": {"samples": app.render.samples(), "maxSamples": app.ui.render.max_samples, "gpu": app.render.on_gpu()},
                 "agents": agents_state(app),
                 "shaderCompile": crate::shader_compile_notice::current(app),
             }))
@@ -1006,7 +1006,7 @@ mod tests {
     fn ui_set_keeps_every_skipped_field_the_patch_does_not_name() {
         let ctx = egui::Context::default();
         let mut app = app();
-        app.ui.log_selection = [1, 3].into_iter().collect();
+        app.ui.log_selection = craft::behavior::selection::Selection::new(vec![1, 3], Some(3), Some(1));
         let selection = app.ui.log_selection.clone();
         let swap = !app.ui.swap_views;
 

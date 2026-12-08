@@ -173,18 +173,20 @@ pub(crate) fn log_text(entries: &[LogEntry]) -> String {
 }
 
 /// Open the current run's log in the desktop's text-file handler.
-pub(crate) fn show_log(app: &mut TextureCraftApp) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let result = match app.session_log_file.as_mut() {
-            Some(file) => file.sync(app.session.log_id, &app.session.log).map(|()| file.path.clone()).map_err(|error| error.to_string()),
-            None => Err(tr("No session log file is available").to_owned()),
-        };
-        if let Err(error) = result.and_then(|path| app.reveal_in_folder(&path)) {
-            app.toast(trf("Could not open the log: {error}", &[("error", &error)]), true);
-        }
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn show_log(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    let result = match app.session_log_file.as_mut() {
+        Some(file) => file.sync(app.session.log_id, &app.session.log).map(|()| file.path.clone()).map_err(|error| error.to_string()),
+        None => Err(tr("No session log file is available").to_owned()),
+    };
+    if let Err(error) = result.and_then(|path| app.reveal_in_folder(ctx, &path)) {
+        app.toast(trf("Could not open the log: {error}", &[("error", &error)]), true);
     }
-    #[cfg(target_arch = "wasm32")]
+}
+
+/// The browser has no file handler: the log is saved as a download instead.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn show_log(app: &mut TextureCraftApp, _: &egui::Context) {
     export_log(app);
 }
 

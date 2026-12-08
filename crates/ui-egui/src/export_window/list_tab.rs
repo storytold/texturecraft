@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use craft::behavior::dock::SplitSize;
 use craft::behavior::{Axis, ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft::theme::variant::Tone;
-use craft::ui::contract::{CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, ShowContainer as _, SizeLimits};
+use craft::ui::contract::{CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _};
 use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;

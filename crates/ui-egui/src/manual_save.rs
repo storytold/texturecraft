@@ -191,9 +191,8 @@ mod tests {
     }
 
     /// The text of a shown error notice
-    // PLAN: assumed `Notices::shown(&self) -> Vec<(String, bool)>` (each shown notice's text and whether it is an error; L-44) on the app's `notices` field
     fn shown_error(h: &Harness<'_, TextureCraftApp>) -> Option<String> {
-        h.state().notices.shown().into_iter().find(|(_, error)| *error).map(|(text, _)| text)
+        h.state().notices.shown().into_iter().find(|notice| notice.error).map(|notice| notice.text)
     }
 
     fn request_close(h: &mut Harness<'_, TextureCraftApp>) {
@@ -295,7 +294,7 @@ mod tests {
         h.state().autosave_notice.reporter(&context).report(path, Ok(()));
         h.run_steps(2);
 
-        assert!(h.state().notices.shown().iter().all(|(text, _)| *text != message), "a successful save takes the failure back");
+        assert!(h.state().notices.shown().iter().all(|notice| notice.text != message), "a successful save takes the failure back");
     }
 
     #[test]

@@ -93,9 +93,8 @@ impl TextureCraftApp {
     /// for; only a failure to start it is an error, which the caller words for its own action. An
     /// app installed without windows (tests, `install_headless`) opens nothing.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reveal_in_folder(&mut self, path: &std::path::Path) -> Result<(), String> {
-        // PLAN: assumed `TextureCraftApp::no_windows: bool`, which hub-state sets at its `framework::install_with` call when the installed window system is `craft_window::system::NoWindows` (L-87)
-        if self.no_windows {
+    pub(crate) fn reveal_in_folder(&mut self, ctx: &egui::Context, path: &std::path::Path) -> Result<(), String> {
+        if crate::framework::windowing(ctx) == crate::framework::Windowing::None {
             return Ok(());
         }
 
