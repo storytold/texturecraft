@@ -679,7 +679,7 @@ pub(crate) fn placeholder(frame: &RenderFrame, draw: &Draw<'_>, rect: Rect) {
     }
 
     draw.fill(&PaintShape::Rect(rect, CornerRadius::ZERO), draw.role(|colors| colors.surface.canvas));
-    draw.text(rect, &TextRun { align: HAlign::Center, ..TextRun::new(tr("Starting render...")) });
+    draw.text(rect, &TextRun::new(tr("Starting render...")).align(HAlign::Center));
 }
 
 /// What a GPU pass shows: the texture, and the callback that traces when the pass adds samples.
