@@ -227,7 +227,7 @@ fn separator() -> MenuRow<String> {
 fn item(app: &TextureCraftApp, label: &'static str, value: &str, keys: Option<&str>, enabled: bool, checked: bool) -> MenuRow<String> {
     let entry = Entry::new(value.to_string(), tr(label)).enabled(enabled).checked(checked);
     match keys.and_then(|id| crate::keymap::shortcut_of(&app.ui.keymap, id)) {
-        Some(shortcut) => MenuRow::Shortcut(entry, shortcut.into()),
+        Some(shortcut) => MenuRow::Shortcut(entry, shortcut.to_owned().into()),
         None => MenuRow::Entry(entry),
     }
 }
