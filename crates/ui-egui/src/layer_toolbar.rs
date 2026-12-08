@@ -79,29 +79,24 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             }
         })
         .show(ui, |ui, _| {
-        let mut action = None;
-        if let Some(view) = Select::new(tr("Channel"), Bind::given(current), &views).show(ui).value().copied() {
-            action = Some(ToolbarAction::View(view));
-        }
-        for (icon, label, entries) in [("wand", tr("Add effect"), &effect_entries), ("layer_mask", tr("Add mask"), &mask_entries)] {
-            let button = IconButton::new(IconId::new(icon))
-                .label(label)
-                .tooltip(label)
-                .popup(PopupKind::Menu)
-                .popup_mark(PopupMark::Menu)
-                .show(ui)
-                .response;
-            if let Some(command) = Menu::new(label).opened_by(&button, Trigger::Press).pick(ui, entries).picked {
-                action = Some(ToolbarAction::Add { command });
+            let mut action = None;
+            if let Some(view) = Select::new(tr("Channel"), Bind::given(current), &views).show(ui).value().copied() {
+                action = Some(ToolbarAction::View(view));
             }
-        }
-        // The add-layer group leaves a short bar before the channel list and the menus narrow
-        let layers = Row::new().fit_rank(1).show(ui, |ui, _| layer_buttons(ui, smart_open));
-        if let Some(picked) = layers.inner.flatten() {
-            action = Some(picked);
-        }
-        action
-    });
+            for (icon, label, entries) in [("wand", tr("Add effect"), &effect_entries), ("layer_mask", tr("Add mask"), &mask_entries)] {
+                let button =
+                    IconButton::new(IconId::new(icon)).label(label).tooltip(label).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui).response;
+                if let Some(command) = Menu::new(label).opened_by(&button, Trigger::Press).pick(ui, entries).picked {
+                    action = Some(ToolbarAction::Add { command });
+                }
+            }
+            // The add-layer group leaves a short bar before the channel list and the menus narrow
+            let layers = Row::new().fit_rank(1).show(ui, |ui, _| layer_buttons(ui, smart_open));
+            if let Some(picked) = layers.inner.flatten() {
+                action = Some(picked);
+            }
+            action
+        });
 
     // PLAN: assumed the output of `Bar::show` carries the bar's `Response` as `response`, as `BarOutput` does
     let bar: Rect = shown.response.rect;
@@ -233,7 +228,7 @@ fn pickers(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
         LayerPicker::SmartMaterial { under } => {
             // Opening the picker can be the first use of the saved library
-            crate::shelf::scan_library(app);
+            crate::shelf_library::scan_library(app);
             let tabs = smart_material_tabs(app.library.as_deref().unwrap_or_default());
             let mut open = true;
             let shown = resource_picker::show(ui, tr("Add smart material"), Bind::<Option<SmartMaterialChoice>>::given(None), &tabs, &app.thumbs, |picker| {
@@ -282,10 +277,10 @@ fn smart_material_tabs(library: &[PathBuf]) -> Vec<PickerTab<SmartMaterialChoice
     let saved: Vec<_> = library
         .iter()
         // The load command requires a UTF-8 path
-        .filter(|path| !crate::shelf::is_saved_mask(path) && path.to_str().is_some())
+        .filter(|path| !crate::shelf_library::is_saved_mask(path) && path.to_str().is_some())
         .map(|path| ResourcePickerItem {
             id: SmartMaterialChoice::Saved(path.clone()),
-            label: crate::shelf::saved_material_name(path).to_owned(),
+            label: crate::shelf_library::saved_material_name(path).to_owned(),
             caption: None,
             picture: TilePicture::Glyph(IconId::new("sphere")),
         })

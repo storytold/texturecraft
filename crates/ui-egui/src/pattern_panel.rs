@@ -7,15 +7,15 @@ use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Switch;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft_ui::display::{Shade, Text};
 use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout::RowAlign;
 use craft_ui::layout_components::Row;
 use craft_ui::pickers::Select;
-use craft_ui::display::{Shade, Text};
+use craft_ui::sections::DropAction;
 use craft_ui::sections::Section;
 use craft_ui::text::SelectableText;
 use craft_ui::value_drag::AngleDial;
-use craft_ui::sections::DropAction;
 use egui::Ui;
 use egui_phosphor::regular as ic;
 use serde_json::{Value, json};
@@ -33,7 +33,8 @@ use crate::picker_tab::PickerTab;
 use crate::resource_panel::{factor_label, output_size_label};
 use crate::resource_picker_item::ResourcePickerItem;
 use crate::seed_field::seed_field;
-use crate::shelf::{Asset, AssetZone, ShelfDrag, slot_takes};
+use crate::shelf::{Asset, ShelfDrag};
+use crate::shelf_drop::{AssetZone, slot_takes};
 use crate::tile_edits::TileEdits;
 use crate::tile_picture::TilePicture;
 
@@ -211,7 +212,8 @@ fn pattern_parameters(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTa
         edited.scale = value as f32;
         merge = also(merge, step_merge);
     }
-    for (value, step_merge) in slide(ui, tr("Contrast"), f64::from(pattern.contrast), f64::from(*CONTRAST_RANGE.start())..=f64::from(*CONTRAST_RANGE.end()), 2) {
+    for (value, step_merge) in slide(ui, tr("Contrast"), f64::from(pattern.contrast), f64::from(*CONTRAST_RANGE.start())..=f64::from(*CONTRAST_RANGE.end()), 2)
+    {
         edited.contrast = value as f32;
         merge = also(merge, step_merge);
     }
