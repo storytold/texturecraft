@@ -1,5 +1,6 @@
 //! Export textures › exporting (texturecraft #673): LIST OF EXPORTS as a tree, the console, the
-//! progress bar with Cancel Export, and the window staying open.
+//! progress bar with Cancel Export, the window staying open, a long file name scrolled into view and
+//! Open output directory making a missing folder.
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
@@ -379,4 +380,55 @@ fn a_folded_set_stays_folded_while_a_selection_is_exported() {
     assert!(harness.query_by_label("Cancel Export").is_some(), "the selection is being written");
     assert!(harness.query_by_label(file).is_none(), "starting the export keeps the selected set folded");
     assert_eq!(harness.get_by_role_and_label(egui::Role::DisclosureTriangle, &set).accesskit_node().data().is_expanded(), Some(false));
+}
+
+#[test]
+fn long_filenames_leave_the_export_details_reachable_by_scrolling() {
+    let (mut h, _) = harness("wide-tree");
+    let name = "Wide".repeat(44);
+    h.state_mut().session.doc.project.texture_sets[0].name.clone_from(&name);
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    let bits_label = "16 bits";
+    // Whether a painted bit depth lies wholly inside the region that clips it
+    let bits_fit = |h: &Harness<'_, TextureCraftApp>| {
+        h.output().shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == bits_label => clipped.clip_rect.contains_rect(text.visual_bounding_rect()),
+            _ => false,
+        })
+    };
+    assert!(h.query_all_by_label(bits_label).next().is_some(), "the bit depth has an accessible name");
+
+    // The wheel scrolls the tree sideways until the bit depth column is in view
+    let over = h.get_by_role_and_label(egui::Role::DisclosureTriangle, &name).rect().center();
+    for _ in 0..40 {
+        if bits_fit(&h) {
+            break;
+        }
+        h.hover_at(over);
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(-40.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(2);
+    }
+
+    assert!(bits_fit(&h), "scrolling brings the bit depth of a long file name into view");
+}
+
+#[test]
+fn open_output_directory_makes_a_missing_folder_first() {
+    let (mut h, dir) = harness("open");
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    h.get_all_by_label("Open output directory").last().expect("the List tab's Open output directory").click();
+    h.run_steps(4);
+
+    assert!(dir.is_dir(), "a missing folder is created before it is shown");
+    let failed = super::notices(&h).into_iter().any(|(text, bad)| bad && text.starts_with("Could not open"));
+    assert!(!failed, "the folder opens without an error");
+    let _ = std::fs::remove_dir_all(&dir);
 }
