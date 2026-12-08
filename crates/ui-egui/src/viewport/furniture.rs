@@ -227,80 +227,83 @@ impl<'c> Members<'c> {
 
 /// Shows the view's furniture over the room `ui` has left (the whole pane). The 2D pane passes its `canvas` view, the 3D pane `None`.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, mut canvas: Option<&mut CanvasView>) {
-    use SlotAlign::{Centre, End, Start};
-    use SlotEdge::{Bottom, Top};
-
-    let baking = app.ui.mode == Mode::Baking;
-    if baking {
+    if app.ui.mode == Mode::Baking {
         bake_visualization_panel::take_picks(app);
     }
-    let scene = view == NavView::Scene;
-    let entries = camera_entries(app);
-    let gizmo = axis_gizmo(app, canvas.as_deref());
-    let set_label =
-        canvas.as_deref().copied().and_then(|view| crate::uv_tile_grid::hover_label(&app.session, app.ui.uv_tile_info, &view, ui.ctx().pointer_hover_pos()));
     let mut outs = FurnitureOutputs::default();
-    let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card } = &mut outs;
-
-    let shown: &TextureCraftApp = app;
-    let mut members = Members { placed: Vec::new(), slots: Vec::new() };
-    members.add(camera_select(shown, &entries, camera), Slot::new(Top, Centre, 0));
-    if !scene {
-        members.add(tile_info_toggle(shown, tile_info), Slot::new(Top, Centre, 0));
-    }
-    members.add(view_mode_picker::placed(shown, view_mode), Slot::new(Top, Centre, 0));
-    members.add(solo_notice(shown), Slot::new(Top, Start, 0));
-    members.add(mode_notice(shown, scene), Slot::new(Top, Start, 1));
-    members.add(nav_buttons::placed(shown, view, nav), Slot::new(Top, End, 0));
-    if scene {
-        members.add(render_mode::card(shown, render), Slot::new(Top, Start, 2));
-    }
-    if baking {
-        members.add(bake_visualization_panel::card(shown, bake_card), Slot::new(Top, Start, 3));
-        members.add(bake_bar::bar(shown, bake_bar), Slot::new(Bottom, Centre, 0));
-        members.add(bake_bar::status(shown), Slot::new(Bottom, Centre, 1));
-        members.add(bake_checks::warnings_line(shown), Slot::new(Bottom, Centre, 2));
-    }
-    if let Some(gizmo) = gizmo {
-        members.add(Some(Placed::new("axis gizmo", gizmo)), Slot::new(Bottom, if scene { Start } else { End }, 0));
-    }
-    // The path hint sits right of the gizmo on the bottom-start line
-    members.add(super::path_overlay::hint(shown), Slot::new(Bottom, Start, 0));
-    members.add(set_label.map(|text| Placed::new("set label", Text::new(text))), Slot::new(Bottom, Start, 0));
-    members.add(mask_badge(shown), Slot::new(Bottom, Start, 1));
-
-    let Members { mut placed, slots } = members;
-    // PLAN: viewport-w5's viewport-wide notice builds its `ViewFurniture` with `new` and must call `spaced(ui)` as this does.
-    let furniture = ViewFurniture::new(slots).spaced(ui);
-    arrange(ui, &furniture, &mut placed);
-    drop(placed);
+    arrange_members(app, ui, view, canvas.as_deref(), &mut outs);
 
     // Each filled slot is applied once the members' shared borrow of the app has ended
-    if let Some(pick) = camera.take().and_then(|out| out.events.committed().copied()) {
+    let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card } = outs;
+    if let Some(pick) = camera.and_then(|out| out.events.committed().copied()) {
         match pick {
             CameraPick::Default => app.run("camera.select", json!({})),
             CameraPick::Camera(index) => app.run("camera.select", json!({"index": index})),
             CameraPick::SaveNew => app.run("camera.add", json!({})),
         };
     }
-    if let Some(on) = tile_info.take().and_then(|out| out.events.committed().copied()) {
+    if let Some(on) = tile_info.and_then(|out| out.events.committed().copied()) {
         app.ui.uv_tile_info = on;
     }
-    if let Some(choice) = view_mode.take() {
+    if let Some(choice) = view_mode {
         view_mode_picker::apply(app, choice);
     }
-    if let Some(drag) = nav.take().and_then(|out| out.drag) {
+    if let Some(drag) = nav.and_then(|out| out.drag) {
         apply_nav(app, ui, view, drag, canvas.as_deref_mut());
     }
-    if let Some(edit) = render.take() {
+    if let Some(edit) = render {
         render_mode::apply_card(app, edit);
     }
-    if let Some(output) = bake_bar.take() {
+    if let Some(output) = bake_bar {
         output.apply(app);
     }
-    if let Some(edit) = bake_card.take() {
+    if let Some(edit) = bake_card {
         edit.apply(app);
     }
+}
+
+/// Builds the view's members over a shared borrow of the app and shows them; each member with an output fills its own field of `outs`.
+fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Option<&CanvasView>, outs: &mut FurnitureOutputs) {
+    use SlotAlign::{Centre, End, Start};
+    use SlotEdge::{Bottom, Top};
+
+    let baking = app.ui.mode == Mode::Baking;
+    let scene = view == NavView::Scene;
+    let entries = camera_entries(app);
+    let gizmo = axis_gizmo(app, canvas);
+    let set_label = canvas.copied().and_then(|view| crate::uv_tile_grid::hover_label(&app.session, app.ui.uv_tile_info, &view, ui.ctx().pointer_hover_pos()));
+    let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card } = outs;
+
+    let mut members = Members { placed: Vec::new(), slots: Vec::new() };
+    members.add(camera_select(app, &entries, camera), Slot::new(Top, Centre, 0));
+    if !scene {
+        members.add(tile_info_toggle(app, tile_info), Slot::new(Top, Centre, 0));
+    }
+    members.add(view_mode_picker::placed(app, view_mode), Slot::new(Top, Centre, 0));
+    members.add(solo_notice(app), Slot::new(Top, Start, 0));
+    members.add(mode_notice(app, scene), Slot::new(Top, Start, 1));
+    members.add(nav_buttons::placed(app, view, nav), Slot::new(Top, End, 0));
+    if scene {
+        members.add(render_mode::card(app, render), Slot::new(Top, Start, 2));
+    }
+    if baking {
+        members.add(bake_visualization_panel::card(app, bake_card), Slot::new(Top, Start, 3));
+        members.add(bake_bar::bar(app, bake_bar), Slot::new(Bottom, Centre, 0));
+        members.add(bake_bar::status(app), Slot::new(Bottom, Centre, 1));
+        members.add(bake_checks::warnings_line(app), Slot::new(Bottom, Centre, 2));
+    }
+    if let Some(gizmo) = gizmo {
+        members.add(Some(Placed::new("axis gizmo", gizmo)), Slot::new(Bottom, if scene { Start } else { End }, 0));
+    }
+    // The path hint sits right of the gizmo on the bottom-start line
+    members.add(super::path_overlay::hint(app), Slot::new(Bottom, Start, 0));
+    members.add(set_label.map(|text| Placed::new("set label", Text::new(text))), Slot::new(Bottom, Start, 0));
+    members.add(mask_badge(app), Slot::new(Bottom, Start, 1));
+
+    let Members { mut placed, slots } = members;
+    // PLAN: viewport-w5's viewport-wide notice builds its `ViewFurniture` with `new` and must call `spaced(ui)` as this does.
+    let furniture = ViewFurniture::new(slots).spaced(ui);
+    arrange(ui, &furniture, &mut placed);
 }
 
 /// Applies the navigation column's drag to the pane's view.
