@@ -15,10 +15,11 @@ use texturecraft_engine::core::{
 };
 
 use crate::TextureCraftApp;
+use crate::edit_merge::last_edit;
 use crate::filter_rows::{self, ChoiceLook};
 use crate::generator_input_card::input_card;
 use crate::generator_input_slot::GeneratorInputSlot;
-use crate::generator_kind_rows::{picture_beside, slider_row, switch_row, unit_row, value_edit};
+use crate::generator_kind_rows::{picture_beside, slider_row, switch_row, unit_row};
 use crate::generator_params::{merged, section_params, texture_params};
 use crate::i18n::{n_, tr};
 use crate::seed_field::seed_field;
@@ -86,7 +87,8 @@ pub(crate) fn section_rows(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, gene
     });
 
     if SectionParameters::has_axes(kind) {
-        let axes = [("X", tr("Right to Left"), DataChannel::Red), ("Y", tr("Top To Bottom"), DataChannel::Green), ("Z", tr("Front to Back"), DataChannel::Blue)];
+        let axes =
+            [("X", tr("Right to Left"), DataChannel::Red), ("Y", tr("Top To Bottom"), DataChannel::Green), ("Z", tr("Front to Back"), DataChannel::Blue)];
         for (axis, (letter, name, channel)) in edited.axes.iter_mut().zip(axes) {
             Section::new(name).show(ui, |ui, _| {
                 let field = Field::new(letter).side(SideLabel::new().hue(channel));
@@ -120,7 +122,7 @@ fn curvature_detail_rows(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, detail
                 })
                 .show(ui)
         });
-        field.inner.as_ref().and_then(|out| value_edit(&out.events))
+        field.inner.as_ref().and_then(|out| last_edit(&out.events))
     };
     if let Some((mode, _)) = picked {
         app.run("effect.set", json!({"effect": id, "mode": format!("{mode:?}")}));
@@ -134,8 +136,9 @@ fn curvature_detail_rows(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, detail
         for (index, (name, weight)) in names.into_iter().zip(weights.iter_mut()).enumerate() {
             Stack::new().show(ui, |ui, _| {
                 Text::new(format!("{:.2}", *weight)).show(ui);
-                let column = Slider::new(Bind::given(f64::from(*weight)), 0.0..=1.0).axis(craft_behavior::Axis::Y).label(name).id(size_column_id(id, index)).show(ui);
-                if let Some((value, merge)) = value_edit(&column.events) {
+                let column =
+                    Slider::new(Bind::given(f64::from(*weight)), 0.0..=1.0).axis(craft_behavior::Axis::Y).label(name).id(size_column_id(id, index)).show(ui);
+                if let Some((value, merge)) = last_edit(&column.events) {
                     *weight = value as f32;
                     edit = edit.or(Some(merge));
                 }

@@ -2,9 +2,8 @@
 
 use std::ops::RangeInclusive;
 
-use craft::color_ui::gradient::{ColorStop, GradientStops, StopRows, StopRules};
-use craft::color_ui::ui::{ColorPopoverKind, GradientEditor};
-use craft_behavior::{EditEvent, EditEvents};
+use craft::color_ui::ui::ColorPopoverKind;
+use craft::color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
 use craft_theme::Srgba;
 use craft_ui::buttons::ToggleButton;
 use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, SideLabel};
@@ -21,8 +20,7 @@ use texturecraft_engine::core::{
 };
 
 use crate::TextureCraftApp;
-// PLAN: assumed `crate::edit_merge::merged(&[EditEvent<T>]) -> Vec<(T, bool)>` (ct.A1)
-use crate::edit_merge::merged as merged_events;
+use crate::edit_merge::last_edit;
 // PLAN: assumed `crate::color_bar::color_bar` (ct.A2)
 use crate::color_bar::color_bar;
 use crate::filter_rows::{self, ChoiceLook};
@@ -32,19 +30,12 @@ use crate::generator_point_pick::GeneratorPointPick;
 use crate::i18n::{n_, tr, trf};
 use crate::seed_field::seed_field;
 
-/// The value an edit stream of one pass ends on and the merge flag of the pass's edit: it continues an undo step only when every value of the pass does
-// PLAN: `filter_rows::last_edit` (properties-w10) is private and applies the same rule
-pub(crate) fn value_edit<T: Clone + PartialEq>(events: &EditEvents<T>) -> Option<(T, bool)> {
-    let list: Vec<EditEvent<T>> = events.iter().cloned().collect();
-    merged_events(&list).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next))
-}
-
-/// A slider row over `range`, bound to `value`; a range that starts below 0 fills from its middle, `decimals` 0 steps whole numbers. The result is the edit's merge flag
+/// A slider row over `range`, bound to `value`; a range that starts below 0 fills from 0, `decimals` 0 steps whole numbers. The result is the edit's merge flag
 pub(crate) fn slider_row(ui: &mut Ui, label: &str, value: &mut f32, range: RangeInclusive<f32>, decimals: usize) -> Option<bool> {
     let edit = if decimals == 0 {
         filter_rows::whole_slider_row(ui, label, *value, range)
     } else {
-        let fill = if *range.start() < 0.0 { SliderFill::Centered } else { SliderFill::Start };
+        let fill = if *range.start() < 0.0 { SliderFill::From(0.0) } else { SliderFill::Start };
         filter_rows::slider_row(ui, label, *value, range, decimals, fill)
     };
     edit.map(|(edited, merge)| {
@@ -137,7 +128,7 @@ fn point_row(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, point: &mut [f
                 let shown = Field::new(letter).side(side).layout(FieldLayout::Inside).show(ui, |ui, _| {
                     NumberField::new(letter, Bind::given(Some(f64::from(*coordinate)))).range(0.0..=1.0).step(0.01).scrub_step(POINT_DRAG_STEP).show(ui)
                 });
-                if let Some((Some(value), merge)) = shown.inner.as_ref().and_then(|out| value_edit(&out.events)) {
+                if let Some((Some(value), merge)) = shown.inner.as_ref().and_then(|out| last_edit(&out.events)) {
                     *coordinate = (value as f32).clamp(0.0, 1.0);
                     edit = edit.or(Some(merge));
                 }
@@ -269,7 +260,7 @@ fn random_color_rows(ui: &mut Ui, shown: UvRandomColorParameters) -> KindEdit {
     let count = used.len();
     let stops = GradientStops::new(used.iter().zip(&places).map(|(color, place)| ColorStop::new(*place, Srgba::from_linear_rgb(*color))).collect());
     let output = GradientEditor::new(tr("Custom Gradient"), Bind::given(stops.clone())).rules(StopRules::new(StopRows::ColorOnly).stops(count, count)).show(ui);
-    if let Some((next, merge)) = value_edit(&output.events) {
+    if let Some((next, merge)) = last_edit(&output.events) {
         let mut params = json!({});
         let mut recoloured = false;
         let mut moved = places.clone();
