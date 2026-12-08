@@ -76,6 +76,7 @@ craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "df
 craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-color-ui = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-layers = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
+craft = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-materialx = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
@@ -223,6 +224,7 @@ egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "6efc31
 winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
 
 [patch."https://github.com/storytold/craft-libs"]
+craft = { path = "../craft-libs/crates/craft" }
 craft-color-ui = { path = "../craft-libs/crates/color-ui" }
 craft-layers = { path = "../craft-libs/crates/layers" }
 craft-i18n-build = { path = "../craft-libs/crates/i18n-build" }

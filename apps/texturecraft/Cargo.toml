@@ -11,6 +11,7 @@ build = "build.rs"
 workspace = true
 
 [dependencies]
+craft = { workspace = true, features = ["automation", "menu"] }
 texturecraft-engine = { workspace = true }
 texturecraft-ui-egui = { workspace = true }
 # The `--control` token file `texturecraft-cli` reads (shared with `texturecraft-cli serve`).
