@@ -1,105 +1,88 @@
 //! File > Export Mesh asks for the mesh export options first; Export then leads to the file choice
 
+use craft_behavior::IconId;
+use craft_ui::choice::{Checkbox, Radio, RadioGroup};
+use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft_ui::display::Icon;
+use craft_ui::dialog::Dialog;
+use craft_ui::layout::{BodyLayout, RowAlign};
+use craft_ui::layout_components::Row;
+use craft_ui::primitives::IconSpec;
+use craft_ui::sections::{DialogRole, FooterButton};
 use egui::Ui;
 
 use crate::TextureCraftApp;
-use crate::i18n::tr;
-use crate::theme::Tokens;
-use crate::unavailable;
+use crate::i18n::{tr, trf};
+use crate::project_form::NOT_AVAILABLE;
 
-/// Indent of an option's checkbox under its choice
-const OPTION_INDENT: f32 = 20.0;
-
-/// Width of the Cancel and Export buttons
-const BUTTON_WIDTH: f32 = 110.0;
-
-/// The reference dialog's content width
-const DIALOG_WIDTH: f32 = 500.0;
-
-/// Width of an info icon's tooltip, as in the reference
-const INFO_TOOLTIP_WIDTH: f32 = 250.0;
-
-/// Gap between the two option groups, as in the reference
-const GROUP_GAP: f32 = 25.0;
+/// Value of the "Without displacement/tessellation" choice, the only one TextureCraft offers.
+const WITHOUT_DISPLACEMENT: u8 = 1;
+/// Value of the "With displacement/tessellation" choice.
+const WITH_DISPLACEMENT: u8 = 2;
+/// Index of the Export button in the dialog's `buttons` array, which `DialogOutput::picked` reports.
+const EXPORT: usize = 0;
 
 /// The prompt, while File > Export Mesh waits on it
-pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
+pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     if app.ui.windows.mesh_export_options != Some(app.session.project_id) {
         app.ui.windows.mesh_export_options = None;
         return;
     }
 
     let mut open = true;
-    let (mut export, mut cancel) = (false, false);
-    let mut triangulated = true;
-    crate::windows::dialog(ctx, "mesh_export_options", tr("Mesh Export Options"), &mut open).show(ctx, |ui| {
-        ui.set_width(DIALOG_WIDTH);
-
-        // TextureCraft exports the mesh as it is: triangulated, without displacement
-        ui.add(egui::RadioButton::new(true, tr("Without displacement/tessellation")));
-        option(
-            ui,
-            &mut triangulated,
-            false,
-            tr("Apply triangulation"),
-            &[
-                tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
-                tr("TextureCraft keeps meshes as triangles, so the exported mesh is always triangulated."),
-            ],
-        );
-        option(
-            ui,
-            &mut app.ui.mesh_recompute_normals,
-            true,
-            tr("Recompute vertex normals"),
-            &[
-                tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
-                tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
-            ],
-        );
-        ui.add_space(GROUP_GAP);
-        unavailable::greyed(ui, |ui| ui.add(egui::RadioButton::new(false, tr("With displacement/tessellation"))));
-        ui.add_space(8.0);
-
-        // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let size = egui::vec2(BUTTON_WIDTH, ui.spacing().interact_size.y);
-                export = ui.add(egui::Button::new(tr("Export")).min_size(size)).clicked();
-                cancel = ui.add(egui::Button::new(tr("Cancel")).min_size(size)).clicked();
+    let output = Dialog::new(tr("Mesh Export Options"))
+        .opened(Bind::bound(&mut open))
+        .buttons([FooterButton::new(tr("Export"), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
+        .show(ui, |ui, _| {
+            // TextureCraft exports the mesh as it is: triangulated, without displacement
+            RadioGroup::new(tr("Mesh export mode"), Bind::given(WITHOUT_DISPLACEMENT)).show(ui, |ui, _| {
+                Radio::new(WITHOUT_DISPLACEMENT).label(tr("Without displacement/tessellation")).show(ui);
+                option(
+                    ui,
+                    tr("Apply triangulation"),
+                    Checkbox::new(Bind::given(true)).label(tr("Apply triangulation")).enabled(false).tooltip(TooltipSpec::new(tr("Apply triangulation")).disabled_text(tr(NOT_AVAILABLE))),
+                    &[
+                        tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
+                        tr("TextureCraft keeps meshes as triangles, so the exported mesh is always triangulated."),
+                    ],
+                );
+                option(
+                    ui,
+                    tr("Recompute vertex normals"),
+                    Checkbox::new(Bind::bound(&mut app.ui.mesh_recompute_normals)).label(tr("Recompute vertex normals")),
+                    &[
+                        tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
+                        tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
+                    ],
+                );
+                Radio::new(WITH_DISPLACEMENT)
+                    .label(tr("With displacement/tessellation"))
+                    .enabled(false)
+                    .tooltip(TooltipSpec::new(tr("With displacement/tessellation")).disabled_text(tr(NOT_AVAILABLE)))
+                    .show(ui);
             });
         });
-    });
 
-    if export {
+    if output.closed.is_some() || !open {
         app.ui.windows.mesh_export_options = None;
-        crate::windows::file_action(app, ctx, "file.exportMesh");
-    } else if cancel || !open {
-        app.ui.windows.mesh_export_options = None;
+    }
+    if output.picked == Some(EXPORT) {
+        let ctx = ui.ctx().clone();
+        crate::windows::file_action(app, &ctx, "file.exportMesh");
     }
 }
 
-/// An option under a choice, greyed when `enabled` is false, with an info icon at the row's right
-/// end whose tooltip has the paragraphs `info`.
-fn option(ui: &mut Ui, checked: &mut bool, enabled: bool, label: &str, info: &[&str]) {
-    ui.horizontal(|ui| {
-        ui.add_space(OPTION_INDENT);
-        if enabled {
-            ui.checkbox(checked, label);
-        } else {
-            unavailable::checkbox(ui, *checked, label);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let icon = ui.label(egui::RichText::new(egui_phosphor::regular::INFO).color(Tokens::get(ui.ctx()).text_dim));
-            icon.on_hover_ui(|ui| {
-                ui.set_max_width(INFO_TOOLTIP_WIDTH);
-                for (k, paragraph) in info.iter().enumerate() {
-                    if k > 0 {
-                        ui.add_space(ui.text_style_height(&egui::TextStyle::Body));
-                    }
-                    ui.label(*paragraph);
-                }
-            });
-        });
+/// An option row under the "Without displacement" choice: the check box at the start edge, inset as a child of the radio,
+/// and an info icon at the end edge whose tooltip holds the paragraphs `info`, separated by a blank line. The icon is
+/// named for its option, so each one is told apart.
+fn option(ui: &mut Ui, name: &str, check: impl craft_ui::contract::Show, info: &[&str]) {
+    // PLAN: assumed `Props::child_level(self, level: u8) -> Self`, the framework's child inset role (decision 20, controls-w1)
+    // PLAN: assumed `Row::layout(BodyLayout)`, forwarded from `ContainerProps::layout`, with `BodyLayout`/`RowAlign` in `craft_ui::layout`
+    Row::new().child_level(1).layout(BodyLayout::row().align(RowAlign::SpaceBetween)).show(ui, |ui, _| {
+        check.show(ui);
+        Icon::new(IconSpec::svg(IconId::new("info")))
+            .label(trf("About {option}", &[("option", name)]))
+            .tooltip(TooltipSpec::new(info.join("\n\n")))
+            .show(ui);
     });
 }
