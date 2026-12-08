@@ -76,8 +76,8 @@ fn column(app: &mut TextureCraftApp, ui: &mut Ui) {
         ids = (0..map_count as u64).collect();
     }
     // Each pass takes the waiting drop and writes it back below, so a second pass of the frame sees what the first
-    // left and applies only its own input
-    let pending = if editable { app.ui.export.pending_drop.take() } else { None };
+    // left and applies only its own input; a drop for a map that is gone is dropped.
+    let pending = if editable { app.ui.export.pending_drop.take().filter(|drop| drop.map < map_count) } else { None };
     let maps = std::mem::take(&mut preset.maps);
     let (cards, maps, mut split, mut pending) = cards(ui, app, maps, split, pending, &ids, editable);
     preset.maps = maps;

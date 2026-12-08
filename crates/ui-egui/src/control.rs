@@ -562,7 +562,7 @@ fn export_drop(app: &mut TextureCraftApp, ctx: &egui::Context, params: &Value) -
     let source = serde_json::from_value::<texturecraft_engine::formats::SourceRef>(params.get("source").cloned().unwrap_or(Value::Null))
         .map_err(|e| format!("invalid `source`: {e}"))?;
     // A drop opens its source-channel popup at the swatch; a request has no pointer, so it opens mid-window.
-    app.ui.export.pending_drop = Some(PendingDrop { map, target, source, position: ctx.content_rect().center() });
+    app.ui.export.pending_drop = Some(PendingDrop { map, target, source });
     Ok(Value::Null)
 }
 
