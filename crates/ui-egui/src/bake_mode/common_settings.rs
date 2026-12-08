@@ -321,7 +321,7 @@ fn paint_button(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, targe
     let mut brush = app.ui.bake_paint_brush;
     let active = brush.on && brush.target == target;
     let (glyph, text) = if active { ("prohibit", tr("Stop Painting")) } else { ("pencil-simple", label) };
-    let toggled = edits.dress(ToggleButton::new(text, Bind::given(active)).icon(IconId::new(glyph))).show(ui).events;
+    let toggled = edits.dress(ToggleButton::new(text, Bind::given(active)).icon(IconId::new(glyph))).show(ui).edit.events;
     if toggled.value().is_some() {
         brush.on = !active;
         if brush.target != target {

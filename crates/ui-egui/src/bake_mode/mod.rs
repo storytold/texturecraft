@@ -144,7 +144,7 @@ impl Edits {
     /// A chain toggle; whether the click changed `linked`
     pub(super) fn link(&mut self, ui: &mut Ui, label: &'static str, linked: &mut bool, enabled: bool) -> bool {
         let toggle = craft_ui::text::link_toggle(label, Bind::given(*linked)).enabled(enabled);
-        let events = self.dress(toggle).show(ui).events;
+        let events = self.dress(toggle).show(ui).edit.events;
         self.take(&events, linked)
     }
 
@@ -162,7 +162,7 @@ impl Edits {
         let track = first.min(last).min(value)..=first.max(last).max(value);
         let step = 10f64.powi(-i32::try_from(decimals).unwrap_or(0));
         let field = SliderField::new(label, Bind::given(value), track).step(step).field_decimals(FieldDecimals::Fixed(decimals)).round_trip_f32(round_trip_f32);
-        self.dress(field).show(ui).events
+        self.dress(field).show(ui).edit.events
     }
 
     /// A decimal setting; whether the edit changed `value`
