@@ -16,7 +16,7 @@ use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
 use crate::project_form::NOT_AVAILABLE;
 
-// PLAN: assumed `frame::clock(ctx) -> f64`, `Popover::opened_by(&Response)`, `Button::show(ui).ran` and `Props::description(impl Into<String>)`; the unavailable switch is a disabled `Switch` with the reason as its description, because ct.A2's signature names no switch form.
+// PLAN: assumed `frame::clock(ctx) -> f64`, `Popover::opened_by(&Response)` and `Props::description(impl Into<String>)`; the unavailable switch is a disabled `Switch` with the reason as its description, because ct.A2's signature names no switch form.
 
 /// Least and most minutes between automatic updates
 const MIN_MINUTES: u32 = 1;
@@ -183,8 +183,8 @@ pub(crate) fn popover(app: &mut TextureCraftApp, ui: &mut Ui, opener: &Response,
                 });
         });
         Section::fixed(tr("Manual")).show(ui, |ui, _| {
-            assets_now = Button::new(tr("Update Assets panel")).show(ui).ran;
-            resources_now = Button::new(tr("Update resources used in project")).show(ui).ran;
+            assets_now = Button::new(tr("Update Assets panel")).show(ui).clicked();
+            resources_now = Button::new(tr("Update resources used in project")).show(ui).clicked();
         });
     });
 

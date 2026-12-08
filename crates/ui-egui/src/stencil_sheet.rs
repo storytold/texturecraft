@@ -130,13 +130,13 @@ fn stencil_slot(app: &mut TextureCraftApp, ui: &mut Ui) {
             app.run("tool.stencil", json!({"clear": true}));
         }
     }
-    if let Some(ShelfDrag { asset: Asset::Texture(name), .. }) = drop.dropped {
+    if let Some(ShelfDrag { asset: Asset::Texture(name), .. }) = drop.output.dropped {
         app.run("tool.stencil", json!({ "image": name }));
     }
 }
 
 /// A slider field over `value` that reports the value an edit proposes: `decimals` shown and stepped, `unit` after the number
-fn value_slider(ui: &mut Ui, label: &str, value: f32, range: RangeInclusive<f32>, decimals: usize, unit: Option<&str>) -> Option<f32> {
+fn value_slider(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, decimals: usize, unit: Option<&'static str>) -> Option<f32> {
     let field = SliderField::new(label, Bind::given(f64::from(value)), f64::from(*range.start())..=f64::from(*range.end()))
         .step(10f64.powi(-(decimals as i32)))
         .field_decimals(FieldDecimals::Fixed(decimals));
@@ -154,23 +154,22 @@ fn placement_rows(app: &mut TextureCraftApp, ui: &mut Ui, stencil: &StencilState
     let image_aspect = image.as_ref().map_or(1.0, |image| image.width as f32 / image.height.max(1) as f32);
     let thumbs = &app.thumbs;
 
-    let picture = Picture::painter(tr("Stencil placement"), ThumbAspect::new(1, 1), |cx: &ContentPainterCx, rect: Rect| {
-        let (well, panel, outline) =
-            cx.with_draw(|draw| (draw.role(|c| c.surface.sunken).egui(), draw.role(|c| c.surface.panel).egui(), draw.role(|c| c.text.muted).egui()));
-        cx.painter.rect_filled(rect, CornerRadius::ZERO, well);
-        let view = fit(rect.shrink(VIEW_INSET), view_aspect);
-        cx.painter.rect_filled(view, CornerRadius::ZERO, panel);
-        // The picture's drawn width sizes the stencil texture; the store has no texture until its job ends
-        let texture = image.as_ref().and_then(|image| thumbs.texture(cx.painter.ctx(), &AppThumbKey::stencil(image), rect.width(), Priority::VISIBLE));
-        if let Some(texture) = texture {
-            paint_stencil(&cx.painter.with_clip_rect(view), view, texture, stencil, image_aspect, Color32::WHITE, stencil.tile);
-        }
-        cx.painter.rect_stroke(view, CornerRadius::ZERO, Stroke::new(VIEW_OUTLINE_WIDTH, outline), StrokeKind::Inside);
-    })
-    .extent(PictureSize::Thumb(ThumbSize::Large));
-
     let (scale, rotation, x, y) = (Cell::new(None), Cell::new(None), Cell::new(None), Cell::new(None));
     Row::new().fill_width().show(ui, |ui, _| {
+        let picture = Picture::painter(tr("Stencil placement"), ThumbAspect::new(1, 1), |cx: &ContentPainterCx, rect: Rect| {
+            let (well, panel, outline) =
+                cx.with_draw(|draw| (draw.role(|c| c.surface.sunken).egui(), draw.role(|c| c.surface.panel).egui(), draw.role(|c| c.text.muted).egui()));
+            cx.painter.rect_filled(rect, CornerRadius::ZERO, well);
+            let view = fit(rect.shrink(VIEW_INSET), view_aspect);
+            cx.painter.rect_filled(view, CornerRadius::ZERO, panel);
+            // The picture's drawn width sizes the stencil texture; the store has no texture until its job ends
+            let texture = image.as_ref().and_then(|image| thumbs.texture(cx.painter.ctx(), &AppThumbKey::stencil(image), rect.width(), Priority::VISIBLE));
+            if let Some(texture) = texture {
+                paint_stencil(&cx.painter.with_clip_rect(view), view, texture, stencil, image_aspect, Color32::WHITE, stencil.tile);
+            }
+            cx.painter.rect_stroke(view, CornerRadius::ZERO, Stroke::new(VIEW_OUTLINE_WIDTH, outline), StrokeKind::Inside);
+        })
+        .extent(PictureSize::Thumb(ThumbSize::Large));
         picture.show(ui);
         Stack::new().fill_width().show(ui, |ui, _| {
             let keep = |cell: &Cell<Option<f32>>, edit: Option<f32>| {
@@ -276,7 +275,7 @@ mod tests {
         let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
         let image = std::sync::Arc::new(texturecraft_engine::compose::ImageRes::new(2, 8, vec![[1.0; 4]; 16], false));
         let stencil = StencilState { center: [2.0, 2.0], scale: 0.05, rotation: 90.0, tile: true, ..StencilState::new("offset") };
-        let thumbs = Thumbs::new(&ctx);
+        let thumbs = Thumbs::new(&ctx, std::sync::Arc::default());
         let key = AppThumbKey::stencil(&image);
 
         // The store makes the texture on a later frame; its upload carries the wrap mode

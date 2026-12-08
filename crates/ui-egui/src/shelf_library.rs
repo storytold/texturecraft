@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use craft::behavior::{ColumnWidth, Selection};
+use craft::behavior::{ColumnWidth, Selection, keyed};
 use craft::ui::contract::{ListDrag, request_rename};
 use craft_behavior::cursor::IconId;
 use craft_i18n::matcher::Matcher;
@@ -95,7 +95,7 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
     let mut clicked: Option<PathBuf> = None;
     Section::new(title)
         .controls(|ui, _| {
-            rescan = IconButton::new(IconId::new(egui_phosphor::regular::ARROW_CLOCKWISE), tr("Rescan the library folder")).show(ui).ran;
+            rescan = IconButton::new(IconId::new(egui_phosphor::regular::ARROW_CLOCKWISE)).label(tr("Rescan the library folder")).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             if order.is_empty() {
@@ -110,7 +110,7 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                 .drag_payload(move |drag: &ListDrag<PathBuf>| {
                     Some(ShelfDrag { asset: asset_of(&drag.grabbed, masks), label: saved_material_name(&drag.grabbed).to_owned() })
                 })
-                .show_items(ui, &order, &mut |key, item| {
+                .show_items(ui, &keyed(&order, |path: &PathBuf| path.clone()), &mut |key, item| {
                     let hover = if masks {
                         "{file}: replace the selected layer's mask (or drag it onto a layer in the stack)"
                     } else {
@@ -123,8 +123,9 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                     } else {
                         egui_phosphor::regular::SPHERE
                     };
-                    ListRow::new(saved_material_name(key))
-                        .trailing_icon(IconId::new(icon), saved_material_name(key))
+                    let name = saved_material_name(key).to_owned();
+                    ListRow::new(name.clone())
+                        .trailing_icon(IconId::new(icon), name)
                         .tooltip(Label::from(trf(hover, &[("file", &key.display())])))
                         .cells(item.cells())
                         .state(item.row.clone())
@@ -180,8 +181,8 @@ pub(crate) fn my_brushes(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option
             .columns(vec![ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0))])
             .can_rename(|_| true)
             .selection(Bind::given(Selection::new(Vec::new(), None, None)))
-            .show_items(ui, &names, &mut |key, item| {
-                ListRow::new(key.as_str()).tooltip(Label::from(tr("Use this brush (with its size)"))).cells(item.cells()).state(item.row.clone())
+            .show_items(ui, &keyed(&names, |name: &String| name.clone()), &mut |key, item| {
+                ListRow::new(key.clone()).tooltip(Label::from(tr("Use this brush (with its size)"))).cells(item.cells()).state(item.row.clone())
             });
         for event in out.events {
             match event {
@@ -194,7 +195,7 @@ pub(crate) fn my_brushes(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option
                 _ => {}
             }
         }
-        if let Some(name) = out.menu.clone() {
+        if let Some(name) = out.menu.clone().map(|request| request.key) {
             let shown = Menu::context(tr("Brush"), &out.response).show(ui, |ui, _| {
                 if MenuItem::new(tr("Rename this brush")).show(ui).ran {
                     request_rename(&ctx, list_id, &name);
@@ -213,7 +214,7 @@ pub(crate) fn my_brushes(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option
         }
 
         TextField::new(tr("Brush name"), Bind::bound(&mut draft)).placeholder(tr("Brush name")).show(ui);
-        save = Button::new(tr("Save current brush")).enabled(!draft.trim().is_empty()).show(ui).ran;
+        save = Button::new(tr("Save current brush")).enabled(!draft.trim().is_empty()).show(ui).clicked();
     });
 
     match action {

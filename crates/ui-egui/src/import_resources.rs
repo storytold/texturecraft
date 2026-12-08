@@ -38,7 +38,7 @@ const PREFIX: ColumnKey = ColumnKey::new("prefix");
 const USAGE: ColumnKey = ColumnKey::new("usage");
 
 /// Rows the list shows before it scrolls.
-const LIST_ROWS: usize = 8;
+const LIST_ROWS: u16 = 8;
 
 /// Where the imported resources go; only the open project is available.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

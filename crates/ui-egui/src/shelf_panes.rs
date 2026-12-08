@@ -1,6 +1,7 @@
 //! The shelf's side panes left of the grid, toggled from the footer: saved searches and the folder tree
 
-use craft::behavior::Selection;
+use craft::behavior::{Selection, keyed};
+use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;
 use craft_behavior::cursor::IconId;
 use craft_behavior::dock::SplitSize;
@@ -162,7 +163,8 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
     Section::fixed(tr("Filter by path"))
         .strength(HeaderStrength::Overline)
         .controls(|ui, _| {
-            toggle = IconButton::new(IconId::new(egui_phosphor::regular::EYE_SLASH), tr("Hide non-applicable folders")).selected(hiding).show(ui).ran;
+            toggle =
+                IconButton::new(IconId::new(egui_phosphor::regular::EYE_SLASH)).label(tr("Hide non-applicable folders")).selected(hiding).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             let mut folder_rows = Vec::new();
@@ -177,13 +179,13 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
             let depth_of = |path: &Vec<String>| folder_rows.iter().find(|(shown, _)| shown == path).map_or(0, |(_, depth)| *depth);
             let out = List::new(tr("Library folders")).select(SelectMode::Single).allow_empty(true).selection(Bind::given(selection)).show_items(
                 ui,
-                &order,
+                &keyed(&order, PathKey::clone),
                 &mut |key, item| {
                     let row = match key {
                         PathKey::All => ListRow::new(tr("All libraries")),
                         PathKey::Folder(path) => {
                             let depth = depth_of(path);
-                            ListRow::new(crate::shelf_folders::name(depth, &path[path.len() - 1])).depth(depth)
+                            ListRow::new(crate::shelf_folders::name(depth, &path[path.len() - 1]).to_owned()).depth(depth)
                         }
                         PathKey::Font(index) => ListRow::new(tr(FONT_LIBRARIES[*index])).enabled(false).description(tr(NOT_AVAILABLE)),
                     };
@@ -241,7 +243,7 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
     Section::fixed(tr("Saved searches"))
         .strength(HeaderStrength::Overline)
         .controls(|ui, _| {
-            save = IconButton::new(IconId::new(egui_phosphor::regular::FLOPPY_DISK), tr("Save the current search")).show(ui).ran;
+            save = IconButton::new(IconId::new(egui_phosphor::regular::FLOPPY_DISK)).label(tr("Save the current search")).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             let mut order = vec![SearchKey::All, SearchKey::Favorites];
@@ -250,13 +252,13 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
             let selection = Selection::new(current.into_iter().collect(), current, current);
             let out = List::new(tr("Saved searches")).select(SelectMode::Single).allow_empty(true).selection(Bind::given(selection)).show_items(
                 ui,
-                &order,
+                &keyed(&order, |key: &SearchKey| *key),
                 &mut |key, item| {
                     let row = match key {
                         SearchKey::All => ListRow::new(tr("All")),
                         SearchKey::Favorites => ListRow::new(tr(FAVORITES)),
                         SearchKey::Unavailable(index) => ListRow::new(tr(UNAVAILABLE_SEARCHES[*index])).enabled(false).description(tr(NOT_AVAILABLE)),
-                        SearchKey::Saved(index) => ListRow::new(names[*index].as_str()),
+                        SearchKey::Saved(index) => ListRow::new(names[*index].clone()),
                     };
                     row.cells(item.cells()).state(item.row.clone())
                 },
@@ -266,7 +268,7 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
                     picked = Some(key);
                 }
             }
-            if let Some(SearchKey::Saved(index)) = out.menu {
+            if let Some(SearchKey::Saved(index)) = out.menu.map(|request| request.key) {
                 let shown = Menu::context(tr("Saved search"), &out.response).show(ui, |ui, _| MenuItem::new(tr("Delete")).show(ui).ran);
                 if shown.inner == Some(true) {
                     deleted = Some(index);

@@ -7,7 +7,7 @@ use craft_behavior::IconId;
 use craft_theme::Srgba;
 use craft_ui::contract::Entry;
 use craft_ui::menu::MenuRow;
-use egui::{Context, Pos2, Rect};
+use egui::{Context, Rect};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, ChannelBlend, Effect, EffectKind, Layer, LayerId};
 
@@ -224,7 +224,7 @@ fn separator() -> MenuRow<String> {
 }
 
 /// A row that runs `value`, showing the shortcut of `keys` when it has one.
-fn item(app: &TextureCraftApp, label: &str, value: &str, keys: Option<&str>, enabled: bool, checked: bool) -> MenuRow<String> {
+fn item(app: &TextureCraftApp, label: &'static str, value: &str, keys: Option<&str>, enabled: bool, checked: bool) -> MenuRow<String> {
     let entry = Entry::new(value.to_string(), tr(label)).enabled(enabled).checked(checked);
     match keys.and_then(|id| crate::keymap::shortcut_of(&app.ui.keymap, id)) {
         Some(shortcut) => MenuRow::Shortcut(entry, shortcut.into()),
@@ -233,7 +233,7 @@ fn item(app: &TextureCraftApp, label: &str, value: &str, keys: Option<&str>, ena
 }
 
 /// A row that runs `value` and shows the shortcut of the command its value names.
-fn plain(app: &TextureCraftApp, label: &str, value: &str, enabled: bool) -> MenuRow<String> {
+fn plain(app: &TextureCraftApp, label: &'static str, value: &str, enabled: bool) -> MenuRow<String> {
     item(app, label, value, Some(value.split('#').next().unwrap_or(value)), enabled, false)
 }
 
@@ -327,7 +327,7 @@ fn geometry_mask_rows(app: &TextureCraftApp, layer: &Layer) -> Option<MenuRow<St
     }
     let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
     let mut rows: Vec<MenuRow<String>> =
-        parts.iter().map(|part| MenuRow::Entry(Entry::new(format!("{UI_GEOMETRY}#{part}"), part.as_str()).checked(shown.contains(part)))).collect();
+        parts.iter().map(|part| MenuRow::Entry(Entry::new(format!("{UI_GEOMETRY}#{part}"), part.clone()).checked(shown.contains(part)))).collect();
     rows.push(separator());
     rows.push(item(app, "Show on all parts", UI_GEOMETRY_ALL, None, layer.geometry_mask.is_some(), false));
     Some(MenuRow::Submenu(tr("Geometry mask").into(), rows))
@@ -452,8 +452,8 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
     let items = effect_items(app, Some(&layer), menu == Menu::Content, force_mask).into_iter().chain(mask_items(Some(&layer)));
     if let Some(add) = items.into_iter().find(|add| add.command == base) {
         if add.command == BITMAP_MASK {
-            let at = anchor.map_or(Pos2::ZERO, |rect| rect.left_bottom());
-            crate::layer_toolbar::open_bitmap_picker(app, id, at);
+            // The picker hangs under the row the menu opened on, at its width
+            crate::layer_toolbar::open_bitmap_picker(app, id, anchor.unwrap_or(Rect::ZERO));
             return;
         }
         if force_mask {

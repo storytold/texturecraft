@@ -79,7 +79,7 @@ impl EffectRow {
         EffectRow { id: effect.id.0, name: effect.name.clone(), visible: effect.visible }
     }
 
-    fn sub_row(&self, icon: &str) -> SubRow {
+    fn sub_row(&self, icon: &'static str) -> SubRow {
         let mut row = SubRow::new(self.name.clone());
         row.on = self.visible;
         row.icon = Some(IconId::new(icon));

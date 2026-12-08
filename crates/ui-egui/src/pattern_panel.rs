@@ -3,6 +3,7 @@
 use std::ops::RangeInclusive;
 
 use craft_behavior::EditEvents;
+use craft_behavior::IconId;
 use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Switch;
@@ -12,12 +13,12 @@ use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout::RowAlign;
 use craft_ui::layout_components::Row;
 use craft_ui::pickers::Select;
+use craft_ui::runtime::env::Label;
 use craft_ui::sections::DropAction;
 use craft_ui::sections::Section;
 use craft_ui::text::SelectableText;
 use craft_ui::value_drag::AngleDial;
 use egui::Ui;
-use egui_phosphor::regular as ic;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{
     OutputResolution, Procedural, ProceduralKind, ResolutionMode, TileBlending, TileGenerator, TileInputDistribution, TileShape, TileSizeMode, TileSymmetry,
@@ -91,7 +92,7 @@ fn restore_row(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, p
     let clicked = Row::new()
         .fill_width()
         .align(RowAlign::End)
-        .show(ui, |ui, _| Button::new(tr("Restore defaults")).enabled(!at_defaults).tooltip(tip).show(ui).clicks > 0)
+        .show(ui, |ui, _| Button::new(tr("Restore defaults")).enabled(!at_defaults).tooltip(tip.clone()).show(ui).clicks > 0)
         .inner
         .unwrap_or(false);
     if clicked {
@@ -126,14 +127,20 @@ fn attributes(ui: &mut Ui, kind: ProceduralKind) {
     let tags = [tr("pattern"), tr(kind.label()), tr("grayscale")].join(", ");
     Field::new(tr("Description")).show(ui, |ui, _| SelectableText::new(tr("Description"), description).show(ui));
     Field::new(tr("Category")).show(ui, |ui, _| SelectableText::new(tr("Category"), tr("Patterns")).show(ui));
-    Field::new(tr("Tags")).show(ui, |ui, _| SelectableText::new(tr("Tags"), tags).show(ui));
+    Field::new(tr("Tags")).show(ui, |ui, _| SelectableText::new(tr("Tags"), &tags).show(ui));
 }
 
 /// A select of `entries` on `current`, in a row labelled `label`; the entry picked
-fn pick_one<T: Clone + PartialEq + Send + Sync + 'static>(ui: &mut Ui, label: &str, current: T, entries: &[Entry<T>], tip: Option<&str>) -> Option<T> {
+fn pick_one<T: Clone + PartialEq + Send + Sync + 'static>(
+    ui: &mut Ui,
+    label: &'static str,
+    current: T,
+    entries: &[Entry<T>],
+    tip: Option<&'static str>,
+) -> Option<T> {
     Field::new(label)
         .show(ui, |ui, _| {
-            let mut select = Select::new(label, Bind::given(current), entries);
+            let mut select = Select::new(label, Bind::given(current.clone()), entries);
             if let Some(tip) = tip {
                 select = select.tooltip(tip);
             }
@@ -165,7 +172,7 @@ fn resolution(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pa
 
     let Ok(texture_set) = app.session.doc.project.texture_set(app.session.ts()) else { return };
     let size_label = output_size_label(&current, texture_set);
-    Field::new(tr("Output size")).show(ui, |ui, _| Text::new(size_label).show(ui));
+    Field::new(tr("Output size")).show(ui, |ui, _| Text::new(size_label.clone()).show(ui));
 }
 
 /// The edit events of `events`, each with its merge flag
@@ -179,10 +186,10 @@ fn also(merge: Option<bool>, next: bool) -> Option<bool> {
 }
 
 /// A slider with its number field in a row labelled `label`, showing `decimals` places; the values it proposes this pass
-fn slide(ui: &mut Ui, label: &str, value: f64, range: RangeInclusive<f64>, decimals: usize) -> Vec<(f64, bool)> {
+fn slide(ui: &mut Ui, label: &'static str, value: f64, range: RangeInclusive<f64>, decimals: usize) -> Vec<(f64, bool)> {
     let events = Field::new(label)
         .show(ui, |ui, _| {
-            SliderField::new(label, Bind::given(value), range)
+            SliderField::new(label, Bind::given(value), range.clone())
                 .layout(SliderFieldLayout::Inline)
                 .step(10f64.powi(-(decimals as i32)))
                 .field_decimals(FieldDecimals::Fixed(decimals))
@@ -196,7 +203,7 @@ fn slide(ui: &mut Ui, label: &str, value: f64, range: RangeInclusive<f64>, decim
 }
 
 /// A switch in a row labelled `label`; the value it was set to
-fn switch(ui: &mut Ui, label: &str, value: bool) -> Option<bool> {
+fn switch(ui: &mut Ui, label: &'static str, value: bool) -> Option<bool> {
     Field::new(label).show(ui, |ui, _| Switch::new(Bind::given(value)).label(label).show(ui).value().copied()).inner.flatten()
 }
 
@@ -240,7 +247,7 @@ fn restore_defaults(app: &mut TextureCraftApp, target: &PatternTarget, pattern: 
 }
 
 /// A slider on a 0–1 style setting `key`
-fn slider(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: f32, range: RangeInclusive<f32>) {
+fn slider(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, value: f32, range: RangeInclusive<f32>) {
     let range = f64::from(*range.start())..=f64::from(*range.end());
     for (proposed, merge) in slide(ui, label, f64::from(value), range, 2) {
         edits.set(key, json!(proposed as f32), merge);
@@ -248,7 +255,7 @@ fn slider(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: f32
 }
 
 /// A whole-number slider on `key`
-fn count(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: u32, range: RangeInclusive<u32>) {
+fn count(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, value: u32, range: RangeInclusive<u32>) {
     let range = f64::from(*range.start())..=f64::from(*range.end());
     for (proposed, merge) in slide(ui, label, f64::from(value), range, 0) {
         edits.set(key, json!(proposed.round() as u32), merge);
@@ -256,7 +263,7 @@ fn count(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: u32,
 }
 
 /// Two sliders for one `[horizontal, vertical]` setting `key`
-fn pair(ui: &mut Ui, edits: &mut TileEdits, labels: [&str; 2], key: &str, value: [f32; 2], range: RangeInclusive<f32>) {
+fn pair(ui: &mut Ui, edits: &mut TileEdits, labels: [&'static str; 2], key: &str, value: [f32; 2], range: RangeInclusive<f32>) {
     let range = f64::from(*range.start())..=f64::from(*range.end());
     let mut shown = value;
     for (axis, label) in labels.into_iter().enumerate() {
@@ -268,14 +275,14 @@ fn pair(ui: &mut Ui, edits: &mut TileEdits, labels: [&str; 2], key: &str, value:
 }
 
 /// A switch on `key`
-fn check(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: bool) {
+fn check(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, value: bool) {
     if let Some(on) = switch(ui, label, value) {
         edits.set(key, json!(on), false);
     }
 }
 
 /// An angle in degrees on `key`: a slider with a dial beside it
-fn angle(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, degrees: f32) {
+fn angle(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, degrees: f32) {
     let mut dial = EditEvents::new();
     let slider = Field::new(label)
         .trailing(|ui, _| dial = AngleDial::new(Bind::given(f64::from(degrees))).label(label).range(0.0..=360.0).show(ui).events)
@@ -296,7 +303,7 @@ fn angle(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, degrees: f3
 }
 
 /// A gray from black to white with a button that inverts it
-fn gray(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: f32) {
+fn gray(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, value: f32) {
     if let Some((picked, merge)) = gray_ramp(ui, label, value, 0.0..=1.0) {
         edits.set(key, json!(picked), merge);
     }
@@ -306,7 +313,7 @@ fn gray(ui: &mut Ui, edits: &mut TileEdits, label: &str, key: &str, value: f32) 
 fn choice<T: Copy + PartialEq + std::fmt::Debug + Send + Sync + 'static>(
     ui: &mut Ui,
     edits: &mut TileEdits,
-    label: &str,
+    label: &'static str,
     key: &str,
     current: T,
     choices: &[T],
@@ -339,14 +346,14 @@ fn tile_parameters(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarge
     check(ui, &mut edits, tr("Non-square expansion"), "nonSquareExpansion", tile.non_square_expansion);
 
     let id = |name: &str| format!("tile_{name}_{}", target.salt);
-    Section::new(tr("Pattern")).nested(true).initially_open(false).id_salt(id("pattern")).show(ui, |ui, _| shape_section(ui, &mut edits, tile));
-    Section::new(tr("Size")).nested(true).initially_open(false).id_salt(id("size")).show(ui, |ui, _| size_section(ui, &mut edits, tile));
-    Section::new(tr("Position")).nested(true).initially_open(false).id_salt(id("position")).show(ui, |ui, _| position_section(ui, &mut edits, tile));
-    Section::new(tr("Rotation")).nested(true).initially_open(false).id_salt(id("rotation")).show(ui, |ui, _| {
+    Section::new(tr("Pattern")).level(1).initially_open(false).id_salt(id("pattern")).show(ui, |ui, _| shape_section(ui, &mut edits, tile));
+    Section::new(tr("Size")).level(1).initially_open(false).id_salt(id("size")).show(ui, |ui, _| size_section(ui, &mut edits, tile));
+    Section::new(tr("Position")).level(1).initially_open(false).id_salt(id("position")).show(ui, |ui, _| position_section(ui, &mut edits, tile));
+    Section::new(tr("Rotation")).level(1).initially_open(false).id_salt(id("rotation")).show(ui, |ui, _| {
         angle(ui, &mut edits, tr("Rotation"), "rotation", tile.rotation);
         slider(ui, &mut edits, tr("Rotation random"), "rotationRandom", tile.rotation_random, 0.0..=1.0);
     });
-    Section::new(tr("Color")).nested(true).initially_open(false).id_salt(id("color")).show(ui, |ui, _| color_section(ui, &mut edits, tile));
+    Section::new(tr("Color")).level(1).initially_open(false).id_salt(id("color")).show(ui, |ui, _| color_section(ui, &mut edits, tile));
 
     if let Some(merge) = edits.merge {
         let edited = (invert != pattern.invert).then(|| Procedural { invert, ..pattern.clone() });
@@ -454,7 +461,7 @@ fn image_inputs(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, 
     for index in 0..TileGenerator::MAX_INPUTS {
         let current = inputs.get(index).cloned();
         let label = trf("Pattern input {number}", &[("number", &(index + 1))]);
-        if let Some(picked) = input_slot(app, ui, &label, current.as_deref(), &format!("{}_{index}", target.salt)) {
+        if let Some(picked) = input_slot(app, ui, label, current.as_deref(), &format!("{}_{index}", target.salt)) {
             match (picked, inputs.get_mut(index)) {
                 (Some(name), Some(slot)) => *slot = name,
                 (Some(name), None) => inputs.push(name),
@@ -483,7 +490,8 @@ fn image_inputs(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, 
 }
 
 /// One image input: a picker over the project's images that also takes an image dropped from the Assets panel. `Some(pick)` when changed (`None`: emptied)
-fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, current: Option<&str>, salt: &str) -> Option<Option<String>> {
+fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: impl Into<Label>, current: Option<&str>, salt: &str) -> Option<Option<String>> {
+    let label: Label = label.into();
     let session = &app.session;
     // The project's own images: the document's resources whose pixels are loaded
     let mut names: Vec<&String> = session.doc.resources.keys().filter(|name| session.images.contains_key(name.as_str())).collect();
@@ -495,16 +503,17 @@ fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, current: Opti
             Some(ResourcePickerItem { id: name.clone(), label: name.clone(), caption: None, picture: TilePicture::Image(name.clone(), resource.clone()) })
         })
         .collect();
-    let tabs = [PickerTab { icon: ic::IMAGE, name: tr("Images"), groups: vec![PickerGroup { header: None, items }] }];
+    let tabs = [PickerTab { icon: IconId::new("image"), name: tr("Images"), groups: vec![PickerGroup { header: None, items }] }];
     let detail = current.map_or_else(|| tr("Empty").to_owned(), str::to_owned);
     let shown = current.map(str::to_owned);
-    let slot = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
-        crate::resource_picker::show(ui, label, Bind::given(shown), &tabs, &app.thumbs, |picker| {
-            let picker = picker.id_salt(format!("pattern_input_{salt}")).detail(detail).create_row(tr("Import..."));
+    // The slot's salt keys the picker inside it, so each input of each pattern keeps its own picker state
+    let slot = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(format!("pattern_input_{salt}")).show(ui, |ui, _| {
+        crate::resource_picker::show(ui, label.clone(), Bind::given(shown.clone()), &tabs, &app.thumbs, |picker| {
+            let picker = picker.detail(detail.clone()).create_row(tr("Import..."));
             if current.is_some() { picker.clear_part(tr("Empty this input")) } else { picker }
         })
     });
-    let dropped = slot.dropped.and_then(|drag| match drag.asset {
+    let dropped = slot.output.dropped.and_then(|drag| match drag.asset {
         Asset::Texture(name) => Some(name),
         _ => None,
     });

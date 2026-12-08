@@ -8,7 +8,7 @@ use craft_behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
 use craft_i18n::matcher::Matcher;
 use craft_theme::Srgba;
 use craft_theme::variant::Tone;
-use craft_ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps};
+use craft_ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
 use craft_ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
 use craft_ui::primitives::{ContentPainterCx, WellFill};
 use craft_ui::runtime::env::{Env, Label};
