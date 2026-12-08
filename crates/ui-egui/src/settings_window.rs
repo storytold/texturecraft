@@ -30,7 +30,7 @@ use crate::state::{CAMERA_SPEED_RANGE, Prefs};
 mod libraries_page;
 mod settings_draft;
 mod settings_page;
-mod shortcuts_page;
+pub(crate) mod shortcuts_page;
 
 #[cfg(not(target_arch = "wasm32"))]
 use settings_draft::AGENTS;
