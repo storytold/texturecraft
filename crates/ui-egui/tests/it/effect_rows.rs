@@ -238,3 +238,38 @@ fn an_effect_rows_blending_options_reach_every_channel() {
 
     assert!(!harness.get_by_label("Paste channel blending").accesskit_node().is_disabled(), "a copy can be pasted");
 }
+
+/// Alt+Up and Alt+Down (the default keys of `effect.moveUp` and `effect.moveDown`) move the selected effect one place in
+/// its stack; at its end it stays
+#[test]
+fn alt_up_and_down_move_the_selected_effect() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add =
+        |name: &str| id(execute(&mut session, "effect.add.filter", &json!({"target": "content", "filter": "invert", "name": name})).unwrap(), "effect");
+    let (a, b, c) = (add("Effect A"), add("Effect B"), add("Effect C"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+    click_selected_content_thumbnail(&mut harness);
+    let order =
+        |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
+    let press = |harness: &mut Harness<'_, TextureCraftApp>, key: egui::Key| {
+        harness.key_press_modifiers(egui::Modifiers::ALT, key);
+        harness.run_steps(3);
+    };
+    harness.get_by_label("Effect A").click();
+    harness.run_steps(3);
+
+    press(&mut harness, egui::Key::ArrowUp);
+    assert_eq!(order(&harness), [b, a, c], "Alt+Up moves the selected effect one place up");
+    press(&mut harness, egui::Key::ArrowUp);
+    assert_eq!(order(&harness), [b, c, a]);
+    press(&mut harness, egui::Key::ArrowUp);
+    assert_eq!(order(&harness), [b, c, a], "the top effect stays");
+    press(&mut harness, egui::Key::ArrowDown);
+    assert_eq!(order(&harness), [b, a, c], "Alt+Down moves it one place down");
+}

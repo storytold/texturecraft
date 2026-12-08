@@ -53,3 +53,19 @@ fn enter_renames_and_undo_works_afterwards() {
     h.run_steps(3);
     assert_eq!(name(&h, layer), before, "Ctrl+Z undoes the rename");
 }
+
+/// A click elsewhere in the layer stack ends the editor and keeps the typed name
+#[test]
+fn a_click_elsewhere_renames() {
+    let (mut h, layer) = harness();
+    start(&mut h, layer, "Clicked away");
+    assert!(editor_open(&h, "Clicked away"), "the double click opened the editor");
+    let edit = h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("Clicked away")).rect();
+    // Below the editor's row, in the layer stack
+    let away = egui::pos2(edit.center().x, edit.bottom() + 120.0);
+    h.drag_at(away);
+    h.drop_at(away);
+    h.run_steps(3);
+    assert!(!editor_open(&h, "Clicked away"), "a click elsewhere closes the editor");
+    assert_eq!(name(&h, layer), "Clicked away", "and renames the layer");
+}

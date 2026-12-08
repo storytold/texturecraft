@@ -117,3 +117,43 @@ fn the_row_menu_of_an_unselected_row_acts_on_that_row_only() {
     assert!(project.layers.values().any(|layer| layer.name == "Row B copy"));
     assert!(project.layer(a).is_ok() && project.layer(b).is_ok() && project.layer(c).is_ok());
 }
+
+/// Click the eye of the row `name`: its visibility cell, named "Visibility" and the row's name.
+fn click_eye(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
+    show_row(h, name);
+    let eye = h.get_by_label(&format!("Visibility {name}")).rect().center();
+    h.drag_at(eye);
+    h.drop_at(eye);
+    h.run_steps(3);
+}
+
+fn visible(h: &Harness<'_, TextureCraftApp>, layer: LayerId) -> bool {
+    h.state().session.doc.project.layer(layer).unwrap().visible
+}
+
+#[test]
+fn the_eye_of_a_selected_row_shows_or_hides_that_layer_only() {
+    let (mut h, [a, _, c, _]) = harness();
+    click(&mut h, "Row A", Modifiers::NONE);
+    click(&mut h, "Row C", Modifiers::COMMAND);
+    let selection = h.state().session.selected_layers();
+    assert!(selection.contains(&a) && selection.contains(&c), "A and C are selected: {selection:?}");
+    click_eye(&mut h, "Row C");
+    assert!(!visible(&h, c), "C is hidden");
+    assert!(visible(&h, a), "A, also selected, stays shown");
+    assert_eq!(h.state().session.selected_layers(), selection, "the selection stays");
+    click_eye(&mut h, "Row C");
+    assert!(visible(&h, c), "a second click shows C again");
+}
+
+#[test]
+fn the_eye_of_an_unselected_row_acts_on_its_own_layer_and_keeps_the_selection() {
+    let (mut h, [a, b, c, _]) = harness();
+    click(&mut h, "Row A", Modifiers::NONE);
+    click(&mut h, "Row C", Modifiers::COMMAND);
+    let selection = h.state().session.selected_layers();
+    click_eye(&mut h, "Row B");
+    assert!(!visible(&h, b), "B is hidden");
+    assert!(visible(&h, a) && visible(&h, c), "the selected layers stay shown");
+    assert_eq!(h.state().session.selected_layers(), selection, "the selection stays");
+}
