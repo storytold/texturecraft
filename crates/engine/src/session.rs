@@ -694,6 +694,11 @@ pub struct Session {
     symmetry_cuts: [Arc<Vec<[Vec3; 2]>>; 3],
     /// The mesh id, symmetry offset and mirrored axes `symmetry_cuts` was computed at.
     symmetry_cut_inputs: Option<(u64, [f32; 3], [bool; 3])>,
+    /// The sampled surface curve of each stored mesh-space path, by path effect and index, with the shape it was
+    /// sampled from (L-65): kept in step by `sync_path_samples`.
+    pub(crate) path_samples: BTreeMap<(LayerId, usize), (texturecraft_core::PathShape, Arc<Vec<Vec<Option<Vec3>>>>)>,
+    /// The mesh id `path_samples` was sampled on.
+    pub(crate) path_samples_mesh: Option<u64>,
     /// The user's brush presets (kept when another project opens).
     pub brush_presets: crate::brush_preset_cmds::UserBrushes,
     /// The user's project templates (kept when another project opens).
@@ -727,6 +732,8 @@ impl Session {
             mesh_sizes: Vec::new(),
             symmetry_cuts: Default::default(),
             symmetry_cut_inputs: None,
+            path_samples: BTreeMap::new(),
+            path_samples_mesh: None,
             brush_device: None,
             depth_device: None,
             composite_device: None,
@@ -803,6 +810,7 @@ impl Session {
         self.mesh_sizes =
             (0..self.mesh.materials.len().max(1)).map(|material| MeshSize { radius, uv_density: self.mesh.uv_density(material).unwrap_or(1.0) }).collect();
         self.sync_symmetry_cuts();
+        self.sync_path_samples();
     }
 
     /// The mesh's size as the projections see it for `material`, measured once per mesh

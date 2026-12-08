@@ -248,6 +248,8 @@ pub fn execute(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
 
     // Commands write the symmetry offset (`tool.brush`, brush presets, `path.edit`)
     s.sync_symmetry_cuts();
+    // Commands add, edit and delete stored paths (`path.*`, layer and effect edits, undo)
+    s.sync_path_samples();
     s.merge_edits = outer;
     result
 }

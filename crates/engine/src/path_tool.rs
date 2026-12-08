@@ -1304,6 +1304,44 @@ impl Session {
         self.path_surface_with_corners(&path.points, &path.corners, path.closed, camera, viewport)
     }
 
+    /// The held surface samples of stored path `index` of path effect `eid` (`None` for a UV or missing path): the
+    /// curve [`Session::stored_path_surface`] computes, sampled once per shape and mesh by `sync_path_samples`.
+    pub fn stored_path_samples(&self, eid: LayerId, index: usize) -> Option<Arc<Vec<Vec<Option<Vec3>>>>> {
+        self.path_samples.get(&(eid, index)).map(|(_, samples)| Arc::clone(samples))
+    }
+
+    /// Bring the held path samples in step with the document: a path whose shape or mesh changed is sampled again,
+    /// a deleted or UV path's entry goes, an unchanged one is kept.
+    pub(crate) fn sync_path_samples(&mut self) {
+        if self.path_samples_mesh != Some(self.mesh_id) {
+            self.path_samples.clear();
+            self.path_samples_mesh = Some(self.mesh_id);
+        }
+        let mut stored = Vec::new();
+        for layer in self.doc.project.layers.values() {
+            for effect in layer.mask.iter().flat_map(|mask| mask.effects.iter()).chain(layer.content_effects.iter()) {
+                if let EffectKind::Path(shapes) = &effect.kind {
+                    stored.extend(shapes.iter().enumerate().filter(|(_, shape)| !shape.uv).map(|(index, shape)| ((effect.id, index), shape)));
+                }
+            }
+        }
+        let wanted: BTreeSet<(LayerId, usize)> = stored.iter().map(|(key, _)| *key).collect();
+        self.path_samples.retain(|key, _| wanted.contains(key));
+        let changed: Vec<(LayerId, usize)> =
+            stored.into_iter().filter(|(key, shape)| self.path_samples.get(key).is_none_or(|(held, _)| held != *shape)).map(|(key, _)| key).collect();
+        for (eid, index) in changed {
+            let Some(shape) = self.paths(eid).and_then(|shapes| shapes.get(index)).cloned() else { continue };
+            match self.stored_path_surface(eid, index) {
+                Some(samples) => {
+                    self.path_samples.insert((eid, index), (shape, Arc::new(samples)));
+                }
+                None => {
+                    self.path_samples.remove(&(eid, index));
+                }
+            }
+        }
+    }
+
     /// [`Session::path_surface`] of a stored 3D path through the camera and viewport it paints with
     pub fn stored_path_surface(&self, eid: LayerId, index: usize) -> Option<Vec<Vec<Option<Vec3>>>> {
         let shape = self.paths(eid)?.get(index)?;
