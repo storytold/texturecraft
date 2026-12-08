@@ -255,7 +255,9 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
 
     match picked.get() {
-        Some(Crumb::Set(index)) => app.run("textureSet.select", json!({ "ts": index })),
+        Some(Crumb::Set(index)) => {
+            app.run("textureSet.select", json!({ "ts": index }));
+        }
         Some(Crumb::Map(map)) => app.ui.selected_baked_map = Some(map),
         None => {}
     }
