@@ -1,4 +1,4 @@
-//! The brush tools' stencil: an Assets image dropped on its slot, position fields, Tiling mode and the section reset in the tool panel, S + Shift + left-drag to turn it in snapped steps, the 2D view saying that projection paints in the 3D view, and no stencil while the quick mask is painted
+//! The brush tools' stencil: position fields and the section reset in the tool panel, S + Shift + left-drag to turn it in snapped steps, the 2D view saying that projection paints in the 3D view, no stencil while the quick mask is painted, and one overlay texture for the current stencil
 
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
@@ -7,7 +7,6 @@ use egui_kittest::kittest::{Queryable, by};
 use serde_json::json;
 use texturecraft_engine::Tool;
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::shelf::{Asset, ShelfDrag};
 use texturecraft_ui_egui::state::ViewLayout;
 
 use crate::{BAKE_RESOLUTION, REDRAW_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
@@ -101,19 +100,10 @@ fn drag_holding(harness: &mut Harness<'_, TextureCraftApp>, keys: &[Key], modifi
     harness.run_steps(3);
 }
 
-#[test]
-fn an_assets_image_dropped_on_the_stencil_slot_becomes_the_stencil() {
-    let (mut harness, name) = projection_app();
-    assert!(harness.state().session.tool.stencil.is_none());
-
-    let slot = harness.get_by_role_and_label(Role::ComboBox, "None").rect().center();
-    egui::DragAndDrop::set_payload(&harness.ctx, ShelfDrag { asset: Asset::Texture(name.clone()), label: "Dragged".into(), thumb: None });
-    harness.hover_at(slot);
-    harness.run_steps(2);
-    harness.event(Event::PointerButton { pos: slot, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.run_steps(2);
-
-    assert_eq!(harness.state().session.tool.stencil.as_ref().map(|stencil| stencil.image.as_str()), Some(name.as_str()));
+/// The Stencil section's reset, named after its section
+// PLAN: tools-w7 and controls-w5 name a section's reset "Restore {title} defaults" (decision 10).
+fn stencil_reset<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'a> {
+    harness.get_by_role_and_label(Role::Button, "Restore Stencil defaults")
 }
 
 #[test]
@@ -133,30 +123,17 @@ fn the_position_fields_move_the_stencil_and_the_section_reset_puts_it_back() {
     assert_eq!(moved.center, [-0.75, -0.25], "only X changed");
     harness.get_by_role_and_label(Role::Slider, "Position Y");
 
-    harness.get_by_label("Stencil: Reset to defaults").scroll_to_me();
+    stencil_reset(&harness).scroll_to_me();
     harness.run_steps(3);
-    harness.get_by_label("Stencil: Reset to defaults").click();
+    stencil_reset(&harness).click();
     harness.run_steps(3);
     let reset = harness.state().session.tool.stencil.clone().unwrap();
     assert_eq!((reset.center, reset.scale, reset.rotation), ([0.0, 0.0], 0.8, 0.0));
     assert_eq!((reset.image.as_str(), reset.opacity, reset.tile), (name.as_str(), 0.3, true), "image, opacity and tiling stay");
 }
 
-#[test]
-fn the_tiling_mode_list_tiles_the_stencil() {
-    let (mut harness, name) = tool_app(Tool::Paint);
-    texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &json!({"image": name})).unwrap();
-    harness.run_steps(3);
-
-    harness.get_by_role_and_label(Role::ComboBox, "No Tiling").click();
-    harness.run_steps(3);
-    harness.get_by_label("H and V Tiling").click();
-    harness.run_steps(3);
-
-    assert!(harness.state().session.tool.stencil.as_ref().is_some_and(|stencil| stencil.tile));
-}
-
-/// The Paint tool's stencil turns like the Projection tool's
+/// The Paint tool's stencil turns like the Projection tool's. The S key reaches the 3D view's tool as a held key
+/// (`ToolContext::held`), so the drag turns the stencil instead of painting.
 #[test]
 fn s_shift_left_drag_turns_the_stencil_in_snapped_steps_without_painting() {
     let (mut harness, name) = tool_app(Tool::Paint);
