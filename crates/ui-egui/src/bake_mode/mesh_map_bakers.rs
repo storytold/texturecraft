@@ -3,7 +3,7 @@ use craft_theme::variant::Tone;
 use craft_ui::buttons::{Button, IconButton, ToggleButton};
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::overlay::Trigger;
-use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, ShowCollection as _, ToggleColumn};
+use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn};
 use craft_ui::layout_components::Row;
 use craft_ui::list::{CellStatus, List, ListRow, RowEvent, ThumbSize, ToggleCell, ToggleState, TrailingFace, TrailingPart};
 use craft_ui::menu::Menu;
