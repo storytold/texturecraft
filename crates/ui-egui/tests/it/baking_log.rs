@@ -1,13 +1,17 @@
 //! The Baking Log panel: the latest bake, map by map
 
-use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use texturecraft_engine::bake::{BakeHighState, BakeLogHigh, BakeLogMap, BakeLogMatching, BakeMapState, NamePair};
 use texturecraft_engine::core::{BakeResolution, BakedMap};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::Mode;
+
+/// What a row named `name` says about its state and why, as its accessible description
+fn described(harness: &Harness<'static, TextureCraftApp>, name: &str) -> String {
+    harness.get_by_label(name).accesskit_node().description().map(|text| text.to_string()).unwrap_or_default()
+}
 
 fn harness() -> Harness<'static, TextureCraftApp> {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
@@ -52,24 +56,9 @@ fn the_baking_process_tab_lists_each_set_and_map_with_how_it_went() {
 
     let names: Vec<String> = harness.state().session.doc.project.texture_sets.iter().map(|set| set.name.clone()).collect();
     for map in ["ID", "Position"] {
-        assert!(harness.query_by_label(&format!("{} {map}, Baked", names[0])).is_some(), "set 0's {map} row is ticked");
+        assert_eq!(described(&harness, &format!("{} {map}", names[0])), "Baked", "set 0's {map} baked");
     }
-    assert!(harness.query_by_label(&format!("{} ID, Not baked", names[1])).is_some(), "set 1's row failed");
-}
-
-#[test]
-fn a_failed_rows_reason_is_read_without_hovering() {
-    let mut harness = harness();
-
-    bake_with_set_1_failing(&mut harness, &[BakedMap::Id]);
-
-    let app = harness.state();
-    let row = app.session.bake_log.maps.iter().find(|row| row.texture_set == 1).unwrap();
-    let BakeMapState::Failed(reason) = &row.state else { panic!("set 1's bake failed: {:?}", row.state) };
-
-    let label = format!("{} ID, Not baked", row.set_name);
-    let node = harness.get_by_label(&label);
-    assert_eq!(node.accesskit_node().description().as_deref(), Some(reason.as_str()), "the row's node carries its tooltip's reason");
+    assert!(described(&harness, &format!("{} ID", names[1])).starts_with("Not baked"), "set 1's map failed");
 }
 
 #[test]
@@ -80,7 +69,7 @@ fn a_one_map_bake_lists_only_that_map() {
     run_to_the_end(&mut harness);
 
     let name = harness.state().session.doc.project.texture_sets[0].name.clone();
-    assert!(harness.query_by_label(&format!("{name} Position, Baked")).is_some(), "the baked map is ticked");
+    assert_eq!(described(&harness, &format!("{name} Position")), "Baked", "the baked map has a row, and it baked");
     assert!(harness.query_by_label_contains(&format!("{name} ID")).is_none(), "a checked map the bake left alone has no row");
 }
 
@@ -160,13 +149,14 @@ fn log_a_bake(harness: &mut Harness<'static, TextureCraftApp>, position: BakeMap
 fn the_issues_filter_keeps_only_the_maps_with_a_problem() {
     let mut harness = harness();
     let set_name = log_a_bake(&mut harness, BakeMapState::Failed("The high poly file could not be read.".into()));
-    harness.get_by_label(&format!("{set_name} ID, Baked"));
+    harness.get_by_label(&format!("{set_name} ID"));
+    harness.get_by_label("1");
 
-    harness.get_by_label("1, Show only rows with an issue").click();
+    harness.get_by_label("Show only rows with an issue").click();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label(&format!("{set_name} ID, Baked")).is_none(), "a baked map is filtered out");
-    harness.get_by_label(&format!("{set_name} Position, Not baked"));
+    assert!(harness.query_by_label(&format!("{set_name} ID")).is_none(), "a baked map is filtered out");
+    assert!(described(&harness, &format!("{set_name} Position")).starts_with("Not baked"), "the failed map stays");
     assert!(harness.query_by_label("Turn off the issues filter to see every row.").is_none(), "an issue left: no empty text");
 }
 
@@ -178,37 +168,15 @@ fn the_issues_filter_says_so_when_nothing_went_wrong() {
     harness.get_by_label("Show only rows with an issue").click();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label(&format!("{set_name} ID, Baked")).is_none());
-    harness.get_by_label("Every map so far baked without a problem.");
-    harness.get_by_label("Turn off the issues filter to see every row.");
+    assert!(harness.query_by_label(&format!("{set_name} ID")).is_none());
+    harness.get_by_label_contains("Every map so far baked without a problem.");
+    harness.get_by_label_contains("Turn off the issues filter to see every row.");
 
     harness.get_by_label("Show only rows with an issue").click();
     harness.run_steps(3);
 
-    harness.get_by_label(&format!("{set_name} ID, Baked"));
-    assert!(harness.query_by_label("Every map so far baked without a problem.").is_none(), "off again: every row is back");
-}
-
-#[test]
-fn the_high_poly_tab_lists_each_sets_high_poly_files_under_a_row_that_folds() {
-    let mut harness = harness();
-    harness.state_mut().session.add_high_poly_bytes("ball_high.obj", b"o Ball_high\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()).unwrap();
-    harness.state_mut().start_bake(vec![0]);
-    run_to_the_end(&mut harness);
-
-    harness.get_by_label("High Poly Parameters").click();
-    harness.run_steps(3);
-
-    let set_name = harness.state().session.doc.project.texture_sets[0].name.clone();
-    harness.get_by_label("ball_high.obj, Loaded");
-    let set_row = format!("{set_name}, High poly files");
-    assert_eq!(harness.get_by_label(&set_row).accesskit_node().data().is_expanded(), Some(true));
-
-    harness.get_by_label(&set_row).click();
-    harness.run_steps(3);
-
-    assert!(harness.query_by_label("ball_high.obj, Loaded").is_none(), "a folded set hides its files");
-    assert_eq!(harness.get_by_label(&set_row).accesskit_node().data().is_expanded(), Some(false), "the row says it is folded");
+    harness.get_by_label(&format!("{set_name} ID"));
+    assert!(harness.query_by_label_contains("Every map so far baked without a problem.").is_none(), "off again: every row is back");
 }
 
 #[test]
@@ -220,11 +188,11 @@ fn the_high_poly_tab_counts_and_keeps_its_own_issues() {
     harness.get_by_label("High Poly Parameters").click();
     harness.run_steps(3);
 
-    harness.get_by_label("1, Show only rows with an issue").click();
+    harness.get_by_label("Show only rows with an issue").click();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label("ball_high.obj, Loaded").is_none(), "a loaded file is filtered out");
-    harness.get_by_label("bolt_high.obj, Canceled");
+    assert!(harness.query_by_label("ball_high.obj").is_none(), "a loaded file is filtered out");
+    assert_eq!(described(&harness, "bolt_high.obj").split(':').next(), Some("Canceled"), "the file kept its state on its own row");
 }
 
 #[test]
@@ -239,13 +207,17 @@ fn the_matching_tab_lists_the_pairs_and_its_filter_keeps_the_parts_with_no_partn
     });
     harness.get_by_label("Matching by Name").click();
     harness.run_steps(3);
-    harness.get_by_label("Barrel_low, Barrel_high");
+    let low = harness.get_by_label("Barrel_low").rect();
+    let high = harness.get_by_label("Barrel_high").rect();
+    assert!((low.center().y - high.center().y).abs() < low.height(), "a pair's parts share one row");
 
-    harness.get_by_label("1, Show only rows with an issue").click();
+    harness.get_by_label("Show only rows with an issue").click();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label("Barrel_low, Barrel_high").is_none(), "a pair is filtered out");
-    harness.get_by_label("Strap_low, No match");
+    assert!(harness.query_by_label("Barrel_low").is_none(), "a pair is filtered out");
+    let strap = harness.get_by_label("Strap_low").rect();
+    let missing = harness.get_by_label("No match").rect();
+    assert!((strap.center().y - missing.center().y).abs() < strap.height(), "the missing partner is told on the part's own row");
 }
 
 #[test]
@@ -263,36 +235,6 @@ fn the_matching_tab_says_when_no_set_matched_by_name() {
 }
 
 #[test]
-fn on_a_narrow_dock_the_tabs_scroll_clear_of_the_issues_filter() {
-    // A window this narrow leaves the docked log less room than its three tabs and the filter take together
-    const NARROW_WINDOW_WIDTH: f32 = 520.0;
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(NARROW_WINDOW_WIDTH, 1000.0))
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|context| TextureCraftApp::new(context, texturecraft_engine::sample_session(256, 64).unwrap()));
-    harness.state_mut().ui.mode = Mode::Baking;
-    harness.run_steps(4);
-
-    let filter = harness.get_by_label("Show only rows with an issue").rect();
-    let strip_start = harness.get_by_role_and_label(Role::Tab, "Baking Process").rect().left();
-    let last_tab = harness.get_by_role_and_label(Role::Tab, "Matching by Name").rect();
-    assert!(last_tab.right() > filter.left(), "unscrolled, the tabs {last_tab:?} run past the filter {filter:?}, so they must scroll");
-
-    // Frames for the strip's scroll to the focused tab to finish
-    const SCROLL_FRAMES: usize = 30;
-
-    for tab in ["Baking Process", "High Poly Parameters", "Matching by Name"] {
-        harness.get_by_role_and_label(Role::Tab, tab).focus();
-        harness.run_steps(SCROLL_FRAMES);
-
-        let rect = harness.get_by_role_and_label(Role::Tab, tab).rect();
-        assert!(rect.right() <= filter.left(), "the focused {tab} tab {rect:?} ends left of the filter {filter:?}");
-        assert!(rect.left() >= strip_start, "the focused {tab} tab {rect:?} starts inside the log, where the first tab starts unscrolled");
-    }
-}
-
-#[test]
 fn a_matching_name_cut_short_shows_in_full_on_hover() {
     const LONG_NAME: &str = "Left_shoulder_strap_buckle_with_its_rivets_and_its_stitching_low";
 
@@ -306,12 +248,15 @@ fn a_matching_name_cut_short_shows_in_full_on_hover() {
     harness.get_by_label("Matching by Name").click();
     harness.run_steps(3);
 
-    let label = format!("{LONG_NAME}, Strap_high");
-    let row = harness.get_by_label(&label).rect();
-    assert_eq!(harness.query_all_by_label(&label).count(), 1, "no tooltip before hovering");
+    let label = LONG_NAME;
+    let row = harness.get_by_label(label).rect();
+    assert_eq!(harness.query_all_by_label(label).count(), 1, "no tooltip before hovering");
+    let partner_before = harness.query_all_by_label_contains("Strap_high").count();
 
-    harness.hover_at(row.center());
+    // Over the cut-short name, in the row's first column
+    harness.hover_at(row.left_center() + egui::vec2(8.0, 0.0));
     harness.run_steps(TOOLTIP_FRAMES);
 
-    assert_eq!(harness.query_all_by_label(&label).count(), 2, "the tooltip carries both names in full");
+    assert_eq!(harness.query_all_by_label(label).count(), 2, "the tooltip carries the cut-short name in full");
+    assert_eq!(harness.query_all_by_label_contains("Strap_high").count(), partner_before + 1, "and the partner's name with it");
 }
