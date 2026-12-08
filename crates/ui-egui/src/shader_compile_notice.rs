@@ -4,10 +4,10 @@
 //! polite live region for screen readers and `ui.inspect`'s `shaderCompile` for automation.
 //! The compiled pipelines go into the app's cache folder on Vulkan, so a later start skips most of it.
 
-use craft_theme::variant::Tone;
-use craft_ui::contract::Politeness;
-use craft_ui::layout::Placed;
-use craft_ui::notices::{Notice, NoticeLayout};
+use craft::theme::variant::Tone;
+use craft::ui::contract::Politeness;
+use craft::ui::layout::Placed;
+use craft::ui::notices::{Notice, NoticeLayout};
 use serde::Serialize;
 
 use crate::TextureCraftApp;

@@ -1,15 +1,15 @@
 //! The shelf's type row: one icon per type, none picked shows every type; a type without matches is greyed and the row folds into one menu button when narrow
 
-use craft_behavior::cursor::IconId;
-use craft_ui::choice::{Segmented, SegmentedLayout};
-use craft_ui::contract::{Bind, Entry, Show as _};
+use craft::behavior::cursor::IconId;
+use craft::ui::choice::{Segmented, SegmentedLayout};
+use craft::ui::contract::{Bind, Entry, Show as _};
 use egui::Ui;
 
 use crate::i18n::{n_, tr};
 use crate::project_form::NOT_AVAILABLE;
 use crate::shelf::{TABS, Tab};
 
-// PLAN: assumed `IconId::new(glyph)` names the phosphor glyphs `TABS` carries (the app's icon set registers them by glyph), and the module paths `craft_ui::choice` / `craft_ui::contract` as `automation/src/ui/agents/mod.rs` imports them.
+// PLAN: assumed `IconId::new(glyph)` names the phosphor glyphs `TABS` carries (the app's icon set registers them by glyph), and the module paths `craft::ui::choice` / `craft::ui::contract` as `automation/src/ui/agents/mod.rs` imports them.
 
 /// The icon of the button the row folds into
 const FILTER_ICON: &str = egui_phosphor::regular::FUNNEL_SIMPLE;

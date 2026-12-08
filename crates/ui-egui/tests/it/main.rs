@@ -145,7 +145,7 @@ mod tile_generator_panel;
 #[path = "../../src/ui_state_store/memory_storage.rs"]
 mod memory_storage;
 
-use craft_theme::variant::Tone;
+use craft::theme::variant::Tone;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_ui_egui::TextureCraftApp;
@@ -153,7 +153,7 @@ use texturecraft_ui_egui::TextureCraftApp;
 /// The notices the window shows now, oldest first: each message and whether it reports a failure. Read after a step,
 /// so the pass that posted them has run.
 pub(crate) fn notices(h: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool)> {
-    craft_ui::runtime::toast::snapshot(&h.ctx)
+    craft::ui::runtime::toast::snapshot(&h.ctx)
         .into_iter()
         .map(|(_, card)| {
             // The notice center puts a posted notice's text in the title

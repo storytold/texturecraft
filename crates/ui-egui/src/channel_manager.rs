@@ -1,14 +1,14 @@
 //! The dialog that adds and removes a texture set's channels: every channel by group, ticked when the set has it
 
-use craft_behavior::IconId;
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, StackDialog, dialog_id};
-use craft_ui::display::{Icon, Shade, Text};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::patterns::form_dialogs::FormDialog;
-use craft_ui::primitives::IconSpec;
-use craft_ui::sections::GroupBox;
+use craft::behavior::IconId;
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, StackDialog, dialog_id};
+use craft::ui::display::{Icon, Shade, Text};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::patterns::form_dialogs::FormDialog;
+use craft::ui::primitives::IconSpec;
+use craft::ui::sections::GroupBox;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};

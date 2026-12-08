@@ -3,15 +3,15 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 
-use craft_behavior::IconId;
-use craft_ui::buttons::IconButton;
-use craft_ui::choice::Checkbox;
+use craft::behavior::IconId;
+use craft::ui::buttons::IconButton;
+use craft::ui::choice::Checkbox;
 #[cfg(target_arch = "wasm32")]
-use craft_ui::contract::TooltipSpec;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui::form::{Field, FieldGroup};
-use craft_ui::pickers::Select;
-use craft_ui::sections::Section;
+use craft::ui::contract::TooltipSpec;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::form::{Field, FieldGroup};
+use craft::ui::pickers::Select;
+use craft::ui::sections::Section;
 use egui::Ui;
 
 use super::choices::{SizeScope, file_type_field, normal_entries, padding_field, size_entries, template_select};
@@ -102,15 +102,15 @@ fn output_directory(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
     Field::new(tr("Output directory"))
         .trailing(|ui, _| {
             let out = IconButton::new(IconId::new("reset")).label(tr("Reset to default")).tooltip(tr("Reset to default")).show(ui);
-            if craft_ui::contract::clicked(&out.response) {
+            if craft::ui::contract::clicked(&out.response) {
                 reset.set(true);
             }
         })
         .show(ui, |ui, _| {
             // The path is shown, never typed; Browse or a click on it opens the picker
-            let out = craft_ui::patterns::form_dialogs::PathRow::new(tr("Output directory"), Bind::given(app.ui.export.dir.clone()))
-                .entry(craft_ui::patterns::form_dialogs::PathEntry::Picked)
-                .browse_look(craft_ui::patterns::form_dialogs::BrowseLook::Icon)
+            let out = craft::ui::patterns::form_dialogs::PathRow::new(tr("Output directory"), Bind::given(app.ui.export.dir.clone()))
+                .entry(craft::ui::patterns::form_dialogs::PathEntry::Picked)
+                .browse_look(craft::ui::patterns::form_dialogs::BrowseLook::Icon)
                 .button(tr("Choose the output folder"))
                 .show(ui);
             browse = out.browse;
@@ -125,7 +125,7 @@ fn output_directory(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
 /// the export options are then cancelled.
 #[cfg(not(target_arch = "wasm32"))]
 fn choose_output_directory(app: &mut TextureCraftApp) {
-    let request = craft_host::PickRequest::folder("export.output").directory(app.ui.export.dir.clone());
+    let request = craft::host::PickRequest::folder("export.output").directory(app.ui.export.dir.clone());
     app.ask_file(request, Bound::App, |app, paths| {
         if let Some(directory) = paths.first() {
             let export = &mut app.ui.export;

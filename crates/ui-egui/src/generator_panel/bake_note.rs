@@ -1,10 +1,10 @@
 //! A notice under a generator's kind for each mesh map it reads that is not baked or out of date, with a Bake action
 
-use craft_behavior::IconId;
-use craft_theme::variant::Tone;
-use craft_ui::contract::{Props as _, Show as _};
-use craft_ui::notices::{Notice, NoticeAction, NoticeIcon};
-use craft_ui::primitives::IconSpec;
+use craft::behavior::IconId;
+use craft::theme::variant::Tone;
+use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::notices::{Notice, NoticeAction, NoticeIcon};
+use craft::ui::primitives::IconSpec;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::bake::settings_patch;

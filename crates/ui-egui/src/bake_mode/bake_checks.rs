@@ -1,10 +1,10 @@
 //! Problems the next bake would have, listed above the bake bar before Bake is pressed
 
-use craft_theme::variant::Tone;
-use craft_ui::contract::{MemoProps, MemoView, Show};
-use craft_ui::layout::Placed;
-use craft_ui::layout_components::Stack;
-use craft_ui::notices::{Notice, NoticeLayout};
+use craft::theme::variant::Tone;
+use craft::ui::contract::{MemoProps, MemoView, Show};
+use craft::ui::layout::Placed;
+use craft::ui::layout_components::Stack;
+use craft::ui::notices::{Notice, NoticeLayout};
 use egui::Ui;
 use texturecraft_engine::Session;
 

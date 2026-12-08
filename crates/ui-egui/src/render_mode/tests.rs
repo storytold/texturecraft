@@ -91,7 +91,7 @@ fn saving_a_cpu_frame_twice_preserves_its_pixels() {
 
     for _ in 0..2 {
         let png = view.encode_shown_png().unwrap();
-        let decoded = craft_image_codecs::decode(&png).unwrap();
+        let decoded = craft::image_codecs::decode(&png).unwrap();
 
         assert_eq!(decoded.dimensions(), (2, 1));
         assert_eq!(decoded.to_rgba8(), pixels);

@@ -1,13 +1,13 @@
 //! The Resolution of a cooked source, Relative (follows the texture set) or Fixed, each size pictured against the texture set's: a material's band, a procedural slot's row
 
-use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::{Shade, Text};
-use craft_ui::pickers::Select;
-use craft_ui::primitives::{ContentPainterCx, Glyph, IconSpec, StrokeWidth};
-use craft_ui::runtime::env::Label;
-use craft_ui::sections::Section;
-use craft_ui::style::{UiTokens, rgba_color};
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::{Shade, Text};
+use craft::ui::pickers::Select;
+use craft::ui::primitives::{ContentPainterCx, Glyph, IconSpec, StrokeWidth};
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::Section;
+use craft::ui::style::{UiTokens, rgba_color};
 use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, Ui, vec2};
 use texturecraft_engine::core::{CookResolution, MAX_RESOLUTION};
 
@@ -150,7 +150,7 @@ fn ratio_picture(cx: &ContentPainterCx<'_>, rect: Rect, factor: i8, related: boo
 }
 
 /// This source (grey square) against the texture set (accent outline, when the size follows it), inked from the theme
-#[derive(Clone, Copy, Debug, PartialEq, craft_ui::contract::MemoProps)]
+#[derive(Clone, Copy, Debug, PartialEq, craft::ui::contract::MemoProps)]
 struct RatioGlyph {
     /// The power of two from the texture set's size to this source's
     factor: i8,

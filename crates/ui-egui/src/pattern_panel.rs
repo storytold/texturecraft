@@ -2,22 +2,22 @@
 
 use std::ops::RangeInclusive;
 
-use craft_behavior::EditEvents;
-use craft_behavior::IconId;
-use craft_theme::TypeRole;
-use craft_ui::buttons::Button;
-use craft_ui::choice::Switch;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui::display::{Shade, Text};
-use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
-use craft_ui::layout::RowAlign;
-use craft_ui::layout_components::Row;
-use craft_ui::pickers::Select;
-use craft_ui::runtime::env::Label;
-use craft_ui::sections::DropAction;
-use craft_ui::sections::Section;
-use craft_ui::text::SelectableText;
-use craft_ui::value_drag::AngleDial;
+use craft::behavior::EditEvents;
+use craft::behavior::IconId;
+use craft::theme::TypeRole;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Switch;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::display::{Shade, Text};
+use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
+use craft::ui::layout::RowAlign;
+use craft::ui::layout_components::Row;
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::DropAction;
+use craft::ui::sections::Section;
+use craft::ui::text::SelectableText;
+use craft::ui::value_drag::AngleDial;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{

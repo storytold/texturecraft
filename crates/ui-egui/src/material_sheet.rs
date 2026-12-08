@@ -3,17 +3,17 @@
 use std::cell::Cell;
 use std::ops::RangeInclusive;
 
+use craft::behavior::IconId;
 use craft::color_ui::ui::{ColorPopoverKind, TrackRamp};
-use craft_behavior::IconId;
-use craft_theme::Srgba;
-use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, clicked};
-use craft_ui::display::{Picture, Shade, Text};
-use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::ThumbAspect;
-use craft_ui::runtime::env::Label;
-use craft_ui::value_drag::TrackFace;
+use craft::theme::Srgba;
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::display::{Picture, Shade, Text};
+use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::ThumbAspect;
+use craft::ui::runtime::env::Label;
+use craft::ui::value_drag::TrackFace;
 use egui::{CornerRadius, Shape, Ui};
 use serde_json::json;
 use texturecraft_engine::Tool;

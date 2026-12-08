@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use craft_ui::contract::tooltip::DELAY;
+use craft::ui::contract::tooltip::DELAY;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};

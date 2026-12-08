@@ -2,11 +2,11 @@
 
 use craft::color_ui::ui::ShownSpace;
 use craft::color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
-use craft_theme::Srgba;
-use craft_ui::contract::{Bind, Entry, Show as _};
-use craft_ui::pickers::Select;
-use craft_ui::primitives::{ContentPainterCx, StrokeWidth}; // PLAN: assumed `StrokeWidth` is exported beside `ContentPainterCx`
-use craft_ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
+use craft::theme::Srgba;
+use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::pickers::Select;
+use craft::ui::primitives::{ContentPainterCx, StrokeWidth}; // PLAN: assumed `StrokeWidth` is exported beside `ContentPainterCx`
+use craft::ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
 use egui::{Rect, Shape, Stroke, Ui};
 use serde_json::json;
 use texturecraft_engine::core::{CurvePreset, Filter, GrayscaleMode};

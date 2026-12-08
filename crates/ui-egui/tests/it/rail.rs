@@ -103,7 +103,7 @@ fn opening_a_rail_popup_during_a_stroke_still_finishes_the_stroke() {
 
 /// Whether the shell hides the editor's chrome (Tab)
 fn chrome_hidden(harness: &Harness<'_, TextureCraftApp>) -> bool {
-    craft_ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden
+    craft::ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden
 }
 
 #[test]

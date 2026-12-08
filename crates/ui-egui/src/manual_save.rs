@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use craft_host::queue::Priority;
-use craft_ui::runtime::windows::{WindowAction, WindowHost};
+use craft::host::queue::Priority;
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use egui::ViewportId;
 use texturecraft_engine::formats::project_file::SaveProgress;
 

@@ -2,7 +2,7 @@
 //! lacks. The documents are Phosphor Icons (regular, MIT; ATTRIBUTION.md), filled in `currentColor`, so every part
 //! takes the theme's ink. Names carry the app's prefix, because a name the catalog has is refused at registration.
 
-use craft_ui::primitives::AppIcons;
+use craft::ui::primitives::AppIcons;
 
 /// The Export panel's icon: Phosphor `export`.
 pub(crate) const EXPORT: &str = "texturecraft_export";

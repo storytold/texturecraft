@@ -14,13 +14,13 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use craft_behavior::IconId;
-use craft_behavior::dock::{Action, Column, DockEdge, DockPlacement, Group, Layout, Location, Node, PanelPlace, PanelState, Permissions, SplitSize, node_at};
-use craft_behavior::flow::Axis;
-use craft_ui::contract::{Bind, BodyCx, PastEnd, PlainData, SizeLimits, Tracked};
-use craft_ui::docking::{DockConfig, DockGrid, DockPanels, GroupAt, HidePanels, PanelKey, PanelSpec, PanelSpecs};
-use craft_ui::patterns::dock::DockArea;
-use craft_ui::primitives::IconSpec;
+use craft::behavior::IconId;
+use craft::behavior::dock::{Action, Column, DockEdge, DockPlacement, Group, Layout, Location, Node, PanelPlace, PanelState, Permissions, SplitSize, node_at};
+use craft::behavior::flow::Axis;
+use craft::ui::contract::{Bind, BodyCx, PastEnd, PlainData, SizeLimits, Tracked};
+use craft::ui::docking::{DockConfig, DockGrid, DockPanels, GroupAt, HidePanels, PanelKey, PanelSpec, PanelSpecs};
+use craft::ui::patterns::dock::DockArea;
+use craft::ui::primitives::IconSpec;
 use egui::{Margin, Rect, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -177,7 +177,7 @@ impl Panel {
 }
 
 /// The saved panel arrangement: craft-behavior's workspace over TextureCraft's panels.
-pub type Workspace = craft_behavior::dock::Workspace<Panel>;
+pub type Workspace = craft::behavior::dock::Workspace<Panel>;
 
 /// The viewport never moves, floats, closes or takes tabs; panels dock beside it. The tool shelf is a toolbar: it
 /// takes a column of its own, never collapses to an icon, and cannot close, since it hides only through
@@ -457,7 +457,7 @@ impl Dock {
         hidden.retain(|(panel, _)| !bake_panels.contains(panel));
 
         // The divider between the two columns is the dock's own gap
-        let gutter_width = craft_theme::sizes::builtin(craft_theme::Size::default()).base.space.gap.tight;
+        let gutter_width = craft::theme::sizes::builtin(craft::theme::Size::default()).base.space.gap.tight;
         let list_column = split(Axis::Y, SplitSize::Ratio(TEXTURE_SET_LIST_SHARE), tabs(&[Panel::TextureSetList]), tabs(&[Panel::MeshMapBakers]));
         let settings_column = tabs(&[Panel::CommonSettings, Panel::MeshMapSettings]);
         let columns = split(Axis::X, SplitSize::FixedFirst(BAKERS_COLUMN_WIDTH), list_column, settings_column);
@@ -554,7 +554,7 @@ pub(crate) fn open_panel(app: &mut TextureCraftApp, panel: Panel) {
 /// when the result also passes the viewport's rules. `None` for any other method. TextureCraft has no panel lock.
 pub(crate) fn dock_method(app: &mut TextureCraftApp, method: &str, params: &Value) -> Option<Result<Value, String>> {
     let mut next = app.ui.dock.workspace.clone();
-    let reply = craft_automation::dock::dock_method(&mut next, &*app.docks.specs, false, method, params)?;
+    let reply = craft::automation::dock::dock_method(&mut next, &*app.docks.specs, false, method, params)?;
     if reply.is_ok() {
         if let Err(error) = validate(&next) {
             return Some(Err(error));
@@ -567,7 +567,7 @@ pub(crate) fn dock_method(app: &mut TextureCraftApp, method: &str, params: &Valu
 
 /// The dock's part of `ui.inspect`: the workspace as JSON.
 pub(crate) fn dock_inspect(app: &TextureCraftApp) -> Value {
-    craft_automation::dock::inspect(app.ui.dock.workspace())
+    craft::automation::dock::inspect(app.ui.dock.workspace())
 }
 
 /// What the dock area keeps between passes: the workspace it shows, the panels' specs and the panels the toolbar
@@ -717,7 +717,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     // A layout changed by a panel takes priority over gestures from the old layout
     if app.ui.dock.workspace != *shown {
-        craft_ui::runtime::drag::cancel(&context, craft_behavior::CancelReason::HostChanged);
+        craft::ui::runtime::drag::cancel(&context, craft::behavior::CancelReason::HostChanged);
         return;
     }
 

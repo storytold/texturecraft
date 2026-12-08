@@ -4,13 +4,13 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use craft_behavior::{DisplayOrder, IconId, ItemSource};
-use craft_ui::buttons::IconButton;
-use craft_ui::contract::{CollectionEvent, FieldLayout, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
-use craft_ui::form::Field;
-use craft_ui::list::{List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
-use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::Label;
+use craft::behavior::{DisplayOrder, IconId, ItemSource};
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{CollectionEvent, FieldLayout, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft::ui::form::Field;
+use craft::ui::list::{List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
+use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::Label;
 use egui::Ui;
 
 /// A row's remove part

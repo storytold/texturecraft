@@ -1,13 +1,13 @@
 //! The shelf's refresh popover: read the Assets panel and the project's images again every few minutes, or now by hand
 
-use craft_ui::buttons::Button;
-use craft_ui::choice::Switch;
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft_ui::form::{Field, Help};
-use craft_ui::popover::Popover;
-use craft_ui::runtime::frame;
-use craft_ui::sections::Section;
-use craft_ui::text::NumberField;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Switch;
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::form::{Field, Help};
+use craft::ui::popover::Popover;
+use craft::ui::runtime::frame;
+use craft::ui::sections::Section;
+use craft::ui::text::NumberField;
 use egui::{Context, Id, Response, Ui};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

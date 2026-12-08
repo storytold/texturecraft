@@ -6,9 +6,9 @@
 // PLAN: `crates/ui-egui/Cargo.toml` (not in this set's Files table) needs the `craft` facade with its `menu` feature,
 // in place of a direct `craft-menu` dependency; the owner of the manifest (hub-lib) adds it.
 use craft::menu::{ItemState, Menu, MenuBar, MenuBarUi, Node, apply_keymap, apply_state};
-use craft_ui::contract::{BodyCx, Tracked};
-use craft_ui::runtime::commands::{self, ChromeCommand, CommandRef, CommandSet, CommandState, CommandStates, FirePhase, FireSource, Fired};
-use craft_ui::runtime::windows::{WindowAction, WindowHost};
+use craft::ui::contract::{BodyCx, Tracked};
+use craft::ui::runtime::commands::{self, ChromeCommand, CommandRef, CommandSet, CommandState, CommandStates, FirePhase, FireSource, Fired};
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
 use texturecraft_engine::brush_ranges::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
@@ -481,7 +481,7 @@ pub(crate) fn model(app: &TextureCraftApp) -> MenuBar {
 /// same states.
 
 pub(crate) fn command_states(app: &TextureCraftApp, ctx: &egui::Context) -> CommandStates {
-    let chrome_hidden = craft_ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden;
+    let chrome_hidden = craft::ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden;
     let mut states = CommandStates::new();
     for binding in crate::keymap::bindings() {
         let check = if binding.id == TOGGLE_PANELS { Some(chrome_hidden) } else { checked(app, binding.id) };

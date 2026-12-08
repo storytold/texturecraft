@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use craft_behavior::{DisplayOrder, ItemSource};
-use craft_theme::variant::Tone;
-use craft_ui::contract::{CollectionEvent, SelectMode, ShowCollection as _};
-use craft_ui::list::{List, ListRow, RowInk};
+use craft::behavior::{DisplayOrder, ItemSource};
+use craft::theme::variant::Tone;
+use craft::ui::contract::{CollectionEvent, SelectMode, ShowCollection as _};
+use craft::ui::list::{List, ListRow, RowInk};
 use egui::Ui;
 use texturecraft_engine::bake::{BakeHighState, BakeLogHigh};
 

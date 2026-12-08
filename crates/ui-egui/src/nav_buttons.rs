@@ -6,11 +6,11 @@ use crate::i18n::tr;
 pub use crate::nav_button::NavButton;
 pub use crate::nav_view::NavView;
 use crate::viewport::DRAG_ZOOM_PER_POINT;
-use craft_behavior::canvas::zoom;
-use craft_behavior::kurbo::Size;
-use craft_behavior::{CanvasView, GesturePhase};
-use craft_ui::canvas_controls::{NavColumn, NavColumnButton, NavColumnOutput, NavDrag};
-use craft_ui::layout::Placed;
+use craft::behavior::canvas::zoom;
+use craft::behavior::kurbo::Size;
+use craft::behavior::{CanvasView, GesturePhase};
+use craft::ui::canvas_controls::{NavColumn, NavColumnButton, NavColumnOutput, NavDrag};
+use craft::ui::layout::Placed;
 
 /// The 2D zoom a drag changes per point, as an exponent: four wheel steps of 0.002 per point, a gesture speed. The
 /// exponential keeps a long drag down from turning the zoom's sign.

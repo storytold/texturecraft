@@ -1,12 +1,12 @@
 //! The menus of the Layers panel: the Add effect and Add mask items, and the row, thumbnail, effect-row and empty-slot
 //! menus as `LayersPanel::row_menu` rows with the pick run after the panel has shown.
 
+use craft::behavior::IconId;
 use craft::layers::ui::panel::MenuTarget;
 use craft::layers::ui::tree::{LayerPart, LayerRowKey, SubRowGroup};
-use craft_behavior::IconId;
-use craft_theme::Srgba;
-use craft_ui::contract::Entry;
-use craft_ui::menu::MenuRow;
+use craft::theme::Srgba;
+use craft::ui::contract::Entry;
+use craft::ui::menu::MenuRow;
 use egui::{Context, Rect};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, ChannelBlend, Effect, EffectKind, Layer, LayerId};

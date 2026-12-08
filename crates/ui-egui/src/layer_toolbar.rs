@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use craft_behavior::IconId;
-use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{IconButton, PopupMark};
-use craft_ui::contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::layout_components::Row;
-use craft_ui::menu::Menu;
-use craft_ui::pickers::Select;
+use craft::behavior::IconId;
+use craft::ui::bars::{Bar, BarKind};
+use craft::ui::buttons::{IconButton, PopupMark};
+use craft::ui::contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::layout_components::Row;
+use craft::ui::menu::Menu;
+use craft::ui::pickers::Select;
 use egui::{Rect, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::Session;

@@ -1,7 +1,7 @@
 //! The divider between the 3D and 2D views in the split layout resizes them and keeps the pointer from the views
 
-use craft_behavior::PartKey;
-use craft_behavior::kurbo::Point;
+use craft::behavior::PartKey;
+use craft::behavior::kurbo::Point;
 use egui::accesskit::Role;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
 use egui_kittest::Harness;
@@ -84,7 +84,7 @@ fn views_right(harness: &Harness<'_, TextureCraftApp>) -> f32 {
 fn divider_x(harness: &Harness<'_, TextureCraftApp>) -> f32 {
     let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
     // PLAN: `part_rect_of_node` is behind craft-ui's `testing` feature, which ui-egui's dev-dependencies need (chrome-w19, Cargo.toml)
-    let divider = craft_ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0)).expect("the split views show their divider");
+    let divider = craft::ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0)).expect("the split views show their divider");
     divider.center().x
 }
 

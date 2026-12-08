@@ -1,13 +1,13 @@
 //! The viewport dock tab: the paint bar over the 3D and 2D views in the chosen layout, the split between them, the
 //! notice of compiling shaders, and the one GPU scene update both views draw from.
 
-use craft_ui::canvas::{ActiveMark, Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
-use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
-use craft_ui::display::Text;
-use craft_ui::layout::arrange;
-use craft_ui::runtime::env::in_room;
-use craft_ui::runtime::frame;
-use craft_ui::style::TypeRole;
+use craft::ui::canvas::{ActiveMark, Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
+use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
+use craft::ui::display::Text;
+use craft::ui::layout::arrange;
+use craft::ui::runtime::env::in_room;
+use craft::ui::runtime::frame;
+use craft::ui::style::TypeRole;
 use egui::{Rect, Ui};
 use texturecraft_engine::core::{BakePaintTarget, CageType};
 

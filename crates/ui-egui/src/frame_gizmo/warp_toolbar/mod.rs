@@ -7,16 +7,16 @@ mod warp_toolbar_settings;
 
 use std::ops::RangeInclusive;
 
-use craft_behavior::{IconId, same_in_f32};
-use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
-use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::display::{Divider, Text};
-use craft_ui::form::{FieldDecimals, SliderField};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::popover::Popover;
-use craft_ui::runtime::access::PopupKind;
-use craft_ui::style::TypeRole;
+use craft::behavior::{IconId, same_in_f32};
+use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::display::{Divider, Text};
+use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::popover::Popover;
+use craft::ui::runtime::access::PopupKind;
+use craft::ui::style::TypeRole;
 use egui::Ui;
 use serde_json::json;
 

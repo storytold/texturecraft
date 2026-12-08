@@ -9,9 +9,9 @@
 
 use std::hash::{Hash, Hasher};
 
-use craft_ui::display::Picture;
-use craft_ui::primitives::{ContentPainterCx, Dashes, Revision, dashed};
-use craft_ui::style::{UiTokens, rgba_color};
+use craft::ui::display::Picture;
+use craft::ui::primitives::{ContentPainterCx, Dashes, Revision, dashed};
+use craft::ui::style::{UiTokens, rgba_color};
 use egui::{Color32, ColorImage, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use texturecraft_engine::compose::frame_placement::{folded, upright_turn};
 use texturecraft_engine::compose::pattern::{Coords, decal_axes, image_samples, place_frame_uv};

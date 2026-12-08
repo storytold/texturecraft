@@ -1,15 +1,15 @@
-use craft_behavior::{EditEvent, IconId, Mixed, Selection, SelectionChange, keyed};
-use craft_theme::variant::Tone;
-use craft_ui::buttons::{Button, IconButton, ToggleButton};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::overlay::Trigger;
-use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn};
-use craft_ui::layout_components::Row;
-use craft_ui::list::{CellStatus, List, ListRow, RowEvent, ThumbSize, ToggleCell, ToggleState, TrailingFace, TrailingPart};
-use craft_ui::menu::Menu;
-use craft_ui::popover::Popover;
-use craft_ui::primitives::{ContentPainterCx, IconSpec};
-use craft_ui::text::TextField;
+use craft::behavior::{EditEvent, IconId, Mixed, Selection, SelectionChange, keyed};
+use craft::theme::variant::Tone;
+use craft::ui::buttons::{Button, IconButton, ToggleButton};
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::overlay::Trigger;
+use craft::ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn};
+use craft::ui::layout_components::Row;
+use craft::ui::list::{CellStatus, List, ListRow, RowEvent, ThumbSize, ToggleCell, ToggleState, TrailingFace, TrailingPart};
+use craft::ui::menu::Menu;
+use craft::ui::popover::Popover;
+use craft::ui::primitives::{ContentPainterCx, IconSpec};
+use craft::ui::text::TextField;
 use egui::{Rect, Stroke, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
@@ -22,7 +22,7 @@ use crate::docking::Panel;
 use crate::i18n::{bake_change_reason, baked_map_label, tr, trf};
 
 /// The map rows' one toggle column: whether the map is included in the bake.
-const INCLUDE: craft_behavior::ColumnKey = craft_behavior::ColumnKey::new("include");
+const INCLUDE: craft::behavior::ColumnKey = craft::behavior::ColumnKey::new("include");
 
 /// The trailing parts of a map row.
 const SYNC: TrailingPart = TrailingPart::new(0);

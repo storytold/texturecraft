@@ -1,11 +1,11 @@
 //! The channel strip: one toggle per channel of the texture set, a click turning one on or off and an Alt-click
 //! soloing it
 
-use craft_ui::buttons::ToggleButton;
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
-use craft_ui::form::Field;
-use craft_ui::layout_components::Row;
-use craft_ui::runtime::env::Label;
+use craft::ui::buttons::ToggleButton;
+use craft::ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft::ui::form::Field;
+use craft::ui::layout_components::Row;
+use craft::ui::runtime::env::Label;
 use egui::Ui;
 use texturecraft_engine::core::Channel;
 

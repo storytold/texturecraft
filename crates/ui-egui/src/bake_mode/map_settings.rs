@@ -1,7 +1,7 @@
 use super::Edits;
 use crate::i18n::tr;
-use craft_ui::contract::Show as _;
-use craft_ui::display::Text;
+use craft::ui::contract::Show as _;
+use craft::ui::display::Text;
 use egui::Ui;
 use serde::Serialize;
 use serde_json::{Value, json};

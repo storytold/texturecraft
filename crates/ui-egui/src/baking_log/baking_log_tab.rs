@@ -1,5 +1,5 @@
-use craft_behavior::IconId;
-use craft_ui::primitives::IconSpec;
+use craft::behavior::IconId;
+use craft::ui::primitives::IconSpec;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::n_;

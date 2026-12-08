@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use texturecraft_engine::core::{LayerId, ProceduralKind};
 
 /// A source the slot's picker offers
-#[derive(Clone, Debug, PartialEq, Eq, Hash, craft_ui::contract::MemoProps)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, craft::ui::contract::MemoProps)]
 pub(crate) enum SourceChoice {
     Uniform,
     Procedural(#[memo_props(hash = "a fieldless engine enum: its hash is its fixed-width discriminant")] ProceduralKind),

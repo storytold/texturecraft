@@ -1,15 +1,15 @@
 //! Sections and fields that New Project and Edit > Project Configuration share: the settings the engine does not
 //! have yet (shown disabled, with a hint that says so), the UV tile layout, physical size and colour management.
 
-use craft_ui::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui::contract::{Bind, Entry, Props, Show as _, ShowContainer as _};
-use craft_ui::display::{Shade, Text};
-use craft_ui::form::{Field, Help};
-use craft_ui::layout_components::Row;
-use craft_ui::pickers::Select;
-use craft_ui::runtime::env::Label;
-use craft_ui::sections::{HeaderStrength, Section};
-use craft_ui::text::TextField;
+use craft::ui::choice::{Checkbox, Radio, RadioGroup};
+use craft::ui::contract::{Bind, Entry, Props, Show as _, ShowContainer as _};
+use craft::ui::display::{Shade, Text};
+use craft::ui::form::{Field, Help};
+use craft::ui::layout_components::Row;
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::{HeaderStrength, Section};
+use craft::ui::text::TextField;
 use egui::Ui;
 
 pub use crate::color_management::ColorManagement;
@@ -58,7 +58,7 @@ pub(crate) fn uv_layout_radios(ui: &mut Ui, enabled: bool, reason: Label) {
 pub(crate) fn auto_unwrap_field(ui: &mut Ui) {
     Row::new().show(ui, |ui, _| {
         unavailable(Checkbox::new(Bind::given(true)).label(tr("Auto-unwrap"))).description(tr("Generate UVs for meshes that have none")).show(ui);
-        unavailable(craft_ui::buttons::Button::new(tr("Auto-unwrap options"))).show(ui);
+        unavailable(craft::ui::buttons::Button::new(tr("Auto-unwrap options"))).show(ui);
     });
 }
 

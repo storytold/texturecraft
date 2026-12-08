@@ -8,19 +8,19 @@
 
 use std::collections::BTreeMap;
 
-use craft_behavior::Value as _;
-use craft_theme::variant::Tone;
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, StackDialog, dialog_id};
-use craft_ui::display::{Shade, Text};
-use craft_ui::form::Field;
-use craft_ui::notices::{Notice, NoticeLayout};
-use craft_ui::patterns::form_dialogs::FormDialog;
-use craft_ui::pickers::Select;
-use craft_ui::sections::GroupBox;
-use craft_ui::style::TypeRole;
-use craft_ui::text::TextField;
+use craft::behavior::Value as _;
+use craft::theme::variant::Tone;
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, StackDialog, dialog_id};
+use craft::ui::display::{Shade, Text};
+use craft::ui::form::Field;
+use craft::ui::notices::{Notice, NoticeLayout};
+use craft::ui::patterns::form_dialogs::FormDialog;
+use craft::ui::pickers::Select;
+use craft::ui::sections::GroupBox;
+use craft::ui::style::TypeRole;
+use craft::ui::text::TextField;
 use egui::{Context, Ui};
 use serde_json::{Value, json};
 
@@ -294,7 +294,7 @@ pub(crate) fn discard(app: &mut TextureCraftApp) {
 pub fn pick(app: &mut TextureCraftApp) {
     use crate::file_dialogs::Bound;
 
-    app.ask_file(craft_host::PickRequest::folder("pbr-import"), Bound::Project, |app, paths| {
+    app.ask_file(craft::host::PickRequest::folder("pbr-import"), Bound::Project, |app, paths| {
         if let Some(dir) = paths.first() {
             begin(app, json!({ "path": dir.display().to_string() }));
         }

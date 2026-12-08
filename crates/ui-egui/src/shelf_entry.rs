@@ -17,11 +17,11 @@ use crate::i18n::{n_, tr};
 use crate::shelf::{Asset, Tab, apply};
 use crate::shelf_preview::ShelfPreview;
 use crate::thumbs::AppThumbKey;
-use craft_behavior::IconId;
-use craft_theme::variant::Tone;
-use craft_ui::contract::{MemoKey, MemoProps};
-use craft_ui::patterns::presets::PresetRow;
-use craft_ui::tile_grid::{BadgeKind, BadgeSlot, TileBadge};
+use craft::behavior::IconId;
+use craft::theme::variant::Tone;
+use craft::ui::contract::{MemoKey, MemoProps};
+use craft::ui::patterns::presets::PresetRow;
+use craft::ui::tile_grid::{BadgeKind, BadgeSlot, TileBadge};
 
 /// Probes per side of the grid that compares a procedural under two seeds, off the pattern's grid lines
 const SEED_PROBES: usize = 4;

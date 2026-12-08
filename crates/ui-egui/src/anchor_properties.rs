@@ -1,14 +1,14 @@
 //! Properties of an anchor point: its name, typed in place, and the References band with what reads it (a click selects that)
 
-use craft_behavior::codec::{Codec, NotAValue};
-use craft_behavior::{EditEvent, IconId};
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::Text;
-use craft_ui::form::Field;
-use craft_ui::list::ListRow;
-use craft_ui::primitives::IconSpec;
-use craft_ui::sections::Section;
-use craft_ui::text::TextField;
+use craft::behavior::codec::{Codec, NotAValue};
+use craft::behavior::{EditEvent, IconId};
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::Text;
+use craft::ui::form::Field;
+use craft::ui::list::ListRow;
+use craft::ui::primitives::IconSpec;
+use craft::ui::sections::Section;
+use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{EffectKind, LayerId, LayerKind, Project};

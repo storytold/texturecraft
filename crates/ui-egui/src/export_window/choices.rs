@@ -2,11 +2,11 @@
 //! (templates, file types, bit depths, sizes, paddings, normal map formats) and the controls that
 //! edit a file type with its bit depth and a padding with its dilation width.
 
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui::layout_components::Row;
-use craft_ui::pickers::Select;
-use craft_ui::runtime::env::Label;
-use craft_ui::text::NumberField;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::layout_components::Row;
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::Label;
+use craft::ui::text::NumberField;
 use egui::Ui;
 use texturecraft_engine::formats::{ExportPreset, FileFormat};
 

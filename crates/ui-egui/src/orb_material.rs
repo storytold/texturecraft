@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use craft_ui::primitives::Revision;
+use craft::ui::primitives::Revision;
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::compose::pattern::{Coords, image_samples, procedural};
 use texturecraft_engine::core::blend::lum;

@@ -1,12 +1,12 @@
 //! The bake bar: Bake, or the running bake's progress with Cancel and the preview choice, and the way back to painting
 
-use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::Button;
-use craft_ui::contract::{Entry, Props as _, Show};
-use craft_ui::display::{Progress, Text};
-use craft_ui::layout::Placed;
-use craft_ui::pickers::Select;
-use craft_ui::style::Variant;
+use craft::ui::bars::{Bar, BarKind};
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Entry, Props as _, Show};
+use craft::ui::display::{Progress, Text};
+use craft::ui::layout::Placed;
+use craft::ui::pickers::Select;
+use craft::ui::style::Variant;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::PreviewShow;
@@ -77,7 +77,7 @@ pub(crate) fn bar<'c>(app: &'c TextureCraftApp, out: &'c mut Option<BarOutput>) 
         maps: preview.current_set().map(|set| set.order.iter().map(|&map| (map, set.baked.maps.contains_key(&map))).collect()).unwrap_or_default(),
     });
 
-    let body = move |ui: &mut Ui, _: &mut craft_ui::contract::BodyCx<'_>| {
+    let body = move |ui: &mut Ui, _: &mut craft::ui::contract::BodyCx<'_>| {
         let mut output = None;
         if let Some(fraction) = progress {
             Progress::new(fraction).show(ui);
@@ -117,7 +117,7 @@ fn preview_select(ui: &mut Ui, preview: &PreviewChoice) -> Option<PreviewShow> {
     entries.push(Entry::new(PreviewShow::Material, tr("Material")));
 
     let mut show = preview.show;
-    Select::new(tr("Preview"), craft_ui::contract::Bind::bound(&mut show), &entries)
+    Select::new(tr("Preview"), craft::ui::contract::Bind::bound(&mut show), &entries)
         .tooltip(tr(
             "What the 3D view shows while the bake runs: the newest finished map, one finished map, or the material. Maps not baked yet show a neutral value.",
         ))

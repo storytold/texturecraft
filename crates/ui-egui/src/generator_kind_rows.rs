@@ -4,14 +4,14 @@ use std::ops::RangeInclusive;
 
 use craft::color_ui::ui::ColorPopoverKind;
 use craft::color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
-use craft_theme::Srgba;
-use craft_ui::buttons::ToggleButton;
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, SideLabel};
-use craft_ui::form::Field;
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::style::DataChannel;
-use craft_ui::text::NumberField;
-use craft_ui::value_drag::SliderFill;
+use craft::theme::Srgba;
+use craft::ui::buttons::ToggleButton;
+use craft::ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft::ui::form::Field;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::style::DataChannel;
+use craft::ui::text::NumberField;
+use craft::ui::value_drag::SliderFill;
 use egui::Ui;
 use serde_json::{Value as Json, json};
 use texturecraft_engine::core::{
@@ -135,7 +135,7 @@ fn point_row(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, point: &mut [f
             }
             // PLAN: assumed icon id `crosshair` (the catalog's CROSSHAIR_SIMPLE)
             let button = ToggleButton::new(trf("Pick {name} on the mesh", &[("name", &label)]), Bind::given(armed))
-                .icon(craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("crosshair")))
+                .icon(craft::ui::primitives::IconSpec::svg(craft::behavior::IconId::new("crosshair")))
                 .icon_only()
                 .tooltip(tr("Pick on the mesh"))
                 .show(ui);

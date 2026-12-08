@@ -4,7 +4,7 @@
 //! its settings folder, and publishes where in `agent-connection.json` beside it; `texturecraft-cli
 //! mcp` reads that file on every tool call. When the switch turns off, the server stops and the file
 //! goes, without a restart. The link, the switch and the Agents page are the framework's
-//! (`craft_automation::agents`, `craft_automation::ui::agents`); TextureCraft runs the requests
+//! (`craft::automation::agents`, `craft::automation::ui::agents`); TextureCraft runs the requests
 //! through its own control methods ([`crate::control`]) and holds them to the agent folders: the
 //! folders set in Edit › Settings › AI Agents, or `Documents/ArtCraft/Agents/TextureCraft` for an
 //! empty one ([`AgentScope`]).
@@ -15,10 +15,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use craft_automation::ControlChannel;
-use craft_automation::agents::{AgentLink, AgentLinkStatus, AgentSettings, AgentSwitch, LinkProblem};
-use craft_control::agents::AgentFolders;
-use craft_ui::runtime::windows::WindowHost;
+use craft::automation::ControlChannel;
+use craft::automation::agents::{AgentLink, AgentLinkStatus, AgentSettings, AgentSwitch, LinkProblem};
+use craft::control::agents::AgentFolders;
+use craft::ui::runtime::windows::WindowHost;
 use serde_json::{Value, json};
 use texturecraft_automation::AuthorizedWorkspace;
 use texturecraft_automation::agents::APP_NAME;
@@ -67,7 +67,7 @@ impl Agents {
             save,
             channel: None,
             scope: None,
-            default_folder: craft_control::agents::default_folder(APP_NAME),
+            default_folder: craft::control::agents::default_folder(APP_NAME),
         }
     }
 
@@ -167,7 +167,7 @@ impl Agents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_control::agents::{CONNECTION_FILE, TOKEN_FILE, read_connection};
+    use craft::control::agents::{CONNECTION_FILE, TOKEN_FILE, read_connection};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -197,7 +197,7 @@ mod tests {
     /// A connection to the window's agent server, signed in with `token` through the challenge
     /// handshake; `Err` with the refusal when the window doesn't accept the proof.
     fn signed_in(port: u16, token: &str) -> Result<Conn, Value> {
-        use craft_automation::security::{self, ProofRole};
+        use craft::automation::security::{self, ProofRole};
         let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let mut conn = (std::io::BufReader::new(stream.try_clone().unwrap()), stream);
@@ -225,7 +225,7 @@ mod tests {
 
         let token = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap().trim().to_string();
         let client = std::thread::spawn(move || {
-            let stranger = signed_in(port, &craft_automation::security::generate_token().unwrap()).expect_err("a wrong token was accepted");
+            let stranger = signed_in(port, &craft::automation::security::generate_token().unwrap()).expect_err("a wrong token was accepted");
             let mut conn = signed_in(port, &token).expect("the window's own token was refused");
             (stranger, round_trip(&mut conn, json!({"id": 1, "method": "ping", "params": {}})))
         });
@@ -236,7 +236,7 @@ mod tests {
             if let Some(request) = channel.next_request() {
                 assert_eq!(request.method, "ping");
                 assert_eq!(scope.workspace.write_folder(), Some(dir.join("Agents").as_path()), "an empty setting is the default agent folder");
-                channel.settle(request, craft_automation::Reply::Done(json!({"ok": true, "result": "pong"})), None, 0.0);
+                channel.settle(request, craft::automation::Reply::Done(json!({"ok": true, "result": "pong"})), None, 0.0);
                 break;
             }
 

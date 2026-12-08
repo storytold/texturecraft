@@ -178,8 +178,8 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     harness.key_press(egui::Key::Tab);
     harness.run_steps(SETTLE_FRAMES);
 
-    // PLAN: assumed `craft_ui::shell::chrome_state` path (chrome-w15)
-    assert!(craft_ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden);
+    // PLAN: assumed `craft::ui::shell::chrome_state` path (chrome-w15)
+    assert!(craft::ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden);
     assert!(harness.query_by_role_and_label(egui::Role::Button, "Close").is_none());
     assert!(harness.state().picking_id_color.is_some());
 

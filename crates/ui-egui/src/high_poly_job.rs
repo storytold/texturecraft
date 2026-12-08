@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use craft_host::queue::Priority;
+use craft::host::queue::Priority;
 use texturecraft_engine::{EngineError, HighPolyLoad};
 
 use crate::TextureCraftApp;

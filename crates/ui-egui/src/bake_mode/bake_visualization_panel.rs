@@ -1,15 +1,15 @@
 //! The Baking Visualization card in the top-start corner of bake mode's 3D view
 
-use craft_behavior::cursor::IconId;
-use craft_color_ui::ui::{ColorPopover, ColorPopoverKind, PickedColor, ScreenPickGesture};
-use craft_theme::Srgba;
-use craft_ui::buttons::{IconButton, ToggleButton};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, BodyCx, Entry, FieldLayout, Props as _, Show, ShowContainer};
-use craft_ui::form::{Field, FieldDecimals, Help, SliderField};
-use craft_ui::layout::Placed;
-use craft_ui::pickers::Select;
-use craft_ui::sections::{Panel, Section};
+use craft::behavior::cursor::IconId;
+use craft::color_ui::ui::{ColorPopover, ColorPopoverKind, PickedColor, ScreenPickGesture};
+use craft::theme::Srgba;
+use craft::ui::buttons::{IconButton, ToggleButton};
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, BodyCx, Entry, FieldLayout, Props as _, Show, ShowContainer};
+use craft::ui::form::{Field, FieldDecimals, Help, SliderField};
+use craft::ui::layout::Placed;
+use craft::ui::pickers::Select;
+use craft::ui::sections::{Panel, Section};
 use egui::Ui;
 use texturecraft_engine::core::{BakeResolution, BakedMap};
 use texturecraft_render::BakeOverlay;
@@ -125,7 +125,7 @@ struct Inputs {
     matching_error_applies: bool,
     shown: Option<BakedMap>,
     selected: Option<BakedMap>,
-    space: craft_color_ui::ui::ShownSpace,
+    space: craft::color_ui::ui::ShownSpace,
     model: Option<&'static str>,
 }
 

@@ -1,8 +1,8 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use craft_ui::primitives::ContentPainterCx;
-use craft_ui::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+use craft::ui::primitives::ContentPainterCx;
+use craft::ui::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use egui::{ColorImage, Rect};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::BakedMaps;
@@ -86,7 +86,7 @@ impl ThumbSource<MapKey> for SessionThumbs<'_> {
 
 #[cfg(test)]
 mod tests {
-    use craft_ui::primitives::textures::{Priority, TextureState};
+    use craft::ui::primitives::textures::{Priority, TextureState};
 
     use super::*;
 

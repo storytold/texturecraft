@@ -10,14 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use craft_host::queue::Cancel;
-use craft_ui::contract::{MemoKey, MemoProps};
-use craft_ui::display::Picture;
-use craft_ui::list::ThumbAspect;
-use craft_ui::primitives::{
+use craft::host::queue::Cancel;
+use craft::ui::contract::{MemoKey, MemoProps};
+use craft::ui::display::Picture;
+use craft::ui::list::ThumbAspect;
+use craft::ui::primitives::{
     ContentPainterCx, LoadFailure, LoadedPicture, Priority, Revision, TextureStoreOptions, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
 };
-use craft_ui::runtime::env::Label;
+use craft::ui::runtime::env::Label;
 use egui::{Color32, ColorImage, Context, Painter, Pos2, Rect, TextureId, TextureOptions};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::{BakedMaps, ImageRes, ImageStore};
@@ -822,7 +822,7 @@ mod tests {
         use std::sync::{Mutex, PoisonError};
         use std::time::Duration;
 
-        use craft_ui::notices::NoticeCenter;
+        use craft::ui::notices::NoticeCenter;
         use texturecraft_engine::compose::{DisplayKind, ThumbImage, ThumbOutput};
         use texturecraft_engine::composite_device::{CompositeDevice, CompositeJob, DisplayMaps};
         use texturecraft_engine::gpu_failure::GpuFailure;

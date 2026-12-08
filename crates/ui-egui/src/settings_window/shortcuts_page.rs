@@ -4,10 +4,10 @@
 
 // PLAN: `mod shortcuts_page;` in settings_window.rs and the `PreferencesModel` calls (`custom_page` → `show`, `nested`, `nested_open`) are chrome-w10's, as is the draft's `shortcuts: Option<DialogState>` field; `craft-menu` joins ui-egui's Cargo.toml dependencies with them.
 
+use craft::keymap::{CommandDef, Trigger};
 use craft::menu::shortcuts::{ConflictMode, DialogState, FixedRow, Options, Outcome, ShortcutsDialog};
-use craft_keymap::{CommandDef, Trigger};
-use craft_ui::buttons::Button;
-use craft_ui::contract::Show as _;
+use craft::ui::buttons::Button;
+use craft::ui::contract::Show as _;
 
 use egui::Ui;
 
@@ -28,7 +28,7 @@ pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft) -> bool {
 /// Called on every pass of the Settings window; the dialog takes only its own pass's input.
 pub(crate) fn nested(ui: &mut Ui, draft: &mut SettingsDraft) {
     let Some(state) = draft.shortcuts.as_mut() else { return };
-    let platform = craft_keymap::egui::platform(ui.ctx());
+    let platform = craft::keymap::egui::platform(ui.ctx());
     let mut map = keymap::resolved(&draft.keymap, platform);
     let options = options();
     let outcome = ShortcutsDialog::new(&mut map).options(&options).show(ui, state).outcome;
@@ -70,7 +70,7 @@ fn options() -> Options {
         o.conflicts = ConflictMode::Ask;
         o.bindings_per_command = 1;
         o.fixed = fixed_rows();
-        o.accept = Some(Box::new(|_: &CommandDef, binding: &craft_keymap::Binding| match keymap::reserved_by(binding.trigger.chord) {
+        o.accept = Some(Box::new(|_: &CommandDef, binding: &craft::keymap::Binding| match keymap::reserved_by(binding.trigger.chord) {
             Some(row) => Err(trf("Reserved for {action}", &[("action", &tr(row.label))])),
             None => Ok(()),
         }));

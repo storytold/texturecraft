@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
-use craft_theme::variant::Tone;
-use craft_ui::notices::{NoticeCenter, PostedNotice};
+use craft::theme::variant::Tone;
+use craft::ui::notices::{NoticeCenter, PostedNotice};
 use texturecraft_engine::composite_device::CompositeDevice;
 
 type Device = Option<Arc<dyn CompositeDevice>>;

@@ -2,14 +2,14 @@
 
 use std::collections::HashSet;
 
-use craft_behavior::{DisplayOrder, ItemSource, SelectionChange};
-use craft_keymap::CommandRef;
-use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, WordSetCx as _};
-use craft_ui::display::Divider;
-use craft_ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::tabs::{Tab, TabKind, TabStrip};
+use craft::behavior::{DisplayOrder, ItemSource, SelectionChange};
+use craft::keymap::CommandRef;
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{Bind, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, WordSetCx as _};
+use craft::ui::display::Divider;
+use craft::ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use egui::Ui;
 use texturecraft_engine::log::{LogEntry, LogLevel};
 
@@ -105,7 +105,7 @@ fn channel_tabs(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The Assets tab's warnings filter, which is not available yet
 fn warnings_filter(ui: &mut Ui) {
     let tip = TooltipSpec::new(tr("Warnings").to_owned()).disabled_text(tr(NOT_AVAILABLE).to_owned());
-    IconButton::new(craft_behavior::IconId::new("warning")).label(tr("Warnings").to_owned()).enabled(false).tooltip(tip).show(ui);
+    IconButton::new(craft::behavior::IconId::new("warning")).label(tr("Warnings").to_owned()).enabled(false).tooltip(tip).show(ui);
 }
 
 /// The context menu of a line and of the list's empty space: Copy, then Clear (General) or Clear all and Clear selected (Assets)
@@ -211,7 +211,7 @@ pub(crate) fn export_log(app: &mut TextureCraftApp) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         use crate::file_dialogs::Bound;
-        let request = craft_host::PickRequest::save("log").filter(tr("Text file"), &["txt"]).file_name(&name);
+        let request = craft::host::PickRequest::save("log").filter(tr("Text file"), &["txt"]).file_name(&name);
         app.ask_file(request, Bound::App, move |app, paths| {
             let Some(path) = paths.first() else { return };
             match std::fs::write(path, &text) {

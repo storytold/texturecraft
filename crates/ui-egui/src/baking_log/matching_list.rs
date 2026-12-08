@@ -1,9 +1,9 @@
 //! The Baking Log's Matching by Name tab: which low poly part the latest bake paired with which high poly part
 
-use craft_behavior::{ColumnKey, ColumnWidth, keyed};
-use craft_theme::variant::Tone;
-use craft_ui::contract::{ColumnSpec, SelectMode, ShowCollection as _};
-use craft_ui::list::{CellStatus, List, ListRow};
+use craft::behavior::{ColumnKey, ColumnWidth, keyed};
+use craft::theme::variant::Tone;
+use craft::ui::contract::{ColumnSpec, SelectMode, ShowCollection as _};
+use craft::ui::list::{CellStatus, List, ListRow};
 use egui::Ui;
 use texturecraft_engine::bake::{BakeLogMatching, NamePair};
 

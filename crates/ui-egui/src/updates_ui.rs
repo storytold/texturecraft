@@ -1,11 +1,11 @@
 //! Software updates on the desktop: the check at start, Help > Check for Updates and the update
-//! prompt, as craft-update's dialogs on the app's [`DialogHost`](craft_ui::dialog::DialogHost). An
+//! prompt, as craft-update's dialogs on the app's [`DialogHost`](craft::ui::dialog::DialogHost). An
 //! update that is ready starts its install helper when the app is dropped at exit.
 
-use craft_ui::dialog::DialogResult;
-use craft_ui::runtime::windows::{WindowAction, WindowHost};
-use craft_update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
-use craft_update::updater::{Action, CheckSource, Status, Updater};
+use craft::ui::dialog::DialogResult;
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
+use craft::update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
+use craft::update::updater::{Action, CheckSource, Status, Updater};
 use egui::ViewportId;
 
 use crate::TextureCraftApp;
@@ -124,8 +124,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, channel};
 
-    use craft_update::updater::CheckSource;
-    use craft_update::{Arch, Asset, Os, PackageKind, Paths, Platform, Release, pick_asset};
+    use craft::update::updater::CheckSource;
+    use craft::update::{Arch, Asset, Os, PackageKind, Paths, Platform, Release, pick_asset};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable as _;
     use texturecraft_engine::bake::Progress;
@@ -167,7 +167,7 @@ mod tests {
     fn offer(h: &mut Harness<'static, TextureCraftApp>) {
         let release = Release {
             tag: "v99.0.0".into(),
-            version: craft_update::parse_version("99.0.0"),
+            version: craft::update::parse_version("99.0.0"),
             name: "TextureCraft 99.0.0".into(),
             html_url: "https://github.com/storytold/texturecraft/releases/tag/v99.0.0".into(),
             ..Default::default()

@@ -3,22 +3,22 @@
 use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
 
-use craft_behavior::IconId;
-use craft_ui::buttons::{Button, IconButton, PopupMark, ToggleButton};
-use craft_ui::choice::{Checkbox, Segmented};
-use craft_ui::contract::{Bind, Entry, MemoProps, Props, Remember, Show, ShowContainer, Trigger};
-use craft_ui::display::{Picture, PictureSize};
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::{ThumbAspect, ThumbSize};
-use craft_ui::menu::MenuItem;
-use craft_ui::patterns::presets::{GroupHeads, PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetSource, PresetState, PresetView};
-use craft_ui::pickers::Select;
-use craft_ui::popover::Popover;
-use craft_ui::runtime::env::{Env, UnitKind};
-use craft_ui::sections::{HeaderStrength, Section};
-use craft_ui::style::SurfaceKind;
-use craft_ui::text::TextField;
+use craft::behavior::IconId;
+use craft::ui::buttons::{Button, IconButton, PopupMark, ToggleButton};
+use craft::ui::choice::{Checkbox, Segmented};
+use craft::ui::contract::{Bind, Entry, MemoProps, Props, Remember, Show, ShowContainer, Trigger};
+use craft::ui::display::{Picture, PictureSize};
+use craft::ui::form::{Field, SliderField, SliderFieldLayout};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::{ThumbAspect, ThumbSize};
+use craft::ui::menu::MenuItem;
+use craft::ui::patterns::presets::{GroupHeads, PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetSource, PresetState, PresetView};
+use craft::ui::pickers::Select;
+use craft::ui::popover::Popover;
+use craft::ui::runtime::env::{Env, UnitKind};
+use craft::ui::sections::{HeaderStrength, Section};
+use craft::ui::style::SurfaceKind;
+use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::brush_ranges::{

@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use craft_host::queue::{Cancel, Priority};
+use craft::host::queue::{Cancel, Priority};
 use egui_kittest::Harness;
 use texturecraft_engine::bake::Progress;
 use texturecraft_engine::core::BakedMap;

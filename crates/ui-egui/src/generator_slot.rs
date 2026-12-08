@@ -1,6 +1,6 @@
 //! The generator picker a generator's slot card opens: picking a kind swaps the generator to it
 
-use craft_behavior::IconId;
+use craft::behavior::IconId;
 use serde_json::json;
 use texturecraft_engine::core::GeneratorKind;
 

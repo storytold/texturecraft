@@ -2,7 +2,7 @@
 //! app's own; the Japanese, Simplified Chinese and Arabic faces are craft-fonts', embedded at build time when
 //! `CRAFT_FONTS_DIR` points at a checkout (`build.rs`). Other scripts come from the system fonts the stack asks.
 
-use craft_ui::fonts::{EmbeddedFace, FontRef, I18nScripts, SEMIBOLD, Stack, UiFonts};
+use craft::ui::fonts::{EmbeddedFace, FontRef, I18nScripts, SEMIBOLD, Stack, UiFonts};
 use egui::{FontData, FontTweak};
 
 use crate::i18n::LANGUAGES;
@@ -84,7 +84,7 @@ pub fn install_fonts(ctx: &egui::Context, language: &str) -> InstalledFonts {
 /// is unavailable (the text command then reports the font as unusable).
 #[cfg(target_arch = "wasm32")]
 fn engine_fonts() -> [&'static [u8]; 2] {
-    let fonts = craft_ui::fonts::deflated_default_definitions();
+    let fonts = craft::ui::fonts::deflated_default_definitions();
     let face = |name: &str| -> &'static [u8] {
         match fonts.font_data.get(name) {
             Some(data) => Vec::leak((*data.font).as_ref().to_vec()),

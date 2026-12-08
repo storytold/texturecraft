@@ -1,7 +1,7 @@
 //! The app's one host [`Jobs`]: background file and preview work runs on named threads inside the file-work pool, so
 //! it keeps off the UI's rayon pool and follows the user's thread setting.
 
-use craft_host::Jobs;
+use craft::host::Jobs;
 
 /// Runs each job on a thread of its own, inside `run_file_work`.
 pub(crate) struct FileWorkJobs;

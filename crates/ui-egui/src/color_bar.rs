@@ -2,19 +2,19 @@
 //! opens the colour picker (beside the panel or hanging from the bar), with the project's swatches under the picker and
 //! its eyedropper routed through the app's one screen pick
 
-use craft_behavior::{EditEvent, IconId};
-use craft_color_ui::ui::{ColorPicker, ColorPopover, ColorPopoverKind, PickedColor, ScreenPick, ScreenPickGesture, ShownSpace};
-use craft_theme::Srgba;
-use craft_ui::buttons::IconButton;
-use craft_ui::choice::Swatch;
-use craft_ui::contract::overlay::{Dismiss, Outside};
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Remember as _, SaveKey, Show as _, ShowContainer as _, Sizing};
-use craft_ui::form::Field;
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::runtime::env::Label;
-use craft_ui::runtime::overlay::CloseReason;
-use craft_ui::runtime::pointer;
+use craft::behavior::{EditEvent, IconId};
+use craft::color_ui::ui::{ColorPicker, ColorPopover, ColorPopoverKind, PickedColor, ScreenPick, ScreenPickGesture, ShownSpace};
+use craft::theme::Srgba;
+use craft::ui::buttons::IconButton;
+use craft::ui::choice::Swatch;
+use craft::ui::contract::overlay::{Dismiss, Outside};
+use craft::ui::contract::{Bind, FieldLayout, Props as _, Remember as _, SaveKey, Show as _, ShowContainer as _, Sizing};
+use craft::ui::form::Field;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::env::Label;
+use craft::ui::runtime::overlay::CloseReason;
+use craft::ui::runtime::pointer;
 use egui::{Id, Ui};
 use serde_json::json;
 use std::hash::Hash;

@@ -1,16 +1,16 @@
 //! Changing the brush from the views: Ctrl (Cmd on macOS) + drag resizes it instead of painting or orbiting
-//! (the framework's [`BrushResize`](craft_ui::canvas_controls::brush::BrushResize) with
+//! (the framework's [`BrushResize`](craft::ui::canvas_controls::brush::BrushResize) with
 //! [`ResizeChords::CommandDrag`]), and Shift + wheel or Ctrl + wheel sizes it instead of zooming.
 //!
 //! The resize works in the canvas's document units: texels of the atlas in the 2D view, screen points in the 3D view
 //! (its canvas has the identity view). The brush size maps to a diameter there through one scale per press, which
 //! depends only on the view and the press, so each pass recomputes it and nothing is kept beside the gesture.
 
-use craft_behavior::Wheel;
-use craft_ui::canvas::{CanvasSpace, ToolContext, ToolPointer};
-use craft_ui::canvas_controls::CanvasControlWords;
-use craft_ui::canvas_controls::brush::{BrushDimensions, BrushLevel, BrushResizeOptions, ResizeAxes, ResizeChords, TipFalloff};
-use craft_ui::contract::Show as _;
+use craft::behavior::Wheel;
+use craft::ui::canvas::{CanvasSpace, ToolContext, ToolPointer};
+use craft::ui::canvas_controls::CanvasControlWords;
+use craft::ui::canvas_controls::brush::{BrushDimensions, BrushLevel, BrushResizeOptions, ResizeAxes, ResizeChords, TipFalloff};
+use craft::ui::contract::Show as _;
 use egui::{Pos2, Rect, Ui};
 use texturecraft_engine::brush_ranges::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 use texturecraft_engine::geom::glam::Vec3;

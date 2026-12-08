@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use craft_host::queue::Priority;
-use craft_i18n::matcher::Matcher;
-use craft_ui::contract::{Bind, ListDrag, MemoKey, MemoProps, SelectMode, Show as _, ShowContainer as _};
-use craft_ui::patterns::presets::{PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetRowMenu, PresetSource, PresetState};
-use craft_ui::runtime::env::Env;
-use craft_ui::sections::Panel;
-use craft_ui::text::TextField;
-use craft_ui::tile_grid::{CaptionPlace, TileZoom};
+use craft::host::queue::Priority;
+use craft::i18n::matcher::Matcher;
+use craft::ui::contract::{Bind, ListDrag, MemoKey, MemoProps, SelectMode, Show as _, ShowContainer as _};
+use craft::ui::patterns::presets::{PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetRowMenu, PresetSource, PresetState};
+use craft::ui::runtime::env::Env;
+use craft::ui::sections::Panel;
+use craft::ui::text::TextField;
+use craft::ui::tile_grid::{CaptionPlace, TileZoom};
 use egui::{Ui, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::json;
@@ -192,7 +192,7 @@ impl ShelfPanel {
 }
 
 /// The matcher the preset browser uses for `filter`; none for an empty filter
-pub(crate) fn text_matcher(folder: &craft_i18n::Folder, filter: &str) -> Option<Matcher> {
+pub(crate) fn text_matcher(folder: &craft::i18n::Folder, filter: &str) -> Option<Matcher> {
     let matcher = Matcher::new(folder, filter);
     (!matcher.is_empty()).then_some(matcher)
 }

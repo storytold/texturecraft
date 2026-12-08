@@ -1,6 +1,6 @@
 //! The preview square's two dots: a ring where the projection sits with Offset 0, a filled dot where its Offset puts it, a dotted line between
 
-use craft_ui::primitives::ContentPainterCx;
+use craft::ui::primitives::ContentPainterCx;
 use egui::{Painter, Pos2, Rect, Stroke, Vec2};
 
 use crate::projection_preview::PreviewColors;

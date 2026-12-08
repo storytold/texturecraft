@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use craft_ui::bars::BreadcrumbBar;
-use craft_ui::contract::{Entry, Show as _};
+use craft::ui::bars::BreadcrumbBar;
+use craft::ui::contract::{Entry, Show as _};
 use egui::Ui;
 
 use crate::i18n::tr;

@@ -1,10 +1,10 @@
 //! The brush tools' stencil in the 3D view: the image laid over the view with its dashed outline, and the drag that
 //! turns, scales or moves it while the stencil key is held.
 
-use craft_behavior::PointerButton;
-use craft_host::queue::Priority;
-use craft_ui::canvas::{CanvasSpace, ToolPointer};
-use craft_ui::primitives::StrokeWidth;
+use craft::behavior::PointerButton;
+use craft::host::queue::Priority;
+use craft::ui::canvas::{CanvasSpace, ToolPointer};
+use craft::ui::primitives::StrokeWidth;
 use egui::{Color32, Pos2, Ui};
 
 use super::paint_tool::tool_acts;

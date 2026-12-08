@@ -5,7 +5,7 @@ use craft::behavior::EditEvent;
 use craft::layers::ui::blend_pair::{BlendArrangement, BlendPair};
 use craft::layers::ui::rows::LayerPropertyEdit;
 use craft::layers::ui::tree::{LayerInfo, LayerRowKey, SubRowGroup};
-use craft_ui::contract::Entry;
+use craft::ui::contract::Entry;
 use serde_json::json;
 use texturecraft_engine::core::{BlendMode, Channel, Effect};
 

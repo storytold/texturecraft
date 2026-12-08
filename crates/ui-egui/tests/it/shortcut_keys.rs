@@ -29,7 +29,7 @@ fn press(key: Key, modifiers: Modifiers, repeat: bool) -> Event {
 }
 
 fn hidden(h: &Shell) -> bool {
-    craft_ui::shell::chrome_state(&h.ctx, ViewportId::ROOT).chrome_hidden
+    craft::ui::shell::chrome_state(&h.ctx, ViewportId::ROOT).chrome_hidden
 }
 
 fn layer_count(h: &Shell) -> usize {
@@ -147,7 +147,7 @@ fn browser_capture_follows_redo_changes_in_the_stored_keymap() {
     assert!(!captured(redo_modifiers, Key::Z));
 
     // Fill the shared resolver before the saved file command is admitted
-    for index in 0..craft_keymap::MAX_COMMANDS {
+    for index in 0..craft::keymap::MAX_COMMANDS {
         keymap.insert(format!("expired.{index}"), String::new());
     }
     keymap.insert("file.save".into(), "Ctrl+Shift+Z".into());

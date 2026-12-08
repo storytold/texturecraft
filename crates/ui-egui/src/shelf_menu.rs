@@ -3,9 +3,9 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use craft_ui::contract::{Bind, Show};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::text::TextField;
+use craft::ui::contract::{Bind, Show};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
 
@@ -263,7 +263,7 @@ fn pick_custom_preview(app: &mut TextureCraftApp, entry: &ShelfEntry) {
 
     let (kind, id) = entry.identity();
     let (kind, id) = (kind.to_owned(), id.to_owned());
-    let request = craft_host::PickRequest::open("shelf-preview").filter(tr("Images"), crate::web_files::IMAGE_EXTS);
+    let request = craft::host::PickRequest::open("shelf-preview").filter(tr("Images"), crate::web_files::IMAGE_EXTS);
     app.ask_file(request, Bound::App, move |app, paths| {
         let Some(file) = paths.into_iter().next() else { return };
         if image::image_dimensions(&file).is_err() {
@@ -300,7 +300,7 @@ fn export_image(app: &mut TextureCraftApp, name: &str) {
 
     let extension = std::path::Path::new(name).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_owned();
     let name = name.to_owned();
-    let request = craft_host::PickRequest::save("export").filter(tr("Image"), &[extension.as_str()]).file_name(&name);
+    let request = craft::host::PickRequest::save("export").filter(tr("Image"), &[extension.as_str()]).file_name(&name);
     app.ask_file(request, Bound::Project, move |app, paths| {
         if let Some(path) = paths.first() {
             app.run("resource.export", json!({"name": name, "path": path.to_string_lossy()}));
@@ -320,7 +320,7 @@ fn export_brush(app: &mut TextureCraftApp, name: &str) {
     use texturecraft_engine::brush_preset_cmds::BRUSH_EXT;
 
     let name = name.to_owned();
-    let request = craft_host::PickRequest::save("export").filter(tr("Brush preset"), &[BRUSH_EXT]).file_name(format!("{name}.{BRUSH_EXT}"));
+    let request = craft::host::PickRequest::save("export").filter(tr("Brush preset"), &[BRUSH_EXT]).file_name(format!("{name}.{BRUSH_EXT}"));
     app.ask_file(request, Bound::App, move |app, paths| {
         if let Some(path) = paths.first() {
             app.run("brush.preset.export", json!({"name": name, "path": path.to_string_lossy()}));

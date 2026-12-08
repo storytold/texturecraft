@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::{Arc, OnceLock};
 
-use craft_keymap::{Active, Chord, CommandDef, CommandRef, ConflictKind, KeyInput, Layout, Lookup, Mods, Overrides, Platform, Scope, Scopes, Trigger};
-use craft_ui::runtime::commands::{AppCatalog, ChromeCommand, CommandSet as _, NavCommand, QuitCommand};
+use craft::keymap::{Active, Chord, CommandDef, CommandRef, ConflictKind, KeyInput, Layout, Lookup, Mods, Overrides, Platform, Scope, Scopes, Trigger};
+use craft::ui::runtime::commands::{AppCatalog, ChromeCommand, CommandSet as _, NavCommand, QuitCommand};
 use egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::i18n::{tr, trf};
@@ -180,7 +180,7 @@ fn crate_text(text: &str) -> String {
 /// modifier is written "Ctrl", the Control key of macOS "Control", and the key by its egui name, so
 /// [`parse`] reads it back to the same chord.
 fn app_text(text: &str) -> String {
-    let Ok(binding) = craft_keymap::Binding::parse(text) else { return text.to_owned() };
+    let Ok(binding) = craft::keymap::Binding::parse(text) else { return text.to_owned() };
     let chord = binding.trigger.chord;
     let mut out = String::new();
     for (held, name) in [(chord.mods.cmd, "Ctrl+"), (chord.mods.ctrl, "Control+"), (chord.mods.shift, "Shift+"), (chord.mods.alt, "Alt+")] {
@@ -221,7 +221,7 @@ pub(crate) fn reserved_by(chord: Chord) -> Option<&'static Binding> {
 }
 
 const REDO_COMMAND_ID: &str = "edit.redo";
-const ALTERNATE_REDO_SHORTCUT: Chord = Chord::new(Mods { shift: true, ..Mods::CMD }, craft_keymap::Key::Z);
+const ALTERNATE_REDO_SHORTCUT: Chord = Chord::new(Mods { shift: true, ..Mods::CMD }, craft::keymap::Key::Z);
 
 /// Keep the alternate in Redo's defaults unless a registered binding claims it.
 fn alternate_redo_shortcut(overrides: &Overrides, platform: Platform) -> Option<Chord> {
@@ -246,7 +246,7 @@ fn alternate_redo_shortcut(overrides: &Overrides, platform: Platform) -> Option<
 
         let claims_alternate = texts
             .iter()
-            .filter_map(|text| craft_keymap::Binding::parse(text).ok())
+            .filter_map(|text| craft::keymap::Binding::parse(text).ok())
             .any(|binding| binding.scope_or(&app_scope).is_app() && binding.trigger.effective(platform) == alternate);
         if claims_alternate && bindings().iter().any(|binding| binding.id == id) {
             return None;
@@ -264,12 +264,12 @@ pub(crate) fn catalog(alternate_redo: Option<Chord>) -> Vec<CommandDef> {
         .map(|binding| {
             let mut command = CommandDef::new(binding.id, tr(binding.label), Scope::app());
             if let Some(chord) = binding.default.and_then(parse) {
-                command = command.with_default(craft_keymap::Binding::new(chord));
+                command = command.with_default(craft::keymap::Binding::new(chord));
             }
             if binding.id == REDO_COMMAND_ID
                 && let Some(chord) = alternate_redo
             {
-                command = command.with_default(craft_keymap::Binding::new(chord));
+                command = command.with_default(craft::keymap::Binding::new(chord));
             }
 
             command
@@ -323,12 +323,12 @@ pub(crate) fn overrides(keymap: &Keymap) -> Overrides {
 }
 
 /// The craft-keymap map of `commands` with the stored shortcuts `stored`.
-fn keymap_of(commands: Vec<CommandDef>, stored: Overrides, platform: Platform) -> craft_keymap::Keymap {
-    craft_keymap::Keymap::new(commands, Scopes::new(), platform).with_overrides(stored).with_delete_keys(craft_keymap::DeleteKeys::Apart)
+fn keymap_of(commands: Vec<CommandDef>, stored: Overrides, platform: Platform) -> craft::keymap::Keymap {
+    craft::keymap::Keymap::new(commands, Scopes::new(), platform).with_overrides(stored).with_delete_keys(craft::keymap::DeleteKeys::Apart)
 }
 
 /// The keymap with `keymap`'s shortcuts for `platform`.
-pub(crate) fn resolved(keymap: &Keymap, platform: Platform) -> craft_keymap::Keymap {
+pub(crate) fn resolved(keymap: &Keymap, platform: Platform) -> craft::keymap::Keymap {
     let stored = stored_overrides(keymap);
     let commands = catalog(alternate_redo_shortcut(&stored, platform));
     keymap_of(commands, stored, platform)
@@ -338,7 +338,7 @@ pub(crate) fn resolved(keymap: &Keymap, platform: Platform) -> craft_keymap::Key
 /// shortcuts `draft` (the inverse of [`resolved`]): an item without an override gets its default
 /// (no entry), an empty override is "" and a binding is its text in the app's notation. Only the
 /// items whose shortcuts changed are written, so an entry nobody touched keeps its stored text.
-pub(crate) fn stored_from(keymap: &craft_keymap::Keymap, draft: &mut Keymap) {
+pub(crate) fn stored_from(keymap: &craft::keymap::Keymap, draft: &mut Keymap) {
     let before = stored_overrides(draft);
     let after = keymap.overrides();
     for binding in bindings() {
@@ -367,7 +367,7 @@ pub(crate) fn stored_from(keymap: &craft_keymap::Keymap, draft: &mut Keymap) {
 pub struct Bindings {
     stored: Keymap,
     language: &'static str,
-    map: craft_keymap::Keymap,
+    map: craft::keymap::Keymap,
     overrides: Arc<Overrides>,
     catalog: Option<AppCatalog>,
     conflicts: OnceLock<BTreeMap<&'static str, &'static Binding>>,
@@ -418,7 +418,7 @@ impl Bindings {
     }
 
     /// The resolved keymap (the menu bar shows its chords).
-    pub(crate) fn map(&self) -> &craft_keymap::Keymap {
+    pub(crate) fn map(&self) -> &craft::keymap::Keymap {
         &self.map
     }
 
@@ -476,7 +476,7 @@ pub fn sync_captured(keymap: &Keymap) {
     refresh_captured(keymap, platform, || alternate_is_bound(&resolved(keymap, platform)));
 }
 
-fn alternate_is_bound(map: &craft_keymap::Keymap) -> bool {
+fn alternate_is_bound(map: &craft::keymap::Keymap) -> bool {
     !matches!(map.lookup(&ALTERNATE_REDO_SHORTCUT, false, &Active::NONE), Lookup::None)
 }
 
@@ -549,7 +549,7 @@ pub(crate) fn has_conflict(edited: &Bindings) -> bool {
 
 /// Follow `keymap` with the checker of the Settings window.
 pub(crate) fn follow(edited: &mut Bindings, keymap: &Keymap, ctx: &egui::Context) {
-    edited.sync(keymap, craft_keymap::egui::platform(ctx));
+    edited.sync(keymap, craft::keymap::egui::platform(ctx));
 }
 
 /// The mouse gestures and hold keys of the viewports, as (gesture, what it does) rows for the
@@ -593,7 +593,7 @@ pub fn fixed_gestures() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_keymap::Key as K;
+    use craft::keymap::Key as K;
 
     #[test]
     fn the_browser_leaves_app_shortcuts_alone_but_keeps_the_clipboard() {
@@ -786,7 +786,7 @@ mod tests {
     fn a_shadowed_override_does_not_take_redos_second_key() {
         let mut keymap = Keymap::from([("file.save {}".into(), "Ctrl+Shift+Z".into()), ("file.save".into(), "F7".into())]);
         let mut checker = bindings_for(&keymap);
-        let second = |map: &craft_keymap::Keymap| match map.lookup(&Chord::new(CMD_SHIFT, K::Z), false, &Active::NONE) {
+        let second = |map: &craft::keymap::Keymap| match map.lookup(&Chord::new(CMD_SHIFT, K::Z), false, &Active::NONE) {
             Lookup::Run(command) => Some(command.id),
             _ => None,
         };
