@@ -748,7 +748,7 @@ fn local_cache_row(host: &mut SettingsHost<'_>, ui: &mut Ui) -> bool {
     let placeholder = Label::from("");
     Row::new().sizing(Sizing::FillWidth).show(ui, |ui, _| {
         let _ = TextField::new(tr("Local cache directory"), Bind::bound(&mut host.draft.prefs.local_cache_directory))
-            .placeholder(placeholder)
+            .placeholder(placeholder.clone())
             .sizing(Sizing::FillWidth)
             .id_salt("folder")
             .show(ui);
