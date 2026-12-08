@@ -62,6 +62,7 @@ fn effect_type_label(kind: &EffectKind) -> &'static str {
 pub(crate) fn properties(app: &mut TextureCraftApp, ui: &mut Ui, past_end: PastEnd) {
     let title = properties_title(app);
     let selection = properties_selection(app);
+    let project = app.session.project_id;
     let page = tabbed_page(app);
     let sections = page.map(|page| jump_sections(app, page)).unwrap_or_default();
 
@@ -72,8 +73,10 @@ pub(crate) fn properties(app: &mut TextureCraftApp, ui: &mut Ui, past_end: PastE
     let jumped = Cell::new(None);
     let _ = Panel::new(title)
         .labels(LabelScheme::Inspector)
-        // Both hosts salt by the same selection: their own scopes keep their scroll states apart
-        .id_salt(selection)
+        // Both hosts salt by the same selection: their own scopes keep their scroll states apart. The project's id
+        // joins it, as layer ids restart in each project: a new project's layer starts at the top, not at the place
+        // an old project's layer of the same id was left (main cleared its offsets on a project replace)
+        .id_salt((project, selection))
         .past_end(past_end)
         .strip(|ui, cx| {
             if !sections.is_empty() {

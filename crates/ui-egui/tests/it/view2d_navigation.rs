@@ -210,6 +210,25 @@ fn ctrl_alt_left_pans_one_to_one() {
     assert_eq!((after.rotation, after.zoom, painted(&harness)), (before.rotation, before.zoom, marks), "only a pan");
 }
 
+/// The middle button pans the 2D view one to one with Alt held as without it, past the Alt chords and the paint tool
+#[test]
+fn alt_middle_and_plain_middle_pan_one_to_one_and_paint_nothing() {
+    for modifiers in [Modifiers::ALT, Modifiers::NONE] {
+        let (mut harness, view) = app();
+        let marks = painted(&harness);
+        let brush = harness.state().session.tool.brush.clone();
+        let before = harness.state().ui.uv_view;
+        drag(&mut harness, PointerButton::Middle, modifiers, start(view), vec2(100.0, -40.0));
+        assert_eq!(harness.state().session.tool.brush, brush, "{modifiers:?}: the brush is left alone");
+        let after = harness.state().ui.uv_view;
+
+        // The document follows the pointer, so the centre moves the other way
+        let moved = vec2(-(after.center[0] - before.center[0]) as f32, -(after.center[1] - before.center[1]) as f32) * before.zoom as f32;
+        assert!((moved - vec2(100.0, -40.0)).length() < 1.5, "{modifiers:?}: moved {moved:?}");
+        assert_eq!((after.rotation, after.zoom, painted(&harness)), (before.rotation, before.zoom, marks), "{modifiers:?}: only a pan");
+    }
+}
+
 #[test]
 fn the_wheel_stops_at_the_reference_zoom_limits() {
     let (mut harness, view) = app();

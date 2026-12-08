@@ -53,3 +53,34 @@ fn enter_renames_and_undo_works_afterwards() {
     h.run_steps(3);
     assert_eq!(name(&h, layer), before, "Ctrl+Z undoes the rename");
 }
+
+/// Escape closes the editor and keeps the layer's name, with no undo step
+#[test]
+fn escape_cancels() {
+    let (mut h, layer) = harness();
+    let before = name(&h, layer);
+    let modified = h.state().session.modified;
+    start(&mut h, layer, "Never applied");
+    assert!(editor_open(&h, "Never applied"), "the double click opened the editor");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!editor_open(&h, "Never applied"), "Escape closes the editor");
+    assert_eq!(name(&h, layer), before, "and keeps the name");
+    assert_eq!(h.state().session.modified, modified, "the cancelled rename is no edit");
+}
+
+/// A click elsewhere in the layer stack ends the editor and keeps the typed name
+#[test]
+fn a_click_elsewhere_renames() {
+    let (mut h, layer) = harness();
+    start(&mut h, layer, "Clicked away");
+    assert!(editor_open(&h, "Clicked away"), "the double click opened the editor");
+    let edit = h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("Clicked away")).rect();
+    // Below the editor's row, in the layer stack
+    let away = egui::pos2(edit.center().x, edit.bottom() + 120.0);
+    h.drag_at(away);
+    h.drop_at(away);
+    h.run_steps(3);
+    assert!(!editor_open(&h, "Clicked away"), "a click elsewhere closes the editor");
+    assert_eq!(name(&h, layer), "Clicked away", "and renames the layer");
+}

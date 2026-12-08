@@ -42,6 +42,11 @@ pub(crate) struct LayersView {
     rename_target: Option<(LayerKey, SubRowGroup, u64)>,
     /// The selected layer the panel last revealed.
     shown_selection: Option<LayerKey>,
+    /// The project and the open effect stack the panel last showed: a stack that closes or changes
+    /// in the same project ends an open effect rename with its typed name.
+    shown_stack: Option<(u64, Option<(u64, bool)>)>,
+    /// The panel's `commit_rename` request, passed until the panel takes it.
+    commit_rename: bool,
     /// The snapshot the layer pictures render from, refreshed once per frame by `thumbs::begin_frame`.
     snapshots: ThumbSnapshots,
 }
@@ -75,6 +80,13 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     app.ui.layer_stack = tree::follow_selection(&app.session, app.ui.layer_stack);
+    // Closing or switching the effect stack hides the row being renamed: the typed name is kept, as
+    // a click elsewhere keeps it (L-152a). A new or reopened project drops it with its rows.
+    let shown = (app.session.project_id, app.ui.layer_stack);
+    if app.layers_view.shown_stack.is_some_and(|(project, stack)| project == shown.0 && stack != shown.1) {
+        app.layers_view.commit_rename = true;
+    }
+    app.layers_view.shown_stack = Some(shown);
     let model = LayersModel::of(&app.session, app.ui.layer_stack, app.ui.layer_channel);
     if *app.layers_view.model != model {
         *app.layers_view.model = model;
@@ -125,6 +137,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             if let Some(layer) = view.reveal {
                 panel = panel.reveal(layer, Groups::Open);
             }
+            if view.commit_rename {
+                panel = panel.commit_rename();
+            }
             if let Some(row) = view.rename_row() {
                 panel = panel.start_rename(row);
             }
@@ -139,6 +154,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.layers_view.reveal = None;
         app.layers_view.rename = None;
         app.layers_view.rename_target = None;
+        app.layers_view.commit_rename = false;
     }
     // The blend pairs' edits were collected while the rows borrowed the app
     blend::apply(app, edits);

@@ -155,6 +155,20 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
+/// Closing the effect stack while a new name is typed in an effect's row keeps the typed name, as
+/// production does (L-152a): the stack closes, the effect is renamed, and the stack opens again on it.
+#[test]
+fn collapsing_an_effect_stack_finishes_its_rename() {
+    let (mut h, effect) = effect_harness();
+    rename_from_the_menu(&mut h, "Effect A", "Pitted rust");
+    click_selected_content_thumbnail(&mut h);
+    assert!(!editor_open(&h, "Pitted rust"), "the editor closed with its stack");
+    assert_eq!(effect_name(&h, effect), "Pitted rust", "the typed name is kept");
+    assert!(h.query_by_label("Pitted rust").is_none(), "the effect stack closed");
+    click_selected_content_thumbnail(&mut h);
+    assert!(h.query_by_label("Pitted rust").is_some(), "the reopened stack shows the kept name");
+}
+
 /// Composited base color at the middle texel of the sphere's texture.
 fn base_color(s: &mut Session) -> [f32; 3] {
     s.update();

@@ -41,4 +41,11 @@ mod tests {
         assert_eq!(output_size_label(&per_tile, &set), "256–1024 × 256–1024", "tiles of different sizes show the smallest and the largest");
         assert_eq!(output_size_label(&whole_set, &set), "1024 × 1024", "the texture set's size is the same for every tile");
     }
+
+    #[test]
+    fn a_set_without_uv_tiles_shows_its_own_size() {
+        let set = TextureSet::new("Plain", 0, 512);
+
+        assert_eq!(output_size_label(&OutputResolution::default(), &set), "512 × 512");
+    }
 }

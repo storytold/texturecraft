@@ -11,6 +11,7 @@ use craft::ui::primitives::textures::{
 use egui::{ColorImage, Context, Rect};
 use texturecraft_engine::compose::ThumbTarget;
 use texturecraft_engine::compose::cache_budget::LedgerShare;
+use texturecraft_engine::thumbs::ThumbSnapshot;
 
 use super::tree::{LayerKey, effect_rows};
 use crate::TextureCraftApp;
@@ -54,24 +55,36 @@ impl ThumbSource<LayerThumb<LayerKey>> for LayerPictures<'_> {
         }
     }
 
-    /// A job that renders the target from the current snapshot; no picture without a project or for
-    /// a target the document lacks. A GPU error is reported once per device and leaves the picture empty.
+    /// A job that renders the target from the snapshot current when it runs; no picture without a
+    /// project or for a target the document lacks. A job whose snapshot a refresh replaces while it
+    /// renders renders again from the replacement: a replacement that left this picture's revision
+    /// alone never asks for it again. A GPU error is reported once per device and leaves the picture empty.
     fn render(&self, key: &LayerThumb<LayerKey>, _request: &ThumbRequest) -> ThumbRender {
-        let (Some(target), Some((snapshot, _))) = (self.target(key), self.app.layers_view.snapshots.current()) else { return ThumbRender::Blank };
-        let snapshot = Arc::clone(snapshot);
+        let snapshots = &self.app.layers_view.snapshots;
+        let (Some(target), Some(_)) = (self.target(key), snapshots.current()) else { return ThumbRender::Blank };
+        let latest = snapshots.latest();
         ThumbRender::Later(Box::new(move |cancel: &craft::host::queue::Cancel| {
-            if cancel.is_cancelled() {
-                return Ok(LoadedPicture::Blank);
-            }
-            match snapshot.render(target) {
-                Ok(Some(image)) => Ok(LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba))),
-                Ok(None) => Ok(LoadedPicture::Blank),
-                Err(error) => {
-                    // A replaced snapshot stops on purpose: only a device failure is the user's to see
-                    if !snapshot.is_cancelled() {
-                        crate::preview_device::report_error("a layer thumbnail", &error);
+            let mut failed: Option<Arc<ThumbSnapshot>> = None;
+            loop {
+                if cancel.is_cancelled() {
+                    return Ok(LoadedPicture::Blank);
+                }
+                let Some(snapshot) = latest.get() else { return Ok(LoadedPicture::Blank) };
+                // The snapshots were dropped or the replacement is the one that stopped: nothing newer to read
+                if failed.as_ref().is_some_and(|old| Arc::ptr_eq(old, &snapshot)) {
+                    return Err(LoadFailure::Message("the thumbnail was cancelled".into()));
+                }
+                match snapshot.render(target) {
+                    Ok(Some(image)) => {
+                        return Ok(LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba)));
                     }
-                    Err(LoadFailure::Message(error))
+                    Ok(None) => return Ok(LoadedPicture::Blank),
+                    // A replaced snapshot stops on purpose: read its replacement
+                    Err(_) if snapshot.is_cancelled() => failed = Some(snapshot),
+                    Err(error) => {
+                        crate::preview_device::report_error("a layer thumbnail", &error);
+                        return Err(LoadFailure::Message(error));
+                    }
                 }
             }
         }))
@@ -129,4 +142,37 @@ pub(crate) fn paint(app: &TextureCraftApp, cx: &ContentPainterCx<'_>, rect: Rect
 pub(crate) fn picture(app: &TextureCraftApp, ctx: &Context, key: LayerThumb<LayerKey>, side: f32) -> Option<CachedTexture> {
     let request = ThumbRequest::for_cell(side, ctx.pixels_per_point());
     app.layer_thumbs.state(ctx, &LayerPictures::new(app), &key, &request, Priority::VISIBLE).shown()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft::host::queue::Cancel;
+    use craft::layers::ui::thumbs::ThumbContents;
+    use serde_json::json;
+    use texturecraft_engine::core::{Channel, LayerId};
+
+    /// A picture asked for just before the snapshot is replaced still arrives: the replacement
+    /// (a stroke on another layer) leaves the picture's revision as it was, so the panel never asks
+    /// for it again, and the request already made has to deliver it.
+    #[test]
+    fn a_late_request_survives_replacing_its_snapshot() {
+        let mut harness = crate::frame_gizmo::tests::ball_app(false);
+        let lower = harness.state().session.selected_layer().unwrap();
+        let upper = LayerId(harness.state_mut().run("layer.add.paint", json!({})).unwrap()["layer"].as_u64().unwrap());
+        let app = harness.state_mut();
+        app.layers_view.snapshots.refresh(&app.session, 1_000.0, None);
+        let key = LayerThumb::pixels(LayerKey(lower), ThumbContents::EntireDocument);
+        let request = ThumbRequest::for_cell(32.0, 1.0);
+        let revision = LayerPictures::new(app).revision(&key, &request);
+        let ThumbRender::Later(job) = LayerPictures::new(app).render(&key, &request) else { panic!("a layer picture renders as a job") };
+
+        // The job waits in the queue while the upper layer is painted and the snapshot replaced
+        app.session.doc.pixels.layer_mut(upper, Channel::BaseColor, (128, 128)).set(0, 0, &[1, 0, 0, u16::MAX]);
+        app.session.revision += 1;
+        app.layers_view.snapshots.refresh(&app.session, 2_000.0, None);
+
+        assert_eq!(LayerPictures::new(app).revision(&key, &request).get(), revision.get(), "a stroke on the upper layer keeps the lower picture");
+        assert!(matches!(job(&Cancel::new()), Ok(_)), "the request made before the replacement delivers the lower layer's picture");
+    }
 }

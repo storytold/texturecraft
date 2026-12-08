@@ -107,6 +107,21 @@ mod tests {
     }
 
     #[test]
+    fn an_untouched_image_fills_the_frame_with_a_checker_of_whole_cells() {
+        let cells = warp_checker(QUAD, STILL);
+        let shoelace = |outline: &[Pos2]| {
+            let twice: f32 = outline.iter().zip(outline.iter().cycle().skip(1)).map(|(a, b)| a.x * b.y - b.x * a.y).sum();
+            twice.abs() / 2.0
+        };
+
+        assert!(!cells.is_empty() && cells.iter().all(|(outline, _)| outline.len() == 4), "whole cells, none cut by the frame");
+        let light = cells.iter().filter(|(_, light)| *light).count();
+        assert_eq!(light * 2, cells.len(), "light and dark cells alternate: {light} of {}", cells.len());
+        let area: f32 = cells.iter().map(|(outline, _)| shoelace(outline)).sum();
+        assert!((area - shoelace(&QUAD)).abs() < 1.0, "the cells fill the frame: {area}");
+    }
+
+    #[test]
     fn rotation_turns_the_checker_inside_the_frame() {
         let still = rounded(&warp_checker(QUAD, STILL));
         let turned = warp_checker(QUAD, Placement { rotation: 30.0, ..STILL });

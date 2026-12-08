@@ -818,8 +818,8 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     mod on_devices {
+        use std::sync::PoisonError;
         use std::sync::mpsc;
-        use std::sync::{Mutex, PoisonError};
         use std::time::Duration;
 
         use craft::ui::notices::NoticeCenter;
@@ -829,8 +829,8 @@ mod tests {
 
         use super::*;
 
-        /// The preview device is process-wide: the tests that install one run one at a time
-        static DEVICE: Mutex<()> = Mutex::new(());
+        // The preview device is process-wide: the tests that install one run one at a time
+        use crate::preview_device::TEST_DEVICE_LOCK as DEVICE;
 
         /// A device that fails every composite
         struct FailingDevice;

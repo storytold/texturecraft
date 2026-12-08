@@ -381,3 +381,97 @@ fn hovering_a_channel_swatch_shows_the_file_its_output_writes() {
     assert!(h.query_all_by_role(egui::Role::Image).count() > pictures, "the file and its channels, small");
     assert!(h.query_all_by_label("Roughness, gray value").count() > roughness_lines, "another channel's source is named");
 }
+
+/// Each Create button adds one output map to the saved template, under a file name no other map has and that each
+/// texture set fills in for itself; the "+A" layouts carry an alpha channel and the others none.
+#[test]
+fn each_create_button_adds_an_output_map_under_a_file_name_of_its_own() {
+    let library = TemplateLibrary::new("create");
+    let mut h = harness(&library);
+    for label in ["Gray", "RGB", "R+G+B", "RGB+A", "R+G+B+A"] {
+        let before = files(&h);
+        h.get_all_by_role_and_label(egui::Role::Button, label).next().unwrap_or_else(|| panic!("no Create button {label}")).click();
+        h.run_steps(4);
+
+        let after = files(&h);
+        assert_eq!(after.len(), before.len() + 1, "{label} adds one output map");
+        let added = after.last().unwrap();
+        assert!(!before.contains(added), "{label}: {added} is a file name no other map has");
+        assert!(added.contains("$textureSet"), "{label}: each texture set writes a file of its own: {added}");
+        let map = h.state().session.export_preset("Mine").unwrap().maps.last().unwrap().clone();
+        let alpha = map.channels.iter().any(|(dest, _)| *dest == Dest::A);
+        assert_eq!(alpha, label.ends_with("+A"), "{label}: {:?}", map.channels);
+    }
+}
+
+/// Escape on the question a drop asks closes it and assigns nothing, and the export window stays open; the close
+/// clears the waiting drop, so the question does not come back on a later frame.
+#[test]
+fn escape_closes_the_drop_question_without_assigning() {
+    let library = TemplateLibrary::new("drop-escape");
+    let mut h = harness(&library);
+    h.get_all_by_role_and_label(egui::Role::Button, "Gray").next().unwrap_or_else(|| panic!("no Create button Gray")).click();
+    h.run_steps(4);
+    let last = files(&h).len() - 1;
+    let before = h.state().session.export_preset("Mine").unwrap();
+    let ctx = h.ctx.clone();
+    let source = SourceRef::Channel { channel: Channel::Metallic, component: 0 };
+    let params = json!({
+        "output": last,
+        "channel": serde_json::to_value(Dest::L).unwrap(),
+        "source": serde_json::to_value(&source).unwrap(),
+    });
+    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
+    h.run_steps(4);
+    let question = "Which part of Metallic?";
+    assert!(h.query_all_by_label(question).next().is_some(), "the drop asks which part to read");
+
+    press(&mut h, Key::Escape);
+
+    assert!(h.query_all_by_label(question).next().is_none(), "Escape closes the question");
+    assert!(h.state().ui.export.pending_drop.is_none(), "the waiting drop is cleared");
+    assert!(h.state().ui.windows.export, "the export window stays open");
+    assert_eq!(h.state().session.export_preset("Mine").unwrap(), before, "nothing was assigned");
+    h.run_steps(4);
+    assert!(h.query_all_by_label(question).next().is_none(), "the question does not come back");
+}
+
+/// Click into the file name field of the template's first output map, with a pointer press and release
+fn click_first_file_name(h: &mut Harness<'_, TextureCraftApp>) -> String {
+    let first = files(h)[0].clone();
+    let at = field_with(h, &first).unwrap_or_else(|| panic!("no file name field {first}")).rect().center();
+    h.hover_at(at);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(4);
+    first
+}
+
+/// Escape in a file name field leaves the field and keeps the export window open, with or without typing in it (the
+/// typing is dropped); the next Escape is Cancel and closes the window (L-152: one Escape, one step).
+#[test]
+fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
+    for typing in ["", "_typed"] {
+        let library = TemplateLibrary::new("escape-in-a-field");
+        let mut h = harness(&library);
+        let first = click_first_file_name(&mut h);
+        assert!(h.ctx.egui_wants_keyboard_input(), "the field has the keyboard ({typing:?} typed)");
+        if !typing.is_empty() {
+            h.event(egui::Event::Text(typing.into()));
+            h.run_steps(4);
+        }
+
+        press(&mut h, Key::Escape);
+
+        assert!(h.state().ui.windows.export, "the window stays open ({typing:?} typed)");
+        assert!(!h.ctx.egui_wants_keyboard_input(), "the field let go of the keyboard ({typing:?} typed)");
+        assert_eq!(files(&h)[0], first, "the typing is dropped ({typing:?} typed)");
+        assert!(field_with(&h, &first).is_some(), "the field shows its name again ({typing:?} typed)");
+
+        press(&mut h, Key::Escape);
+
+        assert!(!h.state().ui.windows.export, "a second Escape is Cancel ({typing:?} typed)");
+    }
+}

@@ -823,6 +823,14 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_missing_app_folder_is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let gone = root.path().join("nowhere").join("TextureCraft");
+        assert_eq!(super::find_installed_tool(&gone, "materialcraft-cli"), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn a_folder_named_like_the_tool_is_not_the_tool() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("TextureCraft");

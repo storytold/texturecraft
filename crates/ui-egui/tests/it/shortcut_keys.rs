@@ -216,3 +216,39 @@ fn ctrl_shift_v_pastes_the_copied_layer_as_an_instance_only_when_one_is_copied()
         "the new layer is an instance"
     );
 }
+
+/// The clipboard event the desktop sends for Shift+Insert (a Paste) and Shift+Delete (a Cut) with
+/// only Shift held stands for that press, as in main's `clipboard_chord`: with nothing bound to it
+/// Shift+Insert pastes the copied layer (a plain copy, not an instance), and a stored shortcut on
+/// Shift+Insert or Shift+Delete runs its own command.
+#[test]
+fn shift_insert_and_shift_delete_clipboard_events_run_the_chord_they_stand_for() {
+    let shift_paste = || [Event::ModifiersChanged(Modifiers::SHIFT), Event::Paste("text".into())];
+
+    let mut h = harness();
+    texturecraft_engine::execute(&mut h.state_mut().session, "layer.copy", &serde_json::Value::Null).unwrap();
+    h.run_steps(2);
+    let before = layer_count(&h);
+    for event in shift_paste() {
+        h.event(event);
+    }
+    h.run_steps(3);
+    let session = &h.state().session;
+    assert!(layer_count(&h) > before, "Shift+Insert pasted the copied layer");
+    assert!(
+        session.selected_layer().is_some_and(|layer| session.doc.project.layer(layer).is_ok_and(|layer| layer.instance_source().is_none())),
+        "Shift+Insert is Paste, not Paste as instance"
+    );
+
+    for (stored, events) in [("Shift+Insert", shift_paste().to_vec()), ("Shift+Delete", vec![Event::ModifiersChanged(Modifiers::SHIFT), Event::Cut])] {
+        let mut h = harness();
+        h.state_mut().ui.keymap.insert("ui.layout.3d".into(), stored.into());
+        h.run_steps(2);
+        assert_ne!(h.state().ui.layout, ViewLayout::Only3D, "{stored}: not run before its press");
+        for event in events {
+            h.event(event);
+        }
+        h.run_steps(3);
+        assert_eq!(h.state().ui.layout, ViewLayout::Only3D, "{stored}: the clipboard event ran the command bound to its press");
+    }
+}
