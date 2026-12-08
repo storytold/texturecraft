@@ -528,7 +528,7 @@ impl CanvasTool for ViewportTool<'_> {
         // R selects the layer under the pointer, or lists them when there are several
         if target == ViewTarget::Scene && plain && layer_held {
             if app.layer_pick_list.is_none() {
-                crate::layer_pick_list::click(app, pointer.pos, local(rect, pointer.pos), rect);
+                crate::layer_pick_list::click(app, pointer.pos, local(rect, pointer.pos));
             }
             return ToolAction::Done;
         }
