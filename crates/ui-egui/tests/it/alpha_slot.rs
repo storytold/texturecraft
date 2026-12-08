@@ -42,7 +42,7 @@ const SLOT: &str = "Alpha source";
 
 /// The alpha the slot shows
 fn slot_value(harness: &Harness<'_, TextureCraftApp>) -> Option<String> {
-    harness.get_by_role_and_label(Role::ComboBox, SLOT).accesskit_node().value().map(str::to_owned)
+    harness.get_by_role_and_label(Role::ComboBox, SLOT).accesskit_node().value()
 }
 
 /// The × of the slot: the Clear button on its row

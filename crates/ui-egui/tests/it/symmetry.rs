@@ -63,7 +63,7 @@ fn brush(harness: &mut Harness<'_, TextureCraftApp>) -> Value {
 }
 
 /// The number field of the slider field labelled `label`: the field carries its slider's name
-fn number_field<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &str) -> egui_kittest::Node<'a> {
+fn number_field<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     harness.get(by().role(egui::accesskit::Role::SpinButton).label(label))
 }
 
