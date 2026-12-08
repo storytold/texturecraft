@@ -1,4 +1,4 @@
-use craft_behavior::IconId;
+use craft::behavior::IconId;
 
 use crate::i18n::n_;
 use crate::nav_view::NavView;

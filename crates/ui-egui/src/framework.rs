@@ -13,22 +13,22 @@
 
 use std::sync::Arc;
 
-use craft_host::target::ShellInfo;
-use craft_host::{AppInfo, Host};
-use craft_ui::runtime::commands::CommandInput;
-use craft_ui::runtime::env::{RootEnv, Scale};
-use craft_ui::runtime::frame::{FrameInput, FrameOutput};
-use craft_ui::runtime::keys::{Intent, with_window_intents};
-use craft_ui::shell::embed::{self, CloseDecision};
-use craft_window::policy::Decision;
-use craft_window::system::WindowSystem;
+use craft::host::target::ShellInfo;
+use craft::host::{AppInfo, Host};
+use craft::ui::runtime::commands::CommandInput;
+use craft::ui::runtime::env::{RootEnv, Scale};
+use craft::ui::runtime::frame::{FrameInput, FrameOutput};
+use craft::ui::runtime::keys::{Intent, with_window_intents};
+use craft::ui::shell::embed::{self, CloseDecision};
+use craft::window::policy::Decision;
+use craft::window::system::WindowSystem;
 
 use crate::TextureCraftApp;
 
 /// Each pass of the root window, first in `App::ui`: hands the runtime the native window it answers the hit test of
 /// (Windows) and fits the window to its monitor once.
 #[cfg(not(target_arch = "wasm32"))]
-pub use craft_ui::shell::embed::before_ui;
+pub use craft::ui::shell::embed::before_ui;
 
 /// Which window system the app installed the runtime with: the app's own choice at install, read by what opens OS
 /// windows or the OS file manager.
@@ -51,7 +51,7 @@ pub(crate) fn windowing(ctx: &egui::Context) -> Windowing {
 }
 
 fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSystem>, windowing: Windowing, frame: Option<Decision>) -> Result<(), String> {
-    let mut spec = craft_ui::InstallSpec::new(shell, windows).app_id(crate::os_window::app_id());
+    let mut spec = craft::ui::InstallSpec::new(shell, windows).app_id(crate::os_window::app_id());
     if let Some(frame) = frame {
         spec = spec.frame(frame);
     }
@@ -64,14 +64,14 @@ fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSy
 /// Installs the runtime on the desktop window's context, once, before the first pass, with the window's `frame`
 /// ([`crate::titlebar::TitleBar::decide`]) and the `backend` the window opened on.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn install(ctx: &egui::Context, frame: Decision, backend: craft_host::target::Backend) -> Result<(), String> {
+pub fn install(ctx: &egui::Context, frame: Decision, backend: craft::host::target::Backend) -> Result<(), String> {
     let shell = ShellInfo::default().backend(backend);
-    install_with(ctx, shell, Arc::new(craft_window::system::SystemWindows), Windowing::Os, Some(frame))
+    install_with(ctx, shell, Arc::new(craft::window::system::SystemWindows), Windowing::Os, Some(frame))
 }
 
 /// Installs the runtime on a context with no native window of its own: the browser build's canvas and test windows.
 pub fn install_headless(ctx: &egui::Context) {
-    if let Err(error) = install_with(ctx, ShellInfo::default(), Arc::new(craft_window::system::NoWindows), Windowing::None, None) {
+    if let Err(error) = install_with(ctx, ShellInfo::default(), Arc::new(craft::window::system::NoWindows), Windowing::None, None) {
         log::warn!("{error}");
     }
 }
@@ -100,7 +100,7 @@ impl TextureCraftApp {
         self.fired.extend(output.fired);
 
         // The one keymap sync and command-state refresh of the frame, before the pass reads them
-        self.bindings.sync(&self.ui.keymap, craft_keymap::egui::platform(ctx));
+        self.bindings.sync(&self.ui.keymap, craft::keymap::egui::platform(ctx));
         crate::menus::sync(self, ctx);
 
         let (theme, mode) = self.ui.prefs.brightness.theme();
@@ -109,8 +109,8 @@ impl TextureCraftApp {
         root.shortcuts_repeat = true;
 
         // Show or Hide Panels on another key leaves Tab to focus traversal and the shortcuts
-        let tab = craft_keymap::Chord::parse("Tab").ok();
-        root.tab_toggles_chrome = tab.is_some() && self.bindings.map().shown_chord(&craft_keymap::CommandRef::new("window.toggle_panels")) == tab;
+        let tab = craft::keymap::Chord::parse("Tab").ok();
+        root.tab_toggles_chrome = tab.is_some() && self.bindings.map().shown_chord(&craft::keymap::CommandRef::new("window.toggle_panels")) == tab;
 
         let mut commands = CommandInput::new().overrides(self.bindings.overrides_arc()).states(&self.command_states);
         if let Some(catalog) = self.bindings.catalog() {
@@ -130,7 +130,7 @@ impl TextureCraftApp {
 /// The widget that has the keyboard, none while a document canvas (the 3D or 2D view) has it: a focused view leaves
 /// the keyboard to TextureCraft's shortcuts, as with nothing focused.
 pub(crate) fn focused_widget(ctx: &egui::Context) -> Option<egui::Id> {
-    ctx.memory(|memory| memory.focused()).filter(|_| !craft_ui::runtime::focus::document_focused(ctx))
+    ctx.memory(|memory| memory.focused()).filter(|_| !craft::ui::runtime::focus::document_focused(ctx))
 }
 
 /// Whether a widget other than the 3D and 2D views has the keyboard.
@@ -173,7 +173,7 @@ fn window_intent(ctx: &egui::Context, intent: Intent, take: bool) -> bool {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use craft_ui::runtime::commands::{EditCommands, FirePhase, FireSource, Fired};
+    use craft::ui::runtime::commands::{EditCommands, FirePhase, FireSource, Fired};
     use egui_kittest::Harness;
 
     fn fired(command: EditCommands) -> Fired {

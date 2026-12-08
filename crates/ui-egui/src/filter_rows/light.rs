@@ -1,7 +1,7 @@
 //! The light and shadow filters' rows: Glow, Drop Shadow and Baked Lighting Stylized.
 
 use craft::color_ui::ui::ColorPopoverKind;
-use craft_ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
+use craft::ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{DirectionalLight, Filter, LightingOutput, StylizedLighting};

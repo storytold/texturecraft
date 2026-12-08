@@ -7,7 +7,7 @@
 use std::panic::Location;
 use std::path::PathBuf;
 
-use craft_host::{PickId, PickRequest, Picked};
+use craft::host::{PickId, PickRequest, Picked};
 
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};

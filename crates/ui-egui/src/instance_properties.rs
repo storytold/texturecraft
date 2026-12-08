@@ -1,9 +1,9 @@
 //! Properties of an instance: INSTANCE OF, the card of the layer it draws (a click goes to it), or a missing layer where the source is gone
 
 use craft::layers::ui::thumbs::{LayerThumb, ThumbContents};
-use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
-use craft_ui::list::{ListRow, ThumbSize};
-use craft_ui::sections::Section;
+use craft::ui::contract::{Props as _, Show as _, ShowContainer as _};
+use craft::ui::list::{ListRow, ThumbSize};
+use craft::ui::sections::Section;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{Layer, LayerId, Project};

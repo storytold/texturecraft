@@ -5,9 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use craft_behavior::selection::Selection;
-use craft_ui::patterns::preferences::PreferencesState;
-use craft_ui::patterns::presets::PresetState;
+use craft::behavior::selection::Selection;
+use craft::ui::patterns::preferences::PreferencesState;
+use craft::ui::patterns::presets::PresetState;
 use serde::{Deserialize, Serialize};
 use texturecraft_engine::core::{BakedMap, Channel, ChannelBlend, NormalFormat};
 

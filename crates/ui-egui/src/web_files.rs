@@ -7,7 +7,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use craft_host::PickRequest;
+use craft::host::PickRequest;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::PROJECT_EXT;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -211,10 +211,10 @@ pub fn project_file_name(app: &TextureCraftApp) -> String {
 /// Pack exported textures into one zip archive.
 #[cfg(any(target_arch = "wasm32", test))]
 fn zip_files(files: Vec<ExportedFile>) -> Result<Vec<u8>, String> {
-    let mut zip = craft_zip::Writer::new();
+    let mut zip = craft::zip::Writer::new();
     for f in files {
         // Reserve ZIP64 headers up front, even for small entries
-        zip.add_with(&f.name, craft_zip::Compression::Deflated, |out| out.write_all(&f.bytes)).map_err(|e| e.to_string())?;
+        zip.add_with(&f.name, craft::zip::Compression::Deflated, |out| out.write_all(&f.bytes)).map_err(|e| e.to_string())?;
     }
     zip.finish().map_err(|e| e.to_string())
 }

@@ -17,9 +17,8 @@ path = "src/main.rs"
 texturecraft-engine = { workspace = true }
 texturecraft-ui-egui = { workspace = true }
 log = { workspace = true }
-# The page's command API (`window.texturecraft`) and the request channel it feeds.
-craft-web-api = { workspace = true }
-craft-automation = { workspace = true, features = ["ui"] }
+# The page's command API (`window.texturecraft`, `web-api`) and the request channel it feeds (`automation`).
+craft = { workspace = true, features = ["automation", "ui", "web-api"] }
 serde_json = { workspace = true }
 
 # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback. No `default_fonts`: the UI takes egui's faces

@@ -1,6 +1,6 @@
 //! A tab of a resource picker's edge strip
 
-use craft_behavior::IconId;
+use craft::behavior::IconId;
 
 use crate::picker_group::PickerGroup;
 use crate::resource_picker_item::ResourcePickerItem;

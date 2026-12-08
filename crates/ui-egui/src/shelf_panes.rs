@@ -1,19 +1,19 @@
 //! The shelf's side panes left of the grid, toggled from the footer: saved searches and the folder tree
 
+use craft::behavior::cursor::IconId;
+use craft::behavior::dock::SplitSize;
+use craft::behavior::flow::Axis;
 use craft::behavior::{Selection, keyed};
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::CollectionEvent;
+use craft::ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits};
+use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;
-use craft_behavior::cursor::IconId;
-use craft_behavior::dock::SplitSize;
-use craft_behavior::flow::Axis;
-use craft_ui::buttons::IconButton;
-use craft_ui::contract::CollectionEvent;
-use craft_ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits};
-use craft_ui::docking::SplitArea;
-use craft_ui::layout_components::Stack;
-use craft_ui::list::{List, ListRow};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::sections::{HeaderStrength, Section};
+use craft::ui::layout_components::Stack;
+use craft::ui::list::{List, ListRow};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::sections::{HeaderStrength, Section};
 use egui::{Ui, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ use crate::saved_search::SavedSearch;
 use crate::shelf::TABS;
 use crate::shelf_query::ShelfQuery;
 
-// PLAN: assumed module paths `craft_ui::{buttons, list, menu, sections, docking}` and that `CollectionResponse` reports the row whose context menu is open as `menu: Option<K>`; assumed `SizeLimits` and `Selection`/`SelectMode`/`CollectionEvent` are exported from `craft_ui::contract`.
+// PLAN: assumed module paths `craft::ui::{buttons, list, menu, sections, docking}` and that `CollectionResponse` reports the row whose context menu is open as `menu: Option<K>`; assumed `SizeLimits` and `Selection`/`SelectMode`/`CollectionEvent` are exported from `craft::ui::contract`.
 
 /// The least width of the panes' column
 const COLUMN_MIN_WIDTH_POINTS: f32 = 110.0;

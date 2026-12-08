@@ -5,7 +5,7 @@
 //! (ui-contract cx/edit.rs `begin`), so a gesture with a `Begin` in this pass opens its step here and any other gesture
 //! opened its step in an earlier pass
 
-use craft_behavior::{CancelReason, EditEvent, EditEvents, GestureId, GesturePhase, Mixed};
+use craft::behavior::{CancelReason, EditEvent, EditEvents, GestureId, GesturePhase, Mixed};
 
 /// What one pass has seen of one gesture
 struct Seen<T> {
@@ -144,7 +144,7 @@ pub(crate) fn merged_phases<T: Clone + PartialEq>(steps: &[(GesturePhase, T)]) -
 mod tests {
     use std::sync::Arc;
 
-    use craft_behavior::{CancelReason, EditEvent, EditEvents, GestureId, GesturePhase, Mixed};
+    use craft::behavior::{CancelReason, EditEvent, EditEvents, GestureId, GesturePhase, Mixed};
 
     use super::{merged, merged_phases};
 

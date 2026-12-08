@@ -2,14 +2,14 @@
 
 use std::ops::RangeInclusive;
 
-use craft_behavior::Mixed;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::{Shade, Text};
-use craft_ui::form::Field;
-use craft_ui::pickers::Select;
-use craft_ui::sections::{JumpTabs, Section};
-use craft_ui::text::{LinkMode, LinkedFields};
-use craft_ui::value_drag::SliderFill;
+use craft::behavior::Mixed;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::{Shade, Text};
+use craft::ui::form::Field;
+use craft::ui::pickers::Select;
+use craft::ui::sections::{JumpTabs, Section};
+use craft::ui::text::{LinkMode, LinkedFields};
+use craft::ui::value_drag::SliderFill;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Layer, LayerId, Projection, Source};

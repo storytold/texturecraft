@@ -2,18 +2,18 @@
 
 use std::cell::Cell;
 
-use craft_behavior::{IconId, SelectionChange, keyed};
-use craft_theme::variant::Tone;
-use craft_ui::buttons::ToggleButton;
-use craft_ui::contract::{Bind, CollectionEvent, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
-use craft_ui::display::Badge;
-use craft_ui::layout_components::Row;
-use craft_ui::list::{List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
-use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::Label;
-use craft_ui::sections::Panel;
-use craft_ui::style::Ink;
-use craft_ui::tabs::{Tab, TabKind, TabStrip};
+use craft::behavior::{IconId, SelectionChange, keyed};
+use craft::theme::variant::Tone;
+use craft::ui::buttons::ToggleButton;
+use craft::ui::contract::{Bind, CollectionEvent, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::display::Badge;
+use craft::ui::layout_components::Row;
+use craft::ui::list::{List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
+use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::Panel;
+use craft::ui::style::Ink;
+use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::bake::{BakeLog, BakeLogMap, BakeLogMatching, BakeMapState};

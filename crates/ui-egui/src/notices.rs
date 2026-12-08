@@ -6,9 +6,9 @@
 //! action) from the post until its toast ends, so `ui.inspect` and the in-crate tests read the notices with
 //! [`Notices::shown`] whether the center has delivered them yet or not.
 
-use craft_theme::variant::Tone;
-use craft_ui::notices::{NoticeCenter, NoticeEnd, NoticeId, PostedNotice};
-use craft_ui::runtime::toast::ToastId;
+use craft::theme::variant::Tone;
+use craft::ui::notices::{NoticeCenter, NoticeEnd, NoticeId, PostedNotice};
+use craft::ui::runtime::toast::ToastId;
 use egui::Ui;
 
 use crate::TextureCraftApp;

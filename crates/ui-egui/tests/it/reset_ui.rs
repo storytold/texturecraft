@@ -1,7 +1,7 @@
 //! Window ▸ Reset panel layout puts back only the panels; Reset UI asks before it resets the view too.
 
-use craft_ui::dialog::StandardPrompt;
-use craft_ui::shell::chrome_state;
+use craft::ui::dialog::StandardPrompt;
+use craft::ui::shell::chrome_state;
 use egui::{Key, Role, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;

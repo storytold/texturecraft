@@ -3,15 +3,15 @@
 
 use std::cell::Cell;
 
-use craft_behavior::{IconId, keyed};
-use craft_ui::buttons::IconButton;
-use craft_ui::choice::{Radio, RadioGroup};
-use craft_ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
-use craft_ui::display::{Elide, Text};
-use craft_ui::form::{Field, FieldGroup};
-use craft_ui::list::{List, ListRow};
-use craft_ui::patterns::form_dialogs::{BrowseLook, PathRow};
-use craft_ui::text::TextField;
+use craft::behavior::{IconId, keyed};
+use craft::ui::buttons::IconButton;
+use craft::ui::choice::{Radio, RadioGroup};
+use craft::ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
+use craft::ui::display::{Elide, Text};
+use craft::ui::form::{Field, FieldGroup};
+use craft::ui::list::{List, ListRow};
+use craft::ui::patterns::form_dialogs::{BrowseLook, PathRow};
+use craft::ui::text::TextField;
 use egui::Ui;
 
 use super::{DEFAULT_LIBRARY_NOTE, PROJECT_OPEN_NOTE, SettingsDraft};

@@ -1,12 +1,12 @@
 //! The polygon fill tool's settings: how it selects and fills, its blending, then what it fills with (the tool's
 //! material, the gray of a mask, or why it cannot fill)
 
-use craft_behavior::IconId;
-use craft_ui::choice::{Checkbox, Segmented};
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, SideLabel};
-use craft_ui::display::{Shade, Text};
-use craft_ui::form::{Field, SliderField};
-use craft_ui::sections::Section;
+use craft::behavior::IconId;
+use craft::ui::choice::{Checkbox, Segmented};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft::ui::display::{Shade, Text};
+use craft::ui::form::{Field, SliderField};
+use craft::ui::sections::Section;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::brush_ranges::PERCENT;

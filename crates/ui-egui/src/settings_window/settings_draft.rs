@@ -23,7 +23,7 @@ pub struct SettingsDraft {
     /// The Libraries page's Name and Path fields.
     pub library_name: String,
     pub library_path: String,
-    /// The AI Agents page's values under [`AGENTS`] (`craft_control::agents::AgentSettings`), as the
+    /// The AI Agents page's values under [`AGENTS`] (`craft::control::agents::AgentSettings`), as the
     /// shared Agents page edits them.
     #[cfg(not(target_arch = "wasm32"))]
     pub agents: craft::ui::patterns::preferences::SettingsDraft,
@@ -82,7 +82,7 @@ impl SettingsDraft {
 
     /// The agent settings the AI Agents page shows now; `None` when they don't read as settings.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn agent_settings(&self) -> Option<craft_control::agents::AgentSettings> {
+    pub fn agent_settings(&self) -> Option<craft::control::agents::AgentSettings> {
         self.agents.get(AGENTS)
     }
 

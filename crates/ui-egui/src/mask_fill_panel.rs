@@ -1,7 +1,7 @@
 //! A mask fill effect's Properties: the Fill and Symmetry sections a fill layer has, then its Grayscale section with its one source slot (its blending is on its row)
 
-use craft_ui::contract::{Props as _, ShowContainer as _};
-use craft_ui::sections::{JumpTabs, Section};
+use craft::ui::contract::{Props as _, ShowContainer as _};
+use craft::ui::sections::{JumpTabs, Section};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{Fill, LayerId};

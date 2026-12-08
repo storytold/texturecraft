@@ -222,8 +222,8 @@ pub mod windows;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use craft_host::queue::{JobQueue, Priority};
-use craft_ui::contract::{Show as _, Tracked};
+use craft::host::queue::{JobQueue, Priority};
+use craft::ui::contract::{Show as _, Tracked};
 use serde_json::Value;
 use texturecraft_engine::Session;
 use texturecraft_engine::bake::Progress;
@@ -239,10 +239,10 @@ pub use texturecraft_render::gpu_memory;
 
 /// The app as the updater knows it: its releases, and the icon and color of its update prompt.
 #[cfg(not(target_arch = "wasm32"))]
-pub const UPDATE_APP: craft_update::App = craft_update::App {
+pub const UPDATE_APP: craft::update::App = craft::update::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.texturecraft.png")),
     accent: Some([0xc2, 0x67, 0x2b]),
-    ..craft_update::App::new("texturecraft", "TextureCraft", "3D texture painting", "storytold/texturecraft")
+    ..craft::update::App::new("texturecraft", "TextureCraft", "3D texture painting", "storytold/texturecraft")
 };
 
 /// A texture set resize running on the app's resize queue (`Session::resize_task`), keyed by its project.
@@ -397,9 +397,9 @@ pub struct TextureCraftApp {
     /// The app's notices and toasts, through the framework's notice center.
     pub(crate) notices: notices::Notices,
     /// The app-scope commands the last pass fired, run by `menus::run_fired` in the same frame.
-    pub(crate) fired: Vec<craft_ui::runtime::commands::Fired>,
+    pub(crate) fired: Vec<craft::ui::runtime::commands::Fired>,
     /// The app-scope command states handed to the runtime each frame (refreshed by `menus::sync`).
-    pub(crate) command_states: Tracked<craft_ui::runtime::commands::CommandStates>,
+    pub(crate) command_states: Tracked<craft::ui::runtime::commands::CommandStates>,
     /// The menu bar's model (refreshed by `menus::sync`).
     pub(crate) menu_bar: Tracked<craft::menu::MenuBar>,
     /// A status-bar progress automation holds at a fraction (`debug.holdProgress`).
@@ -491,7 +491,7 @@ pub struct TextureCraftApp {
     /// A material or smart material dragged from the shelf over the 3D view, placed as a decal on release.
     pub(crate) decal_drop: Option<decal_drop::DecalDrop>,
     /// The space the 3D canvas was last shown in (written by the 3D view each pass, beside `viewport_rect`).
-    pub(crate) scene_space: Option<craft_ui::canvas::CanvasSpace>,
+    pub(crate) scene_space: Option<craft::ui::canvas::CanvasSpace>,
     /// The 3D view canvas's id, for the gizmo host's press checks (L-146 #48).
     pub(crate) scene_canvas: Option<egui::Id>,
     /// The one eyedropper pick: on the model, or outside the app on the screen.
@@ -513,13 +513,13 @@ pub struct TextureCraftApp {
     /// The dock area's workspace and panel specs between passes.
     pub(crate) docks: docking::LiveDock,
     /// The framework dialogs (the update dialogs), run once per pass after TextureCraft's own UI.
-    pub framework_dialogs: craft_ui::dialog::DialogHost,
+    pub framework_dialogs: craft::ui::dialog::DialogHost,
     /// The native file panels behind the framework host's file service (Browse on the AI Agents page),
     /// shown once per pass.
     #[cfg(not(target_arch = "wasm32"))]
-    framework_files: craft_dialogs::service::FilePanels,
+    framework_files: craft::dialogs::service::FilePanels,
     /// Who TextureCraft is to the framework's dialogs.
-    pub(crate) framework_host: std::sync::Arc<craft_host::Host>,
+    pub(crate) framework_host: std::sync::Arc<craft::host::Host>,
     last_time: f64,
     /// When the next autosave is due (seconds of app time; desktop only).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -593,7 +593,7 @@ impl TextureCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         let (framework_files_service, framework_files) = {
             let ctx = cc.egui_ctx.clone();
-            craft_dialogs::service::FileService::new(craft_dialogs::Wake::new(move || ctx.request_repaint()))
+            craft::dialogs::service::FileService::new(craft::dialogs::Wake::new(move || ctx.request_repaint()))
         };
 
         // Bakes cast their rays on a GPU device of their own (created on the first bake)
@@ -607,7 +607,7 @@ impl TextureCraftApp {
 
         // The queues run on the host's jobs; a finished job asks the window for a frame
         let wake_ctx = cc.egui_ctx.clone();
-        let jobs = AppJobs::new(framework_host.jobs_shared().clone(), craft_host::Wake::new(move || wake_ctx.request_repaint()));
+        let jobs = AppJobs::new(framework_host.jobs_shared().clone(), craft::host::Wake::new(move || wake_ctx.request_repaint()));
         let bake_jobs = jobs.queue("texturecraft-bake");
         let high_poly_jobs = jobs.queue("texturecraft-high-poly");
         let resize_jobs = jobs.queue("texturecraft-resize");
@@ -722,7 +722,7 @@ impl TextureCraftApp {
             shelf_rail: Default::default(),
             title_bar: titlebar::TitleBar::default(),
             docks: docking::LiveDock::default(),
-            framework_dialogs: craft_ui::dialog::DialogHost::new(),
+            framework_dialogs: craft::ui::dialog::DialogHost::new(),
             #[cfg(not(target_arch = "wasm32"))]
             framework_files,
             framework_host,
@@ -1706,16 +1706,16 @@ impl eframe::App for TextureCraftApp {
 
         self.ui.sync_mode_dock();
         let banner_shown = self.banner.is_some();
-        craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
+        craft::ui::shell::AppShell::new(craft::ui::runtime::env::WindowKey::main())
             .window_title(os_window::name())
             .title_bar(|_| None, |ui, _cx, app: &mut TextureCraftApp| titlebar::show(app, ui))
             .top(
-                craft_ui::shell::Slot::new("banner").visible(banner_shown),
+                craft::ui::shell::Slot::new("banner").visible(banner_shown),
                 |_| None,
                 |ui, _cx, app: &mut TextureCraftApp| {
                     let Some(banner) = app.banner else { return };
-                    let shown = craft_ui::notices::Notice::new(craft_theme::variant::Tone::Info, banner.text())
-                        .layout(craft_ui::notices::NoticeLayout::Bar)
+                    let shown = craft::ui::notices::Notice::new(craft::theme::variant::Tone::Info, banner.text())
+                        .layout(craft::ui::notices::NoticeLayout::Bar)
                         .dismiss()
                         .show(ui);
                     if shown.dismissed {
@@ -1834,7 +1834,7 @@ fn default_cache_folder() -> std::path::PathBuf {
     if has_data_root() {
         data_dir().join("cache")
     } else {
-        craft_update::Paths::per_user(UPDATE_APP.id).map_or_else(|_| data_dir().join("cache"), |paths| paths.cache)
+        craft::update::Paths::per_user(UPDATE_APP.id).map_or_else(|_| data_dir().join("cache"), |paths| paths.cache)
     }
 }
 

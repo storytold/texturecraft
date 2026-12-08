@@ -4,14 +4,14 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
-use craft_theme::Srgba;
-use craft_ui::contract::{ColumnSpec, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec};
-use craft_ui::display::{Divider, Text};
-use craft_ui::layout_components::Stack;
-use craft_ui::list::{HueTarget, List, ListRow};
-use craft_ui::primitives::IconSpec;
-use craft_ui::style::{DataColor, TypeRole};
+use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
+use craft::theme::Srgba;
+use craft::ui::contract::{ColumnSpec, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec};
+use craft::ui::display::{Divider, Text};
+use craft::ui::layout_components::Stack;
+use craft::ui::list::{HueTarget, List, ListRow};
+use craft::ui::primitives::IconSpec;
+use craft::ui::style::{DataColor, TypeRole};
 use egui::{Color32, Ui};
 use texturecraft_engine::formats::SourceRef;
 

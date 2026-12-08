@@ -10,11 +10,11 @@
 //! overrides that, and Settings › Interface › System title bar brings the OS frame back on the
 //! next start. The web build has no window frame: the strip is the menu bar.
 
-use craft_ui::contract::Show as _;
-use craft_ui::display::{Shade, Text};
-use craft_ui::runtime::windows::{WindowAction, WindowHost};
-use craft_window::policy::{Decision, TitleBarPref};
-use craft_window::{Frame, Layout};
+use craft::ui::contract::Show as _;
+use craft::ui::display::{Shade, Text};
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
+use craft::window::policy::{Decision, TitleBarPref};
+use craft::window::{Frame, Layout};
 use egui::emath::GuiRounding as _;
 use egui::{Color32, Id, Rect, Ui, ViewportId, pos2, vec2};
 
@@ -50,7 +50,7 @@ const ICONS: [(f32, &[u8]); 5] = [
 ];
 
 /// The override variable's prefix: `TEXTURECRAFT_TITLEBAR`.
-const PREFIX: craft_window::Prefix = craft_window::Prefix::new("TEXTURECRAFT");
+const PREFIX: craft::window::Prefix = craft::window::Prefix::new("TEXTURECRAFT");
 
 /// The Nightly strip's icon PNGs, same sizes: the deeper background tells the two windows apart at
 /// a glance and matches the packaged Nightly icon.
@@ -66,16 +66,16 @@ impl TitleBar {
     /// Decide who draws the title bar; call once at startup, before the window is created, and
     /// hand the decision to the window ([`viewport`]) and the runtime (`framework::install`).
     /// `system` is Settings › Interface › System title bar; `backend` is the one the window opens on.
-    pub fn decide(system: bool, backend: craft_host::target::Backend) -> Decision {
-        let choice = craft_window::Choice::probe(PREFIX);
+    pub fn decide(system: bool, backend: craft::host::target::Backend) -> Decision {
+        let choice = craft::window::Choice::probe(PREFIX);
         let wanted = Self::from_choice(choice.frame(), choice.overridden(), system);
         let pref = if wanted == TitleBar::System { TitleBarPref::System } else { TitleBarPref::Integrated };
-        craft_window::policy::decide_for(PREFIX, backend, pref)
+        craft::window::policy::decide_for(PREFIX, backend, pref)
     }
 
     /// The bar a decided `frame` gives.
-    pub fn of(frame: &craft_window::policy::Frame) -> TitleBar {
-        use craft_window::policy::Frame as Decided;
+    pub fn of(frame: &craft::window::policy::Frame) -> TitleBar {
+        use craft::window::policy::Frame as Decided;
         match frame {
             Decided::Native => TitleBar::System,
             Decided::Inset(_) => TitleBar::Integrated,
@@ -113,7 +113,7 @@ impl TitleBar {
 /// `builder` with the decided frame: decorations off for the app's own, and on macOS the content
 /// under a transparent title bar without its title.
 pub fn viewport(decision: &Decision, builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
-    craft_window::policy::apply(builder, &decision.frame)
+    craft::window::policy::apply(builder, &decision.frame)
 }
 
 /// The strip: the app icon and the menus at its start, the mode label at its end. The Close caption goes through the
@@ -125,14 +125,14 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         Mode::Rendering => tr("Rendering"),
     }
     .to_string();
-    let bar = craft_ui::shell::TitleBar::new().show_fitted(
+    let bar = craft::ui::shell::TitleBar::new().show_fitted(
         ui,
         |ui, cx| {
             paint_icon(ui);
             crate::menus::menu_bar(app, ui, cx);
         },
         move |ui, _| {
-            Text::new(mode.clone()).role(craft_ui::style::TypeRole::Caption).shade(Shade::Faint).show(ui);
+            Text::new(mode.clone()).role(craft::ui::style::TypeRole::Caption).shade(Shade::Faint).show(ui);
         },
     );
     if bar.close_requested {
@@ -150,7 +150,7 @@ fn paint_icon(ui: &mut Ui) {
         Some(t) => t,
         None => {
             // Decoded once per size; a PNG that doesn't decode leaves the space empty.
-            let t = craft_image_codecs::decode(png).ok().map(|img| {
+            let t = craft::image_codecs::decode(png).ok().map(|img| {
                 let size = [img.width() as usize, img.height() as usize];
                 let rgba = img.to_rgba8();
                 ui.ctx().load_texture("app_icon", egui::ColorImage::from_rgba_unmultiplied(size, &rgba), egui::TextureOptions::LINEAR)

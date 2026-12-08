@@ -2,18 +2,18 @@
 
 use std::ops::RangeInclusive;
 
-use craft_behavior::IconId;
-use craft_ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
-use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
-use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, BodyCx, Entry, MemoProps, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Tracked, Trigger};
-use craft_ui::display::{Divider, Icon, Shade, Text};
-use craft_ui::form::{SliderField, SliderFieldLayout};
-use craft_ui::layout_components::Row;
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::primitives::IconSpec;
-use craft_ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, ToolRail, ToolSlot};
-use craft_ui::runtime::commands::CommandRef;
+use craft::behavior::IconId;
+use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
+use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{Bind, BodyCx, Entry, MemoProps, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Tracked, Trigger};
+use craft::ui::display::{Divider, Icon, Shade, Text};
+use craft::ui::form::{SliderField, SliderFieldLayout};
+use craft::ui::layout_components::Row;
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::primitives::IconSpec;
+use craft::ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, ToolRail, ToolSlot};
+use craft::ui::runtime::commands::CommandRef;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::{FillMode, Tool};
@@ -329,7 +329,7 @@ impl std::hash::Hash for RailTool {
 }
 
 impl MemoProps for RailTool {
-    fn key(&self, key: &mut craft_ui::contract::MemoKey) {
+    fn key(&self, key: &mut craft::ui::contract::MemoKey) {
         key.feed_hash(self.0.id());
     }
 }

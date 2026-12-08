@@ -1,13 +1,13 @@
 //! The Parameters rows of Curvature, Ambient Occlusion, Position and World Space Normals: the global block, the kind's own card, its axes, Use Texture; and the earlier model's ramp
 
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, SideLabel};
-use craft_ui::display::Text;
-use craft_ui::form::Field;
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::pickers::Select;
-use craft_ui::sections::{GateLook, Section};
-use craft_ui::style::DataChannel;
-use craft_ui::value_drag::{Slider, SliderFill};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft::ui::display::Text;
+use craft::ui::form::Field;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::pickers::Select;
+use craft::ui::sections::{GateLook, Section};
+use craft::ui::style::DataChannel;
+use craft::ui::value_drag::{Slider, SliderFill};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{
@@ -37,7 +37,7 @@ fn size_column_id(effect: u64, index: usize) -> egui::Id {
 
 /// The Curvature size column of `effect` the pointer is over or holds, which the preview shows alone
 pub(crate) fn solo_size(ctx: &egui::Context, effect: u64) -> Option<usize> {
-    (0..SIZE_COLUMNS).find(|&index| craft_ui::runtime::pointer::active_part(ctx, size_column_id(effect, index)).is_some())
+    (0..SIZE_COLUMNS).find(|&index| craft::ui::runtime::pointer::active_part(ctx, size_column_id(effect, index)).is_some())
 }
 
 /// Global Invert, then the preview beside Global Blur, Balance and Contrast: what every generator applies to its finished value
@@ -137,7 +137,7 @@ fn curvature_detail_rows(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, detail
             Stack::new().show(ui, |ui, _| {
                 Text::new(format!("{:.2}", *weight)).show(ui);
                 let column =
-                    Slider::new(Bind::given(f64::from(*weight)), 0.0..=1.0).axis(craft_behavior::Axis::Y).label(name).id(size_column_id(id, index)).show(ui);
+                    Slider::new(Bind::given(f64::from(*weight)), 0.0..=1.0).axis(craft::behavior::Axis::Y).label(name).id(size_column_id(id, index)).show(ui);
                 if let Some((value, merge)) = last_edit(&column.events) {
                     *weight = value as f32;
                     edit = edit.or(Some(merge));

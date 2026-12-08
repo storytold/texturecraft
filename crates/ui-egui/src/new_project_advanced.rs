@@ -6,20 +6,20 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use craft_behavior::keyed;
-use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
-use craft_ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, HoldsOk, StackDialog, dialog_id};
-use craft_ui::display::{Elide, Shade, Text};
-use craft_ui::form::{Field, Help};
-use craft_ui::layout_components::Row;
-use craft_ui::list::{List, ListRow};
-use craft_ui::patterns::form_dialogs::FormDialog;
-use craft_ui::pickers::Select;
-use craft_ui::runtime::env::Label;
-use craft_ui::runtime::requests::{PathKind, PathRequest};
-use craft_ui::sections::{HeaderStrength, Section};
+use craft::behavior::keyed;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, HoldsOk, StackDialog, dialog_id};
+use craft::ui::display::{Elide, Shade, Text};
+use craft::ui::form::{Field, Help};
+use craft::ui::layout_components::Row;
+use craft::ui::list::{List, ListRow};
+use craft::ui::patterns::form_dialogs::FormDialog;
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::Label;
+use craft::ui::runtime::requests::{PathKind, PathRequest};
+use craft::ui::sections::{HeaderStrength, Section};
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::NormalFormat;
@@ -604,7 +604,7 @@ fn file_name(path: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn ask_mesh_file(app: &mut TextureCraftApp, opening_id: u64) {
     use crate::file_dialogs::Bound;
-    let request = craft_host::PickRequest::open("newProject.mesh").filter(tr("3D meshes"), &MESH_EXTENSIONS);
+    let request = craft::host::PickRequest::open("newProject.mesh").filter(tr("3D meshes"), &MESH_EXTENSIONS);
     app.ask_file(request, Bound::App, move |app, paths| {
         if let Some(dialog) = dialog_mut(app).filter(|dialog| dialog.opening_id() == opening_id)
             && let Some(path) = paths.first()
@@ -623,7 +623,7 @@ fn ask_mesh_file(app: &mut TextureCraftApp, opening_id: u64) {
 #[cfg(not(target_arch = "wasm32"))]
 fn ask_baked_map_files(app: &mut TextureCraftApp, opening_id: u64) {
     use crate::file_dialogs::Bound;
-    let request = craft_host::PickRequest::open_many("newProject.bakedMaps").filter(tr("Images"), crate::web_files::IMAGE_EXTS);
+    let request = craft::host::PickRequest::open_many("newProject.bakedMaps").filter(tr("Images"), crate::web_files::IMAGE_EXTS);
     app.ask_file(request, Bound::App, move |app, files| {
         if let Some(dialog) = dialog_mut(app).filter(|dialog| dialog.opening_id() == opening_id) {
             add_baked_map_files(&mut dialog.value, files.into_iter().map(|path| path.display().to_string()).collect());

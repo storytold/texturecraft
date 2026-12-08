@@ -4,13 +4,13 @@
 //! how big). Switching to one touches nothing else: not the mode, the zoom, the wireframes, the
 //! windows or the shelf. The layouts persist with `UiState`, so they work in the browser too.
 
-use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
-use craft_ui::dialog::{DialogId, DialogResult, PromptChoice, PromptKind, StackDialog as _, StandardPrompt, dialog_id};
-use craft_ui::form::Field;
-use craft_ui::patterns::form_dialogs::{FormDialog, HostedListManager, ListManagerAction, ListManagerEntry, ListManagerWords};
-use craft_ui::runtime::env::Env;
-use craft_ui::runtime::words::CommonWords;
-use craft_ui::text::TextField;
+use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
+use craft::ui::dialog::{DialogId, DialogResult, PromptChoice, PromptKind, StackDialog as _, StandardPrompt, dialog_id};
+use craft::ui::form::Field;
+use craft::ui::patterns::form_dialogs::{FormDialog, HostedListManager, ListManagerAction, ListManagerEntry, ListManagerWords};
+use craft::ui::runtime::env::Env;
+use craft::ui::runtime::words::CommonWords;
+use craft::ui::text::TextField;
 
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};

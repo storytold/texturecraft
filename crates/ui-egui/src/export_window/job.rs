@@ -81,7 +81,7 @@ pub(crate) fn step(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     // The bar sits in the footer, away from the focus: each written set is announced
     if let Some(job) = &app.ui.export.job {
-        craft_ui::contract::announce(ctx, format!("{:.0}%", progress(job) * 100.0), craft_ui::contract::Politeness::Polite);
+        craft::ui::contract::announce(ctx, format!("{:.0}%", progress(job) * 100.0), craft::ui::contract::Politeness::Polite);
     }
     ctx.request_repaint();
 }

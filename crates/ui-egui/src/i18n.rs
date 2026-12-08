@@ -7,20 +7,20 @@ use std::sync::{LazyLock, OnceLock};
 
 include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
-static I18N: LazyLock<craft_i18n::I18n> = LazyLock::new(|| {
+static I18N: LazyLock<craft::i18n::I18n> = LazyLock::new(|| {
     let offered: Vec<_> = LANGUAGES.iter().map(|l| l.code).collect();
-    let (i18n, problems) = craft_i18n::I18n::new(CRAFT_I18N, &offered);
+    let (i18n, problems) = craft::i18n::I18n::new(CRAFT_I18N, &offered);
     for problem in problems {
         log::warn!("translation catalog: {problem}");
     }
     i18n
 });
 
-static SHARED_LANGUAGES: OnceLock<[craft_i18n::Lang; COUNT]> = OnceLock::new();
+static SHARED_LANGUAGES: OnceLock<[craft::i18n::Lang; COUNT]> = OnceLock::new();
 
 /// Resolve the fixed picker codes once; hot text lookups only load the cached language handle.
-fn shared_languages() -> &'static [craft_i18n::Lang; COUNT] {
-    SHARED_LANGUAGES.get_or_init(|| LANGUAGES.each_ref().map(|l| I18N.from_code(l.code).unwrap_or(craft_i18n::Lang::EN)))
+fn shared_languages() -> &'static [craft::i18n::Lang; COUNT] {
+    SHARED_LANGUAGES.get_or_init(|| LANGUAGES.each_ref().map(|l| I18N.from_code(l.code).unwrap_or(craft::i18n::Lang::EN)))
 }
 
 /// Whether this build embeds a catalog for a supported language.
@@ -126,7 +126,7 @@ pub fn current() -> &'static Language {
 
 /// `text` in the current language (unchanged when it has no translation).
 pub fn tr(text: &str) -> &str {
-    let lang = shared_languages().get(CURRENT.get()).copied().unwrap_or(craft_i18n::Lang::EN);
+    let lang = shared_languages().get(CURRENT.get()).copied().unwrap_or(craft::i18n::Lang::EN);
     I18N.t(lang, text)
 }
 
@@ -140,7 +140,7 @@ pub const fn n_(text: &'static str) -> &'static str {
 pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
     let values: Vec<_> = args.iter().map(|(name, value)| (*name, value.to_string())).collect();
     let args: Vec<_> = values.iter().map(|(name, value)| (*name, value.as_str())).collect();
-    craft_i18n::fmt(tr(template), &args)
+    craft::i18n::fmt(tr(template), &args)
 }
 
 /// An undo step's label in the current language. A label with a layer name, path number or
@@ -153,7 +153,7 @@ pub fn tr_history(label: &str) -> String {
 /// [`tr_history`] with its own lookup `translate`
 fn tr_history_with(label: &str, translate: impl Fn(&str) -> String) -> String {
     match history_template(label) {
-        Some((template, name, value)) => craft_i18n::fmt(&translate(template), &[(name, value)]),
+        Some((template, name, value)) => craft::i18n::fmt(&translate(template), &[(name, value)]),
         None => translate(label),
     }
 }

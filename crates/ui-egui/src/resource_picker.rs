@@ -4,17 +4,17 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use craft_behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
-use craft_i18n::matcher::Matcher;
-use craft_theme::Srgba;
-use craft_theme::variant::Tone;
-use craft_ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
-use craft_ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
-use craft_ui::primitives::{ContentPainterCx, WellFill};
-use craft_ui::runtime::env::{Env, Label};
-use craft_ui::runtime::memory::with_session;
-use craft_ui::tabs::{Tab as TabItem, TabKind, TabStrip};
-use craft_ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, TileBadge};
+use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
+use craft::i18n::matcher::Matcher;
+use craft::theme::Srgba;
+use craft::theme::variant::Tone;
+use craft::ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
+use craft::ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
+use craft::ui::primitives::{ContentPainterCx, WellFill};
+use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::memory::with_session;
+use craft::ui::tabs::{Tab as TabItem, TabKind, TabStrip};
+use craft::ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, TileBadge};
 use egui::{CornerRadius, Rect, Ui};
 
 use crate::i18n::tr;
@@ -58,7 +58,7 @@ impl<K: MemoProps> MemoProps for RowKey<K> {
 struct ResourcePickerMemory<K> {
     tab: Option<usize>,
     open: bool,
-    state: craft_ui::patterns::presets::PresetState<RowKey<K>>,
+    state: craft::ui::patterns::presets::PresetState<RowKey<K>>,
 }
 
 impl<K> Default for ResourcePickerMemory<K> {

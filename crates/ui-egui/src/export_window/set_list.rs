@@ -1,15 +1,15 @@
 //! The texture set list on the SETTINGS tab: its menu (check, uncheck or invert every set), then
 //! Global settings and one row per texture set, each with its export tick.
 
-use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
-use craft_ui::buttons::{IconButton, PopupMark};
-use craft_ui::contract::{
+use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
+use craft::ui::buttons::{IconButton, PopupMark};
+use craft::ui::contract::{
     Bind, CollectionEvent, ColumnSpec, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction, ToggleColumn,
     Trigger,
 };
-use craft_ui::list::{List, ListRow, RowInk, ToggleCell, ToggleState};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::runtime::env::Label;
+use craft::ui::list::{List, ListRow, RowInk, ToggleCell, ToggleState};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::env::Label;
 use egui::Ui;
 
 use crate::TextureCraftApp;

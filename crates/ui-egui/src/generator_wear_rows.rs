@@ -1,7 +1,7 @@
 //! The Parameters rows of the wear kinds and the Light generator, and the Micro Details rows they share with Curvature and Ambient Occlusion
 
-use craft_ui::contract::{Bind, ShowContainer as _};
-use craft_ui::sections::{GateLook, Section};
+use craft::ui::contract::{Bind, ShowContainer as _};
+use craft::ui::sections::{GateLook, Section};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{Generator, GeneratorKind, LayerId, LightParameters, MicroCurvatureType, MicroDetails, WearParameters};

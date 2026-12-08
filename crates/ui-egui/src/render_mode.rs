@@ -12,20 +12,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::sync::{Mutex, PoisonError};
 
-use craft_theme::variant::Tone;
-use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, BodyCx, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::{Progress, Shade, Text};
-use craft_ui::form::Field;
-use craft_ui::layout::Placed;
-use craft_ui::primitives::{Draw, HAlign, PaintShape, TextRun};
+use craft::theme::variant::Tone;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, BodyCx, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::{Progress, Shade, Text};
+use craft::ui::form::Field;
+use craft::ui::layout::Placed;
+use craft::ui::primitives::{Draw, HAlign, PaintShape, TextRun};
 // PLAN: assumed `pass_elapsed(ctx: &egui::Context) -> f64` (seconds since the viewport's previous pass, 0 on a frame's later passes), from controls-w4's ui-contract runtime/frame.rs
-use craft_ui::runtime::frame::pass_elapsed;
+use craft::ui::runtime::frame::pass_elapsed;
 // PLAN: assumed path of `SurfaceKind`
-use craft_ui::sections::GroupBox;
-use craft_ui::style::SurfaceKind;
-use craft_ui::text::NumberField;
+use craft::ui::sections::GroupBox;
+use craft::ui::style::SurfaceKind;
+use craft::ui::text::NumberField;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use egui::{Color32, ColorImage, CornerRadius, Rect, TextureHandle, TextureOptions, Ui};
 use texturecraft_engine::compose::{Composite, ImageRes};
@@ -1201,8 +1201,8 @@ pub(crate) fn apply_card(app: &mut TextureCraftApp, edit: CardEdit) {
 
 /// Unmultiplied RGBA pixels of a render as PNG bytes; `None` when the encoder fails.
 fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-    let image = craft_image_codecs::Image::from_u8(width, height, craft_image_codecs::ChannelLayout::Rgba, rgba.to_vec()).ok()?;
-    craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &Default::default()).ok()
+    let image = craft::image_codecs::Image::from_u8(width, height, craft::image_codecs::ChannelLayout::Rgba, rgba.to_vec()).ok()?;
+    craft::image_codecs::encode(&image, craft::image_codecs::Format::Png, &Default::default()).ok()
 }
 
 /// Save the shown render as PNG.
@@ -1216,7 +1216,7 @@ fn save(app: &mut TextureCraftApp, png: Option<Vec<u8>>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         use crate::file_dialogs::Bound;
-        let request = craft_host::PickRequest::save("render").filter(tr("PNG image"), &["png"]).file_name(name);
+        let request = craft::host::PickRequest::save("render").filter(tr("PNG image"), &["png"]).file_name(name);
         app.ask_file(request, Bound::App, move |app, paths| {
             let Some(path) = paths.first() else { return };
             match std::fs::write(path, &png) {

@@ -73,7 +73,7 @@ fn the_view_shows_each_map_as_it_lands_and_the_previous_mode_comes_back() {
 
 #[test]
 fn cancelling_before_a_map_finishes_restores_the_view_and_leaves_the_document_alone() {
-    use craft_host::queue::Priority;
+    use craft::host::queue::Priority;
     use std::sync::{Arc, atomic::Ordering, mpsc};
     use texturecraft_engine::bake::Progress;
     use texturecraft_ui_egui::RunningBake;
@@ -142,7 +142,7 @@ fn the_painting_message_is_a_translated_key() {
 
 #[test]
 fn a_ready_result_waits_for_the_map_stream_to_close() {
-    use craft_host::queue::Priority;
+    use craft::host::queue::Priority;
     use std::sync::{Arc, atomic::AtomicUsize, mpsc};
     use texturecraft_engine::bake::Progress;
     use texturecraft_ui_egui::{BakeJob, RunningBake};

@@ -1,12 +1,12 @@
 //! Move on model: hold the preview square and drag to slide the selected fill's projection, with Shift or the right button held to turn it, and turn the wheel to scale it. The pad holds the pointer while it lasts (hidden, no screen edge stops it, back where the press began when let go). Letting go ends it, as one undo step; the 3D view keeps its own drags and wheel
 
-use craft_behavior::{Buttons, GesturePhase, IconId};
-use craft_ui::buttons::Button;
-use craft_ui::canvas::CanvasSpace;
-use craft_ui::contract::{Props as _, Show as _};
-use craft_ui::display::Picture;
-use craft_ui::list::ThumbAspect;
-use craft_ui::runtime::pointer;
+use craft::behavior::{Buttons, GesturePhase, IconId};
+use craft::ui::buttons::Button;
+use craft::ui::canvas::CanvasSpace;
+use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::display::Picture;
+use craft::ui::list::ThumbAspect;
+use craft::ui::runtime::pointer;
 use egui::{Pos2, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::StackTarget;

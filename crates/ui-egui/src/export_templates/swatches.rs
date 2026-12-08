@@ -6,15 +6,15 @@ use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
-use craft_ui::choice::{CellMarks, Swatch, SwatchFill};
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::display::{Divider, Picture, PictureSize, Shade, Text};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::{ThumbAspect, ThumbSize};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::sections::DropAction;
-use craft_ui::style::TypeRole;
-use craft_ui::text::NumberField;
+use craft::ui::choice::{CellMarks, Swatch, SwatchFill};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::display::{Divider, Picture, PictureSize, Shade, Text};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::{ThumbAspect, ThumbSize};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::sections::DropAction;
+use craft::ui::style::TypeRole;
+use craft::ui::text::NumberField;
 use egui::{Response, Ui};
 use texturecraft_engine::formats::{Dest, MapSpec, SourceRef};
 

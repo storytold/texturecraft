@@ -4,7 +4,7 @@ use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::Channel;
 
-use craft_ui::runtime::env::Label;
+use craft::ui::runtime::env::Label;
 
 use crate::TextureCraftApp;
 use crate::channel_pills::{PillCaption, channel_pills, pill_name};

@@ -301,7 +301,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::docking::{Dock, Panel, default_workspace, permissions};
     use crate::uv_view::SavedUvView;
-    use craft_behavior::dock::{Action, DockPlacement};
+    use craft::behavior::dock::{Action, DockPlacement};
 
     /// Save `ui` and load it back, as closing and reopening the app does
     pub(crate) fn restart(ui: &UiState) -> UiState {

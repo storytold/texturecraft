@@ -1,10 +1,10 @@
 //! The colour filters' rows: Color Balance, Color Correct and HSL.
 
-use craft_ui::contract::{Show as _, SideLabel};
-use craft_ui::display::Text;
-use craft_ui::form::Field;
-use craft_ui::style::DataChannel;
-use craft_ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
+use craft::ui::contract::{Show as _, SideLabel};
+use craft::ui::display::Text;
+use craft::ui::form::Field;
+use craft::ui::style::DataChannel;
+use craft::ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
 use egui::{TextStyle, TextWrapMode, Ui, WidgetText};
 use serde_json::json;
 use texturecraft_engine::core::Filter;

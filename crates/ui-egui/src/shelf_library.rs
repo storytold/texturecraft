@@ -2,18 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
+use craft::behavior::cursor::IconId;
 use craft::behavior::{ColumnWidth, Selection, keyed};
+use craft::i18n::matcher::Matcher;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{Bind, CollectionEvent, ColumnKey, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::contract::{ListDrag, request_rename};
-use craft_behavior::cursor::IconId;
-use craft_i18n::matcher::Matcher;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, CollectionEvent, ColumnKey, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
-use craft_ui::display::{Shade, Text};
-use craft_ui::list::{List, ListRow};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::runtime::env::Label;
-use craft_ui::sections::Section;
-use craft_ui::text::TextField;
+use craft::ui::display::{Shade, Text};
+use craft::ui::list::{List, ListRow};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::Section;
+use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::formats::mcmat::MCMAT_EXT;
@@ -22,7 +22,7 @@ use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
 use crate::shelf::{Asset, ShelfDrag, apply, matches};
 
-// PLAN: assumed module paths `craft_ui::{list, menu, buttons, display, text}` and `craft_i18n::matcher::Matcher`; `CollectionResponse::menu: Option<K>` is the row whose context menu is open; `request_rename(ctx, list, &key)` asks the list to rename a row; `CollectionEvent::Rename(edit)` with `edit.value() -> Option<&Rename<K>>`. The brush-name draft lives in egui memory because `TextField` has no kept binding I could read back here.
+// PLAN: assumed module paths `craft::ui::{list, menu, buttons, display, text}` and `craft::i18n::matcher::Matcher`; `CollectionResponse::menu: Option<K>` is the row whose context menu is open; `request_rename(ctx, list, &key)` asks the list to rename a row; `CollectionEvent::Rename(edit)` with `edit.value() -> Option<&Rename<K>>`. The brush-name draft lives in egui memory because `TextField` has no kept binding I could read back here.
 
 /// The name of a saved material whose file has no usable stem
 const SAVED_MATERIAL_NAME: &str = "material";

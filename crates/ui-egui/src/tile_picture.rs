@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use craft_behavior::IconId;
-use craft_ui::contract::{MemoKey, MemoProps};
+use craft::behavior::IconId;
+use craft::ui::contract::{MemoKey, MemoProps};
 use egui::Color32;
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::core::{GeneratorKind, ProceduralKind};

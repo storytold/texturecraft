@@ -1,7 +1,7 @@
 //! The app's saved look settings (brightness and accent) and their mapping onto the framework's themes. Colours,
 //! sizes and the rest of the style come from the framework's tokens; nothing here paints.
 
-use craft_theme::{AccentSeeds, Mode, Rgba, ThemeId};
+use craft::theme::{AccentSeeds, Mode, Rgba, ThemeId};
 use egui::{Color32, FontFamily, FontId};
 use serde::{Deserialize, Serialize};
 
@@ -111,7 +111,7 @@ impl Accent {
 
 /// Interface text in the semibold weight: headings and window titles.
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()))
+    FontId::new(size, FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()))
 }
 
 /// An axis arrow's shaft as the symmetry manipulator and the projection gizmos draw it: its width, the dark halo under it and the halo's extra width (points at the default size)

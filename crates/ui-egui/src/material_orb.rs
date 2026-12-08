@@ -6,8 +6,8 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use craft_ui::display::Picture;
-use craft_ui::runtime::env::Label;
+use craft::ui::display::Picture;
+use craft::ui::runtime::env::Label;
 use egui::{Color32, ColorImage};
 use rayon::prelude::*;
 use texturecraft_engine::core::{Channel, DIELECTRIC_REFLECTANCE};

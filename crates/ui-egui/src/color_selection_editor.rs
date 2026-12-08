@@ -3,19 +3,19 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
+use craft::behavior::{EditEvent, EditEvents, IconId};
 use craft::color_ui::ui::TrackRamp;
-use craft_behavior::{EditEvent, EditEvents, IconId};
-use craft_theme::Srgba;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::Text;
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
-use craft_ui::list::{ListRow, RowEvent, ThumbSize, TrailingFace, TrailingPart};
-use craft_ui::pickers::Select;
-use craft_ui::primitives::{FacePaint, IconSpec};
-use craft_ui::runtime::env::Label;
-use craft_ui::sections::Section;
-use craft_ui::value_drag::TrackFace;
+use craft::theme::Srgba;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::Text;
+use craft::ui::form::{Field, SliderField, SliderFieldLayout};
+use craft::ui::list::{ListRow, RowEvent, ThumbSize, TrailingFace, TrailingPart};
+use craft::ui::pickers::Select;
+use craft::ui::primitives::{FacePaint, IconSpec};
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::Section;
+use craft::ui::value_drag::TrackFace;
 use egui::{Color32, Ui};
 use serde_json::json;
 use texturecraft_engine::Session;
@@ -165,7 +165,7 @@ fn color_row(ui: &mut Ui, color: [f32; 3], repicking: bool) -> Option<RowAction>
 
 /// The ID Mask slot: a Card picker over the project's textures, its clear part and an image dropped on it; whether an ID map is there to pick colors from
 fn id_mask_slot(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId, selection: &ColorSelection) -> bool {
-    use craft_ui::sections::DropAction;
+    use craft::ui::sections::DropAction;
 
     let id = effect.0;
     let ctx = ui.ctx().clone();
@@ -195,7 +195,7 @@ fn id_mask_slot(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId, selecti
     };
     let shown = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
         resource_picker::show(ui, tr("ID Mask"), Bind::given(current.clone()), &tabs, &app.thumbs, |picker| {
-            let picker = picker.field(craft_ui::patterns::presets::PickerField::Card).detail(line.clone());
+            let picker = picker.field(craft::ui::patterns::presets::PickerField::Card).detail(line.clone());
             let picker = if clearable { picker.clear_part(tr("Clear")) } else { picker };
             match face.clone() {
                 Some(face) => picker.value_face(face),

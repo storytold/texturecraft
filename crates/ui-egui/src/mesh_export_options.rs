@@ -1,13 +1,13 @@
 //! File > Export Mesh asks for the mesh export options first; Export then leads to the file choice
 
-use craft_behavior::IconId;
-use craft_ui::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui::dialog::Dialog;
-use craft_ui::display::Icon;
-use craft_ui::form::Field;
-use craft_ui::primitives::IconSpec;
-use craft_ui::sections::{DialogRole, FooterButton};
+use craft::behavior::IconId;
+use craft::ui::choice::{Checkbox, Radio, RadioGroup};
+use craft::ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::dialog::Dialog;
+use craft::ui::display::Icon;
+use craft::ui::form::Field;
+use craft::ui::primitives::IconSpec;
+use craft::ui::sections::{DialogRole, FooterButton};
 use egui::Ui;
 
 use crate::TextureCraftApp;

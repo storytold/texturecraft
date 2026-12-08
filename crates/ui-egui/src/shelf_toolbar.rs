@@ -1,8 +1,8 @@
 //! The shelf's footer: the side pane toggles at the start; import, new panel, reset query and refresh at the end
 
-use craft_behavior::cursor::IconId;
-use craft_ui::contract::PopupKind;
-use craft_ui::sections::{FooterAction, FooterBar};
+use craft::behavior::cursor::IconId;
+use craft::ui::contract::PopupKind;
+use craft::ui::sections::{FooterAction, FooterBar};
 use egui::Ui;
 use egui_phosphor::regular as ic;
 
@@ -10,7 +10,7 @@ use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::shelf_query::ShelfQuery;
 
-// PLAN: assumed `FooterOutput::responses: Vec<Response>` in action order and `PopupKind` exported from `craft_ui::contract`. The Refresh flag is kept in egui's memory under the footer ui's id because this function receives no `cx`.
+// PLAN: assumed `FooterOutput::responses: Vec<Response>` in action order and `PopupKind` exported from `craft::ui::contract`. The Refresh flag is kept in egui's memory under the footer ui's id because this function receives no `cx`.
 
 /// The footer actions, in order: Saved searches and Filter by path sit at the start, the rest at the end
 const REFRESH: usize = 5;

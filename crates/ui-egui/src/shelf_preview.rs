@@ -204,7 +204,7 @@ pub(crate) fn settings_hash(generator: &Generator, images: &[(String, Arc<ImageR
 
 #[cfg(test)]
 mod tests {
-    use craft_ui::primitives::{ThumbRequest, ThumbSource};
+    use craft::ui::primitives::{ThumbRequest, ThumbSource};
     use texturecraft_engine::core::TextureLayer;
 
     use super::*;

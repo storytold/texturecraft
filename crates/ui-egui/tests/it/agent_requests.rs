@@ -132,10 +132,10 @@ fn an_agent_cannot_turn_on_its_own_consent() {
     let scope = scope(&folder);
     let mut h = harness(false);
     let ctx = h.ctx.clone();
-    let saved = craft_control::agents::AgentSettings::default();
+    let saved = craft::control::agents::AgentSettings::default();
     write_settings(&settings_dir, &saved, false).unwrap();
     let save_dir = settings_dir.to_path_buf();
-    let switch = craft_control::agents::AgentSwitch::fixed(false, false);
+    let switch = craft::control::agents::AgentSwitch::fixed(false, false);
     let agents = texturecraft_ui_egui::agents::Agents::new(
         Some(settings_dir.to_path_buf()),
         "TextureCraft test".into(),

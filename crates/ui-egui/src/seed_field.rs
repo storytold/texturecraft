@@ -1,11 +1,11 @@
 //! A procedural's seed: a whole-number field with a Random button
 
-use craft_behavior::IconId;
-use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, SideLabel};
-use craft_ui::form::Field;
-use craft_ui::runtime::env::Label;
-use craft_ui::text::NumberField;
+use craft::behavior::IconId;
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft::ui::form::Field;
+use craft::ui::runtime::env::Label;
+use craft::ui::text::NumberField;
 use egui::Ui;
 use texturecraft_engine::folder_cmds::next_seed;
 

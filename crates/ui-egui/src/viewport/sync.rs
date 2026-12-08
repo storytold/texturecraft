@@ -3,10 +3,10 @@
 
 use std::sync::Mutex;
 
-use craft_ui::canvas::CanvasSpace;
-use craft_ui::primitives::PaintSlot;
-use craft_ui::runtime::env::Env;
-use craft_ui::runtime::frame;
+use craft::ui::canvas::CanvasSpace;
+use craft::ui::primitives::PaintSlot;
+use craft::ui::runtime::env::Env;
+use craft::ui::runtime::frame;
 use eframe::egui_wgpu::Callback;
 use egui::{Rect, Ui};
 use texturecraft_engine::core::BakedMap;

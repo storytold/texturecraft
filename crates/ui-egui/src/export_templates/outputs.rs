@@ -4,22 +4,22 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, IconId, keyed};
-use craft_theme::variant::Tone;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{
+use craft::behavior::{ColumnKey, ColumnWidth, EditEvent, IconId, keyed};
+use craft::theme::variant::Tone;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{
     Bind, BodyCx, CollectionEvent, ColumnSpec, DragScope, Entry, Inner, Props as _, ReorderKeys, ReorderRule, SelectMode, Show as _, ShowCollection as _,
     ShowContainer as _, Sizing, TooltipSpec, Trigger,
 };
-use craft_ui::display::{Elide, Icon, Shade, Text};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::{List, ListRow};
-use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::notices::Notice;
-use craft_ui::pickers::{Select, SelectLook};
-use craft_ui::primitives::IconSpec;
-use craft_ui::style::TypeRole;
-use craft_ui::text::TextField;
+use craft::ui::display::{Elide, Icon, Shade, Text};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::{List, ListRow};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::notices::Notice;
+use craft::ui::pickers::{Select, SelectLook};
+use craft::ui::primitives::IconSpec;
+use craft::ui::style::TypeRole;
+use craft::ui::text::TextField;
 use egui::Ui;
 use texturecraft_engine::formats::export::FILE_TOKENS;
 use texturecraft_engine::formats::{FileFormat, MapSpec};
@@ -259,7 +259,7 @@ fn cards(
             let name_field = TextField::new(trf("File name of output {number}", &[("number", &number)]), Bind::given(file.clone()))
                 .elide(Elide::Start)
                 .tooltip(TooltipSpec::new(tip));
-            let name_edit = move |shown: craft_ui::contract::EditResponse<String>| {
+            let name_edit = move |shown: craft::ui::contract::EditResponse<String>| {
                 // Every typed value reaches the draft, so the count line and a save never wait for Enter or blur
                 let Some(typed) = shown.events.value() else { return };
                 if let Some(map) = maps_ref.borrow_mut().get_mut(index)

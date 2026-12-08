@@ -32,12 +32,12 @@ fn customize(harness: &mut Harness<'_, TextureCraftApp>) {
 /// The notice cards on screen as `(text, is_error, is_sticky)`. This binary cannot use the helper of `tests/it`.
 /// The notice centre puts a posted notice's text in the card's title and leaves the message empty.
 fn cards(harness: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool, bool)> {
-    craft_ui::runtime::toast::snapshot(&harness.ctx)
+    craft::ui::runtime::toast::snapshot(&harness.ctx)
         .into_iter()
         .map(|(_, card)| {
             let toast = &card.toast;
             let text = toast.title.as_ref().map(|title| title.as_str()).filter(|text| !text.is_empty()).unwrap_or_else(|| toast.message.as_str());
-            (text.to_string(), toast.tone == craft_theme::variant::Tone::Bad, toast.timeout.is_none())
+            (text.to_string(), toast.tone == craft::theme::variant::Tone::Bad, toast.timeout.is_none())
         })
         .collect()
 }

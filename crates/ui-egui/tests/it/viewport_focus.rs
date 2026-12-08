@@ -1,8 +1,8 @@
 //! The 3D and 2D views as canvases: Tab on one hides and shows the UI, and the keys of the viewport work with a view
 //! focused as with nothing focused.
 
-use craft_ui::dialog::StandardPrompt;
-use craft_ui::shell::chrome_state;
+use craft::ui::dialog::StandardPrompt;
+use craft::ui::shell::chrome_state;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Role, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};

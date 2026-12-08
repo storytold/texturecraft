@@ -4,14 +4,14 @@
 //! Maps dragged from the Input maps, Mesh maps and Converted maps panes onto an output map's
 //! channel swatches fill its channels.
 
-use craft_host::PickRequest;
-use craft_theme::Srgba;
-use craft_ui::contract::{Entry, Props as _, Show as _, ShowContainer as _, Sizing, request_rename};
-use craft_ui::display::Divider;
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::runtime::commands::CommandScope;
-use craft_ui::style::DataChannel;
-use craft_ui::tabs::StripEnd;
+use craft::host::PickRequest;
+use craft::theme::Srgba;
+use craft::ui::contract::{Entry, Props as _, Show as _, ShowContainer as _, Sizing, request_rename};
+use craft::ui::display::Divider;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::runtime::commands::CommandScope;
+use craft::ui::style::DataChannel;
+use craft::ui::tabs::StripEnd;
 use egui::Ui;
 use egui_phosphor::regular as ic;
 use serde_json::{Value, json};

@@ -31,11 +31,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
-use craft_automation::screenshot::{ScreenshotForm, ScreenshotParams, settle_ms};
-use craft_automation::{ControlChannel, ControlRequest, Reply};
-use craft_ui::dialog::DialogHost;
-use craft_ui::runtime::motion;
-use craft_ui::runtime::windows::WindowHost;
+use craft::automation::screenshot::{ScreenshotForm, ScreenshotParams, settle_ms};
+use craft::automation::{ControlChannel, ControlRequest, Reply};
+use craft::ui::dialog::DialogHost;
+use craft::ui::runtime::motion;
+use craft::ui::runtime::windows::WindowHost;
 use egui::ViewportId;
 use serde_json::{Value, json};
 
@@ -194,14 +194,14 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
 
     let host = WindowHost::of(ctx);
     // TextureCraft's canvases take no document coordinates: requests place input in window points.
-    if let Some(queued) = craft_automation::synthetic::input_method(method, params, &host, ViewportId::ROOT, &|_, _| None) {
+    if let Some(queued) = craft::automation::synthetic::input_method(method, params, &host, ViewportId::ROOT, &|_, _| None) {
         return match queued {
             Ok(()) => Reply::AfterInput,
             Err(e) => Reply::from_result(Err(e)),
         };
     }
 
-    if let Some(reply) = craft_automation::dialogs::dialog_reply(&mut app.framework_dialogs, ctx, method, params) {
+    if let Some(reply) = craft::automation::dialogs::dialog_reply(&mut app.framework_dialogs, ctx, method, params) {
         return reply;
     }
 
@@ -218,7 +218,7 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
                 Err(e) => Reply::from_result(Err(e)),
             };
         }
-        craft_automation::protocol::ACCESS_TREE_METHOD => return Reply::access_tree(),
+        craft::automation::protocol::ACCESS_TREE_METHOD => return Reply::access_tree(),
         _ => {}
     }
 
@@ -521,16 +521,16 @@ fn update_status(app: &mut TextureCraftApp, ctx: &egui::Context, params: &Value)
     }
 
     let version = params.get("version").and_then(Value::as_str).unwrap_or("99.0.0").to_owned();
-    let source: craft_update::updater::CheckSource = std::sync::Arc::new(move || match status.as_str() {
-        "available" => Ok(Some(craft_update::Release {
+    let source: craft::update::updater::CheckSource = std::sync::Arc::new(move || match status.as_str() {
+        "available" => Ok(Some(craft::update::Release {
             tag: format!("v{version}"),
-            version: craft_update::parse_version(&version),
+            version: craft::update::parse_version(&version),
             name: format!("TextureCraft {version}"),
             html_url: format!("https://github.com/{}/releases/tag/v{version}", crate::UPDATE_APP.repo),
             ..Default::default()
         })),
         "none" => Ok(None),
-        _ => Err(craft_update::CheckError::Failed("the check failed (set through automation)".into())),
+        _ => Err(craft::update::CheckError::Failed("the check failed (set through automation)".into())),
     });
     // PLAN: chrome-w15 adds `updates_ui::check_with_source(app, ctx, source)`: the updater is private to updates_ui.rs; it replaces the updater's source (`Updater::with_source`) and requests a check.
     crate::updates_ui::check_with_source(app, ctx, source);
@@ -600,10 +600,10 @@ fn pending_pick(app: &TextureCraftApp) -> Value {
     app.framework_host.files().pending_pick().map_or(Value::Null, |pick| {
         let request = &pick.request;
         let kind = match request.kind {
-            craft_host::PickKind::Open => "open",
-            craft_host::PickKind::OpenMany => "openMany",
-            craft_host::PickKind::Folder => "folder",
-            craft_host::PickKind::Save => "save",
+            craft::host::PickKind::Open => "open",
+            craft::host::PickKind::OpenMany => "openMany",
+            craft::host::PickKind::Folder => "folder",
+            craft::host::PickKind::Save => "save",
         };
         json!({
             "kind": kind,
@@ -629,34 +629,34 @@ fn dock_state(_: &TextureCraftApp) -> Value {
 /// The library's methods that answer at once, on the app's dialogs, notices, preferences window,
 /// file service, dock and window; `None` for a method none of them has.
 fn library_method(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, params: &Value) -> Option<Result<Value, String>> {
-    if let Some(done) = craft_automation::dialogs::dialog_method(&mut app.framework_dialogs, ctx, method, params) {
+    if let Some(done) = craft::automation::dialogs::dialog_method(&mut app.framework_dialogs, ctx, method, params) {
         return Some(done);
     }
 
-    if let Some(done) = craft_automation::notices::notice_method(app.notices.center(), ctx, method, params) {
+    if let Some(done) = craft::automation::notices::notice_method(app.notices.center(), ctx, method, params) {
         return Some(done);
     }
 
     // PLAN: chrome-w10 adds `settings_window::page_ids() -> Vec<&'static str>`, the page ids its `PreferencesModel::pages` lists (ch.F14 needs them).
     if let Some(done) =
-        craft_automation::preferences::preferences_method(&mut app.ui.windows.settings_state, &crate::settings_window::page_ids(), method, params)
+        craft::automation::preferences::preferences_method(&mut app.ui.windows.settings_state, &crate::settings_window::page_ids(), method, params)
     {
         return Some(done);
     }
 
     // PLAN: on the web `pick_method` answers with paths only (`Picked::Paths`); an answer that carries contents for `ask_contents` (L-14) needs that form in craft-automation files.rs.
-    if let Some(done) = craft_automation::files::pick_method(app.framework_host.files(), method, params) {
+    if let Some(done) = craft::automation::files::pick_method(app.framework_host.files(), method, params) {
         return Some(done);
     }
 
     let host = WindowHost::of(ctx);
-    if let Some(done) = craft_automation::access::access_method(method, params, &host, ViewportId::ROOT) {
+    if let Some(done) = craft::automation::access::access_method(method, params, &host, ViewportId::ROOT) {
         return Some(done);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Some(done) = craft_automation::window::window_method(&host, ViewportId::ROOT, method, params) {
+        if let Some(done) = craft::automation::window::window_method(&host, ViewportId::ROOT, method, params) {
             return Some(done);
         }
 
@@ -750,7 +750,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
         "session.inspect" => ok(texturecraft_engine::inspect::session(&app.session)),
         "ui.inspect" => {
             let viewport = app.viewport_rect;
-            let widgets = craft_automation::access::inspect(&WindowHost::of(ctx), ViewportId::ROOT, params).ok();
+            let widgets = craft::automation::access::inspect(&WindowHost::of(ctx), ViewportId::ROOT, params).ok();
             ok(json!({
                 "state": app.ui,
                 "viewport": [viewport.min.x, viewport.min.y, viewport.width(), viewport.height()],
@@ -764,7 +764,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "banner": app.banner.map(crate::Banner::key),
                 "screenPick": app.screen_pick.armed(),
                 "pick": pending_pick(app),
-                "dialogs": craft_automation::dialogs::inspect(&app.framework_dialogs),
+                "dialogs": craft::automation::dialogs::inspect(&app.framework_dialogs),
                 "dock": dock_state(app),
                 "widgets": widgets,
                 "render": {"samples": app.render.samples(), "maxSamples": app.ui.render.max_samples, "gpu": app.render.on_gpu()},
@@ -929,7 +929,7 @@ pub fn screenshot(app: &TextureCraftApp, view: u64) -> Option<(u32, u32, Vec<u8>
     let renderer = rs.renderer.read();
     let gpu = renderer.callback_resources.get::<crate::gpu::GpuState>()?;
     let (w, h, rgba) = gpu.renderer.read_view(&rs.device, &rs.queue, view)?;
-    let png = craft_automation::screenshot::encode_png(w as usize, h as usize, &rgba).ok()?;
+    let png = craft::automation::screenshot::encode_png(w as usize, h as usize, &rgba).ok()?;
     Some((w, h, png))
 }
 

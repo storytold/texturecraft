@@ -3,12 +3,12 @@
 //! The 2D view asks the host for a painted brush cursor ([`BrushCursor`]) in texels; the 3D view hides the pointer
 //! over the model and draws the outline projected onto the surface itself ([`paint`]), as the stamp lies there.
 
-use craft_behavior::kurbo::Point;
-use craft_behavior::{CanvasView, Cursor, CursorIcon, PaintedCursor};
-use craft_ui::canvas::{CanvasSpace, ToolContext};
-use craft_ui::canvas_controls::brush::{BrushCursor, BrushCursorOptions, BrushTip, BrushTipOutline, PaintingCursor, SourceMarker, TipRings};
-use craft_ui::contract::Show as _;
-use craft_ui::primitives::{Draw, PaintShape, StrokeWidth};
+use craft::behavior::kurbo::Point;
+use craft::behavior::{CanvasView, Cursor, CursorIcon, PaintedCursor};
+use craft::ui::canvas::{CanvasSpace, ToolContext};
+use craft::ui::canvas_controls::brush::{BrushCursor, BrushCursorOptions, BrushTip, BrushTipOutline, PaintingCursor, SourceMarker, TipRings};
+use craft::ui::contract::Show as _;
+use craft::ui::primitives::{Draw, PaintShape, StrokeWidth};
 use egui::{Pos2, Rect, Ui};
 use texturecraft_engine::Tool;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};

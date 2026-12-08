@@ -1,7 +1,7 @@
 //! The 2D view's pointer while painting: the brush outline where a brush can paint, the normal pointer where it
 //! cannot, and the footprint a light pen paints.
 
-use craft_behavior::{Cursor, PaintedCursor};
+use craft::behavior::{Cursor, PaintedCursor};
 use egui::{CursorIcon, Event, TouchDeviceId, TouchId, TouchPhase};
 use egui_kittest::Harness;
 use serde_json::json;
@@ -52,7 +52,7 @@ fn unavailable_paint_tool_keeps_the_pointer_and_hides_the_2d_brush_outline() {
 /// The radius, in screen points, of the brush outline the last pass asked the host to draw for the pointer: the
 /// circle of a round tip or half the wider side of a shaped tip's rings; `None` when the pass asked for no outline.
 fn outline_radius(harness: &Harness<'_, TextureCraftApp>) -> Option<f32> {
-    match craft_ui::runtime::cursor::current(&harness.ctx)? {
+    match craft::ui::runtime::cursor::current(&harness.ctx)? {
         Cursor::Painted(PaintedCursor::Circle { radius, .. }) => Some(radius),
         Cursor::Painted(PaintedCursor::Outline { rings, .. }) => {
             let points = rings.iter().flatten();

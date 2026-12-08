@@ -8,8 +8,8 @@
 use std::hash::Hash;
 use std::sync::Arc;
 
-use craft_host::queue::{JobQueue, QueueOptions};
-use craft_host::{Jobs, Wake};
+use craft::host::queue::{JobQueue, QueueOptions};
+use craft::host::{Jobs, Wake};
 
 /// Jobs run on a lane of their own on native; wasm32 has no threads, so its queues have no lanes and [`take`] runs
 /// their work inline.
@@ -76,8 +76,8 @@ pub(crate) fn drop_key<K: Clone + Eq + Hash + Send + 'static, R: Send + 'static>
 
 #[cfg(test)]
 mod tests {
-    use craft_host::ManualJobs;
-    use craft_host::queue::Priority;
+    use craft::host::ManualJobs;
+    use craft::host::queue::Priority;
 
     use super::*;
 

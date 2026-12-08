@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::jobs::{self, Taken};
 // PLAN: assumed `crate::LinkKey`, `crate::LinkResult` and the field `TextureCraftApp::link_jobs: AppJobs<LinkKey, LinkResult>` (hub-lib, pp.A18); not in this tree until hub-lib lands
 use crate::{LinkKey, LinkResult, TextureCraftApp};
-use craft_host::queue::Priority;
+use craft::host::queue::Priority;
 use serde_json::{Value, json};
 use texturecraft_engine::link_cmds::cook_link_file;
 use texturecraft_engine::materials::Place;

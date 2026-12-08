@@ -1,12 +1,12 @@
 //! The dialog that picks texture sets: which ones share settings, or which ones a copy goes to
 
-use craft_behavior::Mixed;
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _};
-use craft_ui::dialog::{DialogId, DialogResult, DialogStack, StackDialog, dialog_id};
-use craft_ui::display::{Shade, Text};
-use craft_ui::form::{Field, FieldGroup};
-use craft_ui::patterns::form_dialogs::FormDialog;
+use craft::behavior::Mixed;
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _};
+use craft::ui::dialog::{DialogId, DialogResult, DialogStack, StackDialog, dialog_id};
+use craft::ui::display::{Shade, Text};
+use craft::ui::form::{Field, FieldGroup};
+use craft::ui::patterns::form_dialogs::FormDialog;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::bake::settings_patch;

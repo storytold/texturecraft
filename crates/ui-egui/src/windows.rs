@@ -1,11 +1,11 @@
 //! The app's dialogs and the file actions that need a picker
 
-use craft_ui::dialog::{
+use craft::ui::dialog::{
     CloseAnswer, CloseScope, DialogId, DialogResult, HeldOk, HoldsOk as _, HostedUnsavedChangesDialog, PromptChoice, StackDialog as _, StandardPrompt,
     UnsavedChangesDialog,
 };
-use craft_ui::patterns::form_dialogs::{AboutInfo, AboutLayout, AboutLink, Credits, HostedAbout};
-use craft_ui::runtime::windows::{WindowAction, WindowHost};
+use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLayout, AboutLink, Credits, HostedAbout};
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use egui::ViewportId;
 use serde_json::json;
 
@@ -16,7 +16,7 @@ use crate::i18n::{tr, trf};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::state::Mode;
 #[cfg(not(target_arch = "wasm32"))]
-use craft_host::PickRequest;
+use craft::host::PickRequest;
 
 /// The app's windows and dialogs for one pass, before the dialog host runs.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
@@ -277,11 +277,11 @@ fn finish_prompt(app: &mut TextureCraftApp, ctx: &egui::Context, pending: crate:
 /// Browser File › Export Mesh: pick the download format
 #[cfg(target_arch = "wasm32")]
 fn export_mesh(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
-    use craft_ui::buttons::Button;
-    use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
-    use craft_ui::dialog::Dialog;
-    use craft_ui::display::Text;
-    use craft_ui::style::TypeRole;
+    use craft::ui::buttons::Button;
+    use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
+    use craft::ui::dialog::Dialog;
+    use craft::ui::display::Text;
+    use craft::ui::style::TypeRole;
 
     if !app.ui.windows.export_mesh {
         return;

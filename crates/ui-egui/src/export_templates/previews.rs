@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use craft_ui::primitives::Revision;
+use craft::ui::primitives::Revision;
 use egui::{Color32, ColorImage};
 use serde_json::Value;
 use texturecraft_engine::formats::{Dest, MapPreview};

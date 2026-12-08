@@ -1,9 +1,9 @@
 //! The paint tools' Grayscale section while a mask is painted: the slot of the gray a stroke lays down
 
-use craft_behavior::IconId;
-use craft_ui::contract::{Bind, Props as _, ShowContainer as _, Sizing};
-use craft_ui::patterns::presets::PickerField;
-use craft_ui::sections::DropAction;
+use craft::behavior::IconId;
+use craft::ui::contract::{Bind, Props as _, ShowContainer as _, Sizing};
+use craft::ui::patterns::presets::PickerField;
+use craft::ui::sections::DropAction;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::Session;

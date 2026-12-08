@@ -1,6 +1,6 @@
 //! Auto-rebake: a texture set's auto-rebake map is baked again in the background once what it is baked from has stopped changing
 
-use craft_ui::runtime::pointer;
+use craft::ui::runtime::pointer;
 use texturecraft_engine::core::{BakeSource, BakedMap};
 
 use crate::{BakeJob, TextureCraftApp, bake_report, state};

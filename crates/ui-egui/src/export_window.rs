@@ -4,13 +4,13 @@
 
 use std::borrow::Cow;
 
-use craft_behavior::{IconId, SelectionChange, keyed};
-use craft_ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SaveKey, Show as _, ShowCollection as _, ShowContainer as _};
-use craft_ui::dialog::Dialog;
-use craft_ui::display::{Divider, Progress, Shade, Text};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::sections::{DialogRole, FooterButton};
-use craft_ui::tabs::{StripEnd, Tab, TabKind, TabStrip};
+use craft::behavior::{IconId, SelectionChange, keyed};
+use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SaveKey, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::dialog::Dialog;
+use craft::ui::display::{Divider, Progress, Shade, Text};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::sections::{DialogRole, FooterButton};
+use craft::ui::tabs::{StripEnd, Tab, TabKind, TabStrip};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::formats::FileFormat;

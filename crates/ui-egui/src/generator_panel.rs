@@ -1,13 +1,13 @@
 //! A generator effect's properties, laid out like the reference app's: its slot, Parameters, Image inputs, Resolution, Attributes
 
-use craft_behavior::IconId;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::{Picture, Shade, Text};
-use craft_ui::form::Field;
+use craft::behavior::IconId;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::{Picture, Shade, Text};
+use craft::ui::form::Field;
 
-use craft_ui::patterns::presets::PickerField;
-use craft_ui::sections::Section;
+use craft::ui::patterns::presets::PickerField;
+use craft::ui::sections::Section;
 use egui::{Ui, pos2};
 use serde_json::json;
 use texturecraft_engine::core::{

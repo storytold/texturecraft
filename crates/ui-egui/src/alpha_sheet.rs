@@ -2,19 +2,19 @@
 
 use std::ops::RangeInclusive;
 
-use craft_behavior::cursor::IconId;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
-use craft_ui::display::{Picture, PictureSize};
-use craft_ui::form::{FieldDecimals, SliderField};
-use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::ThumbSize;
-use craft_ui::patterns::presets::PickerField;
-use craft_ui::pickers::Select;
-use craft_ui::runtime::env::UnitKind;
-use craft_ui::sections::{DropAction, HeaderStrength, Section};
-use craft_ui::text::TextField;
+use craft::behavior::cursor::IconId;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::display::{Picture, PictureSize};
+use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::ThumbSize;
+use craft::ui::patterns::presets::PickerField;
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::UnitKind;
+use craft::ui::sections::{DropAction, HeaderStrength, Section};
+use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Map, Value, json};
 use texturecraft_engine::Session;
@@ -220,7 +220,7 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
     let mut moved = Vec::new();
     Row::new().show(ui, |ui, _| {
         // PLAN: assumed `Stack::surface(SurfaceKind)` (ContainerProps::surface) for the well under the picture
-        Stack::new().surface(craft_ui::style::SurfaceKind::Well).show(ui, |ui, _| {
+        Stack::new().surface(craft::ui::style::SurfaceKind::Well).show(ui, |ui, _| {
             let picture = app.thumbs.picture(tr("Alpha shape").to_owned(), AppThumbKey::brush(BrushPicture::alpha(brush, image, tint), "alpha-sheet"));
             picture.checker(false).extent(PictureSize::Thumb(ThumbSize::Large)).show(ui);
         });

@@ -2,23 +2,23 @@
 
 use std::cell::RefCell;
 
-use craft_behavior::{EditEvent, IconId, Mixed, keyed};
-use craft_ui::buttons::{Button, IconButton, ToggleButton};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{
+use craft::behavior::{EditEvent, IconId, Mixed, keyed};
+use craft::ui::buttons::{Button, IconButton, ToggleButton};
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{
     Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
 };
-use craft_ui::display::Text;
-use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
-use craft_ui::layout_components::Row;
-use craft_ui::list::{List, ListRow};
-use craft_ui::menu::Menu;
-use craft_ui::patterns::presets::PickerField;
-use craft_ui::pickers::Select;
-use craft_ui::primitives::{ContentPainterCx, FacePaint, PaintShape};
-use craft_ui::sections::{DropAction, Panel, Section};
-use craft_ui::style::{DataChannel, DataColor};
-use craft_ui::text::TextField;
+use craft::ui::display::Text;
+use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
+use craft::ui::layout_components::Row;
+use craft::ui::list::{List, ListRow};
+use craft::ui::menu::Menu;
+use craft::ui::patterns::presets::PickerField;
+use craft::ui::pickers::Select;
+use craft::ui::primitives::{ContentPainterCx, FacePaint, PaintShape};
+use craft::ui::sections::{DropAction, Panel, Section};
+use craft::ui::style::{DataChannel, DataColor};
+use craft::ui::text::TextField;
 use egui::{CornerRadius, Rect, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{
@@ -344,14 +344,14 @@ fn paint_map_swatch(cx: &ContentPainterCx<'_>, rect: Rect, channel: DataChannel)
 }
 
 /// One labelled list of `entries`; returns the entry picked this pass
-fn select_row<T: craft_behavior::Value + Copy>(ui: &mut Ui, label: impl Into<craft_ui::runtime::env::Label>, current: T, entries: &[Entry<T>]) -> Option<T> {
+fn select_row<T: craft::behavior::Value + Copy>(ui: &mut Ui, label: impl Into<craft::ui::runtime::env::Label>, current: T, entries: &[Entry<T>]) -> Option<T> {
     select_row_in(ui, label, current, entries, FieldLayout::Beside)
 }
 
 /// [`select_row`] with its label placed by `layout`
-fn select_row_in<T: craft_behavior::Value + Copy>(
+fn select_row_in<T: craft::behavior::Value + Copy>(
     ui: &mut Ui,
-    label: impl Into<craft_ui::runtime::env::Label>,
+    label: impl Into<craft::ui::runtime::env::Label>,
     current: T,
     entries: &[Entry<T>],
     layout: FieldLayout,

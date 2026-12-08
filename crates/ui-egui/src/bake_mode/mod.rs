@@ -29,16 +29,16 @@ mod set_picker_row;
 use std::cell::Cell;
 use std::ops::RangeInclusive;
 
-use craft_behavior::{EditEvent, EditEvents, IconId, Value as EditValue};
-use craft_ui::bars::BreadcrumbBar;
-use craft_ui::buttons::{IconButton, ToggleButton};
-use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, BodyCx, Entry, Props, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui::form::{FieldDecimals, SliderField};
-use craft_ui::layout_components::Row;
-use craft_ui::pickers::Select;
-use craft_ui::sections::{GroupBox, Panel};
-use craft_ui::text::TextField;
+use craft::behavior::{EditEvent, EditEvents, IconId, Value as EditValue};
+use craft::ui::bars::BreadcrumbBar;
+use craft::ui::buttons::{IconButton, ToggleButton};
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, BodyCx, Entry, Props, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::layout_components::Row;
+use craft::ui::pickers::Select;
+use craft::ui::sections::{GroupBox, Panel};
+use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
@@ -143,7 +143,7 @@ impl Edits {
 
     /// A chain toggle; whether the click changed `linked`
     pub(super) fn link(&mut self, ui: &mut Ui, label: &'static str, linked: &mut bool, enabled: bool) -> bool {
-        let toggle = craft_ui::text::link_toggle(label, Bind::given(*linked)).enabled(enabled);
+        let toggle = craft::ui::text::link_toggle(label, Bind::given(*linked)).enabled(enabled);
         let events = self.dress(toggle).show(ui).edit.events;
         self.take(&events, linked)
     }

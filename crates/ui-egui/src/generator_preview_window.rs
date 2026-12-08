@@ -1,8 +1,8 @@
 //! A generator's preview enlarged in a tool window, following its settings while they change
 
-use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
-use craft_ui::dialog::Dialog;
-use craft_ui::display::PictureSize;
+use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
+use craft::ui::dialog::Dialog;
+use craft::ui::display::PictureSize;
 use egui::{Align2, Ui};
 use texturecraft_engine::core::{EffectKind, LayerId};
 

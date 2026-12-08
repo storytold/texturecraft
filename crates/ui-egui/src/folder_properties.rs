@@ -2,16 +2,16 @@
 
 use std::cell::Cell;
 
-use craft_behavior::IconId;
-use craft_theme::variant::Tone;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
-use craft_ui::notices::{Notice, NoticeLayout};
-use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::{Label, UnitKind};
-use craft_ui::sections::Section;
-use craft_ui::value_drag::{AngleDial, SliderFill, SliderScale};
+use craft::behavior::IconId;
+use craft::theme::variant::Tone;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
+use craft::ui::notices::{Notice, NoticeLayout};
+use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::{Label, UnitKind};
+use craft::ui::sections::Section;
+use craft::ui::value_drag::{AngleDial, SliderFill, SliderScale};
 use serde_json::json;
 use texturecraft_engine::core::{ContentsOffset, LayerId};
 use texturecraft_engine::folder_cmds::{contents_changed, has_contents};

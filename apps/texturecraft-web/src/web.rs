@@ -7,9 +7,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, TryRecvError};
 
-use craft_automation::{ControlChannel, ControlRequest, Dispatch};
-use craft_web_api::methods::Methods;
-use craft_web_api::page::{PageApi, Request};
+use craft::automation::{ControlChannel, ControlRequest, Dispatch};
+use craft::web_api::methods::Methods;
+use craft::web_api::page::{PageApi, Request};
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;

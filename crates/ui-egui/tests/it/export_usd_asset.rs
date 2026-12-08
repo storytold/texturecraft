@@ -60,12 +60,12 @@ fn export(h: &mut Harness<'static, TextureCraftApp>) {
 /// The texture files `<dir>/material_ball.usd` refers to
 fn referenced_files(dir: &std::path::Path) -> Vec<String> {
     let bytes = std::fs::read(dir.join("material_ball.usd")).expect("material_ball.usd");
-    let layer = craft_usd::scene::read_layer(&bytes).unwrap();
+    let layer = craft::usd::scene::read_layer(&bytes).unwrap();
     layer
         .prims
         .iter()
         .filter_map(|prim| match prim.props.get("inputs:file")?.value.as_ref()? {
-            craft_usd::scene::Val::Tok(values) => values.first().map(|file| file.trim_start_matches("./").to_string()),
+            craft::usd::scene::Val::Tok(values) => values.first().map(|file| file.trim_start_matches("./").to_string()),
             _ => None,
         })
         .collect()
