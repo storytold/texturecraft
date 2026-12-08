@@ -76,8 +76,9 @@ impl NewProjectDialog {
         self.opening_id
     }
 
-    /// The mesh file the browser picked: its name and its bytes, read when Create is pressed.
-    #[cfg(target_arch = "wasm32")]
+    /// The mesh file the browser picked: its name and its bytes, read when Create is pressed. The desktop tests drive
+    /// the browser's pick through it too.
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn set_mesh_file(&mut self, name: String, bytes: std::sync::Arc<Vec<u8>>) {
         self.value.file = Some(name);
         self.value.file_bytes = Some(bytes);
