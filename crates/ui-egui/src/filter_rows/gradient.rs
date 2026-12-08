@@ -94,7 +94,9 @@ fn colors(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter, stored: &[[f3
     let mut order: Vec<usize> = (0..count).collect();
     order.sort_by(|a, b| places[*a].total_cmp(&places[*b]));
     let stops = GradientStops::new(order.iter().map(|&index| ColorStop::new(places[index], encode(used[index])).with_tag(index as u64 + 1)).collect());
-    let sampler = |_: &GradientStops, at: f32| encode(filter.ramp_at(at).unwrap_or([0.0; 3]));
+    // The editor's sampler owns what it reads
+    let ramp = filter.clone();
+    let sampler = move |_: &GradientStops, at: f32| encode(ramp.ramp_at(at).unwrap_or([0.0; 3]));
     let output = GradientEditor::<()>::new(tr("Gradient").to_owned(), Bind::given(stops))
         .rules(StopRules::new(StopRows::ColorOnly).stops(count, count))
         .sampler(&sampler)
