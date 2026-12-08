@@ -247,18 +247,20 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
     let gears: RefCell<Vec<(Channel, ChannelFormat, egui::Response)>> = RefCell::new(Vec::new());
     let removed: RefCell<Vec<Channel>> = RefCell::new(Vec::new());
     let source = keyed(&rows[..], |row: &(usize, Channel, ChannelFormat)| row.0);
+    // The row's trailing closures outlive this item call: each owns its copies and a borrow of the collectors
+    let (gear_sink, removal_sink) = (&gears, &removed);
     List::new(tr("Channel formats")).select(SelectMode::None).show_items(ui, &source, &mut |key: &usize, _| {
         let (_, channel, format) = rows[*key];
         let name = tr(channel.label());
         let gear = IconButton::new(IconId::new("settings")).label(trf("{channel} format", &[("channel", &name)]));
-        let mut row = ListRow::new(name.clone()).strong(true).layer(true).detail(format.label()).trailing_field(gear, |out| {
-            gears.borrow_mut().push((channel, format, out.response.clone()));
+        let mut row = ListRow::new(name.clone()).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
+            gear_sink.borrow_mut().push((channel, format, out.response.clone()));
         });
         if channel != Channel::BaseColor {
             let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));
-            row = row.trailing_field(remove, |out| {
+            row = row.trailing_field(remove, move |out| {
                 if out.clicks > 0 {
-                    removed.borrow_mut().push(channel);
+                    removal_sink.borrow_mut().push(channel);
                 }
             });
         }
