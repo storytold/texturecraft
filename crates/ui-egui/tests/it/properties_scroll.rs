@@ -83,3 +83,44 @@ fn lands_where_each_layer_was_scrolled(mut harness: Harness<'_, TextureCraftApp>
     assert!(tab_lit(&harness, "Fill"), "another fill keeps its own place: the top");
     assert!(!tab_lit(&harness, "Material"));
 }
+
+/// Runs command `id` through the app's own command path, as the automation interface does, and lets the panels redraw
+fn run(harness: &mut Harness<'_, TextureCraftApp>, id: &str, params: serde_json::Value) -> serde_json::Value {
+    let reply = harness.state_mut().run(id, params).unwrap_or_else(|| panic!("{id} runs"));
+    harness.run_steps(REDRAW_FRAMES);
+    reply
+}
+
+/// A layer's content and the fill on its mask are two selections of one layer, and each keeps its own place: scrolling
+/// one never moves the other, and coming back to either lands where it was left (main's
+/// `offsets_follow_live_selections_and_clear_on_project_replacement` and
+/// `instance_offsets_survive_selection_changes_until_the_source_targets_are_removed`, through the real panel)
+#[test]
+fn a_layers_content_and_its_mask_fill_each_keep_their_own_place() {
+    let mut harness = harness();
+    let layer = harness.state().session.selected_layer().expect("Fill A is selected").0;
+    run(&mut harness, "mask.add.white", json!({"layer": layer}));
+    let effect = run(&mut harness, "effect.add.fill", json!({"layer": layer, "projection": "uv"}))["effect"].as_u64().expect("the mask fill's id");
+
+    run(&mut harness, "layer.select", json!({"layer": layer, "target": "content"}));
+    assert!(tab_lit(&harness, "Fill"), "the content starts at the top");
+    click_widget(&mut harness, Role::Tab, "Material");
+    harness.run_steps(REDRAW_FRAMES);
+    assert!(tab_lit(&harness, "Material"), "the jump scrolled the content down to MATERIAL");
+
+    run(&mut harness, "layer.select", json!({"layer": layer, "target": effect}));
+    assert!(harness.query_by_role_and_label(Role::Tab, "Grayscale").is_some(), "the mask fill shows its own jump tabs");
+    assert!(tab_lit(&harness, "Fill"), "the mask fill of the same layer keeps its own place: the top");
+    assert!(!tab_lit(&harness, "Grayscale"));
+    click_widget(&mut harness, Role::Tab, "Grayscale");
+    harness.run_steps(REDRAW_FRAMES);
+    assert!(tab_lit(&harness, "Grayscale"), "the jump scrolled the mask fill down to GRAYSCALE");
+
+    run(&mut harness, "layer.select", json!({"layer": layer, "target": "content"}));
+    assert!(tab_lit(&harness, "Material"), "the content is back where it was scrolled");
+    assert!(!tab_lit(&harness, "Fill"));
+
+    run(&mut harness, "layer.select", json!({"layer": layer, "target": effect}));
+    assert!(tab_lit(&harness, "Grayscale"), "the mask fill is back where it was scrolled");
+    assert!(!tab_lit(&harness, "Fill"));
+}
