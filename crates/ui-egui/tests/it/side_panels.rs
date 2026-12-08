@@ -31,7 +31,7 @@ fn app() -> Harness<'static, TextureCraftApp> {
 }
 
 /// The leftmost button labelled `label`: the rail has its own icon of the same name, at the window's right edge
-fn button_named<'h>(harness: &'h Harness<'_, TextureCraftApp>, label: &str) -> egui_kittest::Node<'h> {
+fn button_named<'h>(harness: &'h Harness<'_, TextureCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
     harness
         .get_all_by_role_and_label(Role::Button, label)
         .min_by(|a, b| a.rect().min.x.total_cmp(&b.rect().min.x))

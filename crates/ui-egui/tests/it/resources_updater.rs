@@ -50,9 +50,9 @@ fn activate(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
     press(h, Key::Enter);
 }
 
-/// The button of `resource`'s row named `label`: each row's buttons carry the resource's name
-fn row_button<'h>(h: &'h Harness<'_, TextureCraftApp>, label: &str, resource: &str) -> egui_kittest::Node<'h> {
-    h.get_by_role_and_label(Role::Button, &format!("{label} {resource}"))
+/// The row button named `name`: each row's buttons carry the resource's name after their own, as in "Update a.png"
+fn row_button<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> egui_kittest::Node<'h> {
+    h.get_by_role_and_label(Role::Button, name)
 }
 
 fn width_of(h: &Harness<'_, TextureCraftApp>, name: &str) -> u32 {
@@ -78,7 +78,7 @@ fn the_window_opens_from_the_keyboard_and_updates_an_outdated_resource_as_one_un
     let rows = &h.state().ui.windows.resources_updater.as_ref().expect("the window is open").rows;
     assert_eq!(rows[0].name, "zz_changed.png", "outdated resources come first, before names that sort earlier");
     assert_eq!(outdated(&h), 1);
-    assert!(row_button(&h, "Update", "aa_kept.png").accesskit_node().is_disabled(), "only outdated resources update");
+    assert!(row_button(&h, "Update aa_kept.png").accesskit_node().is_disabled(), "only outdated resources update");
 
     let steps = h.state().session.history_labels().len();
     activate(&mut h, "Update zz_changed.png");
@@ -153,7 +153,8 @@ trait FocusRowButton {
 
 impl FocusRowButton for Harness<'_, TextureCraftApp> {
     fn focus_row_button(&mut self, label: &str, resource: &str) {
-        row_button(self, label, resource).focus();
+        let name = format!("{label} {resource}");
+        row_button(self, &name).focus();
         self.run_steps(2);
     }
 }

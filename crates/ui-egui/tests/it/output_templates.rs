@@ -77,7 +77,7 @@ fn field_with<'h>(h: &'h Harness<'_, TextureCraftApp>, text: &str) -> Option<egu
 }
 
 /// The output map row named after the file `file` it writes
-fn map_row<'h>(h: &'h Harness<'_, TextureCraftApp>, file: &str) -> egui_kittest::Node<'h> {
+fn map_row<'h>(h: &'h Harness<'_, TextureCraftApp>, file: &'h str) -> egui_kittest::Node<'h> {
     h.get_all_by_label(file).find(|node| node.accesskit_node().role() != egui::Role::TextInput).unwrap_or_else(|| panic!("no output map row {file}"))
 }
 
