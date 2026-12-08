@@ -391,7 +391,8 @@ mod tests {
 
         harness.run_steps(2);
         let label = ToastAction::UpdateResources { project: 0 }.label();
-        harness.get_by_role_and_label(egui::Role::Button, label).focus();
+        // The notice draws its action as a link
+        harness.get_by_role_and_label(egui::Role::Link, label).focus();
         harness.run_steps(2);
         harness.key_press(egui::Key::Enter);
         harness.run_steps(2);

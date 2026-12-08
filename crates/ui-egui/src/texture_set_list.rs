@@ -627,14 +627,23 @@ mod tests {
             let sets = &harness.state().session.doc.project.texture_sets;
             (sets[0].name.clone(), sets[1].name.clone())
         };
+        // As the row menu's Edit Description opens it: the editor shows and takes the focus
         harness.state_mut().ui.texture_sets.editing = Some(1);
+        harness.state_mut().ui.texture_sets.focus_editor = true;
         harness.run_steps(3);
-        harness.get_by_role(egui::Role::TextInput).focus();
+        let editor = crate::i18n::trf("Description of {name}", &[("name", &second)]);
+        eprintln!(
+            "DIAG a_description_held_in_the_editor_is_committed_to_its_own_set_when_another_row_is_picked: editing {:?}, editor shown {}",
+            harness.state().ui.texture_sets.editing,
+            harness.query_by_label(&editor).is_some()
+        );
+        harness.get_by_label(&editor).focus();
         harness.run_steps(2);
         harness.event(egui::Event::Text("held".into()));
         harness.run_steps(1);
 
-        harness.get_by_label(&first).click();
+        // The row itself: its cells carry the set's name too
+        harness.get_by_role_and_label(egui::Role::TreeItem, &first).click();
         harness.run_steps(3);
 
         let sets = &harness.state().session.doc.project.texture_sets;
@@ -646,11 +655,12 @@ mod tests {
     fn a_rename_under_way_is_dropped_when_another_project_replaces_this_one() {
         let mut harness = harness("material_ball");
         let original = harness.state().session.doc.project.texture_sets[1].name.clone();
-        harness.get_by_label(&original).focus();
+        harness.get_by_role_and_label(egui::Role::TreeItem, &original).focus();
         harness.run_steps(2);
         harness.key_press(egui::Key::F2);
         harness.run_steps(3);
-        assert!(harness.query_by_role(egui::Role::TextInput).is_some(), "F2 opened the row's rename field");
+        let renaming = harness.query_all_by(|node| node.role() == egui::Role::TextInput && node.value().as_deref() == Some(original.as_str())).next();
+        assert!(renaming.is_some(), "F2 opened the row's rename field");
         harness.event(egui::Event::Text("z".into()));
         harness.run_steps(1);
 

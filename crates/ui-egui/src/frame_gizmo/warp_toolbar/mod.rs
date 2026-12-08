@@ -209,6 +209,12 @@ mod tests {
         harness.run_steps(2);
     }
 
+    /// Picks the gizmo mode `label`: an option of the bar's mode strip, not the Fill section's Scale row of the same name
+    fn pick_mode(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+        harness.get_by_role_and_label(Role::RadioButton, label).click();
+        harness.run_steps(2);
+    }
+
     /// Opens the menu button `opener` (of `role`) and picks its row `row`
     fn pick(harness: &mut Harness<'_, TextureCraftApp>, role: Role, opener: &str, row: &str) {
         harness.get_by_role_and_label(role, opener).click();
@@ -241,7 +247,7 @@ mod tests {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut harness, _) = fill_app("warp");
         let start = gizmo(&harness);
-        click_label(&mut harness, "Rotate");
+        pick_mode(&mut harness, "Rotate");
         let ring = gizmo(&harness).ring.expect("a frame facing the camera shows its ring");
         let ring_point = *ring.iter().max_by(|first, second| first.y.total_cmp(&second.y)).unwrap();
         let handles: [(FrameGrab, Pos2, GizmoMode); 4] = [
@@ -252,7 +258,7 @@ mod tests {
         ];
 
         for (_, _, label) in MODES {
-            click_label(&mut harness, label);
+            pick_mode(&mut harness, label);
             let shown = gizmo(&harness);
             let mode = shown.tools.unwrap().mode;
             let offers = |grab: FrameGrab, at: Pos2| grab_at(&shown, at) == Some(grab);
