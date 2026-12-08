@@ -286,8 +286,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                     .cell_tip(FILE, file.to_string())
                     .cell_status(STATUS, status);
                 if outdated {
-                    // PLAN: assumed `ListRow::tone(Tone::Bad)` draws the danger fill and border (decision 25, fw-list-rows)
-                    list_row = list_row.tone(Tone::Bad);
+                    // The danger fill and border of production's outdated row (decision 25); the status cell says it too
+                    list_row = list_row.status_tone(Tone::Bad);
                 }
 
                 let name = row.name.clone();

@@ -40,23 +40,27 @@ fn effect_of<'a>(app: &'a TextureCraftApp, key: &LayerRowKey<LayerKey>) -> Optio
 
 /// The blend pair of a row: stacked on a layer row from the displayed channel's blend (off where the layer has none),
 /// inline on an effect row, which edits the effect's own blend where no channel is displayed (mask effects, the
-/// Material view). `modes` is the pass's [`modes`].
-pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> impl Fn(&LayerRowKey<LayerKey>, &LayerInfo) -> Option<BlendPair<'a>> + 'a {
+/// Material view). `modes` is the pass's [`modes`]; each pair owns its copy (decision 61).
+pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> impl Fn(&LayerRowKey<LayerKey>, &LayerInfo) -> Option<BlendPair> + 'a {
     move |key, _info| match key {
         LayerRowKey::Layer(id) => {
             let project = &app.session.doc.project;
             let layer = project.layers.get(&id.0)?;
             let content = project.content_layer(id.0).unwrap_or(layer);
             let pair = match content.blend(app.ui.layer_channel) {
-                Some(blend) => BlendPair::new(modes, &format!("{:?}", blend.mode), f64::from(blend.opacity) * 100.0),
-                None => BlendPair::new(modes, &format!("{:?}", BlendMode::Normal), 100.0).off(),
+                Some(blend) => BlendPair::new(modes.to_vec(), &format!("{:?}", blend.mode), f64::from(blend.opacity) * 100.0),
+                None => BlendPair::new(modes.to_vec(), &format!("{:?}", BlendMode::Normal), 100.0).off(),
             };
             Some(pair.name(&layer.name))
         }
         LayerRowKey::Effects(..) | LayerRowKey::MaskEffects(..) => {
             let (effect, in_mask) = effect_of(app, key)?;
             let blend = effect.blend_of(effect_channel(app, in_mask));
-            Some(BlendPair::new(modes, &format!("{:?}", blend.mode), f64::from(blend.opacity) * 100.0).arrangement(BlendArrangement::Inline).name(&effect.name))
+            Some(
+                BlendPair::new(modes.to_vec(), &format!("{:?}", blend.mode), f64::from(blend.opacity) * 100.0)
+                    .arrangement(BlendArrangement::Inline)
+                    .name(&effect.name),
+            )
         }
         _ => None,
     }
