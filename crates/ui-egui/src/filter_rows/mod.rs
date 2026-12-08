@@ -225,7 +225,9 @@ pub(crate) fn angle_in(ui: &mut Ui, label: &str, level: u8, degrees: f32, range:
             turned = Some(found);
         }
     });
-    let slid = slider(ui, field, degrees, &range, None, SliderFill::Start, |slider| slider);
+    // Whole degrees with the degree sign, as the old rows read ("45°")
+    let slid =
+        slider(ui, field, degrees, &range, None, SliderFill::Start, |slider| slider.unit_kind(UnitKind::Degrees).field_decimals(FieldDecimals::Fixed(0)));
     slid.or_else(|| turned.map(|(value, merge)| (value as f32, merge)))
 }
 
