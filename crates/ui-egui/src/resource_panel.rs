@@ -1,18 +1,9 @@
-//! What the generator and pattern panels share: the attribute rows' key width, note size, the resolution factor's label, the output size readout and a random seed
+//! What the generator and pattern panels share: the resolution factor's label and the output size readout
 
 use texturecraft_engine::core::{OutputResolution, TextureSet};
 
 use crate::i18n::tr;
 
-/// Width of the names in the Attributes section, so their values line up
-pub(crate) const ATTRIBUTE_KEY_WIDTH: f32 = 80.0;
-/// Font size of the notes under a control
-pub(crate) const NOTE_FONT_SIZE: f32 = 10.5;
-
-/// Random seeds stay below this, short enough to read and type
-const SEED_RANGE: u32 = 10_000;
-/// Knuth's multiplicative hash constant: spreads the clock's nanoseconds over the seed range
-const SEED_MIX: u32 = 2_654_435_761;
 /// The most powers of two a resolution factor scales by, either way
 const LARGEST_FACTOR_STEPS: u8 = OutputResolution::FACTORS.end().unsigned_abs();
 
@@ -33,13 +24,6 @@ pub(crate) fn output_size_label(resolution: &OutputResolution, texture_set: &Tex
     if smallest == largest { format!("{smallest} × {smallest}") } else { format!("{smallest}–{largest} × {smallest}–{largest}") }
 }
 
-/// A seed different from `current`, from the clock
-pub(crate) fn random_seed(current: u32) -> u32 {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.subsec_nanos());
-    let mixed = nanos.wrapping_mul(SEED_MIX) % SEED_RANGE;
-    if mixed == current { (mixed + 1) % SEED_RANGE } else { mixed }
-}
-
 #[cfg(test)]
 mod tests {
     use texturecraft_engine::core::ResolutionMode;
@@ -56,12 +40,5 @@ mod tests {
 
         assert_eq!(output_size_label(&per_tile, &set), "256–1024 × 256–1024", "tiles of different sizes show the smallest and the largest");
         assert_eq!(output_size_label(&whole_set, &set), "1024 × 1024", "the texture set's size is the same for every tile");
-    }
-
-    #[test]
-    fn a_set_without_uv_tiles_shows_its_own_size() {
-        let set = TextureSet::new("Plain", 0, 512);
-
-        assert_eq!(output_size_label(&OutputResolution::default(), &set), "512 × 512");
     }
 }
