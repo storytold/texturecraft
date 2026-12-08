@@ -73,6 +73,7 @@ fn the_view_shows_each_map_as_it_lands_and_the_previous_mode_comes_back() {
 
 #[test]
 fn cancelling_before_a_map_finishes_restores_the_view_and_leaves_the_document_alone() {
+    use craft_host::queue::Priority;
     use std::sync::{Arc, atomic::Ordering, mpsc};
     use texturecraft_engine::bake::Progress;
     use texturecraft_ui_egui::RunningBake;
@@ -81,17 +82,19 @@ fn cancelling_before_a_map_finishes_restores_the_view_and_leaves_the_document_al
     let before = harness.state().session.doc.baked.get(&0).cloned();
     let progress = Arc::new(Progress::new());
 
-    // Keep both worker channels open and empty so cancellation precedes the first map
+    // The map stream stays open and empty and the worker answers only once cancelled, so cancellation precedes the first map
     let (_map_sender, maps) = mpsc::channel();
-    let (_result_sender, receiver) = mpsc::channel();
     let app = harness.state_mut();
     app.start_bake(vec![0]);
     let job = app.bake.as_mut().unwrap();
     let set_index = job.queue.remove(0);
+    app.bake_jobs.submit(set_index, Priority::VISIBLE, |cancel| {
+        cancel.wait();
+        Err(texturecraft_engine::EngineError::BakeCancelled)
+    });
     job.current = Some(RunningBake {
         set_index,
         progress: Arc::clone(&progress),
-        receiver,
         maps,
         maps_done: Default::default(),
         maps_total: MAPS.len(),
@@ -139,6 +142,7 @@ fn the_painting_message_is_a_translated_key() {
 
 #[test]
 fn a_ready_result_waits_for_the_map_stream_to_close() {
+    use craft_host::queue::Priority;
     use std::sync::{Arc, atomic::AtomicUsize, mpsc};
     use texturecraft_engine::bake::Progress;
     use texturecraft_ui_egui::{BakeJob, RunningBake};
@@ -150,10 +154,11 @@ fn a_ready_result_waits_for_the_map_stream_to_close() {
     let mut finished_maps = Vec::new();
     let output = task.run_streaming(&Progress::new(), &mut |map| finished_maps.push(map)).unwrap();
     let (map_sender, maps) = mpsc::channel();
-    let (result_sender, receiver) = mpsc::channel();
-    result_sender.send(Ok(output)).unwrap();
     let app = harness.state_mut();
     app.start_bake(vec![0]);
+    // The worker's result is ready at once; only the map stream is still open
+    app.bake_jobs.submit(0, Priority::VISIBLE, move |_| Ok(output));
+    assert!(app.bake_jobs.finish(std::time::Duration::from_secs(5)), "the result is filed before the first frame");
     let mesh_id = app.session.mesh_id;
     app.bake = Some(BakeJob {
         queue: Vec::new(),
@@ -164,7 +169,6 @@ fn a_ready_result_waits_for_the_map_stream_to_close() {
         current: Some(RunningBake {
             set_index: 0,
             progress: Arc::new(Progress::new()),
-            receiver,
             maps,
             maps_done: Arc::new(AtomicUsize::new(MAPS.len())),
             maps_total: MAPS.len(),
@@ -204,7 +208,7 @@ fn a_ready_result_waits_for_the_map_stream_to_close() {
 #[test]
 fn an_invalid_set_does_not_start_a_partial_bake_or_change_the_view() {
     let mut harness = harness();
-    let app = harness.state_mut();
+    let app = harness.state();
     let invalid_set = app.session.set_count();
     let expected_error = app.session.doc.project.texture_set(invalid_set).unwrap_err().to_string();
     let view = app.session.view;
@@ -212,6 +216,7 @@ fn an_invalid_set_does_not_start_a_partial_bake_or_change_the_view() {
     let history_steps = app.session.history_labels().len();
 
     for only in [None, Some(MAPS[1])] {
+        let app = harness.state_mut();
         if let Some(map) = only {
             app.start_bake_of(vec![0, invalid_set], Some(map));
         } else {
@@ -223,7 +228,10 @@ fn an_invalid_set_does_not_start_a_partial_bake_or_change_the_view() {
         assert_eq!(app.session.view, view);
         assert_eq!(app.session.revision, revision);
         assert_eq!(app.session.history_labels().len(), history_steps);
-        assert!(app.toasts.iter().any(|toast| toast.error && toast.text.contains(&expected_error)));
+
+        // The notice shows once a frame has run
+        harness.run_steps(1);
+        assert!(crate::notices(&harness).iter().any(|(text, error)| *error && text.contains(&expected_error)), "the invalid set is named in an error notice");
     }
 }
 
