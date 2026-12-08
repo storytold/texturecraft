@@ -107,9 +107,9 @@ fn output_directory(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
             }
         })
         .show(ui, |ui, _| {
-            // PLAN: assumed `PathRow::read_only(bool)` (decision 59, framework hunk by chrome-w2): the path is shown, never typed, and Browse opens the picker
+            // The path is shown, never typed; Browse or a click on it opens the picker
             let out = craft_ui::patterns::form_dialogs::PathRow::new(tr("Output directory"), Bind::given(app.ui.export.dir.clone()))
-                .read_only(true)
+                .entry(craft_ui::patterns::form_dialogs::PathEntry::Picked)
                 .browse_look(craft_ui::patterns::form_dialogs::BrowseLook::Icon)
                 .button(tr("Choose the output folder"))
                 .show(ui);
