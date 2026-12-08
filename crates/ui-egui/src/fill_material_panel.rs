@@ -18,7 +18,6 @@ use craft_ui::patterns::presets::PickerField;
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
 use craft_ui::sections::{DropAction, JumpTabs, Section};
-// PLAN: assumed `SliderFill::Centered(f64)` beside `Start` and `From` (decision 22 / the controls-w2 request), exported from `value_drag`
 use craft_ui::value_drag::SliderFill;
 use egui::{Color32, Ui};
 use serde_json::{Value, json};
@@ -448,7 +447,7 @@ fn uniform_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, val
 
 /// The fill of a slider over `range`: a track that crosses zero fills from its centre, the others from the start
 fn range_fill(range: &RangeInclusive<f32>) -> SliderFill {
-    if *range.start() < 0.0 { SliderFill::Centered(0.0) } else { SliderFill::Start }
+    if *range.start() < 0.0 { SliderFill::From(0.0) } else { SliderFill::Start }
 }
 
 /// A pattern's Scale and Contrast rows; returns their edits
@@ -466,7 +465,7 @@ fn scale_and_contrast(ui: &mut Ui, pattern: &Procedural) -> Vec<Edit> {
 /// A pattern's Balance and Seed rows; returns their edits
 fn balance_and_seed(ui: &mut Ui, pattern: &Procedural) -> Vec<Edit> {
     let mut edits = Vec::new();
-    if let Some((balance, merge)) = slider_row(ui, tr("Balance"), pattern.balance, PATTERN_BALANCE, PATTERN_DECIMALS, SliderFill::Centered(0.0)) {
+    if let Some((balance, merge)) = slider_row(ui, tr("Balance"), pattern.balance, PATTERN_BALANCE, PATTERN_DECIMALS, SliderFill::From(0.0)) {
         edits.push(("balance", json!(balance), merge));
     }
     if let Some(seed) = seed_field(ui, tr("Seed"), pattern.seed) {
