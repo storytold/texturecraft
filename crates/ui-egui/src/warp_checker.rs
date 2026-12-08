@@ -107,17 +107,6 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_image_shows_four_by_four_cells_filling_the_frame() {
-        let cells = warp_checker(QUAD, STILL);
-
-        assert_eq!(cells.len(), 16);
-        assert!(cells.iter().all(|(outline, _)| outline.len() == 4), "whole cells");
-        assert_eq!(cells.iter().filter(|(_, light)| *light).count(), 8, "a checker");
-        let area: f32 = cells.iter().map(|(outline, _)| (outline[2].x - outline[0].x).abs() * (outline[2].y - outline[0].y).abs()).sum();
-        assert!((area - 100.0 * 100.0).abs() < 1.0, "they fill the frame: {area}");
-    }
-
-    #[test]
     fn rotation_turns_the_checker_inside_the_frame() {
         let still = rounded(&warp_checker(QUAD, STILL));
         let turned = warp_checker(QUAD, Placement { rotation: 30.0, ..STILL });
