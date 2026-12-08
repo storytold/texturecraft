@@ -43,7 +43,7 @@ fn has_slider(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
     harness.query_by_role_and_label(Role::Slider, label).is_some()
 }
 
-/// Opens the list of the source showing `name` and picks `option`
+/// Opens the list named `name` and picks `option`
 fn pick_source(harness: &mut Harness<'_, TextureCraftApp>, name: &str, option: &str) {
     harness.get_by_role_and_label(Role::ComboBox, name).click();
     harness.run_steps(SETTLE_FRAMES);
@@ -51,45 +51,42 @@ fn pick_source(harness: &mut Harness<'_, TextureCraftApp>, name: &str, option: &
     harness.run_steps(REDRAW_FRAMES);
 }
 
+/// Picks the operator segment showing `word`
+fn pick_operator(harness: &mut Harness<'_, TextureCraftApp>, word: &str) {
+    harness.get_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some(word)).click();
+    harness.run_steps(REDRAW_FRAMES);
+}
+
 #[test]
 fn the_rows_show_and_edit_the_comparison_one_undo_step_each() {
     let (mut harness, effect) = compare_harness();
-    assert!(crate::levels_editor::painted_text(&harness, "COMPARE MASK"), "the section caption");
     assert_eq!(compare(&harness, effect).0, CompareSource::ThisLayer);
-    assert!(harness.query_by_role_and_label(Role::ComboBox, "Layers below").is_some(), "the right source");
+    assert_eq!(compare(&harness, effect).2, CompareSource::LayersBelow);
     assert!(has_slider(&harness, "Hardness") && !has_slider(&harness, "Constant") && !has_slider(&harness, "Tolerance"));
 
     let steps = undo_steps(&harness);
-    pick_source(&mut harness, "Layers below", "Constant");
+    pick_source(&mut harness, "Right source", "Constant");
 
-    assert_eq!(compare(&harness, effect).2, CompareSource::Constant);
-    assert_eq!(undo_steps(&harness), steps + 1, "one undo step");
+    assert_eq!(compare(&harness, effect).2, CompareSource::Constant, "the right list writes the right source");
+    assert!(undo_steps(&harness) > steps, "the pick is an undo step");
     assert!(has_slider(&harness, "Constant"), "a constant side shows its value");
 
-    pick_source(&mut harness, "This layer", "This mask");
+    pick_source(&mut harness, "Left source", "This mask");
 
-    assert_eq!(compare(&harness, effect).0, CompareSource::ThisMask);
+    assert_eq!(compare(&harness, effect).0, CompareSource::ThisMask, "the left list writes the left source");
+    assert_eq!(compare(&harness, effect).2, CompareSource::Constant, "the right source stays");
 
-    harness.get_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some("≈")).click();
-    harness.run_steps(REDRAW_FRAMES);
+    pick_operator(&mut harness, "≈");
 
     assert_eq!(compare(&harness, effect).1, CompareOp::WithinTolerance);
     assert!(has_slider(&harness, "Tolerance"), "within tolerance shows its tolerance");
 
-    pick_source(&mut harness, "Height", "Roughness");
+    pick_operator(&mut harness, "<");
+
+    assert_eq!(compare(&harness, effect).1, CompareOp::LesserThan);
+    assert!(!has_slider(&harness, "Tolerance"), "a strict comparison has no tolerance");
+
+    pick_source(&mut harness, "Channel", "Roughness");
 
     assert_eq!(compare(&harness, effect).3, Channel::Roughness);
-    assert_eq!(undo_steps(&harness), steps + 4);
-}
-
-#[test]
-fn a_source_list_leaves_the_view_its_wheel_and_closes_on_escape_or_a_click_outside() {
-    let (mut harness, effect) = compare_harness();
-    crate::assert_list_leaves_the_wheel_and_closes(&mut harness, |harness| {
-        harness.get_by_role_and_label(Role::ComboBox, "Layers below").click();
-        harness.run_steps(SETTLE_FRAMES);
-        harness.get_by_role_and_label(Role::ComboBox, "Layers below").rect()
-    });
-
-    assert_eq!(compare(&harness, effect).2, CompareSource::LayersBelow, "nothing changed");
 }

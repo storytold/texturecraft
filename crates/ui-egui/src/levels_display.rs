@@ -1,13 +1,17 @@
 //! Which histogram the levels editor draws for a colour channel
 
-use egui::Color32;
+use craft::imaging::ui::histogram::{ChannelColor, HistogramData};
+use craft::ui::style::DataChannel;
+use serde::{Deserialize, Serialize};
 use texturecraft_engine::compose::EffectHistogram;
 
 use crate::i18n::n_;
-use crate::theme::{AXIS_COLORS, Tokens};
+
+/// The data colours of a colour's three components, in component order
+const COMPONENT_CHANNELS: [DataChannel; 3] = [DataChannel::Red, DataChannel::Green, DataChannel::Blue];
 
 /// A levels histogram's view: the three colours, all pooled, one colour, or luminance
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum LevelsDisplay {
     #[default]
     Colors,
@@ -34,29 +38,37 @@ impl LevelsDisplay {
         }
     }
 
-    /// The colours its word takes when chosen: red, green and blue split "Colors"
-    pub(crate) fn tints(self) -> &'static [Color32] {
-        let [red, green, blue] = &AXIS_COLORS;
+    /// The data colour its word reads in on the display switch: a single component's own; the views that mix or pool the components have none
+    pub(crate) fn word_color(self) -> Option<DataChannel> {
         match self {
-            LevelsDisplay::Colors => &AXIS_COLORS,
-            LevelsDisplay::Red => std::slice::from_ref(red),
-            LevelsDisplay::Green => std::slice::from_ref(green),
-            LevelsDisplay::Blue => std::slice::from_ref(blue),
-            LevelsDisplay::Rgb | LevelsDisplay::Luminance => &[],
+            LevelsDisplay::Red => Some(DataChannel::Red),
+            LevelsDisplay::Green => Some(DataChannel::Green),
+            LevelsDisplay::Blue => Some(DataChannel::Blue),
+            LevelsDisplay::Colors | LevelsDisplay::Rgb | LevelsDisplay::Luminance => None,
         }
     }
 
-    /// The histograms it draws, each with its colour, in drawing order
-    pub(crate) fn series<'h>(self, histogram: &'h EffectHistogram, tokens: &Tokens) -> Vec<(&'h [u32], Color32)> {
-        let component =
-            |index: usize| histogram.components.get(index).map(|counts| (counts.as_slice(), AXIS_COLORS.get(index).copied().unwrap_or(tokens.text)));
+    /// The bins it draws of `histogram`: the three components as blended ribbons, one component in its colour, or the pooled values or luminance in the neutral colour
+    pub(crate) fn data(self, histogram: &EffectHistogram) -> HistogramData {
+        let component = |index: usize| histogram.components.get(index).map(Vec::as_slice);
+        let tone = |bins: &[u32], channel: DataChannel| HistogramData::tone(bins, ChannelColor::Channel(channel));
         match self {
-            LevelsDisplay::Colors => (0..AXIS_COLORS.len()).filter_map(component).collect(),
-            LevelsDisplay::Red => component(0).into_iter().collect(),
-            LevelsDisplay::Green => component(1).into_iter().collect(),
-            LevelsDisplay::Blue => component(2).into_iter().collect(),
-            LevelsDisplay::Rgb => vec![(histogram.all.as_slice(), tokens.text)],
-            LevelsDisplay::Luminance => vec![(histogram.luminance.as_slice(), tokens.text)],
+            LevelsDisplay::Colors => match (component(0), component(1), component(2)) {
+                (Some(red), Some(green), Some(blue)) => HistogramData::rgb([red, green, blue]),
+                _ => {
+                    let present: Vec<(&[u32], ChannelColor)> = COMPONENT_CHANNELS
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, channel)| component(index).map(|bins| (bins, ChannelColor::Channel(*channel))))
+                        .collect();
+                    HistogramData::channels(&present)
+                }
+            },
+            LevelsDisplay::Red => tone(component(0).unwrap_or_default(), DataChannel::Red),
+            LevelsDisplay::Green => tone(component(1).unwrap_or_default(), DataChannel::Green),
+            LevelsDisplay::Blue => tone(component(2).unwrap_or_default(), DataChannel::Blue),
+            LevelsDisplay::Rgb => tone(&histogram.all, DataChannel::Luma),
+            LevelsDisplay::Luminance => tone(&histogram.luminance, DataChannel::Luma),
         }
     }
 

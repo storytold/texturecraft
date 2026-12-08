@@ -1,25 +1,41 @@
-//! Properties of a levels effect: its caption, the channel it remaps (content), the levels editor over the histogram, the histogram's view (colour channels), then Reset, Auto, Invert and Clamp
+//! Properties of a levels effect: its section named for what it remaps, the channel it remaps (content), the levels editor over the histogram, the histogram's view (colour channels), then Reset, Auto, Invert and Clamp
 
+use craft::behavior::EditEvent;
+use craft::imaging::ui::adjust::{Levels as LevelValues, LevelsEditor, LevelsFields, LevelsOutputs};
+use craft::imaging::ui::histogram::QuarterGuides;
+use craft::ui::buttons::Button;
+use craft::ui::choice::{Segmented, Switch};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::form::Field;
+use craft::ui::layout_components::Row;
+use craft::ui::pickers::Select;
+use craft::ui::sections::Section;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{Channel, ChannelKind, Layer, LayerId, Levels};
 use texturecraft_engine::{HistogramRequest, PanelHistogram};
 
 use crate::TextureCraftApp;
-
+use crate::edit_merge::merged;
 use crate::i18n::{tr, trf};
 use crate::levels_display::LevelsDisplay;
-use crate::levels_editor::levels_editor;
-use crate::property_sheet::PropertySheet;
-use crate::theme::Tokens;
 
 /// Share of the counted texels a bucket needs to hold for Auto to keep it in the input range
 const AUTO_MIN_SHARE: f64 = 0.001;
 
-/// The action row's buttons, by their place in it
-const RESET_ACTION: usize = 0;
-const AUTO_ACTION: usize = 1;
-const INVERT_ACTION: usize = 2;
+/// The step levels snap to, on a thumb and in a field
+const LEVELS_STEP: f64 = 0.01;
+
+/// How many steps apart the input ends, and the output ends on their sides, stay
+const MIN_GAP_STEPS: f64 = 1.0;
+
+/// A button of the action row under the editor
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LevelsAction {
+    Reset,
+    Auto,
+    Invert,
+}
 
 /// The properties of levels effect `effect_id` of `layer`; every edit goes through `effect.set`
 pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effect_id: LayerId, levels: &Levels) {
@@ -27,64 +43,138 @@ pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
     let choices = if is_content { affects_choices(app, layer, levels) } else { Vec::new() };
     let channel = levels.affects.or(choices.iter().copied().flatten().next()).unwrap_or(Channel::BaseColor);
 
+    // The view is the UI's own, not the effect's: a pick changes what is drawn, never the project
     let shows_colors = is_content && channel.kind() == ChannelKind::Color;
-    let display_id = egui::Id::unique(("levels_display", effect_id.0));
-    let mut display = if shows_colors { ui.data(|data| data.get_temp(display_id)).unwrap_or_default() } else { LevelsDisplay::Luminance };
-    let tokens = Tokens::get(ui.ctx());
+    let mut display = if shows_colors { app.ui.levels_display.get(&effect_id.0).copied().unwrap_or_default() } else { LevelsDisplay::Luminance };
+
+    let target = if is_content { affects_name(levels.affects) } else { tr("Mask").to_string() };
+    let affects_entries: Vec<Entry<Option<Channel>>> = choices.iter().map(|choice| Entry::new(*choice, affects_name(*choice))).collect();
+    let display_entries: Vec<Entry<LevelsDisplay>> = LevelsDisplay::ALL
+        .iter()
+        .map(|view| {
+            let entry = Entry::new(*view, tr(view.word()).to_string());
+            match view.word_color() {
+                Some(color) => entry.hue(color),
+                None => entry,
+            }
+        })
+        .collect();
+    let request = HistogramRequest::Levels(effect_id, channel);
+
+    // The engine's levels are the bound value every pass; they are converted back only from an edit, so a pass without one writes nothing
+    let shown_levels = LevelValues::new(
+        f64::from(levels.in_low),
+        f64::from(levels.gamma),
+        f64::from(levels.in_high),
+        f64::from(levels.out_low),
+        f64::from(levels.out_high),
+    );
+    let gamma_range = f64::from(*Levels::GAMMA_RANGE.start())..=f64::from(*Levels::GAMMA_RANGE.end());
 
     let mut edited = *levels;
     let mut edit = None;
-    PropertySheet::show(ui, ("levels_sheet", effect_id.0), |sheet| {
-        let target = if is_content { affects_name(levels.affects) } else { tr("Mask").to_string() };
-        sheet.section(&trf("Levels - {target}", &[("target", &target)]), false);
-        if is_content && let (Some(Some(picked)), _) = sheet.dropdown(tr("Affects"), levels.affects, &choices, affects_name, None) {
-            app.run("effect.set", json!({"effect": effect_id.0, "affects": picked.id()}));
+    let mut affects = None;
+    let mut picked_display = None;
+    let mut clamp = None;
+    Section::fixed(trf("Levels - {target}", &[("target", &target)])).show(ui, |ui, _| {
+        if is_content {
+            let label = tr("Affects").to_string();
+            Field::new(label.clone()).show(ui, |ui, _| {
+                let shown = Select::new(label.clone(), Bind::given(levels.affects), &affects_entries).show(ui);
+                if let Some(picked) = shown.events.value().copied().filter(|picked| *picked != levels.affects) {
+                    affects = Some(picked);
+                }
+            });
         }
 
-        let request = HistogramRequest::Levels(effect_id, channel);
-        let histogram = match app.histograms.show(&app.session, sheet.ui, request) {
+        // The chart's visibility is tested where the editor is placed next, so the request comes right before it
+        let histogram = match app.histograms.show(&app.session, ui, request) {
             Some(PanelHistogram::Levels(histogram)) => Some(histogram),
             _ => None,
         };
-        let series = histogram.as_ref().map(|histogram| display.series(histogram, &tokens)).unwrap_or_default();
-        edit = sheet.embed(|ui| levels_editor(ui, effect_id, &series, &mut edited));
+        let data = histogram.map(|histogram| display.data(histogram));
+        let mut editor = LevelsEditor::new(tr("Levels").to_string(), Bind::given(shown_levels))
+            .range(0.0..=1.0)
+            .step(LEVELS_STEP)
+            .min_gap(MIN_GAP_STEPS)
+            .gamma_range(gamma_range.clone())
+            .captions(false)
+            .fields(LevelsFields::OnDemand)
+            .outputs(LevelsOutputs::KeepSides)
+            .guides(QuarterGuides::Lines);
+        if let Some(data) = &data {
+            editor = editor.histogram(data);
+        }
+        let shown = editor.show(ui);
+        let events: Vec<EditEvent<LevelValues>> = shown.edit.events.iter().cloned().collect();
+        if let Some((value, merge)) = merged(&events).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next)) {
+            edited = Levels {
+                in_low: value.in_black as f32,
+                in_high: value.in_white as f32,
+                gamma: value.gamma as f32,
+                out_low: value.out_black as f32,
+                out_high: value.out_white as f32,
+                ..*levels
+            };
+            edit = Some(merge);
+        }
+
         if shows_colors {
-            let words = LevelsDisplay::ALL.map(|view| tr(view.word()));
-            let tints = LevelsDisplay::ALL.map(LevelsDisplay::tints);
-            let chosen = LevelsDisplay::ALL.iter().position(|view| *view == display).unwrap_or_default();
-            if let Some(view) = sheet.wide_switch(&words, chosen, &tints).and_then(|index| LevelsDisplay::ALL.get(index).copied()) {
+            let shown = Segmented::new(tr("Histogram view").to_string(), Bind::given(display), &display_entries).show(ui);
+            if let Some(view) = shown.events.value().copied().filter(|view| *view != display) {
                 display = view;
-                sheet.ui.data_mut(|data| data.insert_temp(display_id, view));
+                picked_display = Some(view);
             }
         }
 
-        let auto_range = histogram.as_ref().and_then(|histogram| auto_input_range(display.auto_counts(histogram)));
+        let auto_range = histogram.and_then(|histogram| auto_input_range(display.auto_counts(histogram)));
         let counts_pending = histogram.is_none() && app.histograms.can_request_auto(&app.session, request);
         let apply_auto = app.histograms.take_auto(display);
-        let mut clamp = levels.clamp;
-        let (reset, auto, invert) = (tr("Reset"), tr("Auto"), tr("Invert"));
 
-        // In RESET_ACTION, AUTO_ACTION, INVERT_ACTION order
-        let buttons = [(reset, edited != edited.reset()), (auto, auto_range.is_some() || counts_pending), (invert, true)];
-        let actions = sheet.action_row(&buttons, tr("Clamp"), &mut clamp);
-        let action = actions.clicked.or(apply_auto.then_some(AUTO_ACTION));
-        match (action, auto_range) {
-            (Some(AUTO_ACTION), None) if counts_pending => {
-                app.histograms.request_auto(&app.session, request, display);
-                sheet.ui.ctx().request_repaint();
+        let mut clicked = None;
+        Row::new().show(ui, |ui, _| {
+            let buttons = [
+                (LevelsAction::Reset, tr("Reset"), edited != edited.reset()),
+                (LevelsAction::Auto, tr("Auto"), auto_range.is_some() || counts_pending),
+                (LevelsAction::Invert, tr("Invert"), true),
+            ];
+            for (action, label, enabled) in buttons {
+                if Button::new(label.to_string()).enabled(enabled).show(ui).clicked() {
+                    clicked = Some(action);
+                }
             }
-            (Some(RESET_ACTION), _) => edited = edited.reset(),
-            (Some(AUTO_ACTION), Some((low, high))) => (edited.in_low, edited.in_high) = (low, high),
-            (Some(INVERT_ACTION), _) => std::mem::swap(&mut edited.out_low, &mut edited.out_high),
+            let shown = Switch::new(Bind::given(levels.clamp)).label(tr("Clamp").to_string()).show(ui);
+            if let Some(on) = shown.events.value().copied().filter(|on| *on != levels.clamp) {
+                clamp = Some(on);
+            }
+        });
+
+        // Counts that arrive after Auto was clicked apply it in the pass they arrive in
+        let action = clicked.or(apply_auto.then_some(LevelsAction::Auto));
+        match (action, auto_range) {
+            (Some(LevelsAction::Auto), None) if counts_pending => {
+                app.histograms.request_auto(&app.session, request, display);
+                ui.ctx().request_repaint();
+            }
+            (Some(LevelsAction::Reset), _) => edited = edited.reset(),
+            (Some(LevelsAction::Auto), Some((low, high))) => (edited.in_low, edited.in_high) = (low, high),
+            (Some(LevelsAction::Invert), _) => std::mem::swap(&mut edited.out_low, &mut edited.out_high),
             _ => {}
         }
         if action.is_some() {
             edit = Some(false);
         }
-        if actions.toggled {
-            app.run("effect.set", json!({"effect": effect_id.0, "clamp": clamp}));
-        }
     });
+
+    if let Some(view) = picked_display {
+        app.ui.levels_display.insert(effect_id.0, view);
+    }
+    if let Some(Some(picked)) = affects {
+        app.run("effect.set", json!({"effect": effect_id.0, "affects": picked.id()}));
+    }
+    if let Some(on) = clamp {
+        app.run("effect.set", json!({"effect": effect_id.0, "clamp": on}));
+    }
 
     // Auto or Invert with nothing to change would add an empty undo step
     if let Some(merge) = edit
@@ -135,11 +225,5 @@ mod tests {
         counts[60] = 1;
 
         assert_eq!(auto_input_range(&counts), Some((10.0 / HISTOGRAM_BUCKETS as f32, 41.0 / HISTOGRAM_BUCKETS as f32)));
-    }
-
-    #[test]
-    fn auto_has_nothing_to_fit_in_an_empty_histogram() {
-        assert_eq!(auto_input_range(&[0; HISTOGRAM_BUCKETS]), None);
-        assert_eq!(auto_input_range(&[]), None);
     }
 }

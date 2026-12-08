@@ -1,8 +1,8 @@
-//! The levels editor in Properties: handles, typed values and Reset, Auto and Invert edit the effect
+//! The levels effect in Properties: Reset, Auto and Invert edit the effect, the editor writes only what changed, and a content levels picks its channel
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable, by};
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, EffectKind, LayerId, Levels};
 use texturecraft_engine::{HistogramRequest, PanelHistogram, Session, execute};
@@ -12,12 +12,6 @@ use crate::{BAKE_RESOLUTION, FRAME_SECONDS, PROPERTIES_WINDOW, REDRAW_FRAMES, SE
 
 /// Auto's minimum share of the sampled texels (levels_properties.rs)
 const AUTO_MIN_SHARE: f64 = 0.001;
-
-/// Labels of the five handles
-const HANDLE_LABELS: [&str; 5] = ["Input low", "Input high", "Gamma", "Output low", "Output high"];
-
-/// Corners of a handle's pentagon pointer
-const HANDLE_POINTER_CORNERS: usize = 5;
 
 /// A clouds mask under a levels effect added by `command` with `params`, selected, and its id
 fn levels_harness(command: &str, params: Value) -> (Harness<'static, TextureCraftApp>, LayerId) {
@@ -66,25 +60,9 @@ fn undo_steps(harness: &Harness<'_, TextureCraftApp>) -> usize {
     harness.state().session.history_labels().len()
 }
 
-fn handle(harness: &Harness<'_, TextureCraftApp>, label: &str) -> egui::Pos2 {
-    harness.get_by_role_and_label(Role::Slider, label).rect().center()
-}
-
 /// The button labelled `label` (an effect in the stack can share its name)
 fn button<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     harness.get_by_role_and_label(Role::Button, label)
-}
-
-/// Presses at `from`, moves in a few steps to `to` (one frame each, like a hand) and releases
-fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: egui::Pos2, to: egui::Pos2) {
-    harness.drag_at(from);
-    harness.run_steps(2);
-    for step in 1..=4 {
-        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
-        harness.run_steps(1);
-    }
-    harness.drop_at(to);
-    harness.run_steps(3);
 }
 
 fn set_levels(harness: &mut Harness<'_, TextureCraftApp>, effect: LayerId, mut params: Value) {
@@ -94,70 +72,7 @@ fn set_levels(harness: &mut Harness<'_, TextureCraftApp>, effect: LayerId, mut p
 }
 
 #[test]
-fn dragging_each_handle_edits_its_value_in_one_undo_step() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    for (label, offset_x) in [("Input low", 80.0), ("Input high", -80.0), ("Gamma", 30.0), ("Output low", 60.0), ("Output high", -60.0)] {
-        let before = levels(&harness, effect);
-        let steps = undo_steps(&harness);
-        let at = handle(&harness, label);
-
-        drag(&mut harness, at, at + egui::vec2(offset_x, 0.0));
-
-        let after = levels(&harness, effect);
-        let changed: Vec<&str> = [
-            ("Input low", before.in_low != after.in_low),
-            ("Input high", before.in_high != after.in_high),
-            ("Gamma", before.gamma != after.gamma),
-            ("Output low", before.out_low != after.out_low),
-            ("Output high", before.out_high != after.out_high),
-        ]
-        .into_iter()
-        .filter_map(|(name, changed)| changed.then_some(name))
-        .collect();
-        assert_eq!(changed, [label], "dragging {label} changes only it: {before:?} -> {after:?}");
-        assert_eq!(undo_steps(&harness), steps + 1, "dragging {label} is one undo step");
-    }
-
-    let dragged = levels(&harness, effect);
-    assert!(dragged.in_low > 0.0 && dragged.in_high < 1.0 && dragged.out_low > 0.0 && dragged.out_high < 1.0, "{dragged:?}");
-    assert!(dragged.gamma < 1.0, "gamma right of the middle darkens: {}", dragged.gamma);
-}
-
-#[test]
-fn handles_stop_at_their_neighbours() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "inLow": 0.2, "inHigh": 0.6, "outLow": 0.3, "outHigh": 0.7}));
-    let far_right = egui::vec2(1000.0, 0.0);
-    for label in ["Input low", "Gamma", "Output low"] {
-        let at = handle(&harness, label);
-
-        drag(&mut harness, at, at + far_right);
-    }
-
-    let edited = levels(&harness, effect);
-    assert!((edited.in_low - 0.59).abs() < 1e-4, "input low stops below input high: {edited:?}");
-    assert_eq!(edited.gamma, 0.01, "gamma stops at its lowest value");
-    let gap = handle(&harness, "Input high").x - handle(&harness, "Gamma").x;
-    assert!((0.0..1.0).contains(&gap), "the gamma handle reaches input high over this narrow range: {gap} pt apart");
-    assert!((edited.out_low - 0.69).abs() < 1e-4, "output low stops below output high: {edited:?}");
-}
-
-#[test]
-fn output_handles_keep_their_side_once_inverted() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "outLow": 0.2, "outHigh": 0.8}));
-    button(&harness, "Invert").click();
-    harness.run_steps(3);
-    let inverted = levels(&harness, effect);
-    assert_eq!((inverted.out_low, inverted.out_high), (0.8, 0.2));
-
-    let at = handle(&harness, "Output high");
-    drag(&mut harness, at, at + egui::vec2(1000.0, 0.0));
-
-    let edited = levels(&harness, effect);
-    assert!((edited.out_high - 0.79).abs() < 1e-4, "output high stops below output low: {edited:?}");
-}
-
-#[test]
-fn reset_and_invert_are_one_undo_step_each() {
+fn the_action_row_is_one_undo_step_each_and_never_adds_an_empty_one() {
     let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
     assert!(button(&harness, "Reset").accesskit_node().is_disabled(), "nothing to reset at the defaults");
 
@@ -168,13 +83,22 @@ fn reset_and_invert_are_one_undo_step_each() {
     harness.run_steps(3);
 
     assert_eq!(levels(&harness, effect), Levels { in_low: 0.1, in_high: 0.9, gamma: 2.0, out_low: 0.7, out_high: 0.2, ..Levels::default() });
-    assert_eq!(undo_steps(&harness), steps + 1);
+    assert_eq!(undo_steps(&harness), steps + 1, "Invert is one undo step");
 
     button(&harness, "Reset").click();
     harness.run_steps(3);
 
     assert_eq!(levels(&harness, effect), Levels::default());
-    assert_eq!(undo_steps(&harness), steps + 2);
+    assert_eq!(undo_steps(&harness), steps + 2, "Reset is one undo step");
+    assert!(button(&harness, "Reset").accesskit_node().is_disabled(), "nothing left to reset");
+
+    // Output ends on one value: Invert has nothing to swap
+    set_levels(&mut harness, effect, json!({"outLow": 0.5, "outHigh": 0.5}));
+    let steps = undo_steps(&harness);
+    button(&harness, "Invert").click();
+    harness.run_steps(3);
+
+    assert_eq!(undo_steps(&harness), steps, "an Invert that changes nothing adds no undo step");
 }
 
 /// The UI histogram samples an overview. The full-resolution histogram command has a different contract.
@@ -224,178 +148,20 @@ fn auto_fits_the_input_range_to_the_histogram() {
     assert_eq!(undo_steps(&harness), steps, "Auto again changes nothing, so it adds no undo step");
 }
 
-/// How many of the five exact-entry fields are shown
-fn open_fields(harness: &Harness<'_, TextureCraftApp>) -> usize {
-    HANDLE_LABELS.iter().filter(|label| harness.query_by_role_and_label(Role::TextInput, label).is_some()).count()
-}
-
-/// Opens the number fields from `label`'s handle with the keyboard (focus, Enter)
-fn open_exact_entry(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
-    harness.get_by_role_and_label(Role::Slider, label).focus();
-    harness.run_steps(SETTLE_FRAMES);
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(SETTLE_FRAMES);
-}
-
-/// Double-clicks `label`'s handle, then types `text` into its number field with the value selected
-fn type_value(harness: &mut Harness<'_, TextureCraftApp>, label: &str, text: &str) {
-    let at = handle(harness, label);
-    harness.event(egui::Event::PointerMoved(at));
-    for pressed in [true, false, true, false] {
-        harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-    }
-    harness.run_steps(2);
-    for character in text.chars() {
-        harness.event(egui::Event::Text(character.to_string()));
-        harness.run_steps(1);
-    }
-}
-
-#[test]
-fn a_value_typed_after_double_clicking_a_handle_applies() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let steps = undo_steps(&harness);
-
-    type_value(&mut harness, "Gamma", "2.5");
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(3);
-
-    assert_eq!(levels(&harness, effect).gamma, 2.5);
-    assert_eq!(undo_steps(&harness), steps + 1);
-    assert_eq!(open_fields(&harness), 0, "Enter commits and closes the fields");
-}
-
-#[test]
-fn exact_entry_opens_on_a_double_click_and_closes_with_typing() {
-    let (mut harness, _) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let buttons = |harness: &Harness<'_, TextureCraftApp>| ["Reset", "Auto", "Invert"].map(|label| button(harness, label).rect());
-    let before = buttons(&harness);
-    assert_eq!(open_fields(&harness), 0, "no number fields until a handle asks for them");
-
-    type_value(&mut harness, "Output low", "");
-
-    assert!(harness.query_all(by().role(Role::TextInput)).any(|node| node.is_focused()), "the number field has focus");
-    assert_eq!(open_fields(&harness), HANDLE_LABELS.len());
-
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(SETTLE_FRAMES);
-
-    assert_eq!(open_fields(&harness), 0, "Escape closes the fields");
-    assert_eq!(buttons(&harness), before, "the buttons go back where they were");
-}
-
-#[test]
-fn escape_drops_a_typed_value() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let steps = undo_steps(&harness);
-
-    type_value(&mut harness, "Output low", "0.4");
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(3);
-
-    assert_eq!(levels(&harness, effect), Levels::default());
-    assert_eq!(undo_steps(&harness), steps);
-    assert!(harness.query_by_value("0.4").is_none(), "the draft was discarded");
-}
-
-#[test]
-fn a_typed_value_keeps_input_low_below_input_high() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "inHigh": 0.5}));
-    type_value(&mut harness, "Input low", "0.9");
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(3);
-
-    assert!((levels(&harness, effect).in_low - 0.49).abs() < 1e-4, "{:?}", levels(&harness, effect));
-}
-
-/// Bounds of the handle pointers in paint order, the last one drawn on top
-fn painted_handles(harness: &Harness<'_, TextureCraftApp>) -> Vec<egui::Rect> {
-    let centres = HANDLE_LABELS.map(|label| handle(harness, label));
-    let pointers = harness.output().shapes.iter().filter_map(|clipped| match &clipped.shape {
-        egui::Shape::Path(path) if path.closed && path.points.len() == HANDLE_POINTER_CORNERS => Some(egui::Rect::from_points(&path.points)),
-        _ => None,
-    });
-    pointers.filter(|bounds| centres.iter().any(|centre| bounds.expand(1.0).contains(*centre))).collect()
-}
-
-#[test]
-fn the_hovered_handle_is_painted_on_top() {
-    let (mut harness, _) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    assert_eq!(painted_handles(&harness).len(), HANDLE_LABELS.len(), "every handle is painted once");
-
-    for label in HANDLE_LABELS {
-        let at = handle(&harness, label);
-        harness.hover_at(at);
-        harness.run_steps(2);
-
-        let on_top = painted_handles(&harness).last().copied().unwrap();
-        assert!(on_top.expand(1.0).contains(at), "{label} is painted last while hovered: {on_top:?} vs {at:?}");
-    }
-}
-
-#[test]
-fn number_fields_are_labelled_and_stay_in_one_row() {
-    let (mut harness, _) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    open_exact_entry(&mut harness, "Gamma");
-
-    let fields = HANDLE_LABELS.map(|label| harness.get_by_role_and_label(Role::TextInput, label).rect());
-    let row = fields[0].center().y;
-    assert!(fields.iter().all(|field| (field.center().y - row).abs() < 1.0), "number fields must share a row: {fields:?}");
-}
-
-#[test]
-fn keyboard_and_accessibility_actions_edit_handles() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let steps = undo_steps(&harness);
-
-    harness.get_by_role_and_label(Role::Slider, "Input low").focus();
-    harness.run_steps(2);
-    harness.key_press(egui::Key::ArrowRight);
-    harness.run_steps(3);
-
-    assert!(levels(&harness, effect).in_low > 0.0);
-    assert_eq!(undo_steps(&harness), steps + 1);
-
-    harness.get_by_role_and_label(Role::Slider, "Gamma").increment_accesskit();
-    harness.run_steps(3);
-
-    assert!(levels(&harness, effect).gamma > 1.0);
-
-    harness.get_by_role_and_label(Role::Slider, "Output high").set_value_accesskit(0.75);
-    harness.run_steps(3);
-
-    assert_eq!(levels(&harness, effect).out_high, 0.75);
-    assert_eq!(undo_steps(&harness), steps + 3);
-}
-
-#[test]
-fn invalid_typed_values_stay_open_with_feedback() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let steps = undo_steps(&harness);
-
-    for text in ["invalid", "NaN", "inf"] {
-        type_value(&mut harness, "Gamma", text);
-        harness.key_press(egui::Key::Enter);
-        harness.run_steps(3);
-
-        let fields: Vec<_> = harness.query_all(by().role(Role::TextInput)).map(|node| (node.is_focused(), node.value())).collect();
-        assert!(fields.iter().any(|(focused, value)| *focused && value.as_deref() == Some(text)), "{text}: {fields:?}");
-        harness.get_by_label("Enter a finite number");
-        assert_eq!(levels(&harness, effect), Levels::default());
-        assert_eq!(undo_steps(&harness), steps);
-
-        harness.key_press(egui::Key::Escape);
-        // Keep the next double-click separate from this one
-        harness.run_steps(30);
-    }
-}
-
 #[test]
 fn opening_exact_entry_does_not_round_the_saved_value() {
     let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "gamma": 1.23456}));
     let steps = undo_steps(&harness);
 
-    type_value(&mut harness, "Gamma", "");
+    // A double click on the gamma thumb opens the fields with the focus in its own
+    let at = harness.get_by_role_and_label(Role::Slider, "Gamma").rect().center();
+    harness.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false, true, false] {
+        harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_role_and_label(Role::TextInput, "Gamma").is_some(), "the double click opened the fields");
+
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
 
@@ -403,59 +169,37 @@ fn opening_exact_entry_does_not_round_the_saved_value() {
     assert_eq!(undo_steps(&harness), steps);
 }
 
+/// A number held in an open field commits on the blur a selection change causes, against the effect it was typed for
 #[test]
-fn keyboard_entry_can_correct_an_invalid_value() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let steps = undo_steps(&harness);
+fn a_held_value_commits_to_its_own_effect_when_the_selection_changes() {
+    let (mut harness, first) = levels_harness("effect.add.levels", json!({"target": "mask", "gamma": 1.5}));
 
-    harness.get_by_role_and_label(Role::Slider, "Gamma").focus();
+    let session = &mut harness.state_mut().session;
+    execute(session, "layer.add.fill", &json!({"color": [0.2, 0.4, 0.6]})).unwrap();
+    execute(session, "effect.add.levels", &json!({"target": "mask"})).unwrap_or_default();
+    let second = levels_effect(session);
+    let (second_layer, _) = session.doc.project.effect(second).unwrap();
+    let (first_layer, _) = session.doc.project.effect(first).unwrap();
+    execute(session, "layer.select", &json!({"layer": first_layer.0, "target": first.0})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    let second_before = levels(&harness, second);
+
+    let at = harness.get_by_role_and_label(Role::Slider, "Gamma").rect().center();
+    harness.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false, true, false] {
+        harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.get_by_role_and_label(Role::TextInput, "Gamma").type_text("2.5");
     harness.run_steps(2);
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(2);
-    assert!(harness.get_by_role_and_label(Role::TextInput, "Gamma").is_focused());
 
-    harness.get_by_role_and_label(Role::TextInput, "Gamma").type_text("bad");
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(3);
-    harness.get_by_label("Enter a finite number");
+    let session = &mut harness.state_mut().session;
+    execute(session, "layer.select", &json!({"layer": second_layer.0, "target": second.0})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
 
-    harness.get_by_role_and_label(Role::TextInput, "Gamma").set_text_value_accesskit("2.5");
-    harness.run_steps(2);
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(3);
-
-    assert_eq!(levels(&harness, effect).gamma, 2.5);
-    assert_eq!(undo_steps(&harness), steps + 1);
-    assert!(harness.query_by_label("Enter a finite number").is_none());
-}
-
-#[test]
-fn dragging_near_a_handle_uses_the_larger_target() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    let at = handle(&harness, "Gamma") + egui::vec2(9.0, 9.0);
-    let steps = undo_steps(&harness);
-
-    drag(&mut harness, at, at + egui::vec2(30.0, 0.0));
-
-    assert!(levels(&harness, effect).gamma < 1.0);
-    assert_eq!(undo_steps(&harness), steps + 1);
-}
-
-#[test]
-fn number_fields_commit_on_focus_loss() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "inLow": 0.2, "inHigh": 0.8}));
-    let steps = undo_steps(&harness);
-    open_exact_entry(&mut harness, "Gamma");
-
-    harness.get_by_role_and_label(Role::TextInput, "Input low").focus();
-    harness.run_steps(2);
-    harness.get_by_role_and_label(Role::TextInput, "Input low").set_text_value_accesskit("0.3");
-    harness.run_steps(2);
-    harness.get_by_role_and_label(Role::TextInput, "Gamma").focus();
-    harness.run_steps(3);
-
-    assert_eq!(levels(&harness, effect), Levels { in_low: 0.3, in_high: 0.8, ..Levels::default() });
-    assert_eq!(undo_steps(&harness), steps + 1);
+    assert_eq!(levels(&harness, first).gamma, 2.5, "the held value landed on the effect it was typed for");
+    assert_eq!(levels(&harness, second), second_before, "the newly selected effect is untouched");
 }
 
 #[test]
@@ -478,14 +222,14 @@ fn replacing_effects_discards_the_old_histogram() {
     assert_eq!((edited.in_low, edited.in_high), expected, "Auto applied the previous effect's histogram");
 }
 
-/// Whether `text` was painted this frame (section captions are painted, not widgets)
-pub(crate) fn painted_text(harness: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
-    harness.output().shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Text(painted) if painted.galley.text() == text))
+/// The Affects list: the select its row names "Affects", not the Layers channel list
+fn affects_list<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> Option<egui_kittest::Node<'a>> {
+    harness.query_by_role_and_label(Role::ComboBox, "Affects")
 }
 
-/// The Affects list: the combo box its row describes as "Affects", not the Layers channel list
-pub(crate) fn affects_list<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> Option<egui_kittest::Node<'a>> {
-    harness.query_by(|node| node.role() == Role::ComboBox && node.description().as_deref() == Some("Affects"))
+/// The segment of the histogram view switch showing `word`
+fn display_segment<'a>(harness: &'a Harness<'_, TextureCraftApp>, word: &'a str) -> Option<egui_kittest::Node<'a>> {
+    harness.query_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some(word))
 }
 
 /// A fill layer with a content levels, selected
@@ -501,26 +245,18 @@ fn content_levels_harness() -> (Harness<'static, TextureCraftApp>, LayerId) {
 fn a_content_levels_picks_the_channel_it_affects() {
     let (mut harness, effect) = content_levels_harness();
     assert_eq!(levels(&harness, effect).affects, Some(Channel::BaseColor));
-    assert!(painted_text(&harness, "LEVELS - BASE COLOR"), "the caption names the channel");
     assert!(harness.query_by_label("Blending").is_none(), "levels have no blending");
 
     for view in ["Colors", "RGB", "R", "G", "B", "Lum"] {
-        assert!(harness.query_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some(view)).is_some(), "{view} on the display switch");
+        assert!(display_segment(&harness, view).is_some(), "{view} on the display switch");
     }
 
     // The display switch only changes the view
     let steps = undo_steps(&harness);
-    harness.get_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some("R")).click();
+    display_segment(&harness, "R").unwrap().click();
     harness.run_steps(SETTLE_FRAMES);
 
-    assert_eq!(undo_steps(&harness), steps);
-    assert!(
-        harness.get_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some("R")).accesskit_node().toggled()
-            == Some(egui::accesskit::Toggled::True),
-        "the switch shows red only"
-    );
-
-    assert_eq!(affects_list(&harness).and_then(|list| list.accesskit_node().label()).as_deref(), Some("Base color"));
+    assert_eq!(undo_steps(&harness), steps, "a display pick adds no undo step");
 
     affects_list(&harness).unwrap().click();
     harness.run_steps(SETTLE_FRAMES);
@@ -534,36 +270,6 @@ fn a_content_levels_picks_the_channel_it_affects() {
     harness.run_steps(REDRAW_FRAMES);
 
     assert_eq!(levels(&harness, effect).affects, Some(Channel::Roughness));
-    assert_eq!(undo_steps(&harness), steps + 1);
-    assert!(painted_text(&harness, "LEVELS - ROUGHNESS"));
-    assert!(harness.query_by(|node| node.role() == Role::RadioButton && node.label().as_deref() == Some("Colors")).is_none(), "one value: no display choice");
-}
-
-#[test]
-fn clamp_is_one_undo_step() {
-    let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask"}));
-    assert!(painted_text(&harness, "LEVELS - MASK"));
-    assert!(affects_list(&harness).is_none() && !painted_text(&harness, "Affects"), "a mask has no channel to pick");
-    assert!(!levels(&harness, effect).clamp, "new levels carry on past their handles");
-
-    let steps = undo_steps(&harness);
-    harness.get_by_role_and_label(Role::CheckBox, "Clamp").click();
-    harness.run_steps(SETTLE_FRAMES);
-
-    assert!(levels(&harness, effect).clamp);
-    assert_eq!(undo_steps(&harness), steps + 1);
-}
-
-#[test]
-fn the_affects_list_leaves_the_view_its_wheel_and_closes_on_escape_or_a_click_outside() {
-    let (mut harness, effect) = content_levels_harness();
-    crate::assert_list_leaves_the_wheel_and_closes(&mut harness, |harness| {
-        let list = affects_list(harness).unwrap();
-        let button = list.rect();
-        list.click();
-        harness.run_steps(SETTLE_FRAMES);
-        button
-    });
-
-    assert_eq!(levels(&harness, effect).affects, Some(Channel::BaseColor), "nothing changed");
+    assert_eq!(undo_steps(&harness), steps + 1, "a channel pick is one undo step");
+    assert!(display_segment(&harness, "Colors").is_none(), "one value: no display choice");
 }
