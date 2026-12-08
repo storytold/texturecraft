@@ -760,7 +760,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "baking": app.bake_progress(),
                 "bakeStatus": app.bake_status(),
                 "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
-                "toasts": app.notices.shown().into_iter().map(|(text, error)| json!({"text": text, "error": error})).collect::<Vec<_>>(),
+                "toasts": app.notices.shown().into_iter().map(|notice| json!({"text": notice.text, "error": notice.error})).collect::<Vec<_>>(),
                 "banner": app.banner.map(crate::Banner::key),
                 "screenPick": app.screen_pick.armed(),
                 "pick": pending_pick(app),
