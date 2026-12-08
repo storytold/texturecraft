@@ -589,7 +589,13 @@ fn move_window_from(ui: &egui::Ui, rect: egui::Rect) {
     // Classified once, on the primary press, at the press's own position: egui starts the drag from there, and a
     // later secondary press or a pointer that has moved on must not change the answer.
     if drag.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-        let at = ui.input(|i| i.pointer.press_origin());
+        // The primary press event's own position: `press_origin` is the latest press of any button.
+        let at = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+                _ => None,
+            })
+        });
         let on_control = at.is_some_and(|at| {
             ui.ctx().viewport(|v| {
                 v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
