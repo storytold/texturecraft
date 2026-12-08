@@ -318,7 +318,7 @@ mod tests {
     }
 
     /// The numbers the marks of the tiled set paint over the upright view, each with how opaque its ink paints: the
-    /// strongest alpha its colours carry times the text shape's opacity
+    /// strongest alpha its glyphs' vertices carry (where a painter's fade lands) times the text shape's opacity
     fn painted_numbers() -> Vec<(String, f32)> {
         let set = tiled_set();
         let grid = set.tile_grid().unwrap();
@@ -340,9 +340,15 @@ mod tests {
         flat.into_iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Text(text) => {
-                    let colors =
-                        text.galley.job.sections.iter().map(|section| section.format.color).chain([text.fallback_color]).chain(text.override_text_color);
-                    let alpha = colors.map(|color| color.a()).max().unwrap_or(0);
+                    let vertices = text.galley.rows.iter().flat_map(|row| row.row.visuals.mesh.vertices.iter());
+                    let alpha = vertices.map(|vertex| vertex.color.a()).max().unwrap_or(0);
+                    eprintln!(
+                        "DIAG each_tile_gets_its_number_and_an_empty_neighbour_a_dimmer_one: {:?} vertex alpha {alpha} fallback {:?} override {:?} opacity {}",
+                        text.galley.text(),
+                        text.fallback_color,
+                        text.override_text_color,
+                        text.opacity_factor
+                    );
                     Some((text.galley.text().to_owned(), f32::from(alpha) * text.opacity_factor))
                 }
                 _ => None,
