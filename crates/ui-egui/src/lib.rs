@@ -915,9 +915,8 @@ impl TextureCraftApp {
     }
 
     /// The texture sets a bake covers: the one filter the Bake button, `ui.bake.start` and the warnings share.
-    // PLAN: assumed `bake_mode::baked_sets` re-exports `bake_checks::baked_sets` (bake set owns bake_mode/mod.rs)
     pub fn bakeable_sets(&self) -> Vec<usize> {
-        bake_mode::baked_sets(&self.session).collect()
+        bake_mode::bake_checks::baked_sets(&self.session).collect()
     }
 
     /// Bake texture sets in the background, one after another; invalid set indices show an error without starting anything
