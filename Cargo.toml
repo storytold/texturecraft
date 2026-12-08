@@ -70,6 +70,12 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 # MIT OR Apache-2.0, pinned to one rev.
 # Shared catalog lookup, pinned with the other Craft libraries.
 craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
+# The build scripts' side of the catalogs and fonts, the browser's API bindings, the colour picker UI and the layers panel.
+craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
+craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
+craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
+craft-color-ui = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
+craft-layers = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
 craft-materialx = { git = "https://github.com/storytold/craft-libs", rev = "dfd48d5e99db89d2b7f5acc9daab54418b686b47" }
