@@ -3,7 +3,7 @@
 use craft::color_ui::ui::ShownSpace;
 use craft::color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
 use craft_theme::Srgba;
-use craft_ui::contract::{Bind, Entry};
+use craft_ui::contract::{Bind, Entry, Show as _};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::{ContentPainterCx, StrokeWidth}; // PLAN: assumed `StrokeWidth` is exported beside `ContentPainterCx`
 use craft_ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
@@ -13,7 +13,6 @@ use texturecraft_engine::core::{CurvePreset, Filter, GrayscaleMode};
 use texturecraft_engine::filter_lib::{BLUR_INTENSITY_SLIDER_MAX, GRADIENT_QUANTITY_MIN};
 use texturecraft_engine::texel::{linear_to_srgb, srgb_to_linear};
 
-// PLAN: assumed `card(ui, title, body)` in `mod.rs` (a foldable `GroupBox`, L-146 #19) and `slider_row` taking a `SliderFill` as its last argument (L-146 #22)
 use super::{ChoiceLook, FilterEdit, card, choice_row, slider_row, toggle_row, whole_slider_row};
 use crate::color_bar::picker_setup;
 use crate::edit_merge::merged;
@@ -55,7 +54,7 @@ fn gradient_map(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter) {
         edit.set("debug", json!(shown), false);
     }
 
-    card(ui, "Input Transformation", |ui| {
+    card(ui, "Input Transformation", true, |ui| {
         if let Some(mode) = choice_row(ui, tr("Grayscale Mode"), ChoiceLook::Select, &GrayscaleMode::ALL, input.mode, |mode| tr(mode.label())) {
             edit.set("grayscaleMode", json!(mode.id()), false);
         }
@@ -74,7 +73,7 @@ fn gradient_map(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter) {
         }
     });
 
-    card(ui, "Colors", |ui| colors(ui, edit, filter, stored, positions, *linear));
+    card(ui, "Colors", true, |ui| colors(ui, edit, filter, stored, positions, *linear));
 }
 
 /// The Colors card: the ramp, Color Quantity and Blend Color in Linear
