@@ -223,7 +223,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use craft_host::queue::{JobQueue, Priority};
-use craft_ui::contract::Tracked;
+use craft_ui::contract::{Show as _, Tracked};
 use serde_json::Value;
 use texturecraft_engine::Session;
 use texturecraft_engine::bake::Progress;
@@ -658,8 +658,7 @@ impl TextureCraftApp {
             control_confined: false,
             #[cfg(not(target_arch = "wasm32"))]
             agents: None,
-            // PLAN: assumed `Notices::new(&egui::Context)` (chrome-w5)
-            notices: notices::Notices::new(&cc.egui_ctx),
+            notices: notices::Notices::new(),
             fired: Vec::new(),
             // PLAN: assumed `Default` for `Tracked<CommandStates>` and `Tracked<MenuBar>`; `menus::sync` fills them before the first pass
             command_states: Tracked::default(),
@@ -683,8 +682,7 @@ impl TextureCraftApp {
             link_cooks: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             link_imports: Vec::new(),
-            // PLAN: assumed `Thumbs::new(&Context)` with a `with_activity(Arc<UserActivity>)` builder (as.A9 with main's shared flag; assets-w6)
-            thumbs: thumbs::Thumbs::new(&cc.egui_ctx).with_activity(activity),
+            thumbs: thumbs::Thumbs::new(&cc.egui_ctx, activity),
             last_project: None,
             histograms: Default::default(),
             layer_thumbs: layers_panel::thumbs::thumbnails(&cc.egui_ctx, texturecraft_engine::compose::cache_budget::LedgerShare::default()),
@@ -1613,7 +1611,7 @@ impl eframe::App for TextureCraftApp {
         self.poll_high_poly_job();
         self.poll_link_cooks(ctx);
         #[cfg(not(target_arch = "wasm32"))]
-        self.poll_link_imports(ctx);
+        self.poll_link_imports();
         // PLAN: assumed `bake_mode::set_picker` is reachable as `pub(crate)` from here (bake-w5)
         bake_mode::set_picker::poll(self, ctx);
         channel_manager::poll(self, ctx);
@@ -1702,10 +1700,9 @@ impl eframe::App for TextureCraftApp {
 
         self.ui.sync_mode_dock();
         let banner_shown = self.banner.is_some();
-        // PLAN: assumed `titlebar::show(app, ui, cx)` is the `TitleBar::show_fitted` closure form (chrome-w7)
         craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
             .window_title(os_window::name())
-            .title_bar(|_| None, |ui, cx, app: &mut TextureCraftApp| titlebar::show(app, ui, cx))
+            .title_bar(|_| None, |ui, _cx, app: &mut TextureCraftApp| titlebar::show(app, ui))
             .top(
                 craft_ui::shell::Slot::new("banner").visible(banner_shown),
                 |_| None,
