@@ -267,11 +267,12 @@ fn pbr(raw: &mut RawMesh, scene: &craft_mesh::Scene, material: &craft_mesh::Mate
     if material.base_color_texture.is_some_and(|tex| tex.transform.is_some()) {
         raw.warnings.push(format!("the base color texture of {name} uses a KHR_texture_transform, which is not applied"));
     }
-    if material.clearcoat_texture.is_some() || material.clearcoat_roughness_texture.is_some() {
-        raw.warnings.push(format!("the clearcoat textures of {name} are not applied"));
+    // A clearcoat or sheen without textures still changes the look, so a nonzero factor warns too.
+    if material.clearcoat > 0.0 || material.clearcoat_texture.is_some() || material.clearcoat_roughness_texture.is_some() {
+        raw.warnings.push(format!("the clearcoat of {name} is not applied"));
     }
-    if material.sheen_color_texture.is_some() || material.sheen_roughness_texture.is_some() {
-        raw.warnings.push(format!("the sheen textures of {name} are not applied"));
+    if material.sheen_color.iter().any(|&c| c > 0.0) || material.sheen_color_texture.is_some() || material.sheen_roughness_texture.is_some() {
+        raw.warnings.push(format!("the sheen of {name} is not applied"));
     }
     if material.alpha_mode != craft_mesh::AlphaMode::Opaque {
         raw.warnings.push(format!("the alpha mode of {name} is not applied"));

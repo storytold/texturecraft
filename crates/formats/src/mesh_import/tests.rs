@@ -918,6 +918,42 @@ fn glb_embedded_pbr_inputs_are_extracted_and_split_per_material() {
     assert!(value(Channel::Metallic).is_none() && value(Channel::Roughness).is_none());
 }
 
+/// A clearcoat or sheen set only by its factor is not applied either, so it warns like a
+/// textured one; the default zero factors stay silent.
+#[test]
+fn glb_untextured_clearcoat_and_sheen_factors_warn() {
+    let glb = pbr_glb();
+    let jlen = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let mut doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + jlen]).unwrap();
+    let bin = &glb[20 + jlen + 8..];
+    doc["extensionsUsed"] = serde_json::json!(["KHR_materials_clearcoat", "KHR_materials_sheen"]);
+    doc["materials"][0]["extensions"] = serde_json::json!({
+        "KHR_materials_clearcoat": { "clearcoatFactor": 1.0 },
+        "KHR_materials_sheen": { "sheenColorFactor": [1.0, 0.0, 0.0] }
+    });
+    doc["materials"][1]["extensions"] = serde_json::json!({
+        "KHR_materials_clearcoat": { "clearcoatFactor": 0.0 },
+        "KHR_materials_sheen": { "sheenColorFactor": [0.0, 0.0, 0.0] }
+    });
+    let mut text = serde_json::to_vec(&doc).unwrap();
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let mut edited = Vec::new();
+    edited.extend_from_slice(b"glTF");
+    edited.extend_from_slice(&2u32.to_le_bytes());
+    edited.extend_from_slice(&((12 + 8 + text.len() + 8 + bin.len()) as u32).to_le_bytes());
+    edited.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    edited.extend_from_slice(b"JSON");
+    edited.extend_from_slice(&text);
+    edited.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    edited.extend_from_slice(b"BIN\0");
+    edited.extend_from_slice(bin);
+
+    let warnings = import_mesh_bytes("m.glb", &edited).unwrap().report.warnings;
+    let warned = |what: &str, material: &str| warnings.iter().any(|w| w.contains(what) && w.contains(material));
+    assert!(warned("clearcoat", "Rust") && warned("sheen", "Rust"), "{warnings:?}");
+    assert!(!warned("clearcoat", "Plain") && !warned("sheen", "Plain"), "{warnings:?}");
+}
+
 /// Each read copies only the embedded material images its caller keeps: a geometry-only read
 /// (project open, mesh replace) none, a high-poly read the base color only, the full import
 /// all of them. The geometry-only and full imports return the same mesh.
