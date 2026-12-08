@@ -281,7 +281,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, mut ca
             CameraPick::Default => app.run("camera.select", json!({})),
             CameraPick::Camera(index) => app.run("camera.select", json!({"index": index})),
             CameraPick::SaveNew => app.run("camera.add", json!({})),
-        }
+        };
     }
     if let Some(on) = tile_info.take().and_then(|out| out.events.committed().copied()) {
         app.ui.uv_tile_info = on;
