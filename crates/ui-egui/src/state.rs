@@ -528,6 +528,12 @@ pub struct ExportUi {
     /// LIST OF EXPORTS: the console's width, set by dragging the strip at its left edge.
     #[serde(skip, default = "default_console_width")]
     pub console_width: f32,
+    /// LIST OF EXPORTS: the selected texture sets' plans, as the last start planned them.
+    #[serde(skip)]
+    pub plans: Vec<ExportSetPlan>,
+    /// LIST OF EXPORTS: the texture sets whose files are folded, by name.
+    #[serde(skip)]
+    pub folded_sets: BTreeSet<String>,
     /// Output templates tab: a map dropped on an output channel, waiting for the source channel
     /// ("Which part of <map>?").
     #[serde(skip)]
@@ -576,6 +582,8 @@ impl Default for ExportUi {
             draft_split: Vec::new(),
             draft_ids: Vec::new(),
             console_width: default_console_width(),
+            plans: Vec::new(),
+            folded_sets: BTreeSet::new(),
             pending_drop: None,
             ask: None,
             opened_with: None,
