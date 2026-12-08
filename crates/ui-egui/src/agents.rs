@@ -23,8 +23,6 @@ use serde_json::{Value, json};
 use texturecraft_automation::AuthorizedWorkspace;
 use texturecraft_automation::agents::APP_NAME;
 
-use crate::control::ControlRequest;
-
 /// Saves the agent settings and the app's own consent where `texturecraft-cli mcp` reads them; `Err`
 /// says why it couldn't.
 pub type SaveFn = Box<dyn Fn(&AgentSettings, bool) -> Result<(), String>>;
@@ -132,12 +130,10 @@ impl Agents {
     }
 
     /// Once per frame: brings the link in line with the switch and the settings (the control server
-    /// starts, moves or stops, and the agent folders are opened again when they changed), then hands
-    /// over the requests its server received as the app's own control requests, each with what it may
-    /// do. Requests whose client stopped waiting are answered and skipped.
-    pub(crate) fn sync(&mut self, ctx: &egui::Context) -> Vec<ControlRequest> {
+    /// starts, moves or stops, and the agent folders are opened again when they changed).
+    pub(crate) fn sync(&mut self, ctx: &egui::Context) {
         let allowed = self.allowed();
-        let Some(link) = self.link.as_mut() else { return Vec::new() };
+        let Some(link) = self.link.as_mut() else { return };
         let update = link.sync(allowed.then_some(&self.settings), &WindowHost::of(ctx));
         if update.stopped {
             self.channel = None;
@@ -157,9 +153,14 @@ impl Agents {
                 self.scope = workspace.ok().map(|workspace| Arc::new(AgentScope { workspace }));
             }
         }
-        // Without a scope nothing an agent sends may run.
-        let (Some(scope), Some(channel)) = (self.scope.as_ref(), self.channel.as_mut()) else { return Vec::new() };
-        std::iter::from_fn(|| channel.next_request()).map(|r| ControlRequest::for_agent(r.method, r.params, r.reply, scope.clone())).collect()
+    }
+
+    /// The channel the link's server feeds and what its requests may do, for [`crate::control::poll`];
+    /// `None` while the link has no server or no scope, since without a scope nothing an agent sends
+    /// may run.
+    pub(crate) fn channel(&mut self) -> Option<(&mut ControlChannel, Arc<AgentScope>)> {
+        let scope = self.scope.clone()?;
+        Some((self.channel.as_mut()?, scope))
     }
 }
 
@@ -217,7 +218,8 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         let mut on = agents(&dir, AgentSwitch::fixed(true, true));
-        assert!(on.sync(&ctx).is_empty());
+        on.sync(&ctx);
+        assert!(on.channel().and_then(|(channel, _)| channel.next_request()).is_none(), "nothing was sent yet");
         let port = on.status().port.expect("listening while the switch allows");
         assert!(read_connection(&dir).unwrap().is_some_and(|c| c.port == port), "the CLI finds the window through the connection file");
 
@@ -228,18 +230,19 @@ mod tests {
             (stranger, round_trip(&mut conn, json!({"id": 1, "method": "ping", "params": {}})))
         });
         let deadline = Instant::now() + Duration::from_secs(20);
-        let request = loop {
-            if let Some(request) = on.sync(&ctx).pop() {
-                break request;
+        loop {
+            on.sync(&ctx);
+            let (channel, scope) = on.channel().expect("an agent channel with its folders while the switch allows");
+            if let Some(request) = channel.next_request() {
+                assert_eq!(request.method, "ping");
+                assert_eq!(scope.workspace.write_folder(), Some(dir.join("Agents").as_path()), "an empty setting is the default agent folder");
+                channel.settle(request, craft_automation::Reply::Done(json!({"ok": true, "result": "pong"})), None, 0.0);
+                break;
             }
 
             assert!(Instant::now() < deadline, "the request never reached the app");
             std::thread::sleep(Duration::from_millis(10));
-        };
-        assert_eq!(request.method, "ping");
-        let scope = request.agent.clone().expect("an agent request carries its folders");
-        assert_eq!(scope.workspace.write_folder(), Some(dir.join("Agents").as_path()), "an empty setting is the default agent folder");
-        request.reply.send(json!({"ok": true, "result": "pong"})).unwrap();
+        }
         let (stranger, pong) = client.join().unwrap();
         assert_eq!(stranger["ok"], false, "{stranger}");
         assert_eq!(pong["result"], "pong", "{pong}");
@@ -247,6 +250,7 @@ mod tests {
         on.switch = AgentSwitch::fixed(true, false);
         on.sync(&ctx);
         assert_eq!(on.status().port, None, "stopped when the switch turned off");
+        assert!(on.channel().is_none(), "no requests reach the app once the switch is off");
         assert!(!dir.join(CONNECTION_FILE).exists(), "and its connection file is gone");
         let _ = std::fs::remove_dir_all(dir);
     }
