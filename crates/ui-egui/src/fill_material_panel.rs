@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use craft_ui::layout_components::Row;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::patterns::presets::PickerField;
 use craft_ui::pickers::Select;
+use craft_ui::primitives::FacePaint;
 use craft_ui::runtime::env::Label;
 use craft_ui::sections::{DropAction, JumpTabs, Section};
 use craft_ui::value_drag::SliderFill;
@@ -572,13 +574,15 @@ fn material_card(
     let tabs = [PickerTab { icon: MATERIAL_ICON, name: tr("Presets"), groups: vec![PickerGroup { header: None, items: presets }] }];
 
     // The face shows the material's orb: the store handle is shared (decision 33), so the face painter owns it
-    // PLAN: assumed `Thumbs: Clone` and a `face_thumb(impl Fn(&ContentPainterCx, Rect) + 'static)` configure option on the Card picker
     let thumbs = app.thumbs.clone();
     let key = AppThumbKey::orb(Arc::new(look.clone()), (salt, "card"));
+    let mut face_key = DefaultHasher::new();
+    key.hash(&mut face_key);
+    let face = FacePaint::new(face_key.finish(), move |cx, rect| {
+        thumbs.paint(cx, rect, &key);
+    });
     let picked = resource_picker::show(ui, link.name.clone(), Bind::given(None), &tabs, &app.thumbs, |picker| {
-        picker.field(PickerField::Card).display_name(link.name.clone()).detail(tr("Material")).face_thumb(move |cx, rect| {
-            thumbs.paint(cx, rect, &key);
-        })
+        picker.field(PickerField::Card).display_name(link.name.clone()).detail(tr("Material")).face_thumb(face)
     })
     .picked;
     if let Some(name) = picked.filter(|_| LINK_EDITABLE)
