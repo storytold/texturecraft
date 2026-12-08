@@ -323,6 +323,15 @@ mod tests {
             }
             harness.step();
         }
+        eprintln!(
+            "DIAG split_view_uploads_the_second_views_brush_before_either_draw: gpu {} project_open {} dirty {} upload {} layout {:?} viewport_rect {:?}",
+            harness.state().gpu.is_some(),
+            harness.state().session.project_open,
+            harness.state().session.caches[0].dirty.len(),
+            harness.state().session.caches[0].upload.len(),
+            harness.state().ui.layout,
+            harness.state().viewport_rect,
+        );
         assert!(settled(&harness), "the start-up upload finishes");
 
         // The 3D view is pane 0, so the 2D view's texture lies under the middle of the right half
@@ -373,6 +382,14 @@ mod tests {
                     _ => None,
                 })
                 .collect();
+            eprintln!(
+                "DIAG the_scene_update_precedes_the_second_views_draw: shapes {} callbacks {} project_open {} gpu {} caches_dirty {:?}",
+                output.shapes.len(),
+                positions.len(),
+                app.session.project_open,
+                app.gpu.is_some(),
+                app.session.caches.first().map(|cache| (cache.dirty.len(), cache.upload.len())),
+            );
             output.drop_without_applying_deltas();
         }
 
