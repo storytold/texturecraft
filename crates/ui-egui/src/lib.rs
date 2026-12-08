@@ -1674,7 +1674,7 @@ impl eframe::App for TextureCraftApp {
 
         // A pick whose project changed is cancelled
         self.screen_pick.tick(ctx, self.session.project_id);
-        move_hold::end_when_gone(self);
+        move_on_model::end_when_gone(self);
         export_window::logic(self, ctx);
 
         // The Path tool's curve repaints (a preview while placed) as its points, brush or material change
