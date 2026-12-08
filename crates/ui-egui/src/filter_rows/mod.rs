@@ -10,7 +10,6 @@ mod stylize;
 
 use std::ops::RangeInclusive;
 
-use craft::behavior::{EditEvent, EditEvents};
 use craft::color_ui::ui::ColorPopoverKind;
 use craft::ui::choice::{Segmented, Switch};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
@@ -26,7 +25,7 @@ use texturecraft_engine::paint::FULL_TURN_DEGREES;
 
 use crate::TextureCraftApp;
 use crate::color_bar::color_bar;
-use crate::edit_merge::merged;
+use crate::edit_merge::last_edit;
 use crate::fill_material_panel::source_card;
 use crate::i18n::{tr, trf};
 use crate::source_slot::SourceSlot;
@@ -96,12 +95,6 @@ pub(crate) enum ChoiceLook {
     Segmented,
     /// The picked option, the others in a list it opens: many or long options
     Select,
-}
-
-/// The value and undo-merge flag of the pass's last edit in `events`: the pass's edit opens an undo step if any of its values does
-fn last_edit<T: Clone + PartialEq>(events: &EditEvents<T>) -> Option<(T, bool)> {
-    let events: Vec<EditEvent<T>> = events.iter().cloned().collect();
-    merged(&events).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next))
 }
 
 /// The track of a slider over `range` holding `value`: reversed limits ordered, widened to the stored value so a value set outside the range still shows
