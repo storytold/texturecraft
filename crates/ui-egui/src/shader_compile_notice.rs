@@ -63,7 +63,7 @@ fn text(notice: ShaderCompileNotice) -> String {
 /// and asks for the next look at the progress, since a member borrows the app shared.
 pub(crate) fn placed(app: &TextureCraftApp) -> Option<Placed<'_>> {
     let notice = app.shader_compile?;
-    let card = Notice::new(Tone::Neutral, text(notice)).layout(NoticeLayout::Card).announce(Some(Politeness::Polite));
+    let card = Notice::new(Tone::Neutral, text(notice)).layout(NoticeLayout::Card).announce(Politeness::Polite);
 
     Some(Placed::new("shader_compile", card))
 }
