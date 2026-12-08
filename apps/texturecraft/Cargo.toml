@@ -11,29 +11,23 @@ build = "build.rs"
 workspace = true
 
 [dependencies]
-craft = { workspace = true, features = ["automation", "menu"] }
+# The `--control` server and the request channel the window drains each frame (`automation`), the window host
+# the control server wakes and injects input through (`ui`), the window's icon decode (`image-codecs`), nightly
+# profile isolation, launch protocol and security fence (`nightly`), the ArtCraft Launcher's switch and the stale
+# connection file at start (`control-agents`), and the macOS app menu whose Quit (Cmd+Q) asks about unsaved
+# changes (`menu`; winit's own Quit does not).
+craft = { workspace = true, features = ["automation", "control-agents", "image-codecs", "menu", "nightly", "ui"] }
 texturecraft-engine = { workspace = true }
 texturecraft-ui-egui = { workspace = true }
 # The `--control` token file `texturecraft-cli` reads (shared with `texturecraft-cli serve`).
 texturecraft-automation = { workspace = true }
-# The `--control` server and the request channel the window drains each frame.
-craft-automation = { workspace = true, features = ["ui"] }
-# The window host the control server wakes and injects input through (src/main.rs).
-craft-ui = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "persistence", "links"] }
 egui = { workspace = true }
 image = { workspace = true }
-craft-image-codecs = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 # The message box for errors that end the app (the Windows app has no console).
 rfd = { workspace = true }
-# Pass the selected window backend to the title bar and UI runtime
-craft-host = { workspace = true }
-# Nightly profile isolation, launch protocol, and security fence.
-craft-nightly = { workspace = true }
-# Agents in the open window: the ArtCraft Launcher's switch and the stale connection file at start.
-craft-control = { workspace = true, features = ["agents"] }
 # Reads the saved System title bar setting before the window opens (eframe's settings format).
 ron = "0.12"
 
@@ -43,17 +37,13 @@ winit = { version = "0.30", default-features = false }
 # `shell` carries SetCurrentProcessExplicitAppUserModelID, the Nightly taskbar identity (src/process_identity.rs).
 winsafe = { version = "0.0.29", default-features = false, features = ["user", "shell"] }
 # The update helper is a copy of this program (`main`).
-craft-update = { workspace = true }
+craft = { workspace = true, features = ["update"] }
 
 # X11 setup probing and event loop selection for Wayland pen support
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["net", "system"] }
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 x11rb-protocol = "0.13"
-
-# Quit (Cmd+Q) asks about unsaved changes (src/main.rs); winit's own Quit does not.
-[target.'cfg(target_os = "macos")'.dependencies]
-craft-menu = { workspace = true }
 
 [dev-dependencies]
 # The pointer-hold test drives the windowed app's frames (src/main.rs)
