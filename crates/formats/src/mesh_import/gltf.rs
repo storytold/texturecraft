@@ -1,11 +1,14 @@
 //! glTF 2.0 / GLB: the default scene's node tree, flattened to world space.
 
+mod read_ctx;
+
 use std::collections::{HashMap, HashSet};
 
 use texturecraft_geom::glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 
 use super::{RawMesh, check_triangles, check_vertices};
 use crate::{FormatError, Result, malformed};
+use read_ctx::ReadCtx;
 
 const KIND: &str = "glTF";
 /// Deepest node hierarchy followed (also stops cyclic node graphs).
@@ -43,12 +46,6 @@ fn convert_error(e: craft_mesh::Error) -> FormatError {
         craft_mesh::Error::Unsupported(s) => FormatError::Unsupported(s),
         craft_mesh::Error::Malformed(s) => malformed(KIND, s),
     }
-}
-
-/// The parsed scene and how much of it a read extracts.
-struct ReadCtx<'a> {
-    scene: &'a craft_mesh::Scene,
-    images: super::MaterialImages,
 }
 
 fn read_inner(bytes: &[u8], images: super::MaterialImages) -> Result<RawMesh> {

@@ -12,6 +12,7 @@ mod external;
 mod fbx;
 mod gltf;
 mod material;
+mod material_images;
 mod mesh_uv_source;
 mod obj;
 mod ply;
@@ -35,6 +36,7 @@ use crate::{FormatError, Result};
 pub use external::read_mesh_file;
 pub use external::{MeshFile, self_contained_mesh};
 pub use material::{MaterialMaps, MaterialTextures};
+pub(crate) use material_images::MaterialImages;
 pub use mesh_uv_source::MeshUvSource;
 
 /// Mesh files larger than this are refused before reading.
@@ -439,20 +441,6 @@ fn decode_base_color(bytes: &[u8], budget: &mut u64) -> Result<(u32, u32, Vec<[u
     }
     *budget -= texels;
     Ok((w, h, rgba))
-}
-
-/// Which material images a read copies out of the parsed file. glTF is the only format whose
-/// reader copies them per material slot (the base color and each PBR map); the other formats
-/// move their base color textures out of the parsed file, so there is nothing extra to skip.
-/// Each caller asks only for what it keeps, so no copy is made just to be discarded.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MaterialImages {
-    /// The base color and the PBR maps (mesh import, which applies them as a fill layer)
-    Extract,
-    /// The base color only ([`import_high_poly_bytes`], which bakes the color map)
-    BaseColor,
-    /// None ([`import_mesh_geometry`]: project open and mesh replace keep only the mesh)
-    Skip,
 }
 
 fn read(file_name: &str, bytes: &[u8], images: MaterialImages) -> Result<RawMesh> {
