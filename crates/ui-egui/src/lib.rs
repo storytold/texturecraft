@@ -1658,7 +1658,8 @@ impl eframe::App for TextureCraftApp {
         updates_ui::tick(self, ctx);
 
         // PLAN: `run_fired` (chrome-w6) also replays `paint_release.take_replayed_shortcuts(project_id)` (R2)
-        menus::run_fired(self, ctx, std::mem::take(&mut self.fired));
+        let fired = std::mem::take(&mut self.fired);
+        menus::run_fired(self, ctx, fired);
 
         // A pick whose project changed is cancelled
         self.screen_pick.tick(ctx, self.session.project_id);
