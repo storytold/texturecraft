@@ -211,7 +211,9 @@ fn projection_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &V
     let mut field = Field::new(tr("Projection"));
     if !matches!(kind, ProjectionKind::Uv | ProjectionKind::UvTile) {
         field = field.trailing(|ui, _| {
-            let shown = ToggleButton::new(tr("Show projection gizmos"), Bind::given(gizmos)).icon(EYE_OFF).on_icon(EYE).icon_only().show(ui);
+            // The name stays and the toggled state tells whether they show; the tooltip names what a click does
+            let tip = if gizmos { tr("Hide projection gizmos") } else { tr("Show projection gizmos") };
+            let shown = ToggleButton::new(tr("Show projection gizmos"), Bind::given(gizmos)).icon(EYE_OFF).on_icon(EYE).icon_only().tooltip(tip).show(ui);
             if let Some(&on) = shown.events.value().filter(|on| **on != gizmos) {
                 eye = Some(on);
             }

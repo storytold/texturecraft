@@ -804,18 +804,23 @@ pub(crate) mod tests {
         assert_eq!(reply.try_recv().expect("control stalled behind a continuously replenished input queue")["result"], "pong");
     }
 
-    /// Opens Settings > Shortcuts and starts recording a key for the first shortcut row, as the user does.
-    // PLAN: decision 39: chrome-w7 deletes `keymap::start_capture` and `menus::run_fired` reads `shortcuts_page::recording`; the row's button label is chrome-w7's.
+    /// Opens Settings > Shortcuts > Edit Shortcuts... and starts recording a key for the first command row, as the user
+    /// does: the row's add or replace cell.
     fn start_shortcut_recording(harness: &mut egui_kittest::Harness<'_, TextureCraftApp>) {
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::Queryable as _;
 
         let ctx = harness.ctx.clone();
         crate::menus::invoke(harness.state_mut(), &ctx, "ui.settings");
         harness.run_steps(4);
         harness.get_by_label("Shortcuts").click();
         harness.run_steps(3);
-        harness.get_all_by_label_contains("Edit the shortcut of").next().expect("a shortcut row").click();
+        harness.get_by_role_and_label(egui::Role::Button, "Edit Shortcuts...").click();
+        harness.run_steps(4);
+        let records = |label: &str| label.starts_with("Add a shortcut to ") || label.starts_with("Replace ");
+        harness.query_all_by(|node| node.label().is_some_and(|label| records(&label))).next().expect("a shortcut row").click();
         harness.run_steps(3);
+        let draft = harness.state().ui.windows.settings_draft.as_ref();
+        assert!(draft.is_some_and(crate::settings_window::shortcuts_page::recording), "the dialog records a key");
     }
 
     /// A shortcut pressed while the Shortcuts recorder captures keys is the recorder's: queued behind the release, it

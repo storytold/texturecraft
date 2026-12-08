@@ -111,7 +111,7 @@ mod tests {
         harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Material").click();
         harness.run_steps(25);
         assert!(!popover_open(&harness), "no popover is open before the colour bar is clicked");
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Base color").click();
+        harness.get_by_role_and_label(egui::accesskit::Role::ColorWell, "Base color").click();
         harness.run_steps(2);
         assert!(popover_open(&harness), "the colour popover is open");
         harness.state_mut().picking_symmetry_plane = true;

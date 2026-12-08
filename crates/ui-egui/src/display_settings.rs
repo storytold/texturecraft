@@ -373,7 +373,8 @@ mod tests {
             .with_context_setup(crate::framework::install_headless)
             .build_eframe(|cc| TextureCraftApp::new(cc, session));
         harness.state_mut().ui.prefs.language = "en".into();
-        harness.state_mut().ui.dock.focus(crate::docking::Panel::Display);
+        // Display sits in the icon column: it shows in its flyout, as Window ▸ Display Settings opens it
+        crate::docking::open_panel(harness.state_mut(), crate::docking::Panel::Display);
         harness.run_steps(4);
         harness.get_by_role_and_label(egui::Role::Tab, "Camera settings").click();
         harness.run_steps(25);

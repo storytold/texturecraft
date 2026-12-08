@@ -202,7 +202,8 @@ mod tests {
             harness.run_steps(4);
             assert_eq!(preview(&harness), None, "{mode:?}: the preview starts clear");
 
-            harness.get_by_label(&name).hover();
+            // The row itself: its cells carry the set's name too
+            harness.get_by_role_and_label(egui::Role::TreeItem, &name).hover();
             harness.run_steps(3);
             assert_eq!(preview(&harness), Some(hovered_set), "{mode:?}: the hovered set reaches the viewport");
             assert_eq!(harness.state().session.ts(), selected_set, "{mode:?}: hover keeps the selected set");
