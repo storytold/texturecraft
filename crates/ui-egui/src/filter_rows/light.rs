@@ -151,7 +151,7 @@ fn extra_light(ui: &mut Ui, edit: &mut FilterEdit<'_>, key: &str, light: Directi
     if let Some((value, merge)) = slider_row(ui, tr("Intensity"), light.intensity, 0.0..=MAX_LIGHT_INTENSITY, 2, SliderFill::Start) {
         edit.set(key, json!({ "intensity": value }), merge);
     }
-    if let Some((rgb, merge)) = color_bar(edit.app, ui, tr("Color"), light.color, ColorPopoverKind::Window) {
-        edit.set(key, json!({ "color": rgb }), merge);
+    if let Some(changed) = color_bar(edit.app, ui, tr("Color"), None, light.color, ColorPopoverKind::Window) {
+        edit.set(key, json!({ "color": changed.color }), changed.merge);
     }
 }

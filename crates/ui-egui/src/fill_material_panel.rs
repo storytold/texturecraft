@@ -34,7 +34,7 @@ use texturecraft_engine::texel::linear_to_srgb;
 
 use crate::TextureCraftApp;
 use crate::channel_pills::{channel_pills, pill_name};
-use crate::color_bar::color_bar;
+use crate::color_bar::{ColorEdit, color_bar};
 use crate::dock::{anchors_below, project_effect_anchors_below, with};
 use crate::edit_merge::merged;
 use crate::fill_panel::fill_key;
@@ -432,9 +432,8 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 fn uniform_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
     let label = slot_of.name();
     if slot_of.kind() == ChannelKind::Color {
-        // PLAN: assumed ct.A2 as amended by decision 15: `color_bar(app, ui, label, description: Option<Label>, linear, kind) -> Option<([f32; 3], bool, bool)>` (colour, merge, gesture ended)
-        if let Some((color, merge, _)) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
-            app.run("layer.fill.set", set(json!({"color": color, "merge": merge})));
+        if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
+            app.run("layer.fill.set", set(json!({"color": changed.color, "merge": changed.merge})));
         }
         return;
     }
@@ -516,8 +515,8 @@ fn procedural_rows(
         let ends = [("low", tr("Low"), low), ("high", tr("High"), high)];
         for (key, label, value) in ends {
             if slot_of.kind() == ChannelKind::Color {
-                if let Some((picked, merge, _)) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
-                    edits.push((key, json!(picked), merge));
+                if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
+                    edits.push((key, json!(changed.color), changed.merge));
                 }
             } else if let Some((gray, merge)) = slider_row(ui, label, value[0], slot_of.range(), PATTERN_DECIMALS, range_fill(&slot_of.range())) {
                 edits.push((key, json!([gray, gray, gray]), merge));
@@ -689,7 +688,7 @@ fn link_input(app: &mut TextureCraftApp, ui: &mut Ui, param: &LinkParam) -> Link
 
             // The link's colour is linear, as the bar stores it; the maps cook when the gesture ends
             match color_bar(app, ui, &param.label, None, rgb, ColorPopoverKind::Window) {
-                Some(([r, g, b], merge, ended)) => LinkEdit { values: vec![(json!([r, g, b, alpha]), merge)], ended },
+                Some(ColorEdit { color: [r, g, b], merge, end }) => LinkEdit { values: vec![(json!([r, g, b, alpha]), merge)], ended: end },
                 None => LinkEdit::default(),
             }
         }

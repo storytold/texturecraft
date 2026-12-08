@@ -58,8 +58,8 @@ impl FilterEdit<'_> {
 
     /// The colour bar of parameter `key` (`linear`, stored linear), its picker a window beside the panel; the bar routes its own eyedropper pick
     pub(crate) fn color(&mut self, ui: &mut Ui, key: &str, label: &str, linear: [f32; 3]) {
-        if let Some((color, merge)) = color_bar(self.app, ui, label, linear, ColorPopoverKind::Window) {
-            self.set(key, json!(color), merge);
+        if let Some(changed) = color_bar(self.app, ui, label, None, linear, ColorPopoverKind::Window) {
+            self.set(key, json!(changed.color), changed.merge);
         }
     }
 
