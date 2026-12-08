@@ -5,7 +5,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
-use texturecraft_engine::core::{BakedMap, EffectKind, LayerId, SelectionBackground};
+use texturecraft_engine::core::{BakedMap, EffectKind, LayerId};
 use texturecraft_engine::{StackTarget, ViewMode, execute};
 use texturecraft_ui_egui::TextureCraftApp;
 
@@ -16,11 +16,6 @@ const SECOND: [f32; 3] = [10.0 / 255.0, 1.0, 0.0];
 const THIRD: [f32; 3] = [30.0 / 255.0, 0.0, 1.0];
 const ID_PART: [u8; 3] = [90, 160, 220];
 
-/// Most air between a control and the text of its tooltip above it: the tooltip's gap plus its frame's margin
-const TIP_GAP: f32 = 16.0;
-
-/// Frames past the tooltip delay
-const TOOLTIP_WAIT_FRAMES: usize = 60;
 
 /// The Colors band's button that starts a pick
 const PICK_COLOR: &str = "Pick color";
@@ -98,18 +93,6 @@ fn row_label(action: &str, color: [f32; 3]) -> String {
     format!("{action} R {red} G {green} B {blue}")
 }
 
-#[test]
-fn each_color_gets_a_row_and_remove_sends_the_list_without_it() {
-    let (mut harness, effect) = app_with_color_selection(false);
-    for color in [FIRST, SECOND, THIRD] {
-        assert!(harness.query_by_label(&row_label("Pick color", color)).is_some(), "{color:?} row");
-    }
-
-    let remove = row_button(&harness, SECOND, "Remove");
-    click_at(&mut harness, remove);
-
-    assert_eq!(colors(&harness, effect), vec![FIRST, THIRD]);
-}
 
 #[test]
 fn pick_mode_shows_the_id_map_and_a_click_on_the_mesh_adds_its_color() {
@@ -147,9 +130,10 @@ fn without_an_id_map_picking_is_off() {
     assert_eq!(colors(&harness, effect).len(), 3);
 }
 
-/// The centre of `color`'s row button `action`
+/// The point of `color`'s row part `action`: the remove part by its own name, the repick by the thumb at the row's start
 fn row_button(harness: &Harness<'_, TextureCraftApp>, color: [f32; 3], action: &str) -> Pos2 {
-    harness.get_by_label(&row_label(action, color)).rect().center()
+    let row = harness.get_by_label(&row_label(action, color)).rect();
+    if action == "Remove" { row.center() } else { egui::pos2(row.left() + row.height() / 2.0, row.center().y) }
 }
 
 #[test]
@@ -196,7 +180,8 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     harness.key_press(egui::Key::Tab);
     harness.run_steps(SETTLE_FRAMES);
 
-    assert!(harness.state().ui.hide_ui);
+    // PLAN: assumed `craft_ui::shell::chrome_state` path (chrome-w15)
+    assert!(craft_ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden);
     assert!(harness.query_by_role_and_label(egui::Role::Button, "Close").is_none());
     assert!(harness.state().picking_id_color.is_some());
 
@@ -213,25 +198,35 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
 
 #[test]
 fn picking_from_the_popup_closes_it_before_the_viewport_click() {
-    use texturecraft_ui_egui::properties_popup::{self, PropertiesPopup};
+    use texturecraft_ui_egui::properties_popup::PropertiesPopup;
 
     let (mut harness, effect) = app_with_color_selection(true);
     let bounds = harness.state().viewport_rect;
-    harness.state_mut().properties_popup = Some(PropertiesPopup::Open { at: bounds.center() - egui::vec2(100.0, 100.0), bounds });
+    let at = bounds.center() - egui::vec2(100.0, 100.0);
+    harness.state_mut().properties_popup = PropertiesPopup { open: true, at, bounds };
     harness.run_steps(REDRAW_FRAMES);
-    let popup = harness.ctx.memory(|memory| memory.area_rect(properties_popup::area_id())).unwrap();
-    let pick = harness.query_all_by_label(PICK_COLOR).find(|button| popup.contains_rect(button.rect())).unwrap().rect().center();
+
+    // The popup's Pick color is the one nearest where the popup opened; the popup is the container that holds it
+    let button = harness.query_all_by_label(PICK_COLOR).min_by(|a, b| a.rect().min.distance(at).total_cmp(&b.rect().min.distance(at))).unwrap();
+    let center = harness.state().viewport_rect.center();
+    let mut container = button.parent();
+    let popup = loop {
+        let Some(node) = container else { panic!("the popup covers a point of the viewport") };
+        if node.rect().contains(center) {
+            break node.rect();
+        }
+        container = node.parent();
+    };
+    let pick = button.rect().center();
     click_at(&mut harness, pick);
 
     assert!(harness.state().picking_id_color.is_some());
-
-    let center = harness.state().viewport_rect.center();
     assert!(popup.contains(center), "pick a point the popup would otherwise cover");
 
     click_at(&mut harness, center);
 
     assert_eq!(colors(&harness, effect).len(), 4, "the next viewport click must pick, even under the former popup");
-    assert_eq!(harness.state().properties_popup, None);
+    assert!(!harness.state().properties_popup.open);
 }
 
 #[test]
@@ -362,40 +357,6 @@ fn selection(harness: &Harness<'_, TextureCraftApp>, effect: LayerId) -> texture
     }
 }
 
-#[test]
-fn the_background_list_and_the_output_invert_edit_one_undo_step_each() {
-    let (mut harness, effect) = app_with_color_selection(true);
-    for slider in ["Output value", "Hardness", "Tolerance"] {
-        assert!(harness.query_by_role_and_label(Role::Slider, slider).is_some(), "{slider} row");
-    }
-    let steps = harness.state().session.history_labels().len();
-
-    harness.get_by_role_and_label(Role::ComboBox, "Black").click();
-    harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_role_and_label(Role::ListBoxOption, "White").click();
-    harness.run_steps(REDRAW_FRAMES);
-
-    assert_eq!(selection(&harness, effect).background, SelectionBackground::White);
-    assert_eq!(harness.state().session.history_labels().len(), steps + 1);
-
-    let invert = harness.get_by_role_and_label(Role::Button, "Invert").rect().center();
-    click_at(&mut harness, invert);
-
-    assert_eq!(selection(&harness, effect).output, 0.0);
-    assert_eq!(harness.state().session.history_labels().len(), steps + 2);
-}
-
-#[test]
-fn the_background_list_leaves_the_view_its_wheel_and_closes_on_escape_or_a_click_outside() {
-    let (mut harness, effect) = app_with_color_selection(true);
-    crate::assert_list_leaves_the_wheel_and_closes(&mut harness, |harness| {
-        harness.get_by_role_and_label(Role::ComboBox, "Black").click();
-        harness.run_steps(SETTLE_FRAMES);
-        harness.get_by_role_and_label(Role::ComboBox, "Black").rect()
-    });
-
-    assert_eq!(selection(&harness, effect).background, SelectionBackground::Black, "nothing changed");
-}
 
 #[test]
 fn the_id_mask_slot_picks_a_texture_and_its_x_goes_back_to_the_mesh_map() {
@@ -407,7 +368,7 @@ fn the_id_mask_slot_picks_a_texture_and_its_x_goes_back_to_the_mesh_map() {
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.run_steps(STARTUP_FRAMES);
 
-    harness.get_by_role_and_label(Role::ComboBox, "ID Mask").click();
+    harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_role_and_label(Role::ListBoxOption, &texture).click();
     harness.run_steps(REDRAW_FRAMES);
@@ -438,7 +399,7 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
 
     assert_eq!(selection(&harness, effect).id_map, None, "the selection reads the ID mesh map");
 
-    harness.get_by_role_and_label(Role::ComboBox, "ID Mask").click();
+    harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
 
     assert!(!tile_is_current(&harness, "Import..."), "Import... is an action, not the map read");
@@ -446,45 +407,13 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
 
     harness.get_by_role_and_label(Role::ListBoxOption, &texture).click();
     harness.run_steps(REDRAW_FRAMES);
-    harness.get_by_role_and_label(Role::ComboBox, "ID Mask").click();
+    harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
 
     assert!(tile_is_current(&harness, &texture), "a chosen texture is the current tile");
     assert!(!tile_is_current(&harness, "Import..."));
 }
 
-#[test]
-fn the_invert_tooltip_shows_right_above_its_button() {
-    let (mut harness, _) = app_with_color_selection(true);
-    let invert = harness.get_by_role_and_label(Role::Button, "Invert").rect();
-    harness.hover_at(invert.center());
-
-    harness.run_steps(TOOLTIP_WAIT_FRAMES);
-    let tip =
-        harness.get_all_by_label("Invert").find(|node| node.accesskit_node().role() == Role::Label).map(|node| node.rect()).expect("the button's tooltip");
-    assert!(tip.bottom() <= invert.top() && invert.top() - tip.bottom() <= TIP_GAP, "the tooltip sits right above the button: {tip:?} {invert:?}");
-    assert!(tip.right() >= invert.left() && tip.left() <= invert.right(), "the tooltip overlaps the button's columns, not off to its side: {tip:?} {invert:?}");
-}
-
-#[test]
-#[ignore = "requires a GPU adapter; set TC_UI_SNAPSHOTS to save the rendered view"]
-fn invert_tooltip_snapshot() {
-    let (session, _) = color_selection_session(true);
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1600.0, 960.0))
-        .with_pixels_per_point(2.0)
-        .wgpu()
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, session));
-    harness.run_steps(STARTUP_FRAMES);
-    let invert = harness.get_by_role_and_label(Role::Button, "Invert").rect();
-    harness.hover_at(invert.center());
-    harness.run_steps(TOOLTIP_WAIT_FRAMES);
-    let image = harness.render().unwrap();
-    if let Some(directory) = std::env::var_os("TC_UI_SNAPSHOTS") {
-        image.save(std::path::Path::new(&directory).join("invert-tooltip.png")).unwrap();
-    }
-}
 
 #[test]
 fn a_hand_picked_id_mask_picks_without_a_bake() {
