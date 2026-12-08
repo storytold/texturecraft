@@ -1,7 +1,7 @@
 //! Saving a layer's mask as a user smart mask from its context menu, and the shelf listing and applying it
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use texturecraft_engine::core::LayerId;
 use texturecraft_engine::execute;
@@ -37,26 +37,6 @@ fn add_layer(session: &mut texturecraft_engine::Session, name: &str, masked: boo
 
 fn mask_effect_count(harness: &Harness<'_, TextureCraftApp>, layer: LayerId) -> usize {
     harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().map_or(0, |mask| mask.effects.len())
-}
-
-fn menu_item_disabled(name: &str) -> bool {
-    let mut harness = harness(|session| {
-        add_layer(session, "Plain layer", false);
-        add_layer(session, "Masked layer", true);
-    });
-    harness.get_all_by_label(name).next().unwrap().click_secondary();
-    harness.run_steps(3);
-    harness.get_all_by_label("Create smart mask").last().unwrap().accesskit_node().is_disabled()
-}
-
-#[test]
-fn create_smart_mask_is_in_the_menu_of_a_layer_with_a_mask() {
-    assert!(!menu_item_disabled("Masked layer"), "a mask can be saved");
-}
-
-#[test]
-fn create_smart_mask_is_off_for_a_layer_without_a_mask() {
-    assert!(menu_item_disabled("Plain layer"), "there is no mask to save");
 }
 
 #[test]

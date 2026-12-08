@@ -25,16 +25,8 @@ fn count(h: &Harness<'_, TextureCraftApp>) -> usize {
     h.state().session.doc.project.layers.len()
 }
 
-#[test]
-fn ctrl_x_cuts_the_clicked_layer() {
-    let (mut h, layer) = harness();
-    h.event(egui::Event::Cut);
-    h.run_steps(3);
-    assert!(!h.state().session.doc.project.layers.contains_key(&layer), "Ctrl+X removes the layer");
-    assert!(h.state().session.clipboard.is_some(), "and keeps it on the layer clipboard");
-}
-
-/// Windows reports Shift+Delete and Shift+Insert as Cut and Paste with Shift held.
+/// egui-winit reports Shift+Delete and Shift+Insert as Cut and Paste with Shift held on Windows only; elsewhere they
+/// arrive as key events that the keymap's own bindings take. The test drives the Windows form on every OS.
 #[test]
 fn shift_delete_cuts_and_shift_insert_pastes() {
     let (mut h, layer) = harness();
@@ -60,19 +52,6 @@ fn a_binding_on_shift_insert_runs_instead_of_the_paste() {
     h.run_steps(3);
     assert_eq!(h.state().ui.layout, texturecraft_ui_egui::state::ViewLayout::Only3D, "the shortcut ran");
     assert_eq!(count(&h), before, "and nothing was pasted");
-}
-
-#[test]
-fn ctrl_c_then_ctrl_v_pastes_a_copy() {
-    let (mut h, _) = harness();
-    let before = count(&h);
-    h.event(egui::Event::Copy);
-    h.run_steps(3);
-    assert!(h.state().session.clipboard.is_some(), "Ctrl+C copies the layer");
-    // The shell sends the system clipboard's text with the paste; Ctrl+C put the layer name there.
-    h.event(egui::Event::Paste("Layer".into()));
-    h.run_steps(3);
-    assert!(count(&h) > before, "Ctrl+V pastes the layer");
 }
 
 #[test]

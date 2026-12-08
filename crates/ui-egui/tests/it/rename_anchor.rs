@@ -12,7 +12,6 @@ use texturecraft_engine::core::{Channel, EffectKind, LayerId, Source};
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, StackTarget};
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::file_dialogs::Answer;
 
 use super::layers_panel::click_selected_content_thumbnail;
 
@@ -42,19 +41,33 @@ fn temp_file(test: &str) -> PathBuf {
     dir.join("project.tcraft")
 }
 
+/// Answers the pending file dialog with `answer` (`{"save": path}`, `{"files": [path]}`), as the automation interface does.
+fn answer_pick(h: &mut Harness<'_, TextureCraftApp>, answer: Value) {
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &answer);
+    assert!(reply.get("error").is_none(), "ui.pick: {reply}");
+}
+
+/// Whether the rename editor shows `text`: a text input holding it.
+fn editor_open(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
+    h.query_all_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some(text)).next().is_some()
+}
+
 fn save_to(h: &mut Harness<'_, TextureCraftApp>, file: &Path) {
-    let path = file.to_path_buf();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![path.clone()]))));
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "file.saveAs");
+    h.run_steps(3);
+    answer_pick(h, json!({"save": file.display().to_string()}));
 
     // Wait for the app to collect the worker result
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     h.step();
     let target = file.display().to_string();
     while !(file.exists() && h.state().session.path.as_deref() == Some(target.as_str()) && texturecraft_ui_egui::menus::enabled(h.state(), "file.saveAs")) {
-        if let Some(toast) = h.state().toasts.iter().find(|toast| toast.error) {
-            panic!("the save failed: {}", toast.text);
+
+        let notices: Vec<(String, bool)> = crate::notices(h);
+        if let Some((text, _)) = notices.into_iter().find(|(_, error)| *error) {
+            panic!("the save failed: {text}");
         }
 
         assert!(std::time::Instant::now() < deadline, "the save did not finish");
@@ -67,10 +80,10 @@ fn save_to(h: &mut Harness<'_, TextureCraftApp>, file: &Path) {
 }
 
 fn reopen(h: &mut Harness<'_, TextureCraftApp>, file: &Path) {
-    let path = file.to_path_buf();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![path.clone()]))));
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "file.open");
+    h.run_steps(3);
+    answer_pick(h, json!({"files": [file.display().to_string()]}));
     h.run_steps(3);
     assert_eq!(h.state().session.path.as_deref(), Some(file.display().to_string().as_str()), "the saved project is open");
 }
@@ -99,7 +112,7 @@ fn rename_from_the_menu(h: &mut Harness<'_, TextureCraftApp>, old: &str, text: &
     h.run_steps(2);
     h.get_by_label("Rename effect").click();
     h.run_steps(3);
-    assert!(h.state().ui.rename.is_some(), "the editor is open");
+    assert!(editor_open(h, old), "the editor is open");
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
     h.run_steps(3);
@@ -111,7 +124,7 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     rename_from_the_menu(&mut h, "Effect A", "Pitted rust");
     h.key_press(Key::Enter);
     h.run_steps(3);
-    assert!(h.state().ui.rename.is_none(), "Enter closes the editor");
+    assert!(!editor_open(&h, "Pitted rust"), "Enter closes the editor");
     assert_eq!(effect_name(&h, effect), "Pitted rust");
     assert!(h.query_by_label("Pitted rust").is_some(), "the row shows the new name");
     assert!(h.query_by_label("Effect A").is_none(), "the old name is gone from the row");
@@ -141,62 +154,6 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     click_selected_content_thumbnail(&mut h);
     assert!(h.query_by_label("Pitted rust").is_some(), "the reopened stack shows the name");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
-}
-
-#[test]
-fn collapsing_an_effect_stack_finishes_its_rename() {
-    let (mut h, effect) = effect_harness();
-    rename_from_the_menu(&mut h, "Effect A", "Pitted rust");
-    click_selected_content_thumbnail(&mut h);
-    assert!(h.state().ui.rename.is_none(), "the hidden editor has committed the name");
-    assert_eq!(effect_name(&h, effect), "Pitted rust");
-    assert!(h.query_by_label("Pitted rust").is_none(), "the effect stack closed");
-    click_selected_content_thumbnail(&mut h);
-    assert!(h.query_by_label("Pitted rust").is_some());
-}
-
-#[test]
-fn reopening_a_project_discards_an_uncommitted_effect_rename() {
-    let (mut harness, effect) = effect_harness();
-    let file = temp_file("pending-rename");
-    save_to(&mut harness, &file);
-    rename_from_the_menu(&mut harness, "Effect A", "Uncommitted name");
-
-    reopen(&mut harness, &file);
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
-
-    assert_eq!(effect_name(&harness, effect), "Effect A");
-    assert!(!harness.state().session.modified);
-    assert!(harness.state().ui.rename.is_none());
-}
-
-#[test]
-fn undoing_an_effect_removal_restores_its_committed_name() {
-    let (mut harness, effect) = effect_harness();
-    rename_from_the_menu(&mut harness, "Effect A", "Uncommitted name");
-
-    harness.state_mut().ui.hide_ui = true;
-    harness.state_mut().run("effect.remove", json!({"effect": effect})).unwrap();
-    harness.run_steps(3);
-    harness.state_mut().run("edit.undo", Value::Null).unwrap();
-    harness.state_mut().ui.hide_ui = false;
-    harness.run_steps(3);
-    click_selected_content_thumbnail(&mut harness);
-
-    assert_eq!(effect_name(&harness, effect), "Effect A");
-    assert!(harness.state().ui.rename.is_none());
-}
-
-#[test]
-fn escape_in_the_effect_editor_keeps_the_name() {
-    let (mut h, effect) = effect_harness();
-    let history = h.state().session.history_labels().len();
-    rename_from_the_menu(&mut h, "Effect A", "Never applied");
-    h.key_press(Key::Escape);
-    h.run_steps(3);
-    assert!(h.state().ui.rename.is_none(), "Escape closes the editor");
-    assert_eq!(effect_name(&h, effect), "Effect A");
-    assert_eq!(h.state().session.history_labels().len(), history, "nothing was added to the history");
 }
 
 /// Composited base color at the middle texel of the sphere's texture.

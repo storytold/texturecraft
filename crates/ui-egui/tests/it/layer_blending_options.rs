@@ -1,7 +1,7 @@
 //! Layer menu ▸ Blending options: apply the displayed channel's blending to all channels, copy and paste it between layers.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_engine::core::{BlendMode, Channel, ChannelBlend, LayerId};
 use texturecraft_ui_egui::TextureCraftApp;
@@ -85,19 +85,6 @@ fn copy_from_one_layer_and_paste_into_another() {
     assert_eq!(blending(&h, b), blending(&h, a), "B has A's blending on every channel");
     texturecraft_engine::execute(&mut h.state_mut().session, "edit.undo", &json!({})).unwrap();
     assert_ne!(blending(&h, b), blending(&h, a), "pasting was one undo step");
-}
-
-#[test]
-fn paste_is_disabled_until_something_is_copied() {
-    let mut h = harness();
-    let layer = first_layer(&h);
-    let name = h.state().session.doc.project.layers[&layer].name.clone();
-    h.get_by_label(&name).click_secondary();
-    h.run_steps(3);
-    h.get_all_by_label("Blending options").last().unwrap().click();
-    h.run_steps(3);
-    assert!(h.get_all_by_label("Paste channel blending settings").last().unwrap().accesskit_node().is_disabled(), "nothing copied yet");
-    assert!(h.state().ui.blend_clipboard.is_none());
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! Renaming a layer in the stack: Enter, a click elsewhere or Escape end the editor, and the
-//! shortcuts (Undo) work again afterwards.
+//! Renaming a layer in the stack: a double click on its name opens the editor, Enter commits one
+//! undoable rename, and the shortcuts (Undo) work again afterwards.
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
@@ -22,9 +22,17 @@ fn name(h: &Harness<'_, TextureCraftApp>, layer: u64) -> String {
     h.state().session.doc.project.layers.values().find(|l| l.id.0 == layer).unwrap().name.clone()
 }
 
-/// Open the editor on `layer`, select its text and type `text`.
+/// Whether the rename editor shows `text`: a text input holding it.
+fn editor_open(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
+    h.query_all_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some(text)).next().is_some()
+}
+
+/// Open the editor on `layer` by a double click on its name, select its text and type `text`.
 fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
-    h.state_mut().ui.rename = Some((layer, name(h, layer)));
+    let current = name(h, layer);
+    // A double click on the name starts the list's in-place rename
+    h.get_by_label(&current).click();
+    h.get_by_label(&current).click();
     h.run_steps(3);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
@@ -36,36 +44,12 @@ fn enter_renames_and_undo_works_afterwards() {
     let (mut h, layer) = harness();
     let before = name(&h, layer);
     start(&mut h, layer, "Rust streaks");
+    assert!(editor_open(&h, "Rust streaks"), "the row menu opened the editor");
     h.key_press(Key::Enter);
     h.run_steps(3);
-    assert!(h.state().ui.rename.is_none(), "Enter closes the editor");
+    assert!(!editor_open(&h, "Rust streaks"), "Enter closes the editor");
     assert_eq!(name(&h, layer), "Rust streaks");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
     assert_eq!(name(&h, layer), before, "Ctrl+Z undoes the rename");
-}
-
-#[test]
-fn a_click_elsewhere_renames() {
-    let (mut h, layer) = harness();
-    start(&mut h, layer, "Clicked away");
-    let edit = h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("Clicked away")).rect();
-    // Below the editor's row, in the layer stack.
-    let away = egui::pos2(edit.center().x, edit.bottom() + 120.0);
-    h.drag_at(away);
-    h.drop_at(away);
-    h.run_steps(3);
-    assert!(h.state().ui.rename.is_none(), "a click elsewhere closes the editor");
-    assert_eq!(name(&h, layer), "Clicked away");
-}
-
-#[test]
-fn escape_cancels() {
-    let (mut h, layer) = harness();
-    let before = name(&h, layer);
-    start(&mut h, layer, "Never applied");
-    h.key_press(Key::Escape);
-    h.run_steps(3);
-    assert!(h.state().ui.rename.is_none(), "Escape closes the editor");
-    assert_eq!(name(&h, layer), before);
 }

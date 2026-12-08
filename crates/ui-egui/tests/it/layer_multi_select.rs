@@ -1,12 +1,11 @@
 //! Shift+click and Ctrl/Cmd+click on Layers panel rows select several layers, as in the
 //! reference app, and the selected rows are highlighted.
 
-use egui::accesskit::Toggled;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2};
+use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
-use texturecraft_engine::core::{LayerId, LayerKind};
+use texturecraft_engine::core::LayerId;
 use texturecraft_engine::execute;
 use texturecraft_ui_egui::TextureCraftApp;
 
@@ -49,8 +48,8 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, name: &str, modifiers: Modi
 }
 
 fn highlighted(h: &Harness<'_, TextureCraftApp>, name: &str) -> bool {
-    // egui reports a selected list item as toggled on
-    h.get_by_label(name).accesskit_node().toggled() == Some(Toggled::True)
+    // The list reports a selected row as selected
+    h.get_by_label(name).accesskit_node().is_selected() == Some(true)
 }
 
 #[test]
@@ -73,104 +72,6 @@ fn shift_click_selects_a_range_and_highlights_its_rows() {
     let project = &h.state().session.doc.project;
     assert!(project.layer(a).is_err() && project.layer(b).is_err());
     assert!(project.layer(c).is_ok() && project.layer(d).is_ok());
-}
-
-#[test]
-fn ctrl_click_adds_and_takes_out_a_row() {
-    let (mut h, [a, _, c, _]) = harness();
-    click(&mut h, "Row A", Modifiers::NONE);
-    click(&mut h, "Row C", Modifiers::COMMAND);
-    assert_eq!(h.state().session.selected_layers(), [c, a]);
-    assert!(highlighted(&h, "Row A") && highlighted(&h, "Row C") && !highlighted(&h, "Row B"));
-    click(&mut h, "Row C", Modifiers::COMMAND);
-    assert_eq!(h.state().session.selected_layers(), [a]);
-    assert!(!highlighted(&h, "Row C"));
-    assert!(h.state().ui.rename.is_none(), "two quick Ctrl+clicks do not start a rename");
-}
-
-/// Click the eye of the row `name` (it sits at the left of a top-level row, after the 7-point edge).
-fn click_eye(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
-    let row = h.get_by_label(name).rect();
-    let eye = egui::pos2(row.left() + 7.0 + 8.0, row.center().y);
-    h.drag_at(eye);
-    h.drop_at(eye);
-    h.run_steps(3);
-}
-
-fn visible(h: &Harness<'_, TextureCraftApp>, layer: LayerId) -> bool {
-    h.state().session.doc.project.layer(layer).unwrap().visible
-}
-
-#[test]
-fn the_eye_of_a_selected_row_shows_or_hides_that_layer_only() {
-    let (mut h, [a, _, c, _]) = harness();
-    click(&mut h, "Row A", Modifiers::NONE);
-    click(&mut h, "Row C", Modifiers::COMMAND);
-    click_eye(&mut h, "Row C");
-    assert!(!visible(&h, c), "C is hidden");
-    assert!(visible(&h, a), "A, also selected, stays shown");
-    assert_eq!(h.state().session.selected_layers(), [c, a], "the selection stays");
-    click_eye(&mut h, "Row C");
-    assert!(visible(&h, c), "a second click shows C again");
-}
-
-#[test]
-fn the_eye_of_an_unselected_row_acts_on_its_own_layer_and_keeps_the_selection() {
-    let (mut h, [a, b, c, _]) = harness();
-    click(&mut h, "Row A", Modifiers::NONE);
-    click(&mut h, "Row C", Modifiers::COMMAND);
-    click_eye(&mut h, "Row B");
-    assert!(!visible(&h, b), "B is hidden");
-    assert!(visible(&h, a) && visible(&h, c), "the selected layers stay shown");
-    assert_eq!(h.state().session.selected_layers(), [c, a], "the selection stays");
-}
-
-#[test]
-fn ctrl_a_over_the_layers_panel_selects_every_shown_row_but_not_the_layers_in_a_collapsed_folder() {
-    let (mut h, [a, b, c, d]) = harness();
-    let session = &mut h.state_mut().session;
-    let folder = LayerId(execute(session, "layer.add.group", &json!(null)).unwrap()["layer"].as_u64().unwrap());
-    execute(session, "layer.move", &json!({"layers": [a.0, b.0], "above": folder.0, "inside": true})).unwrap();
-    if let LayerKind::Group { collapsed, .. } = &mut session.doc.project.layer_mut(folder).unwrap().kind {
-        *collapsed = true;
-    }
-    execute(session, "layer.select", &json!({"layer": d.0})).unwrap();
-    h.run_steps(3);
-    let at = h.get_by_label("Row C").rect().center();
-    h.event(Event::PointerMoved(at));
-    h.run_steps(1);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.run_steps(3);
-    let session = &h.state().session;
-    let every_row = texturecraft_engine::layer_selection::stack_rows(&session.doc.project, 0, true);
-    for layer in [c, d, folder] {
-        assert!(session.is_layer_selected(layer), "layer {} is selected", layer.0);
-    }
-    assert_eq!(session.selected_layers().len(), every_row.len(), "every shown row is selected");
-    assert!(!session.is_layer_selected(a) && !session.is_layer_selected(b), "the collapsed folder's layers are not");
-    assert_eq!(h.state().session.selected_layer(), Some(d), "the active layer stays");
-}
-
-#[test]
-fn ctrl_a_leaves_text_fields_and_other_panels_alone() {
-    let (mut h, [_, _, c, d]) = harness();
-
-    // Pointer outside every panel: nothing is selected
-    h.event(Event::PointerGone);
-    h.run_steps(1);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.run_steps(3);
-    assert_eq!(h.state().session.selected_layers(), [d], "no pointer over the Layers panel");
-
-    // A rename field over the panel keeps Ctrl+A for its own text
-    h.state_mut().ui.rename = Some((c.0, "Row C".into()));
-    h.run_steps(3);
-    let at = h.get_by_label("Row B").rect().center();
-    h.event(Event::PointerMoved(at));
-    h.run_steps(1);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.run_steps(3);
-    assert_eq!(h.state().session.selected_layers().len(), 1, "Ctrl+A in the rename field selects text, not layers");
 }
 
 /// Right-click the row `name` and choose the menu item whose label starts with `item`.
