@@ -5,7 +5,7 @@ use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Session;
 use texturecraft_engine::geom::primitives;
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::file_dialogs::Answer;
+use serde_json::json;
 
 fn harness() -> Harness<'static, TextureCraftApp> {
     let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
@@ -33,9 +33,18 @@ fn export_log_writes_every_line_with_time_and_level() {
     let dir = std::env::temp_dir().join(format!("texturecraft-help-menu-664-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("log.txt");
-    let answer = file.clone();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     click_help_item(&mut h, "Export Log");
+    let ctx = h.ctx.clone();
+    for _ in 0..20 {
+        let inspected = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &json!({}));
+        if !inspected["pick"].is_null() {
+            break;
+        }
+        h.step();
+    }
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"save": file}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    h.run_steps(4);
 
     let text = std::fs::read_to_string(&file).expect("the log file was written");
     let lines: Vec<&str> = text.lines().collect();
