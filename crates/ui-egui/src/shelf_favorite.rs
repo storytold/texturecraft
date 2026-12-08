@@ -33,4 +33,3 @@ pub(crate) fn toggle(favorites: &mut Vec<ShelfFavorite>, entry: &ShelfEntry) {
     let (kind, id) = entry.identity();
     favorites.insert(0, ShelfFavorite { kind: kind.to_owned(), id: id.to_owned() });
 }
-

@@ -14,8 +14,7 @@ type AppHarness<'a> = Harness<'a, TextureCraftApp>;
 /// A ball with a selected fill layer projected through a warp frame, the frame's handles shown in the 3D view
 fn warp_app() -> (AppHarness<'static>, LayerId) {
     let session =
-        texturecraft_engine::Session::new_project("Gizmo", texturecraft_engine::geom::primitives::sphere(1.0, 48, 24), "builtin:sphere", None, 128)
-            .unwrap();
+        texturecraft_engine::Session::new_project("Gizmo", texturecraft_engine::geom::primitives::sphere(1.0, 48, 24), "builtin:sphere", None, 128).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)

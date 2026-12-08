@@ -75,13 +75,15 @@ pub(super) fn high_poly_list(ui: &mut Ui, highs: &[BakeLogHigh], issues_only: bo
     }
     let rows = HighRows(rows);
 
-    let out = List::new(list_name(BakingLogTab::HighPolyParameters).to_owned())
-        .tree(true)
-        .select(SelectMode::None)
-        .show_items(ui, &rows, &mut |_, item| match &rows.0[item.at] {
-            HighRow::Set { name, open, .. } => ListRow::new(name.to_string()).depth(0).group(*open),
-            HighRow::File(file) => file_row(file).depth(1),
-        });
+    let out =
+        List::new(list_name(BakingLogTab::HighPolyParameters).to_owned()).tree(true).select(SelectMode::None).show_items(
+            ui,
+            &rows,
+            &mut |_, item| match &rows.0[item.at] {
+                HighRow::Set { name, open, .. } => ListRow::new(name.to_string()).depth(0).group(*open),
+                HighRow::File(file) => file_row(file).depth(1),
+            },
+        );
     out.events
         .into_iter()
         .filter_map(|event| match event {

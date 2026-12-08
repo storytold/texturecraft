@@ -95,7 +95,8 @@ fn armed(harness: &Harness<'_, TextureCraftApp>) -> bool {
 #[test]
 fn a_slot_lists_its_sources_restores_a_procedural_and_clears_back_to_uniform() {
     let (mut harness, layer) = app_with_fill(json!({}));
-    let changed = json!({"layer": layer.0, "channel": "metallic", "procedural": "Clouds", "scale": 9.0, "contrast": 1.5, "seed": 7, "balance": 0.25, "invert": true});
+    let changed =
+        json!({"layer": layer.0, "channel": "metallic", "procedural": "Clouds", "scale": 9.0, "contrast": 1.5, "seed": 7, "balance": 0.25, "invert": true});
     texturecraft_engine::execute(&mut harness.state_mut().session, "layer.fill.set", &changed).unwrap();
     harness.run_steps(SETTLE_FRAMES);
     let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("a procedural") };

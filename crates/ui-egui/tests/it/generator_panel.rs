@@ -264,14 +264,7 @@ fn rows_follow_their_switches() {
             &["Curvature Type"],
         ),
         // The texture's rows and its slot; Triplanar Contrast waits for Triplanar
-        (
-            json!({"generator": "position"}),
-            Flip::Toggle("Use Texture"),
-            &["Texture Opacity", "Texture"],
-            &["Triplanar", "Scale"],
-            &[],
-            &["Triplanar Contrast"],
-        ),
+        (json!({"generator": "position"}), Flip::Toggle("Use Texture"), &["Texture Opacity", "Texture"], &["Triplanar", "Scale"], &[], &["Triplanar Contrast"]),
         // Random checker colours have no colour to pick; the borders keep theirs
         (json!({"generator": "uvChecker"}), Flip::Toggle("Random"), &[], &["UV Borders Color"], &["Checker Color"], &[]),
         // A custom gradient shows its stops

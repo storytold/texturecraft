@@ -22,7 +22,6 @@ pub(crate) fn seed_field(ui: &mut Ui, label: impl Into<Label>, seed: u32) -> Opt
     let shown = Field::new(label.clone())
         .side(SideLabel::new().scrub(true))
         .trailing(|ui, _| {
-
             if IconButton::new(IconId::new("random")).label(tr("Random")).tooltip(tr("Random")).show(ui).clicked() {
                 rolled = Some(next_seed(seed));
             }

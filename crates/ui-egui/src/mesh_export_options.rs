@@ -3,8 +3,8 @@
 use craft_behavior::IconId;
 use craft_ui::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui::display::Icon;
 use craft_ui::dialog::Dialog;
+use craft_ui::display::Icon;
 use craft_ui::layout::{BodyLayout, RowAlign};
 use craft_ui::layout_components::Row;
 use craft_ui::primitives::IconSpec;
@@ -80,9 +80,6 @@ fn option(ui: &mut Ui, name: &str, check: impl craft_ui::contract::Show, info: &
     // PLAN: assumed `Row::layout(BodyLayout)`, forwarded from `ContainerProps::layout`, with `BodyLayout`/`RowAlign` in `craft_ui::layout`
     Row::new().child_level(1).layout(BodyLayout::row().align(RowAlign::SpaceBetween)).show(ui, |ui, _| {
         check.show(ui);
-        Icon::new(IconSpec::svg(IconId::new("info")))
-            .label(trf("About {option}", &[("option", name)]))
-            .tooltip(TooltipSpec::new(info.join("\n\n")))
-            .show(ui);
+        Icon::new(IconSpec::svg(IconId::new("info"))).label(trf("About {option}", &[("option", name)])).tooltip(TooltipSpec::new(info.join("\n\n"))).show(ui);
     });
 }

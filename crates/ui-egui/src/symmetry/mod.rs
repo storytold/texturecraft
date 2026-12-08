@@ -93,11 +93,7 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     // No tooltip on the settings button; its label names it for screen readers
-    let settings = IconButton::new(IconId::new(ICON))
-        .label(tr("Symmetry settings"))
-        .popup(PopupKind::Dialog)
-        .popup_mark(PopupMark::Menu)
-        .show(ui);
+    let settings = IconButton::new(IconId::new(ICON)).label(tr("Symmetry settings")).popup(PopupKind::Dialog).popup_mark(PopupMark::Menu).show(ui);
     if settings.clicks != 0 {
         app.symmetry_settings_open = !app.symmetry_settings_open;
     }

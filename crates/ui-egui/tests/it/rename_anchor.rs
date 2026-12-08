@@ -64,7 +64,6 @@ fn save_to(h: &mut Harness<'_, TextureCraftApp>, file: &Path) {
     h.step();
     let target = file.display().to_string();
     while !(file.exists() && h.state().session.path.as_deref() == Some(target.as_str()) && texturecraft_ui_egui::menus::enabled(h.state(), "file.saveAs")) {
-
         let notices: Vec<(String, bool)> = crate::notices(h);
         if let Some((text, _)) = notices.into_iter().find(|(_, error)| *error) {
             panic!("the save failed: {text}");

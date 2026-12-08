@@ -8,7 +8,6 @@ use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::UiState;
 
-
 use super::rail::{click_rail, rail_icon};
 
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 960.0);

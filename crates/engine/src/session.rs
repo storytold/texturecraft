@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+use texturecraft_compose::tile_length::MeshSize;
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
-use texturecraft_compose::tile_length::MeshSize;
 use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
@@ -800,16 +800,17 @@ impl Session {
     /// Measure what the session derives from `self.mesh`: the size per material and the mirror cuts
     fn refresh_mesh_derived(&mut self) {
         let radius = self.mesh.radius();
-        self.mesh_sizes = (0..self.mesh.materials.len().max(1)).map(|material| MeshSize { radius, uv_density: self.mesh.uv_density(material).unwrap_or(1.0) }).collect();
+        self.mesh_sizes =
+            (0..self.mesh.materials.len().max(1)).map(|material| MeshSize { radius, uv_density: self.mesh.uv_density(material).unwrap_or(1.0) }).collect();
         self.sync_symmetry_cuts();
     }
 
     /// The mesh's size as the projections see it for `material`, measured once per mesh
     pub fn mesh_size(&self, material: usize) -> MeshSize {
-        self.mesh_sizes.get(material).copied().unwrap_or_else(|| MeshSize {
-            radius: self.mesh_sizes.first().map_or_else(|| self.mesh.radius(), |size| size.radius),
-            uv_density: 1.0,
-        })
+        self.mesh_sizes
+            .get(material)
+            .copied()
+            .unwrap_or_else(|| MeshSize { radius: self.mesh_sizes.first().map_or_else(|| self.mesh.radius(), |size| size.radius), uv_density: 1.0 })
     }
 
     /// Where the mirror plane `p[axis] = center[axis] + offset[axis]` cuts the mesh's triangles; empty for an axis whose mirror is off or past 2
@@ -834,8 +835,9 @@ impl Session {
 
         let (lo, hi) = self.mesh.bounds();
         let origin = symmetry.origin((lo + hi) * 0.5);
-        self.symmetry_cuts =
-            std::array::from_fn(|axis| if inputs.2[axis] { Arc::new(crate::symmetry_cut_lines::cut_lines(&self.mesh, axis, origin[axis])) } else { Default::default() });
+        self.symmetry_cuts = std::array::from_fn(|axis| {
+            if inputs.2[axis] { Arc::new(crate::symmetry_cut_lines::cut_lines(&self.mesh, axis, origin[axis])) } else { Default::default() }
+        });
         self.symmetry_cut_inputs = Some(inputs);
     }
 

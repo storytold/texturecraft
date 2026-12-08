@@ -564,7 +564,12 @@ fn gpu_composite_refusal(backend: wgpu::Backend, device_type: wgpu::DeviceType, 
 }
 
 /// `jobs`: the app's job handle, on which bake mode's visualization works out the high poly's reach. `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
-pub(crate) fn init(rs: &egui_wgpu::RenderState, ctx: &egui::Context, jobs: &AppJobs, activity: Arc<crate::user_activity::UserActivity>) -> Result<GpuLink, String> {
+pub(crate) fn init(
+    rs: &egui_wgpu::RenderState,
+    ctx: &egui::Context,
+    jobs: &AppJobs,
+    activity: Arc<crate::user_activity::UserActivity>,
+) -> Result<GpuLink, String> {
     // Only devices that can register a pipeline cache need the shared wgpu resource namespace
     #[cfg(not(target_arch = "wasm32"))]
     if rs.device.features().contains(wgpu::Features::PIPELINE_CACHE) && !texturecraft_render::headless::use_window_instance(&rs.instance) {
@@ -4509,7 +4514,8 @@ pub(crate) mod tests {
 
         assert!(!harness.state().session.stroke_active());
         let shown = harness.state().notices.shown();
-        let toast = shown.iter().find(|notice| notice.error && notice.text.contains("test readback failure")).expect("the failure is posted as an error notice");
+        let toast =
+            shown.iter().find(|notice| notice.error && notice.text.contains("test readback failure")).expect("the failure is posted as an error notice");
         let announced = harness.query_all_by_label_contains(&toast.text).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
         assert!(announced, "the failed stroke's error shows as a toast in a polite live region");
     }

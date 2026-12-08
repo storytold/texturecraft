@@ -30,7 +30,6 @@ const PROBE_SIZE: f32 = 0.01;
 /// Brush size change per point of wheel travel, as a fraction of the size.
 const WHEEL_BRUSH_SIZE_PER_POINT: f32 = 0.002;
 
-
 /// A Ctrl + drag that resizes the brush, which the view's tool holds from the press to the release: where the press
 /// was and which pair of values the drag moves.
 // PLAN: vp.A1 names `Gesture::Resize` without fields; viewport-w7 holds this value in it (`Resize(BrushAdjust)`), and

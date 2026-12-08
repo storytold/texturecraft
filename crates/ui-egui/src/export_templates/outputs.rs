@@ -8,8 +8,8 @@ use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, IconId, keyed};
 use craft_theme::variant::Tone;
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::contract::{
-    Bind, BodyCx, CollectionEvent, ColumnSpec, DragScope, Entry, Inner, Props as _, ReorderKeys, ReorderRule, SelectMode, Show as _,
-    ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger,
+    Bind, BodyCx, CollectionEvent, ColumnSpec, DragScope, Entry, Inner, Props as _, ReorderKeys, ReorderRule, SelectMode, Show as _, ShowCollection as _,
+    ShowContainer as _, Sizing, TooltipSpec, Trigger,
 };
 use craft_ui::display::{Elide, Icon, Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
@@ -300,12 +300,13 @@ fn cards(
 
             let file_type = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
                 let Some((format, depth)) = maps_ref.borrow().get(index).map(|map| (map.format, map.bit_depth)) else { return (None, None) };
-                let picked_format = Select::new(trf("File type of output {number}", &[("number", &number)]), Bind::given(format.extension().to_owned()), entries)
-                    .look(SelectLook::Quiet)
-                    .show(ui)
-                    .events
-                    .committed()
-                    .cloned();
+                let picked_format =
+                    Select::new(trf("File type of output {number}", &[("number", &number)]), Bind::given(format.extension().to_owned()), entries)
+                        .look(SelectLook::Quiet)
+                        .show(ui)
+                        .events
+                        .committed()
+                        .cloned();
                 let depths = depth_entries(format);
                 let picked_depth = Select::new(trf("Bit depth of output {number}", &[("number", &number)]), Bind::given((depth, false)), &depths)
                     .look(SelectLook::Quiet)
@@ -336,17 +337,11 @@ fn cards(
             };
 
             let buttons = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
-                let duplicate = IconButton::new(IconSpec::svg(IconId::new("copy")))
-                    .label(trf("Duplicate output {number}", &[("number", &number)]))
-                    .show(ui)
-                    .clicked();
+                let duplicate =
+                    IconButton::new(IconSpec::svg(IconId::new("copy"))).label(trf("Duplicate output {number}", &[("number", &number)])).show(ui).clicked();
                 let remove =
                     IconButton::new(IconSpec::svg(IconId::new("close"))).label(trf("Remove output {number}", &[("number", &number)])).show(ui).clicked();
-                if remove {
-                    Some(MapAction::Remove(index))
-                } else {
-                    duplicate.then_some(MapAction::Duplicate(index))
-                }
+                if remove { Some(MapAction::Remove(index)) } else { duplicate.then_some(MapAction::Duplicate(index)) }
             };
             let buttons_edit = move |shown: Inner<_, Option<MapAction>>| {
                 if let Some(Some(picked)) = shown.inner {
@@ -382,11 +377,7 @@ fn cards(
             .show(ui, |ui, _| {
                 let up = MenuItem::new(tr("Move up")).enabled(editable && index > 0).show(ui).ran;
                 let down = MenuItem::new(tr("Move down")).enabled(editable && index + 1 < count).show(ui).ran;
-                if up {
-                    index.checked_sub(1)
-                } else {
-                    down.then_some(index + 1)
-                }
+                if up { index.checked_sub(1) } else { down.then_some(index + 1) }
             })
             .inner
             .flatten();

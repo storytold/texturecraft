@@ -14,7 +14,9 @@ const SETTLE_FRAMES: usize = 4;
 #[test]
 fn compositor_status_announces_the_cpu_fallback_and_its_reason() {
     let session = Session::new_project("Compositor status", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
-    let mut harness = Harness::builder().with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|creation| TextureCraftApp::new(creation, session));
+    let mut harness = Harness::builder()
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation| TextureCraftApp::new(creation, session));
     harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(SETTLE_FRAMES);
 
@@ -23,8 +25,6 @@ fn compositor_status_announces_the_cpu_fallback_and_its_reason() {
     assert!(reason.is_some_and(|reason| !reason.is_empty()), "the compositor label carries its reason");
 
     let label = status.rect();
-    let announced = harness
-        .query_all_by_role(Role::Status)
-        .any(|region| region.accesskit_node().live() == Live::Polite && region.rect().contains_rect(label));
+    let announced = harness.query_all_by_role(Role::Status).any(|region| region.accesskit_node().live() == Live::Polite && region.rect().contains_rect(label));
     assert!(announced, "the compositor label sits in the status bar's polite live region");
 }

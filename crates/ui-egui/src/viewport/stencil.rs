@@ -50,8 +50,7 @@ pub(crate) fn show(app: &TextureCraftApp, ui: &mut Ui, space: &CanvasSpace) {
     // The opacity is the document's own value: the stencil is document content laid over the view, not a themed mark.
     let tint = Color32::from_white_alpha((stencil.opacity.clamp(0.0, 1.0) * f32::from(u8::MAX)) as u8);
     let painter = ui.painter_at(rect);
-    let [top_left, top_right, bottom_right, bottom_left] =
-        crate::stencil_sheet::paint_stencil(&painter, rect, texture, stencil, image_aspect, tint, false);
+    let [top_left, top_right, bottom_right, bottom_left] = crate::stencil_sheet::paint_stencil(&painter, rect, texture, stencil, image_aspect, tint, false);
 
     let outline = [top_left, top_right, bottom_right, bottom_left, top_left];
     space.paint_overlay(ui, |draw, _| {

@@ -38,7 +38,8 @@ fn band_resets_are_live_only_on_changed_bands() {
 
     // The Stencil reset follows the stencil's placement
     let mut harness = app_with_brush(BrushSettings::default());
-    let image = harness.state_mut().run("resource.text", json!({"text": "A"})).and_then(|result| result["name"].as_str().map(str::to_string)).expect("a text image");
+    let image =
+        harness.state_mut().run("resource.text", json!({"text": "A"})).and_then(|result| result["name"].as_str().map(str::to_string)).expect("a text image");
     harness.state_mut().run("tool.stencil", json!({"image": image}));
     harness.run_steps(SETTLE_FRAMES);
     show_reset(&mut harness, "Stencil");

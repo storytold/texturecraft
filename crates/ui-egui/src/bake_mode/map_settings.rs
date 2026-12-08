@@ -86,7 +86,13 @@ fn id(ui: &mut Ui, edits: &mut Edits, settings: &mut IdSettings) {
 fn rays(ui: &mut Ui, edits: &mut Edits, settings: &mut RaySettings) {
     edits.integer(ui, tr("Secondary Rays"), &mut settings.rays, 1..=MAX_SECONDARY_RAYS);
     edits.number(ui, tr("Min Occluder Distance"), &mut settings.min_distance, SHORTEST_DISTANCE..=1.0, 5);
-    edits.number(ui, tr("Max Occluder Distance"), &mut settings.max_distance, SHORTEST_DISTANCE..=if settings.relative_to_bounding_box { 1.0 } else { 10.0 }, 5);
+    edits.number(
+        ui,
+        tr("Max Occluder Distance"),
+        &mut settings.max_distance,
+        SHORTEST_DISTANCE..=if settings.relative_to_bounding_box { 1.0 } else { 10.0 },
+        5,
+    );
     if edits.check(ui, tr("Relative to Bounding Box"), &mut settings.relative_to_bounding_box) && settings.relative_to_bounding_box {
         settings.max_distance = settings.max_distance.min(1.0);
     }

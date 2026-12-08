@@ -15,8 +15,7 @@ use craft_ui::contract::{MemoKey, MemoProps};
 use craft_ui::display::Picture;
 use craft_ui::list::ThumbAspect;
 use craft_ui::primitives::{
-    ContentPainterCx, LoadFailure, LoadedPicture, Priority, Revision, TextureStoreOptions, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions,
-    Thumbnails,
+    ContentPainterCx, LoadFailure, LoadedPicture, Priority, Revision, TextureStoreOptions, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
 };
 use craft_ui::runtime::env::Label;
 use egui::{Color32, ColorImage, Context, Painter, Pos2, Rect, TextureId, TextureOptions};
@@ -188,15 +187,11 @@ impl AppThumbKey {
                 AppPicture::Shelf(ShelfPreview::GeneratorSet { images, .. }) => {
                     !project_changed && images.iter().all(|(name, image)| is_current(session, name, image))
                 }
-                AppPicture::Stencil(image) => session
-                    .tool
-                    .stencil
-                    .as_ref()
-                    .and_then(|stencil| session.images.get(&stencil.image))
-                    .is_some_and(|current| Arc::ptr_eq(current, image)),
-                AppPicture::IdMap(map, _) => (0..session.doc.project.texture_sets.len()).any(|set| {
-                    session.baked(set).and_then(|baked| baked.maps.get(&BakedMap::Id)).is_some_and(|current| Arc::ptr_eq(current, map))
-                }),
+                AppPicture::Stencil(image) => {
+                    session.tool.stencil.as_ref().and_then(|stencil| session.images.get(&stencil.image)).is_some_and(|current| Arc::ptr_eq(current, image))
+                }
+                AppPicture::IdMap(map, _) => (0..session.doc.project.texture_sets.len())
+                    .any(|set| session.baked(set).and_then(|baked| baked.maps.get(&BakedMap::Id)).is_some_and(|current| Arc::ptr_eq(current, map))),
                 AppPicture::Shelf(_) | AppPicture::Custom(_) | AppPicture::Brush(_) | AppPicture::Orb(_) => true,
             }
     }
@@ -489,7 +484,6 @@ fn picture_or_blank(image: Option<ColorImage>) -> LoadedPicture {
     image.map_or(LoadedPicture::Blank, LoadedPicture::Image)
 }
 
-
 /// `image` at its own aspect, its longer side `side` at most and never enlarged
 fn stencil_image(image: &ImageRes, side: u32) -> ColorImage {
     let scale = (side.min(STENCIL_MAX_SIDE_PX) as f32 / image.width.max(image.height).max(1) as f32).min(1.0);
@@ -580,10 +574,8 @@ impl Thumbs {
 
         // One lane: the orb pictures share one baked orb
         let pictures = on_lanes(ThumbnailOptions::new().max_side(orb_side).renders_per_pass(RENDERS_PER_PASS), 1);
-        let stencil = on_lanes(
-            ThumbnailOptions::new().max_side(STENCIL_MAX_SIDE_PX).store(TextureStoreOptions::thumbnails().filter(TextureOptions::LINEAR_REPEAT)),
-            1,
-        );
+        let stencil =
+            on_lanes(ThumbnailOptions::new().max_side(STENCIL_MAX_SIDE_PX).store(TextureStoreOptions::thumbnails().filter(TextureOptions::LINEAR_REPEAT)), 1);
         let id_maps = ThumbnailOptions::new().store(TextureStoreOptions::thumbnails().filter(TextureOptions::NEAREST));
         Thumbs {
             pictures: Thumbnails::in_context(ctx, StoreName("thumbs:pictures"), pictures),
@@ -924,7 +916,10 @@ mod tests {
         let key = |image: &Arc<ImageRes>| {
             AppThumbKey::generator_preview(
                 1,
-                ShelfPreview::GeneratorSet { generator: Box::new(Generator::new(GeneratorKind::GrayscaleConversion)), images: vec![("input".into(), image.clone())] },
+                ShelfPreview::GeneratorSet {
+                    generator: Box::new(Generator::new(GeneratorKind::GrayscaleConversion)),
+                    images: vec![("input".into(), image.clone())],
+                },
             )
         };
         let mut image = image(0.0);
@@ -973,7 +968,8 @@ mod tests {
     #[test]
     fn saved_brush_refresh_discards_old_worker_result() {
         let thumbs = thumbs();
-        let path = std::env::temp_dir().join(format!("texturecraft-brush-refresh-{}-{}.tcbrush", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
+        let path =
+            std::env::temp_dir().join(format!("texturecraft-brush-refresh-{}-{}.tcbrush", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
         let write = |opacity: f32| std::fs::write(&path, serde_json::to_vec(&BrushSettings { opacity, ..BrushSettings::default() }).unwrap()).unwrap();
         let key = AppThumbKey::shelf(ShelfPreview::SavedBrush { path: path.clone(), settings: None, image: None });
         let revision = || thumbs.source.revision(&key, &request()).get();

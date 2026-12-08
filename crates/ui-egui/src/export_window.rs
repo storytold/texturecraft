@@ -33,9 +33,8 @@ mod tree_file;
 pub(crate) use choices::{depth_label, depth_options, has_width, padding_label, template_groups};
 pub(crate) use job::logic;
 use job::{export_selection, start_export};
-pub(crate) use params::{export_params, set_params};
 use params::largest_set;
-
+pub(crate) use params::{export_params, set_params};
 
 /// The label shown for a stored template name. Custom template names pass through unchanged.
 pub(super) fn template_label<'a>(session: &texturecraft_engine::Session, name: &'a str) -> &'a str {
@@ -171,13 +170,11 @@ fn tab_strip(app: &mut TextureCraftApp, ui: &mut Ui, tab: ExportTab) {
 
     let tabs: Vec<(ExportTab, &'static str)> = ExportTab::ALL.iter().map(|tab| (*tab, tab.label())).collect();
     let source = keyed(&tabs[..], |entry: &(ExportTab, &'static str)| entry.0).with_text(|entry| Cow::Borrowed(entry.1));
-    let out = TabStrip::new(tr("Export textures"))
-        .kind(TabKind::Text)
-        .shown(tab)
-        .natural_height(true)
-        .trailing(&ends[..])
-        .id_salt("export_tabs")
-        .show_items(ui, &source, &mut |key, _| Tab::new(key.label()));
+    let out = TabStrip::new(tr("Export textures")).kind(TabKind::Text).shown(tab).natural_height(true).trailing(&ends[..]).id_salt("export_tabs").show_items(
+        ui,
+        &source,
+        &mut |key, _| Tab::new(key.label()),
+    );
     for event in out.response.events {
         if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
             && let Some(picked) = keys.last()
@@ -214,16 +211,12 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let project_open = app.session.project_open;
     let draft_valid = app.ui.export.draft.as_ref().is_none_or(|draft| draft.validate().is_ok());
     let ticked = !export_selection(app).is_empty();
-    let count = (progress.is_none() && tab != ExportTab::Templates)
-        .then(|| trf("{n} textures selected for export", &[("n", &planned_texture_count(&app.ui.export))]));
+    let count =
+        (progress.is_none() && tab != ExportTab::Templates).then(|| trf("{n} textures selected for export", &[("n", &planned_texture_count(&app.ui.export))]));
     let actions = if project_open { footer_actions(tab, progress.is_some(), ticked, draft_valid) } else { Vec::new() };
 
-    let mut dialog = Dialog::new(tr("Export textures"))
-        .modeless()
-        .resizable(true)
-
-        .remember(SaveKey::new("texturecraft.export_window"))
-        .opened(Bind::bound(&mut open));
+    let mut dialog =
+        Dialog::new(tr("Export textures")).modeless().resizable(true).remember(SaveKey::new("texturecraft.export_window")).opened(Bind::bound(&mut open));
 
     // Without a project there is nothing to export: the text and no buttons
     if project_open {

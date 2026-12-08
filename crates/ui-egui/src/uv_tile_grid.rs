@@ -15,7 +15,6 @@ use texturecraft_engine::Session;
 use texturecraft_engine::core::TextureSet;
 use texturecraft_engine::core::project::TileGrid;
 
-
 /// How much of the lettering's strength an empty tile's number keeps
 const EMPTY_NUMBER_STRENGTH: f32 = 0.45;
 
@@ -171,7 +170,8 @@ impl Component for UvTileMarks {
         // The UV origin is the lower-left corner of tile 1001: the U axis runs along its bottom edge, the V axis up its
         // left edge, each across the whole view
         let origin = self.grid.to_atlas([0.0, 1.0]);
-        let origin = Point::new(f64::from(origin[0]) * block_width * f64::from(self.grid.cols), f64::from(origin[1]) * block_height * f64::from(self.grid.rows));
+        let origin =
+            Point::new(f64::from(origin[0]) * block_width * f64::from(self.grid.cols), f64::from(origin[1]) * block_height * f64::from(self.grid.rows));
         let axis = |from: Point, to: Point, color: StyleColor| {
             draw.stroke(&PaintShape::Path(vec![view.to_screen(from), view.to_screen(to)]), StrokeWidth::Medium, color);
         };
@@ -340,7 +340,8 @@ mod tests {
         flat.into_iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Text(text) => {
-                    let colors = text.galley.job.sections.iter().map(|section| section.format.color).chain([text.fallback_color]).chain(text.override_text_color);
+                    let colors =
+                        text.galley.job.sections.iter().map(|section| section.format.color).chain([text.fallback_color]).chain(text.override_text_color);
                     let alpha = colors.map(|color| color.a()).max().unwrap_or(0);
                     Some((text.galley.text().to_owned(), f32::from(alpha) * text.opacity_factor))
                 }
@@ -353,7 +354,8 @@ mod tests {
     fn each_tile_gets_its_number_and_an_empty_neighbour_a_dimmer_one() {
         let numbers = painted_numbers();
         let alpha_of = |text: &str| numbers.iter().find(|(shown, _)| shown == text).map(|(_, alpha)| *alpha);
-        let painted: Vec<f32> = ["1001", "1002", "1011"].iter().map(|tile| alpha_of(tile).unwrap_or_else(|| panic!("{tile} is numbered: {numbers:?}"))).collect();
+        let painted: Vec<f32> =
+            ["1001", "1002", "1011"].iter().map(|tile| alpha_of(tile).unwrap_or_else(|| panic!("{tile} is numbered: {numbers:?}"))).collect();
 
         // 1012 sits right of 1011 in the grid's bounding box and is not painted
         let empty = alpha_of("1012").expect("the empty tile's number");

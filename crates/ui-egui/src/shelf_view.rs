@@ -1,8 +1,8 @@
 //! How the shelf shows its assets: small, medium or large tiles, or a list (the menu in the panel's footer)
 
 use craft_behavior::IconId;
-use craft_ui::contract::{Entry, PopupKind, Props as _, Show as _, Trigger};
 use craft_ui::buttons::IconButton;
+use craft_ui::contract::{Entry, PopupKind, Props as _, Show as _, Trigger};
 use craft_ui::menu::Menu;
 use craft_ui::patterns::presets::PresetView;
 use egui::Ui;

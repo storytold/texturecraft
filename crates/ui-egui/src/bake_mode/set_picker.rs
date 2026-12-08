@@ -1,12 +1,12 @@
 //! The dialog that picks texture sets: which ones share settings, or which ones a copy goes to
 
 use craft_behavior::Mixed;
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::{Shade, Text};
-use craft_ui::dialog::{DialogId, DialogResult, DialogStack, StackDialog, dialog_id};
-use craft_ui::patterns::form_dialogs::FormDialog;
-use craft_ui::form::{Field, FieldGroup};
 use craft_ui::choice::Checkbox;
+use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _};
+use craft_ui::dialog::{DialogId, DialogResult, DialogStack, StackDialog, dialog_id};
+use craft_ui::display::{Shade, Text};
+use craft_ui::form::{Field, FieldGroup};
+use craft_ui::patterns::form_dialogs::FormDialog;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::bake::settings_patch;
@@ -150,7 +150,6 @@ impl SetPicker {
             }
         });
     }
-
 }
 
 /// Runs the picker's command on the ticked sets: the sync takes exactly them, a copy goes from `active` to them
@@ -193,7 +192,6 @@ impl StackDialog for SetPicker {
             (None, None) => None,
         }
     }
-
 }
 
 /// The group as the `bake.sync` command names it
@@ -292,7 +290,8 @@ mod tests {
         project.texture_sets[1].bake.maps.ao.parameters.rays.rays = 16;
 
         // Set 0 leaves the group and sets 1 and 2 join with set 1 active: set 2 takes set 1's values, not set 0's
-        let picker = SetPicker { purpose: SetPickerPurpose::Sync(ao), chosen: vec![false, true, true], mesh_id: 0, active: 1, project: project.clone(), open: true };
+        let picker =
+            SetPicker { purpose: SetPickerPurpose::Sync(ao), chosen: vec![false, true, true], mesh_id: 0, active: 1, project: project.clone(), open: true };
         let rows = picker.rows(&project, 1);
         let note = |index: usize| rows.iter().find(|row| row.index == index).and_then(|row| row.note.clone());
 

@@ -4,8 +4,8 @@
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
 use craft_ui::buttons::{IconButton, PopupMark};
 use craft_ui::contract::{
-    Bind, CollectionEvent, ColumnSpec, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction,
-    ToggleColumn, Trigger,
+    Bind, CollectionEvent, ColumnSpec, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction, ToggleColumn,
+    Trigger,
 };
 use craft_ui::list::{List, ListRow, RowInk, ToggleCell, ToggleState};
 use craft_ui::menu::{Menu, MenuItem};

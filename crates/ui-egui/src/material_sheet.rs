@@ -3,8 +3,8 @@
 use std::cell::Cell;
 use std::ops::RangeInclusive;
 
-use craft_behavior::IconId;
 use craft::color_ui::ui::{ColorPopoverKind, TrackRamp};
+use craft_behavior::IconId;
 use craft_theme::Srgba;
 use craft_ui::buttons::IconButton;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, clicked};

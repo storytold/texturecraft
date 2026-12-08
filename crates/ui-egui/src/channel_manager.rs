@@ -138,7 +138,8 @@ pub(crate) fn open(app: &mut TextureCraftApp, ts: usize) {
 /// Once per frame after the dialog host: closes a dialog whose set is gone, and runs one `textureSet.channels` for an
 /// Apply that changes something
 pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    let stale = app.framework_dialogs.get::<ChannelsDialog>().is_some_and(|dialog| dialog.mesh_id != app.session.mesh_id || dialog.ts >= app.session.set_count());
+    let stale =
+        app.framework_dialogs.get::<ChannelsDialog>().is_some_and(|dialog| dialog.mesh_id != app.session.mesh_id || dialog.ts >= app.session.set_count());
     if stale {
         app.framework_dialogs.cancel::<ChannelsDialog>(ctx);
     }

@@ -49,11 +49,9 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     assert_eq!(agent(app, "ui.set", json!({"prefs": prefs}))["ok"], false);
     // UI methods that name a file on this computer (a picker answer, a drop, a PBR source) are the person's too.
     let photo = path_text(&outside.join("photo.png"));
-    for (method, params) in [
-        ("ui.pick", json!({"files": [photo]})),
-        ("ui.drop", json!({"paths": [photo]})),
-        ("ui.pbr.open", json!({"path": path_text(&outside)})),
-    ] {
+    for (method, params) in
+        [("ui.pick", json!({"files": [photo]})), ("ui.drop", json!({"paths": [photo]})), ("ui.pbr.open", json!({"path": path_text(&outside)}))]
+    {
         let r = agent(app, method, params);
         assert_eq!(r["ok"], false, "{method}: {r}");
     }

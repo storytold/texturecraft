@@ -36,9 +36,9 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
         });
 
     Field::new(tr("Fill mode"))
-        .side(SideLabel::new().info(tr(
-            "Triangle fills single triangles, Polygon whole quads and n-gons, Mesh the connected geometry, UV island the UV islands",
-        )))
+        .side(
+            SideLabel::new().info(tr("Triangle fills single triangles, Polygon whole quads and n-gons, Mesh the connected geometry, UV island the UV islands")),
+        )
         .show(ui, |ui, _| crate::toolbar::fill_modes(app, ui));
 
     let hit_tests = [
@@ -71,9 +71,9 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     let opacity = f64::from(app.session.tool.brush.opacity * PERCENT);
-    let blending = Section::new(tr("Blending")).initially_open(false).show(ui, |ui, _| {
-        SliderField::new(tr("Opacity"), Bind::given(opacity), 0.0..=f64::from(PERCENT)).step(1.0).show(ui).value().copied()
-    });
+    let blending = Section::new(tr("Blending"))
+        .initially_open(false)
+        .show(ui, |ui, _| SliderField::new(tr("Opacity"), Bind::given(opacity), 0.0..=f64::from(PERCENT)).step(1.0).show(ui).value().copied());
     if let Some(percent) = blending.inner.flatten() {
         app.run("tool.brush", json!({"opacity": percent}));
     }

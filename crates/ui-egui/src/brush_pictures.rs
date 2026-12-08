@@ -189,7 +189,6 @@ impl BrushPicture {
     }
 }
 
-
 impl PartialEq for BrushPicture {
     fn eq(&self, other: &Self) -> bool {
         match (self.fingerprint(), other.fingerprint()) {

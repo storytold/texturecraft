@@ -173,22 +173,23 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let revision = (u128::from(console_least.to_bits()) << 32) | u128::from(tree_least.to_bits());
 
     let mut opened = Vec::new();
-    let area = SplitArea::pair(tr("Files and console"), Axis::X, (Pane::Files, Pane::Console), SplitSize::FixedSecond(width), FrameRules::new(&limits), revision)
-        .fold_second(hidden, tr("Console"))
-        .show(ui, |ui, body| {
-            for (pane, rect) in body.group_frames::<Pane>() {
-                match pane {
-                    Pane::Files => {
-                        Stack::new().show_at(ui, rect, |ui, _| file_tree(ui, &lines, &mut opened));
-                    }
-                    // A folded console is not shown, so its lines leave the accessibility tree with it
-                    Pane::Console if hidden => {}
-                    Pane::Console => {
-                        Stack::new().show_at(ui, rect, |ui, _| console(ui, &log));
+    let area =
+        SplitArea::pair(tr("Files and console"), Axis::X, (Pane::Files, Pane::Console), SplitSize::FixedSecond(width), FrameRules::new(&limits), revision)
+            .fold_second(hidden, tr("Console"))
+            .show(ui, |ui, body| {
+                for (pane, rect) in body.group_frames::<Pane>() {
+                    match pane {
+                        Pane::Files => {
+                            Stack::new().show_at(ui, rect, |ui, _| file_tree(ui, &lines, &mut opened));
+                        }
+                        // A folded console is not shown, so its lines leave the accessibility tree with it
+                        Pane::Console if hidden => {}
+                        Pane::Console => {
+                            Stack::new().show_at(ui, rect, |ui, _| console(ui, &log));
+                        }
                     }
                 }
-            }
-        });
+            });
 
     let export = &mut app.ui.export;
     for event in area.output.pair_size() {

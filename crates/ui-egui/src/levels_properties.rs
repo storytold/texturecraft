@@ -62,13 +62,8 @@ pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
     let request = HistogramRequest::Levels(effect_id, channel);
 
     // The engine's levels are the bound value every pass; they are converted back only from an edit, so a pass without one writes nothing
-    let shown_levels = LevelValues::new(
-        f64::from(levels.in_low),
-        f64::from(levels.gamma),
-        f64::from(levels.in_high),
-        f64::from(levels.out_low),
-        f64::from(levels.out_high),
-    );
+    let shown_levels =
+        LevelValues::new(f64::from(levels.in_low), f64::from(levels.gamma), f64::from(levels.in_high), f64::from(levels.out_low), f64::from(levels.out_high));
     let gamma_range = f64::from(*Levels::GAMMA_RANGE.start())..=f64::from(*Levels::GAMMA_RANGE.end());
 
     let mut edited = *levels;

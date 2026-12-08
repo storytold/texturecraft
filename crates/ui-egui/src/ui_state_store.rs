@@ -383,8 +383,8 @@ pub(crate) mod tests {
         use craft::behavior::kurbo::Point;
 
         let (old_zoom, old_pan, old_rotation) = (2.5_f32, [0.3_f32, -0.2_f32], 0.6_f32);
-        let legacy = include_str!("../tests/fixture/ui_state_before_json.ron")
-            .replace("uv_zoom:1.0,uv_pan:(0.0,0.0)", "uv_zoom:2.5,uv_pan:(0.3,-0.2),uv_rotation:0.6");
+        let legacy =
+            include_str!("../tests/fixture/ui_state_before_json.ron").replace("uv_zoom:1.0,uv_pan:(0.0,0.0)", "uv_zoom:2.5,uv_pan:(0.3,-0.2),uv_rotation:0.6");
         assert!(legacy.contains("uv_rotation:0.6"), "the fixture keeps the old 2D view keys");
         let mut storage = MemoryStorage::default();
         storage.values.insert(RON_STORAGE_KEY.into(), legacy);

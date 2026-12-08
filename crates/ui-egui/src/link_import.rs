@@ -51,7 +51,9 @@ impl TextureCraftApp {
         let budget = self.session.link_memory_budget();
         self.link_jobs.submit(LinkKey::Import, Priority::VISIBLE, move |cancel| {
             // A pending installation only needs its source package and cooked outputs
-            LinkResult::Import(cook_link_file(&path, resolution, baked, budget, cancel.flag()).map(|(source, cooked)| (source.package, source.source_ext, cooked)))
+            LinkResult::Import(
+                cook_link_file(&path, resolution, baked, budget, cancel.flag()).map(|(source, cooked)| (source.package, source.source_ext, cooked)),
+            )
         });
         self.link_imports.push(LinkImport { project: self.session.project_id, mesh: self.session.mesh_id, set, size, place });
         self.toast("Cooking MaterialCraft material", false);

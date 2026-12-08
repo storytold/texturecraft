@@ -150,7 +150,12 @@ fn tab_rows<K: Clone + Eq + Hash>(tab: &PickerTab<K>) -> (Vec<PresetRow<RowKey<K
                 TilePicture::Import => row = row.icon(IconId::new("plus")),
                 // PLAN: assumed catalog id "dice" for the die (tools-w2)
                 TilePicture::Generator(kind) if kind.includes_randomness() => {
-                    row = row.badge(TileBadge::new(BadgeSlot::EndBottom, BadgeKind::Glyph(IconId::new("dice")), Tone::Neutral, Some(Label::from(tr("Includes randomness")))));
+                    row = row.badge(TileBadge::new(
+                        BadgeSlot::EndBottom,
+                        BadgeKind::Glyph(IconId::new("dice")),
+                        Tone::Neutral,
+                        Some(Label::from(tr("Includes randomness"))),
+                    ));
                 }
                 _ => {}
             }

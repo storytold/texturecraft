@@ -65,27 +65,28 @@ pub(crate) fn placed_fill_properties(
     // PLAN: assumed `JumpTabs::section(ui, &key, jumped: Option<&K>, estimate: Option<f32>, body)` with `K = &'static str` (decisions 13 and 14)
     let shown = JumpTabs::section(ui, &"fill", jumped.as_ref(), None, |ui| {
         Section::new(tr("Fill")).id_salt(("placed_fill", id)).show(ui, |ui, _| {
-        // PLAN: note 9 lists the Value slider, the anchor channel Select and `pattern_properties` among this arm's rows, but pp.A8 `source_card` shows a Grayscale slot's uniform value, its content anchor's channel and its pattern's rows itself (fill_material_panel.rs:266-282), so this body adds only what the card does not
-        source_card(app, ui, source, &base, SourceSlot::Grayscale, layer.id, false);
+            // PLAN: note 9 lists the Value slider, the anchor channel Select and `pattern_properties` among this arm's rows, but pp.A8 `source_card` shows a Grayscale slot's uniform value, its content anchor's channel and its pattern's rows itself (fill_material_panel.rs:266-282), so this body adds only what the card does not
+            source_card(app, ui, source, &base, SourceSlot::Grayscale, layer.id, false);
 
-        let edits = match source {
-            Source::Anchor { anchor, .. } if crate::dock::anchor_in_mask(app, *anchor) => {
-                // PLAN: `mask_anchor_enabled` is private in dock.rs (dock.rs:2370); layers-w5 keeps it as `pub(crate)` for this note
-                let note = if crate::dock::mask_anchor_enabled(app, *anchor) == Some(false) { tr("Off") } else { tr("A mask anchor reads as its mask's gray.") };
-                Text::new(note).shade(Shade::Muted).show(ui);
-                Vec::new()
+            let edits = match source {
+                Source::Anchor { anchor, .. } if crate::dock::anchor_in_mask(app, *anchor) => {
+                    // PLAN: `mask_anchor_enabled` is private in dock.rs (dock.rs:2370); layers-w5 keeps it as `pub(crate)` for this note
+                    let note =
+                        if crate::dock::mask_anchor_enabled(app, *anchor) == Some(false) { tr("Off") } else { tr("A mask anchor reads as its mask's gray.") };
+                    Text::new(note).shade(Shade::Muted).show(ui);
+                    Vec::new()
+                }
+                Source::Anchor { .. } => {
+                    Text::new(tr("Colors read as gray. Add a levels or blur effect above to shape the result.")).shade(Shade::Muted).show(ui);
+                    Vec::new()
+                }
+                Source::Image { .. } | Source::ImageTiles { .. } => projection_editor(app, ui, projection, id),
+                Source::Uniform(_) | Source::Procedural { .. } => Vec::new(),
+            };
+            if no_anchors {
+                Text::new(tr("Add an anchor point to a layer below to use its stack as a mask.")).shade(Shade::Muted).show(ui);
             }
-            Source::Anchor { .. } => {
-                Text::new(tr("Colors read as gray. Add a levels or blur effect above to shape the result.")).shade(Shade::Muted).show(ui);
-                Vec::new()
-            }
-            Source::Image { .. } | Source::ImageTiles { .. } => projection_editor(app, ui, projection, id),
-            Source::Uniform(_) | Source::Procedural { .. } => Vec::new(),
-        };
-        if no_anchors {
-            Text::new(tr("Add an anchor point to a layer below to use its stack as a mask.")).shade(Shade::Muted).show(ui);
-        }
-        edits
+            edits
         })
     });
 
@@ -172,10 +173,7 @@ fn tiling_row(app: &mut TextureCraftApp, ui: &mut Ui, tiling: [f32; 2], effect: 
     let mut linked = app.ui.property_views.links.get(&key).copied().unwrap_or(tiling[0] == tiling[1]);
     let was_linked = linked;
     let values = tiling.map(|value| Mixed::Same(Some(f64::from(value))));
-    let shown = LinkedFields::new(tr("Tiling"), Bind::given(values), Bind::bound(&mut linked))
-        .mode(LinkMode::Equal)
-        .range(wide(&FILL_SCALE_RANGE))
-        .show(ui);
+    let shown = LinkedFields::new(tr("Tiling"), Bind::given(values), Bind::bound(&mut linked)).mode(LinkMode::Equal).range(wide(&FILL_SCALE_RANGE)).show(ui);
     if linked != was_linked {
         app.ui.property_views.links.insert(key, linked);
     }
@@ -196,7 +194,10 @@ fn tiling_row(app: &mut TextureCraftApp, ui: &mut Ui, tiling: [f32; 2], effect: 
 
 /// A 3D projection's scale, how many times its pattern fits across the mesh: the `effect.set` fields of the pass's edits
 fn world_scale(ui: &mut Ui, scale: f32) -> Vec<Value> {
-    slider_row(ui, &tr("Scale"), scale, FILL_SCALE_RANGE, 2, SliderFill::Start).into_iter().map(|(scale, merge)| json!({"scale": scale, "merge": merge})).collect()
+    slider_row(ui, &tr("Scale"), scale, FILL_SCALE_RANGE, 2, SliderFill::Start)
+        .into_iter()
+        .map(|(scale, merge)| json!({"scale": scale, "merge": merge}))
+        .collect()
 }
 
 /// A slider per offset component ("Offset U", …): the whole offset after each edit of the pass, with its undo `merge` flag
@@ -213,7 +214,6 @@ fn offset_sliders<const N: usize>(ui: &mut Ui, axes: [&str; N], mut values: [f32
     }
     edits
 }
-
 
 /// `range` in the framework's `f64` values
 fn wide(range: &RangeInclusive<f32>) -> RangeInclusive<f64> {

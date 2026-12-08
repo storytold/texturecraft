@@ -19,7 +19,6 @@ fn harness() -> Harness<'static, TextureCraftApp> {
     h
 }
 
-
 fn combo<'a>(h: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittest::Node<'a> {
     h.get_all_by_role(egui::Role::ComboBox).find(|c| c.value().as_deref() == Some(value)).unwrap_or_else(|| panic!("no dropdown at {value:?}"))
 }

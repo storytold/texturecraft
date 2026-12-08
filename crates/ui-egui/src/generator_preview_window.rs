@@ -25,14 +25,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     // It first opens beside the small preview it was asked from, then stays where it is moved
     let mut open = true;
     let shown: &TextureCraftApp = app;
-    Dialog::new(tr(generator.kind.label()))
-        .modeless()
-        .resizable(true)
-        .first_place(beside, Align2::RIGHT_CENTER)
-        .opened(Bind::bound(&mut open))
-        .show(ui, |ui, _| {
+    Dialog::new(tr(generator.kind.label())).modeless().resizable(true).first_place(beside, Align2::RIGHT_CENTER).opened(Bind::bound(&mut open)).show(
+        ui,
+        |ui, _| {
             window_picture(shown, effect, &generator).extent(PictureSize::Fill).show(ui);
-        });
+        },
+    );
 
     if !open {
         app.ui.windows.generator_preview = None;

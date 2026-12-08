@@ -43,7 +43,8 @@ const KEY: &str = "ui.projectConfig";
 /// The key of the Select... button's path request.
 const MESH_REQUEST: &str = "mesh";
 /// The combo's tooltip: what the normal map format applies to.
-const FORMAT_TOOLTIP: &str = "For the whole project: how normal map images set as mesh maps are read (set them again after a change), and the default for export";
+const FORMAT_TOOLTIP: &str =
+    "For the whole project: how normal map images set as mesh maps are read (set them again after a change), and the default for export";
 /// The normal map formats by the name `textureSet.settings` and automation take them under.
 const FORMAT_KEYS: [(NormalFormat, &str); 2] = [(NormalFormat::OpenGl, "openGl"), (NormalFormat::DirectX, "directX")];
 /// The colour management modes by the name automation takes them under.
@@ -420,11 +421,7 @@ fn mesh_rows(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig,
     let can_reimport = facts.can_reimport(config);
     let tooltip = TooltipSpec::new(tr("Read the mesh file again, keeping the layers and painted strokes"));
     let tooltip = if chosen.is_none() { tooltip.disabled_text(tr("There is no mesh file to read again. Select one.")) } else { tooltip };
-    let reimport = Checkbox::new(Bind::given(config.reimport || chosen.is_some()))
-        .label(tr("Reimport mesh"))
-        .enabled(can_reimport)
-        .tooltip(tooltip)
-        .show(ui);
+    let reimport = Checkbox::new(Bind::given(config.reimport || chosen.is_some())).label(tr("Reimport mesh")).enabled(can_reimport).tooltip(tooltip).show(ui);
     if let Some(on) = reimport.value().copied()
         && can_reimport
     {

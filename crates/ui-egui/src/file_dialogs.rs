@@ -63,7 +63,12 @@ impl TextureCraftApp {
     /// `then` gets each chosen file's name and bytes.
     #[cfg(target_arch = "wasm32")]
     #[track_caller]
-    pub(crate) fn ask_contents(&mut self, request: PickRequest, bound: Bound, then: impl FnOnce(&mut TextureCraftApp, Vec<(String, Vec<u8>)>) + 'static) -> bool {
+    pub(crate) fn ask_contents(
+        &mut self,
+        request: PickRequest,
+        bound: Bound,
+        then: impl FnOnce(&mut TextureCraftApp, Vec<(String, Vec<u8>)>) + 'static,
+    ) -> bool {
         self.ask(request, bound, Location::caller(), Then::Contents(Box::new(then)))
     }
 

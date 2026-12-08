@@ -2,10 +2,10 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::geom::primitives;
 use texturecraft_ui_egui::TextureCraftApp;
-use serde_json::json;
 
 fn harness() -> Harness<'static, TextureCraftApp> {
     let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();

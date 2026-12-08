@@ -198,15 +198,12 @@ fn match_host(app: &mut TextureCraftApp, ui: &egui::Ui) {
 fn save_dialog(app: &mut TextureCraftApp, ui: &mut egui::Ui, mut name: String) {
     let label = tr("Name of the layout");
     let mut open = true;
-    let shown = FormDialog::new(tr("Save Layout"), Bind::bound(&mut name)).ok_label(tr("Save")).opened(Bind::bound(&mut open)).show(
-        ui,
-        |ui, _, value| {
-            Field::new(label).show(ui, |ui, _| {
-                TextField::new(label, Bind::bound(&mut *value)).show(ui);
-            });
-            !value.trim().is_empty()
-        },
-    );
+    let shown = FormDialog::new(tr("Save Layout"), Bind::bound(&mut name)).ok_label(tr("Save")).opened(Bind::bound(&mut open)).show(ui, |ui, _, value| {
+        Field::new(label).show(ui, |ui, _| {
+            TextField::new(label, Bind::bound(&mut *value)).show(ui);
+        });
+        !value.trim().is_empty()
+    });
 
     app.ui.layout_dialog = match shown.accepted {
         Some(accepted) => {

@@ -53,13 +53,9 @@ impl Diagnostics {
         self.window.frames += 1;
         self.window.paint_frames += usize::from(painting);
         self.window.max_sync_cpu_ms = self.window.max_sync_cpu_ms.max(sync_cpu_ms);
-        for (count, requested) in self.window.wake.iter_mut().zip([
-            wake.composite_changed,
-            wake.display_pending,
-            wake.composite_pending,
-            wake.warmup_pending,
-            wake.camera_pending,
-        ]) {
+        for (count, requested) in
+            self.window.wake.iter_mut().zip([wake.composite_changed, wake.display_pending, wake.composite_pending, wake.warmup_pending, wake.camera_pending])
+        {
             *count += usize::from(requested);
         }
 

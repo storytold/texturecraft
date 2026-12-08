@@ -244,7 +244,8 @@ fn a_shortcut_edited_on_the_shortcuts_page_applies_on_ok() {
     press(&mut h, Modifiers::NONE, Key::F7);
 
     // Both windows have an OK; the dialog's is not where the Settings window's is
-    let dialog_ok = h.get_all_by_role(Role::Button).filter(|node| node.accesskit_node().label().as_deref() == Some("OK")).find(|node| node.rect() != settings_ok);
+    let dialog_ok =
+        h.get_all_by_role(Role::Button).filter(|node| node.accesskit_node().label().as_deref() == Some("OK")).find(|node| node.rect() != settings_ok);
     dialog_ok.expect("the Keyboard Shortcuts dialog's OK").click();
     h.run_steps(4);
     let edited = h.state().ui.windows.settings_draft.as_ref().unwrap().keymap.get("file.save").cloned();

@@ -492,6 +492,8 @@ pub struct TextureCraftApp {
     pub(crate) decal_drop: Option<decal_drop::DecalDrop>,
     /// The space the 3D canvas was last shown in (written by the 3D view each pass, beside `viewport_rect`).
     pub(crate) scene_space: Option<craft_ui::canvas::CanvasSpace>,
+    /// The 3D view canvas's id, for the gizmo host's press checks (L-146 #48).
+    pub(crate) scene_canvas: Option<egui::Id>,
     /// The one eyedropper pick: on the model, or outside the app on the screen.
     pub(crate) screen_pick: craft::color_ui::ui::ScreenPick,
     /// The space every colour picker's channel rows show and edit in.
@@ -711,6 +713,7 @@ impl TextureCraftApp {
             viewport_tool: Default::default(),
             decal_drop: None,
             scene_space: None,
+            scene_canvas: None,
             screen_pick: craft::color_ui::ui::ScreenPick::new(),
             picker_space: Default::default(),
             picker_model: None,
@@ -1878,4 +1881,3 @@ pub fn now_ms() -> f64 {
         eframe::web::now_sec() * 1000.0
     }
 }
-

@@ -23,8 +23,8 @@ use craft_ui::primitives::{Draw, HAlign, PaintShape, TextRun};
 // PLAN: assumed `pass_elapsed(ctx: &egui::Context) -> f64` (seconds since the viewport's previous pass, 0 on a frame's later passes), from controls-w4's ui-contract runtime/frame.rs
 use craft_ui::runtime::frame::pass_elapsed;
 // PLAN: assumed path of `SurfaceKind`
-use craft_ui::style::SurfaceKind;
 use craft_ui::sections::GroupBox;
+use craft_ui::style::SurfaceKind;
 use craft_ui::text::NumberField;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use egui::{Color32, ColorImage, CornerRadius, Rect, TextureHandle, TextureOptions, Ui};
@@ -1255,9 +1255,7 @@ pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
     Field::new(tr("Samples")).value(samples.clone()).show(ui, |ui, _| {
         Text::new(samples.clone()).shade(Shade::Muted).show(ui);
     });
-    Text::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings."))
-        .shade(Shade::Muted)
-        .show(ui);
+    Text::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings.")).shade(Shade::Muted).show(ui);
 }
 
 /// Stop rendering (leaving Rendering mode frees the worker, the GPU memory and the image).

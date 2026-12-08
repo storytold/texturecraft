@@ -34,7 +34,8 @@ pub(crate) const FIRST_GROUP: [&str; 7] = [
 ];
 
 /// First-group templates a texture set cannot override to (the reference leaves them out there)
-pub(crate) const NOT_PER_SET: [&str; 4] = ["Sketchfab", "USDz (Apple AR)", "glTF PBR Metal Roughness", "glTF PBR Metal Roughness + Displacement texture (experimental)"];
+pub(crate) const NOT_PER_SET: [&str; 4] =
+    ["Sketchfab", "USDz (Apple AR)", "glTF PBR Metal Roughness", "glTF PBR Metal Roughness + Displacement texture (experimental)"];
 
 /// The File type list in the reference order: (name, the format; None for the ones TextureCraft
 /// cannot write yet, listed greyed)
@@ -186,7 +187,8 @@ pub(super) fn depth_entries(format: &str) -> Vec<Entry<(u8, bool)>> {
 
 /// The Size list's entries for `scope`; the value 0 is the entry that inherits
 pub(super) fn size_entries(scope: SizeScope) -> Vec<Entry<u32>> {
-    let scaled = |native: (u32, u32)| SIZES.into_iter().map(move |side| Entry::new(side, super::set_size_label(super::scaled_block_size(side, native), native)));
+    let scaled =
+        |native: (u32, u32)| SIZES.into_iter().map(move |side| Entry::new(side, super::set_size_label(super::scaled_block_size(side, native), native)));
     match scope {
         SizeScope::Global => {
             let mut entries = vec![Entry::new(0, size_label(0)), Entry::separator(), Entry::new(SIZE_OF_LARGEST_SET, size_label(SIZE_OF_LARGEST_SET))];
@@ -195,7 +197,8 @@ pub(super) fn size_entries(scope: SizeScope) -> Vec<Entry<u32>> {
         }
         SizeScope::Set { native } => scaled(native).collect(),
         SizeScope::Map { native } => {
-            let mut entries = vec![Entry::new(0, tr("Export size")).description(tr("This map's own size, which wins over the export size")), Entry::separator()];
+            let mut entries =
+                vec![Entry::new(0, tr("Export size")).description(tr("This map's own size, which wins over the export size")), Entry::separator()];
             entries.extend(scaled(native));
             entries
         }

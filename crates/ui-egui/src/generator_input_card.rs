@@ -27,13 +27,7 @@ use crate::texture_set_settings::mesh_map_color;
 
 /// The slot card of input `slot` of generator effect `id` on `layer`, holding `source`
 
-pub(crate) fn input_card(
-    app: &mut TextureCraftApp,
-    ui: &mut Ui,
-    (layer, id): (LayerId, u64),
-    slot: GeneratorInputSlot,
-    source: Option<&Source>,
-) {
+pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (LayerId, u64), slot: GeneratorInputSlot, source: Option<&Source>) {
     let input = slot.id();
     let image_name = match source {
         Some(Source::Image { name, .. }) => Some(name),

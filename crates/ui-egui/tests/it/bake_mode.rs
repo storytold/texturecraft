@@ -426,7 +426,6 @@ fn clicking_a_row_shows_that_maps_settings_without_changing_what_bakes() {
     assert_eq!(enabled_maps(&harness), before);
 }
 
-
 #[test]
 fn curvature_controls_follow_the_method_and_grey_out_by_their_switches() {
     let mut harness = harness(Some(BakedMap::Curvature));
@@ -520,7 +519,6 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     harness.get_by_label("Load Cage");
 }
 
-
 #[test]
 fn a_loaded_cage_can_be_removed_while_the_cage_does_not_apply() {
     let mut harness = harness(None);
@@ -560,7 +558,6 @@ fn the_view_menu_picks_the_neutral_or_the_painted_material_in_bake_mode() {
     assert!(!harness.state().ui.bake_visualization.neutral_shown);
     harness.get_by_value("Material");
 }
-
 
 #[test]
 fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {

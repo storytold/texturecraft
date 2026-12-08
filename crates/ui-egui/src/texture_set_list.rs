@@ -9,8 +9,8 @@ use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, I
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::contract::{
-    Bind, CollectionEvent, CollectionResponse, ColumnSpec, Entry, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _,
-    ShowContainer as _, ToggleColumn, TooltipSpec, Trigger, request_rename,
+    Bind, CollectionEvent, CollectionResponse, ColumnSpec, Entry, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
+    ToggleColumn, TooltipSpec, Trigger, request_rename,
 };
 use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::list::{List, ListRow, RowEvent, RowInk, ToggleCell, ToggleState};
@@ -238,7 +238,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
             }
             Some(RowMenu::EditDescription) => {
                 app.ui.texture_sets.editing = Some(ts);
-
             }
             None => {}
         }
@@ -286,7 +285,6 @@ fn forget_gone(view: &mut TextureSetView, rows: &[SetRow], active: usize) {
     }
     if view.editing.is_some_and(|set| set >= rows.len()) {
         view.editing = None;
-
     }
 }
 
@@ -500,7 +498,8 @@ fn apply_events(app: &mut TextureCraftApp, mode: SetListMode, rows: &[SetRow], o
                         app.run("bake.settings", json!({"ts": ts, "enabled": cell.on}));
                     }
                     RowKey::Tile(ts, tile) if cell.column == INCLUDE && mode == SetListMode::Baking => {
-                        let included = row.tiles.iter().position(|(udim, _)| *udim == tile).and_then(|slot| row.tile_flags.get(slot)).map(|flags| flags.included);
+                        let included =
+                            row.tiles.iter().position(|(udim, _)| *udim == tile).and_then(|slot| row.tile_flags.get(slot)).map(|flags| flags.included);
                         if included.is_some_and(|included| included != cell.on) {
                             app.run("bake.tile.set", json!({"ts": ts, "tile": tile, "enabled": cell.on}));
                         }
@@ -527,7 +526,6 @@ fn apply_events(app: &mut TextureCraftApp, mode: SetListMode, rows: &[SetRow], o
             _ => {}
         }
     }
-
 }
 
 /// Makes `key` the active set, and its tile the picked one for a tile row

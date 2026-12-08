@@ -1,6 +1,5 @@
 //! The axis gizmo in a view's corner: which way the scene's X, Y and Z, or the texture's U and V, point on screen.
 
-
 use craft::behavior::kurbo::Vec2 as DocVec;
 use craft::behavior::{CanvasView, Metrics};
 use craft::ui::contract::{Common, Component, Cx, MeasureCx, PaintUi, Props as _, Role};
@@ -161,7 +160,8 @@ mod tests {
         let atlas = (2048.0, 1024.0);
         for rotation in [0.0, 34.0, 90.0, 143.0, 229.0, 300.0] {
             for flip in [false, true] {
-                let view = CanvasView::new(Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 300.0)), Point::new(900.0, 400.0), 0.3).rotation(rotation).flip_x(flip);
+                let view =
+                    CanvasView::new(Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 300.0)), Point::new(900.0, 400.0), 0.3).rotation(rotation).flip_x(flip);
                 let (u, v) = uv_directions(&view);
                 let u_edge = (view.to_screen(Point::new(atlas.0, 0.0)) - view.to_screen(Point::new(0.0, 0.0))).normalized();
                 let v_edge = (view.to_screen(Point::new(0.0, 0.0)) - view.to_screen(Point::new(0.0, atlas.1))).normalized();

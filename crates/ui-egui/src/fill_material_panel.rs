@@ -50,12 +50,12 @@ use crate::resolution_band::{resolution_band, resolution_row};
 use crate::resource_picker;
 use crate::resource_picker_item::ResourcePickerItem;
 use crate::seed_field::seed_field;
-use crate::thumbs::AppThumbKey;
 use crate::shelf::{Asset, ShelfDrag};
 use crate::shelf_drop::{AssetZone, slot_takes};
 use crate::source_choice::SourceChoice;
 use crate::source_slot::SourceSlot;
 use crate::state::{FillMaterialMode, UiState};
+use crate::thumbs::AppThumbKey;
 use crate::tile_picture::TilePicture;
 
 /// Decimals a linked material's number input shows
@@ -95,7 +95,15 @@ const OPEN_ICON: IconId = IconId::new("open");
 type Edit = (&'static str, Value, bool);
 
 /// The Material section of the fill at `base`; `on` holds the channels the fill writes; `jumped` is the section the strip's tab click asked for in this pass
-pub(crate) fn material_section(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Value, on: &[Channel], reader: LayerId, jumped: Option<&'static str>) {
+pub(crate) fn material_section(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    fill: &Fill,
+    base: &Value,
+    on: &[Channel],
+    reader: LayerId,
+    jumped: Option<&'static str>,
+) {
     // PLAN: assumed `JumpTabs::section(ui, key, jumped, estimate: Option<f32>, body)` (decision 14: `None` takes the section's last measured size)
     let _ = JumpTabs::section(ui, &tr("Material"), jumped.as_ref(), None, |ui| {
         let _ = Section::new(tr("Material")).show(ui, |ui, _| material_rows(app, ui, fill, base, on, reader));
@@ -122,11 +130,8 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
 
     // A fill opens on the side that made it: a material (linked or built-in) on Material, separate sources on Channels
     let made_whole = link.is_some() || fill.material.is_some();
-    let mode = app.ui.property_views.material_mode.get(&salt).copied().unwrap_or(if made_whole {
-        FillMaterialMode::Material
-    } else {
-        FillMaterialMode::Channels
-    });
+    let mode =
+        app.ui.property_views.material_mode.get(&salt).copied().unwrap_or(if made_whole { FillMaterialMode::Material } else { FillMaterialMode::Channels });
     let modes = [Entry::new(FillMaterialMode::Material, tr("Material")), Entry::new(FillMaterialMode::Channels, tr("Channels"))];
     let thumbs = &app.thumbs;
     let picked = Row::new()
@@ -484,7 +489,14 @@ fn send_pattern_edits(app: &mut TextureCraftApp, set: &impl Fn(Value) -> Value, 
 }
 
 /// A procedural source: Scale and Contrast, then its Attributes (seed, balance, invert and its two values), each sending only its own parameter
-fn procedural_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, pattern: &Procedural, [low, high]: [[f32; 3]; 2], set: &impl Fn(Value) -> Value) {
+fn procedural_rows(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    slot_of: SourceSlot,
+    pattern: &Procedural,
+    [low, high]: [[f32; 3]; 2],
+    set: &impl Fn(Value) -> Value,
+) {
     let kind = pattern.kind.label();
     let mut edits = scale_and_contrast(ui, pattern);
 
@@ -544,7 +556,14 @@ pub(crate) fn band_size(resolution: OutputResolution, texture_set: u32) -> CookR
 }
 
 /// The Material side of a linked material: its card (the picker lists the material's presets), then its inputs
-fn material_card(app: &mut TextureCraftApp, ui: &mut Ui, link: &MaterialLink, layer: LayerId, look: &OrbMaterial, salt: impl std::hash::Hash + std::fmt::Debug) {
+fn material_card(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    link: &MaterialLink,
+    layer: LayerId,
+    look: &OrbMaterial,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+) {
     let base = json!({"layer": layer.0, "cook": false});
     let presets = link
         .presets
@@ -558,13 +577,9 @@ fn material_card(app: &mut TextureCraftApp, ui: &mut Ui, link: &MaterialLink, la
     let thumbs = app.thumbs.clone();
     let key = AppThumbKey::orb(Arc::new(look.clone()), (salt, "card"));
     let picked = resource_picker::show(ui, link.name.clone(), Bind::given(None), &tabs, &app.thumbs, |picker| {
-        picker
-            .field(PickerField::Card)
-            .display_name(link.name.clone())
-            .detail(tr("Material"))
-            .face_thumb(move |cx, rect| {
-                thumbs.paint(cx, rect, &key);
-            })
+        picker.field(PickerField::Card).display_name(link.name.clone()).detail(tr("Material")).face_thumb(move |cx, rect| {
+            thumbs.paint(cx, rect, &key);
+        })
     })
     .picked;
     if let Some(name) = picked.filter(|_| LINK_EDITABLE)
@@ -684,14 +699,17 @@ fn link_input(app: &mut TextureCraftApp, ui: &mut Ui, param: &LinkParam) -> Link
 
 /// A vector input: one slider per component, in stored order; an edit applies when a component's gesture ends or a value arrives in one step
 fn vector_input(ui: &mut Ui, param: &LinkParam, kind: &str, range: RangeInclusive<f32>) -> LinkEdit {
-    let components: Vec<f32> = param.value.get("v").and_then(Value::as_array).map(|items| items.iter().map(|item| item.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
+    let components: Vec<f32> =
+        param.value.get("v").and_then(Value::as_array).map(|items| items.iter().map(|item| item.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
     let whole = kind == "int2";
     let mut edit = LinkEdit::default();
     for (index, (component, axis)) in components.iter().zip(["x", "y", "z", "w"]).enumerate() {
         let label = format!("{} {axis}", param.label);
         let events = slider_events(ui, label, *component, range.clone(), whole);
         let ended = events.iter().rev().find_map(|event| match event {
-            EditEvent::Commit { before, after, .. } | EditEvent::Set { before, after, .. } => (!matches!(before, Mixed::Same(held) if held == after)).then_some(*after),
+            EditEvent::Commit { before, after, .. } | EditEvent::Set { before, after, .. } => {
+                (!matches!(before, Mixed::Same(held) if held == after)).then_some(*after)
+            }
             _ => None,
         });
         if let Some(after) = ended {

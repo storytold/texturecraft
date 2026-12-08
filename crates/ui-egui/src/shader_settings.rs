@@ -4,9 +4,9 @@ use std::cell::Cell;
 use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
+use craft::color_ui::ui::ColorPopoverKind;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-use craft::color_ui::ui::ColorPopoverKind;
 // PLAN: assumed `BodyLayout` and `RowAlign` exported from `craft::ui::contract`
 use craft::ui::contract::{Bind, BodyLayout, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _};
 use craft::ui::form::{Field, FieldDecimals, SliderField};
@@ -42,7 +42,6 @@ const SUBDIVISION_COUNT_SHOWN: f32 = 1.0;
 const PARAMETERS: &str = "shader_parameters";
 const DISPLACEMENT: &str = "displacement_tessellation";
 
-
 /// The Shader Settings panel body (a dock tab or flyout)
 pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     let sections = [
@@ -53,15 +52,15 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     // The strip runs before the body in a pass; the section a tab click named reaches the body through this cell, so no
     // jump state outlives the pass
     let jumped = Cell::new(None);
-    let _ = Panel::new(tr("Shader Settings"))
-        .labels(LabelScheme::Inspector)
-        .strip(|ui, cx| jumped.set(JumpTabs::new(&sections).show(ui, cx).jumped))
-        .show(ui, |ui, _| {
+    let _ = Panel::new(tr("Shader Settings")).labels(LabelScheme::Inspector).strip(|ui, cx| jumped.set(JumpTabs::new(&sections).show(ui, cx).jumped)).show(
+        ui,
+        |ui, _| {
             header(app, ui);
             let jumped = jumped.get();
             let _ = JumpTabs::section(ui, &PARAMETERS, jumped.as_ref(), None, |ui| shader_parameters(app, ui));
             let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped.as_ref(), None, |ui| displacement(app, ui));
-        });
+        },
+    );
 }
 
 /// The words a control that cannot work shows as its reason
@@ -87,9 +86,8 @@ fn slider_off(ui: &mut Ui, label: &str, shown: f32, range: RangeInclusive<f32>, 
 /// A choice the reference shows and TextureCraft lacks, holding its one entry
 fn select_off(ui: &mut Ui, label: &str, shown: &str) {
     let entries = [Entry::new(0u8, shown.to_string())];
-    let _ = Field::new(label.to_string()).show(ui, |ui, _| {
-        Select::new(label.to_string(), Bind::given(0u8), &entries).enabled(false).disabled_text(unavailable()).show(ui)
-    });
+    let _ = Field::new(label.to_string())
+        .show(ui, |ui, _| Select::new(label.to_string(), Bind::given(0u8), &entries).enabled(false).disabled_text(unavailable()).show(ui));
 }
 
 /// A slider over a display setting: every committed value goes to `display.set` under `key`
@@ -133,9 +131,8 @@ fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
         .field(PickerField::Name)
         .show(ui);
 
-    let _ = Field::new(tr("Instance name")).show(ui, |ui, _| {
-        TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).disabled_text(unavailable()).show(ui)
-    });
+    let _ = Field::new(tr("Instance name"))
+        .show(ui, |ui, _| TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).disabled_text(unavailable()).show(ui));
 }
 
 /// Base Surface, Specular, Transmission and Subsurface
@@ -228,7 +225,9 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         "displacement",
         &tr("Enable"),
         display.displacement,
-        &tr("Moves the surface by the height channel on a finer copy of the mesh, at the height to normal strength (viewport only: painting follows the base surface)"),
+        &tr(
+            "Moves the surface by the height channel on a finer copy of the mesh, at the height to normal strength (viewport only: painting follows the base surface)",
+        ),
     );
     display_checkbox(
         app,

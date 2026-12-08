@@ -129,7 +129,9 @@ pub fn bindings() -> &'static [Binding] {
             let group = match (listed, CATALOG.iter().find(|i| i.id == entry.id)) {
                 (Some(group), _) => group,
                 (None, Some(item)) => menu_group(item.menu, item.id),
-                (None, None) => texturecraft_engine::command_specs().iter().find(|c| c.id == entry.id).and_then(|c| c.menu.first().copied()).unwrap_or("Viewport"),
+                (None, None) => {
+                    texturecraft_engine::command_specs().iter().find(|c| c.id == entry.id).and_then(|c| c.menu.first().copied()).unwrap_or("Viewport")
+                }
             };
             v.push(Binding { id: entry.id, group, label: entry.label, default: entry.default });
         }
@@ -285,7 +287,7 @@ fn override_text(text: &str) -> String {
 }
 
 /// The id a stored entry is for: its own, or the id a retired one stands for.
-fn current_id(id: &str) -> &str {
+pub(crate) fn current_id(id: &str) -> &str {
     RETIRED_IDS.iter().find(|(retired, _)| *retired == id).map_or(id, |(_, current)| *current)
 }
 
@@ -587,7 +589,6 @@ pub fn fixed_gestures() -> Vec<(String, String)> {
         (tr("Esc (Path tool)").into(), tr("Path: cancel it").into()),
     ]
 }
-
 
 #[cfg(test)]
 mod tests {

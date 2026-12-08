@@ -64,7 +64,8 @@ pub(crate) fn toggle(app: &mut TextureCraftApp) {
 /// stamps its clock without reading the files again.
 pub(crate) fn open(app: &mut TextureCraftApp) {
     let window = app.ui.windows.resources_updater.take().unwrap_or_default();
-    app.ui.windows.resources_updater = Some(ResourcesUpdater { rows: app.session.resource_states(), project: app.session.project_id, checked_at: None, ..window });
+    app.ui.windows.resources_updater =
+        Some(ResourcesUpdater { rows: app.session.resource_states(), project: app.session.project_id, checked_at: None, ..window });
 }
 
 /// Check once when another project is open (files may have changed while it was closed), and
@@ -203,15 +204,19 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let thumbs = &app.thumbs;
     let images = &app.session.images;
 
-    let statuses: Vec<Entry<usize>> =
-        std::iter::once(Entry::new(0, tr("All"))).chain(ResourceStatus::ALL.iter().enumerate().map(|(at, status)| Entry::new(at + 1, tr(status.label())))).collect();
+    let statuses: Vec<Entry<usize>> = std::iter::once(Entry::new(0, tr("All")))
+        .chain(ResourceStatus::ALL.iter().enumerate().map(|(at, status)| Entry::new(at + 1, tr(status.label()))))
+        .collect();
     let mut status_at = window.status_filter.map_or(0, |status| 1 + ResourceStatus::ALL.iter().position(|held| *held == status).unwrap_or(0));
 
     let output = Dialog::new(tr("Resources Updater"))
         .opened(Bind::bound(&mut open))
         .modeless()
         .resizable(true)
-        .buttons([FooterButton::new(tr("Update All"), DialogRole::Accept).stays_open(true).enabled(any_outdated).disabled_reason(tr("No resource is outdated"))])
+        .buttons([FooterButton::new(tr("Update All"), DialogRole::Accept)
+            .stays_open(true)
+            .enabled(any_outdated)
+            .disabled_reason(tr("No resource is outdated"))])
         .footer(|ui, _| {
             Row::new().show(ui, |ui, _| {
                 // PLAN: assumed `Button::accessible_name(impl Into<Label>)` (decision 10, controls-w4): a name that starts with the visible label
@@ -251,7 +256,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             if let Some(key) = reveal {
                 table = table.reveal(key);
             }
-            let source = keyed(&visible, |(_, row): &(usize, &ResourceState)| row.name.clone()).with_text(|(_, row)| std::borrow::Cow::Borrowed(row.name.as_str()));
+            let source =
+                keyed(&visible, |(_, row): &(usize, &ResourceState)| row.name.clone()).with_text(|(_, row)| std::borrow::Cow::Borrowed(row.name.as_str()));
             table.show_items(ui, &source, &mut |key, icx| {
                 let Some((number, row)) = visible.iter().find(|(_, row)| row.name == *key) else { return ListRow::new(key.clone()).cells(icx.cells()) };
                 let outdated = row.status == ResourceStatus::Outdated;
@@ -285,14 +291,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
 
                 let name = row.name.clone();
-                list_row = list_row.trailing_field(
-                    Button::new(tr("Update")).enabled(outdated).accessible_name(format!("{} {}", tr("Update"), name)),
-                    |out| {
-                        if out.clicked() {
-                            action.set(Some(RowAction::Update(name.clone())));
-                        }
-                    },
-                );
+                list_row = list_row.trailing_field(Button::new(tr("Update")).enabled(outdated).accessible_name(format!("{} {}", tr("Update"), name)), |out| {
+                    if out.clicked() {
+                        action.set(Some(RowAction::Update(name.clone())));
+                    }
+                });
                 if !material {
                     let name = row.name.clone();
                     list_row = list_row.trailing_field(
@@ -306,14 +309,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
                 if let Some(path) = &row.path {
                     let name = row.name.clone();
-                    list_row = list_row.trailing_field(
-                        Button::new(tr("Show in folder")).accessible_name(format!("{} {}", tr("Show in folder"), name)),
-                        |out| {
+                    list_row =
+                        list_row.trailing_field(Button::new(tr("Show in folder")).accessible_name(format!("{} {}", tr("Show in folder"), name)), |out| {
                             if out.clicked() {
                                 action.set(Some(RowAction::ShowFolder(path.clone())));
                             }
-                        },
-                    );
+                        });
                 }
                 list_row
             });

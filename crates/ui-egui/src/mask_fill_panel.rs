@@ -31,4 +31,3 @@ pub(crate) fn mask_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
         });
     });
 }
-

@@ -58,4 +58,3 @@ pub(crate) fn square(image: &image::DynamicImage) -> image::RgbaImage {
         other => other.crop_imm(left, top, side, side).resize_exact(size, size, filter).into_rgba8(),
     }
 }
-

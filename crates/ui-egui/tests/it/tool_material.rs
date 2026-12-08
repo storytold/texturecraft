@@ -35,9 +35,14 @@ fn tool_value(harness: &Harness<'_, TextureCraftApp>, channel: Channel) -> [f32;
 
 /// The head row of the card named `card`: the row of its name text, if it shows
 fn card_row(harness: &Harness<'_, TextureCraftApp>, card: &str) -> Option<egui::Rect> {
-    let named = |node: &egui_kittest::Node<'_>| node.accesskit_node().value().is_some_and(|value| value == card) || node.accesskit_node().label().is_some_and(|label| label == card);
+    let named = |node: &egui_kittest::Node<'_>| {
+        node.accesskit_node().value().is_some_and(|value| value == card) || node.accesskit_node().label().is_some_and(|label| label == card)
+    };
     let name = harness.query_all_by_role(Role::Label).find(named)?.rect();
-    let reset = harness.query_all_by_role_and_label(Role::Button, "Restore defaults").map(|node| node.rect()).find(|rect| rect.center().y >= name.top() && rect.center().y <= name.bottom() + name.height())?;
+    let reset = harness
+        .query_all_by_role_and_label(Role::Button, "Restore defaults")
+        .map(|node| node.rect())
+        .find(|rect| rect.center().y >= name.top() && rect.center().y <= name.bottom() + name.height())?;
     Some(name.union(reset))
 }
 
@@ -69,5 +74,3 @@ fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default(
     assert!(!harness.state().session.tool.enabled.contains(&Channel::Metallic), "off in the strip, the brush stops painting Metallic");
     assert!(card_row(&harness, "Metallic").is_none(), "a channel that is off has no card");
 }
-
-

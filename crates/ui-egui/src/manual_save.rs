@@ -184,9 +184,8 @@ mod tests {
         let (sender, output) = mpsc::channel::<Result<SaveOutput>>();
         let project_id = app.session.project_id;
         // The job returns what the test sends; a test that drops its sender lets the job end as a failed save
-        app.save_jobs.submit(project_id, Priority::VISIBLE, move |_| {
-            output.recv().unwrap_or_else(|_| Err(EngineError::Other("the test dropped its save".into())))
-        });
+        app.save_jobs
+            .submit(project_id, Priority::VISIBLE, move |_| output.recv().unwrap_or_else(|_| Err(EngineError::Other("the test dropped its save".into()))));
         app.save_job = Some(SaveJob { progress: Arc::default(), project_id, for_prompt: false, remember: false, quit_requested_by: None });
         (task, sender)
     }

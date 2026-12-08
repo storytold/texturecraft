@@ -63,7 +63,6 @@ pub(crate) fn logic(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.ui.export.opened_with = Some(Box::new(now));
     }
 
-
     // The Output templates tab plans its own previews; the other tabs count and list these
     if app.ui.export.tab != 1 {
         app.ui.export.plans = selected_plans(app);
@@ -107,7 +106,6 @@ pub(crate) fn open_output_directory(app: &mut TextureCraftApp) {
         app.toast(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]), true);
     }
 }
-
 
 /// Start exporting the selected texture sets: the window shows List of exports, the console and
 /// a progress bar, and writes one texture set per frame. Each set's settings and the output

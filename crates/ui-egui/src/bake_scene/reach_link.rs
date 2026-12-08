@@ -75,7 +75,9 @@ impl ReachLink {
             self.reach.clear();
 
             let inputs: Vec<_> = (0..set_count).map(|texture_set| session.bake_cage_inputs(texture_set).ok().flatten()).collect();
-            self.queue.submit((), Priority::VISIBLE, move |_cancel| inputs.iter().map(|inputs| inputs.as_ref().and_then(|inputs| inputs.high_poly_reach().ok())).collect());
+            self.queue.submit((), Priority::VISIBLE, move |_cancel| {
+                inputs.iter().map(|inputs| inputs.as_ref().and_then(|inputs| inputs.high_poly_reach().ok())).collect()
+            });
             (self.keys, self.high_id) = (keys, high_id);
         }
 

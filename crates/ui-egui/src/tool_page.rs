@@ -30,7 +30,6 @@ const STROKE_GRAY_SAMPLES: u32 = 64;
 /// The preview sphere's radius as a share of the band's height: room around it inside the band
 const SPHERE_HEIGHT_SHARE: f32 = 0.41;
 
-
 /// The material the preview sphere shows: the arguments of [`paint_material_sphere`]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SphereMaterial {

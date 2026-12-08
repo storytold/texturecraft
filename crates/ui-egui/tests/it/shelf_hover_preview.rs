@@ -76,7 +76,9 @@ fn check_high_dpi_orb_hover(shelf_tab: usize, label: &str) {
     // The pointer rests past the tooltip delay, then the preview renders
     harness.run_steps((DELAY / f64::from(STEP_SECONDS)).ceil() as usize + 1);
     let started = Instant::now();
-    while largest_drawn_texture(&harness, BIG_PREVIEW_SIZE).is_none_or(|size| size[0].max(size[1]) < MAX_PREVIEW_SIZE_PX) && started.elapsed() < high_dpi_worker_timeout() {
+    while largest_drawn_texture(&harness, BIG_PREVIEW_SIZE).is_none_or(|size| size[0].max(size[1]) < MAX_PREVIEW_SIZE_PX)
+        && started.elapsed() < high_dpi_worker_timeout()
+    {
         harness.run_steps(1);
         std::thread::sleep(Duration::from_millis(20));
     }

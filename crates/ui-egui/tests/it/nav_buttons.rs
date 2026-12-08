@@ -51,10 +51,7 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: Pos2, to: Pos2) {
 /// The rects of the shown navigation buttons whose name starts with `word`, as "Orbit", "Pan" or "Zoom"
 fn buttons(harness: &Harness<'_, TextureCraftApp>, word: &str) -> Vec<Rect> {
     let prefix = format!("{word}:");
-    harness
-        .query_all_by(|node| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with(&prefix)))
-        .map(|node| node.rect())
-        .collect()
+    harness.query_all_by(|node| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with(&prefix))).map(|node| node.rect()).collect()
 }
 
 /// The rect of the one shown navigation button named after `word`
@@ -160,10 +157,8 @@ fn buttons_stay_clear_of_the_pickers_the_gizmo_and_the_split_divider_at_1280_by_
 
     // The pickers, the axis gizmo, the set label and every other node lie clear of a button, or hold it (its column, the pane)
     let overlaps = |a: Rect, b: Rect| a.intersect(b).is_positive();
-    let nodes: Vec<(Role, Option<String>, Rect)> = harness
-        .query_all_by(|_| true)
-        .map(|node| (node.role(), node.label().map(|label| label.to_string()), node.rect()))
-        .collect();
+    let nodes: Vec<(Role, Option<String>, Rect)> =
+        harness.query_all_by(|_| true).map(|node| (node.role(), node.label().map(|label| label.to_string()), node.rect())).collect();
     for at in &shown {
         assert!(!overlaps(*at, divider), "{at:?} stays off the divider {divider:?}");
         for (role, label, rect) in &nodes {

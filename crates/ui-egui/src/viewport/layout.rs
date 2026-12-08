@@ -1,7 +1,6 @@
 //! The viewport dock tab: the paint bar over the 3D and 2D views in the chosen layout, the split between them, the
 //! notice of compiling shaders, and the one GPU scene update both views draw from.
 
-
 use craft_ui::canvas::{Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
 use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
@@ -28,7 +27,6 @@ pub const VIEW_2D: u64 = 2;
 
 /// The accessible name of the area that holds the views, in every layout: where the divider between them lies.
 pub(super) const VIEWS_NAME: &str = "3D and 2D views";
-
 
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays.
 /// `chrome_hidden` is the shell's chrome-hidden state, under which the paint bar goes with the rest of the chrome.

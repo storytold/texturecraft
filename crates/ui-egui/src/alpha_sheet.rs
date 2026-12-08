@@ -297,8 +297,9 @@ fn text_rows(app: &mut TextureCraftApp, ui: &mut Ui) {
     let styles = text.fonts.iter().find(|(family, _)| *family == text.font).map(|(_, styles)| styles.clone()).unwrap_or_default();
     if styles.len() > 1 {
         let style = styles.iter().position(|style| *style == text.style).map_or(0, |index| index + 1);
-        let entries: Vec<Entry<usize>> =
-            std::iter::once(Entry::new(0, tr("Default").to_owned())).chain(styles.iter().enumerate().map(|(index, name)| Entry::new(index + 1, name.clone()))).collect();
+        let entries: Vec<Entry<usize>> = std::iter::once(Entry::new(0, tr("Default").to_owned()))
+            .chain(styles.iter().enumerate().map(|(index, name)| Entry::new(index + 1, name.clone())))
+            .collect();
         if let Some(index) = Select::new(tr("Style").to_owned(), Bind::given(style), &entries).show(ui).value().copied().filter(|index| *index != style) {
             text.style = if index == 0 { String::new() } else { styles[index - 1].clone() };
         }

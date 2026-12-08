@@ -170,7 +170,9 @@ impl ShelfPanel {
     /// This panel's query as `ui` holds it
     pub(crate) fn query(self, ui: &UiState) -> ShelfQuery {
         match self {
-            ShelfPanel::First => ShelfQuery { filter: ui.shelf_filter.clone(), tab: ui.shelf_tab, path: ui.shelf_path.clone(), favorites_only: ui.shelf_favorites_only },
+            ShelfPanel::First => {
+                ShelfQuery { filter: ui.shelf_filter.clone(), tab: ui.shelf_tab, path: ui.shelf_path.clone(), favorites_only: ui.shelf_favorites_only }
+            }
             ShelfPanel::Second => ui.shelf_second.clone(),
         }
     }
@@ -418,15 +420,13 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
     let events = {
         let source = PresetSource::new(
             inputs,
-            PresetFns::new(|inputs: &ShelfRows, _| inputs.rows.clone())
-                .can_rename(|_, _| false)
-                .can_delete(|_, _| false)
-                .can_move(|_, _| false)
-                .thumb(|inputs, cx, rect, info| {
+            PresetFns::new(|inputs: &ShelfRows, _| inputs.rows.clone()).can_rename(|_, _| false).can_delete(|_, _| false).can_move(|_, _| false).thumb(
+                |inputs, cx, rect, info| {
                     if let Some(key) = inputs.pictures.get(info.key) {
                         inputs.thumbs.paint(cx, rect, key);
                     }
-                }),
+                },
+            ),
         );
         let state = PresetState { view, zoom, toggled: Default::default(), filter: String::new() };
         PresetBrowser::new(tr("Asset library"), Bind::given(state), &source)

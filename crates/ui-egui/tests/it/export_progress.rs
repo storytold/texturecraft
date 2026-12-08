@@ -165,7 +165,6 @@ fn the_list_is_a_tree_per_texture_set_with_the_console_beside_it() {
     assert!(h.query_all_by_label_contains("Console probe line").next().is_some());
 }
 
-
 #[test]
 fn the_settings_at_export_are_kept_while_it_runs() {
     let (mut h, dir) = harness("frozen");

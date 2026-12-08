@@ -313,10 +313,8 @@ fn overlay_row(ui: &mut Ui, overlay: Overlay, toggles: &mut BakeVisualizationTog
                 armed = true;
             }
             let swatch = trf("{overlay} Color", &[("overlay", &label)]);
-            let popover = ColorPopover::new(swatch, Bind::bound(&mut picked))
-                .kind(ColorPopoverKind::Hanging)
-                .picker(picker_setup(inputs.space, inputs.model))
-                .show(ui);
+            let popover =
+                ColorPopover::new(swatch, Bind::bound(&mut picked)).kind(ColorPopoverKind::Hanging).picker(picker_setup(inputs.space, inputs.model)).show(ui);
             if matches!(popover.screen_pick, Some(ScreenPickGesture::Clicked)) {
                 armed = true;
             }

@@ -28,9 +28,7 @@ use texturecraft_engine::template_cmds::template_label;
 
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
-use crate::project_form::{
-    COLOR_MANAGEMENT_IDS, color_management_section, physical_size_section, tangent_space_field, unavailable, uv_layout_radios,
-};
+use crate::project_form::{COLOR_MANAGEMENT_IDS, color_management_section, physical_size_section, tangent_space_field, unavailable, uv_layout_radios};
 use crate::state::{Mode, NewProject, Unsaved};
 
 /// Each normal map format with its command id and label
@@ -258,7 +256,13 @@ impl StackDialog for NewProjectDialog {
 }
 
 /// BASIC SETTINGS: the mesh file, the template and the resolution; true when Select… was pressed.
-fn basic_settings(ui: &mut Ui, project: &mut NewProject, templates: &[TemplateChoice], template_entries: &[Entry<String>], resolution_entries: &[Entry<u32>]) -> bool {
+fn basic_settings(
+    ui: &mut Ui,
+    project: &mut NewProject,
+    templates: &[TemplateChoice],
+    template_entries: &[Entry<String>],
+    resolution_entries: &[Entry<u32>],
+) -> bool {
     let mut pick_mesh = false;
     Section::fixed(tr("Basic settings").to_uppercase()).show(ui, |ui, _| {
         Field::new(tr("3D mesh")).help(Help::Text(tr("The mesh file to paint. Create is available once one is selected.").into())).show(ui, |ui, _| {
@@ -284,11 +288,12 @@ fn basic_settings(ui: &mut Ui, project: &mut NewProject, templates: &[TemplateCh
                 }
             });
 
-        Field::new(tr("Document resolution (px)"))
-            .help(Help::Text(tr("The texture size of every texture set. It can be changed later.").into()))
-            .show(ui, |ui, _| {
+        Field::new(tr("Document resolution (px)")).help(Help::Text(tr("The texture size of every texture set. It can be changed later.").into())).show(
+            ui,
+            |ui, _| {
                 Select::new(tr("Document resolution (px)"), Bind::bound(&mut project.resolution), resolution_entries).show(ui);
-            });
+            },
+        );
     });
     pick_mesh
 }
@@ -358,9 +363,9 @@ fn baked_maps(ui: &mut Ui, project: &mut NewProject) -> bool {
             }
         });
         // PLAN: assumed `List::rows(self, n: usize)` (framework, ruling #26): room for `n` rows as minimum and maximum, on the field surface.
-        List::new(tr("Baked map files")).rows(BAKED_MAP_ROWS).show_items(ui, &keyed(&project.baked_maps, String::clone), &mut |path, _| {
-            ListRow::new(file_name(path)).tooltip(path.clone())
-        });
+        List::new(tr("Baked map files"))
+            .rows(BAKED_MAP_ROWS)
+            .show_items(ui, &keyed(&project.baked_maps, String::clone), &mut |path, _| ListRow::new(file_name(path)).tooltip(path.clone()));
         Text::new(tr("Normal map filename: <texture set>_normal"))
             .shade(Shade::Muted)
             .tooltip(tr("Name each file after its texture set, like Body_normal.png"))

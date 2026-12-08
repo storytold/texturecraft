@@ -37,14 +37,8 @@ pub(crate) fn click(app: &mut TextureCraftApp, at: Pos2, point: Vec2) {
     let viewport = app.session.viewport;
     match app.session.layers_under(point, viewport) {
         Ok((_, rows)) if rows.len() > 1 => {
-            app.layer_pick_list = Some(LayerPickList {
-                at,
-                point,
-                viewport_and_camera: (viewport, app.session.camera),
-                rows,
-                revision: app.session.revision,
-                open: true,
-            });
+            app.layer_pick_list =
+                Some(LayerPickList { at, point, viewport_and_camera: (viewport, app.session.camera), rows, revision: app.session.revision, open: true });
         }
         _ => {
             app.run("layer.pickAt", json!({"x": point.x, "y": point.y, "viewport": [viewport.x, viewport.y]}));
@@ -66,11 +60,11 @@ pub(crate) fn hover_label(app: &TextureCraftApp, point: Vec2) -> Option<String> 
     })
 }
 
-
 /// Shows the open list at the click; a row picks its layer, Escape, a press outside, focus leaving, a document change or a view change closes it.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let Some(list) = app.layer_pick_list.as_ref() else { return };
-    let stale = app.ui.mode != Mode::Painting || list.revision != app.session.revision || list.viewport_and_camera != (app.session.viewport, app.session.camera);
+    let stale =
+        app.ui.mode != Mode::Painting || list.revision != app.session.revision || list.viewport_and_camera != (app.session.viewport, app.session.camera);
     if stale {
         app.layer_pick_list = None;
         return;
@@ -109,15 +103,12 @@ fn pick_rows(app: &TextureCraftApp, ui: &mut Ui, rows: &[(LayerId, Vec<Channel>)
         .show_items(ui, &keyed(rows, |(layer, _)| *layer), &mut |key, icx| {
             let layer = *key;
             let channels = rows.iter().find(|(row, _)| *row == layer).map_or(&[][..], |(_, channels)| channels.as_slice());
-            ListRow::new(layer_name(app, layer))
-                .state(icx.row.clone())
-                .detail(channels_line(channels))
-                .thumb(ThumbSize::Medium, move |cx, rect| {
-                    let key = LayerThumb::pixels(crate::layers_panel::LayerKey(layer), ThumbContents::EntireDocument);
-                    if let Some(texture) = crate::layers_panel::thumbs::picture(app, cx.painter.ctx(), key, rect.width()) {
-                        cx.painter.image(texture.id, rect, texture.uv(), Color32::WHITE);
-                    }
-                })
+            ListRow::new(layer_name(app, layer)).state(icx.row.clone()).detail(channels_line(channels)).thumb(ThumbSize::Medium, move |cx, rect| {
+                let key = LayerThumb::pixels(crate::layers_panel::LayerKey(layer), ThumbContents::EntireDocument);
+                if let Some(texture) = crate::layers_panel::thumbs::picture(app, cx.painter.ctx(), key, rect.width()) {
+                    cx.painter.image(texture.id, rect, texture.uv(), Color32::WHITE);
+                }
+            })
         });
 
     // A click on the row that is already selected reports `Picked` with no selection change, so it picks too

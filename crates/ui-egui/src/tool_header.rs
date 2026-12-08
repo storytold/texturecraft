@@ -43,10 +43,8 @@ fn clone_section(app: &mut TextureCraftApp, ui: &mut Ui) {
         Entry::new(CloneFrom::Layer, tr("Current layer")).description(tr("Copy the selected layer alone (its empty parts copy nothing)")),
     ];
     let current = app.session.tool.clone_from;
-    let picked = Field::new(tr("Copy from"))
-        .show(ui, |ui, _| Segmented::new(tr("Copy from"), Bind::given(current), &entries).show(ui).value().copied())
-        .inner
-        .flatten();
+    let picked =
+        Field::new(tr("Copy from")).show(ui, |ui, _| Segmented::new(tr("Copy from"), Bind::given(current), &entries).show(ui).value().copied()).inner.flatten();
     if let Some(mode) = picked.filter(|mode| *mode != current) {
         let id = match mode {
             CloneFrom::Composite => "composite",

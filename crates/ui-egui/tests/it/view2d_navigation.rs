@@ -220,9 +220,7 @@ fn the_wheel_stops_at_the_reference_zoom_limits() {
     harness.run_steps(2);
 
     // Each direction starts just inside its limit, so the wheel reaches it in a few notches
-    for (scroll, limit, inside) in
-        [(400.0, texturecraft_render::UV_VIEW_MAX_ZOOM as f64, 0.9), (-400.0, texturecraft_render::UV_VIEW_MIN_ZOOM as f64, 1.1)]
-    {
+    for (scroll, limit, inside) in [(400.0, texturecraft_render::UV_VIEW_MAX_ZOOM as f64, 0.9), (-400.0, texturecraft_render::UV_VIEW_MIN_ZOOM as f64, 1.1)] {
         harness.state_mut().ui.uv_view.zoom = fitted_zoom * limit * inside;
         harness.run_steps(2);
         let mut zoom = harness.state().ui.uv_view.zoom;

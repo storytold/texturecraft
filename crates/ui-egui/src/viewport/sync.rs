@@ -331,13 +331,23 @@ mod tests {
         let on_the_texture = egui::pos2(views.left() + views.width() * 0.75, views.center().y);
         harness.event(egui::Event::PointerMoved(on_the_texture));
         harness.step();
-        harness.event(egui::Event::PointerButton { pos: on_the_texture, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        harness.event(egui::Event::PointerButton {
+            pos: on_the_texture,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
         harness.step();
 
         assert!(harness.state().session.stroke_active(), "the press paints in the 2D view");
         assert!(settled(&harness), "the second view's dab waited for a later frame's scene update");
 
-        harness.event(egui::Event::PointerButton { pos: on_the_texture, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        harness.event(egui::Event::PointerButton {
+            pos: on_the_texture,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
         harness.step();
     }
 

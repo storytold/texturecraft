@@ -15,7 +15,6 @@ use crate::state::Mode;
 /// Share of the view's height the popup fills before its contents scroll
 const PROPERTIES_POPUP_MAX_HEIGHT_SHARE: f32 = 0.7;
 
-
 /// The Properties popup over a view
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PropertiesPopup {

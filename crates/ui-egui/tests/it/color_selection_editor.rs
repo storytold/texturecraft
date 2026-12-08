@@ -16,7 +16,6 @@ const SECOND: [f32; 3] = [10.0 / 255.0, 1.0, 0.0];
 const THIRD: [f32; 3] = [30.0 / 255.0, 0.0, 1.0];
 const ID_PART: [u8; 3] = [90, 160, 220];
 
-
 /// The Colors band's button that starts a pick
 const PICK_COLOR: &str = "Pick color";
 
@@ -92,7 +91,6 @@ fn row_label(action: &str, color: [f32; 3]) -> String {
     let [red, green, blue] = color.map(|value| (value * 255.0).round() as u8);
     format!("{action} R {red} G {green} B {blue}")
 }
-
 
 #[test]
 fn pick_mode_shows_the_id_map_and_a_click_on_the_mesh_adds_its_color() {
@@ -357,7 +355,6 @@ fn selection(harness: &Harness<'_, TextureCraftApp>, effect: LayerId) -> texture
     }
 }
 
-
 #[test]
 fn the_id_mask_slot_picks_a_texture_and_its_x_goes_back_to_the_mesh_map() {
     let (mut session, effect) = color_selection_session(true);
@@ -413,7 +410,6 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     assert!(tile_is_current(&harness, &texture), "a chosen texture is the current tile");
     assert!(!tile_is_current(&harness, "Import..."));
 }
-
 
 #[test]
 fn a_hand_picked_id_mask_picks_without_a_bake() {

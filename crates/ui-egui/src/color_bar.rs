@@ -198,9 +198,11 @@ pub(crate) fn color_bar(
     let committed = pass.events.iter().any(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. }));
     let cancelled = pass.events.iter().any(|event| matches!(event, EditEvent::Cancel { .. }));
     // A cancel back to the stored colour has nothing to undo
-    let mut result = one_step(&merged(&pass.events))
-        .filter(|(color, _)| *color != linear || committed)
-        .map(|(color, merge)| ColorEdit { color, merge, end: committed || cancelled });
+    let mut result = one_step(&merged(&pass.events)).filter(|(color, _)| *color != linear || committed).map(|(color, merge)| ColorEdit {
+        color,
+        merge,
+        end: committed || cancelled,
+    });
     for own_step in [applied, sampled.map(Srgba::to_linear_rgb), take_picked(app, pass.owner)].into_iter().flatten() {
         result = Some(ColorEdit { color: own_step, merge: false, end: true });
     }

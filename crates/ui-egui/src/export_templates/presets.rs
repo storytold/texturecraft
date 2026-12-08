@@ -6,9 +6,7 @@ use std::collections::HashSet;
 
 use craft_behavior::{EditEvent, IconId, Selection, SelectionChange, keyed};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{
-    Bind, CollectionEvent, LeastWidth, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
-};
+use craft_ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft_ui::dialog::{PromptChoice, StandardPrompt};
 use craft_ui::display::Divider;
 use craft_ui::layout_components::Stack;
@@ -55,10 +53,7 @@ pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListActio
                 if duplicate.clicked() {
                     act.set(Some(ListAction::Duplicate(selected.clone())));
                 }
-                let delete = IconButton::new(IconSpec::svg(IconId::new("minus")))
-                    .label(tr("Delete the selected template"))
-                    .enabled(selected_is_user)
-                    .show(ui);
+                let delete = IconButton::new(IconSpec::svg(IconId::new("minus"))).label(tr("Delete the selected template")).enabled(selected_is_user).show(ui);
                 if delete.clicked() {
                     act.set(Some(ListAction::Remove(selected.clone())));
                 }

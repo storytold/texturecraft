@@ -31,7 +31,6 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
     h.run_steps(4);
 }
 
-
 /// The `row`th "Enable override" button (Output template, File type, Size, Padding)
 fn toggle(h: &mut Harness<'_, TextureCraftApp>, row: usize) {
     h.get_all_by_label_contains("Enable override for ").nth(row).unwrap().click();
@@ -344,12 +343,26 @@ fn an_empty_file_type_override_keeps_the_template_types_under_a_global_one() {
     // which a global 8-bit png would have made equal
     let files = plan.as_array().unwrap();
     let map_of = |deep: bool| {
-        files.iter().find(|file| (file["bitDepth"].as_u64().unwrap() == 8) != deep).map(|file| file["map"].as_u64().unwrap() as usize).expect("a map of that depth")
+        files
+            .iter()
+            .find(|file| (file["bitDepth"].as_u64().unwrap() == 8) != deep)
+            .map(|file| file["map"].as_u64().unwrap() as usize)
+            .expect("a map of that depth")
     };
     let bits_of = |h: &Harness<'_, TextureCraftApp>, map: usize| {
         let prefix = format!("Enable override for map {} (", map + 1);
-        let line = h.get_all_by_role(egui::Role::Button).find(|node| node.label().is_some_and(|name| name.starts_with(&prefix))).expect("the map's pencil").rect().center().y;
-        h.query_all_by_label_contains("bit").filter(|node| (node.rect().center().y - line).abs() < 2.0).filter_map(|node| node.label()).next().expect("the row's bits cell")
+        let line = h
+            .get_all_by_role(egui::Role::Button)
+            .find(|node| node.label().is_some_and(|name| name.starts_with(&prefix)))
+            .expect("the map's pencil")
+            .rect()
+            .center()
+            .y;
+        h.query_all_by_label_contains("bit")
+            .filter(|node| (node.rect().center().y - line).abs() < 2.0)
+            .filter_map(|node| node.label())
+            .next()
+            .expect("the row's bits cell")
     };
     assert_ne!(bits_of(&h, map_of(true)), bits_of(&h, map_of(false)), "the set still writes the template's depth on the deep map");
 }

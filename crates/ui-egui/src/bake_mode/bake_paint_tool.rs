@@ -225,7 +225,8 @@ impl Component for BakePaintMap {
         let strength = Arc::clone(&self.strength);
         let texture = draw.cached_texture((self.revision, ink.to_array()), move || {
             let MapStrength { size, values } = strength();
-            let rgba: Vec<u8> = values.iter().flat_map(|value| [ink.r(), ink.g(), ink.b(), (f32::from(*value) * MAP_OPACITY * f32::from(ink.a()) / 255.0) as u8]).collect();
+            let rgba: Vec<u8> =
+                values.iter().flat_map(|value| [ink.r(), ink.g(), ink.b(), (f32::from(*value) * MAP_OPACITY * f32::from(ink.a()) / 255.0) as u8]).collect();
             egui::ColorImage::from_rgba_unmultiplied(size, &rgba)
         });
         let corners = space.view.quad(DocRect::from_origin_size(Point::ORIGIN, (self.atlas.0, self.atlas.1)));

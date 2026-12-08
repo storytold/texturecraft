@@ -175,7 +175,13 @@ impl PreviewColors {
 }
 
 /// The preview of `projection` on a mesh within `bounds`: a picture rendered once per projection, theme and sample level at the pixel side it is drawn at, with a quarter of the rays while `held` (a button down in any window, `pointer::held_in_any_window`), the projector outline, the Offset dots and the edge markers painted over it (None for projections without one: UV, warp). The picture owns everything it paints, so it does not borrow the app
-pub(crate) fn projection_preview(_app: &TextureCraftApp, projection: &Projection, bounds: (Vec3, Vec3), held: bool, colors: PreviewColors) -> Option<Picture<'static>> {
+pub(crate) fn projection_preview(
+    _app: &TextureCraftApp,
+    projection: &Projection,
+    bounds: (Vec3, Vec3),
+    held: bool,
+    colors: PreviewColors,
+) -> Option<Picture<'static>> {
     let shown = shown_projection(projection, bounds)?;
     let shape = shape_for(&shown);
     let outline = ProjectorOutline::of(&shown, shape.half_size());
@@ -877,5 +883,4 @@ mod tests {
         let light = PreviewColors { text: Color32::from_gray(20), field: Color32::from_gray(240), ..colors };
         assert_ne!(preview_revision(app, &spherical(2.0), false, light), released, "another theme renders it again");
     }
-
 }

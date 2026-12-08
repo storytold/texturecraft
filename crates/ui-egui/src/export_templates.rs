@@ -42,7 +42,6 @@ pub(crate) use presets::prompt;
 pub(crate) use previews::{MapPreviews, update as update_previews};
 use source_pick::SourcePick;
 
-
 /// Initial name for a new template
 const NEW_PRESET: &str = "new_export_preset";
 
@@ -286,21 +285,23 @@ pub fn tab(app: &mut TextureCraftApp, ui: &mut Ui) {
     sync_draft(app);
 
     let mut list_action = None;
-    Stack::new().sizing(Sizing::Fill)// PLAN: assumed `crate::menus::TEMPLATES_SCOPE: &'static str` (chrome-w6), the one definition of the tab's scope name
-    .command_scope(CommandScope::new(crate::menus::TEMPLATES_SCOPE)).show(ui, |ui, _| {
-        Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
-            // A pass that has no input asks for nothing, so a later pass never drops this pass's request
-            if let Some(action) = presets::column(app, ui) {
-                list_action = Some(action);
-            }
-            Divider::vertical().show(ui);
-            outputs::show(app, ui);
-            Divider::vertical().show(ui);
-            map_panes::input_maps(app, ui);
-            Divider::vertical().show(ui);
-            map_panes::mesh_and_converted(app, ui);
+    Stack::new()
+        .sizing(Sizing::Fill) // PLAN: assumed `crate::menus::TEMPLATES_SCOPE: &'static str` (chrome-w6), the one definition of the tab's scope name
+        .command_scope(CommandScope::new(crate::menus::TEMPLATES_SCOPE))
+        .show(ui, |ui, _| {
+            Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+                // A pass that has no input asks for nothing, so a later pass never drops this pass's request
+                if let Some(action) = presets::column(app, ui) {
+                    list_action = Some(action);
+                }
+                Divider::vertical().show(ui);
+                outputs::show(app, ui);
+                Divider::vertical().show(ui);
+                map_panes::input_maps(app, ui);
+                Divider::vertical().show(ui);
+                map_panes::mesh_and_converted(app, ui);
+            });
         });
-    });
     if let Some(action) = list_action {
         apply(app, ui.ctx(), action);
     }
@@ -318,7 +319,8 @@ pub fn select(app: &mut TextureCraftApp, name: String) {
 
 /// The entries of the naming pattern select: one per pattern, each with the help text that says what the choice does.
 pub(crate) fn naming_pattern_entries() -> Vec<Entry<String>> {
-    let help = format!("{} {}", tr("Choose how the input maps are named in this editor."), tr("The active texture set’s shader can affect the available map names."));
+    let help =
+        format!("{} {}", tr("Choose how the input maps are named in this editor."), tr("The active texture set’s shader can affect the available map names."));
     NAMING_PATTERNS.iter().map(|pattern| Entry::new((*pattern).to_owned(), *pattern).description(help.clone())).collect()
 }
 
@@ -928,7 +930,8 @@ mod tests {
         assert_eq!(planned(app), all - 1, "the set's disabled map of this template is not planned");
 
         let disabled = [(0, MapExport { enabled: false, ..MapExport::default() })].into();
-        let other = SetExport { preset: Some("Unreal Engine (Packed)".into()), maps_template: "Unreal Engine (Packed)".into(), maps: disabled, ..SetExport::default() };
+        let other =
+            SetExport { preset: Some("Unreal Engine (Packed)".into()), maps_template: "Unreal Engine (Packed)".into(), maps: disabled, ..SetExport::default() };
         app.ui.export.sets.insert(ts, other);
         assert_eq!(planned(app), all, "another template's overrides do not reach this template's maps");
     }

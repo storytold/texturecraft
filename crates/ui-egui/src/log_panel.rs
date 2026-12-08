@@ -7,7 +7,7 @@ use craft_keymap::CommandRef;
 use craft_ui::buttons::IconButton;
 use craft_ui::contract::{Bind, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, WordSetCx as _};
 use craft_ui::display::Divider;
-use craft_ui::list::{EventList, EventListLayout, EventLog, EventLogState, EventWords, EventLevel, ListRow, LogEvent};
+use craft_ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::tabs::{Tab, TabKind, TabStrip};
 use egui::Ui;
@@ -140,13 +140,14 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let events = events_of(app, shown);
     let log = EventLog::new(&events, &EventLogState::default()).oldest_first();
-    let list = EventList::new(tr("Log lines").to_owned())
-        .layout(EventListLayout::Console)
-        .selection(Bind::bound(&mut app.ui.log_selection))
-        .show_items(ui, &log, &mut |_, icx| match log.event(icx.at) {
+    let list = EventList::new(tr("Log lines").to_owned()).layout(EventListLayout::Console).selection(Bind::bound(&mut app.ui.log_selection)).show_items(
+        ui,
+        &log,
+        &mut |_, icx| match log.event(icx.at) {
             Some(event) => event.console_row(&icx.words::<EventWords>(), icx.format()),
             None => ListRow::spacer(),
-        });
+        },
+    );
     Menu::context(tr("Log menu").to_owned(), &list.response).show(ui, |ui, _| menu_rows(app, ui, shown));
 }
 

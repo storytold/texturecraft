@@ -163,7 +163,6 @@ fn assert_shift_click_paints_only_a_dot(harness: &mut Harness<'_, TextureCraftAp
     assert!((shift_click_alpha - click_alpha).abs() < click_alpha * 0.01, "Shift+click paints only a dot: {shift_click_alpha} vs {click_alpha}");
 }
 
-
 #[test]
 fn a_line_does_not_start_from_a_point_on_another_texture_set() {
     let mut harness = uv_view_app();
@@ -225,5 +224,3 @@ fn a_new_project_does_not_reuse_the_previous_projects_line_start() {
 
     assert_shift_click_paints_only_a_dot(&mut harness);
 }
-
-

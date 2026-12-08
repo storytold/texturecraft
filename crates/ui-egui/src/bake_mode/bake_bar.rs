@@ -1,8 +1,8 @@
 //! The bake bar: Bake, or the running bake's progress with Cancel and the preview choice, and the way back to painting
 
+use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::Button;
 use craft_ui::contract::{Entry, Props as _, Show};
-use craft_ui::bars::{Bar, BarKind};
 use craft_ui::display::{Progress, Text};
 use craft_ui::layout::Placed;
 use craft_ui::pickers::Select;
@@ -118,7 +118,9 @@ fn preview_select(ui: &mut Ui, preview: &PreviewChoice) -> Option<PreviewShow> {
 
     let mut show = preview.show;
     Select::new(tr("Preview"), craft_ui::contract::Bind::bound(&mut show), &entries)
-        .tooltip(tr("What the 3D view shows while the bake runs: the newest finished map, one finished map, or the material. Maps not baked yet show a neutral value."))
+        .tooltip(tr(
+            "What the 3D view shows while the bake runs: the newest finished map, one finished map, or the material. Maps not baked yet show a neutral value.",
+        ))
         .show(ui);
     (show != preview.show).then_some(show)
 }

@@ -113,9 +113,11 @@ fn presets(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, open
         let source = keyed(&indexes, |index| *index);
         let out = List::<usize>::new(tr("Saved presets")).select(SelectMode::Single).empty(tr("No saved presets")).show_items(ui, &source, &mut |index, _| {
             let preset = &presets[*index];
-            ListRow::new(preset.name.as_str())
-                .tooltip(tr("Load this preset into the active texture set"))
-                .trailing_part(DELETE, TrailingFace::Icon(glyph("trash")), trf("Delete preset {name}", &[("name", &preset.name)]))
+            ListRow::new(preset.name.as_str()).tooltip(tr("Load this preset into the active texture set")).trailing_part(
+                DELETE,
+                TrailingFace::Icon(glyph("trash")),
+                trf("Delete preset {name}", &[("name", &preset.name)]),
+            )
         });
         for event in out.events {
             match event {
@@ -231,14 +233,7 @@ fn apply_action(app: &mut TextureCraftApp, settings: &mut BakeSettings, action: 
 }
 
 /// One row per map: the toggle includes it in the bake, a click selects it, the hover parts sync, auto-rebake, bake and show it
-fn map_list(
-    app: &mut TextureCraftApp,
-    ui: &mut Ui,
-    settings: &mut BakeSettings,
-    several_sets: bool,
-    steps: &mut Vec<bool>,
-    actions: &mut Vec<MapAction>,
-) {
+fn map_list(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSettings, several_sets: bool, steps: &mut Vec<bool>, actions: &mut Vec<MapAction>) {
     let texture_set = app.session.ts();
     let selected = super::selected_map(app.ui.selected_baked_map, settings);
     let out_of_date = app.session.out_of_date_maps(texture_set);
@@ -254,11 +249,10 @@ fn map_list(
         let thumbnails = &app.bake_map_thumbnails;
         let settings = &*settings;
         // PLAN: the sheet's `Selection::one` is `Selection::single` in the framework
-        List::<BakedMap>::new(tr("Mesh Map Bakers"))
-            .columns(columns)
-            .select(SelectMode::Single)
-            .selection(Bind::given(Selection::single(selected)))
-            .show_items(ui, &source, &mut |map, icx| {
+        List::<BakedMap>::new(tr("Mesh Map Bakers")).columns(columns).select(SelectMode::Single).selection(Bind::given(Selection::single(selected))).show_items(
+            ui,
+            &source,
+            &mut |map, icx| {
                 let map = *map;
                 let name = tr(baked_map_label(map));
                 let mut row = ListRow::new(name)
@@ -297,7 +291,8 @@ fn map_list(
                     );
                 }
                 row
-            })
+            },
+        )
     };
 
     let mut toggles = Vec::new();

@@ -275,11 +275,8 @@ pub fn default_workspace() -> Workspace {
         root = with_end_dock(root, rail);
     }
 
-    let mut hidden: Vec<(Panel, Location<Panel>)> = Panel::ALL
-        .into_iter()
-        .filter(|panel| !RAIL_PANELS.contains(panel))
-        .filter_map(|panel| Some((panel, floating_location(panel.float_rect()?))))
-        .collect();
+    let mut hidden: Vec<(Panel, Location<Panel>)> =
+        Panel::ALL.into_iter().filter(|panel| !RAIL_PANELS.contains(panel)).filter_map(|panel| Some((panel, floating_location(panel.float_rect()?)))).collect();
     for (panel, anchor) in [(MeshMapSettings, TextureSetList), (CommonSettings, TextureSetList), (MeshMapBakers, TextureSetList), (AssetsSecond, Assets)] {
         hidden.push((panel, Location::new(Some(anchor), DockPlacement::tab(None))));
     }
@@ -342,8 +339,11 @@ fn with_missing_columns(workspace: Workspace) -> Workspace {
     let layout = workspace.layout();
     let baking = [Panel::MeshMapBakers, Panel::CommonSettings].iter().any(|panel| layout.contains(panel));
     let start = (layout.dock_path(DockEdge::Start).is_none() && !layout.contains(&Panel::Tools)).then(tool_dock);
-    let closed_rail: Vec<Panel> =
-        if baking || layout.dock_path(DockEdge::End).is_some() { Vec::new() } else { RAIL_PANELS.into_iter().filter(|panel| !layout.contains(panel)).collect() };
+    let closed_rail: Vec<Panel> = if baking || layout.dock_path(DockEdge::End).is_some() {
+        Vec::new()
+    } else {
+        RAIL_PANELS.into_iter().filter(|panel| !layout.contains(panel)).collect()
+    };
     let end = rail_dock(&closed_rail);
     if start.is_none() && end.is_none() {
         return workspace;
@@ -694,9 +694,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let config = DockConfig::default().new_dock_zones(false).title_bar_docks(false).tab_close_buttons(true);
     let output = {
         let mut panels = Panels { app: &mut *app };
-        let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config)
-            .flyout(Bind::bound(&mut flyout))
-            .auto_collapse();
+        let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config).flyout(Bind::bound(&mut flyout)).auto_collapse();
         if hiding {
             area = area.hide(HidePanels::Except(&kept));
         }

@@ -26,7 +26,7 @@ const AXIS_OPACITY: f32 = 0.85;
 const LINE_OPACITY: f32 = 0.9;
 
 /// A point counts as visible when nothing is in front of it by more than this fraction of the mesh diagonal
-const VISIBILITY_TOLERANCE: f32 = 2e-3;
+pub(crate) const VISIBILITY_TOLERANCE: f32 = 2e-3;
 
 /// Width of the cut line and radius of the radial axis points (points)
 const INTERSECTION_WIDTH: f32 = 1.5;
@@ -110,7 +110,7 @@ pub(crate) fn scene_overlay(app: &TextureCraftApp, rect: Rect) -> Vec<OverlayQua
 }
 
 /// Whether `point` is on the mesh's surface where the camera sees it: in the air (a copy that missed the mesh) or hidden behind the mesh, it is not
-fn on_visible_surface(app: &TextureCraftApp, rect: Rect, point: Vec3, tolerance: f32) -> bool {
+pub(crate) fn on_visible_surface(app: &TextureCraftApp, rect: Rect, point: Vec3, tolerance: f32) -> bool {
     let camera = &app.session.camera;
     let aspect = rect.width() / rect.height().max(1.0);
     let Some(ndc) = camera.project(point, aspect) else { return false };

@@ -13,7 +13,6 @@ use crate::{BAKE_RESOLUTION, DRAG_STEP_FRAMES, FRAME_SECONDS, PROPERTIES_WINDOW,
 /// How near a dragged Scale and Rotation land to the track's value (a drag ends a pixel or so off it)
 const SCALE_TOLERANCE: f32 = 0.05;
 
-
 /// Hovers a drag passes through on its way, so the slider follows it as a hand would
 const DRAG_MOVES: usize = 3;
 

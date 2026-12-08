@@ -178,9 +178,10 @@ fn no_issues(tab: BakingLogTab) -> String {
 /// A list of `tab` with no rows, which says `text` in its empty state
 fn placeholder(ui: &mut Ui, tab: BakingLogTab, text: String) {
     const NONE: [usize; 0] = [];
-    List::new(list_name(tab).to_owned()).select(SelectMode::None).empty(text).show_items(ui, &keyed(&NONE, |at: &usize| *at), &mut |_, _| {
-        ListRow::new(Label::Empty)
-    });
+    List::new(list_name(tab).to_owned())
+        .select(SelectMode::None)
+        .empty(text)
+        .show_items(ui, &keyed(&NONE, |at: &usize| *at), &mut |_, _| ListRow::new(Label::Empty));
 }
 
 /// How a state shows in its row: the glyph and tone before the name, and the words a reader hears as the row's description

@@ -1,8 +1,8 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use craft_ui::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui::primitives::ContentPainterCx;
+use craft_ui::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use egui::{ColorImage, Rect};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::BakedMaps;

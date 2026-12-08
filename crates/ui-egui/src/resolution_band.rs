@@ -33,10 +33,8 @@ pub(crate) fn resolution_band(ui: &mut Ui, current: CookResolution, texture_set:
     let size = current.size(texture_set);
     let relative = matches!(current, CookResolution::Relative(_));
     let summary = Label::from(format!("{size} × {size}"));
-    let modes = [
-        Entry::new(true, tr("Relative")).icon(IconSpec::glyph(&RELATIVE_PICTURE)),
-        Entry::new(false, tr("Fixed")).icon(IconSpec::glyph(&FIXED_PICTURE)),
-    ];
+    let modes =
+        [Entry::new(true, tr("Relative")).icon(IconSpec::glyph(&RELATIVE_PICTURE)), Entry::new(false, tr("Fixed")).icon(IconSpec::glyph(&FIXED_PICTURE))];
 
     // PLAN: the sheet names `Section::fixed`, which is always open; the band folds, so it is a collapsible section that starts closed
     let shown = Section::new(tr("Resolution"))

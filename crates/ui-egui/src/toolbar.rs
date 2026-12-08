@@ -181,7 +181,9 @@ fn bar_field(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive
 
 /// The selected tool's icon and its settings; every edit runs a tool command
 pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
-    use texturecraft_engine::brush_ranges::{DEFAULT_LAZY_DISTANCE_PX, FRACTION_PERCENT, LAZY_DISTANCE_PX, MAX_BRUSH_SIZE, PERCENT, SIZE_PERCENT, SPACING_PERCENT};
+    use texturecraft_engine::brush_ranges::{
+        DEFAULT_LAZY_DISTANCE_PX, FRACTION_PERCENT, LAZY_DISTANCE_PX, MAX_BRUSH_SIZE, PERCENT, SIZE_PERCENT, SPACING_PERCENT,
+    };
 
     let tool = app.session.tool.tool;
     // A labelled icon shows its label as its tooltip
@@ -317,10 +319,7 @@ pub(crate) fn shelf_cells() -> usize {
 
 /// A shelf tool as the rail names it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PlainData)]
-pub(crate) struct RailTool(
-    #[plain_data(assume = "a fieldless engine enum owns no data")]
-    pub Tool,
-);
+pub(crate) struct RailTool(#[plain_data(assume = "a fieldless engine enum owns no data")] pub Tool);
 
 // The engine's `Tool` has no `Hash`; its stable id names it
 impl std::hash::Hash for RailTool {
@@ -470,8 +469,7 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
         })
         .show(ui, |ui, _| {
             if app.session.project_open {
-                let (label, reason) =
-                    app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
+                let (label, reason) = app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
                 StatusMessage::new(tr(label).to_owned()).tooltip(tr(reason).to_owned()).show(ui);
             }
 

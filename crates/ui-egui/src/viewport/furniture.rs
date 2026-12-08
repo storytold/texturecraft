@@ -1,6 +1,7 @@
 //! The furniture of a view: the header, notices, labels, axis gizmo, navigation column and the Baking and render cards, placed in slots at the view's edges.
 
 use craft::behavior::{Arrangement, CanvasView, IconId};
+use craft::theme::variant::Tone;
 use craft::ui::buttons::{ToggleButton, ToggleButtonOutput};
 use craft::ui::canvas_controls::NavDrag;
 use craft::ui::contract::{Bind, EditResponse, Entry};
@@ -8,7 +9,6 @@ use craft::ui::display::Text;
 use craft::ui::layout::{Placed, arrange};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::Env;
-use craft::theme::variant::Tone;
 use egui::{Rect, Ui, Vec2, pos2};
 use serde_json::json;
 use texturecraft_engine::camera_cmds::{self, DEFAULT_CAMERA};
@@ -237,7 +237,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, mut ca
     let scene = view == NavView::Scene;
     let entries = camera_entries(app);
     let gizmo = axis_gizmo(app, canvas.as_deref());
-    let set_label = canvas.as_deref().copied().and_then(|view| crate::uv_tile_grid::hover_label(&app.session, app.ui.uv_tile_info, &view, ui.ctx().pointer_hover_pos()));
+    let set_label =
+        canvas.as_deref().copied().and_then(|view| crate::uv_tile_grid::hover_label(&app.session, app.ui.uv_tile_info, &view, ui.ctx().pointer_hover_pos()));
     let mut outs = FurnitureOutputs::default();
     let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card } = &mut outs;
 
@@ -408,13 +409,7 @@ mod tests {
         use SlotAlign::{Centre, End, Start};
         use SlotEdge::{Bottom, Top};
 
-        let slots = vec![
-            Slot::new(Top, Centre, 0),
-            Slot::new(Top, Centre, 0),
-            Slot::new(Top, Centre, 1),
-            Slot::new(Top, End, 0),
-            Slot::new(Bottom, Start, 0),
-        ];
+        let slots = vec![Slot::new(Top, Centre, 0), Slot::new(Top, Centre, 0), Slot::new(Top, Centre, 1), Slot::new(Top, End, 0), Slot::new(Bottom, Start, 0)];
         let sizes = [Vec2::new(100.0, 20.0), Vec2::new(100.0, 20.0), Vec2::new(80.0, 30.0), Vec2::new(60.0, 20.0), Vec2::new(50.0, 40.0)];
         let mut furniture = ViewFurniture::new(slots);
         furniture.gap = 4.0;

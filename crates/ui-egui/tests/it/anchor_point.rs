@@ -101,5 +101,3 @@ fn a_click_on_a_reference_selects_what_reads_the_anchor_point() {
     assert_eq!(harness.state().session.selected_layer(), Some(top));
     assert_eq!(harness.state().session.target, StackTarget::Effect(reader));
 }
-
-

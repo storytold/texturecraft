@@ -50,7 +50,6 @@ fn plan(h: &mut Harness<'_, TextureCraftApp>) -> Vec<serde_json::Value> {
     v.as_array().unwrap().clone()
 }
 
-
 #[test]
 fn feedback_psd_preflight_keeps_map_controls_available() {
     let mut h = harness();

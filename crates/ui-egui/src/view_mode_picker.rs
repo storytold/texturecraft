@@ -168,11 +168,7 @@ fn image_picker(app: &TextureCraftApp, ui: &mut Ui, at: Pos2, open: &mut bool) -
     let mut rows = Vec::new();
     for name in app.session.doc.resources.keys() {
         if let Some(image) = app.session.images.get(name) {
-            rows.push(PictureRow {
-                key: name.clone(),
-                label: name.clone(),
-                picture: AppThumbKey::shelf(ShelfPreview::Image(name.clone(), image.clone())),
-            });
+            rows.push(PictureRow { key: name.clone(), label: name.clone(), picture: AppThumbKey::shelf(ShelfPreview::Image(name.clone(), image.clone())) });
         }
     }
     let source = PictureRows { thumbs: &app.thumbs, rows }.source();

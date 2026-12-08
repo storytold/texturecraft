@@ -8,8 +8,8 @@ use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowContainer as _, TooltipSpec, Trigger};
 use craft_ui::display::Text;
 use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
-use craft_ui::list::{List, ListRow};
 use craft_ui::layout_components::Row;
+use craft_ui::list::{List, ListRow};
 use craft_ui::menu::Menu;
 use craft_ui::patterns::presets::PickerField;
 use craft_ui::pickers::Select;
@@ -36,7 +36,6 @@ use crate::shelf_drop::{AssetZone, slot_takes};
 
 /// Height to normal strength's slider range
 const HEIGHT_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=10.0;
-
 
 /// What a pass of the panel asks of the app, run once after the panel has shown: a body may run twice in a pass
 enum Edit {
@@ -102,10 +101,7 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
     let description = Field::new(tr("Description"))
         .layout(FieldLayout::Above)
         .show(ui, |ui, _| {
-            let typed = TextField::new(tr("Description"), Bind::given(set.description.clone()))
-
-                .edit_target(("tss_description", ts))
-                .show(ui);
+            let typed = TextField::new(tr("Description"), Bind::given(set.description.clone())).edit_target(("tss_description", ts)).show(ui);
             typed.events.into_iter().collect::<Vec<EditEvent<String>>>()
         })
         .inner
@@ -227,8 +223,8 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
         edits.push(Edit::Run("textureSet.settings", json!({"ts": ts, "aoMixing": picked.id()})));
     }
 
-    let paddings = UvPaddingMode::ALL
-        .map(|mode| Entry::new(mode, tr(if mode == UvPaddingMode::Space3d { "Across Seams (3D)" } else { "From Island Edges (2D)" })));
+    let paddings =
+        UvPaddingMode::ALL.map(|mode| Entry::new(mode, tr(if mode == UvPaddingMode::Space3d { "Across Seams (3D)" } else { "From Island Edges (2D)" })));
     if let Some(picked) = select_row(ui, tr("UV padding"), set.uv_padding, &paddings) {
         edits.push(Edit::Run("textureSet.settings", json!({"ts": ts, "uvPadding": picked.id()})));
     }
@@ -357,7 +353,11 @@ fn select_row_in<T: craft_behavior::Value + Copy>(
     layout: FieldLayout,
 ) -> Option<T> {
     let label = label.into();
-    Field::new(label.clone()).layout(layout).show(ui, |ui, _| Select::new(label.clone(), Bind::given(current), entries).show(ui).value().copied()).inner.flatten()
+    Field::new(label.clone())
+        .layout(layout)
+        .show(ui, |ui, _| Select::new(label.clone(), Bind::given(current), entries).show(ui).value().copied())
+        .inner
+        .flatten()
 }
 
 /// Whether the set has `map` baked or set

@@ -1,8 +1,8 @@
 //! A notice under a generator's kind for each mesh map it reads that is not baked or out of date, with a Bake action
 
+use craft_behavior::IconId;
 use craft_theme::variant::Tone;
 use craft_ui::contract::{Props as _, Show as _};
-use craft_behavior::IconId;
 use craft_ui::notices::{Notice, NoticeAction, NoticeIcon};
 use craft_ui::primitives::IconSpec;
 use egui::Ui;

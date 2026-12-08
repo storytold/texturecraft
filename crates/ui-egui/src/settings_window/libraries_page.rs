@@ -19,7 +19,6 @@ use crate::i18n::{tr, trf};
 use crate::project_form::NOT_AVAILABLE;
 use crate::state::LibraryLocation;
 
-
 /// What a press on the page asks of the draft, applied once after the pass's real run.
 enum Change {
     /// Add the Name and Path fields as a location and clear them.

@@ -223,11 +223,7 @@ mod tests {
                 None
             };
             assert_eq!(moved, Some(expected), "{button:?} with {modifiers:?}: {camera:?} to {after:?}");
-            assert_eq!(
-                (app.session.can_undo(), app.session.undo_label().map(str::to_owned)),
-                history,
-                "{button:?} with {modifiers:?} paints nothing"
-            );
+            assert_eq!((app.session.can_undo(), app.session.undo_label().map(str::to_owned)), history, "{button:?} with {modifiers:?} paints nothing");
         }
     }
 }

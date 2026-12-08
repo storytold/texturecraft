@@ -103,7 +103,8 @@ fn unavailable() -> TooltipSpec {
 /// so only an edit event's value goes back.
 fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f64>, decimals: usize, enabled: bool, tip: Option<&'static str>) -> Option<f32> {
     let mut value = f64::from(shown);
-    let mut field = SliderField::new(tr(label), Bind::bound(&mut value), range).typed_decimals(decimals).field_decimals(FieldDecimals::Fixed(decimals)).enabled(enabled);
+    let mut field =
+        SliderField::new(tr(label), Bind::bound(&mut value), range).typed_decimals(decimals).field_decimals(FieldDecimals::Fixed(decimals)).enabled(enabled);
     if let Some(tip) = tip {
         field = field.tooltip(tr(tip));
     }
@@ -165,7 +166,8 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
             if let Some(rotation) = slider(ui, "Environment Rotation", display.env_rotation, 0.0..=360.0, 0, true, None) {
                 set(app, json!({"rotation": rotation}));
             }
-            let alignments: Vec<Entry<EnvAlignment>> = EnvAlignment::ALL.into_iter().map(|alignment| Entry::new(alignment, tr(alignment.label()).to_owned())).collect();
+            let alignments: Vec<Entry<EnvAlignment>> =
+                EnvAlignment::ALL.into_iter().map(|alignment| Entry::new(alignment, tr(alignment.label()).to_owned())).collect();
             if let Some(alignment) = choice(ui, "Environment Alignment", display.env_alignment, &alignments, true) {
                 set(app, json!({"alignment": alignment.id()}));
             }

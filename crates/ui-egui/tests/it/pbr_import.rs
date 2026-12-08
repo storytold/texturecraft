@@ -50,9 +50,10 @@ fn open_on(h: &mut Harness<'_, TextureCraftApp>, dir: &Path) {
 fn dialog_open(h: &mut Harness<'_, TextureCraftApp>) -> bool {
     // PLAN: assumed `ui.inspect` lists open dialogs as `dialogs: [{fields, ..}]` (ch.A19).
     let reply = control(h, "ui.inspect", json!({}));
-    reply.get("dialogs").and_then(|dialogs| dialogs.as_array()).is_some_and(|dialogs| {
-        dialogs.iter().any(|dialog| dialog.get("fields").is_some_and(|fields| fields.get("choose").is_some()))
-    })
+    reply
+        .get("dialogs")
+        .and_then(|dialogs| dialogs.as_array())
+        .is_some_and(|dialogs| dialogs.iter().any(|dialog| dialog.get("fields").is_some_and(|fields| fields.get("choose").is_some())))
 }
 
 fn has_combo(h: &Harness<'_, TextureCraftApp>, value: &str) -> bool {

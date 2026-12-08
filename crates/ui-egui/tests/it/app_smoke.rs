@@ -31,7 +31,9 @@ fn inspect(harness: &mut Harness<'static, TextureCraftApp>) -> Value {
 
 #[test]
 fn the_whole_window_runs_empty_and_with_a_project() {
-    for (session, open) in [(Session::closed().unwrap(), false), (texturecraft_engine::sample_session(super::TEXTURE_RESOLUTION, super::BAKE_RESOLUTION).unwrap(), true)] {
+    for (session, open) in
+        [(Session::closed().unwrap(), false), (texturecraft_engine::sample_session(super::TEXTURE_RESOLUTION, super::BAKE_RESOLUTION).unwrap(), true)]
+    {
         let mut harness = window(session);
 
         assert_eq!(harness.state().session.project_open, open);

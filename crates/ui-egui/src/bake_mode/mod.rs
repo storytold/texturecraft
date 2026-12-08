@@ -12,10 +12,10 @@ mod live_preview_target;
 mod map_preview_fold;
 mod preview_input;
 mod running_preview;
-pub(crate) use live_preview::LivePreview;
 pub use bake_paint_brush::BakePaintBrush;
+pub(crate) use live_preview::LivePreview;
 // PLAN: assumed `pub(crate) struct BakeStroke` in viewport-w10's bake_paint_tool.rs (decision 44: bake-w4 re-exports it)
-pub(crate) use bake_paint_tool::BakeStroke;
+pub(crate) use bake_paint_tool::{BakePaintMap, BakePaintTool, BakeStroke};
 pub use bake_visualization_toggles::BakeVisualizationToggles;
 mod map_settings;
 mod map_thumbnails;
@@ -149,7 +149,15 @@ impl Edits {
     }
 
     /// A slider with a number field over `range`, which widens to hold `value`; `decimals` is also its step
-    pub(super) fn slider(&self, ui: &mut Ui, label: &'static str, value: f64, range: RangeInclusive<f64>, decimals: usize, round_trip_f32: bool) -> EditEvents<f64> {
+    pub(super) fn slider(
+        &self,
+        ui: &mut Ui,
+        label: &'static str,
+        value: f64,
+        range: RangeInclusive<f64>,
+        decimals: usize,
+        round_trip_f32: bool,
+    ) -> EditEvents<f64> {
         let (first, last) = (*range.start(), *range.end());
         let track = first.min(last).min(value)..=first.max(last).max(value);
         let step = 10f64.powi(-i32::try_from(decimals).unwrap_or(0));

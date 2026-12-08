@@ -6,9 +6,7 @@ use std::collections::BTreeMap;
 
 use craft::behavior::{ColumnKey, ColumnWidth, IconId, keyed};
 use craft::ui::buttons::ToggleButton;
-use craft::ui::contract::{
-    Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn,
-};
+use craft::ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn};
 use craft::ui::display::{Divider, Text};
 use craft::ui::form::{Field, FieldGroup};
 use craft::ui::layout_components::Row;
@@ -278,7 +276,6 @@ fn output_maps(ui: &mut Ui, ts: usize, rows: &[MapRow], maps: &BTreeMap<usize, M
                     },
                 );
             let item = match map_export.file_type {
-
                 Some(file_type) => item.cell_body(
                     TYPE,
                     Row::new(),

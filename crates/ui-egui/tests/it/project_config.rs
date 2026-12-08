@@ -648,7 +648,6 @@ fn a_typed_project_name_applies_only_with_ok() {
 fn an_invalid_project_name_leaves_other_configuration_changes_pending() {
     use texturecraft_engine::core::NormalFormat;
 
-
     let dir = temp_dir("invalid-project-name");
     let mut h = app_on_a_quad(&dir);
     let triangle = dir.join("tri.obj");

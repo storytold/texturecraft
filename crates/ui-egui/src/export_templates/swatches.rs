@@ -19,9 +19,9 @@ use egui::{Response, Ui};
 use texturecraft_engine::formats::{Dest, MapSpec, SourceRef};
 
 use super::{
-    CLEARED_ALPHA, CLEARED_VALUE, CONSTANT_DRAG_SPEED, CONSTANTS, ChannelTarget, Layout, MapPreviews, PendingDrop, PlannedOutput, apply_pick,
-    bar_of, clear_channel, map_lists, preview_lines, rgb_collapsed, rgb_one_map, set_constant, set_layout, source_choices, source_color, source_of,
-    split_or_collapse, swatch_targets, swatch_tooltip, target_label,
+    CLEARED_ALPHA, CLEARED_VALUE, CONSTANT_DRAG_SPEED, CONSTANTS, ChannelTarget, Layout, MapPreviews, PendingDrop, PlannedOutput, apply_pick, bar_of,
+    clear_channel, map_lists, preview_lines, rgb_collapsed, rgb_one_map, set_constant, set_layout, source_choices, source_color, source_of, split_or_collapse,
+    swatch_targets, swatch_tooltip, target_label,
 };
 use crate::i18n::{tr, trf};
 use crate::project_form::NOT_AVAILABLE;
@@ -168,10 +168,8 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
     let bar = if constant { None } else { bar_of(target) };
 
     let slot_shown = DropAction::<SourceRef>::new(|_| true).id_salt(("export_swatch_slot", slot)).show(ui, |ui, _| {
-        let mut well = Swatch::with_fill(name.clone(), fill.clone())
-            .caption(label)
-            .marks(CellMarks::default().inverted(inverted))
-            .id_salt(("export_swatch", slot));
+        let mut well =
+            Swatch::with_fill(name.clone(), fill.clone()).caption(label).marks(CellMarks::default().inverted(inverted)).id_salt(("export_swatch", slot));
         if let Some(channel) = bar {
             well = well.bar(channel);
         }
@@ -229,10 +227,8 @@ fn extras_menu(ui: &mut Ui, map: &MapSpec, target: ChannelTarget) -> Option<Acti
     if let Some(SourceRef::Constant(value)) = source_of(map, target) {
         let before = f64::from(*value);
         let mut edited = Some(before);
-        let field = NumberField::new(tr("Constant value"), Bind::bound(&mut edited))
-            .range(0.0..=1.0)
-            .step(CONSTANT_DRAG_SPEED)
-            .fixed_decimals(CONSTANT_DECIMALS);
+        let field =
+            NumberField::new(tr("Constant value"), Bind::bound(&mut edited)).range(0.0..=1.0).step(CONSTANT_DRAG_SPEED).fixed_decimals(CONSTANT_DECIMALS);
         // The field's edit keeps the menu open (`MenuFieldRow` runs nothing).
         let _ = Menu::field_row(ui, tr("Value"), field);
         if let Some(edited) = edited.filter(|edited| *edited != before) {
@@ -356,4 +352,3 @@ fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop
     apply_pick(map, waiting.target, &waiting.source, pick);
     true
 }
-

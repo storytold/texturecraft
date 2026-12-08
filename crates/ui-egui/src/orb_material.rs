@@ -232,7 +232,8 @@ mod tests {
     #[test]
     fn a_new_image_under_a_cached_ones_name_and_size_gets_its_own_picture() {
         let channel = Channel::BaseColor;
-        let fill = Fill { sources: BTreeMap::from([(channel, Source::Image { name: "photo".into(), normal_format: NormalFormat::OpenGl })]), ..Fill::default() };
+        let fill =
+            Fill { sources: BTreeMap::from([(channel, Source::Image { name: "photo".into(), normal_format: NormalFormat::OpenGl })]), ..Fill::default() };
         let image = || Arc::new(ImageRes::new(1, 1, vec![[0.5; 4]], false));
         let (old, reimported) = (image(), image());
         let look = |image: &Arc<ImageRes>| OrbMaterial::of_fill(&fill, &[channel], &std::collections::HashMap::from([("photo".to_owned(), image.clone())]));

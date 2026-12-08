@@ -14,9 +14,9 @@ use craft::ui::notices::{Notice, NoticeLayout};
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::patterns::form_dialogs::{BrowseLook, PathRow};
 use craft::ui::patterns::preferences::{GroupSpec, PrefValue, PreferencesMode, PreferencesWindow, RowKind, RowSpec};
+use craft::ui::runtime::env::Label;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::env::UnitKind;
-use craft::ui::runtime::env::Label;
 use craft::ui::text::{NumberField, TextField};
 use egui::Ui;
 
@@ -141,12 +141,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     host.follow();
     // In-app like production, with OK and Cancel only.
     // PLAN: assumed `PreferencesWindow::hide_apply()` flag (chrome-w2, ruling #34)
-    let output = PreferencesWindow::new(Bind::bound(&mut state))
-        .mode(PreferencesMode::Staged)
-        .embedded()
-        .hide_apply()
-        .title(tr("Settings"))
-        .show(ui, &mut host);
+    let output =
+        PreferencesWindow::new(Bind::bound(&mut state)).mode(PreferencesMode::Staged).embedded().hide_apply().title(tr("Settings")).show(ui, &mut host);
     #[cfg(not(target_arch = "wasm32"))]
     let (ask_data_folder, ask_library_folder) = (host.ask_data_folder, host.ask_library_folder);
 
@@ -477,7 +473,11 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
         RowSpec::new(key::BACKGROUND, tr("Background color"), RowKind::Custom).keywords("top bottom background colour eyedropper"),
         RowSpec::new(key::ONLY_SELECTED, tr("Only display the selected material when painting"), RowKind::Bool(prefs.only_selected_material_when_painting))
             .tooltip(tr("The keyboard helper and selected-material view preferences are saved for future use.")),
-        RowSpec::new(key::VIEWPORT_SCALING, tr("Viewport Scaling"), RowKind::choice(VIEWPORT_SCALING_AUTO, vec![Entry::new(VIEWPORT_SCALING_AUTO, tr("Auto"))])),
+        RowSpec::new(
+            key::VIEWPORT_SCALING,
+            tr("Viewport Scaling"),
+            RowKind::choice(VIEWPORT_SCALING_AUTO, vec![Entry::new(VIEWPORT_SCALING_AUTO, tr("Auto"))]),
+        ),
     ];
 
     let compositing = if prefs.gpu_compositing { COMPOSITING_GPU } else { COMPOSITING_CPU };
@@ -541,7 +541,8 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     });
     #[cfg(target_arch = "wasm32")]
     let data_folder = None;
-    let cache_directory = RowSpec::new(key::CACHE_DIRECTORY, tr("Cache directory"), RowKind::Text(&shown.cache_directory)).enabled(false).tooltip(not_available);
+    let cache_directory =
+        RowSpec::new(key::CACHE_DIRECTORY, tr("Cache directory"), RowKind::Text(&shown.cache_directory)).enabled(false).tooltip(not_available);
     let files = std::iter::once(cache_directory).chain(data_folder).collect();
 
     let sparse = vec![RowSpec::new(key::HARDWARE_ACCELERATION, tr("Hardware support acceleration"), RowKind::Bool(true)).enabled(false).tooltip(not_available)];
@@ -554,29 +555,43 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
         vec![
             RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::int(threads, 1..=cores).unit_text(&shown.cores_note))
                 .tooltip(tr("Threads that paint, bake and export. Applies on restart.")),
-            RowSpec::new(key::RESERVED_CORES, tr("Cores kept for the UI"), RowKind::int(i64::from(prefs.reserved_cores), 0..=cores).unit_text(&shown.cores_note))
-                .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
+            RowSpec::new(
+                key::RESERVED_CORES,
+                tr("Cores kept for the UI"),
+                RowKind::int(i64::from(prefs.reserved_cores), 0..=cores).unit_text(&shown.cores_note),
+            )
+            .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
             RowSpec::new(key::SAVE_RAM, tr("Max RAM for file work"), RowKind::int(i64::from(prefs.save_ram_percent), 0..=100).counting(UnitKind::Percent))
                 .tooltip(&shown.save_ram_help),
         ]
     };
     #[cfg(target_arch = "wasm32")]
     let machine = Vec::new();
-    let resources = machine.into_iter().chain([
-        RowSpec::new(key::PROJECT_OPEN_LIMIT, tr("Max project size on open"), RowKind::int(i64::from(prefs.project_open_limit_gib), 1..=i64::from(u32::MAX)).unit_text(tr("GiB")))
+    let resources = machine
+        .into_iter()
+        .chain([
+            RowSpec::new(
+                key::PROJECT_OPEN_LIMIT,
+                tr("Max project size on open"),
+                RowKind::int(i64::from(prefs.project_open_limit_gib), 1..=i64::from(u32::MAX)).unit_text(tr("GiB")),
+            )
             .tooltip(tr("Maximum decompressed project data. Increase this limit to open larger projects.")),
-        RowSpec::new(key::UNDO_STEPS, tr("Undo history steps"), RowKind::int(i64::from(prefs.undo_history_steps), 0..=i64::from(u32::MAX)))
-            .tooltip(tr("Undo steps each project keeps; the oldest are dropped beyond them. 0 keeps every step.")),
-        RowSpec::new(key::RECENT_PROJECTS, tr("Recent projects limit"), RowKind::int(i64::from(prefs.recent_projects_limit), 0..=i64::from(u16::MAX)))
-            .tooltip(tr("Number of recent projects to remember. 0 disables recent-project history.")),
-    ])
-    .collect();
+            RowSpec::new(key::UNDO_STEPS, tr("Undo history steps"), RowKind::int(i64::from(prefs.undo_history_steps), 0..=i64::from(u32::MAX)))
+                .tooltip(tr("Undo steps each project keeps; the oldest are dropped beyond them. 0 keeps every step.")),
+            RowSpec::new(key::RECENT_PROJECTS, tr("Recent projects limit"), RowKind::int(i64::from(prefs.recent_projects_limit), 0..=i64::from(u16::MAX)))
+                .tooltip(tr("Number of recent projects to remember. 0 disables recent-project history.")),
+        ])
+        .collect();
 
     // The browser has no autosave
     #[cfg(not(target_arch = "wasm32"))]
     let autosave = Some(GroupSpec::new(
         Some(tr("AUTOSAVE")),
-        vec![RowSpec::new(key::AUTOSAVE, tr("Autosave every"), RowKind::int(i64::from(prefs.autosave_minutes), 0..=i64::from(u32::MAX)).counting(UnitKind::Minutes))],
+        vec![RowSpec::new(
+            key::AUTOSAVE,
+            tr("Autosave every"),
+            RowKind::int(i64::from(prefs.autosave_minutes), 0..=i64::from(u32::MAX)).counting(UnitKind::Minutes),
+        )],
     ));
     #[cfg(target_arch = "wasm32")]
     let autosave = None;
@@ -755,10 +770,7 @@ fn cache_budget_row(host: &mut SettingsHost<'_>, ui: &mut Ui) -> bool {
     let before = host.draft.prefs.cache_budget_mib;
     Row::new().show(ui, |ui, _| {
         let step = |icon: &'static str, glyph: &str, words: &'static str| {
-            IconButton::new(IconId::new(icon))
-                .label(format!("{glyph}, {}", tr(words)))
-                .tooltip(TooltipSpec::new(Label::from(tr(words))))
-                .id_salt(icon)
+            IconButton::new(IconId::new(icon)).label(format!("{glyph}, {}", tr(words))).tooltip(TooltipSpec::new(Label::from(tr(words)))).id_salt(icon)
         };
         if clicked(&step("minus", "−", "Smaller cache budget").show(ui)) {
             host.draft.prefs.cache_budget_mib = smaller_cache_budget(host.draft.prefs.cache_budget_mib);
@@ -771,11 +783,8 @@ fn cache_budget_row(host: &mut SettingsHost<'_>, ui: &mut Ui) -> bool {
 
         // A saved 0 shows as Auto: no cap
         let shown = host.draft.prefs.cache_budget_mib.filter(|&mib| mib > 0).map(f64::from);
-        let field = NumberField::new(tr("Local cache budget (in MB)"), Bind::given(shown))
-            .automatic(true)
-            .whole_only(true)
-            .range(1.0..=f64::from(u32::MAX))
-            .show(ui);
+        let field =
+            NumberField::new(tr("Local cache budget (in MB)"), Bind::given(shown)).automatic(true).whole_only(true).range(1.0..=f64::from(u32::MAX)).show(ui);
         if let Some(next) = field.edit.events.landed().copied() {
             host.draft.prefs.cache_budget_mib = budget_mib(next);
         }

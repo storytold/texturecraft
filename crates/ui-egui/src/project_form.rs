@@ -149,12 +149,12 @@ pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorM
         let open_color_io = *value == ColorManagement::OpenColorIo;
         Section::fixed(tr("Color settings")).strength(HeaderStrength::Caption).show(ui, |ui, _| {
             let working_space = if open_color_io { "ACEScg" } else { "Linear - sRGB Chrominance (ITU-R BT.709)" };
-            Field::new(tr("Working color space"))
-                .help(Help::Text(tr("The color space layers are blended in").into()))
-                .value(working_space)
-                .show(ui, |ui, _| {
+            Field::new(tr("Working color space")).help(Help::Text(tr("The color space layers are blended in").into())).value(working_space).show(
+                ui,
+                |ui, _| {
                     Text::new(working_space).shade(Shade::Normal).show(ui);
-                });
+                },
+            );
             if open_color_io {
                 disabled_select(ui, id, tr("Standard sRGB color space"), "sRGB Encoded Rec.709 (sRGB)", Some(tr("The color space of sRGB images and colors")));
             }

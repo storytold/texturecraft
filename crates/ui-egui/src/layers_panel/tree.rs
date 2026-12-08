@@ -5,10 +5,10 @@
 use std::collections::BTreeMap;
 
 use craft::behavior::IconId;
+use craft::keymap::Mods;
 use craft::layers::ui::tree::{
     LayerInfo, LayerKind as RowKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, MaskInfo, SubRow, SubRowGroup, SubRows,
 };
-use craft::keymap::Mods;
 use craft::theme::LabelColor;
 use craft::ui::contract::{Entry, PlainData, ReorderMove};
 use texturecraft_engine::core::project::MAX_DEPTH;
