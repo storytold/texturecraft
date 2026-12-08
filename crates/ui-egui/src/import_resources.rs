@@ -170,7 +170,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 let edits = &edits;
                 let usages = &usages;
                 let by_id = &by_id;
-                let _ = Table::<u64>::new(tr("Resources"), columns).min_rows(LIST_ROWS).selection(Bind::bound(&mut *selection)).show_items(
+                let _ = Table::<u64>::new(tr("Resources"), columns.clone()).min_rows(LIST_ROWS).selection(Bind::bound(&mut *selection)).show_items(
                     ui,
                     &source,
                     &mut |key, icx| {
