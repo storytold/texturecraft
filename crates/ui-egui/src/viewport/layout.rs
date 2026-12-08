@@ -1,0 +1,202 @@
+//! The viewport dock tab: the paint bar over the 3D and 2D views in the chosen layout, the split between them, the
+//! notice of compiling shaders, and the one GPU scene update both views draw from.
+
+
+use craft_ui::canvas::{Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
+use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
+use craft_ui::layout::arrange;
+use craft_ui::runtime::env::in_room;
+use craft_ui::runtime::frame;
+use craft_ui::style::TypeRole;
+use egui::{Rect, Ui};
+use texturecraft_engine::core::{BakePaintTarget, CageType};
+
+use super::furniture::{self, Slot, SlotAlign, SlotEdge, ViewFurniture};
+use super::sync::PendingSync;
+use super::{paint_tool, view_2d, view_3d};
+use crate::TextureCraftApp;
+use crate::i18n::tr;
+use crate::nav_view::NavView;
+use crate::state::{Mode, ViewLayout};
+
+/// The 3D view's frame id: its frame on the GPU and in `viewport.screenshot`.
+pub const VIEW_3D: u64 = 1;
+
+/// The 2D view's frame id, as [`VIEW_3D`].
+pub const VIEW_2D: u64 = 2;
+
+/// The accessible name of the area that holds the views, in every layout: where the divider between them lies.
+pub(super) const VIEWS_NAME: &str = "3D and 2D views";
+
+
+/// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays.
+/// `chrome_hidden` is the shell's chrome-hidden state, under which the paint bar goes with the rest of the chrome.
+pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
+    let mode = app.ui.mode;
+    let bake_painting = mode == Mode::Baking
+        && app.ui.bake_paint_brush.on
+        && !app.session.doc.bake_meshes.high.is_empty()
+        && app.session.doc.project.texture_sets.get(app.session.ts()).is_some_and(|texture_set| {
+            let settings = &texture_set.bake;
+            match app.ui.bake_paint_brush.target {
+                BakePaintTarget::Skew => settings.skew_applies(),
+                BakePaintTarget::Cage => !settings.high_poly.use_low_as_high && settings.cage.kind == CageType::DistanceBased,
+            }
+        });
+    app.ui.bake_paint_brush.on = bake_painting;
+
+    app.shader_compile = crate::shader_compile_notice::current(app);
+    if let Some(notice) = app.shader_compile {
+        app.ui.shader_compile_hint_shown |= notice.hint;
+        frame::request_repaint_after(ui.ctx(), crate::shader_compile_notice::COMPILE_PROGRESS_INTERVAL.as_secs_f64());
+    }
+
+    if !chrome_hidden {
+        crate::toolbar::paint_bar(app, ui);
+    }
+
+    // No project open: empty views with only their header
+    if !app.session.project_open {
+        if app.render.is_active() {
+            crate::render_mode::stop(app);
+        }
+
+        // The closed project's last frames must not stay readable (`viewport.screenshot`)
+        if let Some(render_state) = app.render_state.as_ref()
+            && let Some(gpu) = render_state.renderer.write().callback_resources.get_mut::<crate::gpu::GpuState>()
+        {
+            gpu.renderer.drop_view(VIEW_3D);
+            gpu.renderer.drop_view(VIEW_2D);
+        }
+        let layout = app.ui.layout;
+        // PLAN: assumed `TextureCraftApp.decal_drop: Option<DecalDrop>` (decision 42, viewport-w9 #6): a drop waiting for a 3D pane that is not shown goes
+        if layout == ViewLayout::Only2D {
+            app.decal_drop = None;
+        }
+        // The empty views split in the middle and have no divider to move
+        show_views(app, ui, layout, false, |app, ui, view, _| {
+            let _ = Canvas::new(tr(view_name(view))).show(ui, |ui, _| furniture::show(app, ui, view, None));
+        });
+        return;
+    }
+
+    paint_tool::finish_unavailable_tool_gestures(app);
+    crate::id_color_pick::IdColorPick::end_when_stale(app);
+    crate::generator_point_pick::GeneratorPointPick::end_when_stale(app);
+    let mut sync = PendingSync::new(ui.ctx(), app);
+    let full = ui.available_rect_before_wrap();
+
+    // Skew painting needs the 2D view alongside the 3D Bake preview
+    let layout = if mode == Mode::Painting || bake_painting { app.ui.layout } else { ViewLayout::Only3D };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(gpu) = app.gpu.as_mut() {
+        gpu.view_layout = layout;
+    }
+    // PLAN: assumed `TextureCraftApp.decal_drop: Option<DecalDrop>` (decision 42, viewport-w9 #6)
+    if layout == ViewLayout::Only2D {
+        app.decal_drop = None;
+    }
+    show_views(app, ui, layout, true, |app, ui, view, pane| {
+        match view {
+            NavView::Scene => view_3d::show(app, ui, &mut sync),
+            NavView::Uv => view_2d::show(app, ui, &mut sync),
+        }
+        if app.gpu.is_none() {
+            no_gpu_notice(ui, pane);
+        }
+    });
+
+    sync.finish(app);
+    if let Some(notice) = crate::shader_compile_notice::placed(app) {
+        in_room(ui, full, |ui| {
+            let slots = ViewFurniture::new(vec![Slot::new(SlotEdge::Bottom, SlotAlign::Centre, 0)]).spaced(ui);
+            arrange(ui, &slots, &mut [notice]);
+        });
+    }
+    crate::properties_popup::show(app, ui);
+    crate::layer_pick_list::show(app, ui);
+
+    if mode != Mode::Rendering && app.render.is_active() {
+        crate::render_mode::stop(app);
+    }
+
+    // Keep drawing until the 3D view finishes accumulating anti-aliasing samples
+    let accumulating = layout != ViewLayout::Only2D
+        && app.render_state.as_ref().is_some_and(|render_state| {
+            render_state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
+        });
+    if app.session.stroke_active() || accumulating {
+        frame::request_repaint(ui.ctx());
+    }
+}
+
+/// The views `layout` shows, in pane order: pane 0 lies at the start edge, and Swap 3D/2D puts the 2D view there.
+fn pane_views(layout: ViewLayout, swapped: bool) -> &'static [NavView] {
+    match layout {
+        ViewLayout::Only3D => &[NavView::Scene],
+        ViewLayout::Only2D => &[NavView::Uv],
+        ViewLayout::Split if swapped => &[NavView::Uv, NavView::Scene],
+        ViewLayout::Split => &[NavView::Scene, NavView::Uv],
+    }
+}
+
+/// The split arrangement of `layout`: the two views side by side, or one view over the whole area.
+fn arrangement(layout: ViewLayout) -> (SplitLayout, usize) {
+    match layout {
+        ViewLayout::Split => (SplitLayout::TwoUpVertical, 2),
+        ViewLayout::Only3D | ViewLayout::Only2D => (SplitLayout::Tile, 1),
+    }
+}
+
+/// The start pane's share of the width when the 3D view takes `share`, and the 3D view's share when the start pane
+/// takes `share`: the 3D view is the start pane unless the views are swapped.
+fn start_share(share: f32, swapped: bool) -> f32 {
+    if swapped { 1.0 - share } else { share }
+}
+
+/// The accessible name of a view's canvas.
+fn view_name(view: NavView) -> &'static str {
+    match view {
+        NavView::Scene => "3D view",
+        NavView::Uv => "2D view",
+    }
+}
+
+/// Shows the views of `layout` on one `SplitViews`, `body` filling each pane with its view. The divider sits where
+/// `split_ratio`, the 3D view's share, puts it; a drag writes the share back. A press in either view also reaches
+/// the view. The views are equals: no pane is marked active. With `movable` off the divider lies in the middle and a
+/// drag changes nothing.
+fn show_views(app: &mut TextureCraftApp, ui: &mut Ui, layout: ViewLayout, movable: bool, mut body: impl FnMut(&mut TextureCraftApp, &mut Ui, NavView, Rect)) {
+    let swapped = app.ui.swap_views;
+    let order = pane_views(layout, swapped);
+    let (arrangement, count) = arrangement(layout);
+    let share = if movable { app.ui.split_ratio } else { 0.5 };
+    let given = SplitAt::new(start_share(share, swapped), 0.5);
+    let mut at = given.clone();
+    let bind = if movable { Bind::bound(&mut at) } else { Bind::given(given.clone()) };
+
+    // PLAN: assumed `SplitViews::active_edge(bool)` (decision 52, viewport-w1): false draws no outline round the active pane
+    let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_edge(false).pane_press(PanePress::Interact).show_panes(ui, |ui, _, pane| {
+        if let Some(&view) = order.get(pane.index) {
+            body(app, ui, view, pane.rect);
+        }
+    });
+
+    // A press on the divider that does not move it proposes the line where it lies, which leaves the share as it is
+    if movable
+        && at.columns != given.columns
+        && let Some(&line) = at.columns.first()
+    {
+        app.ui.split_ratio = start_share(line, swapped);
+    }
+}
+
+/// Without a GPU renderer a view has no picture: it says so in its place, as plain text at the pane's centre.
+fn no_gpu_notice(ui: &mut Ui, pane: Rect) {
+    in_room(ui, pane, |ui| {
+        ui.centered_and_justified(|ui| {
+            let _ = Text::new(tr("No GPU renderer available")).role(TypeRole::Body).show(ui);
+        });
+    });
+}

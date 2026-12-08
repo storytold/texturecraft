@@ -4,12 +4,14 @@
 //! polite live region for screen readers and `ui.inspect`'s `shaderCompile` for automation.
 //! The compiled pipelines go into the app's cache folder on Vulkan, so a later start skips most of it.
 
-use egui::{Rect, Ui, pos2, vec2};
+use craft_theme::variant::Tone;
+use craft_ui::contract::Politeness;
+use craft_ui::layout::Placed;
+use craft_ui::notices::{Notice, NoticeLayout};
 use serde::Serialize;
 
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
-use crate::theme::Tokens;
 
 /// The notice's state: pipelines done and in the round, and whether it shows the line on what this is
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -22,16 +24,7 @@ pub(crate) struct ShaderCompileNotice {
 }
 
 /// How often the notice looks again while pipelines compile
-const COMPILE_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
-/// The notice's gap above the viewport's bottom edge, the room around its text and its border (points)
-const BOTTOM_GAP: f32 = 16.0;
-const PADDING: f32 = 6.0;
-const BORDER_WIDTH: f32 = 1.0;
-
-/// The notice's widget: one, whichever views are open
-fn notice_id() -> egui::Id {
-    egui::Id::unique("texturecraft-shader-compile-notice")
-}
+pub(crate) const COMPILE_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl TextureCraftApp {
@@ -65,27 +58,14 @@ fn text(notice: ShaderCompileNotice) -> String {
     if notice.hint { format!("{count}\n{}", tr("This happens once per material and GPU; the view updates when they are ready.")) } else { count }
 }
 
-/// The notice at the bottom of the viewport `view`, while pipelines compile
-pub(crate) fn show(app: &mut TextureCraftApp, ui: &Ui, view: Rect) {
-    let Some(notice) = app.shader_compile else { return };
+/// The viewport-wide notice while pipelines compile, a card announced politely as its count changes: `layout.rs`
+/// places it at the bottom of the views. `None` while nothing compiles. The pass's `central` marks the hint shown
+/// and asks for the next look at the progress, since a member borrows the app shared.
+pub(crate) fn placed(app: &TextureCraftApp) -> Option<Placed<'_>> {
+    let notice = app.shader_compile?;
+    let card = Notice::new(Tone::Neutral, text(notice)).layout(NoticeLayout::Card).announce(Some(Politeness::Polite));
 
-    app.ui.shader_compile_hint_shown |= notice.hint;
-    ui.ctx().request_repaint_after(COMPILE_PROGRESS_INTERVAL);
-    let tokens = Tokens::get(ui.ctx());
-    let painter = ui.painter_at(view);
-    let text = text(notice);
-    let wrap = (view.width() - 4.0 * PADDING).max(0.0);
-    let galley = painter.layout_job(egui::text::LayoutJob::simple(text.clone(), egui::TextStyle::Small.resolve(ui.style()), tokens.text, wrap));
-    let size = (galley.size() + vec2(2.0 * PADDING, 2.0 * PADDING)).min(view.size());
-    let frame = Rect::from_min_size(pos2(view.center().x - size.x * 0.5, (view.bottom() - BOTTOM_GAP - size.y).max(view.top())), size);
-    let corner = tokens.cr();
-    painter.rect_filled(frame, corner, tokens.panel);
-    painter.rect_stroke(frame, corner, egui::Stroke::new(BORDER_WIDTH, tokens.separator), egui::StrokeKind::Inside);
-    painter.galley(frame.min + vec2(PADDING, PADDING), galley, tokens.text);
-
-    let announced = ui.interact(frame, notice_id(), egui::Sense::empty());
-    announced.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
-    ui.ctx().accesskit_node_builder(announced.id, |node| node.set_live(egui::accesskit::Live::Polite));
+    Some(Placed::new("shader_compile", card))
 }
 
 #[cfg(test)]
@@ -126,7 +106,8 @@ mod tests {
 
         let notice = harness.get_by_label_contains("Compiling GPU shaders… 1 of 3");
         assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite, "announced away from focus");
-        assert!(notice.accesskit_node().value().is_some_and(|text| text.contains("once per material and GPU")), "the first round explains itself");
+        // A card's message is its accessible name
+        assert!(notice.accesskit_node().label().is_some_and(|text| text.contains("once per material and GPU")), "the first round explains itself");
         assert_eq!(inspect(&mut harness), serde_json::json!({"done": 1, "total": 3, "hint": true}));
 
         compiles.finish();
@@ -140,7 +121,7 @@ mod tests {
         harness.run_steps(2);
 
         let notice = harness.get_by_label_contains("Compiling GPU shaders… 0 of 1");
-        assert!(notice.accesskit_node().value().is_some_and(|text| !text.contains("once per material")), "later rounds only count");
+        assert!(notice.accesskit_node().label().is_some_and(|text| !text.contains("once per material")), "later rounds only count");
         assert_eq!(inspect(&mut harness), serde_json::json!({"done": 0, "total": 1, "hint": false}));
 
         compiles.finish();
