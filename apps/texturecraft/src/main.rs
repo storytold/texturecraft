@@ -166,7 +166,7 @@ fn initial_session(args: &Args) -> Session {
 
 fn icon() -> Option<egui::IconData> {
     let png = if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 { NIGHTLY_ICON_PNG } else { ICON_PNG };
-    let img = craft_image_codecs::decode(png).ok()?;
+    let img = craft::image_codecs::decode(png).ok()?;
     Some(egui::IconData { rgba: img.to_rgba8(), width: img.width(), height: img.height() })
 }
 
@@ -276,10 +276,10 @@ fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<
     use texturecraft_automation::agents::{LAUNCHER_APP_ID, read_agents_file, write_settings};
     // A file a crashed (or, on macOS, quit) launch left behind names a port nothing serves.
     if let Some(dir) = &dir {
-        craft_control::agents::remove_stale_connection(dir);
+        craft::control::agents::remove_stale_connection(dir);
     }
     let wake = ctx.clone();
-    let switch = craft_control::agents::AgentSwitch::watch(LAUNCHER_APP_ID, move || wake.request_repaint());
+    let switch = craft::control::agents::AgentSwitch::watch(LAUNCHER_APP_ID, move || wake.request_repaint());
     // The settings and the consent from one read, so they come from the same saved revision.
     let (settings, connect_agents) = dir.as_deref().map(read_agents_file).unwrap_or_default();
     let save_dir = dir.clone();
@@ -320,7 +320,7 @@ fn start_control_server(
             return None;
         }
     };
-    match craft::automation::server::serve(listener, token, craft_ui::runtime::windows::WindowHost::of(ctx)) {
+    match craft::automation::server::serve(listener, token, craft::ui::runtime::windows::WindowHost::of(ctx)) {
         Ok(served) => {
             eprintln!("texturecraft: control server listening on {}", served.1.addr);
             Some(served)
@@ -421,7 +421,7 @@ fn main() {
     // Stable handles --finish-update on Windows while the launcher updates Nightly
     #[cfg(windows)]
     if build_flavor::COMPILED == build_flavor::BuildFlavor::Stable
-        && let Some(result) = craft_update::self_update::finish(&texturecraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
+        && let Some(result) = craft::update::self_update::finish(&texturecraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
     {
         std::process::exit(i32::from(result.is_err()));
     }
@@ -487,7 +487,7 @@ fn main() {
     let use_xwayland_for_pen = xwayland_pen::opens_through_xwayland();
     #[cfg(not(target_os = "linux"))]
     let use_xwayland_for_pen = false;
-    let backend = if use_xwayland_for_pen { craft_host::target::Backend::X11 } else { craft_host::target::Backend::from_env() };
+    let backend = if use_xwayland_for_pen { craft::host::target::Backend::X11 } else { craft::host::target::Backend::from_env() };
     let frame_decision = TitleBar::decide(prefs.system_title_bar, backend);
     let title_bar = TitleBar::of(&frame_decision.frame);
 
