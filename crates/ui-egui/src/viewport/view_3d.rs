@@ -59,10 +59,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         let hosted = ToolHost::new().run(ui, &pass, &mut ViewportTool::new(app, ViewTarget::Scene));
 
         // The held S, V and R keys of this pass, as the tool's press order read them
-        // PLAN: assumed `ToolHostResponse::held_keys: Vec<craft::keymap::Key>` and `paint_tool::gesture_key_held(held: &[Key]) -> bool` (viewport-w7, L-146 #45)
-        gesture_key_held = super::paint_tool::gesture_key_held(&hosted.held_keys);
+        // PLAN: assumed `ToolHostResponse::held(&self, key: Key) -> bool`, the keys down in the host's pass (L-146 #45, a viewport-w1 framework hunk)
+        gesture_key_held = super::paint_tool::gesture_key_held(app, &|key| hosted.held(key));
         super::path_overlay::show(app, ui, &PathView::view_3d(rect));
-        crate::projection_gizmo::shown_gizmo::show(app, ui, pass.id);
+        crate::projection_gizmo::show(app, ui, pass.id);
         super::furniture::show(app, ui, NavView::Scene, None);
     });
     let output = shown.output;
@@ -76,11 +76,13 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         crate::shelf_drop::drop(app, drop, AssetZone::View3d);
     }
 
-    // GPU material warmup prepares the area the brush outline is over first: the UV of the cursor's one pick this pass
-    // PLAN: assumed `brush_cursor::hover_uv(app: &TextureCraftApp) -> Option<Vec2>` (viewport-w8): the active set's UV under the outline, `None` while the outline is not shown
+    // GPU material warmup prepares the area under the pointer first: the UV of the active texture set the pointer is over
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(uv) = super::brush_cursor::hover_uv(app) {
-        sync.hover_uv = Some(uv);
+    if let Some(at) = response.hover_pos()
+        && let Some(hit) = app.session.pick(Vec2::new(at.x - rect.left(), at.y - rect.top()), app.session.viewport)
+        && app.session.texture_set_of_material(hit.material) == Some(app.session.ts())
+    {
+        sync.hover_uv = Some(hit.uv);
     }
 
     // PLAN: the Frame's highlight needs the canvas `Response`, which exists only after the body; the picture goes in after `show_at` through the output's space, whose picture slot is the body's (ui-canvas canvas/mod.rs:958)
@@ -98,7 +100,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                 camera: app.session.camera,
                 shade: Shade { highlight: drop_highlight(app, ui, response), set_hover, ..shade(app) },
                 visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
-                overlay: crate::symmetry::scene_overlay(app, ui, rect),
+                overlay: crate::symmetry::scene_overlay(app, rect),
                 // `sync.add` sizes the frame from the space it paints in
                 size: [0, 0],
             };

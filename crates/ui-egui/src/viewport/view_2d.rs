@@ -13,13 +13,13 @@ use texturecraft_engine::Tool;
 use texturecraft_render::Frame;
 
 use crate::TextureCraftApp;
-use crate::bake_mode::bake_paint_tool::{BakePaintMap, BakePaintTool};
+use crate::bake_mode::{BakePaintMap, BakePaintTool};
 use crate::i18n::tr;
 use crate::nav_buttons::NavView;
 use crate::uv_tile_grid::UvTileMarks;
 use crate::uv_view::{self, SavedUvView};
 use crate::viewport::layout::VIEW_2D;
-use crate::viewport::paint_tool::{ViewTarget as ToolTarget, ViewportTool, tool_acts};
+use crate::viewport::paint_tool::{ViewTarget as ToolTarget, ViewportTool, clone_source_held, tool_acts};
 use crate::viewport::sync::{PendingSync, shade};
 
 /// Shows the 2D pane in `ui`'s rect: migrates a view saved in the old fields, takes F's request, shows the canvas with
@@ -51,17 +51,17 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
 
     let (width, height) = (f64::from(atlas.0.max(1)), f64::from(atlas.1.max(1)));
     let mut tool_view = None;
+    let mut v_held = false;
     let shown = with_env(
         ui,
         |overrides| {
             overrides.values.set(scheme);
         },
         |ui| {
-            Canvas::new(tr("2D view"))
-                .document(ViewTarget::new(Size::new(width, height)))
-                .navigation(navigation)
-                .view(Bind::bound(&mut view))
-                .show_at(ui, rect, |ui, body| {
+            Canvas::new(tr("2D view")).document(ViewTarget::new(Size::new(width, height))).navigation(navigation).view(Bind::bound(&mut view)).show_at(
+                ui,
+                rect,
+                |ui, body| {
                     let Some(space) = canvas_space(&body.env) else { return };
 
                     // The rendered atlas goes into the canvas's picture slot, under everything below
@@ -101,9 +101,14 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                     // After the marks, so their parts take a press first and the tool paints over them
                     if let Some(pass) = tool_pass(&body.env) {
                         let host = ToolHost::new().stand_in(StandInKey::Alt, &mut chords);
-                        tool_view = host.run(ui, &pass, &mut ViewportTool::new(app, ToolTarget::Uv)).view;
+                        let hosted = host.run(ui, &pass, &mut ViewportTool::new(app, ToolTarget::Uv));
+                        // V held with the Clone tool picks the clone source, so its right click is not the popup's
+                        // PLAN: assumed `ToolHostResponse::held(&self, key: Key) -> bool`, the keys down in the host's pass (L-146 #45, a viewport-w1 framework hunk)
+                        v_held = clone_source_held(app, &|key| hosted.held(key));
+                        tool_view = hosted.view;
                     }
-                })
+                },
+            )
         },
     );
     app.uv_view_chords = chords;
@@ -118,8 +123,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
 
-    // PLAN: assumed `crate::viewport::paint_tool::clone_source_key(app: &TextureCraftApp, ui: &Ui) -> bool` (viewport-w7), V held with the Clone tool, moved unchanged from viewport.rs.
-    let v_held = crate::viewport::paint_tool::clone_source_key(app, ui);
     crate::properties_popup::open_on_right_click(app, ui, response, rect, v_held);
     if let Some(drop) = crate::shelf_drop::view_target(app, ui, ui.layer_id(), rect, crate::shelf_drop::AssetZone::View2d) {
         crate::shelf_drop::drop(app, drop, crate::shelf_drop::AssetZone::View2d);
