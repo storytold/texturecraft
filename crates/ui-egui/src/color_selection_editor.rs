@@ -3,7 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
-use craft::color_ui::ui::picker::TrackRamp;
+use craft::color_ui::ui::TrackRamp;
 use craft_behavior::{EditEvent, EditEvents, IconId};
 use craft_theme::Srgba;
 use craft_ui::buttons::{Button, IconButton};

@@ -1,10 +1,10 @@
 //! The gradient filters' rows: Gradient Map, Gradient Curve and Gradient Dynamic.
 
+use craft::color_ui::ui::ShownSpace;
 use craft::color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
-use craft::color_ui::ui::picker::ShownSpace;
 use craft_theme::Srgba;
 use craft_ui::contract::{Bind, Entry};
-use craft_ui::pickers::{Select, SelectPicture};
+use craft_ui::pickers::Select;
 use craft_ui::primitives::{ContentPainterCx, StrokeWidth}; // PLAN: assumed `StrokeWidth` is exported beside `ContentPainterCx`
 use craft_ui::value_drag::SliderFill; // PLAN: assumed path of `SliderFill` (ct.C17)
 use egui::{Rect, Shape, Stroke, Ui};
@@ -133,8 +133,11 @@ fn colors(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter, stored: &[[f3
 /// Gradient Curve: Preset (each drawn as its curve), Invert, Balance and Contrast
 fn gradient_curve(ui: &mut Ui, edit: &mut FilterEdit<'_>, preset: CurvePreset, invert: bool, [balance, contrast]: [f32; 2]) {
     let entries: Vec<Entry<CurvePreset>> = CurvePreset::ALL.iter().map(|preset| Entry::new(*preset, tr(preset.label()).to_owned())).collect();
-    let picture = SelectPicture::new(|preset: &CurvePreset, cx: &ContentPainterCx, rect: Rect| curve_picture(cx, rect, *preset));
-    let picked = Select::new(tr("Preset").to_owned(), Bind::given(preset), &entries).picture(picture).show(ui).value().copied();
+    let picked = Select::new(tr("Preset").to_owned(), Bind::given(preset), &entries)
+        .picture(|preset: &CurvePreset, cx: &ContentPainterCx, rect: Rect| curve_picture(cx, rect, *preset))
+        .show(ui)
+        .value()
+        .copied();
     if let Some(picked) = picked {
         edit.set("preset", json!(picked.id()), false);
     }

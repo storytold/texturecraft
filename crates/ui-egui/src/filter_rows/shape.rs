@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use craft::behavior::Value;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::form::Field;
-use craft::ui::pickers::{Select, SelectPicture};
+use craft::ui::pickers::Select;
 use craft::ui::primitives::ContentPainterCx;
 use craft::ui::runtime::env::Label;
 use craft::ui::value_drag::SliderFill;
@@ -91,8 +91,9 @@ pub(crate) fn pictured_choice<T: Copy + PartialEq + Value + 'static>(
     let label = Label::from(tr(label).to_owned());
     let mut picked = None;
     Field::new(label.clone()).show(ui, |ui, _| {
-        let shown =
-            Select::new(label.clone(), Bind::given(current), &entries).picture(SelectPicture::new(move |value: &T, cx, rect| paint(*value, cx, rect))).show(ui);
+        let shown = Select::new(label.clone(), Bind::given(current), &entries)
+            .picture(move |value: &T, cx: &ContentPainterCx, rect: Rect| paint(*value, cx, rect))
+            .show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != current) {
             picked = Some(value);
         }
