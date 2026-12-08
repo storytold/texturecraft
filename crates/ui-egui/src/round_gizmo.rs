@@ -962,6 +962,62 @@ pub(crate) mod tests {
         assert_eq!(projection(&harness, layer), before, "and leaves the projection");
     }
 
+    /// Whether a colour bar's popover is open: its hex field shows
+    fn picker_open(harness: &egui_kittest::Harness<'_, TextureCraftApp>) -> bool {
+        harness.query_by_role_and_label(egui::accesskit::Role::TextInput, "Hex color").is_some()
+    }
+
+    /// Opens the Base color bar's popover from the Material section
+    fn open_base_color(harness: &mut egui_kittest::Harness<'_, TextureCraftApp>) {
+        harness.get_by_role_and_label(egui::accesskit::Role::ColorWell, "Base color").click();
+        harness.run_steps(2);
+        assert!(picker_open(harness), "the colour popover is open");
+    }
+
+    /// A plain press on the projector's handle or on the model while a colour popover is open only closes the popover:
+    /// no dab, no slide, no undo step. An Alt drag keeps it open and turns the camera, and with the popover closed the
+    /// handle slides again (L-149)
+    #[test]
+    fn a_press_that_closes_the_colour_picker_neither_paints_nor_slides() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = quick_mask_paint_app();
+        let before = projection(&harness, layer);
+        let model = on_the_model_off_the_handles(&harness);
+        harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Material").click();
+        harness.run_steps(25);
+        open_base_color(&mut harness);
+        let steps = harness.state().session.history_labels().len();
+        let painted = harness.state().session.quick_mask.revision;
+
+        // Alt on the model is the view's: the camera turns and the popover stays
+        let camera = harness.state().session.camera;
+        drag(&mut harness, model, model + vec2(40.0, 0.0), Modifiers::ALT);
+        harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        harness.run_steps(2);
+        assert!(picker_open(&harness), "an Alt drag keeps the popover open");
+        assert_ne!(harness.state().session.camera, camera, "and turns the camera");
+        let model = on_the_model_off_the_handles(&harness);
+        let center = gizmo(&harness).center;
+
+        // A press on the handle only closes it
+        drag(&mut harness, center, center + vec2(40.0, 0.0), Modifiers::NONE);
+        assert!(!picker_open(&harness), "the press on the handle closed the popover");
+        assert_eq!(projection(&harness, layer), before, "and slid nothing");
+        assert_eq!(harness.state().session.quick_mask.revision, painted, "nor painted");
+        assert_eq!(harness.state().session.history_labels().len(), steps, "nor made an undo step");
+
+        // A press on the model only closes it
+        open_base_color(&mut harness);
+        drag(&mut harness, model, model + vec2(30.0, 0.0), Modifiers::NONE);
+        assert!(!picker_open(&harness), "the press on the model closed the popover");
+        assert_eq!(harness.state().session.quick_mask.revision, painted, "and painted no stroke");
+        assert_eq!(harness.state().session.history_labels().len(), steps, "nor made an undo step");
+
+        // With the popover closed the handle slides again
+        drag(&mut harness, center, center + vec2(40.0, 0.0), Modifiers::NONE);
+        assert_ne!(projection(&harness, layer), before, "the next press slides again");
+    }
+
     /// A press on a handle's edge that drifts just off it before release (still a click) is the handle's: it paints no dab
     #[test]
     fn a_click_that_drifts_off_a_handle_paints_nothing() {
