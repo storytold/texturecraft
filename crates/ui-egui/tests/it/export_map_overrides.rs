@@ -215,3 +215,60 @@ fn a_map_picks_its_own_size_and_the_export_writes_it_at_that_size() {
         assert_eq!(image::image_dimensions(&path).unwrap(), (side, side), "{}", path.display());
     }
 }
+
+/// Two rows whose own file type has one bit depth each show their own greyed bit depth list: a list per row, each its
+/// own node (main's rows once shared one id, so the second list was lost).
+#[test]
+fn rows_with_a_one_depth_file_type_each_have_their_own_bit_depth_list() {
+    let mut h = harness();
+    let depth_lists = |h: &Harness<'_, TextureCraftApp>| {
+        let lists = h.get_all_by_role(egui::Role::ComboBox).filter(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with("Bit depth")));
+        lists.map(|node| (node.accesskit_node().id(), node.accesskit_node().is_disabled())).collect::<Vec<_>>()
+    };
+    let before = depth_lists(&h);
+    let rows: Vec<usize> = plan(&mut h).iter().take(2).map(|file| file["map"].as_u64().unwrap() as usize).collect();
+    let template = h.state().ui.export.preset.clone();
+    let mut overrides = SetExport { maps_template: template, ..SetExport::default() };
+    for map in &rows {
+        let file_type = FileType { format: "hdr".into(), bit_depth: 32, dithering: false };
+        overrides.maps.insert(*map, MapExport { enabled: true, file_type: Some(file_type), size: None });
+    }
+    h.state_mut().ui.export.sets.insert(0, overrides);
+    h.run_steps(4);
+
+    let added: Vec<_> = depth_lists(&h).into_iter().filter(|list| !before.contains(list)).collect();
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!(added.len(), rows.len(), "each overriding row has a bit depth list of its own: {added:?}");
+    assert!(added.iter().all(|(_, disabled)| *disabled), "a file type with one bit depth greys its list");
+}
+
+/// On a small screen each map's own size list is still reachable: brought into view it lies inside the window, and a
+/// pick there sets that map's size.
+#[test]
+fn texture_set_map_sizes_are_reachable_on_a_narrow_screen() {
+    let mut h = harness_at(egui::vec2(800.0, 480.0));
+    let size_list = |h: &Harness<'_, TextureCraftApp>| {
+        let lists = h.get_all_by_role(egui::Role::ComboBox);
+        lists.filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map "))).last().expect("a map size list").rect()
+    };
+
+    h.get_all_by_role(egui::Role::ComboBox)
+        .filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map ")))
+        .last()
+        .expect("a map size list")
+        .scroll_to_me();
+    h.run_steps(12);
+    let shown = size_list(&h);
+
+    assert!(h.ctx.content_rect().contains_rect(shown), "the last map's size list is inside the window: {shown:?}");
+    h.get_all_by_role(egui::Role::ComboBox)
+        .filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map ")))
+        .last()
+        .expect("a map size list")
+        .click();
+    h.run_steps(4);
+    click(&mut h, "128x128");
+
+    assert!(maps(&h).values().any(|map| map.size == Some(128)), "{:?}", maps(&h));
+}
