@@ -53,10 +53,10 @@ fn note(app: &TextureCraftApp, ui: &mut Ui, (texture_set, map): (usize, BakedMap
     let reasons = reasons(changes, checked);
     let mut tip = vec![title];
     tip.extend(reasons.iter().copied());
-    // PLAN: assumed `Notice::tooltip(text)` (the common tooltip prop) and `IconSpec::new(IconId)` (L-146 decision 8)
+    // PLAN: assumed `Notice::tooltip(text)` (the common tooltip prop) (L-146 decision 8)
     let shown = Notice::new(Tone::Warn, text)
         .id_salt(("bake_note", map.id()))
-        .icon(NoticeIcon::Custom(IconSpec::new(IconId::new(if changes.is_empty() { "warning" } else { "clock" }))))
+        .icon(NoticeIcon::Custom(IconSpec::svg(IconId::new(if changes.is_empty() { "warning" } else { "clock" }))))
         .tooltip(tip.join("\n"))
         .description(reasons.join(" "))
         .action(bake)

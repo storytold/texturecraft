@@ -71,7 +71,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
             })
             .show(ui, |ui, _| {
                 for slot in &slots {
-                    input_card(app, ui, (layer, id), *slot, slot.source(generator), false);
+                    input_card(app, ui, (layer, id), *slot, slot.source(generator));
                 }
             });
     }
