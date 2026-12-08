@@ -19,6 +19,7 @@ use craft::ui::pickers::Select;
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
 
+use craft::ui::runtime::focus::FocusRequest;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
@@ -194,6 +195,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
     }
 
     let view = app.ui.texture_sets.clone();
+    app.ui.texture_sets.focus_editor = false;
     let actions = RefCell::new(Vec::new());
     let lines = Lines::new(&rows, &view.folded);
     let out = rows_list(ui, mode, &lines, &view, active, owner, &actions);
@@ -238,6 +240,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
             }
             Some(RowMenu::EditDescription) => {
                 app.ui.texture_sets.editing = Some(ts);
+                app.ui.texture_sets.focus_editor = true;
             }
             None => {}
         }
@@ -384,6 +387,7 @@ fn rows_list(
         _ => RowKey::Set(active),
     };
     let editing = view.editing;
+    let focus_editor = view.focus_editor;
 
     let descriptions = view.descriptions;
 
@@ -429,8 +433,10 @@ fn rows_list(
                         if editing == Some(ts) {
                             let name = trf("Description of {name}", &[("name", &row.name)]);
                             let mut field = TextField::new(name, Bind::given(row.description.clone()));
-                            // PLAN: assumed `TextField::focus_when_shown()`: takes the key focus once, in the pass the field first shows (L-146 #63)
-                            field = field.focus_when_shown();
+                            // The pick asked for the focus (L-146 #63): the field takes it in the first pass that shows it.
+                            if focus_editor {
+                                field = field.request_focus(FocusRequest::Take);
+                            }
                             item = item.below(field, move |shown| {
                                 if let Some(text) = shown.events.committed() {
                                     actions.borrow_mut().push(Action::Description(ts, text.clone()));

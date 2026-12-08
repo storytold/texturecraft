@@ -25,6 +25,10 @@ pub struct TextureSetView {
     pub(crate) tile: Option<(usize, u32)>,
     /// The set whose description is being edited in place
     pub(crate) editing: Option<usize>,
+    /// The description field takes the key focus in the next pass it shows: set by the menu's Edit description
+    /// (L-146 #63, a request at the pick), cleared once a pass has read it.
+    #[serde(skip)]
+    pub(crate) focus_editor: bool,
 }
 
 impl TextureSetView {

@@ -62,7 +62,6 @@ impl TextureCraftApp {
 
     /// Install a finished import, or drop it when its target changed. The queue wakes the app when
     /// the cook delivers, and a stroke's release is input of its own, so neither wait needs a timer.
-    // Request to hub-lib: its caller in `lib.rs` calls `self.poll_link_imports()` without a `ctx` argument.
     pub(super) fn poll_link_imports(&mut self) {
         if self.link_imports.is_empty() || self.session.stroke_active() {
             return;
