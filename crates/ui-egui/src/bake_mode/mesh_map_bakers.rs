@@ -113,7 +113,7 @@ fn presets(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, open
         let source = keyed(&indexes, |index| *index);
         let out = List::<usize>::new(tr("Saved presets")).select(SelectMode::Single).empty(tr("No saved presets")).show_items(ui, &source, &mut |index, _| {
             let preset = &presets[*index];
-            ListRow::new(preset.name.as_str()).tooltip(tr("Load this preset into the active texture set")).trailing_part(
+            ListRow::new(preset.name.clone()).tooltip(tr("Load this preset into the active texture set")).trailing_part(
                 DELETE,
                 TrailingFace::Icon(glyph("trash")),
                 trf("Delete preset {name}", &[("name", &preset.name)]),
