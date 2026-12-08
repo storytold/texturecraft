@@ -160,8 +160,10 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
         let shown = Checkbox::new(Bind::bound(&mut on))
             .label(tr("Use IOR for specular reflection"))
             .tooltip(
-                TooltipSpec::new(tr("Uses the index of refraction for dielectric reflectance at normal incidence. Specular level adjusts the surface reflection."))
-                    .disabled_text(tr("Specular Glossiness uses the Specular color channel for reflectance.")),
+                TooltipSpec::new(tr(
+                    "Uses the index of refraction for dielectric reflectance at normal incidence. Specular level adjusts the surface reflection.",
+                ))
+                .disabled_text(tr("Specular Glossiness uses the Specular color channel for reflectance.")),
             )
             .enabled(!display.spec_gloss)
             .show(ui);

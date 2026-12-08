@@ -174,11 +174,14 @@ fn show_views(app: &mut TextureCraftApp, ui: &mut Ui, layout: ViewLayout, movabl
     let mut at = given.clone();
     let bind = if movable { Bind::bound(&mut at) } else { Bind::given(given.clone()) };
 
-    let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_mark(ActiveMark::None).pane_press(PanePress::Interact).show_panes(ui, |ui, _, pane| {
-        if let Some(&view) = order.get(pane.index) {
-            body(app, ui, view, pane.rect);
-        }
-    });
+    let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_mark(ActiveMark::None).pane_press(PanePress::Interact).show_panes(
+        ui,
+        |ui, _, pane| {
+            if let Some(&view) = order.get(pane.index) {
+                body(app, ui, view, pane.rect);
+            }
+        },
+    );
 
     // A press on the divider that does not move it proposes the line where it lies, which leaves the share as it is
     if movable
