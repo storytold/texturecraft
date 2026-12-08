@@ -1005,9 +1005,8 @@ mod tests {
     #[test]
     fn replacing_an_image_rebuilds_its_preview() {
         let thumbs = thumbs();
-        let revision = |image: &Arc<ImageRes>| {
-            thumbs.source.revision(&AppThumbKey::shelf(ShelfPreview::Image("sample.png".into(), Arc::clone(image))), &request()).get()
-        };
+        let revision =
+            |image: &Arc<ImageRes>| thumbs.source.revision(&AppThumbKey::shelf(ShelfPreview::Image("sample.png".into(), Arc::clone(image))), &request()).get();
 
         // The store's lease keeps the replaced image's address from being reused; the test holds both images instead
         let (first, replacement) = (image(0.2), image(0.8));

@@ -381,11 +381,7 @@ fn baked_maps(ui: &mut Ui, project: &mut NewProject) -> bool {
 /// opening it again while it is open replaces the form, dropping its listed files.
 pub(crate) fn open(app: &mut TextureCraftApp) {
     // Opening replaces a New Project form that is open; its listed files go with it.
-    let baked_maps = if app.framework_dialogs.is_open::<NewProjectDialog>() {
-        Vec::new()
-    } else {
-        std::mem::take(&mut app.ui.new_project_maps)
-    };
+    let baked_maps = if app.framework_dialogs.is_open::<NewProjectDialog>() { Vec::new() } else { std::mem::take(&mut app.ui.new_project_maps) };
     let mut value = NewProject { baked_maps, ..NewProject::default() };
 
     // The list opens on the template the last project was created from
