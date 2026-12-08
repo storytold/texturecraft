@@ -118,6 +118,8 @@ const NEW_MAP_PREFIX: &str = "$mesh_$textureSet_";
 
 /// The swatch right-click menu's constants: (label, value)
 const CONSTANTS: [(&str, f32); 3] = [(n_("Black"), 0.0), (n_("Gray 50%"), 0.5), (n_("White"), 1.0)];
+/// How far one point of scrub or one arrow press moves a constant's value field
+const CONSTANT_DRAG_SPEED: f64 = 0.005;
 
 /// The naming patterns the input maps can be shown with (the reference's second one names
 /// another vendor's material and is left out)
