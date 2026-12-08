@@ -798,6 +798,7 @@ fn move_point(app: &mut TextureCraftApp, drag: PathDrag) {
             app.session.move_path_point(drag.index, point, false);
         }
         GesturePhase::Commit => {}
+        _ => {}
     }
 }
 
