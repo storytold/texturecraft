@@ -1,7 +1,7 @@
 //! The viewport dock tab: the paint bar over the 3D and 2D views in the chosen layout, the split between them, the
 //! notice of compiling shaders, and the one GPU scene update both views draw from.
 
-use craft_ui::canvas::{Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
+use craft_ui::canvas::{ActiveMark, Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
 use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout::arrange;
@@ -174,8 +174,7 @@ fn show_views(app: &mut TextureCraftApp, ui: &mut Ui, layout: ViewLayout, movabl
     let mut at = given.clone();
     let bind = if movable { Bind::bound(&mut at) } else { Bind::given(given.clone()) };
 
-    // PLAN: assumed `SplitViews::active_edge(bool)` (decision 52, viewport-w1): false draws no outline round the active pane
-    let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_edge(false).pane_press(PanePress::Interact).show_panes(ui, |ui, _, pane| {
+    let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_mark(ActiveMark::None).pane_press(PanePress::Interact).show_panes(ui, |ui, _, pane| {
         if let Some(&view) = order.get(pane.index) {
             body(app, ui, view, pane.rect);
         }
