@@ -8,13 +8,11 @@
 #[cfg(test)]
 mod build_channel;
 mod build_flavor;
-mod control_server;
 mod gpu;
 mod launch_profile;
 mod nightly_session;
 mod process_identity;
 mod profile_root;
-mod window_frame;
 #[cfg(target_os = "linux")]
 mod xwayland_pen;
 
@@ -26,7 +24,7 @@ use texturecraft_engine::Session;
 use texturecraft_ui_egui::os_window::{self, LaunchIdentity};
 use texturecraft_ui_egui::titlebar::TitleBar;
 use texturecraft_ui_egui::ui_state_store;
-use texturecraft_ui_egui::{TextureCraftApp, UiState};
+use texturecraft_ui_egui::{Banner, TextureCraftApp, UiState};
 
 /// The app name eframe keeps the settings under (`eframe::storage_dir`).
 const APP_NAME: &str = "TextureCraft";
@@ -221,11 +219,9 @@ fn saved_prefs(ui_file: Option<&std::path::Path>, persistence_path: Option<&std:
     entries.and_then(|entries| ron::from_str::<UiState>(entries.get("ui")?).ok()).map(|ui| ui.prefs).unwrap_or_default()
 }
 
-/// The app with the window chrome that needs the native window: the Windows borderless guard, and the native window
-/// the framework runtime answers the hit test of.
+/// The app with what only the desktop process owns: the hook that ends the Nightly session record.
 struct Shell {
     app: TextureCraftApp,
-    window_frame: Option<window_frame::WindowFrameFn>,
     /// Runs once when the window closes. On macOS that is the only place a clean quit is handled:
     /// Cmd+Q ends the process inside AppKit's terminate, after eframe's `on_exit` and before
     /// `eframe::run_native` returns, so the Nightly session record is finished here, not there.
@@ -242,12 +238,7 @@ impl eframe::App for Shell {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // Restore the frameless style after winit changes the window flags
-        if let Some(guard) = self.window_frame.as_mut() {
-            guard();
-        }
-
-        // The app's own hook: a drag holding the pointer reads its moves from it
+        // The app's own hook: input held back while a released stroke commits replays in order
         self.app.raw_input_hook(ctx, raw);
     }
 
@@ -261,6 +252,9 @@ impl eframe::App for Shell {
     }
 
     fn on_exit(&mut self) {
+        // The app's background jobs stop before the cooks they may be waiting on
+        self.app.end_jobs();
+
         // MaterialCraft cooks must not outlive the desktop process
         texturecraft_engine::link_cmds::stop_running_cooks();
 
@@ -297,6 +291,44 @@ fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<
     match control {
         Some(port) => agents.launched_with_control(port),
         None => agents,
+    }
+}
+
+/// The `--control <port>` server on `127.0.0.1:port`: one JSON request per line, after an `auth` request with the
+/// token from `TEXTURECRAFT_CONTROL_TOKEN` or the owner-only token file `texturecraft-cli` reads. The port is bound
+/// before the token is made, so an app that cannot listen never replaces a running server's token file. A failure is
+/// printed and leaves the app without a control channel.
+fn start_control_server(
+    port: u16,
+    ctx: &egui::Context,
+) -> Option<(std::sync::mpsc::Receiver<craft::automation::ControlRequest>, craft::automation::server::Listening)> {
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("texturecraft: control server failed to bind 127.0.0.1:{port}: {e}");
+            return None;
+        }
+    };
+    let token = match texturecraft_automation::security::server_token(port) {
+        Ok((token, Some(path))) => {
+            eprintln!("texturecraft: control token written to {}", path.display());
+            token
+        }
+        Ok((token, None)) => token,
+        Err(e) => {
+            eprintln!("texturecraft: control server disabled: {e}");
+            return None;
+        }
+    };
+    match craft::automation::server::serve(listener, token, craft_ui::runtime::windows::WindowHost::of(ctx)) {
+        Ok(served) => {
+            eprintln!("texturecraft: control server listening on {}", served.1.addr);
+            Some(served)
+        }
+        Err(e) => {
+            eprintln!("texturecraft: control server disabled: {e}");
+            None
+        }
     }
 }
 
@@ -392,12 +424,6 @@ fn main() {
         && let Some(result) = craft_update::self_update::finish(&texturecraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
     {
         std::process::exit(i32::from(result.is_err()));
-    }
-
-    // Dispatch the Windows pointer keeper before launch validation because it has no profile tokens
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == texturecraft_ui_egui::screen_pick::KEEPER_ARG) {
-        std::process::exit(texturecraft_ui_egui::screen_pick::keep_pointer());
     }
 
     let Some(arguments) = prepare_launch() else {
@@ -538,32 +564,30 @@ fn main() {
 
             // winit's Quit ends the process without asking; this menu's asks like the close button
             #[cfg(target_os = "macos")]
-            if let Err(e) = craft_menu::mac::install_app_menu(&cc.egui_ctx, window_name) {
+            if let Err(e) = craft::menu::mac::install_app_menu(&cc.egui_ctx, window_name) {
                 log::warn!("the app menu could not be installed: {e}");
             }
 
             texturecraft_ui_egui::framework::install(&cc.egui_ctx, frame_decision, backend)?;
-            let frame_guard = window_frame::service(cc, matches!(title_bar, TitleBar::App(_)));
             TextureCraftApp::configure_shader_cache(build_flavor::BUILT_VERSION);
             let mut app = TextureCraftApp::new(cc, session);
             app.title_bar = title_bar;
             app.set_startup_update_check(checks_for_updates_at_start(control));
-            if let Some(port) = control {
-                app.control = Some(control_server::start(port, cc.egui_ctx.clone(), confined));
+            if let Some(port) = control
+                && let Some((requests, listening)) = start_control_server(port, &cc.egui_ctx)
+            {
+                app.control = Some(craft::automation::ControlChannel::new(requests));
+                app.control_server = Some(listening);
+                app.control_confined = confined;
             }
             if let Some(dir) = agents_dir {
                 app.agents = Some(agents(&cc.egui_ctx, dir, control));
             }
             if previous_nightly_unclean || session_health_warning {
-                use texturecraft_ui_egui::i18n::tr;
-                app.banner = Some(if previous_nightly_unclean {
-                    tr("The previous TextureCraft Nightly session did not finish normally. No diagnostics have been sent.")
-                } else {
-                    tr("TextureCraft Nightly could not record session health in its profile; abnormal-exit detection is unavailable.")
-                });
+                app.banner = Some(if previous_nightly_unclean { Banner::NightlyUnclean } else { Banner::NightlyHealth });
                 notice_shown_in_window.store(previous_nightly_unclean, std::sync::atomic::Ordering::Relaxed);
             }
-            Ok(Box::new(Shell { app, window_frame: frame_guard, exit_hook: Some(Box::new(finish_at_exit)) }))
+            Ok(Box::new(Shell { app, exit_hook: Some(Box::new(finish_at_exit)) }))
         }),
     );
 
@@ -765,14 +789,15 @@ mod tests {
         harness.output().viewport_output.get(&egui::ViewportId::ROOT).map(|viewport| viewport.commands.clone()).unwrap_or_default()
     }
 
-    /// Holding the fill's preview square in the window holds the system's pointer: put back to the press point every frame, or locked where the system locks it
+    /// Holding the fill's preview square in the window holds the system's pointer: put back to the press point every frame, or locked where the system
+    /// locks it. The pad asks the framework for the hold; the window's commands are where the user sees it.
     #[test]
     fn the_window_holds_the_pointer_while_the_preview_square_is_held() {
         let session = Session::new_project("Hold", texturecraft_engine::geom::primitives::sphere(1.0, 48, 24), "builtin:sphere", None, 128).unwrap();
         let builder = egui_kittest::Harness::builder()
             .with_size(egui::vec2(DEFAULT_SIZE[0], DEFAULT_SIZE[1]))
             .with_context_setup(texturecraft_ui_egui::framework::install_headless);
-        let mut harness = builder.build_eframe(|cc| Shell { app: TextureCraftApp::new(cc, session), window_frame: None, exit_hook: None });
+        let mut harness = builder.build_eframe(|cc| Shell { app: TextureCraftApp::new(cc, session), exit_hook: None });
         harness.run_steps(4);
         let layer = harness.state_mut().app.run("layer.add.fill", serde_json::json!({})).unwrap()["layer"].clone();
         harness.state_mut().app.run("layer.fill.projection", serde_json::json!({"layer": layer, "projection": "triplanar"})).unwrap();
