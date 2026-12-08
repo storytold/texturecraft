@@ -8,6 +8,7 @@ use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
 use craft::ui::sections::Section;
 use craft::ui::style::DataChannel;
+use craft::ui::value_drag::SliderFill;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, CompareOp, CompareSource, Layer, LayerId};
@@ -65,16 +66,16 @@ pub(crate) fn compare_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: 
             });
 
             if sides.contains(&CompareSource::Constant)
-                && let Some((value, merge)) = slider_row(ui, tr("Constant"), constant, 0.0..=1.0, ROW_DECIMALS)
+                && let Some((value, merge)) = slider_row(ui, tr("Constant"), constant, 0.0..=1.0, ROW_DECIMALS, SliderFill::Start)
             {
                 edits.push(json!({"effect": id, "value": value, "merge": merge}));
             }
             if op == CompareOp::WithinTolerance
-                && let Some((value, merge)) = slider_row(ui, tr("Tolerance"), tolerance, 0.0..=1.0, ROW_DECIMALS)
+                && let Some((value, merge)) = slider_row(ui, tr("Tolerance"), tolerance, 0.0..=1.0, ROW_DECIMALS, SliderFill::Start)
             {
                 edits.push(json!({"effect": id, "tolerance": value, "merge": merge}));
             }
-            if let Some((value, merge)) = slider_row(ui, tr("Hardness"), hardness, 0.0..=1.0, ROW_DECIMALS) {
+            if let Some((value, merge)) = slider_row(ui, tr("Hardness"), hardness, 0.0..=1.0, ROW_DECIMALS, SliderFill::Start) {
                 edits.push(json!({"effect": id, "hardness": value, "merge": merge}));
             }
         });

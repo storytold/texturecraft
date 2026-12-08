@@ -61,7 +61,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     // The binding and the body both need the app: the open state goes through a local and is written back after
     let mut open = open;
     let outside = if app.screen_pick.armed().is_some() { Outside::Keep } else { Outside::Absorb };
-    let tokens = Env::of(ui).tokens;
+    let tokens = Env::of(ui).tokens.clone();
     let column = tokens.size.dock.column;
     let _ = Popover::new(tr("Properties"), Bind::bound(&mut open))
         .at_point(at)

@@ -30,9 +30,16 @@ pub(crate) struct PillCaption {
 }
 
 /// One filling toggle per entry of `names`, each on as `on` says (off past its end), across the panel's full width.
-/// `label` only names the strip; a `caption` shows over it instead, with its note. The pill activated this pass, with
-/// Alt as its solo flag; the host runs the command
-pub(crate) fn channel_pills(ui: &mut Ui, label: impl Into<Label>, names: &[Label], on: &[bool], caption: Option<PillCaption>) -> Option<PillPick> {
+/// `label` only names the strip; a `caption` shows over it instead, with its note. Each pill shows `hint` on hover.
+/// The pill activated this pass, with Alt as its solo flag; the host runs the command
+pub(crate) fn channel_pills(
+    ui: &mut Ui,
+    label: impl Into<Label>,
+    names: &[Label],
+    on: &[bool],
+    caption: Option<PillCaption>,
+    hint: Option<Label>,
+) -> Option<PillPick> {
     let field = match caption {
         Some(PillCaption { text, note }) => {
             let field = Field::new(text).layout(FieldLayout::Above);
@@ -50,7 +57,11 @@ pub(crate) fn channel_pills(ui: &mut Ui, label: impl Into<Label>, names: &[Label
                 let mut picked = None;
                 for (index, name) in names.iter().enumerate() {
                     let state = on.get(index).copied().unwrap_or(false);
-                    let pill = ToggleButton::new(name.clone(), Bind::given(state)).sizing(Sizing::FillWidth).show(ui);
+                    let mut pill = ToggleButton::new(name.clone(), Bind::given(state)).sizing(Sizing::FillWidth);
+                    if let Some(hint) = &hint {
+                        pill = pill.tooltip(hint.clone());
+                    }
+                    let pill = pill.show(ui);
                     if pill.clicks > 0 {
                         picked = Some(PillPick { index, solo: pill.mods.alt });
                     }

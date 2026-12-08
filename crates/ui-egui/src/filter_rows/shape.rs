@@ -91,9 +91,8 @@ pub(crate) fn pictured_choice<T: Copy + PartialEq + Value + 'static>(
     let label = Label::from(tr(label).to_owned());
     let mut picked = None;
     Field::new(label.clone()).show(ui, |ui, _| {
-        let shown = Select::new(label.clone(), Bind::given(current), &entries)
-            .picture(move |value: &T, cx: &ContentPainterCx, rect: Rect| paint(*value, cx, rect))
-            .show(ui);
+        let shown =
+            Select::new(label.clone(), Bind::given(current), &entries).picture(|value: &T, cx: &ContentPainterCx, rect: Rect| paint(*value, cx, rect)).show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != current) {
             picked = Some(value);
         }
@@ -212,7 +211,7 @@ pub(crate) fn intensity_row(ui: &mut Ui, edit: &mut FilterEdit<'_>, key: &str, v
     let entries: Vec<Entry<u16>> = Filter::DIVIDERS.iter().map(|&divider| Entry::new(divider, format!("÷{divider}"))).collect();
     let mut picked = None;
     let field = Field::new(tr("Intensity").to_owned()).trailing(|ui, _| {
-        let shown = Select::new(Label::from(tr("Divider").to_owned()), Bind::given(divider), &entries).number_cell(true).show(ui);
+        let shown = Select::new(Label::from(tr("Divider").to_owned()), Bind::given(divider), &entries).number_cell().show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != divider) {
             picked = Some(value);
         }
@@ -329,8 +328,12 @@ fn slope_blending_picture(cx: &ContentPainterCx, rect: Rect, blending: SlopeBlen
                 );
             }
         }
-        SlopeBlending::Min => painter.rect_filled(bar(MIN_BAR.0, MIN_BAR.1), 0, ink),
-        SlopeBlending::Max => painter.rect_filled(bar(MAX_BAR.0, MAX_BAR.1), 0, ink),
+        SlopeBlending::Min => {
+            painter.rect_filled(bar(MIN_BAR.0, MIN_BAR.1), 0, ink);
+        }
+        SlopeBlending::Max => {
+            painter.rect_filled(bar(MAX_BAR.0, MAX_BAR.1), 0, ink);
+        }
     }
 
     // A hairline: one device pixel wide

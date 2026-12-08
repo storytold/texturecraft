@@ -10,7 +10,6 @@ use texturecraft_engine::filter_lib::{
 };
 use texturecraft_engine::paint::FULL_TURN_DEGREES;
 
-// PLAN: assumed `card(ui, title, body)` in `mod.rs` (a foldable `GroupBox`, L-146 #19) and `slider_row` taking a `SliderFill` as its last argument (L-146 #22)
 use super::{ChoiceLook, FilterEdit, angle_row, card, choice_row, slider_row, toggle_row};
 use crate::color_bar::color_bar;
 use crate::i18n::tr;
@@ -65,7 +64,7 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
     let Filter::BakedLighting { azimuth, elevation, light, ambient, occlusion, stylized } = filter else { return };
     let lighting = stylized.as_deref().unwrap_or(&StylizedLighting::PLAIN);
 
-    card(ui, "Sun", |ui| {
+    card(ui, "Sun", true, |ui| {
         if let Some((value, merge)) = slider_row(ui, tr("Sun Intensity"), *light, 0.0..=SUN_INTENSITY_MAX, 2, SliderFill::Start) {
             edit.set("light", json!(value), merge);
         }
@@ -78,7 +77,7 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
         edit.color(ui, "sunColor", tr("Sun Color"), lighting.sun_color);
     });
 
-    card(ui, "Sky", |ui| {
+    card(ui, "Sky", true, |ui| {
         if let Some((value, merge)) = slider_row(ui, tr("Sky Intensity"), *ambient, 0.0..=SKY_INTENSITY_SLIDER_MAX, 2, SliderFill::Start) {
             edit.set("ambient", json!(value), merge);
         }
@@ -92,10 +91,10 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
     });
 
     for (key, title, extra) in [("light1", "Light 1", lighting.lights[0]), ("light2", "Light 2", lighting.lights[1])] {
-        card(ui, title, |ui| extra_light(ui, edit, key, extra));
+        card(ui, title, true, |ui| extra_light(ui, edit, key, extra));
     }
 
-    card(ui, "Occlusion and cavity", |ui| {
+    card(ui, "Occlusion and cavity", true, |ui| {
         let rows = [
             ("occlusion", "Diffuse AO", *occlusion, 1.0),
             ("diffuseCavity", "Diffuse Cavity", lighting.diffuse_cavity, 1.0),
@@ -112,7 +111,7 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
         }
     });
 
-    card(ui, "Material", |ui| {
+    card(ui, "Material", true, |ui| {
         let input = |glossiness: bool| if glossiness { tr("Specular / Glossiness") } else { tr("Metal / Roughness") };
         if let Some(glossiness) = choice_row(ui, tr("Input"), ChoiceLook::Select, &[false, true], lighting.specular_glossiness, input) {
             edit.set("input", json!(if glossiness { "specularGlossiness" } else { "metalRoughness" }), false);
@@ -127,7 +126,7 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
         }
     });
 
-    card(ui, "Normal details", |ui| {
+    card(ui, "Normal details", true, |ui| {
         let details = |mesh_only: bool| if mesh_only { tr("Mesh only") } else { tr("Mesh + Height + Normal") };
         if let Some(mesh_only) = choice_row(ui, tr("Normal Details Type"), ChoiceLook::Select, &[true, false], lighting.mesh_only, details) {
             edit.set("normalDetails", json!(if mesh_only { "mesh" } else { "meshHeightNormal" }), false);
@@ -151,7 +150,7 @@ fn extra_light(ui: &mut Ui, edit: &mut FilterEdit<'_>, key: &str, light: Directi
     if let Some((value, merge)) = slider_row(ui, tr("Intensity"), light.intensity, 0.0..=MAX_LIGHT_INTENSITY, 2, SliderFill::Start) {
         edit.set(key, json!({ "intensity": value }), merge);
     }
-    if let Some((rgb, merge)) = color_bar(edit.app, ui, tr("Color"), light.color, ColorPopoverKind::Window) {
-        edit.set(key, json!({ "color": rgb }), merge);
+    if let Some(changed) = color_bar(edit.app, ui, tr("Color"), None, light.color, ColorPopoverKind::Window) {
+        edit.set(key, json!({ "color": changed.color }), changed.merge);
     }
 }

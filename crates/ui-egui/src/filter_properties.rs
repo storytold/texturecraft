@@ -71,7 +71,7 @@ fn pills(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId) {
     let channels = app.session.doc.project.texture_set(app.session.ts()).map(|texture_set| texture_set.channel_list()).unwrap_or_default();
     let names: Vec<Label> = channels.iter().map(|channel| Label::from(tr(pill_name(*channel)))).collect();
     let on: Vec<bool> = channels.iter().map(|channel| !off.contains(channel)).collect();
-    let Some(PillPick { index, solo }) = channel_pills(ui, tr("Channels"), &names, &on, None) else { return };
+    let Some(PillPick { index, solo }) = channel_pills(ui, tr("Channels"), &names, &on, None, None) else { return };
     let Some(clicked) = channels.get(index) else { return };
 
     let switched: serde_json::Map<String, Value> = if solo {

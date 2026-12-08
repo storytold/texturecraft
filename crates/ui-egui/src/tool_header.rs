@@ -99,17 +99,14 @@ fn smudge_section(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.run("tool.brush", json!({"smudgeStrength": percent}));
     }
 
-    // PLAN: assumed `tool_channel_pills::show(app, ui, label, caption: Option<Label>, description: Option<Label>) -> Vec<Channel>` (decision 11, tools-w4)
-    crate::tool_channel_pills::show(
-        app,
-        ui,
-        tr("Channels"),
-        Some(tr("Channels dragged").into()),
-        Some(
+    let caption = crate::channel_pills::PillCaption {
+        text: tr("Channels dragged").into(),
+        note: Some(
             tr("These are the brush's material channels, the same ones Paint writes and the Material tab shows. A channel the selected layer does not have is skipped.")
                 .into(),
         ),
-    );
+    };
+    crate::tool_channel_pills::show(app, ui, tr("Channels"), Some(caption));
 }
 
 /// The path's controls and how to draw it

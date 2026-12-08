@@ -153,15 +153,11 @@ pub(crate) fn symmetry_section(
 fn radial_rows(ui: &mut Ui, symmetry: &FillSymmetry) -> Vec<Value> {
     let axis = AXIS_HUES.get(symmetry.axis_index()).copied().unwrap_or(DataChannel::Red);
     let shown = *symmetry;
-    let picture = Picture::painter(tr("Radial copies"), ThumbAspect::SQUARE, move |cx, rect| ring_picture(cx, rect, &shown, axis)).revision(Revision::of(&(
-        symmetry.copies(),
-        symmetry.span.to_bits(),
-        symmetry.axis_index(),
-    )));
+    let revision = Revision::of(&(symmetry.copies(), symmetry.span.to_bits(), symmetry.axis_index()));
 
     let mut edits = Vec::new();
     Row::new().show(ui, |ui, _| {
-        picture.show(ui);
+        Picture::painter(tr("Radial copies"), ThumbAspect::SQUARE, move |cx, rect| ring_picture(cx, rect, &shown, axis)).revision(revision).show(ui);
         Stack::new().show(ui, |ui, _| {
             // The count is whole: its slider steps by one copy, so a drag that stays on the stored count is no edit
             if let Some((count, merge)) = whole_slider_typed(ui, tr("Count"), symmetry.copies() as f32, COUNT_TRACK, COUNT_TYPED) {

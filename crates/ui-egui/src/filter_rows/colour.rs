@@ -1,6 +1,6 @@
 //! The colour filters' rows: Color Balance, Color Correct and HSL.
 
-use craft_ui::contract::SideLabel;
+use craft_ui::contract::{Show as _, SideLabel};
 use craft_ui::display::Text;
 use craft_ui::form::Field;
 use craft_ui::style::DataChannel;
@@ -9,7 +9,6 @@ use egui::{TextStyle, TextWrapMode, Ui, WidgetText};
 use serde_json::json;
 use texturecraft_engine::core::Filter;
 
-// PLAN: assumed `card(ui, title, body)` in `mod.rs` (a foldable `GroupBox`, L-146 #19) and `slider_in` / `slider_row` taking a `SliderFill` as their last argument (L-146 #22)
 use super::{ChoiceLook, FilterEdit, card, choice_row, slider_in, slider_row};
 use crate::i18n::tr;
 
@@ -49,13 +48,13 @@ fn color_balance(ui: &mut Ui, edit: &mut FilterEdit<'_>, tones: [&[f32; 3]; 3]) 
     // Every row reserves the widest right-hand word, so the three tracks are equally long
     let widest = BALANCE_ENDS.iter().map(|(_, _, right, _)| word_width(ui, tr(right))).fold(0.0, f32::max);
     for ((name, key), values) in [HIGHLIGHTS, MIDTONES, SHADOWS].into_iter().zip(tones) {
-        card(ui, name, |ui| {
+        card(ui, name, true, |ui| {
             let mut balance = *values;
             let mut sent = None;
             for (component, (left, left_channel, right, right_channel)) in balance.iter_mut().zip(BALANCE_ENDS) {
                 let field = Field::new(tr(left).to_owned()).side(SideLabel::new().hue(left_channel)).trailing(move |ui, _| {
                     ui.set_min_width(widest);
-                    Text::new(tr(right).to_owned()).hue(right_channel).show(ui);
+                    Text::new(tr(right).to_owned()).hue(right_channel.into()).show(ui);
                 });
                 if let Some((value, merge)) = slider_in(ui, field, *component, -1.0..=1.0, 2, SliderFill::From(0.0)) {
                     *component = value;
@@ -72,7 +71,7 @@ fn color_balance(ui: &mut Ui, edit: &mut FilterEdit<'_>, tones: [&[f32; 3]; 3]) 
 /// A card per tone (Shadows, Midtones, Highlights), each with Contrast, Luminosity and Saturation
 fn color_correct(ui: &mut Ui, edit: &mut FilterEdit<'_>, tones: [&[f32; 3]; 3]) {
     for ((name, key), values) in [SHADOWS, MIDTONES, HIGHLIGHTS].into_iter().zip(tones) {
-        card(ui, name, |ui| {
+        card(ui, name, true, |ui| {
             let mut tone = *values;
             let mut sent = None;
             let rows = [

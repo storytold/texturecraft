@@ -130,7 +130,7 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
 
 /// A 0..=1 slider that sends `key` to `effect.set`
 fn slider(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, key: &str, label: &str, value: f32) {
-    let out = SliderField::new(label, Bind::given(f64::from(value)), 0.0..=1.0).step(0.01).show(ui);
+    let out = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), 0.0..=1.0).step(0.01).show(ui);
     for (value, merge) in merged_edits(&out.edit.events) {
         app.run("effect.set", json!({"effect": id, (key): value, "merge": merge}));
     }

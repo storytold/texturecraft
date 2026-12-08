@@ -120,7 +120,7 @@ fn point_row(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, point: &mut [f
     let armed = app.generator_point_pick == Some(pick);
     let mut edit = None;
     let mut toggled = false;
-    Field::new(label).show(ui, |ui, _| {
+    Field::new(label.to_owned()).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
             let axes = [("X", DataChannel::Red), ("Y", DataChannel::Green), ("Z", DataChannel::Blue)];
             for ((letter, channel), coordinate) in axes.into_iter().zip(point.iter_mut()) {
@@ -260,7 +260,7 @@ fn random_color_rows(ui: &mut Ui, shown: UvRandomColorParameters) -> KindEdit {
     let count = used.len();
     let stops = GradientStops::new(used.iter().zip(&places).map(|(color, place)| ColorStop::new(*place, Srgba::from_linear_rgb(*color))).collect());
     let output = GradientEditor::new(tr("Custom Gradient"), Bind::given(stops.clone())).rules(StopRules::new(StopRows::ColorOnly).stops(count, count)).show(ui);
-    if let Some((next, merge)) = last_edit(&output.events) {
+    if let Some((next, merge)) = last_edit(&output.edit.events) {
         let mut params = json!({});
         let mut recoloured = false;
         let mut moved = places.clone();
@@ -308,9 +308,9 @@ fn gradient_places(random: &UvRandomColorParameters, used: &[f32]) -> Json {
 
 /// One colour bar of a UV Checker: the bar's edit; the bar routes its own screen pick
 fn checker_color(app: &mut TextureCraftApp, ui: &mut Ui, label: &'static str, value: &mut [f32; 3]) -> Option<bool> {
-    let (picked, merge) = color_bar(app, ui, label, *value, ColorPopoverKind::Hanging)?;
-    *value = picked;
-    Some(merge)
+    let changed = color_bar(app, ui, label, None, *value, ColorPopoverKind::Hanging)?;
+    *value = changed.color;
+    Some(changed.merge)
 }
 
 /// UV Checker: its color mode with the uniform color, Checker Grid Tile, Checker Grid Opacity and UV Borders Width beside the preview, then UV Borders Color
