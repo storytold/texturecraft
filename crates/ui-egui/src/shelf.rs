@@ -224,7 +224,7 @@ struct GridInput<'a> {
 /// The panel: breadcrumb, search, type row, the side panes with the grid, and the footer
 fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
     crate::shelf_library::scan_library(app);
-    let matcher = text_matcher(Env::of(ui).folder(), &query.filter);
+    let matcher = text_matcher(&Env::of(ui).folder(), &query.filter);
     let all_entries = ShelfEntry::all(app);
     let paths = crate::shelf_folders::with_every_library(crate::shelf_folders::paths(&all_entries));
 
@@ -428,7 +428,9 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
                 },
             ),
         );
-        let state = PresetState { view, zoom, toggled: Default::default(), filter: String::new() };
+        let mut state = PresetState::new();
+        state.view = view;
+        state.zoom = zoom;
         PresetBrowser::new(tr("Asset library"), Bind::given(state), &source)
             .toolbar(false)
             .search(false)
