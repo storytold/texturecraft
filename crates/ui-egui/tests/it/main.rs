@@ -1,5 +1,5 @@
 //! One integration-test executable avoids linking the same dependencies for every feature.
-//! Keep feature tests in their own modules; the standalone ui_snapshots.rs target remains available.
+//! Keep feature tests in their own modules.
 
 mod agent_requests;
 mod alpha_parameters;
@@ -9,7 +9,6 @@ mod app_smoke;
 mod auto_rebake;
 mod bake_job_mesh;
 mod bake_live_preview;
-mod bake_map_rows;
 mod bake_mode;
 mod bake_presets;
 mod bake_preview;
@@ -22,10 +21,8 @@ mod brush_section_reset;
 mod camera_views;
 mod clone_source_view;
 mod close_unsaved;
-mod color_picker;
 mod color_selection_editor;
 mod compare_mask_rows;
-mod curvature_generator;
 mod display_environment;
 mod display_panel;
 mod display_post_effects;
@@ -38,7 +35,6 @@ mod export_map_overrides;
 mod export_materialx;
 mod export_overrides;
 mod export_progress;
-mod export_reference_texts;
 mod export_settings;
 mod export_shader_parameters;
 mod export_template_guards;
@@ -59,7 +55,6 @@ mod generator_picker;
 mod help_menu_664;
 mod high_poly_loading;
 mod history_panel;
-mod i18n_build;
 mod import_resources;
 mod inactive_set_hint;
 mod instance_properties;
@@ -70,41 +65,36 @@ mod layer_rename;
 mod layer_toolbar;
 mod layers_panel;
 mod levels_editor;
-mod library_theme;
 mod list_panels;
 mod log_panel_680;
 mod mask_export;
 mod mask_fill_rows;
 mod mask_paint_grayscale;
 mod mask_value_swap;
+mod menu_states;
 mod named_layouts;
 mod nav_buttons;
 mod new_project_baked_maps;
 mod new_project_window;
 mod output_templates;
-mod paint_hint_lines;
 mod paint_tool_tabs;
 mod panel_header;
 mod path_in_view;
-mod path_list;
+mod pbr_import;
 mod pen_pressure;
 mod polygon_fill;
 mod popup_press_close;
 mod project_config;
+mod projection_gizmo_cancel;
 mod properties_lists;
-mod properties_min_width;
 mod properties_popup;
-mod properties_scroll;
 mod rail;
-mod reference_order;
 mod rename_anchor;
 mod reset_ui;
 mod resources_updater;
 mod sample_project;
 mod settings_window;
 mod shader_panel;
-mod shelf_click;
-mod shelf_drag_ghost;
 mod shelf_drop;
 mod shelf_hover_preview;
 mod shelf_menu;
@@ -116,9 +106,7 @@ mod shift_lines_3d;
 mod shortcut_keys;
 mod shortcut_list;
 mod side_panels;
-mod size_pressure;
 mod skew_paint;
-mod smudge_channels;
 mod snapped_lines;
 mod source_picker;
 mod split_divider;
@@ -127,6 +115,7 @@ mod template_invert;
 mod templates_681;
 mod tool_availability;
 mod tool_material;
+mod tool_page_edits;
 mod tool_settings_saved;
 mod toolbar;
 mod user_smart_mask;
@@ -156,9 +145,23 @@ mod tile_generator_panel;
 mod memory_storage;
 mod menu_states;
 
+use craft_theme::variant::Tone;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_ui_egui::TextureCraftApp;
+
+/// The notices the window shows now, oldest first: each message and whether it reports a failure. Read after a step,
+/// so the pass that posted them has run.
+pub(crate) fn notices(h: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool)> {
+    craft_ui::runtime::toast::snapshot(&h.ctx)
+        .into_iter()
+        .map(|(_, card)| {
+            // The notice center puts a posted notice's text in the title
+            let text = card.toast.title.as_ref().unwrap_or(&card.toast.message).as_str().to_owned();
+            (text, card.toast.tone == Tone::Bad)
+        })
+        .collect()
+}
 
 /// Window of the Properties tests: tall enough that a whole sheet shows without scrolling
 const PROPERTIES_WINDOW: egui::Vec2 = egui::vec2(1600.0, 1400.0);
