@@ -20,7 +20,11 @@ impl Drop for TempFolder {
 
 fn notices(harness: &Harness<'_, TextureCraftApp>) -> usize {
     // Other loaders name the broken data folder too: only the autosave's own notice counts
-    harness.state().toasts.iter().filter(|toast| toast.text.starts_with("Autosave to ") && toast.text.contains("autosave-notice")).count()
+    let autosave = |text: &str| text.starts_with("Autosave to ") && text.contains("autosave-notice");
+    craft_ui::runtime::toast::snapshot(&harness.ctx)
+        .iter()
+        .filter(|(_, card)| autosave(card.toast.message.as_str()) || card.toast.title.as_ref().is_some_and(|title| autosave(title.as_str())))
+        .count()
 }
 
 /// Run frames until `done`, giving the autosave worker real time to finish.
