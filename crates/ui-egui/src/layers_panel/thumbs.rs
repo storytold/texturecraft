@@ -4,10 +4,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use craft::layers::ui::thumbs::{LayerThumb, LayerThumbKind};
+use craft::ui::primitives::ContentPainterCx;
 use craft::ui::primitives::textures::{
     CachedTexture, LoadFailure, LoadedPicture, Priority, Revision, TextureLedger, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
 };
-use egui::{ColorImage, Context};
+use egui::{ColorImage, Context, Rect};
 use texturecraft_engine::compose::ThumbTarget;
 use texturecraft_engine::compose::cache_budget::LedgerShare;
 
@@ -116,10 +117,10 @@ pub(crate) fn begin_frame(app: &mut TextureCraftApp, ctx: &Context, user_active:
     app.layer_thumbs.hold(user_active || app.session.stroke_active());
 }
 
-/// [`picture`] at the size of the rect it is painted into (its longest side), for a caller that
-/// knows its rect before it asks.
-pub(crate) fn picture_in(app: &TextureCraftApp, ctx: &Context, key: LayerThumb<LayerKey>, rect: egui::Rect) -> Option<CachedTexture> {
-    picture(app, ctx, key, rect.size().max_elem())
+/// Paints the picture of `key` fitted into `rect`, asked at the rect's own size; false while
+/// nothing has arrived, and the caller paints its own tile.
+pub(crate) fn paint(app: &TextureCraftApp, cx: &ContentPainterCx<'_>, rect: Rect, key: &LayerThumb<LayerKey>) -> bool {
+    app.layer_thumbs.paint_cell(cx, rect, &LayerPictures::new(app), key, None)
 }
 
 /// The picture of `key` at `side` points, rendering or queuing it when its revision has none yet;

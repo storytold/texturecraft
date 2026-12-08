@@ -1,25 +1,27 @@
 //! The shelf's side panes left of the grid, toggled from the footer: saved searches and the folder tree
 
-use craft_behavior::dock::SplitSize;
+use craft::behavior::Selection;
+use craft::ui::docking::tree::FrameRules;
 use craft_behavior::cursor::IconId;
+use craft_behavior::dock::SplitSize;
 use craft_behavior::flow::Axis;
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, Props as _, Selection, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits};
-use craft_ui::docking::{FrameRules, SplitArea};
+use craft_ui::contract::CollectionEvent;
+use craft_ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits};
+use craft_ui::docking::SplitArea;
 use craft_ui::layout_components::Stack;
 use craft_ui::list::{List, ListRow};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::sections::{HeaderStrength, Section};
-use craft_ui::contract::CollectionEvent;
 use egui::{Ui, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
+use crate::project_form::NOT_AVAILABLE;
 use crate::saved_search::SavedSearch;
 use crate::shelf::TABS;
 use crate::shelf_query::ShelfQuery;
-use crate::unavailable::NOT_AVAILABLE;
 
 // PLAN: assumed module paths `craft_ui::{buttons, list, menu, sections, docking}` and that `CollectionResponse` reports the row whose context menu is open as `menu: Option<K>`; assumed `SizeLimits` and `Selection`/`SelectMode`/`CollectionEvent` are exported from `craft_ui::contract`.
 
@@ -81,9 +83,9 @@ pub(crate) fn show(
     let mut grid = Some(grid);
     let size = SplitSize::Ratio(app.ui.shelf_panes_share);
     // The rules read nothing that changes: their revision is fixed.
-    let area = SplitArea::pair(tr("Assets panes"), Axis::X, (Side::Column, Side::Grid), size, rules, 0).divider_label(tr("Resize Assets filter panes and grid")).show(
-        ui,
-        |ui, body| {
+    let area = SplitArea::pair(tr("Assets panes"), Axis::X, (Side::Column, Side::Grid), size, rules, 0)
+        .divider_label(tr("Resize Assets filter panes and grid"))
+        .show(ui, |ui, body| {
             for (side, rect) in body.group_frames::<Side>() {
                 Stack::new().show_at(ui, rect, |ui, _| match side {
                     Side::Column => column(app, ui, query, folders),
@@ -94,8 +96,7 @@ pub(crate) fn show(
                     }
                 });
             }
-        },
-    );
+        });
     for event in area.output.pair_size() {
         if let Some(SplitSize::Ratio(share)) = event.value() {
             app.ui.shelf_panes_share = *share;
@@ -118,14 +119,16 @@ fn column(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery, folder
     let limits = |_: &Pane| SizeLimits::at_least(vec2(0.0, PANE_MIN_HEIGHT_POINTS));
     let rules = FrameRules::new(&limits);
     let size = SplitSize::Ratio(app.ui.shelf_panes_split);
-    let area = SplitArea::pair(tr("Assets filter panes"), Axis::Y, (Pane::Saved, Pane::Path), size, rules, 0).divider_label(tr("Resize Assets filter panes")).show(ui, |ui, body| {
-        for (pane, rect) in body.group_frames::<Pane>() {
-            Stack::new().show_at(ui, rect, |ui, _| match pane {
-                Pane::Saved => saved_searches(app, ui, query),
-                Pane::Path => filter_by_path(app, ui, query, folders),
-            });
-        }
-    });
+    let area = SplitArea::pair(tr("Assets filter panes"), Axis::Y, (Pane::Saved, Pane::Path), size, rules, 0)
+        .divider_label(tr("Resize Assets filter panes"))
+        .show(ui, |ui, body| {
+            for (pane, rect) in body.group_frames::<Pane>() {
+                Stack::new().show_at(ui, rect, |ui, _| match pane {
+                    Pane::Saved => saved_searches(app, ui, query),
+                    Pane::Path => filter_by_path(app, ui, query, folders),
+                });
+            }
+        });
     for event in area.output.pair_size() {
         if let Some(SplitSize::Ratio(share)) = event.value() {
             app.ui.shelf_panes_split = *share;
@@ -172,11 +175,10 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
             let current = if query.path.is_empty() { PathKey::All } else { PathKey::Folder(query.path.clone()) };
             let selection = Selection::new(vec![current.clone()], Some(current.clone()), Some(current));
             let depth_of = |path: &Vec<String>| folder_rows.iter().find(|(shown, _)| shown == path).map_or(0, |(_, depth)| *depth);
-            let out = List::new(tr("Library folders"))
-                .select(SelectMode::Single)
-                .allow_empty(true)
-                .selection(Bind::given(selection))
-                .show_items(ui, &order, &mut |key, item| {
+            let out = List::new(tr("Library folders")).select(SelectMode::Single).allow_empty(true).selection(Bind::given(selection)).show_items(
+                ui,
+                &order,
+                &mut |key, item| {
                     let row = match key {
                         PathKey::All => ListRow::new(tr("All libraries")),
                         PathKey::Folder(path) => {
@@ -186,7 +188,8 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
                         PathKey::Font(index) => ListRow::new(tr(FONT_LIBRARIES[*index])).enabled(false).description(tr(NOT_AVAILABLE)),
                     };
                     row.cells(item.cells()).state(item.row.clone())
-                });
+                },
+            );
             for event in out.events {
                 if let CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) = event {
                     match key {
@@ -245,11 +248,10 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
             order.extend((0..UNAVAILABLE_SEARCHES.len()).map(SearchKey::Unavailable));
             order.extend((0..names.len()).map(SearchKey::Saved));
             let selection = Selection::new(current.into_iter().collect(), current, current);
-            let out = List::new(tr("Saved searches"))
-                .select(SelectMode::Single)
-                .allow_empty(true)
-                .selection(Bind::given(selection))
-                .show_items(ui, &order, &mut |key, item| {
+            let out = List::new(tr("Saved searches")).select(SelectMode::Single).allow_empty(true).selection(Bind::given(selection)).show_items(
+                ui,
+                &order,
+                &mut |key, item| {
                     let row = match key {
                         SearchKey::All => ListRow::new(tr("All")),
                         SearchKey::Favorites => ListRow::new(tr(FAVORITES)),
@@ -257,7 +259,8 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
                         SearchKey::Saved(index) => ListRow::new(names[*index].as_str()),
                     };
                     row.cells(item.cells()).state(item.row.clone())
-                });
+                },
+            );
             for event in out.events {
                 if let CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) = event {
                     picked = Some(key);

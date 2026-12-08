@@ -1,6 +1,6 @@
 //! The History panel: one row per undo step, the current one marked, a click goes back or forward to it
 
-use craft_ui::patterns::{HistoryEvent, HistoryKey, HistoryPanel, HistoryRow};
+use craft::ui::patterns::panels::{HistoryEvent, HistoryKey, HistoryPanel, HistoryRow};
 use egui::Ui;
 use serde_json::json;
 

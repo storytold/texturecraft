@@ -368,8 +368,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
             app.ui.windows.settings = true;
             app.ui.windows.settings_state.selected = crate::settings_window::SettingsPage::Shortcuts.id().into();
             if let Some(draft) = &mut app.ui.windows.settings_draft {
-                // PLAN: assumed chrome-w7's `crate::shortcuts_page::open_on(draft: &mut SettingsDraft)` (ch.A8 names no module)
-                crate::shortcuts_page::open_on(draft);
+                crate::settings_window::shortcuts_page::open_on(draft);
             }
         }
         "ui.about" => crate::windows::open_about(app),
@@ -547,7 +546,7 @@ pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut B
 pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: Vec<Fired>) {
     // The shortcut recorder takes the keys while it records: a key it took never runs a command, now or later. The runtime
     // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
-    let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::shortcuts_page::recording);
+    let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
     let fired = fired.into_iter().filter(|fired| {
         fired.target.is_none()
             && matches!(fired.phase, FirePhase::Press | FirePhase::Repeat)
@@ -579,7 +578,8 @@ fn run_fired_command(app: &mut TextureCraftApp, ctx: &egui::Context, fired: &Fir
         "edit.cut" => run_shortcut(app, ctx, "layer.cut"),
         "edit.paste" => run_shortcut(app, ctx, "layer.paste"),
         "edit.delete" => run_shortcut(app, ctx, "layer.remove"),
-        RECENT_OPEN => {
+        RECENT_OPEN =>
+        {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(path) = fired.command.params.get("path").and_then(Value::as_str) {
                 crate::windows::open_path(app, path);
@@ -619,7 +619,6 @@ pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if !crate::framework::take_window_cancel(ctx) {
         return;
     }
-
 
     match rung {
         EscapeRung::PointPick => app.generator_point_pick = None,

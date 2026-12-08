@@ -6,8 +6,8 @@ use craft_ui::contract::{Bind, Entry, Show as _};
 use egui::Ui;
 
 use crate::i18n::{n_, tr};
+use crate::project_form::NOT_AVAILABLE;
 use crate::shelf::{TABS, Tab};
-use crate::unavailable::NOT_AVAILABLE;
 
 // PLAN: assumed `IconId::new(glyph)` names the phosphor glyphs `TABS` carries (the app's icon set registers them by glyph), and the module paths `craft_ui::choice` / `craft_ui::contract` as `automation/src/ui/agents/mod.rs` imports them.
 

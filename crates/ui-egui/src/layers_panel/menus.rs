@@ -1,11 +1,12 @@
 //! The menus of the Layers panel: the Add effect and Add mask items, and the row, thumbnail, effect-row and empty-slot
 //! menus as `LayersPanel::row_menu` rows with the pick run after the panel has shown.
 
+use craft::layers::ui::panel::MenuTarget;
+use craft::layers::ui::tree::{LayerPart, LayerRowKey, SubRowGroup};
 use craft_behavior::IconId;
-use craft_ui::contract::Entry;
-use craft_ui::layers::{LayerPart, LayerRowKey, MenuTarget, SubRowGroup};
-use craft_ui::menu::MenuRow;
 use craft_theme::Srgba;
+use craft_ui::contract::Entry;
+use craft_ui::menu::MenuRow;
 use egui::{Context, Pos2, Rect};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, ChannelBlend, Effect, EffectKind, Layer, LayerId};
@@ -118,9 +119,7 @@ pub(crate) fn effect_icon(kind: &EffectKind) -> IconId {
 /// without a layer).
 pub(crate) fn effect_items(app: &TextureCraftApp, layer: Option<&Layer>, content_thumbnail: bool, force_mask: bool) -> Vec<AddItem> {
     let content = !force_mask
-        && layer.is_some_and(|layer| {
-            content_thumbnail || (!layer.is_group() && app.session.selected_layer() == Some(layer.id) && super::targets_content(app))
-        });
+        && layer.is_some_and(|layer| content_thumbnail || (!layer.is_group() && app.session.selected_layer() == Some(layer.id) && super::targets_content(app)));
     let target = if content { "content" } else { "mask" };
 
     // Generators, compare masks and colour selections go in masks only
@@ -490,8 +489,10 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
         }
         UI_BLEND_PASTE => {
             if let Some(saved) = app.ui.blend_clipboard.clone() {
-                let channels: serde_json::Map<String, Value> =
-                    saved.iter().map(|(channel, blend)| (channel.id().to_string(), json!({"mode": format!("{:?}", blend.mode), "opacity": blend.opacity}))).collect();
+                let channels: serde_json::Map<String, Value> = saved
+                    .iter()
+                    .map(|(channel, blend)| (channel.id().to_string(), json!({"mode": format!("{:?}", blend.mode), "opacity": blend.opacity})))
+                    .collect();
                 app.run("layer.blending.set", json!({"layer": id.0, "channels": channels}));
             }
         }

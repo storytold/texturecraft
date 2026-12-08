@@ -106,6 +106,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             let model: &LayersModel = &view.model;
             let pictures = thumbs::LayerPictures::new(app);
             let edits: RefCell<Vec<(LayerRowKey<LayerKey>, LayerPropertyEdit)>> = RefCell::new(Vec::new());
+            let modes = blend::modes();
             let mut panel = LayersPanel::new(&view.model)
                 .blend_rows(false)
                 .filter_bar(false)
@@ -118,7 +119,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 .thumbnails(&app.layer_thumbs, &pictures)
                 .takes_drop::<ShelfDrag>(move |drag, layer, position| events::accepts_shelf(model, drag, layer, position))
                 .row_menu(move |target| menus::rows(app, target))
-                .trailing(blend::cell(app), |row, out: BlendPairOutput| {
+                .trailing(blend::cell(app, &modes), |row, out: BlendPairOutput| {
                     edits.borrow_mut().extend(out.events.into_iter().map(|edit| (row.clone(), edit)));
                 });
             if let Some(layer) = view.reveal {

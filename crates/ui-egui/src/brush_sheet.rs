@@ -12,9 +12,7 @@ use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::{ThumbAspect, ThumbSize};
 use craft_ui::menu::MenuItem;
-use craft_ui::patterns::presets::{
-    GroupHeads, PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetSource, PresetState, PresetView,
-};
+use craft_ui::patterns::presets::{GroupHeads, PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetSource, PresetState, PresetView};
 use craft_ui::pickers::Select;
 use craft_ui::popover::Popover;
 use craft_ui::runtime::env::{Env, UnitKind};
@@ -33,7 +31,10 @@ use crate::TextureCraftApp;
 use crate::brush_pictures::{BrushPicture, alignment_picture, dial_ring};
 use crate::fill_pictures::backface_picture;
 use crate::i18n::tr;
-use crate::thumbs::{AppThumbKey, ThumbPlace, text_tint};
+use crate::thumbs::AppThumbKey;
+
+/// The place key of the brush sheet's pictures, apart from the same brush's pictures elsewhere
+const BRUSH_SHEET: &str = "brush-sheet";
 
 /// The alignments in `Select` order: the value, `tool.brush`'s name for it and its label
 const ALIGNMENTS: [(Alignment, &str, &str); 2] = [(Alignment::Tangent, "tangent", "Tangent | Wrap"), (Alignment::Camera, "camera", "Camera")];
@@ -242,9 +243,8 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
             let angle = brush.angle;
             let send = |value: f64| json!({"angle": value});
             Row::new().show(ui, |ui, _| {
-                // PLAN: assumed `BrushPicture::stamp(brush, alpha, tint)`, `AppThumbKey::brush(picture, place)` and `thumbs::{ThumbPlace, text_tint}` (pt.T10, L-146 #29)
                 thumbs
-                    .picture(t("Stamp preview"), AppThumbKey::brush(BrushPicture::stamp(&brush, image.as_ref(), text_tint(ui)), ThumbPlace::BrushSheet))
+                    .picture(t("Stamp preview"), AppThumbKey::brush(BrushPicture::stamp(&brush, image.as_ref(), text_tint(ui)), BRUSH_SHEET))
                     .over(move |cx, rect| dial_ring(cx, rect, angle))
                     .checker(false)
                     .extent(PictureSize::Thumb(ThumbSize::Medium))
@@ -285,7 +285,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
         |ui| {
             // The dab strip on a well; `Fill` takes the strip's height from the picture's own aspect
             Stack::new().surface(SurfaceKind::Well).show(ui, |ui, _| {
-                let strip = |tint| AppThumbKey::brush(BrushPicture::jitter(&brush, image.as_ref(), tint), ThumbPlace::BrushSheet);
+                let strip = |tint| AppThumbKey::brush(BrushPicture::jitter(&brush, image.as_ref(), tint), BRUSH_SHEET);
                 let aspect = ThumbAspect::from_ratio(BrushPicture::jitter(&brush, image.as_ref(), text_tint(ui)).aspect());
                 thumbs.picture(t("Jitter preview"), strip(text_tint(ui))).aspect(aspect).checker(false).extent(PictureSize::Fill).show(ui);
             });
@@ -312,24 +312,16 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     );
 
     let overlap = STAMP_BLENDINGS.iter().position(|(mode, _)| *mode == brush.stamp_blending).map_or(0, |at| at as u8);
-    band(
-        ui,
-        &queue,
-        "Stamp Overlap",
-        false,
-        brush.stamp_blending != defaults.stamp_blending,
-        json!({"stampBlending": defaults.stamp_blending}),
-        |ui| {
-            let entries: Vec<Entry<u8>> = STAMP_BLENDINGS.iter().enumerate().map(|(at, entry)| Entry::new(at as u8, t(entry.1))).collect();
-            let picked = Field::new(t("Coverage Rule"))
-                .show(ui, |ui, _| Select::new(t("Coverage Rule"), Bind::given(overlap), &entries).show(ui).value().copied())
-                .inner
-                .flatten();
-            if let Some(mode) = picked.and_then(|at| STAMP_BLENDINGS.get(usize::from(at))) {
-                queue.push(json!({"stampBlending": mode.0}));
-            }
-        },
-    );
+    band(ui, &queue, "Stamp Overlap", false, brush.stamp_blending != defaults.stamp_blending, json!({"stampBlending": defaults.stamp_blending}), |ui| {
+        let entries: Vec<Entry<u8>> = STAMP_BLENDINGS.iter().enumerate().map(|(at, entry)| Entry::new(at as u8, t(entry.1))).collect();
+        let picked = Field::new(t("Coverage Rule"))
+            .show(ui, |ui, _| Select::new(t("Coverage Rule"), Bind::given(overlap), &entries).show(ui).value().copied())
+            .inner
+            .flatten();
+        if let Some(mode) = picked.and_then(|at| STAMP_BLENDINGS.get(usize::from(at))) {
+            queue.push(json!({"stampBlending": mode.0}));
+        }
+    });
 
     for command in queue.0.take() {
         app.run("tool.brush", command);
@@ -493,37 +485,34 @@ pub(crate) fn presets_button(app: &mut TextureCraftApp, ui: &mut Ui) {
     let names = SavedNames(app.session.brush_presets.list.iter().map(|preset| preset.name.clone()).collect());
     let source = PresetSource::new(names, PresetFns::new(preset_rows).can_rename(is_user).can_delete(is_user));
     // The press on the button opens and closes the popover, which keeps its own open flag
-    let mut shown = Popover::new(t("Brush presets"), Bind::kept()).overlay(|overlay| overlay.opened_by(&button.response, Trigger::Press)).show(
-        ui,
-        |ui, cx| {
-            // Replace acts on the row the menu was opened on, without applying it
-            let replace = RefCell::new(Vec::<String>::new());
-            // PLAN: this framework revision has `row_body`, not `row_items`: the entry joins the standard menu after Rename and Delete
-            let browsed = PresetBrowser::new(t("Brush presets"), Bind::<PresetState<PresetKey>>::kept(), &source)
-                .view_lock(PresetView::List)
-                .list_style(PresetListStyle::TextOnly)
-                .group_heads(GroupHeads::Titled)
-                .row_body(|ui, key| {
-                    if let PresetKey::User(name) = key
-                        && MenuItem::new(t("Replace with the current brush")).show(ui).ran
-                    {
-                        replace.borrow_mut().push(name.clone());
-                    }
-                })
-                .show(ui);
-
-            let typed = cx.keep::<BrushName>();
-            let mut save = None;
-            Row::new().show(ui, |ui, _| {
-                TextField::new(t("Brush name"), Bind::bound(&mut typed.0)).show(ui);
-                let named = !typed.0.trim().is_empty();
-                if Button::new(t("Save current brush")).enabled(named).show(ui).clicked() {
-                    save = Some(typed.0.clone());
+    let mut shown = Popover::new(t("Brush presets"), Bind::kept()).overlay(|overlay| overlay.opened_by(&button.response, Trigger::Press)).show(ui, |ui, cx| {
+        // Replace acts on the row the menu was opened on, without applying it
+        let replace = RefCell::new(Vec::<String>::new());
+        // PLAN: this framework revision has `row_body`, not `row_items`: the entry joins the standard menu after Rename and Delete
+        let browsed = PresetBrowser::new(t("Brush presets"), Bind::<PresetState<PresetKey>>::kept(), &source)
+            .view_lock(PresetView::List)
+            .list_style(PresetListStyle::TextOnly)
+            .group_heads(GroupHeads::Titled)
+            .row_body(|ui, key| {
+                if let PresetKey::User(name) = key
+                    && MenuItem::new(t("Replace with the current brush")).show(ui).ran
+                {
+                    replace.borrow_mut().push(name.clone());
                 }
-            });
-            PopoverWork { events: browsed.events, replace: replace.take(), save }
-        },
-    );
+            })
+            .show(ui);
+
+        let typed = cx.keep::<BrushName>();
+        let mut save = None;
+        Row::new().show(ui, |ui, _| {
+            TextField::new(t("Brush name"), Bind::bound(&mut typed.0)).show(ui);
+            let named = !typed.0.trim().is_empty();
+            if Button::new(t("Save current brush")).enabled(named).show(ui).clicked() {
+                save = Some(typed.0.clone());
+            }
+        });
+        PopoverWork { events: browsed.events, replace: replace.take(), save }
+    });
 
     let saved = match shown.inner.as_ref() {
         Some(work) => run_popover_work(app, work),
@@ -564,4 +553,10 @@ fn run_popover_work(app: &mut TextureCraftApp, work: &PopoverWork) -> bool {
         app.run(id, params);
     }
     work.save.as_ref().is_some_and(|name| app.run("brush.preset.store", json!({"name": name})).is_some())
+}
+
+/// The sRGB text ink the brush pictures are drawn in on their well, so they read in every theme
+fn text_tint(ui: &Ui) -> [u8; 3] {
+    let ink = ui.visuals().text_color();
+    [ink.r(), ink.g(), ink.b()]
 }

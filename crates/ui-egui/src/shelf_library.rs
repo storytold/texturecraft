@@ -2,12 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
+use craft::behavior::{ColumnWidth, Selection};
+use craft::ui::contract::{ListDrag, request_rename};
 use craft_behavior::cursor::IconId;
 use craft_i18n::matcher::Matcher;
 use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, CollectionEvent, ColumnKey, ColumnSpec, ColumnWidth, Props as _, Selection, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::contract::{Bind, CollectionEvent, ColumnKey, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
-use craft_ui::list::{List, ListDrag, ListRow, request_rename};
+use craft_ui::list::{List, ListRow};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::env::Label;
 use craft_ui::sections::Section;
@@ -82,7 +84,8 @@ fn asset_of(path: &Path, masks: bool) -> Asset {
 /// The user's saved smart materials (or masks) matching `matcher`, as rows under the grid
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Matcher>, masks: bool) {
-    let order: Vec<PathBuf> = app.library.iter().flatten().filter(|path| is_saved_mask(path) == masks && matches(matcher, &[saved_material_name(path)])).cloned().collect();
+    let order: Vec<PathBuf> =
+        app.library.iter().flatten().filter(|path| is_saved_mask(path) == masks && matches(matcher, &[saved_material_name(path)])).cloned().collect();
     if matcher.is_some() && order.is_empty() {
         return;
     }

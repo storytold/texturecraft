@@ -123,7 +123,14 @@ fn run_requests(app: &mut TextureCraftApp, ctx: &egui::Context, scope: &Scope, r
 /// Replies to `outcomes` or parks them on what they wait for, then answers the waiters this pass
 /// settles: injected input, access trees, held dialog OKs and finished screenshots.
 // PLAN: hub-lib calls `poll` a second time inside one pass while the paint replay has input (lib.rs:1681); that call counts a second screenshot settle pass (`note_pass`). Call `poll` once per pass.
-fn settle_requests(channel: &mut ControlChannel, dialogs: &DialogHost, ctx: &egui::Context, outcomes: Vec<(ControlRequest, Reply)>, settle: f64, scope: &Scope) {
+fn settle_requests(
+    channel: &mut ControlChannel,
+    dialogs: &DialogHost,
+    ctx: &egui::Context,
+    outcomes: Vec<(ControlRequest, Reply)>,
+    settle: f64,
+    scope: &Scope,
+) {
     for (request, outcome) in outcomes {
         channel.settle(request, outcome, None, settle);
     }
@@ -233,7 +240,9 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
 fn confined_refusal(params: &Value) -> Option<String> {
     let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
     texturecraft_automation::workspace::authorize_command(id, params.get("params").unwrap_or(&Value::Null)).err().map(|_| {
-        format!("`{id}` with host paths is disabled on this control channel while --read-root/--write-root is set; use the file actions in the application window")
+        format!(
+            "`{id}` with host paths is disabled on this control channel while --read-root/--write-root is set; use the file actions in the application window"
+        )
     })
 }
 
@@ -546,7 +555,13 @@ fn arm_eyedropper(app: &mut TextureCraftApp, params: &Value) -> Result<Value, St
 /// a drop on the swatch does.
 fn export_drop(app: &mut TextureCraftApp, ctx: &egui::Context, params: &Value) -> Result<Value, String> {
     use crate::export_templates::{ChannelTarget, PendingDrop};
-    let maps = app.ui.export.draft.as_ref().map(|preset| preset.maps.len()).ok_or("no output template is being edited: select one of your templates in Export › Output templates")?;
+    let maps = app
+        .ui
+        .export
+        .draft
+        .as_ref()
+        .map(|preset| preset.maps.len())
+        .ok_or("no output template is being edited: select one of your templates in Export › Output templates")?;
     let map = params
         .get("output")
         .and_then(Value::as_u64)
@@ -623,7 +638,9 @@ fn library_method(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, 
     }
 
     // PLAN: chrome-w10 adds `settings_window::page_ids() -> Vec<&'static str>`, the page ids its `PreferencesModel::pages` lists (ch.F14 needs them).
-    if let Some(done) = craft_automation::preferences::preferences_method(&mut app.ui.windows.settings_state, &crate::settings_window::page_ids(), method, params) {
+    if let Some(done) =
+        craft_automation::preferences::preferences_method(&mut app.ui.windows.settings_state, &crate::settings_window::page_ids(), method, params)
+    {
         return Some(done);
     }
 
@@ -816,8 +833,8 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 return if app.ui.apply_named_layout(name) { ok(Value::Null) } else { err(format!("no saved layout named `{name}`")) };
             }
 
-            // PLAN: assumed `craft_keymap::RETIRED_IDS: &[(&str, &str)]` (retired id, current id), the one alias table (decision #38): `ui.hideUi` maps to `window.toggle_panels`.
-            let id = craft_keymap::RETIRED_IDS.iter().find(|(retired, _)| *retired == id).map_or(id, |(_, current)| *current);
+            // A retired id runs the item that replaced it, through the keymap's one alias table
+            let id = crate::keymap::current_id(id);
             if !crate::menus::implemented(id) {
                 return err(format!("menu item `{id}` is not implemented"));
             }

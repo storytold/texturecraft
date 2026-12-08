@@ -51,6 +51,11 @@ impl MemoProps for ShelfKey {
 }
 
 impl ShelfKey {
+    /// The kind and id this key names, as [`ShelfEntry::identity`] gives them
+    pub(crate) fn identity(&self) -> (&'static str, &str) {
+        (self.kind, &self.id)
+    }
+
     /// The entry a drag of this key carries, found without the session: only the kinds that drag (`ShelfEntry::asset`) resolve
     pub(crate) fn dragged(&self) -> Option<ShelfEntry> {
         match self.kind {
@@ -217,7 +222,12 @@ impl ShelfEntry {
             row = row.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star")), Tone::Warn, Some(tr("Favorite").into())));
         }
         if self.includes_randomness() {
-            row = row.badge(TileBadge::new(BadgeSlot::EndBottom, BadgeKind::Glyph(IconId::new("shuffle")), Tone::Neutral, Some(tr("Includes randomness").into())));
+            row = row.badge(TileBadge::new(
+                BadgeSlot::EndBottom,
+                BadgeKind::Glyph(IconId::new("shuffle")),
+                Tone::Neutral,
+                Some(tr("Includes randomness").into()),
+            ));
         }
         row
     }

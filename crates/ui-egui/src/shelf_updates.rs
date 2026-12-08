@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
-use crate::unavailable::NOT_AVAILABLE;
+use crate::project_form::NOT_AVAILABLE;
 
 // PLAN: assumed `frame::clock(ctx) -> f64`, `Popover::opened_by(&Response)`, `Button::show(ui).ran` and `Props::description(impl Into<String>)`; the unavailable switch is a disabled `Switch` with the reason as its description, because ct.A2's signature names no switch form.
 

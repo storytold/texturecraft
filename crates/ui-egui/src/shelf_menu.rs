@@ -11,8 +11,7 @@ use serde_json::json;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
-use crate::shelf::ShelfKey;
-use crate::shelf_entry::{LIBRARIES, ShelfEntry};
+use crate::shelf_entry::{LIBRARIES, ShelfEntry, ShelfKey};
 
 /// The category's place in an asset's path: after the library and the type's folder
 const CATEGORY_PART: usize = 2;
@@ -43,7 +42,6 @@ pub(crate) enum MenuAction {
 
 /// The tile entry `key` names.
 fn entry_of(app: &TextureCraftApp, key: &ShelfKey) -> Option<ShelfEntry> {
-    // PLAN: assumed `ShelfKey::identity(&self) -> (&str, &str)`, the shape of `ShelfEntry::identity`
     ShelfEntry::all(app).into_iter().find(|entry| entry.identity() == key.identity())
 }
 
