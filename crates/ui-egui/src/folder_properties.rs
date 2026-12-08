@@ -6,12 +6,12 @@ use craft_behavior::IconId;
 use craft_theme::variant::Tone;
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
+use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::notices::{Notice, NoticeLayout};
 use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::Label;
+use craft_ui::runtime::env::{Label, UnitKind};
 use craft_ui::sections::Section;
-use craft_ui::value_drag::{AngleDial, SliderScale};
+use craft_ui::value_drag::{AngleDial, SliderFill, SliderScale};
 use serde_json::json;
 use texturecraft_engine::core::{ContentsOffset, LayerId};
 use texturecraft_engine::folder_cmds::{contents_changed, has_contents};
@@ -60,8 +60,15 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
                     turned = merged_edits(&dial.events);
                 })
                 .show(ui, |ui, _| {
-                    // The enclosing field shows the label and names the slider by it
-                    let out = SliderField::new(Label::Empty, Bind::given(f64::from(offset.rotation)), range.clone()).layout(SliderFieldLayout::Inline).show(ui);
+                    // The enclosing field shows the label and names the slider by it. The rotation adds to each fill's
+                    // own, so it reads as a signed whole-degree turn ("+30°") from a mark at zero
+                    let out = SliderField::new(Label::Empty, Bind::given(f64::from(offset.rotation)), range.clone())
+                        .layout(SliderFieldLayout::Inline)
+                        .fill(SliderFill::From(0.0))
+                        .unit_kind(UnitKind::Degrees)
+                        .field_decimals(FieldDecimals::Fixed(0))
+                        .explicit_plus()
+                        .show(ui);
                     slid = merged_edits(&out.edit.events);
                 });
             for (rotation, merge) in turned.into_iter().chain(slid) {
