@@ -124,3 +124,29 @@ fn a_layers_content_and_its_mask_fill_each_keep_their_own_place() {
     assert!(tab_lit(&harness, "Grayscale"), "the mask fill is back where it was scrolled");
     assert!(!tab_lit(&harness, "Fill"));
 }
+
+/// Layer ids restart in each project, so a scroll place belongs to its project: after Fill A is scrolled down and the
+/// saved project opens again, its Fill A (the same layer id) starts at the top (main's
+/// `offsets_follow_live_selections_and_clear_on_project_replacement`, L-152)
+#[test]
+fn a_reopened_project_starts_each_layer_at_the_top() {
+    let mut harness = harness();
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let file = dir.path().join("scrolled.tcraft").display().to_string();
+
+    select_row(&mut harness, "Fill A");
+    let layer = harness.state().session.selected_layer().expect("Fill A is selected");
+    click_widget(&mut harness, Role::Tab, "Material");
+    harness.run_steps(REDRAW_FRAMES);
+    assert!(tab_lit(&harness, "Material"), "the jump scrolled Fill A down to MATERIAL");
+
+    let project_before = harness.state().session.project_id;
+    run(&mut harness, "file.saveAs", json!({"path": file}));
+    run(&mut harness, "file.open", json!({"path": file}));
+    assert_ne!(harness.state().session.project_id, project_before, "the open replaced the project");
+
+    select_row(&mut harness, "Fill A");
+    assert_eq!(harness.state().session.selected_layer(), Some(layer), "the reopened Fill A has the same layer id");
+    assert!(tab_lit(&harness, "Fill"), "the reopened project's Fill A starts at the top, not at the old project's place");
+    assert!(!tab_lit(&harness, "Material"));
+}
