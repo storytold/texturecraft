@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use craft_behavior::{EditEvent, IconId, Mixed, keyed};
 use craft_ui::buttons::{Button, IconButton, ToggleButton};
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowContainer as _, TooltipSpec, Trigger};
+use craft_ui::contract::{Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger};
 use craft_ui::display::Text;
 use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Row;
@@ -241,7 +241,7 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
 /// The set's channels, a non-selectable row each (name, format, the gear whose menu lists the formats, and remove, which
 /// Base color lacks); returns the format picks and removals as edits
 fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
-    let rows: Vec<(usize, Channel, ChannelFormat)> = set.formats().enumerate().map(|(at, (channel, format))| (at, channel, format)).collect();
+    let rows: Vec<(usize, Channel, ChannelFormat)> = set.formats().into_iter().enumerate().map(|(at, (channel, format))| (at, channel, format)).collect();
     let gears: RefCell<Vec<(Channel, ChannelFormat, egui::Response)>> = RefCell::new(Vec::new());
     let removed: RefCell<Vec<Channel>> = RefCell::new(Vec::new());
     let source = keyed(&rows[..], |row: &(usize, Channel, ChannelFormat)| row.0);
