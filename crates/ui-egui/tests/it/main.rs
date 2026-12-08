@@ -143,7 +143,6 @@ mod tile_generator_panel;
 /// eframe's in-memory storage, shared by the tests that save and restore the UI state
 #[path = "../../src/ui_state_store/memory_storage.rs"]
 mod memory_storage;
-mod menu_states;
 
 use craft_theme::variant::Tone;
 use egui_kittest::Harness;

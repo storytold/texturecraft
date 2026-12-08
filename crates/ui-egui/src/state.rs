@@ -710,13 +710,13 @@ pub struct UiState {
     /// The 2D view's zoom as states saved before `uv_view` hold it, until the first 2D pass migrates it
     /// ([`UiState::take_legacy_uv`]). Written back while untaken, so a save before any 2D pane shows keeps it.
     #[serde(default, rename = "uv_zoom", deserialize_with = "deserialize_present", skip_serializing_if = "Option::is_none")]
-    legacy_uv_zoom: Option<f32>,
+    pub(crate) legacy_uv_zoom: Option<f32>,
     /// The older saved 2D pan, as `legacy_uv_zoom`.
     #[serde(default, rename = "uv_pan", deserialize_with = "deserialize_present", skip_serializing_if = "Option::is_none")]
-    legacy_uv_pan: Option<[f32; 2]>,
+    pub(crate) legacy_uv_pan: Option<[f32; 2]>,
     /// The older saved 2D turn (counter-clockwise radians), as `legacy_uv_zoom`.
     #[serde(default, rename = "uv_rotation", deserialize_with = "deserialize_present", skip_serializing_if = "Option::is_none")]
-    legacy_uv_rotation: Option<f32>,
+    pub(crate) legacy_uv_rotation: Option<f32>,
     /// Channel whose blending the layer rows show.
     pub layer_channel: Channel,
     /// The Layers panel's channel list is on Material: the Material tab's orb shows the whole material, else `layer_channel` alone

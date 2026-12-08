@@ -57,10 +57,12 @@ fn closing_or_escape_is_cancel() {
     for escape in [false, true] {
         let mut h = harness();
         let folder = std::path::PathBuf::from(r"\\studio\projects\textures");
-        let selected = folder.clone();
-        h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| texturecraft_ui_egui::file_dialogs::Answer::Paths(vec![selected.clone()]))));
-
         click(&mut h, "Choose the output folder");
+        // The folder pick is answered through the control channel, as a script does
+        let ctx = h.ctx.clone();
+        let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &serde_json::json!({"folder": folder}));
+        assert!(reply.get("error").is_none(), "{reply}");
+        h.run_steps(4);
         assert_eq!(h.state().ui.export.dir, folder.to_string_lossy());
 
         h.state_mut().ui.export.size = 2048;
