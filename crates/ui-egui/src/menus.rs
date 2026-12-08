@@ -378,12 +378,12 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.help.website" => ctx.open_url(egui::OpenUrl::new_tab("https://getartcraft.com/apps/texturecraft")),
         "ui.help.docs" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft#readme")),
         "ui.help.releaseNotes" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft/releases")),
-        "ui.help.showLog" => crate::log_panel::show_log(app),
+        "ui.help.showLog" => crate::log_panel::show_log(app, ctx),
         "ui.help.exportLog" => crate::log_panel::export_log(app),
         "ui.help.bug" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft/issues")),
         "ui.export.includeAll" => crate::export_window::job::include_all(app),
         #[cfg(not(target_arch = "wasm32"))]
-        "ui.export.openOutputDirectory" => crate::export_window::job::open_output_directory(app),
+        "ui.export.openOutputDirectory" => crate::export_window::job::open_output_directory(app, ctx),
         // PLAN: assumed outputs-w4's `crate::export_window::global_page::reset_parameters(app)` (ot.A8 names `global_page.rs`)
         "ui.export.resetParameters" => crate::export_window::global_page::reset_parameters(app),
         "ui.export.renameTemplate" => crate::export_templates::start_rename(app, ctx),
