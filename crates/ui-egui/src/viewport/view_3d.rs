@@ -114,7 +114,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     if let Some(pointer) = response.hover_pos() {
         let mods = Mods::from_egui(&ui.input(|input| input.modifiers), craft::keymap::egui::platform(ui.ctx()));
         if let Some((from, to)) = super::paint_tool::shift_line(app, ViewTarget::Scene, &space, pointer, mods) {
-            StraightLinePreview::new(tr("Straight line"), from, to).show_at(ui, rect);
+            let _ = StraightLinePreview::new(tr("Straight line"), from, to).show_at(ui, rect);
         }
     }
 }
