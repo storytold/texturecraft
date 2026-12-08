@@ -163,8 +163,7 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
     Section::fixed(tr("Filter by path"))
         .strength(HeaderStrength::Overline)
         .controls(|ui, _| {
-            toggle =
-                IconButton::new(IconId::new(egui_phosphor::regular::EYE_SLASH)).label(tr("Hide non-applicable folders")).selected(hiding).show(ui).clicked();
+            toggle = IconButton::new(IconId::new("eye_off")).label(tr("Hide non-applicable folders")).selected(hiding).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             let mut folder_rows = Vec::new();
@@ -243,7 +242,7 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
     Section::fixed(tr("Saved searches"))
         .strength(HeaderStrength::Overline)
         .controls(|ui, _| {
-            save = IconButton::new(IconId::new(egui_phosphor::regular::FLOPPY_DISK)).label(tr("Save the current search")).show(ui).clicked();
+            save = IconButton::new(IconId::new("save")).label(tr("Save the current search")).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             let mut order = vec![SearchKey::All, SearchKey::Favorites];
