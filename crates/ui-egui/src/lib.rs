@@ -127,7 +127,6 @@ pub mod os_window;
 mod paint_release;
 mod paint_section;
 pub mod parity;
-mod path_surface_cache;
 mod pattern_panel;
 mod pattern_target;
 pub mod pbr_import;
