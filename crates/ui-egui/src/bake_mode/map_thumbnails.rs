@@ -99,6 +99,16 @@ mod tests {
         }
     }
 
+    /// Whether `texture` was uploaded since the last call. The test stands in for the renderer: it takes the
+    /// texture deltas it reads and applies none.
+    fn uploaded(ctx: &egui::Context, texture: egui::TextureId) -> bool {
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let uploaded = delta.set.get(&texture).is_some_and(|sets| !sets.is_empty());
+        delta.clear();
+        uploaded
+    }
+
+    // The store redraws a key's picture into the texture it has (the same id), so a new drawing shows as an upload
     #[test]
     fn a_thumbnail_is_kept_until_its_map_is_baked_again() {
         let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
@@ -108,14 +118,16 @@ mod tests {
         let map = *session.doc.baked[&0].maps.keys().next().expect("the sample has a baked map");
 
         let first = texture(&thumbnails, &context, &session, map).expect("a baked map has a thumbnail");
-        assert_eq!(texture(&thumbnails, &context, &session, map), Some(first), "the same bake reuses its texture");
+        assert!(uploaded(&context, first), "a baked map's thumbnail is drawn");
+        assert_eq!(texture(&thumbnails, &context, &session, map), Some(first), "the same bake keeps its texture");
+        assert!(!uploaded(&context, first), "the same bake is not drawn again");
 
         let baked = session.doc.baked.get_mut(&0).unwrap();
         let rebaked = baked.maps[&map].as_ref().clone();
         baked.maps.insert(map, Arc::new(rebaked));
 
-        let second = texture(&thumbnails, &context, &session, map).unwrap();
-        assert_ne!(second, first, "a new bake is drawn again");
+        let second = texture(&thumbnails, &context, &session, map).expect("a rebaked map has a thumbnail");
+        assert!(uploaded(&context, second), "a new bake is drawn again");
 
         let mut tiled =
             texturecraft_engine::Session::new_project("Tiles", texturecraft_engine::geom::primitives::udim_plane(), "builtin:udim_plane", None, 256).unwrap();
@@ -123,10 +135,12 @@ mod tests {
         let tile = *tiled_set.uv_tiles.first().expect("the UDIM plane has UV tiles");
         tiled_set.tile_resolutions.insert(tile, 128);
         session.caches[0].composite.block_scales = tiled_set.block_scales();
-        assert_ne!(texture(&thumbnails, &context, &session, map), Some(second), "a UV tile resolution edit draws it again");
+        let third = texture(&thumbnails, &context, &session, map).expect("the map still has a thumbnail");
+        assert!(uploaded(&context, third), "a UV tile resolution edit draws it again");
 
         session.doc.baked.get_mut(&0).unwrap().maps.remove(&map);
 
         assert!(texture(&thumbnails, &context, &session, map).is_none(), "a map not baked has none");
+        uploaded(&context, third);
     }
 }

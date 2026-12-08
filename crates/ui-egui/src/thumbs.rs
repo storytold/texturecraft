@@ -798,7 +798,8 @@ mod tests {
         let mut shown = Vec::new();
 
         for _ in 0..2 {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| shown.push(thumbs.texture(ui.ctx(), &key, 32.0, Priority::VISIBLE)));
+            // No renderer takes the frame's uploads
+            ctx.run_ui(egui::RawInput::default(), |ui| shown.push(thumbs.texture(ui.ctx(), &key, 32.0, Priority::VISIBLE))).textures_delta.clear();
         }
         activity.set_active(false);
 
@@ -888,18 +889,32 @@ mod tests {
                 let device: Arc<dyn CompositeDevice> = Arc::new(PausedPreviewDevice { activity: Arc::clone(&activity), entered, finished });
                 crate::preview_device::set(Some(Arc::clone(&device)), &NoticeCenter::new());
                 let thumbs = Thumbs::new(&Context::default(), Arc::clone(&activity));
+                let label = if matches!(preview, ShelfPreview::Filter(_)) { "filter" } else { "smart material" };
                 let ThumbRender::Later(job) = thumbs.source.render(&AppThumbKey::shelf(preview), &request()) else { panic!("a job") };
                 let cancel = Cancel::new();
                 let running = cancel.clone();
                 let (done, ended) = mpsc::channel();
+                let held = Arc::clone(&device);
                 std::thread::spawn(move || {
-                    let _ = job(&running);
+                    let made = job(&running);
+                    let ours = crate::preview_device::current().is_some_and(|current| Arc::ptr_eq(&current, &held));
+                    eprintln!(
+                        "DIAG closing_a_shelf_cancels_its_in_flight_filter_and_orb_jobs: {label} job ended: blank {} image {} failed {}; our device still current {ours}",
+                        matches!(made, Ok(LoadedPicture::Blank)),
+                        matches!(made, Ok(LoadedPicture::Image(_))),
+                        made.is_err(),
+                    );
                     let _ = done.send(());
                 });
 
                 // Instrumented rendering can take much longer to reach the deliberately paused device; cancelling
                 // must still complete within the bound
-                started.recv_timeout(Duration::from_secs(180)).expect("the device received its shelf preview");
+                let reached = started.recv_timeout(Duration::from_secs(180));
+                if reached.is_err() {
+                    let ours = crate::preview_device::current().is_some_and(|current| Arc::ptr_eq(&current, &device));
+                    eprintln!("DIAG closing_a_shelf_cancels_its_in_flight_filter_and_orb_jobs: {label} never reached the device; our device current {ours}");
+                }
+                reached.expect("the device received its shelf preview");
                 cancel.cancel();
                 let cancelled = completion.recv_timeout(Duration::from_secs(3));
                 activity.set_active(false);
@@ -990,9 +1005,13 @@ mod tests {
     #[test]
     fn replacing_an_image_rebuilds_its_preview() {
         let thumbs = thumbs();
-        let revision = |image: Arc<ImageRes>| thumbs.source.revision(&AppThumbKey::shelf(ShelfPreview::Image("sample.png".into(), image)), &request()).get();
+        let revision = |image: &Arc<ImageRes>| {
+            thumbs.source.revision(&AppThumbKey::shelf(ShelfPreview::Image("sample.png".into(), Arc::clone(image))), &request()).get()
+        };
 
-        assert_ne!(revision(image(0.2)), revision(image(0.8)), "a replaced resource must update its preview");
+        // The store's lease keeps the replaced image's address from being reused; the test holds both images instead
+        let (first, replacement) = (image(0.2), image(0.8));
+        assert_ne!(revision(&first), revision(&replacement), "a replaced resource must update its preview");
     }
 
     /// A 2 × 2 ID map of one red, in a map of its own

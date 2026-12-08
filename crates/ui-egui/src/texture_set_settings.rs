@@ -249,7 +249,8 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
     let source = keyed(&rows[..], |row: &(usize, Channel, ChannelFormat)| row.0);
     // The row's trailing closures outlive this item call: each owns its copies and a borrow of the collectors
     let (gear_sink, removal_sink) = (&gears, &removed);
-    List::new(tr("Channel formats")).select(SelectMode::None).show_items(ui, &source, &mut |key: &usize, _| {
+    // Every channel row shows in the panel's own scroll
+    List::new(tr("Channel formats")).select(SelectMode::None).natural_height(true).show_items(ui, &source, &mut |key: &usize, _| {
         let (_, channel, format) = rows[*key];
         let name = tr(channel.label());
         let gear = IconButton::new(IconId::new("settings")).label(trf("{channel} format", &[("channel", &name)]));
