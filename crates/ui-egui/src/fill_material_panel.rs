@@ -115,7 +115,7 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
     let channels = app.session.doc.project.texture_set(app.session.ts()).map(|texture_set| texture_set.channel_list()).unwrap_or_default();
     let names: Vec<Label> = channels.iter().map(|channel| Label::from(tr(pill_name(*channel)))).collect();
     let enabled: Vec<bool> = channels.iter().map(|channel| on.contains(channel)).collect();
-    if let Some(pick) = channel_pills(ui, tr("Channels"), &names, &enabled, None)
+    if let Some(pick) = channel_pills(ui, tr("Channels"), &names, &enabled, None, None)
         && let Some(channel) = channels.get(pick.index)
     {
         let enable = pick.solo || !enabled.get(pick.index).copied().unwrap_or(false);
