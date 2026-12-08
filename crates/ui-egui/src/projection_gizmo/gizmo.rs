@@ -32,10 +32,10 @@ pub(crate) trait Gizmo: Clone + Send + Sync + 'static {
     /// snaps while Command is held)
     fn edit(&self, app: &TextureCraftApp, space: &CanvasSpace, grab: Self::Grab, from: Pos2, to: Pos2, mods: Mods) -> Option<(&'static str, Value)>;
 
-    /// The edit that puts the projection back to its own placement: what a cancelled drag applies. An edit back to the
-    /// press point is not that for a handle that places the frame on the surface under the pointer, so each gizmo
-    /// gives the start projection's placement itself; `None` for a projection that was not placed.
-    fn restore(&self, app: &TextureCraftApp) -> Option<(&'static str, Value)>;
+    /// The edits that put the projection back to its own placement, in order: what a cancelled drag applies. An edit
+    /// back to the press point is not that for a handle that places the frame on the surface under the pointer, so each
+    /// gizmo gives the start projection's placement itself; none for a projection that was not placed.
+    fn restore(&self, app: &TextureCraftApp) -> Vec<(&'static str, Value)>;
 
     /// The cursor over `grab`, or dragging it
     fn cursor(&self, grab: Self::Grab, dragging: bool) -> CursorIcon;

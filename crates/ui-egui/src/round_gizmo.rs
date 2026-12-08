@@ -343,8 +343,8 @@ impl Gizmo for RoundGizmo {
     }
 
     /// The projector as the drag found it: its own centre, turn and scale
-    fn restore(&self, _app: &TextureCraftApp) -> Option<(&'static str, Value)> {
-        Some((self.command, self.projector_params(self.turn, self.stretch, self.local, true)?))
+    fn restore(&self, _app: &TextureCraftApp) -> Vec<(&'static str, Value)> {
+        self.projector_params(self.turn, self.stretch, self.local, true).map(|params| (self.command, params)).into_iter().collect()
     }
 
     /// A size handle's resize cursor runs along its arrow
