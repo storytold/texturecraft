@@ -8,7 +8,7 @@ use craft::layers::ui::tree::{LayerPart, LayerRowKey, LayerTree as _};
 use craft::theme::LabelColor;
 use craft::ui::contract::OpenChange;
 use egui::{Context, Rect};
-use serde_json::{Value, json};
+use serde_json::json;
 use texturecraft_engine::ViewMode;
 use texturecraft_engine::core::LayerId;
 
@@ -31,8 +31,10 @@ pub(super) fn apply(app: &mut TextureCraftApp, ctx: &Context, events: Vec<Layers
             LayersEvent::Drop(EditEvent::Set { after, .. }) => drop_rows(app, after),
             LayersEvent::Delete(rows) => remove_effects(app, &rows),
             LayersEvent::HostDrop { payload, target, position, .. } => {
-                if let Some(asset) = payload.get::<ShelfDrag>().map(|drag| drag.asset.clone()) {
-                    shelf_drop(app, asset, target.0, position);
+                if let Some(drag) = payload.get::<ShelfDrag>() {
+                    for (command, params) in crate::shelf_drop::onto_layer(&drag.asset, target.0, position) {
+                        app.run(command, params);
+                    }
                 }
             }
             LayersEvent::Menu { target, command, .. } => super::menus::apply(app, ctx, &target, &command, menu_anchor),
@@ -62,42 +64,6 @@ pub(super) fn accepts_shelf(model: &LayersModel, drag: &ShelfDrag, layer: &Layer
         Asset::SmartMask(_) | Asset::SavedMask(_) => true,
         Asset::Filter(_) => !folder,
         _ => false,
-    }
-}
-
-/// `params` of a shelf material dropped on the row of `layer`: inside a folder when dropped on its
-/// middle, above the row on its top edge, else directly below the row.
-fn shelf_drop_place(mut params: Value, layer: LayerId, position: LayerPosition) -> Value {
-    match position {
-        LayerPosition::Into => {
-            params["above"] = json!(layer.0);
-            params["inside"] = json!(true);
-        }
-        LayerPosition::Before => params["above"] = json!(layer.0),
-        _ => params["below"] = json!(layer.0),
-    }
-    params
-}
-
-fn shelf_drop(app: &mut TextureCraftApp, asset: Asset, layer: LayerId, position: LayerPosition) {
-    match asset {
-        Asset::Material(material) => {
-            app.run("material.apply", shelf_drop_place(json!({"material": material}), layer, position));
-        }
-        Asset::Library(path) => {
-            app.run("material.load", shelf_drop_place(json!({"path": path}), layer, position));
-        }
-        Asset::SmartMask(smart_mask) => {
-            app.run("mask.smart.apply", json!({"name": smart_mask, "layer": layer.0}));
-        }
-        Asset::SavedMask(path) => {
-            app.run("mask.smart.apply", json!({"path": path, "layer": layer.0}));
-        }
-        Asset::Filter(filter) => {
-            app.run("layer.select", json!({"layer": layer.0}));
-            app.run("effect.add.filter", json!({"layer": layer.0, "filter": filter, "target": "content"}));
-        }
-        Asset::Alpha(_) | Asset::Texture(_) => {}
     }
 }
 

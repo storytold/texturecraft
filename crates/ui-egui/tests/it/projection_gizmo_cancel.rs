@@ -6,7 +6,7 @@ use egui_kittest::Harness;
 use serde_json::json;
 use texturecraft_engine::compose::frame_placement::folded;
 use texturecraft_engine::compose::pattern::decal_axes;
-use texturecraft_engine::core::{LayerId, LayerKind, Projection};
+use texturecraft_engine::core::{Decal, LayerId, LayerKind, Projection};
 use texturecraft_ui_egui::TextureCraftApp;
 
 type AppHarness<'a> = Harness<'a, TextureCraftApp>;
@@ -24,6 +24,30 @@ fn warp_app() -> (AppHarness<'static>, LayerId) {
     h.state_mut().run("layer.fill.projection", json!({"layer": layer, "projection": "warp"})).unwrap();
     h.run_steps(2);
     (h, LayerId(layer))
+}
+
+/// A ball with a selected fill layer projected through a placed planar frame, the frame's handles shown in the 3D view
+fn planar_app() -> (AppHarness<'static>, LayerId) {
+    let (mut h, _) = warp_app();
+    let layer = h.state_mut().run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+    h.state_mut().run("layer.fill.projection", json!({"layer": layer, "projection": "planar"})).unwrap();
+    // A call with no fields places the axis planar as the frame it projects from
+    h.state_mut().run("layer.decal.set", json!({"layer": layer})).unwrap();
+    h.run_steps(2);
+    let layer = LayerId(layer);
+    assert!(matches!(projection(&h, layer), Projection::Planar { placed: Some(_), .. }), "the planar has a frame of its own");
+    (h, layer)
+}
+
+/// How far frame `a` lies from frame `b`: the largest difference of their placements, sizes, turns and offsets
+fn frame_distance(a: &Decal, b: &Decal) -> f32 {
+    let pairs = a.center.iter().zip(&b.center).chain(a.normal.iter().zip(&b.normal)).chain(a.up.iter().zip(&b.up));
+    let pairs = pairs.chain(a.size.iter().zip(&b.size)).chain(a.offset.iter().zip(&b.offset)).chain(std::iter::once((&a.rotation, &b.rotation)));
+    pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+}
+
+fn frame(h: &AppHarness<'_>, layer: LayerId) -> Decal {
+    *projection(h, layer).frame().expect("a placed frame")
 }
 
 fn projection(h: &AppHarness<'_>, layer: LayerId) -> Projection {
@@ -116,4 +140,22 @@ fn escape_mid_drag_puts_the_decal_frame_back_and_a_blur_keeps_the_drag() {
     }
     release(&mut h, to + vec2(60.0, 0.0));
     assert_eq!(projection(&h, layer), undone, "the drag ended at the Undo");
+}
+
+/// A planar's own frame comes back on Escape too: the restore is the start frame, not only a warp's placement
+#[test]
+fn escape_mid_drag_puts_a_placed_planar_frame_back() {
+    let (mut h, layer) = planar_app();
+    let start = frame(&h, layer);
+    let from = centre(&h, layer);
+    let to = from + vec2(40.0, 0.0);
+
+    press_and_move(&mut h, from, to);
+    let dragged = frame_distance(&frame(&h, layer), &start);
+    assert!(dragged > 0.0, "the drag slides the planar frame live");
+    key(&mut h, Key::Escape, Modifiers::NONE);
+    let back = frame_distance(&frame(&h, layer), &start);
+    assert!(back < dragged * 1e-3, "Escape puts the planar frame back where the press found it ({back} of {dragged})");
+    release(&mut h, to);
+    assert!(frame_distance(&frame(&h, layer), &start) <= back, "the release after Escape moves nothing");
 }

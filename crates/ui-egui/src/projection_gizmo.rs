@@ -311,7 +311,7 @@ pub(crate) fn run<G: Gizmo>(app: &mut TextureCraftApp, space: &CanvasSpace, star
         GizmoGesture::Update(step) => vec![(GesturePhase::Update, edit(&*app, step))],
         GizmoGesture::Commit(step) => vec![(GesturePhase::Commit, edit(&*app, step))],
         GizmoGesture::Cancel { reason, .. } if restores(*reason) && opened.load(Ordering::Relaxed) => {
-            vec![(GesturePhase::Cancel, start.restore(&*app))]
+            start.restore(&*app).into_iter().map(|edit| (GesturePhase::Cancel, Some(edit))).collect()
         }
         GizmoGesture::Cancel { .. } | GizmoGesture::HandOver { .. } => Vec::new(),
     };

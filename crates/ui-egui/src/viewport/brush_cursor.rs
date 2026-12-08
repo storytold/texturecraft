@@ -74,6 +74,20 @@ fn outline_shown(app: &TextureCraftApp, target: ViewTarget, cx: &ToolContext<'_>
     tool_acts(app) && brush_tool(tool) && tool != Tool::Path && !pick_waiting && app.moving_on_model.is_none() && !cx.mods.alt && !key_held
 }
 
+/// The texture coordinates of the active texture set under the 3D view's brush outline: at the pointer while the
+/// outline shows there ([`outline_shown`]), or at the press of a Ctrl+drag that changes the brush. `None` elsewhere, so
+/// the GPU material warmup prepares the area under the brush first and nothing for a pointer that does not paint.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn hover_uv(app: &TextureCraftApp, cx: &ToolContext<'_>) -> Option<Vec2> {
+    let at = match &app.viewport_tool.gesture {
+        Some(Gesture::Resize(adjust)) if app.viewport_tool.resize.active() => adjust.at,
+        _ if outline_shown(app, ViewTarget::Scene, cx) => cx.pointer?.pos,
+        _ => return None,
+    };
+    let hit = app.session.pick(Vec2::new(at.x - cx.rect.left(), at.y - cx.rect.top()), app.session.viewport)?;
+    (app.session.texture_set_of_material(hit.material) == Some(app.session.ts())).then_some(hit.uv)
+}
+
 /// Draws the brush outline on the model in the 3D view: at the surface under the pointer, or where a Ctrl+drag that
 /// changes the brush was pressed, and at each symmetry copy of that point the camera sees. The outline is the stamp's
 /// shape laid on the surface ([`outline_3d`]) in the overlay's halo and line, the hardness ring dashed inside it, and a

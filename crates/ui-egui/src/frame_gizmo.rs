@@ -36,6 +36,8 @@ pub(crate) struct FrameGizmo {
     pub decal: Decal,
     /// A warp's corners, across and up in frame sizes from its centre
     pub warp: Option<[[f32; 2]; 4]>,
+    /// An axis planar shown as the frame its first drag places it as: it has no frame of its own yet
+    unplaced: bool,
     /// On screen: the corners (a warp's pulled ones), the edge dots and the centre
     pub corners: [Pos2; 4],
     pub sides: [Pos2; 4],
@@ -148,7 +150,26 @@ impl FrameGizmo {
         let ring =
             if show_ring && ring_open(app, rect, center, out, ring_radius) { turn_ring(app, rect, center, origin, across, up, ring_radius) } else { None };
 
-        Some(FrameGizmo { layer, effect, decal, warp, corners, sides, center, arrows, ring, tools, origin, axes, steps, move_axes, move_steps, view: rect })
+        let unplaced = placed.is_some();
+        Some(FrameGizmo {
+            layer,
+            effect,
+            decal,
+            warp,
+            unplaced,
+            corners,
+            sides,
+            center,
+            arrows,
+            ring,
+            tools,
+            origin,
+            axes,
+            steps,
+            move_axes,
+            move_steps,
+            view: rect,
+        })
     }
 
     /// Every handle the tool bar's mode offers, where a press grabs it and its rank where reaches overlap
@@ -429,15 +450,37 @@ impl Gizmo for FrameGizmo {
         grab.cursor(dragging)
     }
 
-    /// The warp frame put back where a Place on surface drag began: Place is the one grab whose edit with `to = from` does not give back the press-time frame (it puts the frame on the surface under the press), so the host restores it from the start gizmo's own placement. A planar offers no Place, so its edits already restore themselves
-    fn restore(&self, _app: &TextureCraftApp) -> Option<(&'static str, Value)> {
-        self.warp.as_ref()?;
-        let mut params = json!({"position": self.decal.center, "normal": self.decal.normal, "layer": self.layer.0});
-        if let Some(effect) = self.effect {
-            params["effect"] = json!(effect.0);
+    /// The frame put back as the drag found it: its placement, up, size, turn and offset (and a planar's reach), then a
+    /// warp's corners. Nothing for an axis planar the drag placed: it had no frame to go back to
+    fn restore(&self, _app: &TextureCraftApp) -> Vec<(&'static str, Value)> {
+        if self.unplaced {
+            return Vec::new();
+        }
+        let decal = &self.decal;
+        let mut frame = json!({
+            "position": decal.center,
+            "normal": decal.normal,
+            "up": decal.up,
+            "size": decal.size,
+            "rotation": decal.rotation,
+            "offset": decal.offset,
+        });
+        // A warp reaches by its Projection Depth, which no handle moves; `depth` would set it from the frame's own
+        if self.warp.is_none() {
+            frame["depth"] = json!(decal.depth);
+        }
+        let mut edits = vec![("layer.decal.set", frame)];
+        if let Some(corners) = self.warp {
+            edits.push(("layer.fill.projection", json!({"warpCorners": corners})));
         }
 
-        Some(("layer.decal.set", params))
+        for (_, params) in &mut edits {
+            params["layer"] = json!(self.layer.0);
+            if let Some(effect) = self.effect {
+                params["effect"] = json!(effect.0);
+            }
+        }
+        edits
     }
 
     /// The dashed outline, the ring, the corner and edge dots, then the centre square with its axis arrows; `state_of` is each handle's own state from the pointer over it or dragging it

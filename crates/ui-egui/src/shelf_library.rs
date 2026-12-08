@@ -95,7 +95,7 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
     let mut clicked: Option<PathBuf> = None;
     Section::new(title)
         .controls(|ui, _| {
-            rescan = IconButton::new(IconId::new(egui_phosphor::regular::ARROW_CLOCKWISE)).label(tr("Rescan the library folder")).show(ui).clicked();
+            rescan = IconButton::new(IconId::new("rotate_cw")).label(tr("Rescan the library folder")).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             if order.is_empty() {
@@ -117,11 +117,11 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                         "{file}: add above the selected layer (or drag it into the layer stack or onto the viewport)"
                     };
                     let icon = if masks {
-                        egui_phosphor::regular::CIRCLE_HALF
+                        "contrast"
                     } else if key.extension().is_some_and(|extension| extension == MCMAT_EXT) {
-                        egui_phosphor::regular::GRAPH
+                        "graph"
                     } else {
-                        egui_phosphor::regular::SPHERE
+                        "sphere"
                     };
                     let name = saved_material_name(key).to_owned();
                     ListRow::new(name.clone())

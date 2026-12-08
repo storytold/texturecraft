@@ -132,8 +132,10 @@ pub(crate) fn set_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Opti
     set_at(app, rect, pointer)
 }
 
-/// The command a shelf asset dropped on the row of `layer` runs: a material goes below the row, or into a folder dropped on its middle.
-pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition) -> Option<(&'static str, Value)> {
+/// The commands a shelf asset dropped `position` of the row of `layer` runs, in order: a material goes inside a folder
+/// dropped on its middle, above the row on its top edge, else directly below the row; a smart mask replaces the row's
+/// mask; a filter selects the layer and adds itself to its content. Nothing for an alpha or a texture.
+pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition) -> Vec<(&'static str, Value)> {
     let place = |mut params: Value| {
         match position {
             LayerPosition::Before => params["above"] = json!(layer.0),
@@ -148,12 +150,13 @@ pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition)
     };
 
     match asset {
-        Asset::Material(material) => Some(("material.apply", place(json!({"material": material})))),
-        Asset::Library(path) => Some(("material.load", place(json!({"path": path})))),
-        Asset::SmartMask(name) => Some(("mask.smart.apply", json!({"name": name, "layer": layer.0}))),
-        Asset::SavedMask(path) => Some(("mask.smart.apply", json!({"path": path, "layer": layer.0}))),
-        // PLAN: the old row drop selected the layer first; `effect.add.filter` names its layer already
-        Asset::Filter(filter) => Some(("effect.add.filter", json!({"layer": layer.0, "filter": filter, "target": "content"}))),
-        Asset::Alpha(_) | Asset::Texture(_) => None,
+        Asset::Material(material) => vec![("material.apply", place(json!({"material": material})))],
+        Asset::Library(path) => vec![("material.load", place(json!({"path": path})))],
+        Asset::SmartMask(name) => vec![("mask.smart.apply", json!({"name": name, "layer": layer.0}))],
+        Asset::SavedMask(path) => vec![("mask.smart.apply", json!({"path": path, "layer": layer.0}))],
+        Asset::Filter(filter) => {
+            vec![("layer.select", json!({"layer": layer.0})), ("effect.add.filter", json!({"layer": layer.0, "filter": filter, "target": "content"}))]
+        }
+        Asset::Alpha(_) | Asset::Texture(_) => Vec::new(),
     }
 }
