@@ -1,8 +1,8 @@
 //! A Filter effect's own rows: the family that draws a filter's parameters, and the rows every family shares
 
 mod colour;
-pub(crate) mod gradient;
 mod generic;
+pub(crate) mod gradient;
 mod light;
 pub(crate) mod shape;
 mod simple;
@@ -10,14 +10,13 @@ mod stylize;
 
 use std::ops::RangeInclusive;
 
-use craft::behavior::{EditEvent, EditEvents};
 use craft::color_ui::ui::ColorPopoverKind;
 use craft::ui::choice::{Segmented, Switch};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::pickers::Select;
+use craft::ui::runtime::env::{Label, UnitKind};
 use craft::ui::sections::GroupBox;
-use craft::ui::runtime::env::Label;
 use craft::ui::value_drag::{AngleDial, SliderFill};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -26,7 +25,7 @@ use texturecraft_engine::paint::FULL_TURN_DEGREES;
 
 use crate::TextureCraftApp;
 use crate::color_bar::color_bar;
-use crate::edit_merge::merged;
+use crate::edit_merge::last_edit;
 use crate::fill_material_panel::source_card;
 use crate::i18n::{tr, trf};
 use crate::source_slot::SourceSlot;
@@ -38,16 +37,8 @@ pub(crate) const DIAL_DEGREES: RangeInclusive<f32> = 0.0..=FULL_TURN_DEGREES;
 type Family = fn(&mut Ui, &mut FilterEdit<'_>, &Filter) -> bool;
 
 /// The families in the order [`rows`] tries them; `generic` takes every filter, so it comes last
-const FAMILIES: [Family; 8] = [
-    colour::rows,
-    gradient::rows,
-    light::rows,
-    shape::rows,
-    simple::rows,
-    stylize::rows,
-    crate::filter_transform_rows::rows,
-    generic::rows,
-];
+const FAMILIES: [Family; 8] =
+    [colour::rows, gradient::rows, light::rows, shape::rows, simple::rows, stylize::rows, crate::filter_transform_rows::rows, generic::rows];
 
 /// The filter effect a sheet edits: every row's edit goes to it through `effect.set`
 pub(crate) struct FilterEdit<'a> {
@@ -98,34 +89,42 @@ pub(crate) enum ChoiceLook {
     Select,
 }
 
-/// The value and undo-merge flag of the pass's last edit in `events`: the pass's edit opens an undo step if any of its values does
-fn last_edit<T: Clone + PartialEq>(events: &EditEvents<T>) -> Option<(T, bool)> {
-    let events: Vec<EditEvent<T>> = events.iter().cloned().collect();
-    merged(&events).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next))
-}
-
-/// The track of a slider over `range` holding `value`: reversed limits ordered, widened to the stored value so a value set outside the range still shows
-fn span(range: &RangeInclusive<f32>, value: f32) -> RangeInclusive<f64> {
+/// `range` with reversed limits ordered
+fn ordered(range: &RangeInclusive<f32>) -> RangeInclusive<f64> {
     let (start, end) = (f64::from(*range.start()), f64::from(*range.end()));
-    let (low, high) = (start.min(end), start.max(end));
-    let value = f64::from(value);
-    if value.is_finite() { low.min(value)..=high.max(value) } else { low..=high }
+    start.min(end)..=start.max(end)
 }
 
-/// The one slider of the filter rows, in `field`, filled as `fill` says; `look` adds the row's step and decimals
+/// `range` ordered and widened to the stored `value`, so a value set outside the range still shows
+fn span(range: &RangeInclusive<f32>, value: f32) -> RangeInclusive<f64> {
+    let ordered = ordered(range);
+    let value = f64::from(value);
+    if value.is_finite() { ordered.start().min(value)..=ordered.end().max(value) } else { ordered }
+}
+
+/// The one slider of the filter rows, in `field`, filled as `fill` says; `look` adds the row's step, decimals and unit.
+/// With `typed`, typing reaches that range past the track and the track stays `range` (the thumb rests at its nearer
+/// end); without it the track widens to hold the stored value.
 fn slider(
     ui: &mut Ui,
     field: Field<'_>,
     value: f32,
     range: &RangeInclusive<f32>,
+    typed: Option<&RangeInclusive<f32>>,
     fill: SliderFill,
     look: impl Fn(SliderField<'_>) -> SliderField<'_>,
 ) -> Option<(f32, bool)> {
-    let track = span(range, value);
+    let (track, typed) = match typed {
+        Some(typed) => (ordered(range), Some(span(typed, value))),
+        None => (span(range, value), None),
+    };
     let mut edit = None;
     field.show(ui, |ui, _| {
         // The enclosing field shows the label and names the slider by it
-        let control = SliderField::new(Label::Empty, Bind::given(f64::from(value)), track.clone()).layout(SliderFieldLayout::Inline).fill(fill);
+        let mut control = SliderField::new(Label::Empty, Bind::given(f64::from(value)), track.clone()).layout(SliderFieldLayout::Inline).fill(fill);
+        if let Some(typed) = &typed {
+            control = control.typed_range(typed.clone());
+        }
         let shown = look(control).show(ui);
         if let Some(found) = last_edit(&shown.edit.events) {
             edit = Some(found);
@@ -134,12 +133,53 @@ fn slider(
     edit.map(|(value, merge)| (value as f32, merge))
 }
 
+/// How a slider row's number reads beyond its track: the range typing reaches and the unit it shows
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SliderNumber {
+    /// The range typed values reach past the track; `None`: the track's range
+    typed: Option<RangeInclusive<f32>>,
+    /// The unit after the number; `None`: a bare number
+    unit: Option<UnitKind>,
+}
+
+impl SliderNumber {
+    /// Typed values reach `typed`, past the track
+    pub(crate) fn typed(typed: RangeInclusive<f32>) -> Self {
+        SliderNumber { typed: Some(typed), unit: None }
+    }
+
+    /// The number shows `unit`
+    pub(crate) fn unit(unit: UnitKind) -> Self {
+        SliderNumber { typed: None, unit: Some(unit) }
+    }
+}
+
 /// A slider row in `field` over `range` showing `decimals` places and filled as `fill` says (the caller names the
-/// origin: a row whose neutral value is not the track's start passes `SliderFill::Centered`); returns the edit and its undo-merge flag
+/// origin: a row whose neutral value is not the track's start passes `SliderFill::From`); returns the edit and its undo-merge flag
 pub(crate) fn slider_in(ui: &mut Ui, field: Field<'_>, value: f32, range: RangeInclusive<f32>, decimals: usize, fill: SliderFill) -> Option<(f32, bool)> {
+    slider_ranged(ui, field, value, range, decimals, fill, SliderNumber::default())
+}
+
+/// [`slider_in`] whose number reads as `number` says: typing past the track, a unit
+pub(crate) fn slider_ranged(
+    ui: &mut Ui,
+    field: Field<'_>,
+    value: f32,
+    range: RangeInclusive<f32>,
+    decimals: usize,
+    fill: SliderFill,
+    number: SliderNumber,
+) -> Option<(f32, bool)> {
     let places = i32::try_from(decimals).unwrap_or(0);
     let step = 10f64.powi(-places);
-    slider(ui, field, value, &range, fill, |slider| slider.step(step).field_decimals(FieldDecimals::Fixed(decimals)))
+    let SliderNumber { typed, unit } = number;
+    slider(ui, field, value, &range, typed.as_ref(), fill, |slider| {
+        let slider = slider.step(step).field_decimals(FieldDecimals::Fixed(decimals));
+        match unit {
+            Some(unit) => slider.unit_kind(unit),
+            None => slider,
+        }
+    })
 }
 
 /// A slider row named `label` over `range` showing `decimals` places and filled as `fill` says; `label` is shown as given, so pass it through `tr`
@@ -149,8 +189,18 @@ pub(crate) fn slider_row(ui: &mut Ui, label: &str, value: f32, range: RangeInclu
 
 /// A slider row over whole numbers: the slider's own integer step rounds every proposal, so a drag that stays on `stored` opens no undo step; `label` is shown as given, so pass it through `tr`
 pub(crate) fn whole_slider_row(ui: &mut Ui, label: &str, stored: f32, range: RangeInclusive<f32>) -> Option<(f32, bool)> {
+    whole_slider(ui, label, stored, &range, None)
+}
+
+/// [`whole_slider_row`] whose typed values reach `typed` past the track
+pub(crate) fn whole_slider_typed(ui: &mut Ui, label: &str, stored: f32, range: RangeInclusive<f32>, typed: RangeInclusive<f32>) -> Option<(f32, bool)> {
+    whole_slider(ui, label, stored, &range, Some(&typed))
+}
+
+/// The whole-number slider row of [`whole_slider_row`] and [`whole_slider_typed`]
+fn whole_slider(ui: &mut Ui, label: &str, stored: f32, range: &RangeInclusive<f32>, typed: Option<&RangeInclusive<f32>>) -> Option<(f32, bool)> {
     let field = Field::new(label.to_owned());
-    slider(ui, field, stored, &range, SliderFill::Start, |slider| slider.step(1.0).pointer_model_step(1.0).field_decimals(FieldDecimals::Fixed(0)))
+    slider(ui, field, stored, range, typed, SliderFill::Start, |slider| slider.step(1.0).pointer_model_step(1.0).field_decimals(FieldDecimals::Fixed(0)))
 }
 
 /// A foldable card titled `title` that holds `body`, open at first when `open`: the one grouping of a filter's rows
@@ -161,16 +211,22 @@ pub(crate) fn card(ui: &mut Ui, title: impl Into<Label>, open: bool, body: impl 
 
 /// An angle row named `label`: a slider over one turn and, at its end, a dial on the same angle; `label` is shown as given, so pass it through `tr`
 pub(crate) fn angle_row(ui: &mut Ui, label: &str, degrees: f32) -> Option<(f32, bool)> {
-    let turn = span(&DIAL_DEGREES, degrees);
+    angle_in(ui, label, 0, degrees, DIAL_DEGREES)
+}
+
+/// An angle row named `label`, `level` child levels under the row it belongs to (0: a row of its own): a slider over
+/// `range` in degrees and, at its end, a dial on the same angle; `label` is shown as given, so pass it through `tr`
+pub(crate) fn angle_in(ui: &mut Ui, label: &str, level: u8, degrees: f32, range: RangeInclusive<f32>) -> Option<(f32, bool)> {
+    let turn = span(&range, degrees);
     let dial_name = trf("{name} dial", &[("name", &label)]);
     let mut turned = None;
-    let field = Field::new(label.to_owned()).trailing(|ui, _| {
+    let field = Field::new(label.to_owned()).level(level).trailing(|ui, _| {
         let shown = AngleDial::new(Bind::given(f64::from(degrees))).range(turn.clone()).label(dial_name.clone()).show(ui);
         if let Some(found) = last_edit(&shown.events) {
             turned = Some(found);
         }
     });
-    let slid = slider(ui, field, degrees, &DIAL_DEGREES, SliderFill::Start, |slider| slider);
+    let slid = slider(ui, field, degrees, &range, None, SliderFill::Start, |slider| slider);
     slid.or_else(|| turned.map(|(value, merge)| (value as f32, merge)))
 }
 

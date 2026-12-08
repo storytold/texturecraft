@@ -27,7 +27,6 @@ use serde_json::Value;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
-use crate::theme::Tokens;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Panel {
@@ -694,8 +693,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     // Keep drag targets on the dock so a floating title bar only moves its window
     let config = DockConfig::default().new_dock_zones(false).title_bar_docks(false).tab_close_buttons(true);
     let output = {
-        let tokens = Tokens::get(&context);
-        let mut panels = Panels { app: &mut *app, tokens };
+        let mut panels = Panels { app: &mut *app };
         let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config)
             .flyout(Bind::bound(&mut flyout))
             .auto_collapse();
@@ -733,7 +731,6 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The panels' contents for the dock area
 struct Panels<'a> {
     app: &'a mut TextureCraftApp,
-    tokens: Tokens,
 }
 
 /// Room between a panel's edges and its contents
@@ -828,7 +825,6 @@ impl DockPanels<Panel> for Panels<'_> {
             return None;
         }
 
-        ui.painter().rect_filled(ui.max_rect(), 0.0, self.tokens.viewport);
         let chrome_hidden = cx.shell().is_some_and(|shell| shell.chrome_hidden());
         crate::viewport::central(self.app, ui, chrome_hidden);
         Some(rect.height())

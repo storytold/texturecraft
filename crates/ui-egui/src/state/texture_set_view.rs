@@ -25,7 +25,6 @@ pub struct TextureSetView {
     pub(crate) tile: Option<(usize, u32)>,
     /// The set whose description is being edited in place
     pub(crate) editing: Option<usize>,
-
 }
 
 impl TextureSetView {

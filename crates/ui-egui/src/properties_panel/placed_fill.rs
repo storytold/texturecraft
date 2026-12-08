@@ -59,7 +59,7 @@ pub(crate) fn placed_fill_properties(
 ) {
     let id = effect_id.0;
     let base = json!({"effect": id});
-    let no_anchors = crate::dock::effect_anchors_below(app, layer.id, effect_id).is_empty();
+    let no_anchors = crate::dock::project_effect_anchors_below(&app.session.doc.project, layer.id, effect_id).is_empty();
 
     // The rows hand back their edits, run once after the section shows: a measuring run of the body edits nothing
     // PLAN: assumed `JumpTabs::section(ui, &key, jumped: Option<&K>, estimate: Option<f32>, body)` with `K = &'static str` (decisions 13 and 14)

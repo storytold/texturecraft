@@ -5,17 +5,17 @@ use std::ops::RangeInclusive;
 use craft::behavior::Value;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::form::Field;
-use craft::ui::pickers::{Select, SelectPicture};
+use craft::ui::pickers::Select;
 use craft::ui::primitives::ContentPainterCx;
 use craft::ui::runtime::env::Label;
 use craft::ui::value_drag::SliderFill;
 use egui::{Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
+use texturecraft_engine::core::ImageInput;
 use texturecraft_engine::core::{
     Bevel, BevelBlur, BevelCorner, BevelDirection, BevelSmooth, Filter, MaskOutline, Mirror, MirrorCorner, MirrorMode, OutlinePosition, SlopeBlending,
     SourceSlopeBlur, SourceWarp, ThresholdMode, WarpBlending, WarpMode, WarpSourceMode,
 };
-use texturecraft_engine::core::ImageInput;
 use texturecraft_engine::filter_lib::{BEVEL_SMOOTHING_MAX, DISTANCE_BEVEL_SMOOTHING_MAX, SMOOTH_DISTANCE_MAX, SOURCE_TILING_MAX, SOURCE_TILING_MIN};
 
 use super::{ChoiceLook, FilterEdit, angle_row, card, choice_row, slider_in, slider_row, toggle_row};
@@ -91,7 +91,9 @@ pub(crate) fn pictured_choice<T: Copy + PartialEq + Value + 'static>(
     let label = Label::from(tr(label).to_owned());
     let mut picked = None;
     Field::new(label.clone()).show(ui, |ui, _| {
-        let shown = Select::new(label.clone(), Bind::given(current), &entries).picture(SelectPicture::new(move |value: &T, cx, rect| paint(*value, cx, rect))).show(ui);
+        let shown = Select::new(label.clone(), Bind::given(current), &entries)
+            .picture(move |value: &T, cx: &ContentPainterCx, rect: Rect| paint(*value, cx, rect))
+            .show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != current) {
             picked = Some(value);
         }
@@ -147,7 +149,15 @@ fn mirror_rows(ui: &mut Ui, edit: &mut FilterEdit<'_>, mirror: &Mirror) {
 
 /// Mask Outline: Mask Position and Start From Black, then the band's Threshold, Width, Blur and Curve Shape
 fn mask_outline(ui: &mut Ui, edit: &mut FilterEdit<'_>, outline: &MaskOutline) {
-    pick_key(ui, edit, ("Mask Position", "maskPosition"), ChoiceLook::Segmented, &OutlinePosition::ALL, outline.position, (OutlinePosition::label, OutlinePosition::id));
+    pick_key(
+        ui,
+        edit,
+        ("Mask Position", "maskPosition"),
+        ChoiceLook::Segmented,
+        &OutlinePosition::ALL,
+        outline.position,
+        (OutlinePosition::label, OutlinePosition::id),
+    );
     if let Some(on) = toggle_row(ui, tr("Start From Black"), outline.from_black) {
         edit.set("startFromBlack", json!(on), false);
     }
@@ -282,7 +292,9 @@ fn slope_blur(ui: &mut Ui, edit: &mut FilterEdit<'_>, slope: &SourceSlopeBlur) {
     card(ui, tr("Source Parameters").to_owned(), true, |ui| {
         let source = &slope.source;
         source_mode_row(ui, edit, "Source Type", source.mode);
-        if let Some((shown, merge)) = slider_row(ui, tr("Blur"), source.blur * SLOPE_SOURCE_BLUR_DISPLAY_MAX, 0.0..=SLOPE_SOURCE_BLUR_DISPLAY_MAX, 2, SliderFill::Start) {
+        if let Some((shown, merge)) =
+            slider_row(ui, tr("Blur"), source.blur * SLOPE_SOURCE_BLUR_DISPLAY_MAX, 0.0..=SLOPE_SOURCE_BLUR_DISPLAY_MAX, 2, SliderFill::Start)
+        {
             edit.set("sourceBlur", json!(shown / SLOPE_SOURCE_BLUR_DISPLAY_MAX), merge);
         }
         slider_rows(
@@ -310,7 +322,11 @@ fn slope_blending_picture(cx: &ContentPainterCx, rect: Rect, blending: SlopeBlen
             for (step, spread) in SLOPE_BLUR_SPREADS.iter().enumerate() {
                 let share = (step + 1) as f32 / SLOPE_BLUR_SPREADS.len() as f32;
                 let tint = ink.gamma_multiply(share * SLOPE_BLUR_LAYER_ALPHA);
-                painter.rect_filled(bar(BLUR_BAR.0 - spread, BLUR_BAR.1 + spread).expand2(vec2(0.0, spread * rect.height() * SLOPE_BLUR_VERTICAL_SHARE)), rounding, tint);
+                painter.rect_filled(
+                    bar(BLUR_BAR.0 - spread, BLUR_BAR.1 + spread).expand2(vec2(0.0, spread * rect.height() * SLOPE_BLUR_VERTICAL_SHARE)),
+                    rounding,
+                    tint,
+                );
             }
         }
         SlopeBlending::Min => painter.rect_filled(bar(MIN_BAR.0, MIN_BAR.1), 0, ink),

@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use craft::behavior::{EditEvent, EditEvents, Mixed};
+use craft::behavior::Mixed;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize};
 use craft::ui::layout_components::{Row, Stack};
@@ -14,7 +14,7 @@ use egui::{Rect, Ui, pos2};
 use serde_json::json;
 use texturecraft_engine::core::{Filter, FlipMode, RepeatMode, TileTransform, UvWrap};
 
-use crate::edit_merge::merged;
+use crate::edit_merge::last_edit;
 use crate::fill_pictures::{lattice_preview, wrap_picture};
 use crate::filter_rows::shape::pictured_choice;
 use crate::filter_rows::{FilterEdit, angle_row, toggle_row};
@@ -39,15 +39,15 @@ struct PairEdit {
     link: Option<bool>,
 }
 
-/// The last edit of the pass's `events`: the pass's edit opens an undo step if any of its values does
-// PLAN: properties-w10's `filter_rows/mod.rs` keeps the same fold as a private `last_edit`; expose it `pub(crate)` and call it here
-fn last_edit<T: Clone + PartialEq>(events: &EditEvents<T>) -> Option<(T, bool)> {
-    let events: Vec<EditEvent<T>> = events.iter().cloned().collect();
-    merged(&events).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next))
-}
-
 /// One pair of linked sliders named `label` over `track`, typing reaching `typed`; `linked` is the link toggle's state, `None` for a pair with no link
-fn pair(ui: &mut Ui, label: &str, shown: [f32; 2], linked: Option<bool>, mode: LinkMode, (track, typed): (RangeInclusive<f32>, RangeInclusive<f32>)) -> PairEdit {
+fn pair(
+    ui: &mut Ui,
+    label: &str,
+    shown: [f32; 2],
+    linked: Option<bool>,
+    mode: LinkMode,
+    (track, typed): (RangeInclusive<f32>, RangeInclusive<f32>),
+) -> PairEdit {
     let values = shown.map(|value| Mixed::Same(Some(f64::from(value))));
     let widen = |range: &RangeInclusive<f32>| f64::from(*range.start())..=f64::from(*range.end());
     // PLAN: assumed `LinkedLayout::Sliders` with `track(range)` and `decimals(n)` (ruling 21, controls-w2), and `linkable(false)` for a pair without a link toggle

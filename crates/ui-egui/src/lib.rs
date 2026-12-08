@@ -127,7 +127,6 @@ pub mod os_window;
 mod paint_release;
 mod paint_section;
 pub mod parity;
-mod path_surface_cache;
 mod pattern_panel;
 mod pattern_target;
 pub mod pbr_import;
@@ -442,7 +441,7 @@ pub struct TextureCraftApp {
     /// The Levels and Compare histograms.
     pub(crate) histograms: histogram_cache::Histograms,
     /// The Layers panel's thumbnails.
-    pub(crate) layer_thumbs: craft_ui::primitives::textures::Thumbnails<craft::layers::ui::LayerThumb<texturecraft_engine::core::LayerId>>,
+    pub(crate) layer_thumbs: craft::ui::primitives::textures::Thumbnails<craft::layers::ui::thumbs::LayerThumb<layers_panel::LayerKey>>,
     /// The Layers panel's view state (its model, reveal and rename).
     pub(crate) layers_view: layers_panel::LayersView,
     /// The Output templates map previews.
@@ -585,8 +584,8 @@ impl TextureCraftApp {
         }
 
         let installed_fonts = fonts::install_fonts(&cc.egui_ctx, i18n::current().code);
-        // PLAN: assumed `app_icons::register(&egui::Context)` (chrome-w8): the Export, Log and History icons, before the first pass
-        app_icons::register(&cc.egui_ctx);
+        // The rail's Export, Log and History icons draw from the app's own set, registered before the first pass
+        craft::ui::primitives::register_app_icons(&app_icons::ICONS);
 
         // The framework's file picks (Browse on the AI Agents page) go to native panels shown by `ui`
         #[cfg(not(target_arch = "wasm32"))]
@@ -612,6 +611,7 @@ impl TextureCraftApp {
         let resize_jobs = jobs.queue("texturecraft-resize");
         let save_jobs = jobs.queue("texturecraft-save");
         let link_jobs = jobs.queue("texturecraft-link");
+        let live_preview = bake_mode::LivePreview::new(&jobs);
 
         let activity = Arc::<user_activity::UserActivity>::default();
         // PLAN: assumed `gpu::init(rs, ctx, &jobs, activity) -> Result<GpuLink, String>` (bk.A4 with main's activity argument)
@@ -685,12 +685,11 @@ impl TextureCraftApp {
             thumbs: thumbs::Thumbs::new(&cc.egui_ctx).with_activity(activity),
             last_project: None,
             histograms: Default::default(),
-            // PLAN: assumed `layers_panel::thumbs::thumbnails(&Context)` (layers-w3)
-            layer_thumbs: layers_panel::thumbs::thumbnails(&cc.egui_ctx),
+            layer_thumbs: layers_panel::thumbs::thumbnails(&cc.egui_ctx, texturecraft_engine::compose::cache_budget::LedgerShare::default()),
             layers_view: layers_panel::LayersView::default(),
             export_previews: Default::default(),
             bake_map_thumbnails: bake_mode::MapThumbnails::new(&cc.egui_ctx),
-            live_preview: bake_mode::LivePreview::new(&jobs_for_preview),
+            live_preview,
             viewport_rect: egui::Rect::NOTHING,
             hovered_texture_set: None,
             next_hovered_texture_set: None,
@@ -915,9 +914,8 @@ impl TextureCraftApp {
     }
 
     /// The texture sets a bake covers: the one filter the Bake button, `ui.bake.start` and the warnings share.
-    // PLAN: assumed `bake_mode::baked_sets` re-exports `bake_checks::baked_sets` (bake set owns bake_mode/mod.rs)
     pub fn bakeable_sets(&self) -> Vec<usize> {
-        bake_mode::baked_sets(&self.session).collect()
+        bake_mode::bake_checks::baked_sets(&self.session).collect()
     }
 
     /// Bake texture sets in the background, one after another; invalid set indices show an error without starting anything
@@ -1675,7 +1673,7 @@ impl eframe::App for TextureCraftApp {
 
         // A pick whose project changed is cancelled
         self.screen_pick.tick(ctx, self.session.project_id);
-        move_hold::end_when_gone(self);
+        move_on_model::end_when_gone(self);
         export_window::logic(self, ctx);
 
         // The Path tool's curve repaints (a preview while placed) as its points, brush or material change

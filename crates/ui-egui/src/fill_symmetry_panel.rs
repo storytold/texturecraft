@@ -13,6 +13,7 @@ use craft::ui::primitives::Revision;
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::sections::{GateLook, JumpTabs, Section};
 use craft::ui::style::DataChannel;
+use craft::ui::value_drag::SliderFill;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{FillSymmetry, Projection, Sampling, SymmetryKind};
@@ -20,8 +21,7 @@ use texturecraft_engine::core::{FillSymmetry, Projection, Sampling, SymmetryKind
 use crate::TextureCraftApp;
 use crate::fill_panel::run_projection;
 use crate::fill_pictures::ring_picture;
-// PLAN: assumed `slider_ranged(ui, field, value, range, typed, unit, decimals)` and `whole_slider_typed(ui, label, stored, range, typed)` (properties-w10; the typed range goes through `SliderField::typed_range`)
-use crate::filter_rows::{slider_ranged, whole_slider_typed};
+use crate::filter_rows::{SliderNumber, slider_ranged, whole_slider_typed};
 use crate::i18n::{n_, tr};
 
 /// What the Axis position track spans, in mesh radii from the mesh's centre
@@ -40,7 +40,14 @@ pub(crate) const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 pub(crate) const AXIS_HUES: [DataChannel; 3] = [DataChannel::Red, DataChannel::Green, DataChannel::Blue];
 
 /// The Symmetry section under the Fill section: its switch on the caption, then Type, Axis, the radial copies beside their picture, Flip copy and Axis position
-pub(crate) fn symmetry_section(app: &mut TextureCraftApp, ui: &mut Ui, projection: &Projection, sampling: Sampling, base: &Value, jumped: Option<&'static str>) {
+pub(crate) fn symmetry_section(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    projection: &Projection,
+    sampling: Sampling,
+    base: &Value,
+    jumped: Option<&'static str>,
+) {
     let symmetry = sampling.symmetry;
     // The title is the key of the page's Symmetry tab
     let key = tr("Symmetry");
@@ -65,68 +72,72 @@ pub(crate) fn symmetry_section(app: &mut TextureCraftApp, ui: &mut Ui, projectio
     let axes: Vec<Entry<usize>> = AXIS_NAMES.iter().zip(AXIS_HUES).enumerate().map(|(axis, (&name, hue))| Entry::new(axis, name).hue(hue)).collect();
 
     // The rows ask for their edits; they run once the section has shown, from the body's last run of the pass
-    let shown = JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| Section::new(key).gate(Bind::given(symmetry.on)).gate_look(GateLook::Switch).show(ui, |ui, _| {
-        let mut edits: Vec<Value> = Vec::new();
-        if !symmetry.on {
-            return edits;
-        }
-
-        Field::new(tr("Type")).show(ui, |ui, _| {
-            let picked = Select::new(tr("Type"), Bind::given(symmetry.kind), &kinds).show(ui);
-            if let Some(kind) = picked.events.committed() {
-                edits.push(json!({"symmetryType": kind.id()}));
+    let shown = JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
+        Section::new(key).gate(Bind::given(symmetry.on)).gate_look(GateLook::Switch).show(ui, |ui, _| {
+            let mut edits: Vec<Value> = Vec::new();
+            if !symmetry.on {
+                return edits;
             }
-        });
 
-        let axis = symmetry.axis_index();
-        Field::new(tr("Axis")).show(ui, |ui, _| {
-            let picked = Segmented::new(tr("Axis"), Bind::given(axis), &axes).show(ui);
-            if let Some(picked) = picked.events.committed() {
-                edits.push(json!({"symmetryAxis": picked}));
-            }
-        });
-
-        if symmetry.kind == SymmetryKind::Radial {
-            edits.extend(radial_rows(ui, &symmetry));
-        }
-
-        let mut flip = symmetry.flip;
-        Field::new(tr("Flip copy")).show(ui, |ui, _| {
-            Row::new().show(ui, |ui, _| {
-                for (side, letter) in ["U", "V"].into_iter().enumerate() {
-                    let toggled = Switch::new(Bind::given(symmetry.flip[side])).label(letter).id_salt(letter).show(ui);
-                    if let Some(&on) = toggled.events.committed() {
-                        flip[side] = on;
-                    }
+            Field::new(tr("Type")).show(ui, |ui, _| {
+                let picked = Select::new(tr("Type"), Bind::given(symmetry.kind), &kinds).show(ui);
+                if let Some(kind) = picked.events.committed() {
+                    edits.push(json!({"symmetryType": kind.id()}));
                 }
             });
-        });
-        if flip != symmetry.flip {
-            edits.push(json!({"flipCopy": flip}));
-        }
 
-        // Mirror position moves along its normal and radial position moves across its axis
-        let moving: Vec<usize> = match symmetry.kind {
-            SymmetryKind::Mirror => vec![axis],
-            SymmetryKind::Radial => (0..AXIS_NAMES.len()).filter(|other| *other != axis).collect(),
-        };
-        // One row holds a lettered slider per moving axis, each in the axis's colour
-        Field::new(tr("Axis position")).show(ui, |ui, _| {
-            Row::new().show(ui, |ui, _| {
-                for moved in moving {
-                    let name = AXIS_NAMES[moved];
-                    let tag = SideLabel::new().kind(LabelKind::Glyph(GlyphLabel::text(name))).layout(FieldLayout::Inside).hue(AXIS_HUES[moved]);
-                    let field = Field::new(format!("{} {name}", tr("Axis position"))).side(tag);
-                    if let Some((value, merge)) = slider_ranged(ui, field, symmetry.position[moved], POSITION_RANGE, None, None, 2) {
-                        let mut position = symmetry.position;
-                        position[moved] = value;
-                        edits.push(json!({"axisPosition": position, "merge": merge}));
-                    }
+            let axis = symmetry.axis_index();
+            Field::new(tr("Axis")).show(ui, |ui, _| {
+                let picked = Segmented::new(tr("Axis"), Bind::given(axis), &axes).show(ui);
+                if let Some(picked) = picked.events.committed() {
+                    edits.push(json!({"symmetryAxis": picked}));
                 }
             });
-        });
-        edits
-    }));
+
+            if symmetry.kind == SymmetryKind::Radial {
+                edits.extend(radial_rows(ui, &symmetry));
+            }
+
+            let mut flip = symmetry.flip;
+            Field::new(tr("Flip copy")).show(ui, |ui, _| {
+                Row::new().show(ui, |ui, _| {
+                    for (side, letter) in ["U", "V"].into_iter().enumerate() {
+                        let toggled = Switch::new(Bind::given(symmetry.flip[side])).label(letter).id_salt(letter).show(ui);
+                        if let Some(&on) = toggled.events.committed() {
+                            flip[side] = on;
+                        }
+                    }
+                });
+            });
+            if flip != symmetry.flip {
+                edits.push(json!({"flipCopy": flip}));
+            }
+
+            // Mirror position moves along its normal and radial position moves across its axis
+            let moving: Vec<usize> = match symmetry.kind {
+                SymmetryKind::Mirror => vec![axis],
+                SymmetryKind::Radial => (0..AXIS_NAMES.len()).filter(|other| *other != axis).collect(),
+            };
+            // One row holds a lettered slider per moving axis, each in the axis's colour
+            Field::new(tr("Axis position")).show(ui, |ui, _| {
+                Row::new().show(ui, |ui, _| {
+                    for moved in moving {
+                        let name = AXIS_NAMES[moved];
+                        let tag = SideLabel::new().kind(LabelKind::Glyph(GlyphLabel::text(name))).layout(FieldLayout::Inside).hue(AXIS_HUES[moved]);
+                        let field = Field::new(format!("{} {name}", tr("Axis position"))).side(tag);
+                        if let Some((value, merge)) =
+                            slider_ranged(ui, field, symmetry.position[moved], POSITION_RANGE, 2, SliderFill::From(0.0), SliderNumber::default())
+                        {
+                            let mut position = symmetry.position;
+                            position[moved] = value;
+                            edits.push(json!({"axisPosition": position, "merge": merge}));
+                        }
+                    }
+                });
+            });
+            edits
+        })
+    });
 
     if let Some(shown) = shown {
         if let Some(&on) = shown.output.gate.committed() {
@@ -142,8 +153,11 @@ pub(crate) fn symmetry_section(app: &mut TextureCraftApp, ui: &mut Ui, projectio
 fn radial_rows(ui: &mut Ui, symmetry: &FillSymmetry) -> Vec<Value> {
     let axis = AXIS_HUES.get(symmetry.axis_index()).copied().unwrap_or(DataChannel::Red);
     let shown = *symmetry;
-    let picture = Picture::painter(tr("Radial copies"), ThumbAspect::SQUARE, move |cx, rect| ring_picture(cx, rect, &shown, axis))
-        .revision(Revision::of(&(symmetry.copies(), symmetry.span.to_bits(), symmetry.axis_index())));
+    let picture = Picture::painter(tr("Radial copies"), ThumbAspect::SQUARE, move |cx, rect| ring_picture(cx, rect, &shown, axis)).revision(Revision::of(&(
+        symmetry.copies(),
+        symmetry.span.to_bits(),
+        symmetry.axis_index(),
+    )));
 
     let mut edits = Vec::new();
     Row::new().show(ui, |ui, _| {
@@ -153,7 +167,9 @@ fn radial_rows(ui: &mut Ui, symmetry: &FillSymmetry) -> Vec<Value> {
             if let Some((count, merge)) = whole_slider_typed(ui, tr("Count"), symmetry.copies() as f32, COUNT_TRACK, COUNT_TYPED) {
                 edits.push(json!({"symmetryCount": count.round() as u32, "merge": merge}));
             }
-            if let Some((span, merge)) = slider_ranged(ui, Field::new(tr("Angle span")), symmetry.span, FillSymmetry::SPANS, None, Some(UnitKind::Degrees), 0) {
+            if let Some((span, merge)) =
+                slider_ranged(ui, Field::new(tr("Angle span")), symmetry.span, FillSymmetry::SPANS, 0, SliderFill::Start, SliderNumber::unit(UnitKind::Degrees))
+            {
                 edits.push(json!({"angleSpan": span, "merge": merge}));
             }
         });

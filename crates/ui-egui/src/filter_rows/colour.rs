@@ -75,7 +75,11 @@ fn color_correct(ui: &mut Ui, edit: &mut FilterEdit<'_>, tones: [&[f32; 3]; 3]) 
         card(ui, name, |ui| {
             let mut tone = *values;
             let mut sent = None;
-            let rows = [("Contrast", -1.0..=1.0, SliderFill::From(0.0)), ("Luminosity", -1.0..=1.0, SliderFill::From(0.0)), ("Saturation", 0.0..=1.0, SliderFill::Start)];
+            let rows = [
+                ("Contrast", -1.0..=1.0, SliderFill::From(0.0)),
+                ("Luminosity", -1.0..=1.0, SliderFill::From(0.0)),
+                ("Saturation", 0.0..=1.0, SliderFill::Start),
+            ];
             for (component, (label, range, fill)) in tone.iter_mut().zip(rows) {
                 if let Some((value, merge)) = slider_row(ui, tr(label), *component, range, 2, fill) {
                     *component = value;
@@ -91,9 +95,9 @@ fn color_correct(ui: &mut Ui, edit: &mut FilterEdit<'_>, tones: [&[f32; 3]; 3]) 
 
 /// HSL: Mode (Regular | Perceptive), then Hue, Saturation and Lightness on 0..1 with 0.5 leaving them as they are
 fn hsl(ui: &mut Ui, edit: &mut FilterEdit<'_>, [hue, saturation, lightness]: [f32; 3], perceptive: bool) {
-    if let Some(perceptive) = choice_row(ui, tr("Mode"), ChoiceLook::Segmented, &[false, true], perceptive, |perceptive| {
-        if perceptive { tr("Perceptive") } else { tr("Regular") }
-    }) {
+    if let Some(perceptive) =
+        choice_row(ui, tr("Mode"), ChoiceLook::Segmented, &[false, true], perceptive, |perceptive| if perceptive { tr("Perceptive") } else { tr("Regular") })
+    {
         edit.set("mode", json!(if perceptive { "perceptive" } else { "regular" }), false);
     }
 

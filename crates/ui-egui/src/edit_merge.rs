@@ -5,7 +5,7 @@
 //! (ui-contract cx/edit.rs `begin`), so a gesture with a `Begin` in this pass opens its step here and any other gesture
 //! opened its step in an earlier pass
 
-use craft_behavior::{CancelReason, EditEvent, GestureId, GesturePhase, Mixed};
+use craft_behavior::{CancelReason, EditEvent, EditEvents, GestureId, GesturePhase, Mixed};
 
 /// What one pass has seen of one gesture
 struct Seen<T> {
@@ -106,6 +106,12 @@ fn gesture<T>(seen: &mut Vec<Seen<T>>, id: GestureId) -> &mut Seen<T> {
     }
 }
 
+/// The value and undo-merge flag of the pass's last edit in a control's `events`, by [`merged`]'s rules: the pass's
+/// edit opens an undo step if any of its values does
+pub(crate) fn last_edit<T: Clone + PartialEq>(events: &EditEvents<T>) -> Option<(T, bool)> {
+    merged(events.iter().as_slice()).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next))
+}
+
 /// [`merged`] for a gesture that reports a [`GesturePhase`] and no `EditEvent` (the Move on model hold, the projection
 /// gizmos): each step is the phase with the value the host computed for it in this pass, a `Begin` with the value at
 /// the press and a `Cancel` with the value back at the press
@@ -138,7 +144,7 @@ pub(crate) fn merged_phases<T: Clone + PartialEq>(steps: &[(GesturePhase, T)]) -
 mod tests {
     use std::sync::Arc;
 
-    use craft_behavior::{CancelReason, EditEvent, GestureId, GesturePhase, Mixed};
+    use craft_behavior::{CancelReason, EditEvent, EditEvents, GestureId, GesturePhase, Mixed};
 
     use super::{merged, merged_phases};
 
