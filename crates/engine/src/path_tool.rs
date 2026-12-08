@@ -309,6 +309,15 @@ pub fn specs() -> Vec<CommandSpec> {
             path_corner
         ),
         cmd!(
+            "path.removePoint",
+            "Remove path point",
+            ["Tools"],
+            None,
+            "{index?: point (default: the selected point, else the last)} — removes a control point of the Path tool's curve as one undo step, repainting the edited path at once",
+            always,
+            path_remove_point
+        ),
+        cmd!(
             "path.edit",
             "Edit path",
             ["Tools"],
@@ -375,10 +384,10 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
         s.tool.path.corners = flags;
     }
     if let Some(v) = boolp(p, "closed") {
-        s.tool.path.closed = v;
+        s.set_path_closed(v);
     }
     if let Some(v) = boolp(p, "fill") {
-        s.tool.path.fill = v;
+        s.set_path_fill(v);
     }
     s.revision = s.revision.wrapping_add(1);
 
@@ -415,6 +424,25 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
         s.update();
     }
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
+}
+
+/// Remove a control point (the selected one, or `index` selected first) as one undoable point edit
+fn path_remove_point(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "path.removePoint";
+    let count = s.tool.path.points.len();
+    if count == 0 {
+        return Err(bad(CMD, "the Path tool's curve has no points"));
+    }
+    if let Some(requested) = u64p(p, "index") {
+        let at = usize::try_from(requested).ok().filter(|at| *at < count).ok_or_else(|| bad(CMD, format!("no point {requested} (the curve has {count})")))?;
+        s.select_path_point(at);
+    }
+    s.remove_selected_path_point();
+    s.revision = s.revision.wrapping_add(1);
+    if s.path_live()? {
+        s.update();
+    }
+    Ok(json!({ "points": s.tool.path.points.len(), "selected": s.tool.path.selected }))
 }
 
 /// The `effect` and `index` params naming a stored path, with the path.
@@ -1800,6 +1828,25 @@ mod tests {
         assert!(result.is_err());
         assert!(session.path_cache.is_none());
         assert!(retained.upgrade().is_none(), "the discarded document cannot retain the cache's tile");
+    }
+
+    #[test]
+    fn tool_path_closed_and_fill_make_a_point_undo_step() {
+        let mut s = crate::sample_session(texturecraft_core::MIN_RESOLUTION, 16).unwrap();
+        let points = serde_json::json!({"uvPoints": [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8]]});
+        crate::execute(&mut s, "tool.path", &points).unwrap();
+
+        crate::execute(&mut s, "tool.path", &serde_json::json!({"closed": true})).unwrap();
+        assert!(s.tool.path.closed);
+        crate::execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        assert!(!s.tool.path.closed, "undo opens the curve again");
+        assert_eq!(s.tool.path.points.len(), 3, "and keeps the points");
+
+        crate::execute(&mut s, "tool.path", &serde_json::json!({"fill": true})).unwrap();
+        assert!(s.tool.path.fill);
+        crate::execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        assert!(!s.tool.path.fill, "undo takes the fill back");
+        assert_eq!(s.tool.path.points.len(), 3);
     }
 
     #[test]

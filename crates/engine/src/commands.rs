@@ -245,6 +245,9 @@ pub fn execute(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
     check_enabled_for(spec, s, params).map_err(|why| EngineError::Disabled { cmd: id.to_string(), why })?;
     let outer = std::mem::replace(&mut s.merge_edits, boolp(params, "merge").unwrap_or(false));
     let result = (spec.run)(s, params);
+
+    // Commands write the symmetry offset (`tool.brush`, brush presets, `path.edit`)
+    s.sync_symmetry_cuts();
     s.merge_edits = outer;
     result
 }

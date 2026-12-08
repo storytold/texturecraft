@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_compose::tile_length::MeshSize;
+use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
@@ -687,6 +688,12 @@ pub struct Session {
     pub(crate) polygon_fill_drag: Option<crate::polygon_fill_drag::PolygonFillDrag>,
     /// The user's export presets (kept when another project opens).
     pub export_presets: crate::preset_cmds::UserPresets,
+    /// The mesh's size per material, measured when the mesh is set (one entry per material, at least one).
+    mesh_sizes: Vec<MeshSize>,
+    /// Where each mirrored axis' plane cuts the mesh; empty for an axis whose mirror is off.
+    symmetry_cuts: [Arc<Vec<[Vec3; 2]>>; 3],
+    /// The mesh id, symmetry offset and mirrored axes `symmetry_cuts` was computed at.
+    symmetry_cut_inputs: Option<(u64, [f32; 3], [bool; 3])>,
     /// The user's brush presets (kept when another project opens).
     pub brush_presets: crate::brush_preset_cmds::UserBrushes,
     /// The user's project templates (kept when another project opens).
@@ -716,7 +723,10 @@ impl Session {
         let caches = doc.project.texture_sets.iter().map(|texture_set| SetCache::new(&mesh, texture_set)).collect::<Result<_>>()?;
         let selected = doc.project.texture_sets.iter().enumerate().filter_map(|(index, texture_set)| texture_set.stack.last().map(|id| (index, *id))).collect();
 
-        Ok(Session {
+        let mut session = Session {
+            mesh_sizes: Vec::new(),
+            symmetry_cuts: Default::default(),
+            symmetry_cut_inputs: None,
             brush_device: None,
             depth_device: None,
             composite_device: None,
@@ -782,7 +792,51 @@ impl Session {
             templates: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             template_files: Default::default(),
+        };
+        session.refresh_mesh_derived();
+        Ok(session)
+    }
+
+    /// Measure what the session derives from `self.mesh`: the size per material and the mirror cuts
+    fn refresh_mesh_derived(&mut self) {
+        let radius = self.mesh.radius();
+        self.mesh_sizes = (0..self.mesh.materials.len().max(1)).map(|material| MeshSize { radius, uv_density: self.mesh.uv_density(material).unwrap_or(1.0) }).collect();
+        self.sync_symmetry_cuts();
+    }
+
+    /// The mesh's size as the projections see it for `material`, measured once per mesh
+    pub fn mesh_size(&self, material: usize) -> MeshSize {
+        self.mesh_sizes.get(material).copied().unwrap_or_else(|| MeshSize {
+            radius: self.mesh_sizes.first().map_or_else(|| self.mesh.radius(), |size| size.radius),
+            uv_density: 1.0,
         })
+    }
+
+    /// Where the mirror plane `p[axis] = center[axis] + offset[axis]` cuts the mesh's triangles; empty for an axis whose mirror is off or past 2
+    pub fn symmetry_cut_lines(&self, axis: usize) -> Arc<Vec<[Vec3; 2]>> {
+        self.symmetry_cuts.get(axis).cloned().unwrap_or_default()
+    }
+
+    /// Apply restored tool settings, keeping the mirror cuts at the settings' offset
+    pub fn apply_tool_settings(&mut self, settings: &crate::tool_settings::ToolSettings) {
+        settings.apply(&mut self.tool);
+        self.sync_symmetry_cuts();
+    }
+
+    /// Recompute the mirror cuts when the mesh, the symmetry offset or the mirrored axes differ from the ones they were computed at;
+    /// only a mirrored axis walks the mesh
+    pub(crate) fn sync_symmetry_cuts(&mut self) {
+        let symmetry = &self.tool.brush.symmetry;
+        let inputs = (self.mesh_id, symmetry.offset, [symmetry.x, symmetry.y, symmetry.z]);
+        if self.symmetry_cut_inputs == Some(inputs) {
+            return;
+        }
+
+        let (lo, hi) = self.mesh.bounds();
+        let origin = symmetry.origin((lo + hi) * 0.5);
+        self.symmetry_cuts =
+            std::array::from_fn(|axis| if inputs.2[axis] { Arc::new(crate::symmetry_cut_lines::cut_lines(&self.mesh, axis, origin[axis])) } else { Default::default() });
+        self.symmetry_cut_inputs = Some(inputs);
     }
 
     /// The empty state: no project is open. Holds a tiny placeholder document that the UI never
@@ -812,7 +866,7 @@ impl Session {
             next.template_files = std::mem::take(&mut self.template_files);
         }
 
-        crate::tool_settings::ToolSettings::of(&self.tool).apply(&mut next.tool);
+        next.apply_tool_settings(&crate::tool_settings::ToolSettings::of(&self.tool));
         *self = next;
     }
 
@@ -1159,6 +1213,7 @@ impl Session {
             self.mesh_id = next_mesh_id();
             self.stroke_visibility = None;
             self.projector_depth_cache = Default::default();
+            self.refresh_mesh_derived();
         }
 
         for (index, cache) in rebuilt {
