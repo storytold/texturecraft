@@ -74,7 +74,7 @@ fn alpha_slot(app: &mut TextureCraftApp, ui: &mut Ui) {
     let shown = DropAction::<ShelfDrag>::new(move |drag| brush_zone(drag) || image_zone(drag)).show(ui, |ui, _| {
         // PLAN: assumed as.A15 `show(ui, id, Bind<Option<K>>, &tabs, &thumbs, configure)` (assets-w8)
         let output = resource_picker::show(ui, tr("Alpha source").to_owned(), Bind::given(Some(current.clone())), &tabs, &app.thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(detail);
+            let picker = picker.field(PickerField::Card).detail(detail.clone());
             if clearable { picker.clear_part(tr("Clear").to_owned()) } else { picker }
         });
         picked = output.picked;
@@ -212,7 +212,6 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
     // The shape is drawn in the text ink on a well, so it reads in every theme
     let ink = ui.visuals().text_color();
     let tint = [ink.r(), ink.g(), ink.b()];
-    let picture = app.thumbs.picture(tr("Alpha shape").to_owned(), AppThumbKey::brush(BrushPicture::alpha(brush, image, tint), "alpha-sheet")).checker(false);
 
     // Only the procedural Round shape has a roundness
     let round = brush.alpha == BrushAlpha::Round && brush.alpha_image.is_none() && brush.alpha_library.is_none();
@@ -222,7 +221,8 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
     Row::new().show(ui, |ui, _| {
         // PLAN: assumed `Stack::surface(SurfaceKind)` (ContainerProps::surface) for the well under the picture
         Stack::new().surface(craft_ui::style::SurfaceKind::Well).show(ui, |ui, _| {
-            picture.extent(PictureSize::Thumb(ThumbSize::Large)).show(ui);
+            let picture = app.thumbs.picture(tr("Alpha shape").to_owned(), AppThumbKey::brush(BrushPicture::alpha(brush, image, tint), "alpha-sheet"));
+            picture.checker(false).extent(PictureSize::Thumb(ThumbSize::Large)).show(ui);
         });
         Stack::new().show(ui, |ui, _| {
             moved.push(("hardness", number(ui, n_("Hardness"), percent(brush.hardness), HARDNESS_PERCENT_RANGE, None, 0)));

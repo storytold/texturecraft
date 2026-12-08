@@ -74,7 +74,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let shown = Bar::new(tr("Layer toolbar"), BarKind::Options)
         .trailing(|ui, _| {
             // Remove stays at the bar's trailing edge at every width
-            if IconButton::new(IconId::new("trash")).label(tr("Remove layer")).tooltip(remove_tip.as_str()).show(ui).response.clicked() {
+            if IconButton::new(IconId::new("trash")).label(tr("Remove layer")).tooltip(remove_tip.clone()).show(ui).response.clicked() {
                 remove = true;
             }
         })
@@ -130,7 +130,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The add-layer buttons and Add smart material: what was clicked
 fn layer_buttons(ui: &mut Ui, smart_open: bool) -> Option<ToolbarAction> {
     let mut action = None;
-    let mut button = |ui: &mut Ui, icon: &'static str, label: &str, command: &'static str| {
+    let mut button = |ui: &mut Ui, icon: &'static str, label: &'static str, command: &'static str| {
         if IconButton::new(IconId::new(icon)).label(label).tooltip(label).show(ui).response.clicked() {
             action = Some(ToolbarAction::Run(command));
         }
@@ -147,7 +147,7 @@ fn layer_buttons(ui: &mut Ui, smart_open: bool) -> Option<ToolbarAction> {
     if smart.clicked() {
         action = Some(ToolbarAction::SmartMaterials);
     }
-    let mut button = |ui: &mut Ui, icon: &'static str, label: &str, command: &'static str| {
+    let mut button = |ui: &mut Ui, icon: &'static str, label: &'static str, command: &'static str| {
         if IconButton::new(IconId::new(icon)).label(tr(label)).tooltip(tr(label)).show(ui).response.clicked() {
             action = Some(ToolbarAction::Run(command));
         }
@@ -157,7 +157,7 @@ fn layer_buttons(ui: &mut Ui, smart_open: bool) -> Option<ToolbarAction> {
 }
 
 /// A toolbar menu's entries: its caption, then its items by their short names, each valued by its command
-fn menu_entries(caption: &str, items: &[AddItem]) -> Vec<Entry<String>> {
+fn menu_entries(caption: &'static str, items: &[AddItem]) -> Vec<Entry<String>> {
     std::iter::once(Entry::heading(caption)).chain(items.iter().map(|item| item.entry(false))).collect()
 }
 

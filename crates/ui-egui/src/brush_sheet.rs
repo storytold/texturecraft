@@ -104,7 +104,8 @@ fn slider(ui: &mut Ui, queue: &Queue, row: SliderRow<'_>) {
         field = field.disabled_reason(t(reason));
     }
     if let Some(on) = pen {
-        field = field.trailing(|ui, _| {
+        let pen_edit = &pen_edit;
+        field = field.trailing(move |ui, _| {
             let toggled = ToggleButton::new(t("Pen pressure"), Bind::given(on)).icon(IconId::new("pen")).icon_only().show(ui);
             pen_edit.set(toggled.value().copied());
         });
