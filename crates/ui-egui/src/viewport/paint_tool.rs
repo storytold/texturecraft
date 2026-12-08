@@ -663,7 +663,6 @@ impl CanvasTool for ViewportTool<'_> {
             Gesture::Stroke { end } => {
                 // The 2D stroke's end starts the next Shift-click line once the stroke is recorded
                 let after = end.map_or(AfterPaintCommit::None, AfterPaintCommit::UvAnchor);
-                // PLAN: assumed `ToolContext::waker(&self) -> crate::paint_release::RepaintWaker` (decision 53, viewport-w1): the worker wakes the pass's UI when the commit is done.
                 if app.session.stroke_active()
                     && let Err(error) = app.release_paint_with(cx.waker(), after)
                 {

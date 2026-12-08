@@ -4,6 +4,7 @@
 use crate::TextureCraftApp;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::commands::Fired;
+use craft::ui::runtime::egui::repaint::Waker;
 use egui::{Context, Event, RawInput};
 use std::collections::{HashMap, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,9 +52,6 @@ pub(super) struct PaintRelease {
     #[cfg(not(target_arch = "wasm32"))]
     running_replayed: bool,
 }
-
-/// Wakes the UI from the commit worker once the stroke is recorded.
-pub(crate) type RepaintWaker = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 impl PaintRelease {
     fn bind_input(&mut self, project: u64) {
@@ -312,13 +310,13 @@ impl TextureCraftApp {
     /// Ends the stroke the button let go of: its commit runs on a worker when the device painted it, else here, and
     /// `after_commit` runs once the stroke is recorded. A commit already running keeps this release out.
     pub(super) fn release_paint(&mut self, ctx: &Context, after_commit: AfterPaintCommit) -> texturecraft_engine::Result<()> {
-        let ctx = ctx.clone();
-        self.release_paint_with(std::sync::Arc::new(move || ctx.request_repaint()), after_commit)
+        self.release_paint_with(Some(Waker::of_pass(ctx)), after_commit)
     }
 
     /// [`release_paint`](Self::release_paint) with the pass's own waker, for the viewport's canvas tool, which holds no
-    /// context: the worker calls `wake` when the commit is done.
-    pub(crate) fn release_paint_with(&mut self, wake: RepaintWaker, after_commit: AfterPaintCommit) -> texturecraft_engine::Result<()> {
+    /// context: the worker wakes the window through `wake` when the commit is done (no waker: a context built by hand,
+    /// which no window shows).
+    pub(crate) fn release_paint_with(&mut self, wake: Option<Waker>, after_commit: AfterPaintCommit) -> texturecraft_engine::Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if self.paint_release.pending() {
@@ -332,7 +330,9 @@ impl TextureCraftApp {
                 let (send, result) = mpsc::channel();
                 run_readback(move || {
                     let _ = send.send(task.run());
-                    wake();
+                    if let Some(wake) = &wake {
+                        wake.wake();
+                    }
                 });
 
                 let tiles = self.session.stroke_tiles();
