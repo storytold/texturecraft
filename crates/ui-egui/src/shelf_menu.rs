@@ -46,7 +46,7 @@ fn entry_of(app: &TextureCraftApp, key: &ShelfKey) -> Option<ShelfEntry> {
 }
 
 /// One row that records `action` when run.
-fn row(ui: &mut Ui, ran: &RefCell<Vec<MenuAction>>, label: &str, action: MenuAction) {
+fn row(ui: &mut Ui, ran: &RefCell<Vec<MenuAction>>, label: &'static str, action: MenuAction) {
     if MenuItem::new(label).show(ui).ran {
         ran.borrow_mut().push(action);
     }
