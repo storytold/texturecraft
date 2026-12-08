@@ -82,7 +82,8 @@ mod tests {
             let app = h.state_mut();
             let layer = app.session.selected_layer().unwrap();
             texturecraft_engine::execute(&mut app.session, "layer.remove", &json!({"layer": layer.0})).unwrap();
-            app.ui.dock.focus(crate::docking::Panel::History);
+            // History sits in the icon column: it shows in its flyout, as Window ▸ History opens it
+            crate::docking::open_panel(app, crate::docking::Panel::History);
             app.ui.prefs.language = code.into();
         }
         h.run_steps(4);
