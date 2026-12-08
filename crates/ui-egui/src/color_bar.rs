@@ -75,7 +75,8 @@ struct BarPass {
 /// text: a click toggles its picker, which opens as `kind` says (`Window` beside the panel, titled `label`, with a Close
 /// header and the size every bar shares; `Hanging` from the bar) and follows the stored colour while open. The eyedropper
 /// beside the bar waits for a pick without opening the picker. The picker's space and model are the app's, one for every
-/// picker. A press outside closes it, except with Alt held (the viewport's orbit) or while its eyedropper pick waits;
+/// picker. A press outside closes it and does nothing else (no stroke, no handle drag), except with Alt held (the
+/// viewport's orbit, which keeps it open) or while its eyedropper pick waits (the press is the pick's);
 /// Escape ends hex typing first, then a waiting pick, then the window, while Close closes it and ends the pick. The
 /// Swatches row runs `swatch.add` and `swatch.remove` itself.
 ///
@@ -124,8 +125,10 @@ pub(crate) fn color_bar(
         let out = ColorPopover::new(label.clone(), Bind::given(PickedColor::rgb(shown)))
             .anchor(&bar.response, Bind::bound(&mut session.open))
             .kind(kind)
-            // The bar decides on an outside press itself, for the Alt and waiting-pick exceptions
-            .dismiss(Dismiss::new().outside(Outside::Keep))
+            // The bar decides on an outside press itself: it asks, so the press that closes it reaches no canvas tool
+            // or handle while navigation (an Alt orbit) still takes it; while its eyedropper pick waits it keeps, so
+            // the press on the model is the pick's
+            .dismiss(Dismiss::new().outside(if waiting { Outside::Keep } else { Outside::Ask }))
             .remember(PICKER_SIZE)
             .picker(|picker| setup(picker).eyedropper(true).eyedropper_busy(busy))
             .below(|ui| {
