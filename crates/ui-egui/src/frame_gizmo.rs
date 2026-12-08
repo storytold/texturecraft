@@ -492,7 +492,14 @@ pub(crate) fn paint_ring(draw: &Draw<'_>, style: &StyleCx<'_>, ring: &[Pos2], co
 }
 
 /// The centre square with its X/Y/Z arrows to `arrows`, each in its axis colour (lit: the accent), shafts and heads over the overlay halo like the symmetry manipulator's
-pub(crate) fn move_handles(draw: &Draw<'_>, style: &StyleCx<'_>, center: Pos2, arrows: [Option<Pos2>; 3], arrow_state: impl Fn(usize) -> StateSet, square: &StateSet) {
+pub(crate) fn move_handles(
+    draw: &Draw<'_>,
+    style: &StyleCx<'_>,
+    center: Pos2,
+    arrows: [Option<Pos2>; 3],
+    arrow_state: impl Fn(usize) -> StateSet,
+    square: &StateSet,
+) {
     let colors = axis_colors(style);
     let overlay = &style.tokens.color.overlay;
     for (axis, tip) in arrows.into_iter().enumerate() {
@@ -533,7 +540,8 @@ pub(crate) fn grab_at<G: Gizmo>(gizmo: &G, at: Pos2) -> Option<G::Grab> {
     use craft::behavior::{ResolveFor, Sense, Shape, resolve};
 
     let handles = gizmo.handles();
-    let shapes: Vec<Shape<usize>> = handles.iter().enumerate().map(|(index, (_, shape, rank))| Shape::new(shape.clone(), Sense::PRESS, index, None, *rank, 0)).collect();
+    let shapes: Vec<Shape<usize>> =
+        handles.iter().enumerate().map(|(index, (_, shape, rank))| Shape::new(shape.clone(), Sense::PRESS, index, None, *rank, 0)).collect();
     let winner = resolve(&shapes, at, ResolveFor::Press)?;
     handles.get(winner.owner).map(|(grab, ..)| *grab)
 }
@@ -614,10 +622,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// Whether the centre square is held: its drag cursor shows only while a press drags it
-    // PLAN: writer note 11 reads `ToolHost::controls_pressing(ctx, canvas)`, but a test cannot name the 3D canvas's id (`CanvasSpace` keeps it private and the app stores only `scene_space`), so the held press is read from the cursor the host shows for it
+    /// Whether a gizmo handle is held: the 3D canvas's controls hold a press
     pub(crate) fn frame_dragging(harness: &egui_kittest::Harness<'_, TextureCraftApp>) -> bool {
-        harness.output().platform_output.cursor_icon == egui::CursorIcon::Grabbing
+        let canvas = harness.state().scene_canvas.expect("the 3D view was shown");
+        craft::ui::canvas::ToolHost::controls_pressing(&harness.ctx, canvas)
     }
 
     /// The space the 3D canvas was last shown in
@@ -625,21 +633,14 @@ pub(crate) mod tests {
         harness.state().scene_space.expect("the 3D view was shown")
     }
 
-    /// The handle of `gizmo` a press at `at` takes: the arena's own resolve rule over the handles the gizmo registers
-    // PLAN: the control's `hovered` output stays inside `shown_gizmo::show`, which returns nothing (vp.A7), so a test reads the same winner through `craft::behavior::resolve` over `handles()`
-    pub(crate) fn grab_at<G: Gizmo>(gizmo: &G, at: Pos2) -> Option<G::Grab> {
-        use craft::behavior::{ResolveFor, Sense, Shape, resolve};
-
-        let handles = gizmo.handles();
-        let shapes: Vec<Shape<usize>> = handles.iter().enumerate().map(|(index, (_, shape, rank))| Shape::new(shape.clone(), Sense::PRESS, index, None, *rank, 0)).collect();
-        let winner = resolve(&shapes, at, ResolveFor::Press)?;
-        handles.get(winner.owner).map(|(grab, ..)| *grab)
-    }
-
     /// The colours the preview square's revision is read with: the same for every read, so only the projection and the held level change it
     // PLAN: the decision asks for `PreviewColors::of` of the harness's tokens, but the runtime keeps a context's resolved tokens private; any fixed colours keep the revision's relations
     fn preview_colors() -> crate::projection_preview::PreviewColors {
-        crate::projection_preview::PreviewColors { field: egui::Color32::from_gray(38), text: egui::Color32::from_gray(222), accent: egui::Color32::from_rgb(64, 140, 230) }
+        crate::projection_preview::PreviewColors {
+            field: egui::Color32::from_gray(38),
+            text: egui::Color32::from_gray(222),
+            accent: egui::Color32::from_rgb(64, 140, 230),
+        }
     }
 
     /// A drag as a mouse sends it, one small move per frame; after each frame `check` looks at the app and (with `preview`) the 3D preview square must have re-rendered
@@ -751,7 +752,11 @@ pub(crate) mod tests {
         let press = corner + vec2(6.0, 2.0);
         let movement = vec2(-40.0, 30.0);
 
-        assert_eq!(grab_at(&warp, press), Some(FrameGrab::Corner(1)), "a press beside the corner's centre is the corner's, not Place on surface's or the square's");
+        assert_eq!(
+            grab_at(&warp, press),
+            Some(FrameGrab::Corner(1)),
+            "a press beside the corner's centre is the corner's, not Place on surface's or the square's"
+        );
 
         drag(&mut harness, press, press + movement, Modifiers::NONE);
 
@@ -1021,7 +1026,10 @@ pub(crate) mod tests {
         assert_eq!(projection(&harness, layer), slid, "and leaves the frame where the drag left it");
 
         let end = to + vec2(20.0, 5.0) * 5.0;
-        harness.event_modifiers(egui::Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT }, Modifiers::ALT);
+        harness.event_modifiers(
+            egui::Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT },
+            Modifiers::ALT,
+        );
         harness.run_steps(2);
 
         assert_eq!(harness.state().session.history_labels().len(), steps + 1, "the drag's edits stay as one undo step");
@@ -1065,7 +1073,12 @@ pub(crate) mod tests {
             assert_eq!(harness.state().session.history_labels().len(), steps);
 
             // PLAN: the base also checked that the captured start gizmo is dropped while the button is held; the host's press slot (viewport-w11) holds it now and no test can reach it, so the release is checked to add nothing instead
-            harness.event(egui::Event::PointerButton { pos: held + vec2(8.0, 8.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            harness.event(egui::Event::PointerButton {
+                pos: held + vec2(8.0, 8.0),
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            });
             harness.run_steps(2);
 
             assert_eq!(projection(&harness, layer), before, "the release leaves the replacement {next_kind} alone");
@@ -1202,8 +1215,10 @@ pub(crate) mod tests {
     fn decal_frame_app() -> egui_kittest::Harness<'static, TextureCraftApp> {
         let session =
             Session::new_project("Decal selection", texturecraft_engine::geom::primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
-        let mut harness =
-            egui_kittest::Harness::builder().with_size(TEST_WINDOW).with_context_setup(crate::framework::install_headless).build_eframe(|context| TextureCraftApp::new(context, session));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(TEST_WINDOW)
+            .with_context_setup(crate::framework::install_headless)
+            .build_eframe(|context| TextureCraftApp::new(context, session));
         harness.run_steps(4);
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();

@@ -14,9 +14,7 @@ use craft::keymap::Mods;
 use craft::theme::Variant;
 use craft::ui::canvas::{CanvasSpace, ToolHost};
 use craft::ui::canvas_controls::brush::ResizeChords;
-use craft::ui::contract::{
-    Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _,
-};
+use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _};
 use craft::ui::primitives::cancel_press_of;
 use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Pos2, Rect, Response, Ui, Vec2};
@@ -150,7 +148,7 @@ impl<G: Gizmo> Default for DragSlot<G> {
 /// - Keyboard: none; the Projection properties set every value a handle drags.
 #[derive(craft::ui::contract::Component, craft::ui::contract::Props)]
 #[component(canvas_control, content_painter, unregistered)]
-pub(crate) struct GizmoHandles<'a, G: Gizmo> {
+pub(crate) struct GizmoHandles<'a, G: Gizmo + 'static> {
     #[common]
     common: Common,
     gizmo: &'a G,
@@ -163,14 +161,13 @@ pub(crate) struct GizmoHandles<'a, G: Gizmo> {
 struct Report<G: Gizmo> {
     gesture: Option<GizmoGesture<G::Grab>>,
     hovered: Option<G::Grab>,
-    dragged: Option<G::Grab>,
     start: Option<G>,
     opened: Option<Arc<AtomicBool>>,
 }
 
 impl<G: Gizmo> Default for Report<G> {
     fn default() -> Self {
-        Report { gesture: None, hovered: None, dragged: None, start: None, opened: None }
+        Report { gesture: None, hovered: None, start: None, opened: None }
     }
 }
 
@@ -266,18 +263,16 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
         }
 
         self.report.opened = held.as_ref().map(|drag| Arc::clone(&drag.opened)).or(opened_before);
-        self.report.dragged = held.as_ref().map(|drag| drag.grab);
         *cx.press_slot::<DragSlot<G>>() = held.map(|drag| DragSlot(Some(drag)));
     }
 
-    fn paint(&mut self, ui: &mut PaintUi<'_>, _: &Cx<'_, Self>) {
-        let lit = self.report.dragged.or(self.report.hovered);
+    fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let draw = ui.draw();
-        ui.with_style(Variant::SECONDARY, |style| self.gizmo.paint(&draw, style, lit));
+        ui.with_style(Variant::SECONDARY, |style| self.gizmo.paint(&draw, style, |grab| cx.part_state(HANDLE.at(grab_index(grab)))));
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> GizmoHandlesOutput<G> {
-        let Report { gesture, hovered, start, opened, .. } = self.report;
+        let Report { gesture, hovered, start, opened } = self.report;
         GizmoHandlesOutput { response: cx.response.clone(), gesture, hovered, start, opened }
     }
 }

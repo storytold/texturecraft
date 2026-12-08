@@ -5,7 +5,7 @@ use craft::behavior::{CursorIcon, HitPriority, HitShape};
 use craft::keymap::Mods;
 use craft::ui::canvas::CanvasSpace;
 use craft::ui::primitives::Draw;
-use craft::ui::style::StyleCx;
+use craft::ui::style::{StateSet, StyleCx};
 use egui::Pos2;
 use serde_json::Value;
 
@@ -40,6 +40,6 @@ pub(crate) trait Gizmo: Clone + Send + Sync + 'static {
     /// The cursor over `grab`, or dragging it
     fn cursor(&self, grab: Self::Grab, dragging: bool) -> CursorIcon;
 
-    /// Paints the gizmo, `lit` the handle under the pointer or the one dragged
-    fn paint(&self, draw: &Draw<'_>, style: &StyleCx<'_>, lit: Option<Self::Grab>);
+    /// Paints the gizmo, each handle in `state_of` its grab: the arena's own hover and press of that handle's part
+    fn paint(&self, draw: &Draw<'_>, style: &StyleCx<'_>, state_of: impl Fn(Self::Grab) -> StateSet);
 }

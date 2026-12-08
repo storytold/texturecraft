@@ -9,8 +9,8 @@ use std::ops::RangeInclusive;
 
 use craft_behavior::{IconId, same_in_f32};
 use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::choice::Segmented;
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::display::{Divider, Text};
 use craft_ui::form::{FieldDecimals, SliderField};
 use craft_ui::menu::{Menu, MenuItem};
@@ -169,13 +169,8 @@ fn mirrors(app: &mut TextureCraftApp, ui: &mut Ui, target: &WarpTarget) {
 
 /// The reset list: the frame back around the mesh, or the corners back on the frame
 fn resets(app: &mut TextureCraftApp, ui: &mut Ui, target: &WarpTarget) {
-    let button = IconButton::new(IconId::new("reset"))
-        .label(word("Reset"))
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
-        .tooltip(word("Reset"))
-        .show(ui)
-        .response;
+    let button =
+        IconButton::new(IconId::new("reset")).label(word("Reset")).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).tooltip(word("Reset")).show(ui).response;
     let mut command = None;
     Menu::new(word("Reset")).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         if MenuItem::new(word("Reset warp transform")).id_salt(0).show(ui).ran {
@@ -206,7 +201,7 @@ mod tests {
 
     use super::*;
     use crate::frame_gizmo::FrameGrab;
-    use crate::frame_gizmo::tests::{drag, fill_app, gizmo, projection};
+    use crate::frame_gizmo::tests::{drag, fill_app, gizmo, grab_at, projection};
     use crate::projection_gizmo::Gizmo;
 
     fn click_label(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
@@ -260,8 +255,7 @@ mod tests {
             click_label(&mut harness, label);
             let shown = gizmo(&harness);
             let mode = shown.tools.unwrap().mode;
-            // PLAN: assumed `FrameGizmo::grab_at(&self, at: Pos2) -> Option<FrameGrab>` (viewport-w12, decision #58): the handle that wins at `at` by hit priority
-            let offers = |grab: FrameGrab, at: Pos2| shown.grab_at(at) == Some(grab);
+            let offers = |grab: FrameGrab, at: Pos2| grab_at(&shown, at) == Some(grab);
 
             for (grab, at, offered_in) in handles {
                 assert_eq!(offers(grab, at), mode == offered_in, "{grab:?} in {mode:?}");
@@ -316,7 +310,8 @@ mod tests {
         let app = harness.state();
         let rect = app.viewport_rect;
         let frame = gizmo(&harness);
-        let place = frame.handles().into_iter().find(|(grab, ..)| *grab == FrameGrab::Place).map(|(_, shape, _)| shape).expect("Place on surface offers its handle");
+        let place =
+            frame.handles().into_iter().find(|(grab, ..)| *grab == FrameGrab::Place).map(|(_, shape, _)| shape).expect("Place on surface offers its handle");
         let on_other_set = |point: Pos2| {
             let local = point - rect.min;
             app.session.texture_set_at(Vec2::new(local.x, local.y), app.session.viewport).is_some_and(|set| set != app.session.ts())
