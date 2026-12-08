@@ -157,6 +157,11 @@ fn show_in_folder(app: &mut TextureCraftApp, ctx: &egui::Context, path: &str) {
 }
 
 /// Whether `row` passes the window's status and name filters
+/// The rows the filters show, each with its 1-based place in the shown list
+fn visible_rows(window: &ResourcesUpdater) -> Vec<(usize, &ResourceState)> {
+    window.rows.iter().filter(|row| shown(window, row)).enumerate().map(|(index, row)| (index + 1, row)).collect()
+}
+
 fn shown(window: &ResourcesUpdater, row: &ResourceState) -> bool {
     let name_filter = window.name_filter.trim().to_lowercase();
     window.status_filter.is_none_or(|status| row.status == status) && (name_filter.is_empty() || row.name.to_lowercase().contains(&name_filter))
@@ -234,14 +239,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             let name_filter_before = window.name_filter.clone();
             let _ = name_filter_before;
             let mut reveal: Option<String> = None;
-            let visible_after = |window: &ResourcesUpdater| -> Vec<(usize, &ResourceState)> {
-                window.rows.iter().filter(|row| shown(window, row)).enumerate().map(|(index, row)| (index + 1, row)).collect()
-            };
 
             Row::new().show(ui, |ui, _| {
                 Select::new(tr("Status:"), Bind::bound(&mut status_at), &statuses).show(ui);
                 TextField::search(tr("Name filter:"), Bind::bound(&mut window.name_filter)).show(ui);
-                let visible = visible_after(&window);
+                let visible = visible_rows(&window);
                 if Button::new(tr("Top")).show(ui).clicked() {
                     reveal = visible.first().map(|(_, row)| row.name.clone());
                 }
@@ -251,7 +253,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             });
             window.status_filter = status_at.checked_sub(1).and_then(|index| ResourceStatus::ALL.get(index).copied());
 
-            let visible = visible_after(&window);
+            let visible = visible_rows(&window);
             let mut table = Table::<String>::new(tr("Resources"), columns()).empty(tr("No resources match the filters"));
             if let Some(key) = reveal {
                 table = table.reveal(key);
@@ -291,22 +293,25 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
 
                 let name = row.name.clone();
-                list_row = list_row.trailing_field(Button::new(format!("{} {}", tr("Update"), name)).painted(tr("Update")).enabled(outdated), |out| {
+                let action = &action;
+                let update = name.clone();
+                list_row = list_row.trailing_field(Button::new(format!("{} {}", tr("Update"), name)).painted(tr("Update")).enabled(outdated), move |out| {
                     if out.clicked() {
-                        action.set(Some(RowAction::Update(name.clone())));
+                        action.set(Some(RowAction::Update(update.clone())));
                     }
                 });
                 if !material {
-                    let name = row.name.clone();
-                    list_row =
-                        list_row.trailing_field(Button::new(format!("{} {}", tr("Select new resource"), name)).painted(tr("Select new resource")), |out| {
+                    let picked = name.clone();
+                    list_row = list_row.trailing_field(
+                        Button::new(format!("{} {}", tr("Select new resource"), name)).painted(tr("Select new resource")),
+                        move |out| {
                             if out.clicked() {
-                                action.set(Some(RowAction::SelectNew(name.clone())));
+                                action.set(Some(RowAction::SelectNew(picked.clone())));
                             }
-                        });
+                        },
+                    );
                 }
                 if let Some(path) = &row.path {
-                    let name = row.name.clone();
                     list_row = list_row.trailing_field(Button::new(format!("{} {}", tr("Show in folder"), name)).painted(tr("Show in folder")), |out| {
                         if out.clicked() {
                             action.set(Some(RowAction::ShowFolder(path.clone())));
