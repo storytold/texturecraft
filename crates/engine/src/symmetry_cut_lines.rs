@@ -57,6 +57,8 @@ mod tests {
     #[test]
     fn the_mirror_cut_follows_the_offset_and_a_new_mesh() {
         let mut session = sphere_session();
+        assert!(session.symmetry_cut_lines(0).is_empty(), "no mirror is on in a new session, so nothing is cut");
+        execute(&mut session, "tool.brush", &json!({"symmetryX": true})).unwrap();
         assert!(on_plane(&session, 0));
 
         // An axis whose mirror is off is not cut
