@@ -13,7 +13,6 @@ use craft::ui::form::{Field, SliderField, SliderFieldLayout};
 use craft::ui::list::{ListRow, RowEvent, ThumbSize, TrailingFace, TrailingPart};
 use craft::ui::pickers::Select;
 use craft::ui::primitives::{FacePaint, IconSpec};
-use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
 use craft::ui::value_drag::TrackFace;
 use egui::{Color32, Ui};
@@ -69,8 +68,8 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
                 }
             })
             .show(ui, |ui, _| {
-                // The enclosing field shows the label and names the slider by it
-                let out = SliderField::new(Label::Empty, Bind::given(f64::from(selection.output)), 0.0..=1.0)
+                // The enclosing field paints the label; the inline slider and its number field carry it as their name
+                let out = SliderField::new(tr("Output value"), Bind::given(f64::from(selection.output)), 0.0..=1.0)
                     .layout(SliderFieldLayout::Inline)
                     .step(0.01)
                     .track_face(TrackFace::new(ramp.clone()))
