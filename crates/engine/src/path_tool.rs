@@ -2009,6 +2009,44 @@ mod tests {
         assert!(off_mesh.iter().flatten().all(Option::is_none));
     }
 
+    /// The held surface samples of stored 3D paths (L-65): a command that leaves the paths alone keeps the very same
+    /// samples, a changed path is sampled again while the others keep theirs, and a path that goes lets its samples go.
+    #[test]
+    fn held_path_samples_are_reused_until_their_path_changes_and_released_when_it_goes() {
+        let mut s = Session::new_project("t", texturecraft_geom::primitives::sphere(1.0, 48, 24), "builtin:test", None, 256).unwrap();
+        s.viewport = Vec2::splat(400.0);
+        s.camera.yaw = 0.0;
+        s.camera.pitch = 0.0;
+        let r = execute(&mut s, "tool.path", &json!({"points": [[140, 210], [200, 180], [260, 210]], "commit": true})).unwrap();
+        let eid = LayerId(r["committed"]["effect"].as_u64().unwrap());
+        let Some(EffectKind::Path(paths)) = s.doc.project.effect_mut(eid).map(|effect| &mut effect.kind) else { panic!("a path effect") };
+        paths.resize(3, paths[0].clone());
+        s.sync_path_samples();
+        let held: Vec<_> = (0..3).map(|index| s.stored_path_samples(eid, index).expect("a 3D path holds its samples")).collect();
+        assert!(held.iter().all(|samples| samples.iter().map(Vec::len).sum::<usize>() > 1), "each path is sampled along its curve");
+
+        execute(&mut s, "tool.brush", &json!({"size": 7})).unwrap();
+        for (index, before) in held.iter().enumerate() {
+            let now = s.stored_path_samples(eid, index).expect("still held");
+            assert!(Arc::ptr_eq(before, &now), "a command that leaves the paths alone keeps path {index}'s samples");
+        }
+
+        if let Some(EffectKind::Path(paths)) = s.doc.project.effect_mut(eid).map(|effect| &mut effect.kind) {
+            paths[1].points[1][1] += 0.05;
+        }
+        s.sync_path_samples();
+        assert!(Arc::ptr_eq(&held[0], &s.stored_path_samples(eid, 0).expect("still held")), "an unchanged path keeps its samples");
+        assert!(!Arc::ptr_eq(&held[1], &s.stored_path_samples(eid, 1).expect("still held")), "a changed path is sampled again");
+
+        if let Some(EffectKind::Path(paths)) = s.doc.project.effect_mut(eid).map(|effect| &mut effect.kind) {
+            paths.truncate(1);
+        }
+        s.sync_path_samples();
+        assert!(s.stored_path_samples(eid, 1).is_none() && s.stored_path_samples(eid, 2).is_none(), "removed paths hold no samples");
+        assert_eq!(Arc::strong_count(&held[2]), 1, "the session let a removed path's samples go");
+        assert!(Arc::ptr_eq(&held[0], &s.stored_path_samples(eid, 0).expect("still held")), "the path that stays keeps its samples");
+    }
+
     #[test]
     fn an_all_visible_path_samples_each_segment_on_the_screen_curve() {
         use texturecraft_paint::{pick, spline_segments_with_corners};

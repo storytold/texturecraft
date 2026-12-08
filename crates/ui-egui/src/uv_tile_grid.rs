@@ -350,6 +350,45 @@ mod tests {
             .collect()
     }
 
+    /// The open straight lines (two points) the marks of the tiled set stroke over `view`: the axes, not the closed
+    /// tile outlines
+    fn open_lines(view: CanvasView) -> Vec<[Pos2; 2]> {
+        let set = tiled_set();
+        let grid = set.tile_grid().unwrap();
+        let mut fixture = Fixture::new(move |ui| {
+            with_canvas_space(ui, CanvasSpace::new(view, ui.pixels_per_point()), |ui| {
+                let _ = UvTileMarks::new("UV tiles", &set, grid, true).show_at(ui, view.rect);
+            });
+        });
+        let mut stack: Vec<egui::Shape> = fixture.frame_shapes();
+        let mut lines = Vec::new();
+        while let Some(shape) = stack.pop() {
+            match shape {
+                egui::Shape::Vec(inner) => stack.extend(inner),
+                egui::Shape::LineSegment { points, .. } => lines.push(points),
+                egui::Shape::Path(path) if !path.closed && path.points.len() == 2 => lines.push([path.points[0], path.points[1]]),
+                _ => {}
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn the_u_axis_runs_along_the_bottom_of_tile_1001_and_the_v_axis_up_its_left_edge_across_the_view() {
+        let set = tiled_set();
+        let (_, height) = set.size();
+        let view = view_of(&set, 0.0);
+        let lines = open_lines(view);
+
+        // Tile 1001 is the atlas's bottom-left block: the UV origin is its lower-left corner
+        let origin = view.to_screen(Point::new(0.0, f64::from(height)));
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let u_axis = lines.iter().any(|[a, b]| near(a.y, origin.y) && near(b.y, origin.y) && (b.x - a.x).abs() >= view.rect.width() - 0.5);
+        let v_axis = lines.iter().any(|[a, b]| near(a.x, origin.x) && near(b.x, origin.x) && (b.y - a.y).abs() >= view.rect.height() - 0.5);
+        assert!(u_axis, "the U axis runs along tile 1001's bottom edge across the whole view: origin {origin:?}, lines {lines:?}");
+        assert!(v_axis, "the V axis runs up tile 1001's left edge across the whole view: origin {origin:?}, lines {lines:?}");
+    }
+
     #[test]
     fn each_tile_gets_its_number_and_an_empty_neighbour_a_dimmer_one() {
         let numbers = painted_numbers();
