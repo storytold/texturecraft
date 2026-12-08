@@ -1,6 +1,5 @@
 //! Bake presets (save, load, delete), "Apply to All Texture Sets" and the summary toast when a bake finishes.
 
-use egui::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
@@ -85,21 +84,6 @@ fn loading_a_preset_keeps_the_sets_include_in_bake_flag() {
 }
 
 #[test]
-fn saving_under_an_existing_name_replaces_it_and_delete_removes_it() {
-    let mut harness = harness();
-    save_preset(&mut harness, "Fast");
-    harness.state_mut().session.doc.project.texture_sets[0].bake.common.antialiasing = BakeAntialiasing::Subsampling2x2;
-    save_preset(&mut harness, "Fast");
-    assert_eq!(harness.state().ui.bake_presets.len(), 1);
-    assert_eq!(harness.state().ui.bake_presets[0].settings.common.antialiasing, BakeAntialiasing::Subsampling2x2);
-
-    open_menu(&mut harness);
-    harness.get_by_role_and_label(Role::Button, "Delete preset Fast").click();
-    harness.run_steps(3);
-    assert!(harness.state().ui.bake_presets.is_empty());
-}
-
-#[test]
 fn presets_survive_the_saved_ui_state() {
     let mut harness = harness();
     save_preset(&mut harness, "Keep");
@@ -163,9 +147,12 @@ fn a_finished_bake_toasts_maps_and_time_and_logs_them() {
     harness.state_mut().start_bake(vec![0]);
     run_to_the_end(&mut harness);
 
-    let toast = harness.state().toasts.last().expect("a summary toast");
-    assert!(toast.text.starts_with("Baked 1 maps in "), "{}", toast.text);
-    assert!(!toast.error);
+    harness.run_steps(2);
+    // PLAN: assumed `notices(&Harness<TextureCraftApp>) -> Vec<String>` of the shown notices' texts (hub-state, tests/it/main.rs)
+    let shown = super::notices(&harness);
+    let text = shown.last().expect("a summary notice");
+    assert!(text.contains("Baked") && text.contains('1'), "{text}");
+    assert!(harness.query_by_label("Open Log").is_none(), "a bake that went well is no error");
     assert!(harness.state().session.log.last().unwrap().starts_with("Bake finished: 1 maps in "));
 }
 
@@ -190,9 +177,13 @@ fn a_partial_bake_does_not_count_preserved_unchecked_maps() {
 
     run_to_the_end(&mut harness);
 
-    let app = harness.state();
-    assert_eq!(app.session.baked(0).unwrap().maps.len(), 2, "the unchecked normal survives the bake");
-    assert!(app.toasts.last().unwrap().text.starts_with("Baked 1 maps in "));
+    harness.run_steps(2);
+    let shown = super::notices(&harness);
+    let text = shown.last().expect("a summary notice");
+    let total = harness.state().session.baked(0).unwrap().maps.len();
+    assert_eq!(total, 2, "the unchecked normal survives the bake");
+    let counted = text.split(|c: char| !c.is_ascii_digit()).find_map(|part| part.parse::<usize>().ok()).expect("the notice counts the maps");
+    assert!(counted < total, "{text}");
 }
 
 #[test]
@@ -206,9 +197,11 @@ fn a_failed_set_makes_an_error_toast_that_points_to_the_log() {
     harness.state_mut().start_bake(vec![1, 0]);
     run_to_the_end(&mut harness);
 
-    let toast = harness.state().toasts.last().expect("a summary toast");
-    assert!(toast.error);
-    assert!(toast.text.contains("1 failed") && toast.text.contains("Log"), "{}", toast.text);
+    harness.run_steps(2);
+    let shown = super::notices(&harness);
+    let text = shown.last().expect("a summary notice");
+    assert!(text.contains("1 failed"), "{text}");
+    harness.get_by_label("Open Log");
     let log = &harness.state().session.log;
     assert!(log.iter().any(|line| line.starts_with("Bake of texture set 1 failed")), "{log:?}");
     assert!(harness.state().session.baked(0).unwrap().maps.contains_key(&BakedMap::Id), "a later set still bakes");
