@@ -38,7 +38,7 @@ const NORMAL_FORMATS: [(NormalFormat, &str, &str); 2] = [(NormalFormat::OpenGl, 
 const RESOLUTIONS: [u32; 7] = [128, 256, 512, 1024, 2048, 4096, 8192];
 
 /// Rows the baked map list keeps room for, so the form does not jump as files are added.
-const BAKED_MAP_ROWS: usize = 5;
+const BAKED_MAP_ROWS: u16 = 5;
 
 /// The key of the path request "Select…" files for the mesh.
 const MESH_KEY: &str = "mesh";
@@ -363,10 +363,12 @@ fn baked_maps(ui: &mut Ui, project: &mut NewProject) -> bool {
                 project.baked_maps.clear();
             }
         });
-        // PLAN: assumed `List::rows(self, n: usize)` (framework, ruling #26): room for `n` rows as minimum and maximum, on the field surface.
-        List::new(tr("Baked map files"))
-            .rows(BAKED_MAP_ROWS)
-            .show_items(ui, &keyed(&project.baked_maps, String::clone), &mut |path, _| ListRow::new(file_name(path)).tooltip(path.clone()));
+        // Room for the same number of rows at least and at most (ruling #26, L-148d)
+        List::new(tr("Baked map files")).min_rows(BAKED_MAP_ROWS).max_rows(BAKED_MAP_ROWS).show_items(
+            ui,
+            &keyed(&project.baked_maps, String::clone),
+            &mut |path, _| ListRow::new(file_name(path)).tooltip(path.clone()),
+        );
         Text::new(tr("Normal map filename: <texture set>_normal"))
             .shade(Shade::Muted)
             .tooltip(tr("Name each file after its texture set, like Body_normal.png"))

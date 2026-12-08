@@ -219,8 +219,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             .disabled_reason(tr("No resource is outdated"))])
         .footer(|ui, _| {
             Row::new().show(ui, |ui, _| {
-                // PLAN: assumed `Button::accessible_name(impl Into<Label>)` (decision 10, controls-w4): a name that starts with the visible label
-                refresh |= Button::new(tr("Refresh")).accessible_name(tr("Refresh resources")).show(ui).clicked();
+                // The name starts with the visible label and says what it refreshes (decision 10, L-147a)
+                refresh |= Button::new(tr("Refresh resources")).painted(tr("Refresh")).show(ui).clicked();
                 Notice::new(Tone::Neutral, summary_text.clone()).layout(NoticeLayout::Inline).announce(Politeness::Polite).show(ui);
             });
         })
@@ -291,30 +291,27 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
 
                 let name = row.name.clone();
-                list_row = list_row.trailing_field(Button::new(tr("Update")).enabled(outdated).accessible_name(format!("{} {}", tr("Update"), name)), |out| {
+                list_row = list_row.trailing_field(Button::new(format!("{} {}", tr("Update"), name)).painted(tr("Update")).enabled(outdated), |out| {
                     if out.clicked() {
                         action.set(Some(RowAction::Update(name.clone())));
                     }
                 });
                 if !material {
                     let name = row.name.clone();
-                    list_row = list_row.trailing_field(
-                        Button::new(tr("Select new resource")).accessible_name(format!("{} {}", tr("Select new resource"), name)),
-                        |out| {
+                    list_row =
+                        list_row.trailing_field(Button::new(format!("{} {}", tr("Select new resource"), name)).painted(tr("Select new resource")), |out| {
                             if out.clicked() {
                                 action.set(Some(RowAction::SelectNew(name.clone())));
                             }
-                        },
-                    );
+                        });
                 }
                 if let Some(path) = &row.path {
                     let name = row.name.clone();
-                    list_row =
-                        list_row.trailing_field(Button::new(tr("Show in folder")).accessible_name(format!("{} {}", tr("Show in folder"), name)), |out| {
-                            if out.clicked() {
-                                action.set(Some(RowAction::ShowFolder(path.clone())));
-                            }
-                        });
+                    list_row = list_row.trailing_field(Button::new(format!("{} {}", tr("Show in folder"), name)).painted(tr("Show in folder")), |out| {
+                        if out.clicked() {
+                            action.set(Some(RowAction::ShowFolder(path.clone())));
+                        }
+                    });
                 }
                 list_row
             });

@@ -3,6 +3,7 @@
 use craft_theme::variant::Tone;
 use craft_ui::contract::{MemoProps, MemoView, Show};
 use craft_ui::layout::Placed;
+use craft_ui::layout_components::Stack;
 use craft_ui::notices::{Notice, NoticeLayout};
 use egui::Ui;
 use texturecraft_engine::Session;
@@ -29,8 +30,11 @@ pub(crate) fn warnings_line<'c>(app: &'c TextureCraftApp) -> Option<Placed<'c>> 
     if app.bake_progress().is_some() {
         return None;
     }
-    let inputs = WarningInputs { key: inputs_key(&app.session), session: &app.session };
-    Some(Placed::new("bake_warnings", MemoView::new("bake_warnings", inputs, show_warnings)))
+    let key = inputs_key(&app.session);
+    let session = &app.session;
+    Some(Placed::container("bake_warnings", Stack::new(), move |ui, _| {
+        MemoView::new("bake_warnings", WarningInputs { key: key.clone(), session }, show_warnings).show(ui);
+    }))
 }
 
 /// One inline warning per problem, worked out again only when the key changes

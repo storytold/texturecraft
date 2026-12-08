@@ -13,6 +13,7 @@ use craft_ui::form::Field;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::env::Label;
+use craft_ui::runtime::overlay::CloseReason;
 use craft_ui::runtime::pointer;
 use egui::{Id, Ui};
 use serde_json::json;
@@ -140,10 +141,9 @@ pub(crate) fn color_bar(
             session.open = false;
         }
         // Escape while the pick waits ends the pick and keeps the window; the next one closes it. Close ends both
-        // PLAN: assumed ColorPopoverOutput::escaped: bool, the close reason of the pass (ruling 17, controls-w6)
         let closed = was_open && !session.open;
         let cancel_pick = closed && waiting;
-        if cancel_pick && out.escaped {
+        if cancel_pick && out.closed == Some(CloseReason::Escape) {
             session.open = true;
         }
         Some(BarPass {
