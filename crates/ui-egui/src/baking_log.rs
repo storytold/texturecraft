@@ -83,7 +83,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
             let (tab, issues_only) = (tab.get(), issues_only.get());
             if tab == BakingLogTab::MatchingByName && !log.maps.is_empty() && log.matching.is_none() {
                 // PLAN: the framework's empty text is plain, so the setting and value are not set in SemiBold
-                let sentence = trf("Set {setting} to {value} to pair parts by name.", &[("setting", tr("Match")), ("value", tr("By Mesh Name"))]);
+                let sentence = trf("Set {setting} to {value} to pair parts by name.", &[("setting", &tr("Match")), ("value", &tr("By Mesh Name"))]);
                 placeholder(ui, tab, sentence);
                 return;
             }
