@@ -132,13 +132,6 @@ fn busy_elsewhere(app: &TextureCraftApp, uv: bool) -> Option<&'static str> {
     })
 }
 
-/// Shows `text` unless the same toast is up already, so a run of presses says it once
-fn toast_once(app: &mut TextureCraftApp, text: &'static str) {
-    if !app.toasts.iter().any(|toast| toast.text == tr(text)) {
-        app.toast(tr(text), false);
-    }
-}
-
 /// Whether a point drag cancelled for `reason` puts the point back where the press found it: Escape and a window
 /// blur do (a blur never brings the release), as do a dismissal, a removal or a refusal. A change of the document
 /// under the drag (an Undo) keeps it, since a revert would take that change back too.
@@ -848,7 +841,8 @@ impl CanvasTool for PathTool<'_> {
         }
         // Points live in one view's coordinates; a press in the other view keeps them and says why
         if let Some(hint) = busy_elsewhere(self.app, self.view.uv) {
-            toast_once(self.app, hint);
+            // A run of presses says it once
+            self.app.post_once(tr(hint), false);
             return ToolAction::Done;
         }
         let Some(point) = self.view.place(self.app, pointer.pos) else {

@@ -674,7 +674,7 @@ pub(crate) mod tests {
         app.paint_release.order_input(&mut input, &ctx, project);
 
         assert_eq!(input.events, [Event::Copy]);
-        assert!(app.toasts.is_empty());
+        assert!(app.notices.shown().is_empty());
     }
 
     #[test]

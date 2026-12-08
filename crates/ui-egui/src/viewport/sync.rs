@@ -111,9 +111,8 @@ fn gpu_report_toasts(app: &mut TextureCraftApp, reports: GpuReports) {
         // Failed allocations are not retried, so one notice stays until the user dismisses it; a later failure
         // replaces it with the longer list
         // A notice the user dismissed starts the list afresh at the next failure
-        // PLAN: assumed `TextureCraftApp::notice_shown(&self, text: &str) -> bool`, over `Notices::shown()` (decision L-44)
         match app.gpu_memory.1.take() {
-            Some(shown) if app.notice_shown(&shown) => app.withdraw(&shown),
+            Some(shown) if app.notices.shown().iter().any(|notice| notice.text == shown) => app.withdraw(&shown),
             _ => app.gpu_memory.0.clear(),
         }
         let sets = &mut app.gpu_memory.0;
