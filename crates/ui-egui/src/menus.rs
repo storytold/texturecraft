@@ -1,18 +1,24 @@
-//! The menu bar and global shortcuts. The menu catalog follows the menu layout of a standard
-//! texture-painting workflow, with stable ids; an item is live when the engine (or the shell, for `ui.*` ids) implements
-//! its id. The same catalog drives `docs/parity.md`.
+//! The menu catalog, the menu bar built from it, the app-scope command states and the commands the runtime fires.
+//! The catalog follows the menu layout of a standard texture-painting workflow, with stable ids; an item is live when
+//! the engine (or the shell, for `ui.*` and the window shell's ids) implements its id. The same catalog drives
+//! `docs/parity.md`, the keymap's catalog and `ui.menu.list`.
 
-use egui::{Key, Modifiers, class::HasClasses as _};
+// PLAN: `crates/ui-egui/Cargo.toml` (not in this set's Files table) needs the `craft` facade with its `menu` feature,
+// in place of a direct `craft-menu` dependency; the owner of the manifest (hub-lib) adds it.
+use craft::menu::{ItemState, Menu, MenuBar, MenuBarUi, Node, apply_keymap, apply_state};
+use craft_ui::contract::{BodyCx, Tracked};
+use craft_ui::runtime::commands::{self, ChromeCommand, CommandRef, CommandSet, CommandState, CommandStates, FirePhase, FireSource, Fired};
+use craft_ui::runtime::windows::{WindowAction, WindowHost};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
+use texturecraft_engine::brush_ranges::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::state::{Mode, ViewLayout};
-use crate::theme::Tokens;
-use crate::toolbar::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 
-/// One menu entry. `label == "-"` is a separator; `sub` names a submenu group.
+/// One catalog entry. `label == "-"` is a separator; `sub` names a submenu group; an empty `menu` is a command with no
+/// menu item, which a button or a panel scope runs.
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
     pub menu: &'static str,
@@ -20,23 +26,62 @@ pub struct Item {
     pub label: &'static str,
     pub id: &'static str,
     pub shortcut: Option<&'static str>,
+    /// The panel scope whose instance runs the item's keys; `None` is the app scope.
+    pub scope: Option<&'static str>,
+    /// The longer hover text of the command: a button bound to it shows it beside the label.
+    pub hint: Option<&'static str>,
+}
+
+impl Item {
+    /// The item's keys work only inside an instance of `scope`, where `shortcut` wins over an app-scope binding of the
+    /// same chord.
+    const fn in_scope(self, scope: &'static str, shortcut: &'static str) -> Item {
+        Item { scope: Some(scope), shortcut: Some(shortcut), ..self }
+    }
+
+    /// The hover text a button bound to the command shows beside its label.
+    const fn hint(self, hint: &'static str) -> Item {
+        Item { hint: Some(hint), ..self }
+    }
 }
 
 const fn it(menu: &'static str, label: &'static str, id: &'static str, shortcut: Option<&'static str>) -> Item {
-    Item { menu, sub: None, label, id, shortcut }
+    Item { menu, sub: None, label, id, shortcut, scope: None, hint: None }
 }
 
 const fn sub(menu: &'static str, sub: &'static str, label: &'static str, id: &'static str, shortcut: Option<&'static str>) -> Item {
-    Item { menu, sub: Some(sub), label, id, shortcut }
+    Item { menu, sub: Some(sub), label, id, shortcut, scope: None, hint: None }
 }
 
 const fn sep(menu: &'static str) -> Item {
-    Item { menu, sub: None, label: "-", id: "", shortcut: None }
+    Item { menu, sub: None, label: "-", id: "", shortcut: None, scope: None, hint: None }
+}
+
+/// A catalog command with no menu item: a button or a panel scope runs it, and the keymap lists it, so its label and
+/// its keys come from the one catalog.
+const fn command(label: &'static str, id: &'static str) -> Item {
+    Item { menu: "", sub: None, label, id, shortcut: None, scope: None, hint: None }
 }
 
 pub const TOP: [&str; 6] = ["File", "Edit", "Mode", "Window", "Viewport", "Help"];
 
-/// The menu catalog (the target menu tree with our ids).
+/// The command scope of the Output templates tab; its container is an instance of it, so F2 there renames a template
+/// instead of switching the view layout.
+pub const TEMPLATES_SCOPE: &str = "exportTemplates";
+
+/// The window shell's command that shows or hides every panel of the window.
+const TOGGLE_PANELS: &str = "window.toggle_panels";
+/// Opens a recent project; its `path` parameter names it. Each Recent Projects row carries its own path.
+const RECENT_OPEN: &str = "ui.recent.open";
+/// `[` and `]`: shrink and grow the brush.
+const BRUSH_SIZE_DOWN: &str = "brush.sizeDown";
+const BRUSH_SIZE_UP: &str = "brush.sizeUp";
+/// The brush size changes by this factor per press of `[` or `]`, and per repeat while held.
+const BRUSH_SIZE_STEP: f32 = 1.15;
+/// The prefix of the Export window's commands.
+const EXPORT_COMMANDS: &str = "ui.export.";
+
+/// The menu catalog (the target menu tree with our ids), then the commands without a menu item.
 pub const CATALOG: &[Item] = &[
     it("File", "New Project", "ui.newProject", Some("Ctrl+N")),
     it("File", "Open", "file.open", Some("Ctrl+O")),
@@ -54,8 +99,8 @@ pub const CATALOG: &[Item] = &[
     it("File", "Remove Unused Resources", "file.removeUnused", None),
     sep("File"),
     it("File", "Import Resources", "resource.import", None),
-    it("File", "Export Textures", "ui.export", Some("Ctrl+Shift+E")),
-    it("File", "Export Mesh", "file.exportMesh", None),
+    it("File", "Export Textures...", "ui.export", Some("Ctrl+Shift+E")),
+    it("File", "Export Mesh...", "file.exportMesh", None),
     sep("File"),
     it("File", "Quit", "ui.quit", Some("Ctrl+Q")),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
@@ -65,7 +110,7 @@ pub const CATALOG: &[Item] = &[
     it("Edit", "Settings", "ui.settings", None),
     it("Mode", "Bake Mesh Maps", "ui.mode.bake", Some("F8")),
     it("Mode", "Painting", "ui.mode.paint", Some("F9")),
-    it("Mode", "Rendering", "ui.mode.render", Some("F10")),
+    it("Mode", "Rendering", "ui.mode.render", Some("F10")).hint("Rendering (path traced)"),
     sub("Window", "Views", "Assets", "ui.view.assets", None),
     sub("Window", "Views", "Baking Log", "ui.view.bakingLog", None),
     sub("Window", "Views", "Common Settings", "ui.view.bakeSettings", None),
@@ -89,7 +134,7 @@ pub const CATALOG: &[Item] = &[
     sub("Window", "Save UI Layout", "Baking Mode", "ui.layout.save.baking", None),
     it("Window", "Load UI Layout", "ui.layout.load", None),
     sep("Window"),
-    it("Window", "Hide UI", "ui.hideUi", Some("Tab")),
+    it("Window", "Hide UI", TOGGLE_PANELS, Some("Tab")),
     it("Window", "Reset UI", "ui.resetUi", None),
     it("Viewport", "Display Material", "viewport.displayMaterial", Some("M")),
     it("Viewport", "Display Next Channel", "viewport.nextChannel", Some("C")),
@@ -114,11 +159,21 @@ pub const CATALOG: &[Item] = &[
     #[cfg(not(target_arch = "wasm32"))]
     it("Help", "Check for Updates", "ui.help.checkForUpdates", None),
     it("Help", "About TextureCraft", "ui.about", None),
+    // PLAN: chrome-w7's `keymap::catalog()` reads `Item::hint` as the command's description, which buttons show as tooltip
+    command("Include all", "ui.export.includeAll").hint("Select every texture set, UV tile and output map"),
+    command("Open output directory", "ui.export.openOutputDirectory"),
+    command("Reset to default", "ui.export.resetParameters"),
+    // PLAN: chrome-w7's `keymap::catalog()` builds this binding in `Scope::panel(item.scope)` and registers the panel
+    // scope; outputs-w6 sets `ContainerProps::command_scope` of `TEMPLATES_SCOPE` on the templates tab's container.
+    command("Rename", "ui.export.renameTemplate").in_scope(TEMPLATES_SCOPE, "F2"),
 ];
+
+/// Ids of the window shell's commands, which the shell handles as it does the `ui.` ids.
+const SHELL_IDS: [&str; 1] = [TOGGLE_PANELS];
 
 /// Ids the shell handles itself.
 fn is_ui(id: &str) -> bool {
-    id.starts_with("ui.")
+    id.starts_with("ui.") || SHELL_IDS.contains(&id)
 }
 
 /// Shell items that act on the open project: greyed while none is open
@@ -148,6 +203,11 @@ fn tooltip_of(id: &str) -> Option<&'static str> {
     }
 }
 
+/// The tool a `tool.<id>` command selects.
+fn tool_of(id: &str) -> Option<Tool> {
+    id.strip_prefix("tool.").and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id))
+}
+
 /// Whether an item can run now
 pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
@@ -174,8 +234,31 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
         return panel.available_in(mode);
     }
 
-    if app.ui.mode != Mode::Painting && (id.starts_with("tool.") || id.starts_with("viewport.quickMask")) {
+    if matches!(id, BRUSH_SIZE_DOWN | BRUSH_SIZE_UP) {
+        return app.ui.mode == Mode::Painting;
+    }
+
+    // In Baking the Paint tool is the cage or skew brush while one of them is painted; Rendering has no tools
+    if id.starts_with("tool.") {
+        match app.ui.mode {
+            Mode::Baking => return tool_of(id) == Some(Tool::Paint) && app.ui.bake_paint_brush.on,
+            Mode::Rendering => return false,
+            Mode::Painting => {}
+        }
+    }
+
+    if app.ui.mode != Mode::Painting && id.starts_with("viewport.quickMask") {
         return false;
+    }
+
+    if id.starts_with(EXPORT_COMMANDS) {
+        // The browser has no folder to show
+        #[cfg(target_arch = "wasm32")]
+        if id == "ui.export.openOutputDirectory" {
+            return false;
+        }
+
+        return app.session.project_open && app.ui.windows.export;
     }
 
     if id == "ui.layout.manage" {
@@ -196,8 +279,7 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
     }
 
     // Scripts may pick any tool, but the shelf and its shortcuts offer only those that can act
-    let tool = id.strip_prefix("tool.").and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id));
-    if tool.is_some_and(|tool| !app.session.tool_usable(tool)) {
+    if tool_of(id).is_some_and(|tool| !app.session.tool_usable(tool)) {
         return false;
     }
 
@@ -206,13 +288,21 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
 
 /// Whether an id is implemented at all (parity report).
 pub fn implemented(id: &str) -> bool {
-    !UNAVAILABLE.contains(&id) && is_ui(id) || texturecraft_engine::find(id).is_some()
+    (!UNAVAILABLE.contains(&id) && is_ui(id)) || matches!(id, BRUSH_SIZE_DOWN | BRUSH_SIZE_UP) || texturecraft_engine::find(id).is_some()
 }
 
 /// Invoke a menu item (menus, shortcuts, palette, control channel `ui.menu.invoke`)
 pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
+    // The id Hide UI had before the shell's command replaced it stays valid for scripts
+    // PLAN: chrome-w7's keymap `RETIRED_IDS` is the one alias table; read it here once it is `pub(crate)`
+    let id = if id == "ui.hideUi" { TOGGLE_PANELS } else { id };
     if !enabled(app, id) {
         return;
+    }
+
+    // An undo ends a held gizmo drag first, so the drag's step is not undone half-made
+    if matches!(id, "edit.undo" | "edit.redo") {
+        crate::projection_gizmo::end_drag_before_undo(app, ctx);
     }
 
     if matches!(id, "file.open" | "file.close") && crate::windows::ask_to_save(app, crate::state::Unsaved::Command(id.into())) {
@@ -220,11 +310,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 
     if let Some(panel) = crate::docking::view_panel(id) {
-        if crate::rail_popup::is_rail_panel(panel) {
-            crate::rail_popup::toggle(app, panel);
-        } else {
-            app.ui.dock.toggle(panel);
-        }
+        crate::docking::toggle_panel(app, panel);
         return;
     }
 
@@ -235,23 +321,29 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
 
         // The mesh export options come first; their Export leads to the file choice
         "file.exportMesh" => app.ui.windows.mesh_export_options = Some(app.session.project_id),
-        "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+
+        // The one close route: the root window's close guard asks about unsaved changes
+        "ui.quit" => {
+            let _ = WindowHost::of(ctx).act(egui::ViewportId::ROOT, WindowAction::Close);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         "ui.projectConfig" => crate::project_config::open(app),
         "ui.saveAsTemplate" => crate::windows::save_as_template(app),
 
         // The browser cannot change the mesh file, so open Display instead
         #[cfg(target_arch = "wasm32")]
-        "ui.projectConfig" => crate::rail_popup::open(app, crate::docking::Panel::Display),
+        "ui.projectConfig" => crate::docking::open_panel(app, crate::docking::Panel::Display),
         "ui.settings" => app.ui.windows.settings = true,
         "ui.mode.bake" => app.ui.mode = Mode::Baking,
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
         "ui.mode.render" => app.ui.mode = Mode::Rendering,
-        "ui.hideUi" => app.ui.hide_ui = !app.ui.hide_ui,
+        TOGGLE_PANELS => {
+            let _ = commands::fire(ctx, CommandRef::new(TOGGLE_PANELS), FireSource::Menu);
+        }
         "ui.wireframe" => app.ui.mesh_wireframe = !app.ui.mesh_wireframe,
         "ui.navButtons" => app.ui.nav_buttons = !app.ui.nav_buttons,
         "ui.resetPanelLayout" => app.ui.reset_panel_layout(),
-        "ui.resetUi" => app.ui.windows.confirm_reset_ui = true,
+        "ui.resetUi" => crate::windows::ask_reset_ui(app),
         "ui.layout.save" => {
             let mode = app.ui.mode;
             crate::windows::save_layout(app, mode);
@@ -262,8 +354,9 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.layout.load" => crate::windows::load_layout(app),
         "ui.toolbar.docks" => app.ui.toolbar_docks = !app.ui.toolbar_docks,
         "ui.toolbar.tools" => app.ui.toolbar_tools = !app.ui.toolbar_tools,
-        "ui.layout.saveAs" => app.ui.layout_dialog = Some(crate::named_layouts::LayoutDialog::Save(String::new())),
-        "ui.layout.manage" => app.ui.layout_dialog = Some(crate::named_layouts::LayoutDialog::Manage { renaming: None, deleting: None }),
+        // PLAN: assumed chrome-w11's `crate::layout_dialog::LayoutDialog` with `Save(String)` and a unit `Manage`
+        "ui.layout.saveAs" => app.ui.layout_dialog = Some(crate::layout_dialog::LayoutDialog::Save(String::new())),
+        "ui.layout.manage" => app.ui.layout_dialog = Some(crate::layout_dialog::LayoutDialog::Manage),
         "ui.uvChecker" => {
             app.run("viewport.view", json!({"mode": "uvChecker"}));
         }
@@ -272,23 +365,33 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.layout.2d" => app.ui.layout = ViewLayout::Only2D,
         "ui.layout.swap" => app.ui.swap_views = !app.ui.swap_views,
         "ui.help.shortcuts" => {
-            app.ui.windows.shortcuts = false;
             app.ui.windows.settings = true;
-            app.ui.windows.settings_page = crate::settings_window::SettingsPage::Shortcuts;
+            app.ui.windows.settings_state.selected = crate::settings_window::SettingsPage::Shortcuts.id().into();
             if let Some(draft) = &mut app.ui.windows.settings_draft {
-                draft.page = crate::settings_window::SettingsPage::Shortcuts;
+                // PLAN: assumed chrome-w7's `crate::shortcuts_page::open_on(draft: &mut SettingsDraft)` (ch.A8 names no module)
+                crate::shortcuts_page::open_on(draft);
             }
         }
-        "ui.about" => app.ui.windows.about = true,
+        "ui.about" => crate::windows::open_about(app),
         #[cfg(not(target_arch = "wasm32"))]
         "ui.help.checkForUpdates" => crate::updates_ui::request_check(app, ctx),
         "ui.help.discord" => ctx.open_url(egui::OpenUrl::new_tab("https://discord.gg/artcraft")),
         "ui.help.website" => ctx.open_url(egui::OpenUrl::new_tab("https://getartcraft.com/apps/texturecraft")),
         "ui.help.docs" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft#readme")),
         "ui.help.releaseNotes" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft/releases")),
-        "ui.help.showLog" => crate::windows::show_log(app, ctx),
-        "ui.help.exportLog" => crate::windows::export_log(app),
+        "ui.help.showLog" => crate::log_panel::show_log(app),
+        "ui.help.exportLog" => crate::log_panel::export_log(app),
         "ui.help.bug" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft/issues")),
+        "ui.export.includeAll" => crate::export_window::job::include_all(app),
+        #[cfg(not(target_arch = "wasm32"))]
+        "ui.export.openOutputDirectory" => crate::export_window::job::open_output_directory(app),
+        // PLAN: assumed outputs-w4's `crate::export_window::global_page::reset_parameters(app)` (ot.A8 names `global_page.rs`)
+        "ui.export.resetParameters" => crate::export_window::global_page::reset_parameters(app),
+        "ui.export.renameTemplate" => crate::export_templates::start_rename(app, ctx),
+        BRUSH_SIZE_DOWN | BRUSH_SIZE_UP => {
+            let scale = if id == BRUSH_SIZE_UP { BRUSH_SIZE_STEP } else { 1.0 / BRUSH_SIZE_STEP };
+            app.session.tool.brush.size = (app.session.tool.brush.size * scale).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
+        }
         _ => {
             if crate::windows::file_action(app, ctx, id) {
                 return;
@@ -299,167 +402,231 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 }
 
-/// The menus, then the mode label at the right of `ui` (the strip `titlebar::show` lays out).
-pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
-    let tk = Tokens::get(ui.ctx());
-    egui::MenuBar::new().ui(ui, |ui| {
-        let ctx = ui.ctx().clone();
-        for top in TOP {
-            ui.menu_button(tr(top), |ui| {
-                ui.set_min_width(220.0);
-                let mut current_sub: Option<&str> = None;
-                let items: Vec<Item> = CATALOG.iter().filter(|i| i.menu == top).copied().collect();
-                for item in &items {
-                    if let Some(s) = item.sub {
-                        if current_sub == Some(s) {
-                            continue;
-                        }
-
-                        current_sub = Some(s);
-                        let submenu_enabled = s != "More Save Options" || app.session.project_open;
-                        ui.add_enabled_ui(submenu_enabled, |ui| {
-                            ui.menu_button((menu_mark(ui, None), tr(s)), |ui| {
-                                if s == "Recent Projects" {
-                                    for path in app.ui.recent.clone() {
-                                        if ui.button((menu_mark(ui, None), path.as_str())).clicked() {
-                                            #[cfg(not(target_arch = "wasm32"))]
-                                            crate::windows::open_path(app, &path);
-                                            ui.close();
-                                        }
-                                    }
-                                    ui.separator();
-                                }
-                                for x in items.iter().filter(|x| x.sub == Some(s)) {
-                                    menu_item(app, &ctx, ui, x);
-                                }
-                            })
-                        });
-                        continue;
-                    }
-
-                    if item.label == "-" {
-                        ui.separator();
-                        continue;
-                    }
-
-                    menu_item(app, &ctx, ui, item);
-                }
-            });
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mode = match app.ui.mode {
-                Mode::Painting => tr("Painting"),
-                Mode::Baking => tr("Baking"),
-                Mode::Rendering => tr("Rendering"),
-            };
-            ui.label(egui::RichText::new(mode).size(11.0).color(tk.text_dim));
-        });
-    });
-}
-
-/// The check mark an item shows: view items, toolbars and Hide UI (None: not checkable)
+/// The check mark an item shows: view items, toolbars, the quick mask and the selected tool (None: not checkable).
+/// `window.toggle_panels` is the shell's own state, which [`command_states`] reads from the shell.
 pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
     match id {
         "viewport.quickMask" => Some(!app.session.project_open || app.session.quick_mask.enabled),
         "ui.navButtons" => Some(app.ui.nav_buttons),
-        "ui.hideUi" => Some(app.ui.hide_ui),
         "ui.toolbar.docks" => Some(app.ui.toolbar_docks),
         "ui.toolbar.tools" => Some(app.ui.toolbar_tools),
         "camera.perspective" => Some(!app.session.camera.ortho),
         "camera.orthographic" => Some(app.session.camera.ortho),
+
+        // A greyed tool never shows as selected, even while it stays equipped
+        id if id.starts_with("tool.") => {
+            let tool = tool_of(id)?;
+            Some(app.session.tool.tool == tool && enabled(app, id))
+        }
         id => crate::docking::view_panel(id).map(|p| app.ui.dock.is_open(p)),
     }
 }
 
-/// Reserve the same checkmark column for actions, submenu headings and recent paths.
-fn menu_mark(ui: &egui::Ui, checked: Option<bool>) -> egui::Atom<'static> {
-    egui::Atom::paint(egui::Vec2::splat(ui.spacing().icon_width), move |ui, args| {
-        if checked == Some(true) {
-            ui.painter().text(
-                args.rect.center(),
-                egui::Align2::CENTER_CENTER,
-                egui_phosphor::regular::CHECK,
-                egui::TextStyle::Button.resolve(ui.style()),
-                args.fallback_text_color,
-            );
-        }
-    })
-}
+/// One menu entry of the catalog.
+fn entry(app: &TextureCraftApp, item: &Item) -> Node {
+    if item.label == "-" {
+        return Node::Separator;
+    }
 
-fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, item: &Item) {
-    let on = enabled(app, item.id);
-    let checked = checked(app, item.id);
-    let mut b = egui::Button::new((menu_mark(ui, checked), item_label(app, item)));
-    if let Some(sc) = crate::keymap::shortcut_of(&app.ui.keymap, item.id) {
-        b = b.shortcut_text(sc);
-    }
-    if let Some(c) = checked {
-        // Keep the accessible checked state; the checkmark supplies the visual state
-        b = b.selected(c);
-        b.set_class(egui::Button::CLASS_SELECTED, false);
-    }
-    let mut response = ui.add_enabled(on, b);
+    let mut row = craft::menu::Item::new(CommandRef::new(item.id), item_label(app, item)).english(item.label);
     if let Some(tip) = tooltip_of(item.id) {
-        response = response.on_hover_text(tr(tip));
+        row = row.tooltip(tr(tip));
     }
     if UNAVAILABLE.contains(&item.id) {
-        response = response.on_disabled_hover_text(tr(crate::unavailable::NOT_AVAILABLE));
+        row = row.enabled(false).tooltip(tr("Not available yet"));
     }
-    if response.clicked() {
-        invoke(app, ctx, item.id);
-        ui.close();
-    }
+    row.into()
 }
 
-/// Global shortcuts: the catalog's and every engine command's (defaults or the user's keymap),
-/// plus the fixed brush keys.
-/// Keys pressed in a floating panel's own OS window run the shortcuts the main window's keys do.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, mut events: Vec<egui::Event>, held: Modifiers) {
-    // Keys blocked now must not run later, once the modal or key capture has closed
-    if events.is_empty() || crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
-        return;
-    }
+/// The menu bar from the catalog: one menu per [`TOP`] title, a submenu per `sub` group, and the recent projects
+/// above Clear. The labels carry the language, the recent list and the tool, so [`sync`] builds it each frame and
+/// writes it only when it changed.
+pub(crate) fn model(app: &TextureCraftApp) -> MenuBar {
+    let menus: Vec<Menu> = TOP
+        .iter()
+        .map(|&top| {
+            let items: Vec<&Item> = CATALOG.iter().filter(|item| item.menu == top).collect();
+            let mut children = Vec::new();
+            let mut groups: Vec<&str> = Vec::new();
+            for item in &items {
+                let Some(group) = item.sub else {
+                    children.push(entry(app, item));
+                    continue;
+                };
+                if groups.contains(&group) {
+                    continue;
+                }
 
-    if app.paint_release.defer_shortcuts(&mut events, held, app.session.project_id) {
-        return;
-    }
-
-    dispatch_forwarded_shortcuts(app, ctx, events, held);
+                groups.push(group);
+                let mut members = Vec::new();
+                if group == "Recent Projects" {
+                    for path in &app.ui.recent {
+                        members.push(craft::menu::Item::new(CommandRef::with_params(RECENT_OPEN, json!({"path": path})), path.clone()).into());
+                    }
+                    if !app.ui.recent.is_empty() {
+                        members.push(Node::Separator);
+                    }
+                }
+                members.extend(items.iter().filter(|member| member.sub == Some(group)).map(|member| entry(app, member)));
+                let submenu = Node::submenu(tr(group), members).english(group);
+                children.push(if group == "More Save Options" { submenu.enabled(app.session.project_open) } else { submenu });
+            }
+            Menu::new(tr(top), children).english(top)
+        })
+        .collect();
+    MenuBar::new(menus)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn dispatch_forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, events: Vec<egui::Event>, held: Modifiers) {
-    if crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
-        return;
-    }
+/// The app-scope state of every command the keymap lists (the catalog, the brush size keys, the bindable engine
+/// commands), from [`enabled`] and [`checked`]: the menu bar, the tool shelf, the keys and the control channel read the
+/// same states.
 
-    app.bindings.sync(&app.ui.keymap, craft_keymap::egui::platform(ctx));
-    for event in events {
-        let event = forwarded_press(&app.bindings, event, held);
-        if !matches!(event, egui::Event::Key { pressed: true, repeat: false, .. }) {
-            continue;
+pub(crate) fn command_states(app: &TextureCraftApp, ctx: &egui::Context) -> CommandStates {
+    let chrome_hidden = craft_ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden;
+    let mut states = CommandStates::new();
+    for binding in crate::keymap::bindings() {
+        let check = if binding.id == TOGGLE_PANELS { Some(chrome_hidden) } else { checked(app, binding.id) };
+        let mut state = CommandState::new().enabled(enabled(app, binding.id));
+        if let Some(check) = check {
+            state = state.checked(check);
         }
+        states.set(CommandRef::new(binding.id), state);
+    }
+    states
+}
 
-        let Some(id) = app.bindings.command_of(&event) else { continue };
-        run_shortcut(app, ctx, &id);
+/// Refreshes the command states and the menu bar before the pass; each is written, and its revision moves, only when a
+/// value differs, so the runtime and the bar's memoized view rerun only on a change.
+pub(crate) fn sync(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    use std::hash::{Hash, Hasher};
+
+    // The bar's labels carry the language, the recent list, the project flag and the tool: the model is rebuilt only when
+    // one of them changes. The states and keys are applied on top and write the bar only when an item differs.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    crate::i18n::current().code.to_string().hash(&mut hasher);
+    app.ui.recent.hash(&mut hasher);
+    app.session.project_open.hash(&mut hasher);
+    if app.session.project_open {
+        app.session.tool.tool.id().hash(&mut hasher);
+    }
+    let key = hasher.finish();
+    let key_id = egui::Id::new("menus.model_key");
+    if ctx.data(|data| data.get_temp::<u64>(key_id)) != Some(key) {
+        let model = model(app);
+        app.menu_bar.edit(|current| *current = model);
+        ctx.data_mut(|data| data.insert_temp(key_id, key));
+    }
+
+    let states = command_states(app, ctx);
+    apply_state(&mut app.menu_bar, |command| match states.get(command) {
+        Some(state) => ItemState::default().enabled(state.is_enabled()).checked(state.is_checked()),
+        None => ItemState::default(),
+    });
+    apply_keymap(&mut app.menu_bar, app.bindings.map());
+
+    let changed = crate::keymap::bindings().iter().any(|binding| {
+        let command = CommandRef::new(binding.id);
+        app.command_states.get(&command) != states.get(&command)
+    });
+    if changed {
+        app.command_states.edit(|current| *current = states);
     }
 }
 
-/// The press a floating panel's event stands for. Cut and Paste with Shift alone are Shift+Delete
-/// and Shift+Insert when something is bound to them, and clipboard shortcuts otherwise.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn forwarded_press(bindings: &crate::keymap::Bindings, event: egui::Event, held: Modifiers) -> egui::Event {
-    let shift_key = match event {
-        egui::Event::Cut => Some(Key::Delete),
-        egui::Event::Paste(_) => Some(Key::Insert),
-        _ => None,
+/// The menu bar in the title bar's leading row. A chosen row comes back as a fired command, which [`run_fired`] runs.
+// PLAN: the mode label production shows at the bar's right end belongs to the title bar's trailing closure
+// (`TitleBar::show_fitted`), chrome-w5's titlebar.rs.
+pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
+    let _ = MenuBarUi::new(&app.menu_bar).show(ui);
+}
+
+/// Runs the app-scope commands the runtime fired this frame: menu rows, keys in any of the app's windows, the palette.
+/// A held key's repeats run its command again; a release runs nothing. A command the runtime's modal rule or gate
+/// refuses, or a key the Shortcuts recorder takes, never reaches this list, so it cannot run later. While a paint
+/// release commits, the commands wait behind it and run in order once it is done.
+pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: Vec<Fired>) {
+    // The shortcut recorder takes the keys while it records: a key it took never runs a command, now or later. The runtime
+    // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
+    let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::shortcuts_page::recording);
+    let fired = fired.into_iter().filter(|fired| {
+        fired.target.is_none()
+            && matches!(fired.phase, FirePhase::Press | FirePhase::Repeat)
+            && !(recording && matches!(fired.source, FireSource::Key))
+            && ChromeCommand::from_ref(&fired.command).is_none()
+    });
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let fired: Vec<Fired> = {
+        let project = app.session.project_id;
+
+        let mut queue = app.paint_release.take_replayed_fired(project).unwrap_or_default();
+        queue.extend(fired);
+        if app.paint_release.defer_fired(&mut queue, project) {
+            return;
+        }
+        queue
     };
-    if let Some(key) = shift_key.filter(|_| shift_only(held) && !bindings.shift_clipboard_is_free(&event)) {
-        return egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: held };
+
+    for fired in fired {
+        run_fired_command(app, ctx, &fired);
+    }
+}
+
+/// One fired command: the edit commands act on the layer stack, a recent project row opens its path.
+fn run_fired_command(app: &mut TextureCraftApp, ctx: &egui::Context, fired: &Fired) {
+    match fired.command.id.as_str() {
+        "edit.copy" => run_shortcut(app, ctx, "layer.copy"),
+        "edit.cut" => run_shortcut(app, ctx, "layer.cut"),
+        "edit.paste" => run_shortcut(app, ctx, "layer.paste"),
+        "edit.delete" => run_shortcut(app, ctx, "layer.remove"),
+        RECENT_OPEN => {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(path) = fired.command.params.get("path").and_then(Value::as_str) {
+                crate::windows::open_path(app, path);
+            }
+        }
+        id => run_shortcut(app, ctx, id),
+    }
+}
+
+/// What the window's untaken Escape ends, innermost first.
+enum EscapeRung {
+    PointPick,
+    IdColorPick,
+    SymmetryPick,
+    Stroke,
+}
+
+/// The window's Escape that no component took: it ends the innermost armed pick, else the stroke in progress. A popup
+/// or dialog takes Escape itself. The rung is chosen before the intent is taken, so an Escape nothing here uses stays
+/// for later readers. The intent belongs to the pass that received the key: a second pass of the frame finds none.
+pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    if egui::Popup::is_any_open(ctx) || ctx.memory(|memory| memory.top_modal_layer().is_some()) {
+        return;
     }
 
-    clipboard_key(&event, held).unwrap_or(event)
+    let rung = if app.generator_point_pick.is_some() {
+        EscapeRung::PointPick
+    } else if app.picking_id_color.is_some() {
+        EscapeRung::IdColorPick
+    } else if app.picking_symmetry_plane {
+        EscapeRung::SymmetryPick
+    } else if app.ui.mode == Mode::Painting {
+        EscapeRung::Stroke
+    } else {
+        return;
+    };
+    if !crate::framework::take_window_cancel(ctx) {
+        return;
+    }
+
+
+    match rung {
+        EscapeRung::PointPick => app.generator_point_pick = None,
+        EscapeRung::IdColorPick => crate::id_color_pick::IdColorPick::end(app),
+        EscapeRung::SymmetryPick => app.picking_symmetry_plane = false,
+        EscapeRung::Stroke => app.session.cancel_stroke(),
+    }
 }
 
 /// Layer shortcuts act on the selected effect instead of its layer (copy, cut, duplicate,
@@ -476,152 +643,6 @@ fn effect_command<'a>(app: &TextureCraftApp, id: &'a str) -> &'a str {
     }
 }
 
-/// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
-pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if crate::keymap::capturing(ctx) || crate::framework::widget_has_keyboard(ctx) {
-        return;
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::updates_ui::blocks_input(app) {
-        return;
-    }
-
-    // Route unhandled window actions back through the shortcuts and Path tool
-    for (key, taken) in [(Key::Escape, crate::framework::take_window_cancel(ctx)), (Key::Enter, crate::framework::take_window_submit(ctx))] {
-        if taken {
-            let escape = craft_ui::runtime::keys::escape_mods(ctx).filter(|_| key == Key::Escape);
-            ctx.input_mut(|i| {
-                // A submit's Enter had no Ctrl or Cmd; one that came down later in the pass is not its own
-                let (shift, alt) = escape.map_or((i.modifiers.shift, i.modifiers.alt), |held| (held.shift, held.alt));
-                let modifiers = Modifiers { shift, alt, ..Modifiers::NONE };
-                i.events.insert(0, egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers });
-            });
-        }
-    }
-
-    // The dispatcher reads clipboard events as shortcuts; a pasted image also means Ctrl+V
-    // Unbound Shift+Delete and Shift+Insert use the standard cut and paste shortcuts
-    ctx.input_mut(|input| {
-        let held = input.modifiers;
-        let aliases: Vec<_> = input
-            .events
-            .iter()
-            .filter(|event| matches!(event, egui::Event::PasteImage(_)) || (shift_only(held) && app.bindings.shift_clipboard_is_free(event)))
-            .filter_map(|event| clipboard_key(event, held))
-            .collect();
-        input.events.extend(aliases);
-    });
-
-    // Let the innermost popup consume Escape before cancelling the active tool
-    // The Output templates drop popup handles Escape outside egui's popup registry
-    let popup_open = egui::Popup::is_any_open(ctx) || app.ui.export.pending_drop.is_some();
-    let point_pick_armed = crate::generator_point_pick::armed(ctx).is_some();
-    let mut cancel_point_pick = false;
-    let picker_open = crate::color_picker::open_window(ctx).is_some();
-
-    let nothing_focused = !crate::framework::widget_has_keyboard(ctx);
-
-    // A dialog closes on Escape itself
-    let modal_open = ctx.memory(|memory| memory.top_modal_layer().is_some());
-    let over_set_list = crate::texture_set_list::pointer_over(ctx);
-    let mut set_list_keys = (false, false);
-    let log_copies = crate::log_panel::takes_copy(app, ctx);
-    let commands_to_invoke = ctx.input_mut(|input| {
-        // egui's label selection copies on these events at the end of the frame
-        let copies: Vec<_> = input.events.iter().filter(|event| matches!(event, egui::Event::Copy | egui::Event::Cut)).cloned().collect();
-        if log_copies {
-            input.events.retain(|event| !matches!(event, egui::Event::Copy));
-        }
-
-        // Escape and Enter answer the Reset UI question first, even when a shortcut binds them
-        let confirming_reset = app.ui.windows.confirm_reset_ui;
-        if confirming_reset && !popup_open {
-            crate::windows::reset_ui_keys(app, input, nothing_focused);
-        }
-
-        // F2 renames the selected template on Output templates, before its 3D view binding
-        if app.ui.windows.export && app.ui.export.tab == 1 && app.ui.export.ask.is_none() && input.consume_key(Modifiers::NONE, Key::F2) {
-            app.ui.export.rename_key = true;
-        }
-
-        // Keep the texture set list's shortcuts inactive behind a dialog
-        if over_set_list && !modal_open {
-            let menu = input.consume_key(Modifiers::SHIFT, Key::F10) || input.consume_key(Modifiers::NONE, Key::Menu);
-            set_list_keys = (input.consume_key(Modifiers::NONE, Key::F2), menu);
-        }
-
-        let commands = app.bindings.dispatch(input);
-        for copy in copies {
-            if !input.events.contains(&copy) {
-                input.events.push(copy);
-            }
-        }
-
-        // [ and ] shrink and grow the brush by this factor per press
-        const BRACKET_SIZE_STEP: f32 = 1.15;
-        let size_down = input.consume_key(Modifiers::NONE, Key::OpenBracket);
-        let size_up = input.consume_key(Modifiers::NONE, Key::CloseBracket);
-        if app.ui.mode == Mode::Painting && (size_down || size_up) {
-            let scale = if size_up { BRACKET_SIZE_STEP } else { 1.0 / BRACKET_SIZE_STEP };
-            app.session.tool.brush.size = (app.session.tool.brush.size * scale).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
-        }
-
-        let export = &app.ui.export;
-        let escape_is_free = !popup_open && !picker_open && !modal_open;
-
-        // Local export inputs handle Escape during drawing
-        let export_input_active = app.ui.windows.export && (export.field_had_keyboard || export.pending_drop.is_some() || export.renaming.is_some());
-        if confirming_reset {
-            // Its keys were handled before the shortcuts ran
-        } else if escape_is_free && export.ask.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
-            // The Output templates question: Escape answers it with the safe choice
-            app.ui.export.ask = None;
-        } else if app.ui.windows.project_config.is_some() {
-            // Its keys are Escape (close) and Enter (OK); a stroke in progress isn't touched
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::project_config::keys_in(app, input, nothing_focused, popup_open);
-        } else if app.ui.windows.import_resources.is_some() {
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::import_resources::keys_in(app, input, nothing_focused, popup_open);
-        } else if popup_open || modal_open || export_input_active {
-            // The open list, dialog or export input handles the key
-        } else if escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
-            // The list opens over an armed eyedropper or point pick, so it closes first
-            app.layer_pick_list = None;
-        } else if app.picking_color.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.picking_color = None;
-        } else if point_pick_armed && input.consume_key(Modifiers::NONE, Key::Escape) {
-            cancel_point_pick = true;
-        } else if !escape_is_free {
-            // The picker window handles the key
-        } else if app.properties_popup.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.properties_popup = None;
-        } else if crate::rail_popup::is_visible(app) && input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.ui.rail_panel = None;
-        } else if app.picking_id_color.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
-            crate::id_color_pick::IdColorPick::end(app);
-        } else if app.picking_symmetry_plane && input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.picking_symmetry_plane = false;
-        } else if app.ui.windows.export {
-            crate::export_window::keys_in(app, input);
-        } else if app.ui.mode == Mode::Painting && input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.session.cancel_stroke();
-            app.session.cancel_path();
-        }
-
-        commands
-    });
-    if cancel_point_pick {
-        crate::generator_point_pick::set(ctx, None);
-    }
-    crate::texture_set_list::take_keys(ctx, set_list_keys.0, set_list_keys.1);
-
-    for id in &commands_to_invoke {
-        run_shortcut(app, ctx, id);
-    }
-}
-
 /// Runs the command a shortcut is bound to. A layer copy or cut also puts the layer's name on the system clipboard:
 /// Ctrl+V reaches the app only while that clipboard holds text or an image.
 fn run_shortcut(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
@@ -632,23 +653,4 @@ fn run_shortcut(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 
     invoke(app, ctx, effect_command(app, id));
-}
-
-/// The desktop and web shells turn Ctrl+C, Ctrl+X and Ctrl+V (and Ctrl+Insert, Shift+Delete,
-/// Shift+Insert) into clipboard events instead of key presses. Outside a text field they are the
-/// shortcuts bound to Ctrl+C, Ctrl+X and Ctrl+V (copy, cut and paste a layer by default).
-fn clipboard_key(event: &egui::Event, held: Modifiers) -> Option<egui::Event> {
-    let key = match event {
-        egui::Event::Copy => Key::C,
-        egui::Event::Cut => Key::X,
-        egui::Event::Paste(_) | egui::Event::PasteImage(_) => Key::V,
-        _ => return None,
-    };
-    let modifiers = if shift_only(held) { Modifiers::COMMAND } else { held | Modifiers::COMMAND };
-    Some(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers })
-}
-
-/// Shift alone is held: a clipboard event that came from Shift+Delete or Shift+Insert.
-fn shift_only(held: Modifiers) -> bool {
-    held.shift && !(held.command || held.ctrl || held.mac_cmd || held.alt)
 }
