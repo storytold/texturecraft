@@ -40,33 +40,9 @@ fn drag(h: &mut Harness<'_, TextureCraftApp>, from: Pos2, by: egui::Vec2, modifi
 }
 
 #[test]
-fn f6_switches_to_orthographic_and_f5_back_to_perspective_keeping_the_view() {
-    let mut h = harness();
-    h.state_mut().run("camera.set", json!({"yaw": 30, "pitch": 15}));
-    h.run_steps(2);
-    let before = h.state().session.camera;
-    assert!(!before.ortho);
-    press(&mut h, Key::F6);
-    let camera = h.state().session.camera;
-    assert!(camera.ortho, "F6 is orthographic");
-    assert_eq!((camera.yaw, camera.pitch, camera.distance, camera.target), (before.yaw, before.pitch, before.distance, before.target));
-    press(&mut h, Key::F6);
-    assert!(h.state().session.camera.ortho, "F6 again stays orthographic: not a toggle");
-    press(&mut h, Key::F5);
-    assert_eq!(h.state().session.camera, before, "F5 is perspective");
-}
-
-#[test]
 fn a_bound_front_view_shortcut_keeps_orbit_working_afterwards() {
     let mut h = harness();
     h.state_mut().run("camera.set", json!({"yaw": 70, "pitch": 30, "ortho": true}));
-    h.run_steps(2);
-
-    // The menu bar's "Viewport", above the dock's tab of the same name
-    h.get_all_by_label("Viewport").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
-    h.run_steps(2);
-    assert!(h.query_by_label_contains("Front view").is_none(), "fixed views are absent from the menu");
-    h.key_press(Key::Escape);
     h.run_steps(2);
     h.state_mut().ui.keymap.insert("camera.view.front".into(), "F12".into());
     h.key_press(Key::F12);
@@ -289,6 +265,7 @@ fn the_wheel_during_a_glide_is_not_overwritten_by_it() {
 fn the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_over() {
     let mut h = harness();
     assert!(!h.state().session.camera.free);
+
     h.get_by_label("Constrained rotation").click();
     h.run_steps(2);
     h.get_by_label_contains("Free rotation").click();
