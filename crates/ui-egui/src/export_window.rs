@@ -9,6 +9,7 @@ use craft_ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SaveKey,
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Divider, Progress, Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
+use craft_ui::runtime::focus::Initial;
 use craft_ui::sections::{DialogRole, FooterButton};
 use craft_ui::tabs::{StripEnd, Tab, TabKind, TabStrip};
 use egui::Ui;
@@ -215,8 +216,15 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         (progress.is_none() && tab != ExportTab::Templates).then(|| trf("{n} textures selected for export", &[("n", &planned_texture_count(&app.ui.export))]));
     let actions = if project_open { footer_actions(tab, progress.is_some(), ticked, draft_valid) } else { Vec::new() };
 
-    let mut dialog =
-        Dialog::new(tr("Export textures")).modeless().resizable(true).remember(SaveKey::new("texturecraft.export_window")).opened(Bind::bound(&mut open));
+    // Escape in a field leaves the field first and keeps the window; the next Escape is Cancel (L-152). The window
+    // opens on its first stop, not in a field, so an Escape before the user enters a field is Cancel at once.
+    let mut dialog = Dialog::new(tr("Export textures"))
+        .modeless()
+        .escape_leaves_fields(true)
+        .initial_focus(Initial::First)
+        .resizable(true)
+        .remember(SaveKey::new("texturecraft.export_window"))
+        .opened(Bind::bound(&mut open));
 
     // Without a project there is nothing to export: the text and no buttons
     if project_open {

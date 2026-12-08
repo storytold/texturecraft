@@ -435,3 +435,43 @@ fn escape_closes_the_drop_question_without_assigning() {
     h.run_steps(4);
     assert!(h.query_all_by_label(question).next().is_none(), "the question does not come back");
 }
+
+/// Click into the file name field of the template's first output map, with a pointer press and release
+fn click_first_file_name(h: &mut Harness<'_, TextureCraftApp>) -> String {
+    let first = files(h)[0].clone();
+    let at = field_with(h, &first).unwrap_or_else(|| panic!("no file name field {first}")).rect().center();
+    h.hover_at(at);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(4);
+    first
+}
+
+/// Escape in a file name field leaves the field and keeps the export window open, with or without typing in it (the
+/// typing is dropped); the next Escape is Cancel and closes the window (L-152: one Escape, one step).
+#[test]
+fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
+    for typing in ["", "_typed"] {
+        let library = TemplateLibrary::new("escape-in-a-field");
+        let mut h = harness(&library);
+        let first = click_first_file_name(&mut h);
+        assert!(h.ctx.egui_wants_keyboard_input(), "the field has the keyboard ({typing:?} typed)");
+        if !typing.is_empty() {
+            h.event(egui::Event::Text(typing.into()));
+            h.run_steps(4);
+        }
+
+        press(&mut h, Key::Escape);
+
+        assert!(h.state().ui.windows.export, "the window stays open ({typing:?} typed)");
+        assert!(!h.ctx.egui_wants_keyboard_input(), "the field let go of the keyboard ({typing:?} typed)");
+        assert_eq!(files(&h)[0], first, "the typing is dropped ({typing:?} typed)");
+        assert!(field_with(&h, &first).is_some(), "the field shows its name again ({typing:?} typed)");
+
+        press(&mut h, Key::Escape);
+
+        assert!(!h.state().ui.windows.export, "a second Escape is Cancel ({typing:?} typed)");
+    }
+}
