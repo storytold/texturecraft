@@ -82,7 +82,7 @@ fn views_right(harness: &Harness<'_, TextureCraftApp>) -> f32 {
 
 /// The divider's x position: the middle of its part on the views' area, as the split views recorded it last pass
 fn divider_x(harness: &Harness<'_, TextureCraftApp>) -> f32 {
-    let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().id();
+    let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
     // PLAN: `part_rect_of_node` is behind craft-ui's `testing` feature, which ui-egui's dev-dependencies need (chrome-w19, Cargo.toml)
     let divider = craft_ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0)).expect("the split views show their divider");
     divider.center().x

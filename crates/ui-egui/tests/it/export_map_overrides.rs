@@ -2,7 +2,7 @@
 //! name pattern, and its own file type and bit depth.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{FileType, MapExport, SetExport};
 
@@ -112,12 +112,14 @@ fn a_map_override_sets_its_own_file_type_and_marks_the_set() {
     let mut h = harness();
     let rows = plan(&mut h).len();
     let pencils = |h: &Harness<'_, TextureCraftApp>| {
-        h.get_all_by_role(egui::Role::Button).filter(|node| node.label().is_some_and(|name| name.starts_with("Enable override for map "))).count()
+        h.get_all_by_role(egui::Role::Button)
+            .filter(|node| node.accesskit_node().label().is_some_and(|name| name.starts_with("Enable override for map ")))
+            .count()
     };
     assert_eq!(pencils(&h), rows, "a pencil per map row");
 
     h.get_all_by_role(egui::Role::Button)
-        .find(|node| node.label().is_some_and(|name| name.starts_with("Enable override for map ")))
+        .find(|node| node.accesskit_node().label().is_some_and(|name| name.starts_with("Enable override for map ")))
         .expect("the first map's pencil")
         .click();
     h.run_steps(4);

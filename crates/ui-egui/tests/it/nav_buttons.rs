@@ -3,7 +3,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Role, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::nav_buttons::NavView;
 use texturecraft_ui_egui::state::{UiState, ViewLayout};
@@ -157,8 +157,10 @@ fn buttons_stay_clear_of_the_pickers_the_gizmo_and_the_split_divider_at_1280_by_
 
     // The pickers, the axis gizmo, the set label and every other node lie clear of a button, or hold it (its column, the pane)
     let overlaps = |a: Rect, b: Rect| a.intersect(b).is_positive();
-    let nodes: Vec<(Role, Option<String>, Rect)> =
-        harness.query_all_by(|_| true).map(|node| (node.role(), node.label().map(|label| label.to_string()), node.rect())).collect();
+    let nodes: Vec<(Role, Option<String>, Rect)> = harness
+        .query_all_by(|_| true)
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), node.rect()))
+        .collect();
     for at in &shown {
         assert!(!overlaps(*at, divider), "{at:?} stays off the divider {divider:?}");
         for (role, label, rect) in &nodes {

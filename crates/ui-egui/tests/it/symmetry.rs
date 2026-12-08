@@ -64,7 +64,7 @@ fn brush(harness: &mut Harness<'_, TextureCraftApp>) -> Value {
 
 /// The number field of the slider field labelled `label`: the field carries its slider's name
 fn number_field<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &str) -> egui_kittest::Node<'a> {
-    harness.get_by(by().role(egui::accesskit::Role::SpinButton).label(label))
+    harness.get(by().role(egui::accesskit::Role::SpinButton).label(label))
 }
 
 /// The settings button: the open popover carries the same name, so the button is found by its role

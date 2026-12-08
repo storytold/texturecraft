@@ -2,7 +2,7 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::Mode;
@@ -57,13 +57,13 @@ fn save_as(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
 /// Presses the button labelled `label` that a dialog opened over another added: the one whose node is not among
 /// `before`, the nodes of that label shown before the dialog opened.
 fn click_new_button(harness: &mut Harness<'_, TextureCraftApp>, label: &str, before: &[egui::accesskit::NodeId]) {
-    let added: Vec<_> = harness.get_all_by_role_and_label(Role::Button, label).filter(|node| !before.contains(&node.accesskit_node().id())).collect();
+    let added: Vec<_> = harness.get_all_by_role_and_label(Role::Button, label).filter(|node| !before.contains(&node.accesskit_node().locate().0)).collect();
     assert_eq!(added.len(), 1, "the question added one {label} button");
     added[0].click();
 }
 
 fn button_ids(harness: &Harness<'_, TextureCraftApp>, label: &str) -> Vec<egui::accesskit::NodeId> {
-    harness.get_all_by_role_and_label(Role::Button, label).map(|node| node.accesskit_node().id()).collect()
+    harness.get_all_by_role_and_label(Role::Button, label).map(|node| node.accesskit_node().locate().0).collect()
 }
 
 #[test]

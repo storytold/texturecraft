@@ -2,7 +2,7 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::paint::{BrushAlpha, BrushSettings, alphas};
 use texturecraft_ui_egui::TextureCraftApp;
 

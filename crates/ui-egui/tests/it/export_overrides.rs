@@ -2,7 +2,7 @@
 //! template, file type, size and padding of the global settings.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{ConsoleLine, FileType, SetExport};
 
@@ -353,14 +353,14 @@ fn an_empty_file_type_override_keeps_the_template_types_under_a_global_one() {
         let prefix = format!("Enable override for map {} (", map + 1);
         let line = h
             .get_all_by_role(egui::Role::Button)
-            .find(|node| node.label().is_some_and(|name| name.starts_with(&prefix)))
+            .find(|node| node.accesskit_node().label().is_some_and(|name| name.starts_with(&prefix)))
             .expect("the map's pencil")
             .rect()
             .center()
             .y;
         h.query_all_by_label_contains("bit")
             .filter(|node| (node.rect().center().y - line).abs() < 2.0)
-            .filter_map(|node| node.label())
+            .filter_map(|node| node.accesskit_node().label())
             .next()
             .expect("the row's bits cell")
     };

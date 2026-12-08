@@ -2,7 +2,7 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable, by};
+use egui_kittest::kittest::{NodeT, Queryable, by};
 use serde_json::json;
 use texturecraft_engine::core::{EffectKind, LayerId, Procedural, Source, TileGenerator};
 use texturecraft_engine::{ViewMode, execute};

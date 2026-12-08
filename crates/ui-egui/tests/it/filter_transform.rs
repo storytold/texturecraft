@@ -1,7 +1,7 @@
 //! The Transform filter in Properties: Scaling's link flag
 
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::core::Filter;
 
 use crate::filter_support::{WINDOW_HEIGHT, app_with, click_at, filter_of};

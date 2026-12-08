@@ -1,7 +1,7 @@
 //! Each band of the Brush section has a reset that puts back only that band's settings, grouped as the reference groups them
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, Symmetry};
 use texturecraft_ui_egui::TextureCraftApp;
 

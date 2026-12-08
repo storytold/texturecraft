@@ -125,7 +125,7 @@ fn gesture_start(harness: &Harness<'_, TextureCraftApp>) -> Pos2 {
 
 /// Whether the list whose field is at `field` shows its open listbox
 fn is_open(harness: &Harness<'_, TextureCraftApp>, field: Rect) -> bool {
-    harness.query_all_by_role(Role::ComboBox).find(|node| node.rect() == field).and_then(|node| node.accesskit_node().is_expanded()) == Some(true)
+    harness.query_all_by_role(Role::ComboBox).find(|node| node.rect() == field).and_then(|node| node.accesskit_node().data().is_expanded()) == Some(true)
 }
 
 /// Opens the list at `field` with a click unless it is open already; a gesture before may have closed it, and a
