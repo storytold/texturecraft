@@ -1006,7 +1006,7 @@ mod tests {
     fn ui_set_keeps_every_skipped_field_the_patch_does_not_name() {
         let ctx = egui::Context::default();
         let mut app = app();
-        app.ui.log_selection = [1, 3].into_iter().collect();
+        app.ui.log_selection = craft::behavior::selection::Selection::new(vec![1, 3], Some(3), Some(1));
         let selection = app.ui.log_selection.clone();
         let swap = !app.ui.swap_views;
 
