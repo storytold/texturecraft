@@ -36,7 +36,9 @@ fn glow(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter, (on_mask, preci
     if let Some(used) = toggle_row(ui, tr("Used on a Mask"), on_mask) {
         edit.set("usedOnMask", json!(used), false);
     }
-    if let Some(precise) = choice_row(ui, tr("Mode"), ChoiceLook::Segmented, &[false, true], precise, |precise| if precise { tr("Precise") } else { tr("Soft") }) {
+    if let Some(precise) =
+        choice_row(ui, tr("Mode"), ChoiceLook::Segmented, &[false, true], precise, |precise| if precise { tr("Precise") } else { tr("Soft") })
+    {
         edit.set("mode", json!(if precise { "precise" } else { "soft" }), false);
     }
     for (key, label, value, min, max) in scalar_params(filter) {
@@ -67,7 +69,8 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
         if let Some((value, merge)) = slider_row(ui, tr("Sun Intensity"), *light, 0.0..=SUN_INTENSITY_MAX, 2, SliderFill::Start) {
             edit.set("light", json!(value), merge);
         }
-        for (key, label, value) in [("azimuth", "Sun Horizontal Angle", *azimuth), ("elevation", "Sun Vertical Angle", elevation.rem_euclid(FULL_TURN_DEGREES))] {
+        for (key, label, value) in [("azimuth", "Sun Horizontal Angle", *azimuth), ("elevation", "Sun Vertical Angle", elevation.rem_euclid(FULL_TURN_DEGREES))]
+        {
             if let Some((value, merge)) = angle_row(ui, tr(label), value) {
                 edit.set(key, json!(value), merge);
             }
@@ -117,7 +120,9 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
         if let Some(output) = choice_row(ui, tr("Output"), ChoiceLook::Select, &LightingOutput::ALL, lighting.output, |output| tr(output.label())) {
             edit.set("output", json!(output.id()), false);
         }
-        if let Some((value, merge)) = slider_row(ui, tr("Dielectric Reflectance"), lighting.dielectric_reflectance, 0.0..=MAX_DIELECTRIC_REFLECTANCE, 2, SliderFill::Start) {
+        if let Some((value, merge)) =
+            slider_row(ui, tr("Dielectric Reflectance"), lighting.dielectric_reflectance, 0.0..=MAX_DIELECTRIC_REFLECTANCE, 2, SliderFill::Start)
+        {
             edit.set("dielectricReflectance", json!(value), merge);
         }
     });
@@ -127,7 +132,9 @@ fn baked_lighting_stylized(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filt
         if let Some(mesh_only) = choice_row(ui, tr("Normal Details Type"), ChoiceLook::Select, &[true, false], lighting.mesh_only, details) {
             edit.set("normalDetails", json!(if mesh_only { "mesh" } else { "meshHeightNormal" }), false);
         }
-        if let Some((value, merge)) = slider_row(ui, tr("Height to Normal Intensity"), lighting.height_to_normal, 0.0..=MAX_HEIGHT_TO_NORMAL, 2, SliderFill::Start) {
+        if let Some((value, merge)) =
+            slider_row(ui, tr("Height to Normal Intensity"), lighting.height_to_normal, 0.0..=MAX_HEIGHT_TO_NORMAL, 2, SliderFill::Start)
+        {
             edit.set("heightToNormal", json!(value), merge);
         }
     });

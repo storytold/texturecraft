@@ -40,7 +40,14 @@ struct PairEdit {
 }
 
 /// One pair of linked sliders named `label` over `track`, typing reaching `typed`; `linked` is the link toggle's state, `None` for a pair with no link
-fn pair(ui: &mut Ui, label: &str, shown: [f32; 2], linked: Option<bool>, mode: LinkMode, (track, typed): (RangeInclusive<f32>, RangeInclusive<f32>)) -> PairEdit {
+fn pair(
+    ui: &mut Ui,
+    label: &str,
+    shown: [f32; 2],
+    linked: Option<bool>,
+    mode: LinkMode,
+    (track, typed): (RangeInclusive<f32>, RangeInclusive<f32>),
+) -> PairEdit {
     let values = shown.map(|value| Mixed::Same(Some(f64::from(value))));
     let widen = |range: &RangeInclusive<f32>| f64::from(*range.start())..=f64::from(*range.end());
     // PLAN: assumed `LinkedLayout::Sliders` with `track(range)` and `decimals(n)` (ruling 21, controls-w2), and `linkable(false)` for a pair without a link toggle

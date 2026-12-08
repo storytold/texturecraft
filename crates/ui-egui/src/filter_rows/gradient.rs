@@ -163,9 +163,18 @@ fn curve_picture(cx: &ContentPainterCx, rect: Rect, preset: CurvePreset) {
 
 /// Gradient Dynamic: Gradient Orientation and Gradient Input Position (its Gradient Source follows the filter's cards)
 fn gradient_dynamic(ui: &mut Ui, edit: &mut FilterEdit<'_>, vertical: bool, position: f32) {
-    if let Some(vertical) = choice_row(ui, tr("Gradient Orientation"), ChoiceLook::Segmented, &[false, true], vertical, |vertical| {
-        if vertical { tr("Vertical") } else { tr("Horizontal") }
-    }) {
+    if let Some(vertical) =
+        choice_row(
+            ui,
+            tr("Gradient Orientation"),
+            ChoiceLook::Segmented,
+            &[false, true],
+            vertical,
+            |vertical| {
+                if vertical { tr("Vertical") } else { tr("Horizontal") }
+            },
+        )
+    {
         edit.set("orientation", json!(if vertical { "vertical" } else { "horizontal" }), false);
     }
     if let Some((value, merge)) = slider_row(ui, tr("Gradient Input Position"), position, 0.0..=1.0, 2, SliderFill::Start) {

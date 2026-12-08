@@ -82,7 +82,9 @@ fn pbr_validate(ui: &mut Ui, edit: &mut FilterEdit<'_>, validate: &PbrValidate) 
 
 /// Height To Normal: Overwrite Existing Normal, Use World Units, then Surface Size and Height Depth (whole cm) or Normal Intensity
 fn height_to_normal(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &HeightToNormal) {
-    for (key, label, on) in [("overwriteExistingNormal", "Overwrite Existing Normal", filter.overwrite), ("useWorldUnits", "Use World Units", filter.world_units)] {
+    for (key, label, on) in
+        [("overwriteExistingNormal", "Overwrite Existing Normal", filter.overwrite), ("useWorldUnits", "Use World Units", filter.world_units)]
+    {
         if let Some(on) = toggle_row(ui, tr(label), on) {
             edit.set(key, json!(on), false);
         }
@@ -97,7 +99,9 @@ fn height_to_normal(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &HeightToNor
                 edit.set(key, json!(value), merge);
             }
         }
-    } else if let Some((value, merge)) = slider_row(ui, tr("Normal Intensity"), filter.intensity, 0.0..=HeightToNormal::MAX_INTENSITY, INTENSITY_DECIMALS, SliderFill::Start) {
+    } else if let Some((value, merge)) =
+        slider_row(ui, tr("Normal Intensity"), filter.intensity, 0.0..=HeightToNormal::MAX_INTENSITY, INTENSITY_DECIMALS, SliderFill::Start)
+    {
         edit.set("normalIntensity", json!(value), merge);
     }
 }

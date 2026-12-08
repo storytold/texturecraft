@@ -15,6 +15,7 @@ use craft::ui::primitives::{ContentPainterCx, Revision};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::sections::{HeaderStrength, JumpTabs, Section};
 use craft::ui::text::{LinkMode, LinkedFields, LinkedLayout, NumberField, link_toggle};
+use craft::ui::value_drag::SliderFill;
 use egui::{Rect, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::compose::frame_placement;
@@ -29,8 +30,7 @@ use crate::fill_pictures::{
     angle_picture, backface_picture, crop_picture, depth_picture, filtering_picture, projection_picture, warp_preview, window_preview, wrap_picture,
 };
 use crate::fill_symmetry_panel::{AXIS_HUES, AXIS_NAMES};
-// PLAN: assumed `angle_in(ui, field: Field<'_>, degrees: f32, range: RangeInclusive<f32>) -> Option<(f32, bool)>` and `slider_ranged(ui, field: Field<'_>, value: f32, range: RangeInclusive<f32>, typed: Option<RangeInclusive<f32>>, unit: Option<UnitKind>, decimals: usize) -> Option<(f32, bool)>` in properties-w10's filter_rows (the typed range goes through `SliderField::typed_range`, the unit through its unit prop)
-use crate::filter_rows::{ChoiceLook, angle_in, angle_row, choice_row, slider_in, slider_ranged, slider_row};
+use crate::filter_rows::{ChoiceLook, SliderNumber, angle_in, angle_row, choice_row, slider_in, slider_ranged, slider_row};
 use crate::i18n::{filtering_label, n_, tr, wrap_label};
 use crate::move_on_model::{MoveOnModel, pad};
 use crate::placement::Placement;
@@ -130,7 +130,15 @@ fn apply(app: &mut TextureCraftApp, edits: Vec<Edit>) {
 
 /// A fill's whole Properties: the Fill section, the Symmetry section, then the Material section with one slot per channel that is on
 /// `jumped` is the section the page's tab strip asked for in this pass
-pub(crate) fn fill_properties(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Value, on: &[Channel], reader: LayerId, jumped: Option<&'static str>) {
+pub(crate) fn fill_properties(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    fill: &Fill,
+    base: &Value,
+    on: &[Channel],
+    reader: LayerId,
+    jumped: Option<&'static str>,
+) {
     placement_sections(app, ui, fill, base, reader, jumped);
     // PLAN: assumed `material_section(app, ui, fill, base, on, reader, jumped: Option<&'static str>)` (properties-w7, ruling 13)
     crate::fill_material_panel::material_section(app, ui, fill, base, on, reader, jumped);
@@ -173,7 +181,6 @@ pub(crate) fn run_projection(app: &mut TextureCraftApp, base: &Value, fields: Va
     app.run("layer.fill.projection", with(base, fields));
 }
 
-
 /// A Select of `entries` (`current` picked) in `field`, each option drawn by `picture`; the option committed this pass
 fn pictured_select<T: Copy + PartialEq + Send + Sync + 'static>(
     ui: &mut Ui,
@@ -185,9 +192,8 @@ fn pictured_select<T: Copy + PartialEq + Send + Sync + 'static>(
 ) -> Option<T> {
     let mut picked = None;
     field.show(ui, |ui, _| {
-        let shown = Select::new(label, Bind::given(current), entries)
-            .picture(move |value: &T, cx: &ContentPainterCx, rect: Rect| picture(cx, rect, *value))
-            .show(ui);
+        let shown =
+            Select::new(label, Bind::given(current), entries).picture(move |value: &T, cx: &ContentPainterCx, rect: Rect| picture(cx, rect, *value)).show(ui);
         picked = shown.events.committed().copied().filter(|picked| *picked != current);
     });
     picked
@@ -280,9 +286,7 @@ fn edge_rows(ui: &mut Ui, fill: &Fill, base: &Value, kind: ProjectionKind) -> Ve
             if let Some(picked) = pictured_select(ui, Field::new(tr("Filtering")), tr("Filtering"), filtering, &filterings, filtering_picture) {
                 edits.push(projection_edit(base, json!({"filtering": picked.id()})));
             }
-            if shows_wrap
-                && let Some(picked) = pictured_select(ui, Field::new(tr("UV Wrap")), tr("UV Wrap"), fill.sampling.wrap, &wraps, wrap_picture)
-            {
+            if shows_wrap && let Some(picked) = pictured_select(ui, Field::new(tr("UV Wrap")), tr("UV Wrap"), fill.sampling.wrap, &wraps, wrap_picture) {
                 edits.push(projection_edit(base, json!({"wrap": picked.id()})));
             }
             if let Some(crop) = crop
@@ -341,9 +345,11 @@ fn frame_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
     let mut edits = Vec::new();
 
     // Its info tells it apart from Depth culling
-    let info = tr("How far the warp projection reaches into the mesh, in front of and behind its frame, in lengths of the frame's longer side. It bounds the fill only when cropped to its shape.");
+    let info = tr(
+        "How far the warp projection reaches into the mesh, in front of and behind its frame, in lengths of the frame's longer side. It bounds the fill only when cropped to its shape.",
+    );
     let field = Field::new(tr("Depth")).side(SideLabel::new().info(info));
-    if let Some((depth, merge)) = slider_in(ui, field, *depth, PROJECTION_DEPTH_TRACK, 2) {
+    if let Some((depth, merge)) = slider_in(ui, field, *depth, PROJECTION_DEPTH_TRACK, 2, SliderFill::Start) {
         edits.push(projection_edit(base, json!({"projectionDepth": depth, "merge": merge})));
     }
     if Button::new(tr("Reset frame")).icon(RESET).show(ui).clicked() {
@@ -353,7 +359,14 @@ fn frame_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
 }
 
 /// A switch named `label`, explained by `info` on its label, after the picture `paint` draws (`shown` keys it); the new state when it was flipped
-fn picture_switch(ui: &mut Ui, label: &'static str, info: &'static str, on: bool, paint: impl Fn(&ContentPainterCx, Rect) + Copy, shown: Revision) -> Option<bool> {
+fn picture_switch(
+    ui: &mut Ui,
+    label: &'static str,
+    info: &'static str,
+    on: bool,
+    paint: impl Fn(&ContentPainterCx, Rect) + Copy,
+    shown: Revision,
+) -> Option<bool> {
     let mut flipped = None;
     Field::new(label).side(SideLabel::new().info(info)).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
@@ -380,7 +393,9 @@ fn culling_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
         let mut turned = None;
         Row::new().show(ui, |ui, _| {
             Picture::painter(Label::Empty, ThumbAspect::SQUARE, move |cx, rect| angle_picture(cx, rect, arc)).revision(Revision::of(&arc.to_bits())).show(ui);
-            if let Some(found) = slider_ranged(ui, Field::new(tr("Angle")), arc, CYLINDER_ANGLE_RANGE, None, Some(UnitKind::Degrees), 0) {
+            if let Some(found) =
+                slider_ranged(ui, Field::new(tr("Angle")), arc, CYLINDER_ANGLE_RANGE, 0, SliderFill::Start, SliderNumber::unit(UnitKind::Degrees))
+            {
                 turned = Some(found);
             }
         });
@@ -395,8 +410,7 @@ fn culling_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
         if let Some(on) = picture_switch(ui, tr("Depth culling"), info, culling.on, depth_picture, Revision::default()) {
             edits.push(projection_edit(base, json!({"depthCulling": on})));
         }
-        // PLAN: assumed `Field::child(self) -> Self`, the nested row look (ruling 20, controls-w1)
-        if let Some((hardness, merge)) = slider_in(ui, Field::new(tr("Hardness")).child(), culling.hardness, HARDNESS_RANGE, 2) {
+        if let Some((hardness, merge)) = slider_in(ui, Field::new(tr("Hardness")).level(1), culling.hardness, HARDNESS_RANGE, 2, SliderFill::Start) {
             edits.push(projection_edit(base, json!({"depthCullingHardness": hardness, "merge": merge})));
         }
     }
@@ -412,11 +426,11 @@ fn culling_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
 
         // Cylindrical culls by the angle to its axis's outward direction alone
         if angle.is_none()
-            && let Some((degrees, merge)) = angle_in(ui, Field::new(tr("Angle")), backface.angle, BACKFACE_ANGLE_RANGE)
+            && let Some((degrees, merge)) = angle_in(ui, tr("Angle"), 1, backface.angle, BACKFACE_ANGLE_RANGE)
         {
             edits.push(projection_edit(base, json!({"backfaceAngle": degrees, "merge": merge})));
         }
-        if let Some((hardness, merge)) = slider_in(ui, Field::new(tr("Hardness")).child(), backface.hardness, HARDNESS_RANGE, 2) {
+        if let Some((hardness, merge)) = slider_in(ui, Field::new(tr("Hardness")).level(1), backface.hardness, HARDNESS_RANGE, 2, SliderFill::Start) {
             edits.push(projection_edit(base, json!({"backfaceHardness": hardness, "merge": merge})));
         }
     }
@@ -431,7 +445,8 @@ fn preview(app: &TextureCraftApp, projection: &Projection, warp: Option<WarpFram
     let name = tr("Projection preview");
     if let Some((corners, size, turn)) = warp {
         let shown = format!("{corners:?} {size:?} {turn} {placement:?}");
-        return Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| warp_preview(cx, rect, corners, size, turn, placement)).revision(Revision::of(&shown));
+        return Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| warp_preview(cx, rect, corners, size, turn, placement))
+            .revision(Revision::of(&shown));
     }
     let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
     projection_preview(app, projection, bounds, colors).unwrap_or_else(|| {
@@ -532,13 +547,15 @@ fn placement_rows(
 
             match hardness {
                 Some(hardness) => {
-                    if let Some((hardness, merge)) = slider_row(ui, tr("Hardness"), hardness, HARDNESS_RANGE, 2) {
+                    if let Some((hardness, merge)) = slider_row(ui, tr("Hardness"), hardness, HARDNESS_RANGE, 2, SliderFill::Start) {
                         edits.push(projection_edit(base, json!({"sharpness": triplanar_sharpness(hardness), "merge": merge})));
                     }
                 }
                 None => {
                     for (axis, name) in [tr("Offset U"), tr("Offset V")].into_iter().enumerate() {
-                        if let Some((value, merge)) = slider_ranged(ui, Field::new(name), offset[axis], OFFSET_TRACK, Some(OFFSET_TYPED), None, 2) {
+                        if let Some((value, merge)) =
+                            slider_ranged(ui, Field::new(name), offset[axis], OFFSET_TRACK, 2, SliderFill::From(0.0), SliderNumber::typed(OFFSET_TYPED))
+                        {
                             let mut moved = offset;
                             moved[axis] = value;
                             edits.push(projection_edit(base, json!({offset_key: moved, "merge": merge})));
