@@ -54,6 +54,21 @@ fn enter_renames_and_undo_works_afterwards() {
     assert_eq!(name(&h, layer), before, "Ctrl+Z undoes the rename");
 }
 
+/// Escape closes the editor and keeps the layer's name, with no undo step
+#[test]
+fn escape_cancels() {
+    let (mut h, layer) = harness();
+    let before = name(&h, layer);
+    let modified = h.state().session.modified;
+    start(&mut h, layer, "Never applied");
+    assert!(editor_open(&h, "Never applied"), "the double click opened the editor");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!editor_open(&h, "Never applied"), "Escape closes the editor");
+    assert_eq!(name(&h, layer), before, "and keeps the name");
+    assert_eq!(h.state().session.modified, modified, "the cancelled rename is no edit");
+}
+
 /// A click elsewhere in the layer stack ends the editor and keeps the typed name
 #[test]
 fn a_click_elsewhere_renames() {
