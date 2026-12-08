@@ -442,7 +442,14 @@ fn culling_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
 type WarpFrame = ([[f32; 2]; 4], [f32; 2], f32);
 
 /// The preview square of `projection`: a warp's frame over its checker, a 3D projection's preview on its shape (lighter while `held`), else the window of tiles `placement` lays
-fn preview(app: &TextureCraftApp, projection: &Projection, warp: Option<WarpFrame>, placement: Placement, held: bool, colors: PreviewColors) -> Picture<'static> {
+fn preview(
+    app: &TextureCraftApp,
+    projection: &Projection,
+    warp: Option<WarpFrame>,
+    placement: Placement,
+    held: bool,
+    colors: PreviewColors,
+) -> Picture<'static> {
     let name = tr("Projection preview");
     if let Some((corners, size, turn)) = warp {
         let shown = format!("{corners:?} {size:?} {turn} {placement:?}");

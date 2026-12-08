@@ -91,9 +91,8 @@ pub(crate) fn pictured_choice<T: Copy + PartialEq + Value + 'static>(
     let label = Label::from(tr(label).to_owned());
     let mut picked = None;
     Field::new(label.clone()).show(ui, |ui, _| {
-        let shown = Select::new(label.clone(), Bind::given(current), &entries)
-            .picture(|value: &T, cx: &ContentPainterCx, rect: Rect| paint(*value, cx, rect))
-            .show(ui);
+        let shown =
+            Select::new(label.clone(), Bind::given(current), &entries).picture(|value: &T, cx: &ContentPainterCx, rect: Rect| paint(*value, cx, rect)).show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != current) {
             picked = Some(value);
         }
