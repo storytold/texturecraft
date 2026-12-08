@@ -6,7 +6,7 @@ use craft::keymap::Mods;
 use craft::ui::canvas::{Canvas, ToolHost, canvas_space, tool_pass};
 // PLAN: assumed `craft::ui::canvas_controls::StraightLinePreview` is the facade path of ui-canvas's `canvas_controls::StraightLinePreview`
 use craft::ui::canvas_controls::StraightLinePreview;
-use craft::ui::contract::ShowContainer as _;
+use craft::ui::contract::{Show as _, ShowContainer as _};
 use egui::{Pos2, Rect, Ui, pos2};
 use texturecraft_engine::Session;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
