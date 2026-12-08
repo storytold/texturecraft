@@ -1,4 +1,4 @@
-use egui_phosphor::regular as icon;
+use craft_behavior::IconId;
 
 use crate::i18n::n_;
 use crate::nav_view::NavView;
@@ -11,11 +11,12 @@ pub enum NavButton {
 }
 
 impl NavButton {
-    pub(crate) fn icon(self) -> &'static str {
+    /// The button's icon in the framework's icon catalog
+    pub(crate) fn icon(self) -> IconId {
         match self {
-            NavButton::Orbit => icon::ARROWS_CLOCKWISE,
-            NavButton::Pan => icon::HAND_GRABBING,
-            NavButton::Zoom => icon::MAGNIFYING_GLASS,
+            NavButton::Orbit => IconId::new("rotate_cw"),
+            NavButton::Pan => IconId::new("hand"),
+            NavButton::Zoom => IconId::new("search"),
         }
     }
 
