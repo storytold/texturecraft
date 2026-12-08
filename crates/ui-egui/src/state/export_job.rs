@@ -15,8 +15,6 @@ pub struct ExportJob {
     pub written: Vec<String>,
     /// UDIM file patterns referenced by materials written earlier in this export.
     pub material_udim_patterns: Vec<String>,
-    /// The frame that wrote the last texture set (a frame's second pass writes none).
-    pub frame: u64,
     /// Also write the mesh and materials as a USD asset with the last texture set, as ticked when
     /// Export was clicked.
     pub usd_asset: bool,
