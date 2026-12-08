@@ -85,4 +85,4 @@ xtask/  layers | wasm | ci | version | ico | icns | parity
 - `project.inspect` / `session.inspect` list layers, masks, effects, fill sources and painted tile counts.
 
 ### Checks
-`cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask wasm` for crates in L0-L5; `cargo test -p texturecraft-engine --test session panic_hunt` for commands (the crash-input sweep). UI snapshots: `TC_UI_SNAPSHOTS=<dir> cargo test -p texturecraft-ui-egui --release --test ui_snapshots -- --ignored` (add `CRAFT_FONTS_DIR=<craft-fonts checkout>` for the release fonts).
+`cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask wasm` for crates in L0-L5; `cargo test -p texturecraft-engine --test session panic_hunt` for commands (the crash-input sweep).

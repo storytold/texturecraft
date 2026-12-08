@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use texturecraft_engine::{Session, StackTarget, Tool, execute};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::Mode;
-use texturecraft_ui_egui::theme::Brightness;
+
+use super::notices;
 
 fn add_layer(session: &mut Session, command: &str) -> u64 {
     execute(session, command, &json!({})).unwrap()["layer"].as_u64().unwrap()
@@ -130,8 +131,9 @@ fn a_tool_that_cant_act_ignores_the_view() {
         let steps_before = harness.state().session.history_labels().len();
         drag_across_the_view(&mut harness);
 
+        let shown = notices(&harness);
+        assert!(shown.is_empty(), "{tool:?} on a fill layer: no error toast, got {:?}", shown.first().map(|(text, _)| text));
         let state = harness.state();
-        assert!(state.toasts.is_empty(), "{tool:?} on a fill layer: no error toast, got {:?}", state.toasts.first().map(|toast| &toast.text));
         assert_eq!(state.session.history_labels().len(), steps_before, "{tool:?} on a fill layer changes nothing");
         assert!(state.session.tool.path.points.is_empty(), "{tool:?} places no path points");
     }
@@ -183,69 +185,6 @@ fn baking_keeps_three_greyed_tools_and_rendering_none() {
     harness.run_steps(4);
 
     assert!(harness.query_by_label("Paint (1)").is_none());
-}
-
-#[test]
-#[ignore = "offscreen GPU snapshots; set TC_UI_SNAPSHOTS to an output directory"]
-fn tool_availability_snapshots() {
-    let Some(directory) = std::env::var_os("TC_UI_SNAPSHOTS").map(std::path::PathBuf::from) else {
-        return;
-    };
-
-    std::fs::create_dir_all(&directory).unwrap();
-    let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1600.0, 960.0))
-        .wgpu()
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|context| TextureCraftApp::new(context, session));
-    let save = |harness: &mut Harness<'_, TextureCraftApp>, name: &str| {
-        for (brightness, suffix) in [(Brightness::MediumDark, "medium"), (Brightness::Dark, "dark"), (Brightness::Light, "light")] {
-            harness.state_mut().ui.prefs.brightness = brightness;
-            harness.run_steps(8);
-            harness.render().unwrap().save(directory.join(format!("{name}-{suffix}.png"))).unwrap();
-        }
-    };
-
-    let session = &mut harness.state_mut().session;
-    let paint = add_layer(session, "layer.add.paint");
-    select(session, paint, json!("content"));
-    session.tool.tool = Tool::Paint;
-    save(&mut harness, "paint-layer");
-
-    let session = &mut harness.state_mut().session;
-    let fill = add_layer(session, "layer.add.fill");
-    select(session, fill, json!("content"));
-    session.tool.tool = Tool::PolygonFill;
-    save(&mut harness, "fill-content-polygon-fill");
-
-    let session = &mut harness.state_mut().session;
-    execute(session, "effect.add.filter", &json!({"layer": paint, "target": "content", "filter": "blur"})).unwrap();
-    let filter = session.doc.project.layer(texturecraft_engine::core::LayerId(paint)).unwrap().content_effects.last().unwrap().id.0;
-    select(session, paint, json!(filter));
-    session.tool.tool = Tool::Paint;
-    save(&mut harness, "filter");
-
-    let session = &mut harness.state_mut().session;
-    execute(session, "mask.add.black", &json!({"layer": paint})).unwrap();
-    select(session, paint, json!("mask"));
-    session.tool.tool = Tool::Smudge;
-    save(&mut harness, "mask-smudge");
-
-    let session = &mut harness.state_mut().session;
-    let folder = add_layer(session, "layer.add.group");
-    select(session, folder, json!("content"));
-    session.tool.tool = Tool::Paint;
-    save(&mut harness, "folder");
-
-    select_nothing(&mut harness.state_mut().session);
-    save(&mut harness, "nothing-selected");
-
-    harness.state_mut().ui.mode = Mode::Baking;
-    save(&mut harness, "baking");
-
-    harness.state_mut().ui.mode = Mode::Rendering;
-    save(&mut harness, "rendering");
 }
 
 #[test]
