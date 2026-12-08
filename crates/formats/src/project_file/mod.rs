@@ -430,15 +430,21 @@ pub fn load_project_bytes(bytes: &[u8]) -> Result<ProjectFile> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
-    let file = std::fs::File::open(path)?;
-    let before = file.metadata().ok();
-    let (project_file, snapshot) = crate::guard(KIND, || {
-        let mut archive = open_archive(std::io::BufReader::new(file), MAX_ZIP_METADATA_BYTES)?;
+    let read_error = |error: std::io::Error| std::io::Error::new(error.kind(), format!("cannot read {}: {error}", path.display()));
+    let file = std::fs::File::open(path).map_err(read_error)?;
+    let before = file.metadata().map_err(read_error)?;
+    let size = before.len();
+    let loaded = crate::guard(KIND, || {
+        let mut archive = open_archive(std::io::BufReader::new(&file), MAX_ZIP_METADATA_BYTES)?;
         let mut aliased = HashSet::new();
-        let project_file = load(&mut archive, before.as_ref().map(|_| &mut aliased))?;
-        let snapshot = before.and_then(|metadata| reuse::loaded(&archive, &metadata, &project_file, &aliased));
+        let project_file = load(&mut archive, Some(&mut aliased))?;
+        let snapshot = reuse::loaded(&archive, &before, &project_file, &aliased);
         Ok((project_file, snapshot))
-    })?;
+    });
+    if file.metadata().map_err(read_error)?.len() != size {
+        return Err(FormatError::Invalid(format!("{} changed while it was read: try again once it is saved", path.display())));
+    }
+    let (project_file, snapshot) = loaded?;
 
     // The next save copies what is unchanged from this file
     reuse::remember(path, snapshot);
