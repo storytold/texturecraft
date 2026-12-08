@@ -13,6 +13,7 @@ use craft::ui::list::ThumbAspect;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::{ContentPainterCx, Revision};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
+use craft::ui::runtime::pointer;
 use craft::ui::sections::{HeaderStrength, JumpTabs, Section};
 use craft::ui::text::{LinkMode, LinkedFields, LinkedLayout, NumberField, link_toggle};
 use craft::ui::value_drag::SliderFill;
@@ -440,8 +441,8 @@ fn culling_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
 /// A warp's frame as its preview draws it: its corners, its size in lengths of the mesh's diagonal and its turn, as its gizmo leaves them
 type WarpFrame = ([[f32; 2]; 4], [f32; 2], f32);
 
-/// The preview square of `projection`: a warp's frame over its checker, a 3D projection's preview on its shape, else the window of tiles `placement` lays
-fn preview(app: &TextureCraftApp, projection: &Projection, warp: Option<WarpFrame>, placement: Placement, colors: PreviewColors) -> Picture<'static> {
+/// The preview square of `projection`: a warp's frame over its checker, a 3D projection's preview on its shape (lighter while `held`), else the window of tiles `placement` lays
+fn preview(app: &TextureCraftApp, projection: &Projection, warp: Option<WarpFrame>, placement: Placement, held: bool, colors: PreviewColors) -> Picture<'static> {
     let name = tr("Projection preview");
     if let Some((corners, size, turn)) = warp {
         let shown = format!("{corners:?} {size:?} {turn} {placement:?}");
@@ -449,7 +450,7 @@ fn preview(app: &TextureCraftApp, projection: &Projection, warp: Option<WarpFram
             .revision(Revision::of(&shown));
     }
     let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
-    projection_preview(app, projection, bounds, colors).unwrap_or_else(|| {
+    projection_preview(app, projection, bounds, held, colors).unwrap_or_else(|| {
         let shown = format!("{placement:?}");
         Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| window_preview(cx, rect, placement)).revision(Revision::of(&shown))
     })
@@ -506,10 +507,11 @@ fn placement_rows(
         _ => None,
     };
     let colors = PreviewColors::of(&Env::of(ui).tokens);
+    let held = !pointer::held_in_any_window(ui.ctx()).is_empty();
 
     let block = Row::new().show(ui, |ui, _| {
         let mut edits = Vec::new();
-        let square = preview(app, &fill.projection, warp, placement, colors);
+        let square = preview(app, &fill.projection, warp, placement, held, colors);
         pad(app, ui, square, target);
 
         Stack::new().show(ui, |ui, _| {
