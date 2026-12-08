@@ -585,8 +585,8 @@ impl TextureCraftApp {
         }
 
         let installed_fonts = fonts::install_fonts(&cc.egui_ctx, i18n::current().code);
-        // PLAN: assumed `app_icons::register(&egui::Context)` (chrome-w8): the Export, Log and History icons, before the first pass
-        app_icons::register(&cc.egui_ctx);
+        // The rail's Export, Log and History icons draw from the app's own set, registered before the first pass
+        craft::ui::primitives::register_app_icons(&app_icons::ICONS);
 
         // The framework's file picks (Browse on the AI Agents page) go to native panels shown by `ui`
         #[cfg(not(target_arch = "wasm32"))]
