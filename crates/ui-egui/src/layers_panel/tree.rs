@@ -56,7 +56,13 @@ pub(crate) fn toggle_stack(open: Option<(u64, bool)>, stack: Option<(u64, bool)>
 pub(crate) fn follow_selection(session: &Session, open: Option<(u64, bool)>) -> Option<(u64, bool)> {
     let open = open.filter(|(layer, _)| session.doc.project.layers.contains_key(&LayerId(*layer)));
     let selected = session.selected_layer().map(|layer| (layer.0, !super::content_target(session)));
-    if matches!(session.target, StackTarget::Effect(_)) {
+
+    // A removed layer's effect stays the target until something else is picked: it opens nothing
+    let effect_selected = match session.target {
+        StackTarget::Effect(effect) => session.doc.project.effect(effect).is_some_and(|(owner, _)| Some(owner) == session.selected_layer()),
+        _ => false,
+    };
+    if effect_selected {
         selected
     } else if open != selected {
         None

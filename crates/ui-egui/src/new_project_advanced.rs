@@ -380,9 +380,8 @@ fn baked_maps(ui: &mut Ui, project: &mut NewProject) -> bool {
 /// File > New project...: opens a fresh form. With no form open it offers again the files a failed import kept;
 /// opening it again while it is open replaces the form, dropping its listed files.
 pub(crate) fn open(app: &mut TextureCraftApp) {
-    // The host stacks a second dialog instead of replacing one, so the open form closes first; its listed files go with it.
+    // Opening replaces a New Project form that is open; its listed files go with it.
     let baked_maps = if app.framework_dialogs.is_open::<NewProjectDialog>() {
-        app.framework_dialogs.close_by_id(dialog_id("newProject"));
         Vec::new()
     } else {
         std::mem::take(&mut app.ui.new_project_maps)

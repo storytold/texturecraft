@@ -1285,7 +1285,8 @@ mod tests {
 
     #[test]
     fn a_state_saved_before_this_port_still_loads() {
-        // What a state written by TextureCraft 0.7.2 holds: keys this port removed or moved, and none of the new ones
+        // What a state written by TextureCraft 0.7.2 holds: the keys it always wrote, keys this port removed or moved,
+        // and none of the new ones
         let saved = serde_json::json!({
             "mode": "Painting",
             "layout": "Split",
@@ -1300,6 +1301,8 @@ mod tests {
             "log_anchor": 3,
             "log_widths": {},
             "history_view": [120.0, true],
+            "layer_channel": "BaseColor",
+            "shelf_filter": "",
             "windows": {
                 "export": false,
                 "about": true,

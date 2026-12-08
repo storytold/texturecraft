@@ -909,6 +909,8 @@ mod tests {
         let answer = |app: &mut TextureCraftApp, folder: &str| {
             let reply = crate::control::handle(app, &context, "ui.pick", &serde_json::json!({"folder": folder}));
             assert_eq!(reply["ok"], true, "{reply}");
+            // The frame's picker pump settles the answer, then the app reads it
+            app.framework_files.pump(None::<&eframe::Frame>);
             crate::file_dialogs::run_file_dialog_answers(app);
         };
         app.ui.windows.settings = true;

@@ -36,9 +36,10 @@ impl ReachLink {
         self.shown = None;
     }
 
-    /// Whether a reach is being worked out or waits to be (colors wait for it)
+    /// Whether a reach is being worked out, waits to be, or waits for the frame that picks it up (colors wait for it).
+    /// The queue has one live key, so any filed result is this reach's.
     pub(super) fn busy(&self) -> bool {
-        self.queue.contains(&())
+        self.queue.contains(&()) || self.queue.counts().finished > 0
     }
 
     /// Send the colors again (the GPU lost what it was sent); the reach itself stays

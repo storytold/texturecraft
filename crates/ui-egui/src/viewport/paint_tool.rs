@@ -320,9 +320,8 @@ fn with_delegate<R>(app: &mut TextureCraftApp, target: ViewTarget, space: Option
     match delegate(app, target)? {
         Delegate::Path => {
             let view = match (target, space) {
-                (ViewTarget::Scene, _) => PathView::view_3d(space.map_or(Rect::NOTHING, |space| space.view.rect)),
                 (ViewTarget::Uv, Some(space)) => PathView::view_2d(space.clone(), atlas(app)),
-                (ViewTarget::Uv, None) => return None,
+                (ViewTarget::Scene, _) | (ViewTarget::Uv, None) => PathView::view_3d(space.map_or(Rect::NOTHING, |space| space.view.rect)),
             };
             let mut drag = std::mem::take(&mut app.viewport_tool.path);
             let result = run(&mut PathTool::new(app, &view, &mut drag));
@@ -966,6 +965,13 @@ mod tests {
 
         harness.state_mut().screen_pick.cancel();
         click(&mut harness, on_the_uvs);
+        eprintln!(
+            "DIAG a_waiting_eyedropper_keeps_a_2d_view_click_from_painting: viewport_rect {:?} armed {:?} history {:?} notices {:?}",
+            harness.state().viewport_rect,
+            harness.state().screen_pick.armed().is_some(),
+            harness.state().session.history_labels(),
+            harness.state().notices.shown(),
+        );
 
         assert_eq!(harness.state().session.undo_label(), Some("Polygon fill"), "without a pick the same click paints");
     }

@@ -39,6 +39,9 @@ pub(super) struct PaintRelease {
     navigation: HashMap<egui::ViewportId, u8>,
     pointer_replay: PointerReplay,
     replayed_raw_input: bool,
+    /// The last frame replayed input: the runtime hands the commands its keys fired to this frame, so project requests
+    /// wait until they ran.
+    replay_commands_due: bool,
     /// The viewport canvases' widget ids of the last frame, which a navigation press lands on while a release commits;
     /// the raw-input stage reads their last pass's rects.
     canvases: Vec<egui::Id>,
@@ -61,6 +64,7 @@ impl PaintRelease {
             self.navigation.clear();
             self.pointer_replay = PointerReplay::default();
             self.replayed_raw_input = false;
+            self.replay_commands_due = false;
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.replayed_fired = None;
@@ -90,10 +94,10 @@ impl PaintRelease {
         }
     }
 
-    /// Whether requests that change the project (control requests, file dialog answers) wait: a commit is running, or
-    /// this frame replays input bound to the project.
+    /// Whether requests that change the project (control requests, file dialog answers) wait: a commit is running,
+    /// this frame replays input bound to the project, or it runs the commands the last replayed input fired.
     pub(super) fn blocks_project_requests(&self) -> bool {
-        self.pending() || self.replayed_raw_input
+        self.pending() || self.replayed_raw_input || self.replay_commands_due
     }
 
     /// Whether the root window has more queued input after the frame replayed now.
@@ -148,7 +152,7 @@ impl PaintRelease {
         let viewport = raw.viewport_id;
         if viewport == egui::ViewportId::ROOT {
             self.canvases = std::mem::take(&mut self.shown);
-            self.replayed_raw_input = false;
+            self.replay_commands_due = std::mem::take(&mut self.replayed_raw_input);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.running_replayed = false;
@@ -767,6 +771,15 @@ pub(crate) mod tests {
         assert!(replaced.try_recv().is_err(), "the open request waits for publication");
         harness.state_mut().paint_release.job = None;
         harness.step();
+        assert!(replaced.try_recv().is_err(), "the open request waits while Delete replays");
+
+        // The runtime hands the replayed Delete's command to the next frame, which runs it before any project request
+        harness.step();
+        eprintln!(
+            "DIAG a_root_delete_waiting_for_paint_release_cannot_delete_from_a_replacement_project: project changed {} layers {:?}",
+            harness.state().session.project_id != old_project,
+            harness.state().session.project().layers.values().map(|layer| layer.name.clone()).collect::<Vec<_>>()
+        );
         assert_eq!(harness.state().session.project_id, old_project);
         assert!(!harness.state().session.project().layers.values().any(|layer| layer.name == "Original paint"), "the queued Delete ran in its own project");
         harness.step();
