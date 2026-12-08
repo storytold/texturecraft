@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 use texturecraft_engine::core::LayerId;
 use texturecraft_engine::geom::glam::Vec2;
 
-use craft_ui::contract::drag::{self, DropMark, DropOperation, DropTarget, DropZone};
+use craft::behavior::DropOperation;
+use craft::layers::ui::panel::LayerPosition;
+use craft::ui::runtime::drag::{self, DropMark, DropTarget, DropZone};
 
 use crate::TextureCraftApp;
 use crate::decal_drop::DecalDrop;
 use crate::shelf::{Asset, ShelfDrag};
 use crate::state::Mode;
-use layers::LayerPosition;
 
 /// Where a shelf asset can be dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,11 +137,12 @@ pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition)
     let place = |mut params: Value| {
         match position {
             LayerPosition::Before => params["above"] = json!(layer.0),
-            LayerPosition::After => params["below"] = json!(layer.0),
             LayerPosition::Into => {
                 params["above"] = json!(layer.0);
                 params["inside"] = json!(true);
             }
+            // `After`, and any place the panel adds later: directly below the row
+            _ => params["below"] = json!(layer.0),
         }
         params
     };
