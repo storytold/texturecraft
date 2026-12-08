@@ -11,18 +11,16 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use craft::behavior::kurbo::Point;
 use craft::behavior::{
-    CancelReason, Cursor, CursorBadge, CursorIcon, GesturePhase, HitLevel, HitPriority, HitShape, Metrics, PaintedCursor, PartKey, PointerButton,
-    PressPhase, Sense,
+    CancelReason, Cursor, CursorBadge, CursorIcon, GesturePhase, HitLevel, HitPriority, HitShape, Metrics, PaintedCursor, PartKey, PointerButton, PressPhase,
+    Sense,
 };
 use craft::keymap::Mods;
 use craft::ui::canvas::{CanvasSpace, CanvasTool, ToolAction, ToolClaims, ToolContext, ToolKey, ToolPath, ToolPointer};
-use craft::ui::contract::{
-    Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _,
-};
+use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout::Placed;
 use craft::ui::primitives::{Draw, PaintShape, StrokeWidth, ToolIcon};
-use craft::ui::style::{ComponentStyle, StyleCx, StyleColor};
+use craft::ui::style::{ComponentStyle, StyleColor, StyleCx};
 use egui::{CornerRadius, Pos2, Rect, Response, Ui, Vec2, pos2};
 use serde_json::json;
 use texturecraft_engine::core::LayerId;
@@ -120,7 +118,7 @@ fn local(rect: Rect, at: Pos2) -> GlamVec2 {
 
 /// Whether the Path tool takes the views' presses and keys now
 fn path_tool_on(app: &TextureCraftApp) -> bool {
-    app.session.tool.tool == Tool::Path && super::tool_acts(app)
+    app.session.tool.tool == Tool::Path && super::paint_tool::tool_acts(app)
 }
 
 /// Why a press in the view `uv` keeps the path where it is: its points live in the other view's coordinates
@@ -171,10 +169,7 @@ fn closest_on_line(a: Pos2, b: Pos2, p: Pos2) -> Pos2 {
 
 /// The point of the polyline `line` nearest to `at`
 fn nearest_on(line: &[Pos2], at: Pos2) -> Pos2 {
-    line.windows(2)
-        .map(|pair| closest_on_line(pair[0], pair[1], at))
-        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
-        .unwrap_or(at)
+    line.windows(2).map(|pair| closest_on_line(pair[0], pair[1], at)).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at))).unwrap_or(at)
 }
 
 /// The unbroken runs of a segment's samples: a sample off the mesh or the screen ends one
@@ -316,7 +311,11 @@ impl Scene {
 
     /// The edited curve's runs: (segment, run, samples)
     fn segment_runs(&self) -> Vec<(usize, usize, Vec<Pos2>)> {
-        self.curve.iter().enumerate().flat_map(|(segment, samples)| runs(samples).into_iter().enumerate().map(move |(run, line)| (segment, run, line))).collect()
+        self.curve
+            .iter()
+            .enumerate()
+            .flat_map(|(segment, samples)| runs(samples).into_iter().enumerate().map(move |(run, line)| (segment, run, line)))
+            .collect()
     }
 
     /// The stored paths' runs: (position in `stored`, part index, samples)
@@ -325,7 +324,12 @@ impl Scene {
             .iter()
             .enumerate()
             .flat_map(|(at, stored)| {
-                stored.curve.iter().flat_map(|samples| runs(samples)).enumerate().map(move |(run, line)| (at, stored_index(stored.effect, stored.index, run), line))
+                stored
+                    .curve
+                    .iter()
+                    .flat_map(|samples| runs(samples))
+                    .enumerate()
+                    .map(move |(run, line)| (at, stored_index(stored.effect, stored.index, run), line))
             })
             .collect()
     }
@@ -671,7 +675,11 @@ impl Component for PathOverlay<'_> {
             // A corner point is drawn as a square, a smooth one as a circle
             let corner = scene.corners.get(index).copied().unwrap_or(false);
             let marker = |radius: f32| {
-                if corner { PaintShape::Rect(Rect::from_center_size(at, Vec2::splat(radius * 2.0)), CornerRadius::ZERO) } else { PaintShape::Circle(at, radius) }
+                if corner {
+                    PaintShape::Rect(Rect::from_center_size(at, Vec2::splat(radius * 2.0)), CornerRadius::ZERO)
+                } else {
+                    PaintShape::Circle(at, radius)
+                }
             };
             if scene.selected == Some(index) {
                 let shape = marker(radius + PATH_POINT_SELECTED_GROWTH);

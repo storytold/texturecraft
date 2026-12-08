@@ -105,12 +105,12 @@ pub(crate) fn paint(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>
     let symmetry = app.session.tool.brush.symmetry;
     let (lo, hi) = app.viewport_mesh_bounds.get(&app.session.mesh);
     let origin = symmetry.origin((lo + hi) * 0.5);
-    let tolerance = (hi - lo).length() * crate::symmetry::VISIBILITY_TOLERANCE;
+    let tolerance = (hi - lo).length() * crate::symmetry::view_overlay::VISIBILITY_TOLERANCE;
     for map in symmetry.transforms().iter().skip(1) {
         let copy = origin + *map * (position - origin);
-        // PLAN: tools-w9 re-exports `view_overlay::on_visible_surface` and `VISIBILITY_TOLERANCE` from `crate::symmetry`
-        // as `pub(crate)`, so the copies use the overlay's one visibility rule.
-        if crate::symmetry::on_visible_surface(app, rect, copy, tolerance) {
+        // PLAN: tools-w9's `view_overlay` makes `on_visible_surface` and `VISIBILITY_TOLERANCE` `pub(crate)`, so the
+        // copies use the overlay's one visibility rule.
+        if crate::symmetry::view_overlay::on_visible_surface(app, rect, copy, tolerance) {
             outline_at(app, draw, rect, copy, (*map * normal).normalize_or_zero(), radius);
         }
     }

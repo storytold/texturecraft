@@ -426,7 +426,13 @@ fn begin_stroke(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&Can
 }
 
 /// Fills the polygon fill box from screen `origin` to `opposite`, live while it is dragged.
-fn drag_fill_box(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&CanvasView>, rect: Rect, [origin, opposite]: [Pos2; 2]) -> texturecraft_engine::Result<usize> {
+fn drag_fill_box(
+    app: &mut TextureCraftApp,
+    target: ViewTarget,
+    view: Option<&CanvasView>,
+    rect: Rect,
+    [origin, opposite]: [Pos2; 2],
+) -> texturecraft_engine::Result<usize> {
     match (target, view) {
         (ViewTarget::Scene, _) => {
             let viewport = app.session.viewport;
@@ -787,7 +793,7 @@ impl CanvasTool for ViewportTool<'_> {
             if app.picking_symmetry_plane {
                 plane_pick::paint_hint(draw, rect);
             }
-            crate::symmetry::overlay(app, draw, rect, &app.viewport_tool.symmetry);
+            crate::symmetry::view_overlay::overlay(app, draw, rect, &app.viewport_tool.symmetry);
             // PLAN: viewport-w8's `brush_cursor::outline_shown` is the one rule for the outline and the pointer; it takes
             // the gesture and symmetry-handle terms this file's `brush_outline_shown` held.
             super::brush_cursor::paint(app, draw, cx);
@@ -849,7 +855,9 @@ impl CanvasTool for ViewportTool<'_> {
         }
 
         match self.target {
-            ViewTarget::Scene => button == PointerButton::Primary || super::navigate::chord(button, mods).is_some() || ResizeChords::CommandDrag.takes(button, mods),
+            ViewTarget::Scene => {
+                button == PointerButton::Primary || super::navigate::chord(button, mods).is_some() || ResizeChords::CommandDrag.takes(button, mods)
+            }
             // An Alt press is the view's own (its turn, zoom and pan stand-in)
             ViewTarget::Uv if mods.alt => false,
             ViewTarget::Uv if button == PointerButton::Primary => {
