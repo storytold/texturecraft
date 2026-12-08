@@ -5,6 +5,7 @@ mod agent_requests;
 mod alpha_parameters;
 mod alpha_slot;
 mod anchor_point;
+mod app_smoke;
 mod auto_rebake;
 mod bake_job_mesh;
 mod bake_live_preview;
