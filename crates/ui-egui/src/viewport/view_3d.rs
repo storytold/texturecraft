@@ -3,7 +3,7 @@
 //! helpers the gizmos, the symmetry overlay and the nav buttons share live here too.
 
 use craft::keymap::Mods;
-use craft::ui::canvas::{Canvas, ToolHost, canvas_space, tool_pass};
+use craft::ui::canvas::{Canvas, StandInKey, ToolHost, canvas_space, tool_pass};
 // PLAN: assumed `craft::ui::canvas_controls::StraightLinePreview` is the facade path of ui-canvas's `canvas_controls::StraightLinePreview`
 use craft::ui::canvas_controls::StraightLinePreview;
 use craft::ui::contract::{Show as _, ShowContainer as _};
@@ -56,7 +56,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         // The Texture Sets row is on screen only while the shell shows its panels, in this pass's shell state
         row_shown = body.shell().is_none_or(|shell| !shell.chrome_hidden() && !shell.panels_hidden());
 
-        let hosted = ToolHost::new().run(ui, &pass, &mut ViewportTool::new(app, ViewTarget::Scene));
+        // An Alt press the viewport tool does not get (one that closes an asking popover) still navigates
+        let mut alt_navigation = super::navigate::AltNavigation::new(app);
+        let hosted = ToolHost::new().stand_in(StandInKey::Alt, &mut alt_navigation).run(ui, &pass, &mut ViewportTool::new(app, ViewTarget::Scene));
+        alt_navigation.apply(app, rect);
 
         // The held S, V and R keys of this pass, as the tool's press order read them
         // PLAN: assumed `ToolHostResponse::held(&self, key: Key) -> bool`, the keys down in the host's pass (L-146 #45, a viewport-w1 framework hunk)

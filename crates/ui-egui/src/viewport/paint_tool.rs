@@ -74,6 +74,10 @@ pub(crate) struct ViewportToolState {
     last: Option<Pos2>,
     /// The layer label last announced while R was held.
     announced: Option<String>,
+    /// The move and last pointer of an Alt navigation press the 3D view's Alt stand-in holds ([`AltNavigation`])
+    ///
+    /// [`AltNavigation`]: super::navigate::AltNavigation
+    pub(crate) alt_navigation: Option<(NavMove, Pos2)>,
     /// The texture coordinates under the 3D view's brush outline this pass ([`brush_cursor::hover_uv`]), which the
     /// pane takes for the GPU material warmup after its tool ran.
     ///

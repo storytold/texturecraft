@@ -2,9 +2,11 @@
 //! touch rules. The viewport tool holds a press's `NavMove` for the whole press (`Gesture::Navigate`), so a drag keeps
 //! the move its press chose whatever modifiers change on the way. The 2D view navigates through its own canvas view.
 
-use craft::behavior::{PointerButton, Wheel};
+use craft::behavior::{CancelReason, PointerButton, Wheel};
 use craft::keymap::Mods;
-use egui::{Rect, Vec2};
+use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
+use craft::ui::primitives::Draw;
+use egui::{Pos2, Rect, Vec2};
 
 use super::view_3d::{orbit, snapped_orbit, turn_environment};
 use crate::TextureCraftApp;
@@ -225,5 +227,78 @@ mod tests {
             assert_eq!(moved, Some(expected), "{button:?} with {modifiers:?}: {camera:?} to {after:?}");
             assert_eq!((app.session.can_undo(), app.session.undo_label().map(str::to_owned)), history, "{button:?} with {modifiers:?} paints nothing");
         }
+    }
+}
+
+/// The 3D view's Alt navigation as its tool host's Alt stand-in: it takes the press the viewport tool does not get,
+/// the one that closes a popover asking about outside presses (the colour bar's), so an Alt drag there still moves the
+/// camera as an Alt drag anywhere else does (`chord`, `drag`). The viewport tool holds the app while the host runs, so
+/// the stand-in records its steps and [`apply`](Self::apply) moves the camera after the host ran; the held move lives
+/// in the app (`ViewportToolState::alt_navigation`), across the passes of its press.
+pub(crate) struct AltNavigation {
+    /// Whether it takes presses: not while a popup the app opened over the view is open, whose outside press only
+    /// closes it (as the viewport tool's own `takes` says)
+    takes: bool,
+    steps: Vec<AltStep>,
+}
+
+/// One step of an Alt navigation press, in the order the host reported it.
+enum AltStep {
+    Press { button: PointerButton, mods: Mods, at: Pos2 },
+    Move(Pos2),
+    End,
+}
+
+impl AltNavigation {
+    /// The stand-in for this pass of the 3D view of `app`
+    pub(crate) fn new(app: &TextureCraftApp) -> Self {
+        AltNavigation { takes: !app.properties_popup.open, steps: Vec::new() }
+    }
+
+    /// Moves the camera of the 3D view `rect` by the steps the host gave the stand-in this pass.
+    pub(crate) fn apply(self, app: &mut TextureCraftApp, rect: Rect) {
+        for step in self.steps {
+            match step {
+                AltStep::Press { button, mods, at } => app.viewport_tool.alt_navigation = chord(button, mods).map(|mv| (mv, at)),
+                AltStep::Move(at) => {
+                    if let Some((mut mv, last)) = app.viewport_tool.alt_navigation.take() {
+                        drag(app, &mut mv, at - last, rect);
+                        app.viewport_tool.alt_navigation = Some((mv, at));
+                    }
+                }
+                AltStep::End => app.viewport_tool.alt_navigation = None,
+            }
+        }
+    }
+}
+
+impl CanvasTool for AltNavigation {
+    fn takes(&self, button: PointerButton, mods: Mods) -> bool {
+        self.takes && mods.alt && chord(button, mods).is_some()
+    }
+
+    fn press(&mut self, pointer: &ToolPointer, _: &mut ToolContext<'_>) -> ToolAction {
+        self.steps.push(AltStep::Press { button: pointer.button, mods: pointer.mods, at: pointer.pos });
+        ToolAction::Claimed
+    }
+
+    fn drag(&mut self, pointer: &ToolPointer, _: &mut ToolContext<'_>) {
+        self.steps.push(AltStep::Move(pointer.pos));
+    }
+
+    fn release(&mut self, pointer: &ToolPointer, _: &mut ToolContext<'_>) {
+        self.steps.push(AltStep::Move(pointer.pos));
+        self.steps.push(AltStep::End);
+    }
+
+    /// The camera stays where the drag left it, as the viewport tool's own navigation does
+    fn cancel(&mut self, _: CancelReason, _: &mut ToolContext<'_>) {
+        self.steps.push(AltStep::End);
+    }
+
+    fn paint(&self, _: &Draw<'_>, _: &ToolContext<'_>) {}
+
+    fn command_form(&self) -> ToolPath {
+        ToolPath::Command("the camera.set and camera.orbit commands")
     }
 }
