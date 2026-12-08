@@ -91,7 +91,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                     if tool_acts(app) && app.session.tool.tool == Tool::Path {
                         crate::viewport::path_overlay::show(app, ui, &crate::viewport::path_overlay::PathView::view_2d(space.clone(), atlas));
                     }
-                    crate::viewport::brush_cursor::clone_marker(app, ui, &space);
+                    crate::viewport::brush_cursor::clone_marker(app, ui, ToolTarget::Uv, &space);
                     if BakePaintTool::active(app)
                         && let Some(map) = BakePaintMap::of(tr("Painted bake map"), app)
                     {
