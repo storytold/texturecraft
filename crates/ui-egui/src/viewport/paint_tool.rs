@@ -953,6 +953,13 @@ mod tests {
 
         harness.state_mut().screen_pick.cancel();
         click(&mut harness, on_the_uvs);
+        eprintln!(
+            "DIAG a_waiting_eyedropper_keeps_a_2d_view_click_from_painting: viewport_rect {:?} armed {:?} history {:?} notices {:?}",
+            harness.state().viewport_rect,
+            harness.state().screen_pick.armed().is_some(),
+            harness.state().session.history_labels(),
+            harness.state().notices.shown(),
+        );
 
         assert_eq!(harness.state().session.undo_label(), Some("Polygon fill"), "without a pick the same click paints");
     }
