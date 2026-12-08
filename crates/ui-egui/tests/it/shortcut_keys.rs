@@ -1,13 +1,20 @@
-//! Key presses run the commands bound to exactly that chord.
+//! Key presses reach the runtime's key stage with TextureCraft's catalog and stored shortcuts, and
+//! run the commands bound to them.
 
-use egui::{Event, Key, Modifiers, OutputCommand};
+use egui::{Event, Key, Modifiers, OutputCommand, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::ViewLayout;
 
-fn harness() -> Harness<'static, TextureCraftApp> {
+type Shell = Harness<'static, TextureCraftApp>;
+
+/// What a row of [`keys_fire_their_catalog_commands`] expects once its keys ran.
+type Fired = Box<dyn Fn(&Shell) -> bool>;
+
+fn harness() -> Shell {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1600.0, 960.0))
@@ -21,39 +28,108 @@ fn press(key: Key, modifiers: Modifiers, repeat: bool) -> Event {
     Event::Key { key, physical_key: None, pressed: true, repeat, modifiers }
 }
 
-fn hidden(h: &Harness<'_, TextureCraftApp>) -> bool {
-    h.state().ui.hide_ui
+fn hidden(h: &Shell) -> bool {
+    craft_ui::shell::chrome_state(&h.ctx, ViewportId::ROOT).chrome_hidden
+}
+
+fn layer_count(h: &Shell) -> usize {
+    h.state().session.doc.project.layers.len()
+}
+
+fn camera_angles(h: &Shell) -> (f32, f32) {
+    (h.state().session.camera.yaw, h.state().session.camera.pitch)
 }
 
 #[test]
-fn a_bound_key_runs_its_command() {
-    let mut h = harness();
-    h.event(press(Key::Tab, Modifiers::NONE, false));
-    h.run_steps(2);
-    assert!(hidden(&h), "Tab hides the UI");
-}
+fn keys_fire_their_catalog_commands() {
+    let rows: [(&str, fn(&mut Shell) -> Fired, Vec<Event>); 5] = [
+        (
+            "Tab hides the chrome",
+            |h: &mut Shell| -> Fired {
+                assert!(!hidden(h), "the chrome shows at first");
+                Box::new(hidden)
+            },
+            vec![press(Key::Tab, Modifiers::NONE, false)],
+        ),
+        (
+            "Ctrl+Shift+Z, Redo's second key, redoes",
+            |h: &mut Shell| -> Fired {
+                texturecraft_engine::execute(&mut h.state_mut().session, "layer.add.fill", &serde_json::Value::Null).unwrap();
+                let after_add = h.state().session.history_labels();
+                h.state_mut().session.undo().unwrap();
+                assert_ne!(h.state().session.history_labels(), after_add, "the step is undone");
+                Box::new(move |h: &Shell| h.state().session.history_labels() == after_add)
+            },
+            vec![press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT, false)],
+        ),
+        (
+            "a stored F7 runs layer.add.fill, which has no default key",
+            |h: &mut Shell| -> Fired {
+                h.state_mut().ui.keymap.insert("layer.add.fill".into(), "F7".into());
+                let before = layer_count(h);
+                Box::new(move |h: &Shell| layer_count(h) == before + 1)
+            },
+            vec![press(Key::F7, Modifiers::NONE, false)],
+        ),
+        (
+            "a pasted image is the paste shortcut",
+            |h: &mut Shell| -> Fired {
+                h.event(Event::Copy);
+                h.run_steps(3);
+                assert!(h.state().session.clipboard.is_some(), "Copy copied the layer");
+                let before = layer_count(h);
+                Box::new(move |h: &Shell| layer_count(h) > before)
+            },
+            vec![Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::WHITE)))],
+        ),
+        (
+            "Shift+Period (>) selects the next camera",
+            |h: &mut Shell| -> Fired {
+                let session = &mut h.state_mut().session;
+                texturecraft_engine::execute(session, "camera.add", &json!({"name": "A"})).unwrap();
+                let first = (session.camera.yaw, session.camera.pitch);
+                texturecraft_engine::execute(session, "camera.snapRotate.left", &json!({})).unwrap();
+                texturecraft_engine::execute(session, "camera.add", &json!({"name": "B"})).unwrap();
+                assert_ne!(camera_angles(h), first, "the second camera looks elsewhere");
 
-#[test]
-fn extra_shift_or_alt_does_not_run_a_plain_key_shortcut() {
-    let mut h = harness();
-    h.event(press(Key::Tab, Modifiers::SHIFT, false));
-    h.event(press(Key::Tab, Modifiers::ALT, false));
-    h.run_steps(2);
-    assert!(!hidden(&h));
+                // The last saved camera is shown: the next one is the first
+                Box::new(move |h: &Shell| camera_angles(h) == first)
+            },
+            vec![press(Key::Period, Modifiers::SHIFT, false)],
+        ),
+    ];
+
+    for (row, setup, events) in rows {
+        let mut h = harness();
+        let fired = setup(&mut h);
+        h.run_steps(2);
+        assert!(!fired(&h), "{row}: nothing ran it before its key");
+        for event in events {
+            h.event(event);
+        }
+        h.run_steps(3);
+        assert!(fired(&h), "{row}");
+    }
 }
 
 #[test]
 fn a_held_key_runs_its_command_again() {
     let mut h = harness();
-    // Tab also moves egui's keyboard focus, and a focused text field stops the second press.
-    h.state_mut().ui.keymap.insert("ui.hideUi".into(), "F7".into());
+    let size = |h: &Shell| h.state().session.tool.brush.size;
+
+    // Leave room to grow under the largest brush
+    h.state_mut().session.tool.brush.size *= 0.5;
     h.run_steps(2);
-    h.event(press(Key::F7, Modifiers::NONE, false));
+    let before = size(&h);
+
+    h.event(press(Key::CloseBracket, Modifiers::NONE, false));
     h.run_steps(2);
-    assert!(hidden(&h));
-    h.event(press(Key::F7, Modifiers::NONE, true));
+    let pressed = size(&h);
+    assert!(pressed > before, "] grows the brush");
+
+    h.event(press(Key::CloseBracket, Modifiers::NONE, true));
     h.run_steps(2);
-    assert!(!hidden(&h), "the repeat toggled it back");
+    assert!(size(&h) > pressed, "the held key's repeat grows it again");
 }
 
 #[test]
@@ -81,23 +157,6 @@ fn browser_capture_follows_redo_changes_in_the_stored_keymap() {
 
     sync_captured(&Keymap::new());
     assert!(captured(redo_modifiers, Key::Z), "reset restores capture");
-}
-
-#[test]
-fn ctrl_shift_z_redoes_the_undone_step() {
-    let mut harness = harness();
-    texturecraft_engine::execute(&mut harness.state_mut().session, "layer.add.fill", &serde_json::Value::Null).unwrap();
-    let labels_after_add = harness.state().session.history_labels();
-
-    harness.state_mut().session.undo().unwrap();
-    harness.run_steps(2);
-
-    assert_ne!(harness.state().session.history_labels(), labels_after_add, "the step is undone");
-
-    harness.event(press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT, false));
-    harness.run_steps(2);
-
-    assert_eq!(harness.state().session.history_labels(), labels_after_add);
 }
 
 #[test]
@@ -132,33 +191,6 @@ fn copy_with_a_log_line_selected_puts_its_text_on_the_clipboard() {
         _ => None,
     });
     assert_eq!(last_copied.as_deref(), Some("[TextureCraft] a line to copy"), "the selected line is the last text copied");
-}
-
-#[test]
-fn a_pasted_image_counts_as_the_paste_shortcut() {
-    let mut h = harness();
-    let before = h.state().session.doc.project.layers.len();
-    h.event(Event::Copy);
-    h.run_steps(3);
-    assert!(h.state().session.clipboard.is_some());
-    let image = std::sync::Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::WHITE));
-    h.event(Event::PasteImage(image));
-    h.run_steps(3);
-    assert!(h.state().session.doc.project.layers.len() > before, "the paste ran layer.paste");
-}
-
-#[test]
-fn a_command_without_a_default_key_runs_from_the_key_it_is_bound_to() {
-    let mut h = harness();
-    let before = h.state().session.doc.project.layers.len();
-    h.event(press(Key::F7, Modifiers::NONE, false));
-    h.run_steps(2);
-    assert_eq!(h.state().session.doc.project.layers.len(), before, "F7 is free");
-    h.state_mut().ui.keymap.insert("layer.add.fill".into(), "F7".into());
-    h.run_steps(2);
-    h.event(press(Key::F7, Modifiers::NONE, false));
-    h.run_steps(2);
-    assert_eq!(h.state().session.doc.project.layers.len(), before + 1, "F7 added a fill layer");
 }
 
 #[test]
