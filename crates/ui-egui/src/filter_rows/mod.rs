@@ -204,8 +204,7 @@ fn whole_slider(ui: &mut Ui, label: &str, stored: f32, range: &RangeInclusive<f3
 }
 
 /// A foldable card titled `title` that holds `body`, open at first when `open`: the one grouping of a filter's rows
-pub(crate) fn card(ui: &mut Ui, title: impl Into<Label>, open: bool, body: impl FnOnce(&mut Ui)) {
-    // PLAN: assumed `GroupBox::foldable(self, initially_open: bool) -> Self` (the foldable variant decided for GroupBox)
+pub(crate) fn card(ui: &mut Ui, title: impl Into<Label>, open: bool, mut body: impl FnMut(&mut Ui)) {
     GroupBox::new(title, None).foldable(open).show(ui, |ui, _| body(ui));
 }
 

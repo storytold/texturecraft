@@ -121,7 +121,7 @@ pub(crate) fn symmetry_section(
             // One row holds a lettered slider per moving axis, each in the axis's colour
             Field::new(tr("Axis position")).show(ui, |ui, _| {
                 Row::new().show(ui, |ui, _| {
-                    for moved in moving {
+                    for moved in moving.iter().copied() {
                         let name = AXIS_NAMES[moved];
                         let tag = SideLabel::new().kind(LabelKind::Glyph(GlyphLabel::text(name))).layout(FieldLayout::Inside).hue(AXIS_HUES[moved]);
                         let field = Field::new(format!("{} {name}", tr("Axis position"))).side(tag);

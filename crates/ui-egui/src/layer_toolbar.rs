@@ -205,15 +205,16 @@ fn pickers(app: &mut TextureCraftApp, ui: &mut Ui) {
             }
             let ctx = ui.ctx().clone();
             let tabs = bitmap_tabs(&app.session);
-            let mut open = true;
-            // PLAN: assumed as.F18 `width(f32)` on `PresetPicker`: the popover hangs at the toolbar's width (decision 62)
+            // The popover hangs under the toolbar, at least its width (decision 62)
             let shown = resource_picker::show(ui, tr("Add bitmap mask"), Bind::<Option<BitmapChoice>>::given(None), &tabs, &app.thumbs, |picker| {
-                picker.at(under.left_bottom()).width(under.width()).opened(Bind::bound(&mut open))
+                picker.at(under.left_bottom()).width(under.width()).opened(Bind::given(true))
             });
-            if !open || !shown.open {
+            // The picker reports its own close; the toolbar's state is the open flag
+            let (still_open, picked) = (shown.open, shown.picked);
+            if !still_open {
                 app.ui.layer_picker = LayerPicker::Closed;
             }
-            match shown.picked {
+            match picked {
                 Some(BitmapChoice::Import) => crate::menus::invoke(app, &ctx, "resource.import"),
                 Some(BitmapChoice::Image(name)) => {
                     app.run("layer.select", json!({"layer": layer.0}));
@@ -230,14 +231,15 @@ fn pickers(app: &mut TextureCraftApp, ui: &mut Ui) {
             // Opening the picker can be the first use of the saved library
             crate::shelf_library::scan_library(app);
             let tabs = smart_material_tabs(app.library.as_deref().unwrap_or_default());
-            let mut open = true;
             let shown = resource_picker::show(ui, tr("Add smart material"), Bind::<Option<SmartMaterialChoice>>::given(None), &tabs, &app.thumbs, |picker| {
-                picker.at(under.left_bottom()).width(under.width()).opened(Bind::bound(&mut open))
+                picker.at(under.left_bottom()).width(under.width()).opened(Bind::given(true))
             });
-            if !open || !shown.open {
+            // The picker reports its own close; the toolbar's state is the open flag
+            let (still_open, picked) = (shown.open, shown.picked);
+            if !still_open {
                 app.ui.layer_picker = LayerPicker::Closed;
             }
-            match shown.picked {
+            match picked {
                 Some(SmartMaterialChoice::BuiltIn(id)) => {
                     app.run("material.apply", json!({"material": id}));
                 }
