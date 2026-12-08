@@ -472,7 +472,7 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
 
     let actions = ran.into_inner();
     if let (Some(key), false) = (target.into_inner(), actions.is_empty()) {
-        crate::shelf_menu::apply(app, &key, actions);
+        crate::shelf_menu::apply(app, &ui.ctx().clone(), &key, actions);
     }
     for event in events {
         if let PresetEvent::Select { key, .. } = event

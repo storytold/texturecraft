@@ -132,7 +132,7 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
 }
 
 /// Runs what the menu of tile `key` recorded.
-pub(crate) fn apply(app: &mut TextureCraftApp, key: &ShelfKey, actions: Vec<MenuAction>) {
+pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfKey, actions: Vec<MenuAction>) {
     if actions.is_empty() {
         return;
     }
@@ -170,7 +170,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, key: &ShelfKey, actions: Vec<Menu
                 crate::shelf_custom_preview::remove(&mut app.ui.shelf_custom_previews, &entry);
                 app.thumbs.refresh_saved_files();
             }
-            MenuAction::ShowIn(folder) => open_folder(app, &folder),
+            MenuAction::ShowIn(folder) => open_folder(app, ctx, &folder),
             MenuAction::Favorite => crate::shelf_favorite::toggle(&mut app.ui.shelf_favorites, &entry),
             MenuAction::AddDecal => {
                 if let ShelfEntry::Image(name) = &entry {
@@ -282,14 +282,14 @@ fn pick_custom_preview(app: &mut TextureCraftApp, _: &ShelfEntry) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn open_folder(app: &mut TextureCraftApp, folder: &std::path::Path) {
-    if let Err(error) = app.reveal_in_folder(folder) {
+fn open_folder(app: &mut TextureCraftApp, ctx: &egui::Context, folder: &std::path::Path) {
+    if let Err(error) = app.reveal_in_folder(ctx, folder) {
         app.toast(crate::i18n::trf("Could not open the folder: {error}", &[("error", &error)]), true);
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn open_folder(app: &mut TextureCraftApp, _: &std::path::Path) {
+fn open_folder(app: &mut TextureCraftApp, _: &egui::Context, _: &std::path::Path) {
     app.toast(tr("Showing files needs the desktop app"), true);
 }
 

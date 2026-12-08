@@ -149,9 +149,9 @@ fn select_new_resource(app: &mut TextureCraftApp, name: String) {
 }
 
 /// Show the folder holding `path` in the system's file manager
-fn show_in_folder(app: &mut TextureCraftApp, path: &str) {
+fn show_in_folder(app: &mut TextureCraftApp, ctx: &egui::Context, path: &str) {
     let folder = std::path::Path::new(path).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-    if let Err(error) = app.reveal_in_folder(&folder) {
+    if let Err(error) = app.reveal_in_folder(ctx, &folder) {
         app.toast(trf("Could not show {folder}: {error}", &[("folder", &folder.display()), ("error", &error)]), true);
     }
 }
@@ -335,7 +335,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     match action {
         Some(RowAction::Update(name)) => update(app, Some(vec![name])),
         Some(RowAction::SelectNew(name)) => select_new_resource(app, name),
-        Some(RowAction::ShowFolder(path)) => show_in_folder(app, &path),
+        Some(RowAction::ShowFolder(path)) => show_in_folder(app, &ui.ctx().clone(), &path),
         None => {}
     }
 

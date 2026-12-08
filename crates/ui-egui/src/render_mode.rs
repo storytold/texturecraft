@@ -1233,6 +1233,16 @@ fn save(app: &mut TextureCraftApp, png: Option<Vec<u8>>) {
 }
 
 impl RenderView {
+    /// Samples the shown render has taken.
+    pub(crate) fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// Whether the GPU tracer renders the scene.
+    pub(crate) fn on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
     /// The shown CPU render as a PNG; the pixels stay with the view, so a second save writes them again.
     fn encode_shown_png(&self) -> Option<Vec<u8>> {
         let (width, height, pixels) = self.shown.as_ref()?;

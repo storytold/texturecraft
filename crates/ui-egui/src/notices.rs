@@ -113,7 +113,11 @@ impl Notices {
 
     fn post(&mut self, text: String, error: bool, sticky: bool, action: Option<ToastAction>) -> NoticeId {
         // Plain notices hide after 3 s and failures after 6 s, as the old toasts did.
-        let seconds = if error { ERROR_SECONDS } else { NOTICE_SECONDS };
+        self.post_for(text, error, sticky, action, if error { ERROR_SECONDS } else { NOTICE_SECONDS })
+    }
+
+    /// Posts a notice that hides after `seconds` unless it is sticky.
+    fn post_for(&mut self, text: String, error: bool, sticky: bool, action: Option<ToastAction>, seconds: f32) -> NoticeId {
         // PLAN: assumed `PostedNotice::timeout(Option<f32>)` (L-146, chrome-w1 adds it); the center hands it to the card.
         let mut notice = PostedNotice::new(text.clone()).tone(if error { Tone::Bad } else { Tone::Accent }).timeout(Some(seconds));
         if sticky {
@@ -142,6 +146,11 @@ impl TextureCraftApp {
     /// A notice with a button that runs `action`.
     pub(crate) fn toast_with_action(&mut self, text: impl Into<String>, error: bool, action: ToastAction) {
         self.notices.post(text.into(), error, false, Some(action));
+    }
+
+    /// A notice with a button that runs `action`, up for `seconds` (a notice the user needs longer to act on).
+    pub(crate) fn toast_with_action_for(&mut self, text: impl Into<String>, error: bool, action: ToastAction, seconds: f32) {
+        self.notices.post_for(text.into(), error, false, Some(action), seconds);
     }
 
     /// Posts the notice unless one with the same text is still up.
