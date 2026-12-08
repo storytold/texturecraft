@@ -397,8 +397,7 @@ fn shelf_current(app: &TextureCraftApp) -> Tool {
 /// The tool shelf, the body of the Tools dock panel: the tools' rail with Snooze Autosave and the Resources Updater
 /// below them. A tool's slot runs its `tool.*` command, which is enabled only where the tool can act
 pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
-    // PLAN: assumed field `shelf: ShelfRail` on `TextureCraftApp`, initialised with `ShelfRail::default()` (hub-lib adds it)
-    app.shelf.follow(app.ui.mode, app.ui.toolbar_tools);
+    app.shelf_rail.follow(app.ui.mode, app.ui.toolbar_tools);
 
     let current = RailTool(shelf_current(app));
     let project_open = app.session.project_open;
@@ -422,10 +421,10 @@ pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     };
     // Named apart from the top bar, which is the tools' options
-    let shown = ToolRail::new(tr("Tool shelf"), &app.shelf.slots, &current, &app.shelf.last_used).show_rail(ui, footer);
+    let shown = ToolRail::new(tr("Tool shelf"), &app.shelf_rail.slots, &current, &app.shelf_rail.last_used).show_rail(ui, footer);
 
     if let Some(last_used) = shown.last_used {
-        app.shelf.last_used.edit(|kept| *kept = last_used);
+        app.shelf_rail.last_used.edit(|kept| *kept = last_used);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
