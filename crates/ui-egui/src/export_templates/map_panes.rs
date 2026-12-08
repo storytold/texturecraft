@@ -86,7 +86,6 @@ impl ItemSource<usize> for PaneItems {}
 
 /// The Input maps pane: its title over the input maps in their groups. `marked` is the sources the template reads,
 /// made once per pass by the tab for both panes.
-// PLAN: outputs-w6's `tab` calls `input_maps(ui, &marked)` with one `marked_sources(app)` list for both panes.
 pub(super) fn input_maps(ui: &mut Ui, marked: &[(SourceRef, Srgba)]) {
     let _ = Stack::new().sizing(Sizing::FillHeight).show(ui, |ui, _| {
         title(ui, n_("Input maps"));
@@ -95,7 +94,6 @@ pub(super) fn input_maps(ui: &mut Ui, marked: &[(SourceRef, Srgba)]) {
 }
 
 /// The side pane: Mesh maps above Converted maps, a divider between them.
-// PLAN: outputs-w6's `tab` calls `mesh_and_converted(ui, &marked)` with the list it made for `input_maps`.
 pub(super) fn mesh_and_converted(ui: &mut Ui, marked: &[(SourceRef, Srgba)]) {
     let _ = Stack::new().sizing(Sizing::FillHeight).show(ui, |ui, _| {
         title(ui, n_("Mesh maps"));

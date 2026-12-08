@@ -296,10 +296,12 @@ pub fn tab(app: &mut TextureCraftApp, ui: &mut Ui) {
                 }
                 Divider::vertical().show(ui);
                 outputs::show(app, ui);
+                // Read after the outputs' edits of this pass, once for both panes
+                let marked = marked_sources(app);
                 Divider::vertical().show(ui);
-                map_panes::input_maps(app, ui);
+                map_panes::input_maps(ui, &marked);
                 Divider::vertical().show(ui);
-                map_panes::mesh_and_converted(app, ui);
+                map_panes::mesh_and_converted(ui, &marked);
             });
         });
     if let Some(action) = list_action {
