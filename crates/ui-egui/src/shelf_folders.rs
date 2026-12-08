@@ -54,7 +54,7 @@ pub(crate) fn breadcrumb(ui: &mut Ui, paths: &[Vec<String>], path: &mut Vec<Stri
     let crumbs: Vec<Entry<Vec<String>>> = (0..=path.len())
         .map(|level| {
             let shown = if level == 0 { tr("All libraries") } else { name(level - 1, &path[level - 1]) };
-            Entry::new(path[..level].to_vec(), shown)
+            Entry::new(path[..level].to_vec(), shown.to_owned())
         })
         .collect();
     let menus: Vec<Vec<Entry<Vec<String>>>> = (0..=path.len())
@@ -65,7 +65,7 @@ pub(crate) fn breadcrumb(ui: &mut Ui, paths: &[Vec<String>], path: &mut Vec<Stri
             }
             for child in children(paths, &path[..level]) {
                 let full: Vec<String> = path[..level].iter().cloned().chain([child.clone()]).collect();
-                rows.push(Entry::new(full, name(level, &child)).checked(path.get(level) == Some(&child)));
+                rows.push(Entry::new(full, name(level, &child).to_owned()).checked(path.get(level) == Some(&child)));
             }
             rows
         })
