@@ -269,7 +269,7 @@ fn neutral_material(ui: &mut Ui, neutral: &mut texturecraft_render::NeutralMater
 }
 
 /// A section `title` bound to `open`, with a reset button on its header when `reset` is given (set when it is clicked) and its contents greyed unless `editable`
-fn section(ui: &mut Ui, title: &str, open: &mut bool, reset: Option<&mut bool>, editable: bool, mut body: impl FnMut(&mut Ui)) {
+fn section(ui: &mut Ui, title: &'static str, open: &mut bool, reset: Option<&mut bool>, editable: bool, mut body: impl FnMut(&mut Ui)) {
     // Dimmed while the section is closed, as the reference draws it
     let was_open = *open;
     let mut section = Section::new(title).open(Bind::bound(open));
@@ -286,7 +286,7 @@ fn section(ui: &mut Ui, title: &str, open: &mut bool, reset: Option<&mut bool>, 
 }
 
 /// A slider over 0 to 1 with two decimals; `value` changes only when the slider moved it
-fn slider(ui: &mut Ui, label: &str, value: &mut f32, on: bool) {
+fn slider(ui: &mut Ui, label: &'static str, value: &mut f32, on: bool) {
     let mut shown = f64::from(*value);
     SliderField::new(label, Bind::bound(&mut shown), 0.0..=1.0).step(0.01).field_decimals(FieldDecimals::Fixed(2)).enabled(on).show(ui);
     let moved = shown as f32;
