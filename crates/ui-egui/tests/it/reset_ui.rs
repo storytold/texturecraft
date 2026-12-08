@@ -10,7 +10,7 @@ use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::{Mode, UiState, ViewLayout};
 
 /// A 2D view zoom no reset gives
-const CHANGED_ZOOM: f32 = 2.5;
+const CHANGED_ZOOM: f64 = 2.5;
 
 /// An app with the Assets panel closed, a changed view split, zoom, wireframe and mode.
 fn changed_app() -> Harness<'static, TextureCraftApp> {
@@ -33,8 +33,7 @@ fn changed_app() -> Harness<'static, TextureCraftApp> {
 }
 
 /// The 2D view zoom a fresh interface starts with
-// PLAN: assumed `UiState: Default` with the `uv_view: SavedUvView { zoom: f32, .. }` field (vp.A9s, hub-state); the tree keeps `uv_zoom` until hub-state lands
-fn default_zoom() -> f32 {
+fn default_zoom() -> f64 {
     UiState::default().uv_view.zoom
 }
 
