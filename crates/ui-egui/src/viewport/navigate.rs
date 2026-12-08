@@ -237,7 +237,7 @@ mod tests {
 /// in the app (`ViewportToolState::alt_navigation`), across the passes of its press.
 pub(crate) struct AltNavigation {
     /// Whether it takes presses: not while a popup the app opened over the view is open, whose outside press only
-    /// closes it (as the viewport tool's own `takes` says)
+    /// closes it, nor while the Move on model pad is held (as the viewport tool's own `takes` says)
     takes: bool,
     steps: Vec<AltStep>,
 }
@@ -252,7 +252,7 @@ enum AltStep {
 impl AltNavigation {
     /// The stand-in for this pass of the 3D view of `app`
     pub(crate) fn new(app: &TextureCraftApp) -> Self {
-        AltNavigation { takes: !app.properties_popup.open, steps: Vec::new() }
+        AltNavigation { takes: !app.properties_popup.open && !crate::move_on_model::holding(app), steps: Vec::new() }
     }
 
     /// Moves the camera of the 3D view `rect` by the steps the host gave the stand-in this pass.

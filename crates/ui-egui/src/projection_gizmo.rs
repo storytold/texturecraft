@@ -10,10 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use craft::behavior::{CancelReason, GesturePhase, Metrics, PartKey, PointerButton, PressPhase, Sense};
-use craft::keymap::Mods;
+use craft::keymap::{Key, Mods};
 use craft::theme::Variant;
 use craft::ui::canvas::{CanvasSpace, ToolHost};
-use craft::ui::canvas_controls::brush::ResizeChords;
 use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _};
 use craft::ui::primitives::cancel_press_of;
 use craft::ui::style::{ComponentStyle, StyleCx};
@@ -143,8 +142,8 @@ impl<G: Gizmo> Default for DragSlot<G> {
 /// - Pointer: a primary drag on a handle reports `Begin`, `Update` and `Commit`; Escape or a window blur reports
 ///   `Cancel` with its reason; a projection replaced under the drag (`Gizmo::same_projection` false) reports
 ///   `Cancel(HostChanged)`; Alt pressed mid-drag reports `HandOver`. A press that never passes slop reports nothing.
-/// - Withheld (Alt, or the brush resize chord, held before the press): no handles, so the press is the view's or
-///   the brush's.
+/// - Withheld (Alt held, a Move on model hold, or a press the tool's order takes first: a waiting pick, a held S, V
+///   or R, the brush resize chord): no handles, so the press is the view's or the tool's.
 /// - Keyboard: none; the Projection properties set every value a handle drags.
 #[derive(craft::ui::contract::Component, craft::ui::contract::Props)]
 #[component(canvas_control, content_painter, unregistered)]
@@ -152,7 +151,8 @@ pub(crate) struct GizmoHandles<'a, G: Gizmo + 'static> {
     #[common]
     common: Common,
     gizmo: &'a G,
-    /// No handles: Alt or the resize chord is held, so a press goes to the view or the brush
+    /// No handles: Alt is held, the Move on model pad is held, or the tool takes the press first, so a press goes to
+    /// the view or the tool
     #[prop]
     withheld: bool,
     report: Report<G>,
@@ -201,9 +201,11 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
         if self.withheld && !dragging {
             return;
         }
+        // A handle takes the whole press, its click too: a drag-only part over the canvas leaves the click, and with it
+        // the press, to the canvas's tool beneath
         for (grab, shape, priority) in self.gizmo.handles() {
             cx.part(HANDLE.at(grab_index(grab)), shape)
-                .sense(Sense::DRAG)
+                .sense(Sense::PRESS)
                 .priority(priority)
                 .cursor(self.gizmo.cursor(grab, false))
                 .drag_cursor(self.gizmo.cursor(grab, true))
@@ -278,10 +280,11 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
 }
 
 /// Shows `gizmo`'s handles on the canvas `canvas` (the `Canvas` response's id) that `space` describes, and runs what
-/// their drag did this pass
-fn show_handles<G: Gizmo>(app: &mut TextureCraftApp, ui: &mut Ui, canvas: egui::Id, space: &CanvasSpace, gizmo: &G) {
+/// their drag did this pass. `held` says which keys the canvas's tool found down this pass.
+fn show_handles<G: Gizmo>(app: &mut TextureCraftApp, ui: &mut Ui, canvas: egui::Id, space: &CanvasSpace, gizmo: &G, held: &dyn Fn(Key) -> bool) {
     let mods = Mods::from_egui(&ui.input(|input| input.modifiers), craft::keymap::egui::platform(ui.ctx()));
-    let withheld = mods.alt || ResizeChords::CommandDrag.takes(PointerButton::Primary, mods);
+    // Alt navigates, the held Move on model pad owns the pointer, and the tool's own press order goes first
+    let withheld = mods.alt || crate::move_on_model::holding(app) || crate::viewport::takes_before_gizmo(app, held, mods);
     let output = GizmoHandles::new(gizmo).withheld(withheld).id(handles_id()).show_at(ui, space.view.rect);
     let (Some(gesture), Some(start), Some(opened)) = (output.gesture, output.start, output.opened) else { return };
 

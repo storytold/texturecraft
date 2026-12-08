@@ -65,7 +65,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         // PLAN: assumed `ToolHostResponse::held(&self, key: Key) -> bool`, the keys down in the host's pass (L-146 #45, a viewport-w1 framework hunk)
         gesture_key_held = super::paint_tool::gesture_key_held(app, &|key| hosted.held(key));
         super::path_overlay::show(app, ui, &PathView::view_3d(rect));
-        crate::projection_gizmo::show(app, ui, pass.id);
+        crate::projection_gizmo::show(app, ui, pass.id, &|key| hosted.held(key));
         super::furniture::show(app, ui, NavView::Scene, None);
     });
     let output = shown.output;

@@ -9,7 +9,7 @@ use craft::behavior::kurbo::{Point, Rect as DocRect};
 use craft::behavior::{CancelReason, CanvasView, Cursor, CursorIcon, PointerButton, Wheel};
 use craft::keymap::{Key, Mods};
 use craft::ui::canvas::{CanvasSpace, CanvasTool, ToolAction, ToolClaims, ToolContext, ToolKey, ToolPath, ToolPointer};
-use craft::ui::canvas_controls::brush::{BrushResize, ResizeChords};
+use craft::ui::canvas_controls::brush::{BrushResize, ResizeAxes, ResizeChords};
 use craft::ui::canvas_controls::{Marquee, MarqueeLook};
 use craft::ui::primitives::Draw;
 use craft::ui::runtime::access::Politeness;
@@ -134,6 +134,14 @@ pub(crate) fn tool_acts(app: &TextureCraftApp) -> bool {
 /// Tools that paint with the brush and show its cursor.
 pub(crate) fn brush_tool(tool: Tool) -> bool {
     matches!(tool, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone | Tool::Path)
+}
+
+/// The axes a press of `button` with `mods` resizes the brush along (Ctrl, Cmd on macOS, and drag), or `None` when
+/// the press does not: only a brush tool that can act takes the chord, and not during a stroke. Ctrl+Shift with the
+/// primary button is left to the straight line. The projection gizmo's handles yield to the same press.
+pub(crate) fn brush_resize(app: &TextureCraftApp, button: PointerButton, mods: Mods) -> Option<ResizeAxes> {
+    let acts = tool_acts(app) && brush_tool(app.session.tool.tool) && !app.session.stroke_active();
+    acts.then(|| ResizeChords::CommandDrag.axes(button, mods)).flatten()
 }
 
 /// Whether the 2D view says that the equipped Projection tool paints in the 3D view only (the quick mask is painted
@@ -280,6 +288,12 @@ fn stencil_held(app: &TextureCraftApp, held: &dyn Fn(Key) -> bool) -> bool {
 // PLAN: the tool host's response reports the pass's held keys (decision 45); the bodies pass `|key| response.held(key)`.
 pub(crate) fn gesture_key_held(app: &TextureCraftApp, held: &dyn Fn(Key) -> bool) -> bool {
     stencil_held(app, held) || clone_source_held(app, held) || layer_pick_held(app, held)
+}
+
+/// Whether the tool's press order takes a primary press with `mods` before the projection gizmo's handles may: a
+/// waiting pick, a held S, V or R, or the brush resize chord. `held` says which keys are down this pass.
+pub(crate) fn takes_before_gizmo(app: &TextureCraftApp, held: &dyn Fn(Key) -> bool, mods: Mods) -> bool {
+    waiting_pick(app) || gesture_key_held(app, held) || brush_resize(app, PointerButton::Primary, mods).is_some()
 }
 
 /// The tool a pane hands its gestures to.
@@ -574,10 +588,7 @@ impl CanvasTool for ViewportTool<'_> {
 
         // Ctrl+drag changes the brush before any camera chord takes the press (Ctrl with the secondary button also
         // names an orbit); Ctrl+Shift with the primary button is left to the straight line
-        if tool_acts(app)
-            && brush_tool(app.session.tool.tool)
-            && !app.session.stroke_active()
-            && let Some(axes) = ResizeChords::CommandDrag.axes(pointer.button, pointer.mods)
+        if let Some(axes) = brush_resize(app, pointer.button, pointer.mods)
             && let Some(space) = space.as_ref()
             && let Some(adjust) = super::brush_adjust::begin(app, target, space, pointer, axes)
         {
@@ -862,8 +873,9 @@ impl CanvasTool for ViewportTool<'_> {
 
     fn takes(&self, button: PointerButton, mods: Mods) -> bool {
         let Ok(app) = self.app.try_borrow() else { return false };
-        // A press outside a popup the app opened only closes it
-        if app.properties_popup.open {
+        // A press outside a popup the app opened only closes it; the held Move on model pad owns the pointer, its right
+        // button and wheel included, until it is let go
+        if app.properties_popup.open || crate::move_on_model::holding(&app) {
             return false;
         }
 
