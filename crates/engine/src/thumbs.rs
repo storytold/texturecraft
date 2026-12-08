@@ -17,8 +17,8 @@
 //!   pictures and drops the jobs of rows out of view.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use texturecraft_compose::{BakedMaps, ImageStore, Inputs, PixelStore, THUMB_TEXELS, ThumbImage, ThumbOutput, ThumbPlan, ThumbTarget};
 use texturecraft_core::{LayerId, Project};
@@ -227,10 +227,31 @@ impl GbufCache {
     }
 }
 
+/// The snapshot that is current when a render job runs, shared with the jobs: a job queued
+/// before a refresh replaced its snapshot renders from the replacement instead of failing, since a
+/// replacement that left the picture's revision alone never asks for that picture again.
+#[derive(Clone, Default)]
+pub struct LatestSnapshot(Arc<Mutex<Option<Arc<ThumbSnapshot>>>>);
+
+impl LatestSnapshot {
+    /// The current snapshot; `None` with no project or texture set, or once the snapshots are dropped.
+    /// While a refresh replaces the snapshot this waits for it, so a cancelled snapshot is never
+    /// read here after its replacement is due.
+    pub fn get(&self) -> Option<Arc<ThumbSnapshot>> {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<ThumbSnapshot>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// The snapshot the layer pictures of the active texture set render from, refreshed once per
 /// frame, and the revision of each picture. One lives in the UI; see the module documentation.
 pub struct ThumbSnapshots {
     snapshot: Option<Arc<ThumbSnapshot>>,
+    /// `snapshot` as the render jobs read it when they run
+    latest: LatestSnapshot,
     /// Moves on every rebuild of the snapshot.
     generation: u64,
     /// The generation of the last rebuild for more than paint: every picture's revision is at least this.
@@ -248,6 +269,7 @@ impl Default for ThumbSnapshots {
     fn default() -> Self {
         ThumbSnapshots {
             snapshot: None,
+            latest: LatestSnapshot::default(),
             generation: 0,
             scene_generation: 0,
             paint_history: Vec::new(),
@@ -261,6 +283,8 @@ impl Default for ThumbSnapshots {
 
 impl Drop for ThumbSnapshots {
     fn drop(&mut self) {
+        // Jobs still queued find no snapshot instead of a cancelled one
+        *self.latest.lock() = None;
         if let Some(snapshot) = &self.snapshot {
             snapshot.cancel.store(true, Ordering::Release);
         }
@@ -276,6 +300,9 @@ impl ThumbSnapshots {
     /// shown pictures wait for consecutive strokes to finish. A comparison that finds only paint
     /// changes moves only the revisions of the pictures that read the painted layers.
     pub fn refresh(&mut self, session: &Session, now: f64, device: Option<Arc<dyn CompositeDevice>>) {
+        // Held through the whole refresh: a job whose snapshot this cancels reads the replacement
+        let shared = self.latest.clone();
+        let mut latest = shared.lock();
         let same_device = match (&self.device, &device) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -286,6 +313,7 @@ impl ThumbSnapshots {
             self.cancel_current();
             self.device = device;
             self.snapshot = None;
+            *latest = None;
             self.seen = None;
         }
 
@@ -317,6 +345,7 @@ impl ThumbSnapshots {
         // Pending GPU compiles must stop polling once their snapshot is superseded
         self.cancel_current();
         self.snapshot = ThumbSnapshot::new(session, texture_set, &mut self.gbufs, self.device.clone()).map(Arc::new);
+        *latest = self.snapshot.clone();
         self.seen = Some(session.revision);
         self.generation = self.generation.wrapping_add(1);
         match changed_paint {
@@ -337,6 +366,11 @@ impl ThumbSnapshots {
     /// The current snapshot and its generation; `None` with no project or texture set.
     pub fn current(&self) -> Option<(&Arc<ThumbSnapshot>, u64)> {
         self.snapshot.as_ref().map(|snapshot| (snapshot, self.generation))
+    }
+
+    /// A handle that reads the current snapshot when it is asked, for a render job to take along.
+    pub fn latest(&self) -> LatestSnapshot {
+        self.latest.clone()
     }
 
     /// The generation at which the picture of `target` last changed: the latest paint-only

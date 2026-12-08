@@ -11,6 +11,7 @@ use craft::ui::primitives::textures::{
 use egui::{ColorImage, Context, Rect};
 use texturecraft_engine::compose::ThumbTarget;
 use texturecraft_engine::compose::cache_budget::LedgerShare;
+use texturecraft_engine::thumbs::ThumbSnapshot;
 
 use super::tree::{LayerKey, effect_rows};
 use crate::TextureCraftApp;
@@ -54,24 +55,36 @@ impl ThumbSource<LayerThumb<LayerKey>> for LayerPictures<'_> {
         }
     }
 
-    /// A job that renders the target from the current snapshot; no picture without a project or for
-    /// a target the document lacks. A GPU error is reported once per device and leaves the picture empty.
+    /// A job that renders the target from the snapshot current when it runs; no picture without a
+    /// project or for a target the document lacks. A job whose snapshot a refresh replaces while it
+    /// renders renders again from the replacement: a replacement that left this picture's revision
+    /// alone never asks for it again. A GPU error is reported once per device and leaves the picture empty.
     fn render(&self, key: &LayerThumb<LayerKey>, _request: &ThumbRequest) -> ThumbRender {
-        let (Some(target), Some((snapshot, _))) = (self.target(key), self.app.layers_view.snapshots.current()) else { return ThumbRender::Blank };
-        let snapshot = Arc::clone(snapshot);
+        let snapshots = &self.app.layers_view.snapshots;
+        let (Some(target), Some(_)) = (self.target(key), snapshots.current()) else { return ThumbRender::Blank };
+        let latest = snapshots.latest();
         ThumbRender::Later(Box::new(move |cancel: &craft::host::queue::Cancel| {
-            if cancel.is_cancelled() {
-                return Ok(LoadedPicture::Blank);
-            }
-            match snapshot.render(target) {
-                Ok(Some(image)) => Ok(LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba))),
-                Ok(None) => Ok(LoadedPicture::Blank),
-                Err(error) => {
-                    // A replaced snapshot stops on purpose: only a device failure is the user's to see
-                    if !snapshot.is_cancelled() {
-                        crate::preview_device::report_error("a layer thumbnail", &error);
+            let mut failed: Option<Arc<ThumbSnapshot>> = None;
+            loop {
+                if cancel.is_cancelled() {
+                    return Ok(LoadedPicture::Blank);
+                }
+                let Some(snapshot) = latest.get() else { return Ok(LoadedPicture::Blank) };
+                // The snapshots were dropped or the replacement is the one that stopped: nothing newer to read
+                if failed.as_ref().is_some_and(|old| Arc::ptr_eq(old, &snapshot)) {
+                    return Err(LoadFailure::Message("the thumbnail was cancelled".into()));
+                }
+                match snapshot.render(target) {
+                    Ok(Some(image)) => {
+                        return Ok(LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba)));
                     }
-                    Err(LoadFailure::Message(error))
+                    Ok(None) => return Ok(LoadedPicture::Blank),
+                    // A replaced snapshot stops on purpose: read its replacement
+                    Err(_) if snapshot.is_cancelled() => failed = Some(snapshot),
+                    Err(error) => {
+                        crate::preview_device::report_error("a layer thumbnail", &error);
+                        return Err(LoadFailure::Message(error));
+                    }
                 }
             }
         }))
