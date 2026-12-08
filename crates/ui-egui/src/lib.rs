@@ -904,18 +904,6 @@ impl TextureCraftApp {
         }
     }
 
-    /// A notice that hides by itself: an error stays longer than a plain one.
-    // PLAN: assumed `Notices::post(&mut self, String, bool)` and `post_sticky(&mut self, String) -> NoticeId` (chrome-w5; ch.A1 lists only the app-level methods)
-    pub fn toast(&mut self, text: impl Into<String>, error: bool) {
-        self.notices.post(text.into(), error);
-    }
-
-    /// An error notice that stays until the user dismisses it (for a problem that persists and
-    /// is reported once, like a texture set the GPU could not hold).
-    pub fn toast_sticky(&mut self, text: impl Into<String>) -> craft_ui::notices::NoticeId {
-        self.notices.post_sticky(text.into())
-    }
-
     /// The texture sets a bake covers: the one filter the Bake button, `ui.bake.start` and the warnings share.
     pub fn bakeable_sets(&self) -> Vec<usize> {
         bake_mode::bake_checks::baked_sets(&self.session).collect()
