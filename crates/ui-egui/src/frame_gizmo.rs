@@ -1213,7 +1213,11 @@ pub(crate) mod tests {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut harness, layer) = fill_app_with(json!({"projection": "planar", "scale": 3}));
         let shown = gizmo(&harness);
-        let eye = harness.get_by_label("Hide projection gizmos").rect();
+        let eye_on = |harness: &egui_kittest::Harness<'_, TextureCraftApp>| {
+            harness.get_by_label("Show projection gizmos").accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        };
+        assert!(eye_on(&harness), "the eye is on while the gizmos show");
+        let eye = harness.get_by_label("Show projection gizmos").rect();
         let projection_row = harness.get_by_label("Planar projection").rect();
 
         assert!(eye.left() > projection_row.right() && (eye.center().y - projection_row.center().y).abs() < 0.5, "the eye ends the Projection row");
@@ -1221,6 +1225,7 @@ pub(crate) mod tests {
         click(&mut harness, eye.center());
 
         assert!(!harness.state().session.doc.project.display.projection_gizmos, "the eye hides the gizmos");
+        assert!(!eye_on(&harness), "and is off while they are hidden");
         assert!(crate::projection_gizmo::ShownGizmo::of(harness.state(), &scene_space(&harness)).is_none(), "the 3D view has no frame to draw or grab");
 
         let before = projection(&harness, layer);
@@ -1241,7 +1246,7 @@ pub(crate) mod tests {
         harness.state_mut().run("layer.fill.projection", json!({"layer": layer.0, "projection": "uv"})).unwrap();
         harness.run_steps(2);
 
-        assert!(harness.query_by_label("Hide projection gizmos").is_none(), "no eye without a gizmo");
+        assert!(harness.query_by_label("Show projection gizmos").is_none(), "no eye without a gizmo");
     }
 
     #[test]
