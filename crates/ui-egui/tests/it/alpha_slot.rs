@@ -37,13 +37,21 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, role: Role, label: &str) {
     harness.run_steps(SLOT_CLICK_FRAMES);
 }
 
-/// The × of the slot showing `slot`: the Clear button on its row
-fn click_clear(harness: &mut Harness<'_, TextureCraftApp>, slot: &str) {
-    let row = harness.get_by_role_and_label(Role::ComboBox, slot).rect();
+/// The slot's face: its name is the picker's, the shown alpha is its value
+const SLOT: &str = "Alpha source";
+
+/// The alpha the slot shows
+fn slot_value(harness: &Harness<'_, TextureCraftApp>) -> Option<String> {
+    harness.get_by_role_and_label(Role::ComboBox, SLOT).accesskit_node().value().map(str::to_owned)
+}
+
+/// The × of the slot: the Clear button on its row
+fn click_clear(harness: &mut Harness<'_, TextureCraftApp>) {
+    let row = harness.get_by_role_and_label(Role::ComboBox, SLOT).rect();
     let clear = harness
         .query_all_by_role_and_label(Role::Button, "Clear")
         .find(|node| node.rect().y_range().intersects(row.y_range()))
-        .unwrap_or_else(|| panic!("no Clear on the {slot} slot"))
+        .unwrap_or_else(|| panic!("no Clear on the slot"))
         .rect();
     super::click_at(harness, clear.center());
     harness.run_steps(SLOT_CLICK_FRAMES);
@@ -63,18 +71,24 @@ fn click_shape(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
 #[test]
 fn the_slot_picks_a_shape_and_its_clear_goes_back_to_round() {
     let mut harness = app_with_brush(BrushSettings::default());
-    let row = harness.get_by_role_and_label(Role::ComboBox, "Round").rect();
+    let row = harness.get_by_role_and_label(Role::ComboBox, SLOT).rect();
+    assert_eq!(slot_value(&harness).as_deref(), Some("Round"));
     assert!(
         !harness.query_all_by_role_and_label(Role::Button, "Clear").any(|node| node.rect().y_range().intersects(row.y_range())),
         "the Round shape has nothing to clear back to"
     );
 
-    click(&mut harness, Role::ComboBox, "Round");
+    click(&mut harness, Role::ComboBox, SLOT);
     click_shape(&mut harness, "Star");
     assert_eq!(harness.state().session.tool.brush.alpha, BrushAlpha::Star);
-    assert!(harness.query_by_role_and_label(Role::ComboBox, "Star").is_some(), "the slot shows the picked shape");
+    assert_eq!(slot_value(&harness).as_deref(), Some("Star"), "the slot shows the picked shape");
+    let star_row = harness.get_by_role_and_label(Role::ComboBox, SLOT).rect();
+    assert!(
+        harness.query_all_by_role_and_label(Role::Button, "Clear").any(|node| node.rect().y_range().intersects(star_row.y_range())),
+        "a shape off Round offers its clear part"
+    );
 
-    click_clear(&mut harness, "Star");
+    click_clear(&mut harness);
     assert_eq!(harness.state().session.tool.brush.alpha, BrushAlpha::Round);
 }
 
@@ -84,14 +98,14 @@ fn the_picker_offers_the_library_alphas() {
     let alpha = &alphas::library()[0];
     let mut harness = app_with_brush(BrushSettings::default());
 
-    click(&mut harness, Role::ComboBox, "Round");
+    click(&mut harness, Role::ComboBox, SLOT);
     harness.event(egui::Event::Text(alpha.label.clone()));
     harness.run_steps(SLOT_CLICK_FRAMES);
     click(&mut harness, Role::ListBoxOption, &alpha.label);
 
     let brush = &harness.state().session.tool.brush;
     assert_eq!(brush.alpha_library.as_deref(), Some(alpha.id.as_str()));
-    assert!(harness.query_by_role_and_label(Role::ComboBox, &alpha.label).is_some(), "the slot shows the library alpha");
+    assert_eq!(slot_value(&harness).as_deref(), Some(alpha.label.as_str()), "the slot shows the library alpha");
 }
 
 #[test]
