@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
-use craft::theme::variant::Tone;
-use craft::ui::notices::{NoticeCenter, PostedNotice};
 use texturecraft_engine::composite_device::CompositeDevice;
+
+use crate::notices::Notices;
 
 type Device = Option<Arc<dyn CompositeDevice>>;
 
@@ -15,11 +15,11 @@ static DEVICE: RwLock<Option<Weak<dyn CompositeDevice>>> = RwLock::new(None);
 /// The preview GPU errors and notice texts told since the device was set
 static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// The window's notice center, which preview errors are posted to from any thread
-static NOTICES: Mutex<Option<NoticeCenter>> = Mutex::new(None);
+/// The window's notices, which preview errors are posted to from any thread
+static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
 
 /// Composite the next previews on `device`, and post their errors to `notices`
-pub(crate) fn set(device: Device, notices: &NoticeCenter) {
+pub(crate) fn set(device: Device, notices: &Notices) {
     *NOTICES.lock().unwrap_or_else(PoisonError::into_inner) = Some(notices.clone());
 
     let mut registered = DEVICE.write().unwrap_or_else(PoisonError::into_inner);
@@ -54,14 +54,12 @@ pub(crate) fn report_error(id: &str, error: &str) -> bool {
 
 /// Log a preview failure and post it as an error notice: no preview falls back to the CPU, so the user learns why it
 /// stays empty.
-// PLAN: chrome-w5's `post_once` (nothing while the same text is shown) is an app method; the center has no such rule,
-// so a repeated text is enqueued again. The center should dedupe against shown notices (chrome-w5).
 pub(crate) fn show_error(message: impl AsRef<str>) {
     let message = message.as_ref();
     let text = crate::i18n::trf("GPU error: {error}", &[("error", &message)]);
     log::error!("{message}");
     if let Some(notices) = NOTICES.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-        notices.enqueue(PostedNotice::new(text).tone(Tone::Bad));
+        notices.post_error(text);
     }
 }
 
@@ -99,7 +97,7 @@ mod tests {
         // PLAN: assumed `Notices::default()` and `Notices::shown(&self)` with `Debug` items (chrome-w5, L-44)
         let notices = crate::notices::Notices::default();
         // The device stays as it is: other tests install theirs
-        super::set(super::current(), notices.center());
+        super::set(super::current(), &notices);
         let ours = || format!("{:?}", notices.shown()).matches(MARKER).count();
 
         assert!(super::report_error("material:a", &format!("{MARKER}: adapter lost")));
@@ -124,14 +122,14 @@ mod tests {
         let mut told = Vec::new();
 
         for device in &devices {
-            super::set(Some(Arc::clone(device)), notices.center());
+            super::set(Some(Arc::clone(device)), &notices);
             let before = ours();
             let new = super::report_error("a layer thumbnail", &error);
             told.push(new && ours() > before);
 
             assert!(!super::report_error("another layer thumbnail", &error), "one device tells the same error once");
         }
-        super::set(previous, notices.center());
+        super::set(previous, &notices);
 
         assert!(told.iter().all(|told| *told), "each device tells its error with a notice: {told:?}");
     }

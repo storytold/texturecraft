@@ -6,6 +6,8 @@
 //! action) from the post until its toast ends, so `ui.inspect` and the in-crate tests read the notices with
 //! [`Notices::shown`] whether the center has delivered them yet or not.
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use craft::theme::variant::Tone;
 use craft::ui::notices::{NoticeCenter, NoticeEnd, NoticeId, PostedNotice};
 use craft::ui::runtime::toast::ToastId;
@@ -88,11 +90,12 @@ struct Follow {
     withdrawn: bool,
 }
 
-/// The notice center and the posts the app follows.
-#[derive(Debug, Default)]
+/// The notice center and the posts the app follows. A clone posts to the same center and follow list, so a worker
+/// thread's post (a preview's GPU error) is read back like the app's own.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Notices {
     center: NoticeCenter,
-    follow: Vec<Follow>,
+    follow: Arc<Mutex<Vec<Follow>>>,
 }
 
 impl Notices {
@@ -108,16 +111,25 @@ impl Notices {
 
     /// Every notice posted and not ended or withdrawn, oldest first, delivered or still queued.
     pub(crate) fn shown(&self) -> Vec<Shown> {
-        self.follow.iter().filter(|entry| !entry.withdrawn).map(|entry| Shown { text: entry.text.clone(), error: entry.error }).collect()
+        self.follow().iter().filter(|entry| !entry.withdrawn).map(|entry| Shown { text: entry.text.clone(), error: entry.error }).collect()
     }
 
-    fn post(&mut self, text: String, error: bool, sticky: bool, action: Option<ToastAction>) -> NoticeId {
+    /// A failure notice, from any thread.
+    pub(crate) fn post_error(&self, text: impl Into<String>) {
+        self.post(text.into(), true, false, None);
+    }
+
+    fn follow(&self) -> MutexGuard<'_, Vec<Follow>> {
+        self.follow.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn post(&self, text: String, error: bool, sticky: bool, action: Option<ToastAction>) -> NoticeId {
         // Plain notices hide after 3 s and failures after 6 s, as the old toasts did.
         self.post_for(text, error, sticky, action, if error { ERROR_SECONDS } else { NOTICE_SECONDS })
     }
 
     /// Posts a notice that hides after `seconds` unless it is sticky.
-    fn post_for(&mut self, text: String, error: bool, sticky: bool, action: Option<ToastAction>, seconds: f32) -> NoticeId {
+    fn post_for(&self, text: String, error: bool, sticky: bool, action: Option<ToastAction>, seconds: f32) -> NoticeId {
         // PLAN: assumed `PostedNotice::timeout(Option<f32>)` (L-146, chrome-w1 adds it); the center hands it to the card.
         let mut notice = PostedNotice::new(text.clone()).tone(if error { Tone::Bad } else { Tone::Accent }).timeout(Some(seconds));
         if sticky {
@@ -127,7 +139,7 @@ impl Notices {
             notice = notice.action(tr(action.label()).to_string());
         }
         let id = self.center.enqueue(notice);
-        self.follow.push(Follow { notice: id, toast: None, action, text, error, withdrawn: false });
+        self.follow().push(Follow { notice: id, toast: None, action, text, error, withdrawn: false });
         id
     }
 }
@@ -156,7 +168,7 @@ impl TextureCraftApp {
     /// Posts the notice unless one with the same text is still up.
     pub(crate) fn post_once(&mut self, text: impl Into<String>, error: bool) {
         let text = text.into();
-        if self.notices.follow.iter().any(|entry| !entry.withdrawn && entry.text == text) {
+        if self.notices.follow().iter().any(|entry| !entry.withdrawn && entry.text == text) {
             return;
         }
         self.notices.post(text, error, false, None);
@@ -165,7 +177,7 @@ impl TextureCraftApp {
     /// Takes back every notice showing `text`; its toast goes at the next [`show`], also when it was not delivered
     /// yet.
     pub(crate) fn withdraw(&mut self, text: &str) {
-        for entry in self.notices.follow.iter_mut().filter(|entry| entry.text == text) {
+        for entry in self.notices.follow().iter_mut().filter(|entry| entry.text == text) {
             entry.withdrawn = true;
         }
     }
@@ -177,7 +189,8 @@ impl TextureCraftApp {
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let output = app.notices.center.clone().show(ui);
     let ctx = ui.ctx().clone();
-    let Notices { center, follow } = &mut app.notices;
+    let center = &app.notices.center;
+    let mut follow = app.notices.follow();
 
     for (notice, toast) in output.delivered {
         if let Some(entry) = follow.iter_mut().find(|entry| entry.notice == notice) {
@@ -206,6 +219,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             taken.push(action);
         }
     }
+    drop(follow);
     for action in taken {
         action.run(app);
     }
