@@ -39,9 +39,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     let scheme = uv_view::uv_zoom_scheme(atlas, rect, pixels_per_point);
     let mut view = app.ui.uv_view.into_view(rect, atlas);
 
-    // The chords keep their drag between passes; the app holds them while the canvas borrows the app for its tool
-    // PLAN: assumed `TextureCraftApp.uv_view_chords: uv_view::UvViewChords` (hub-lib, in place of `uv_rotation_snap`).
-    let mut chords = std::mem::take(&mut app.uv_view_chords);
+    // The chords keep their drag between passes in the viewport tool's held state; they are taken out while the canvas
+    // borrows the app for its tool
+    let mut chords = std::mem::take(&mut app.viewport_tool.uv_chords);
     chords.speeds(app.ui.prefs.orbit_scale(), app.ui.prefs.drag_zoom_scale());
 
     // The old 2D view zoomed with the plain wheel and let the texture leave the pane
@@ -111,7 +111,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
             )
         },
     );
-    app.uv_view_chords = chords;
+    app.viewport_tool.uv_chords = chords;
     if let Some(moved) = tool_view {
         view = moved;
     }

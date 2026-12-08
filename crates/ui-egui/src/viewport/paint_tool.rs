@@ -68,6 +68,8 @@ pub(crate) struct ViewportToolState {
     pub(crate) bake: BakeStroke,
     /// The path tool's point drag.
     pub(crate) path: PathToolDrag,
+    /// The 2D view's Alt chords and their drag, which the canvas runs in place of this tool while Alt is held.
+    pub(crate) uv_chords: crate::uv_view::UvViewChords,
     /// The pointer at the previous sample of the gesture: a navigation drag moves by the travel since it.
     last: Option<Pos2>,
     /// The layer label last announced while R was held.
