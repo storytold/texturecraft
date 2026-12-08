@@ -403,11 +403,12 @@ fn settings_general_has_a_working_background_color_with_two_eyedroppers() {
     let [_, bottom] = h.state().ui.prefs.background;
 
     // A colour picked from the screen for the top side lands in the draft, applies with OK, and only to its own side
-    let top = [0.5, 0.2, 0.1];
+    // The screen gives an sRGB sample; the draft holds its linear value
+    let sample = craft::theme::Srgba::rgb(0.5, 0.2, 0.1);
+    let top = sample.to_linear_rgb();
     h.get_by_role_and_label(Role::Button, "Pick the Top background Color from the Screen").click();
     h.run_steps(2);
-    // PLAN: assumed `ScreenPick::answer(owner, linear)` as the headless stand-in for the OS pick (ct.C36)
-    h.state_mut().screen_pick.answer(("settings_background", 0), top);
+    h.state_mut().screen_pick.answer(("settings_background", 0), sample);
     h.run_steps(3);
     assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.background[0], top, "the picked colour is in the draft");
     assert_ne!(h.state().ui.prefs.background[0], top, "the colour waits for OK");
