@@ -26,7 +26,6 @@ use super::path_overlay::{PathTool, PathToolDrag, PathView};
 use super::stencil::StencilDrag;
 use crate::TextureCraftApp;
 use crate::bake_mode::{BakePaintTool, BakeStroke};
-use crate::generator_point_pick::GeneratorPointPick;
 use crate::i18n::tr;
 use crate::id_color_pick::IdColorPick;
 use crate::paint_release::AfterPaintCommit;
@@ -362,13 +361,12 @@ fn pick(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&CanvasView>
         return Some(ToolAction::Done);
     }
 
-    // PLAN: pp.A15 lists `toggle` and `end_when_stale`; this reads the sheet's `GeneratorPointPick::armed_on(app)` and `set(app, None)` (properties-w14).
-    if let Some(point_pick) = GeneratorPointPick::armed_on(app) {
+    if let Some(point_pick) = app.generator_point_pick {
         let params = json!({"effect": point_pick.effect, "point": point_pick.point, "x": pixel.x, "y": pixel.y, "viewport": [viewport.x, viewport.y]});
 
         // A click off the mesh keeps it armed for the next
         if app.run("effect.generator.pickPoint", params).is_some() {
-            GeneratorPointPick::set(app, None);
+            app.generator_point_pick = None;
         }
         return Some(ToolAction::Done);
     }
@@ -813,7 +811,7 @@ impl CanvasTool for ViewportTool<'_> {
         }
 
         if target == ViewTarget::Scene {
-            if app.picking_focus_distance || GeneratorPointPick::armed_on(app).is_some() {
+            if app.picking_focus_distance || app.generator_point_pick.is_some() {
                 return Cursor::System(CursorIcon::Crosshair);
             }
             if app.picking_symmetry_plane {
