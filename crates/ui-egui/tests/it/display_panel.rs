@@ -27,7 +27,7 @@ fn display_picks_the_tone_mapping_from_a_dropdown() {
     harness.state_mut().ui.dock.focus(Panel::Display);
     harness.run_steps(STARTUP_FRAMES);
 
-    let tone_mapping = harness.get_all_by_role(Role::ComboBox).find(|combo| combo.accesskit_node().value().as_deref() == Some("ACES filmic"));
-    assert!(tone_mapping.is_some(), "the tone mapping is a dropdown showing ACES filmic");
+    let tone_mapping = harness.get_by_role_and_label(Role::ComboBox, "Tone mapping");
+    assert_eq!(tone_mapping.accesskit_node().value().as_deref(), Some("ACES filmic"), "the tone mapping is a dropdown showing ACES filmic");
     assert!(harness.query_by_label("Ambient occlusion intensity").is_none(), "the AO intensity is in Shader Settings");
 }
