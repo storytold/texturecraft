@@ -65,13 +65,37 @@ pub(crate) fn show_error(message: impl AsRef<str>) {
     }
 }
 
+/// The preview device and the errors told are process-wide: the tests that change either run one at a time
+#[cfg(test)]
+pub(crate) static TEST_DEVICE_LOCK: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, PoisonError};
+
+    use texturecraft_engine::compose::{DisplayKind, ThumbImage, ThumbOutput};
+    use texturecraft_engine::composite_device::{CompositeDevice, CompositeJob, DisplayMaps};
+    use texturecraft_engine::gpu_failure::GpuFailure;
+
     const MARKER: &str = "assets-w6 preview test";
+
+    /// A device the tests install; it never composites.
+    struct TestDevice;
+
+    impl CompositeDevice for TestDevice {
+        fn display_maps(&self, _: &CompositeJob, _: &[DisplayKind]) -> Result<DisplayMaps, GpuFailure> {
+            Err(GpuFailure::Device("test preview device".into()))
+        }
+
+        fn thumbnail(&self, _: &CompositeJob, _: ThumbOutput) -> Result<ThumbImage, GpuFailure> {
+            Err(GpuFailure::Device("test preview device".into()))
+        }
+    }
 
     /// One GPU error from several previews is one notice; another error is another
     #[test]
     fn a_preview_gpu_error_reaches_the_ui() {
+        let _only = super::TEST_DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         // PLAN: assumed `Notices::default()` and `Notices::shown(&self)` with `Debug` items (chrome-w5, L-44)
         let notices = crate::notices::Notices::default();
         // The device stays as it is: other tests install theirs
@@ -85,5 +109,30 @@ mod tests {
         assert!(super::report_error("material:b", &format!("{MARKER}: out of memory")));
 
         assert!(first > 0 && ours() > first, "another error is another notice");
+    }
+
+    /// A GPU error already told for one device is told again once the app switches devices (the
+    /// layer pictures render on the new device and fail the same way); each device tells it once
+    #[test]
+    fn a_device_change_reports_the_same_error_again() {
+        let _only = super::TEST_DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let notices = crate::notices::Notices::default();
+        let previous = super::current();
+        let error = format!("{MARKER}: the device was lost");
+        let ours = || format!("{:?}", notices.shown()).matches(MARKER).count();
+        let devices: [Arc<dyn CompositeDevice>; 2] = [Arc::new(TestDevice), Arc::new(TestDevice)];
+        let mut told = Vec::new();
+
+        for device in &devices {
+            super::set(Some(Arc::clone(device)), notices.center());
+            let before = ours();
+            let new = super::report_error("a layer thumbnail", &error);
+            told.push(new && ours() > before);
+
+            assert!(!super::report_error("another layer thumbnail", &error), "one device tells the same error once");
+        }
+        super::set(previous, notices.center());
+
+        assert!(told.iter().all(|told| *told), "each device tells its error with a notice: {told:?}");
     }
 }

@@ -130,3 +130,36 @@ pub(crate) fn picture(app: &TextureCraftApp, ctx: &Context, key: LayerThumb<Laye
     let request = ThumbRequest::for_cell(side, ctx.pixels_per_point());
     app.layer_thumbs.state(ctx, &LayerPictures::new(app), &key, &request, Priority::VISIBLE).shown()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft::host::queue::Cancel;
+    use craft::layers::ui::thumbs::ThumbContents;
+    use serde_json::json;
+    use texturecraft_engine::core::{Channel, LayerId};
+
+    /// A picture asked for just before the snapshot is replaced still arrives: the replacement
+    /// (a stroke on another layer) leaves the picture's revision as it was, so the panel never asks
+    /// for it again, and the request already made has to deliver it.
+    #[test]
+    fn a_late_request_survives_replacing_its_snapshot() {
+        let mut harness = crate::frame_gizmo::tests::ball_app(false);
+        let lower = harness.state().session.selected_layer().unwrap();
+        let upper = LayerId(harness.state_mut().run("layer.add.paint", json!({})).unwrap()["layer"].as_u64().unwrap());
+        let app = harness.state_mut();
+        app.layers_view.snapshots.refresh(&app.session, 1_000.0, None);
+        let key = LayerThumb::pixels(LayerKey(lower), ThumbContents::EntireDocument);
+        let request = ThumbRequest::for_cell(32.0, 1.0);
+        let revision = LayerPictures::new(app).revision(&key, &request);
+        let ThumbRender::Later(job) = LayerPictures::new(app).render(&key, &request) else { panic!("a layer picture renders as a job") };
+
+        // The job waits in the queue while the upper layer is painted and the snapshot replaced
+        app.session.doc.pixels.layer_mut(upper, Channel::BaseColor, (128, 128)).set(0, 0, &[1, 0, 0, u16::MAX]);
+        app.session.revision += 1;
+        app.layers_view.snapshots.refresh(&app.session, 2_000.0, None);
+
+        assert_eq!(LayerPictures::new(app).revision(&key, &request).get(), revision.get(), "a stroke on the upper layer keeps the lower picture");
+        assert!(matches!(job(&Cancel::new()), Ok(_)), "the request made before the replacement delivers the lower layer's picture");
+    }
+}
