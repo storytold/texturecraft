@@ -10,7 +10,9 @@ use texturecraft_ui_egui::TextureCraftApp;
 use crate::filter_support::click_at;
 use crate::{BAKE_RESOLUTION, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
 
-/// The app `window` big with a new fill layer (`settings` given to layer.add.fill, then projected as `projection`) selected in Properties, `tab` clicked, and the layer's id
+/// The app `window` big with a new fill layer (`settings` given to layer.add.fill, then projected as `projection`) selected in Properties, the jump tab `tab` clicked, and the layer's id
+///
+/// The Properties strip's jump tabs are `Role::Tab` nodes named by their section's title, so `tab` is that title ("Material", "Fill", "Symmetry")
 pub(crate) fn fill_app(settings: Value, projection: Option<&str>, tab: Option<&str>, window: egui::Vec2) -> (Harness<'static, TextureCraftApp>, LayerId) {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &settings).unwrap();
