@@ -396,7 +396,8 @@ fn settings_general_has_a_working_background_color_with_two_eyedroppers() {
 
     for side in ["Top background", "Bottom background"] {
         assert!(h.query_by_label(side).is_some(), "the {side} well is on the General page");
-        let eyedropper = h.get_by_role_and_label(Role::Button, &format!("Pick the {side} Color from the Screen"));
+        let name = format!("Pick the {side} Color from the Screen");
+        let eyedropper = h.get_by_role_and_label(Role::Button, &name);
         assert!(!eyedropper.accesskit_node().is_disabled(), "the {side} eyedropper works");
     }
     assert_eq!(h.state().ui.prefs.background, Prefs::default().background, "a first run shows the default background");
