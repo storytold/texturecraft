@@ -767,7 +767,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "dialogs": craft_automation::dialogs::inspect(&app.framework_dialogs),
                 "dock": dock_state(app),
                 "widgets": widgets,
-                "render": {"samples": app.render.samples, "maxSamples": app.ui.render.max_samples, "gpu": app.render.gpu.is_some()},
+                "render": {"samples": app.render.samples(), "maxSamples": app.ui.render.max_samples, "gpu": app.render.on_gpu()},
                 "agents": agents_state(app),
                 "shaderCompile": crate::shader_compile_notice::current(app),
             }))
