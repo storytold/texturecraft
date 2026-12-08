@@ -158,8 +158,16 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if let Some(viewport) = native {
         let title = tr("Settings");
         let mut escape = false;
-        // A modal settings window is neither minimised nor zoomed, as the platform's own settings windows.
-        let window = crate::os_window::builder().with_title(title).with_inner_size(size).with_minimize_button(false).with_maximize_button(false);
+        // A modal settings window is neither minimised nor zoomed, as the platform's own settings windows;
+        // its width fits the pages, so it resizes only in height (the pages scroll).
+        let window = crate::os_window::builder()
+            .with_title(title)
+            .with_inner_size(size)
+            .with_min_inner_size(vec2(size.x, WINDOW_CHROME_HEIGHT_POINTS))
+            // A finite height taller than any screen: egui-winit drops a non-finite maximum when it updates the window.
+            .with_max_inner_size(vec2(size.x, 10_000.0))
+            .with_minimize_button(false)
+            .with_maximize_button(false);
         ctx.show_viewport_immediate(viewport, window, |ui, _| {
             if opening {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
