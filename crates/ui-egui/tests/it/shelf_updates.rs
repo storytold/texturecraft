@@ -134,9 +134,8 @@ fn a_file_that_fails_to_read_is_reported_again_in_the_next_project() {
 
         pass_a_minute(&mut harness);
 
-        // PLAN: assumed `notices(h: &Harness<TextureCraftApp>) -> Vec<(bool, String)>` (error flag, text) in `tests/it/main.rs` (hub-state)
         let prefix = format!("{name}:");
-        reported.push(super::notices(&harness).iter().filter(|(error, text)| *error && text.starts_with(&prefix)).count());
+        reported.push(super::notices(&harness).iter().filter(|(text, error)| *error && text.starts_with(&prefix)).count());
     }
 
     assert_eq!(reported, [1; 3], "each project says once that its file can't be read");

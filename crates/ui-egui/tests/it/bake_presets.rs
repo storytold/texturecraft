@@ -148,10 +148,10 @@ fn a_finished_bake_toasts_maps_and_time_and_logs_them() {
     run_to_the_end(&mut harness);
 
     harness.run_steps(2);
-    // PLAN: assumed `notices(&Harness<TextureCraftApp>) -> Vec<String>` of the shown notices' texts (hub-state, tests/it/main.rs)
     let shown = super::notices(&harness);
-    let text = shown.last().expect("a summary notice");
+    let (text, error) = shown.last().expect("a summary notice");
     assert!(text.contains("Baked") && text.contains('1'), "{text}");
+    assert!(!error, "the summary of a bake that went well is no error notice");
     assert!(harness.query_by_label("Open Log").is_none(), "a bake that went well is no error");
     assert!(harness.state().session.log.last().unwrap().starts_with("Bake finished: 1 maps in "));
 }
@@ -179,7 +179,7 @@ fn a_partial_bake_does_not_count_preserved_unchecked_maps() {
 
     harness.run_steps(2);
     let shown = super::notices(&harness);
-    let text = shown.last().expect("a summary notice");
+    let (text, _) = shown.last().expect("a summary notice");
     let total = harness.state().session.baked(0).unwrap().maps.len();
     assert_eq!(total, 2, "the unchecked normal survives the bake");
     let counted = text.split(|c: char| !c.is_ascii_digit()).find_map(|part| part.parse::<usize>().ok()).expect("the notice counts the maps");
@@ -199,7 +199,8 @@ fn a_failed_set_makes_an_error_toast_that_points_to_the_log() {
 
     harness.run_steps(2);
     let shown = super::notices(&harness);
-    let text = shown.last().expect("a summary notice");
+    let (text, error) = shown.last().expect("a summary notice");
+    assert!(*error, "a failed set makes an error notice");
     assert!(text.contains("1 failed"), "{text}");
     harness.get_by_label("Open Log");
     let log = &harness.state().session.log;
