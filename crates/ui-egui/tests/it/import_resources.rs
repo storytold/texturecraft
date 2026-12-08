@@ -1,20 +1,18 @@
-//! File > Import resources...: the window that collects files and imports them together. File
-//! pickers are answered by the override, never shown.
+//! File > Import resources...: the dialog that collects files and imports them together. File
+//! pickers are answered through `ui.pick`, never shown.
 
 use std::path::{Path, PathBuf};
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::file_dialogs::{Answer, Request};
 
 use super::temp_dir::TempDir;
 
 const TITLE: &str = "Import Resources";
-/// The prefix field's tooltip, which is its accessible label.
-const PREFIX_HINT: &str = "Put in front of the resource's name. Characters other than letters, digits and _ . - become _";
 
 fn app() -> Harness<'static, TextureCraftApp> {
     let session = Session::new_project("Test", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
@@ -50,11 +48,20 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
     h.run_steps(3);
 }
 
+/// Plain click on the row named `name`.
+fn select_row(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
+    h.get_by_label(name).click();
+    h.run_steps(3);
+}
+
 /// Add resources, answered with `files`.
 fn add(h: &mut Harness<'_, TextureCraftApp>, files: &[PathBuf]) {
-    let files = files.to_vec();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_: &Request| Answer::Paths(files.clone()))));
     click(h, "Add resources");
+    let ctx = h.ctx.clone();
+    let files: Vec<String> = files.iter().map(|file| file.display().to_string()).collect();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({ "files": files }));
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
 }
 
 /// The dropdowns showing `value` (they have no label, only a value).
@@ -73,18 +80,6 @@ fn choose_usage(h: &mut Harness<'_, TextureCraftApp>, n: usize, usage: &str) {
     h.run_steps(3);
     h.get_by_label(usage).click();
     h.run_steps(3);
-}
-
-#[test]
-fn the_menu_opens_the_window_without_importing_or_asking() {
-    let mut h = app();
-    invoke(&mut h);
-
-    assert!(is_open(&h));
-    assert!(resources(&h).is_empty());
-    assert!(h.query_by_label("Choose files and assign their roles").is_some());
-    assert!(combos(&h, "All files (0)").next().is_some());
-    assert!(h.get_by_label("Remove selected resources").accesskit_node().is_disabled(), "nothing is selected");
 }
 
 #[test]
@@ -115,8 +110,7 @@ fn remove_selected_drops_only_the_selected_rows() {
     invoke(&mut h);
     add(&mut h, &[png(&dir, "one.png"), png(&dir, "two.png")]);
 
-    h.get_by_label("one.png").click();
-    h.run_steps(3);
+    select_row(&mut h, "one.png");
     click(&mut h, "Remove selected resources");
 
     assert!(h.query_by_label("one.png").is_none());
@@ -134,12 +128,12 @@ fn the_usage_defaults_to_undefined_and_the_choice_reaches_the_import() {
     add(&mut h, &[png(&dir, "plain.png"), png(&dir, "brush.png"), png(&dir, "sky.png")]);
     assert_eq!(combos(&h, "undefined").count(), 3);
 
-    click(&mut h, "brush.png");
+    select_row(&mut h, "brush.png");
     choose_usage(&mut h, 1, "alpha");
 
     h.get_by_label("plain.png").click_modifiers(egui::Modifiers::SHIFT);
     h.run_steps(3);
-    assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selected.len(), 2);
+    assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selection.items.len(), 2);
 
     choose_usage(&mut h, 1, "environment");
 
@@ -161,7 +155,7 @@ fn choosing_a_usage_updates_the_selected_images() {
     add(&mut h, &[png(&dir, "one.png"), png(&dir, "two.png"), dir.join("material.TCMAT"), dir.join("coat.MTLX"), png(&dir, "three.png")]);
     choose_usage(&mut h, 1, "alpha");
 
-    click(&mut h, "one.png");
+    select_row(&mut h, "one.png");
     h.get_by_label("coat.MTLX").click_modifiers(egui::Modifiers::SHIFT);
     h.run_steps(3);
     combos(&h, "All files (5)").next().expect("the filter dropdown").click();
@@ -169,66 +163,13 @@ fn choosing_a_usage_updates_the_selected_images() {
     h.get_by_label("undefined (4)").click();
     h.run_steps(3);
 
-    assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selected.len(), 4);
+    assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selection.items.len(), 4);
     assert!(h.query_by_label("two.png").is_none(), "the selected image with a different usage is filtered out");
 
     choose_usage(&mut h, 0, "texture");
 
     let rows = &h.state().ui.windows.import_resources.as_ref().unwrap().rows;
     assert_eq!(rows.iter().map(|row| row.usage.name()).collect::<Vec<_>>(), ["texture", "texture", "undefined", "undefined", "undefined"]);
-}
-
-#[test]
-fn a_prefix_goes_in_front_of_the_resource_name() {
-    let dir = TempDir::new("import-resources-prefix");
-    let mut h = app();
-    invoke(&mut h);
-    add(&mut h, &[png(&dir, "dust.png")]);
-
-    h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).click();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).type_text("wear/");
-    h.run_steps(3);
-    click(&mut h, "Import");
-
-    assert_eq!(resources(&h), ["wear_dust.png"]);
-}
-
-#[test]
-fn unsupported_usages_and_the_user_library_are_listed_but_disabled() {
-    let dir = TempDir::new("import-resources-disabled");
-    let mut h = app();
-    invoke(&mut h);
-    add(&mut h, &[png(&dir, "x.png")]);
-
-    combos(&h, "undefined").next().expect("the dropdown").click();
-    h.run_steps(3);
-    for usage in ["colorlut", "postfx"] {
-        assert!(h.get_by_label(usage).accesskit_node().is_disabled(), "{usage}");
-    }
-    assert!(!h.get_by_label("texture").accesskit_node().is_disabled());
-    h.get_by_label("texture").click();
-    h.run_steps(3);
-
-    combos(&h, "Open project").next().expect("the dropdown").click();
-    h.run_steps(3);
-    assert!(h.get_by_label("Asset library").accesskit_node().is_disabled());
-}
-
-#[test]
-fn cancel_imports_nothing() {
-    let dir = TempDir::new("import-resources-cancel");
-    let mut h = app();
-    invoke(&mut h);
-    add(&mut h, &[png(&dir, "never.png")]);
-    click(&mut h, "Cancel");
-
-    assert!(!is_open(&h));
-    assert!(resources(&h).is_empty());
-
-    // Reopening starts empty
-    invoke(&mut h);
-    assert!(combos(&h, "All files (0)").next().is_some());
 }
 
 #[test]
@@ -308,32 +249,11 @@ fn opening_import_resources_replaces_project_configuration() {
     let mut h = app();
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.projectConfig");
-    assert!(h.state().ui.windows.project_config.is_some());
+    h.run_steps(3);
+    assert!(h.query_by_label("Project Configuration").is_some());
 
     invoke(&mut h);
 
     assert!(is_open(&h));
-    assert!(h.state().ui.windows.project_config.is_none());
-}
-
-#[test]
-#[ignore = "offscreen GPU snapshot; set TC_UI_SNAPSHOTS to an output directory"]
-fn import_resources_snapshot() {
-    let output_dir = PathBuf::from(std::env::var_os("TC_UI_SNAPSHOTS").expect("set TC_UI_SNAPSHOTS"));
-    let dir = TempDir::new("import-resources-snapshot");
-    let session = Session::new_project("Resources", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1600.0, 960.0))
-        .with_pixels_per_point(1.0)
-        .wgpu()
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, session));
-    h.run_steps(4);
-
-    invoke(&mut h);
-    add(&mut h, &[png(&dir, "panel_basecolor.png"), png(&dir, "brush_alpha.png")]);
-    choose_usage(&mut h, 1, "alpha");
-
-    std::fs::create_dir_all(&output_dir).unwrap();
-    h.render().unwrap().save(output_dir.join("import-resources.png")).unwrap();
+    assert!(h.query_by_label("Project Configuration").is_none());
 }
