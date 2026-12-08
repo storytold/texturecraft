@@ -10,7 +10,7 @@ use craft_behavior::{ColumnKey, ColumnWidth, keyed};
 use craft_host::PickRequest;
 use craft_theme::variant::Tone;
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, ColumnSpec, Entry, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::Text;
 use craft_ui::layout_components::Row;
@@ -195,7 +195,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     }
     window.checked_at = Some(at);
 
-    let mut open = true;
+    let mut window_open = true;
     let mut refresh = false;
     let action: Cell<Option<RowAction>> = Cell::new(None);
     let any_outdated = window.rows.iter().any(|row| row.status == ResourceStatus::Outdated);
@@ -210,7 +210,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let mut status_at = window.status_filter.map_or(0, |status| 1 + ResourceStatus::ALL.iter().position(|held| *held == status).unwrap_or(0));
 
     let output = Dialog::new(tr("Resources Updater"))
-        .opened(Bind::bound(&mut open))
+        .opened(Bind::bound(&mut window_open))
         .modeless()
         .resizable(true)
         .buttons([FooterButton::new(tr("Update All"), DialogRole::Accept)
@@ -321,7 +321,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         });
 
     let update_all = output.picked == Some(0);
-    if output.closed.is_some() || !open {
+    if output.closed.is_some() || !window_open {
         return;
     }
     app.ui.windows.resources_updater = Some(window);
