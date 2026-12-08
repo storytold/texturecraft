@@ -11,33 +11,33 @@ use craft_ui::patterns::presets::PresetState;
 use serde::{Deserialize, Serialize};
 use texturecraft_engine::core::{BakedMap, Channel, ChannelBlend, NormalFormat};
 
-use crate::fill_panel::FillKey;
-use crate::levels_display::LevelsDisplay;
-use crate::uv_view::{LegacyUvView, SavedUvView};
 use crate::docking::Dock;
+use crate::fill_panel::FillKey;
 use crate::keymap::Keymap;
+use crate::levels_display::LevelsDisplay;
 use crate::saved_search::SavedSearch;
 use crate::shelf_custom_preview::ShelfCustomPreview;
 use crate::shelf_favorite::ShelfFavorite;
 use crate::shelf_panes::ShelfPanes;
 use crate::shelf_view::ShelfView;
+use crate::uv_view::{LegacyUvView, SavedUvView};
 
 mod import_resources;
 mod import_row;
+mod layer_picker;
 mod library_location;
 mod project_config;
 mod resource_usage;
 mod resources_updater;
 mod texture_set_view;
-mod layer_picker;
 pub use import_resources::ImportResources;
-pub(crate) use layer_picker::LayerPicker;
-pub use texture_set_view::TextureSetView;
 pub use import_row::ImportRow;
+pub(crate) use layer_picker::LayerPicker;
 pub use library_location::LibraryLocation;
 pub use project_config::ProjectConfig;
 pub use resource_usage::ResourceUsage;
 pub use resources_updater::ResourcesUpdater;
+pub use texture_set_view::TextureSetView;
 
 mod console_line;
 mod export_job;
@@ -525,9 +525,10 @@ pub struct ExportUi {
     /// Output templates tab: for each map of `draft`, the id its card is keyed by, moved with the map.
     #[serde(skip)]
     pub draft_ids: Vec<u64>,
-    /// LIST OF EXPORTS: the console's width, set by dragging the strip at its left edge.
-    #[serde(skip, default = "default_console_width")]
-    pub console_width: f32,
+    /// LIST OF EXPORTS: the console's width, set by dragging the strip at its left edge; `None`
+    /// until dragged (and after a reset), when the console takes its least width.
+    #[serde(skip)]
+    pub console_width: Option<f32>,
     /// LIST OF EXPORTS: the selected texture sets' plans, as the last start planned them.
     #[serde(skip)]
     pub plans: Vec<ExportSetPlan>,
@@ -581,7 +582,7 @@ impl Default for ExportUi {
             draft_base: None,
             draft_split: Vec::new(),
             draft_ids: Vec::new(),
-            console_width: default_console_width(),
+            console_width: None,
             plans: Vec::new(),
             folded_sets: BTreeSet::new(),
             pending_drop: None,
@@ -593,7 +594,6 @@ impl Default for ExportUi {
         }
     }
 }
-
 
 fn default_export_dir() -> String {
     #[cfg(not(target_arch = "wasm32"))]
