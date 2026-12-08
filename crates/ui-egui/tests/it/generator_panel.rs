@@ -354,7 +354,7 @@ fn a_point_pick_waits_for_the_view_until_escape() {
     click_live(&mut harness, Role::Button, end);
     assert!(is_on(&harness, Role::Button, end), "armed: the next click in the view sets the end");
     assert!(!is_on(&harness, Role::Button, start), "only the point picked waits");
-    assert!(harness.state().generator_point_pick.is_some(), "the pick is the app's");
+    assert!(harness.state().generator_point_pick_armed(), "the pick is the app's");
 
     click_live(&mut harness, Role::Button, start);
     assert!(is_on(&harness, Role::Button, start) && !is_on(&harness, Role::Button, end), "arming the start hands the wait over");
@@ -362,7 +362,7 @@ fn a_point_pick_waits_for_the_view_until_escape() {
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
     assert!(!is_on(&harness, Role::Button, start), "Esc cancels the pick");
-    assert!(harness.state().generator_point_pick.is_none(), "Esc drops the app's pick");
+    assert!(!harness.state().generator_point_pick_armed(), "Esc drops the app's pick");
 
     // Selecting something else drops the pick: coming back finds it disarmed
     click_live(&mut harness, Role::Button, end);

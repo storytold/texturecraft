@@ -17,7 +17,7 @@ fn app_with_invert() -> (Harness<'static, TextureCraftApp>, LayerId) {
 
 /// The filter effect whose picker is open, if any
 fn open_picker_of(harness: &Harness<'_, TextureCraftApp>) -> Option<u64> {
-    harness.state().ui.filter_picker
+    harness.state().ui.filter_picker()
 }
 
 /// Clicks the filter card of effect `effect`, which opens its picker

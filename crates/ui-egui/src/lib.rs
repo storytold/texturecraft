@@ -472,7 +472,7 @@ pub struct TextureCraftApp {
     /// The fill whose Move on model pad is held down: dragging slides its projection, Shift or the right button turns it, the wheel scales it
     pub moving_on_model: Option<move_hold::MoveHold>,
     /// The Properties popup a right click in a view opens.
-    pub(crate) properties_popup: properties_popup::PropertiesPopup,
+    pub properties_popup: properties_popup::PropertiesPopup,
     /// The generator whose point the next click on the model places.
     pub(crate) generator_point_pick: Option<generator_point_pick::GeneratorPointPick>,
     /// The layers under an R + click in the 3D view to pick one from
@@ -495,7 +495,7 @@ pub struct TextureCraftApp {
     /// The 3D view canvas's id, for the gizmo host's press checks (L-146 #48).
     pub(crate) scene_canvas: Option<egui::Id>,
     /// The one eyedropper pick: on the model, or outside the app on the screen.
-    pub(crate) screen_pick: craft::color_ui::ui::ScreenPick,
+    pub screen_pick: craft::color_ui::ui::ScreenPick,
     /// The space every colour picker's channel rows show and edit in.
     pub(crate) picker_space: craft::color_ui::ui::ShownSpace,
     /// The colour model every colour picker shows.
@@ -900,6 +900,11 @@ impl TextureCraftApp {
             self.session.log.warn("UI", warning.clone());
             self.toast_sticky(warning);
         }
+    }
+
+    /// Whether a generator's point waits for the next click on the model.
+    pub fn generator_point_pick_armed(&self) -> bool {
+        self.generator_point_pick.is_some()
     }
 
     /// The texture sets a bake covers: the one filter the Bake button, `ui.bake.start` and the warnings share.

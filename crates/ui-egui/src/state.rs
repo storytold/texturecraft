@@ -876,6 +876,11 @@ pub struct UiState {
 }
 
 impl UiState {
+    /// The filter effect whose filter picker is open.
+    pub fn filter_picker(&self) -> Option<u64> {
+        self.filter_picker
+    }
+
     /// Keep recent-file history to its limit, including values supplied through automation or old settings.
     pub(crate) fn trim_recent(&mut self) {
         self.recent.truncate(usize::from(self.prefs.recent_projects_limit));
