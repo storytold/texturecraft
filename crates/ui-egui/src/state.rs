@@ -522,16 +522,12 @@ pub struct ExportUi {
     /// channel swatches (R+G+B) instead of one RGB swatch.
     #[serde(skip)]
     pub draft_split: Vec<bool>,
-    /// LIST OF EXPORTS: the console's width once the strip at its left edge is dragged; `None` keeps the window's
-    /// opening width.
+    /// Output templates tab: for each map of `draft`, the id its card is keyed by, moved with the map.
     #[serde(skip)]
-    pub console_width: Option<f32>,
-    /// LIST OF EXPORTS: what each texture set's export writes, as the list shows it.
-    #[serde(skip)]
-    pub plans: Vec<ExportSetPlan>,
-    /// LIST OF EXPORTS: the texture sets whose files are folded, by name.
-    #[serde(skip)]
-    pub folded_sets: BTreeSet<String>,
+    pub draft_ids: Vec<u64>,
+    /// LIST OF EXPORTS: the console's width, set by dragging the strip at its left edge.
+    #[serde(skip, default = "default_console_width")]
+    pub console_width: f32,
     /// Output templates tab: a map dropped on an output channel, waiting for the source channel
     /// ("Which part of <map>?").
     #[serde(skip)]
@@ -578,9 +574,8 @@ impl Default for ExportUi {
             draft_maps: Vec::new(),
             draft_base: None,
             draft_split: Vec::new(),
-            console_width: None,
-            plans: Vec::new(),
-            folded_sets: BTreeSet::new(),
+            draft_ids: Vec::new(),
+            console_width: default_console_width(),
             pending_drop: None,
             ask: None,
             opened_with: None,
