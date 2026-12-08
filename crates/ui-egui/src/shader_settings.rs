@@ -7,8 +7,7 @@ use craft::behavior::IconId;
 use craft::color_ui::ui::ColorPopoverKind;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-// PLAN: assumed `BodyLayout` and `RowAlign` exported from `craft::ui::contract`
-use craft::ui::contract::{Bind, BodyLayout, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::form::{Field, FieldDecimals, SliderField};
 use craft::ui::layout_components::Row;
 use craft::ui::patterns::presets::{PickerField, PresetPicker, PresetRow, PresetSource};
@@ -63,14 +62,14 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     );
 }
 
-/// The words a control that cannot work shows as its reason
-fn unavailable() -> &'static str {
-    tr(NOT_AVAILABLE)
+/// The tooltip of a control that cannot work: it gives the reason, also while the control is disabled
+fn unavailable() -> TooltipSpec {
+    TooltipSpec::new(tr(NOT_AVAILABLE)).disabled_text(tr(NOT_AVAILABLE))
 }
 
 /// A checkbox the reference shows and TextureCraft lacks
 fn checkbox_off(ui: &mut Ui, label: &str, shown: bool) {
-    let _ = Checkbox::new(Bind::given(shown)).label(label.to_string()).enabled(false).disabled_text(unavailable()).show(ui);
+    let _ = Checkbox::new(Bind::given(shown)).label(label.to_string()).enabled(false).tooltip(unavailable()).show(ui);
 }
 
 /// A slider the reference shows and TextureCraft lacks
@@ -79,7 +78,7 @@ fn slider_off(ui: &mut Ui, label: &str, shown: f32, range: RangeInclusive<f32>, 
     let _ = SliderField::new(label.to_string(), Bind::given(f64::from(shown)), range)
         .field_decimals(FieldDecimals::Fixed(decimals))
         .enabled(false)
-        .disabled_text(unavailable())
+        .tooltip(unavailable())
         .show(ui);
 }
 
@@ -87,7 +86,7 @@ fn slider_off(ui: &mut Ui, label: &str, shown: f32, range: RangeInclusive<f32>, 
 fn select_off(ui: &mut Ui, label: &str, shown: &str) {
     let entries = [Entry::new(0u8, shown.to_string())];
     let _ = Field::new(label.to_string())
-        .show(ui, |ui, _| Select::new(label.to_string(), Bind::given(0u8), &entries).enabled(false).disabled_text(unavailable()).show(ui));
+        .show(ui, |ui, _| Select::new(label.to_string(), Bind::given(0u8), &entries).enabled(false).tooltip(unavailable()).show(ui));
 }
 
 /// A slider over a display setting: every committed value goes to `display.set` under `key`
@@ -119,7 +118,7 @@ fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
     // Undo and Redo share the row's width in equal halves
     let _ = Row::new().fill_width().show(ui, |ui, _| {
         for label in ["Undo", "Redo"] {
-            let _ = Button::new(tr(label)).fill_weight(1.0).enabled(false).disabled_text(unavailable()).show(ui);
+            let _ = Button::new(tr(label)).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
         }
     });
 
@@ -132,7 +131,7 @@ fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
         .show(ui);
 
     let _ = Field::new(tr("Instance name"))
-        .show(ui, |ui, _| TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).disabled_text(unavailable()).show(ui));
+        .show(ui, |ui, _| TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).tooltip(unavailable()).show(ui));
 }
 
 /// Base Surface, Specular, Transmission and Subsurface
@@ -160,9 +159,11 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
         let mut on = display.ior_specular;
         let shown = Checkbox::new(Bind::bound(&mut on))
             .label(tr("Use IOR for specular reflection"))
-            .tooltip(tr("Uses the index of refraction for dielectric reflectance at normal incidence. Specular level adjusts the surface reflection."))
+            .tooltip(
+                TooltipSpec::new(tr("Uses the index of refraction for dielectric reflectance at normal incidence. Specular level adjusts the surface reflection."))
+                    .disabled_text(tr("Specular Glossiness uses the Specular color channel for reflectance.")),
+            )
             .enabled(!display.spec_gloss)
-            .disabled_text(tr("Specular Glossiness uses the Specular color channel for reflectance."))
             .show(ui);
         if let Some(&on) = shown.events.committed() {
             app.run("display.set", json!({"iorSpecular": on}));
@@ -252,7 +253,7 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let defaults = DisplaySettings::default();
     let at_default = display.displacement == defaults.displacement && display.parallax == defaults.parallax;
-    let _ = Row::new().fill_width().layout(BodyLayout::row().align(RowAlign::End)).show(ui, |ui, _| {
+    let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
         if Button::new(tr("Restore defaults")).enabled(!at_default).show(ui).clicked() {
             app.run("display.set", json!({"displacement": defaults.displacement, "parallax": defaults.parallax}));
         }
