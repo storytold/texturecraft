@@ -257,12 +257,13 @@ fn alternate_redo_shortcut(overrides: &Overrides, platform: Platform) -> Option<
 }
 
 /// The catalog for craft-keymap in `bindings()` order, with each label in the interface language.
-/// The first listed command wins a shared shortcut.
+/// The first listed command wins a shared shortcut in one scope; a menu item's panel scope wins over the
+/// app scope inside its instance.
 pub(crate) fn catalog(alternate_redo: Option<Chord>) -> Vec<CommandDef> {
     bindings()
         .iter()
         .map(|binding| {
-            let mut command = CommandDef::new(binding.id, tr(binding.label), Scope::app());
+            let mut command = CommandDef::new(binding.id, tr(binding.label), home_scope(binding.id));
             if let Some(chord) = binding.default.and_then(parse) {
                 command = command.with_default(craft::keymap::Binding::new(chord));
             }
@@ -275,6 +276,16 @@ pub(crate) fn catalog(alternate_redo: Option<Chord>) -> Vec<CommandDef> {
             command
         })
         .collect()
+}
+
+/// The scope whose keys run the command `id`: its menu item's panel scope, else the app scope.
+fn home_scope(id: &str) -> Scope {
+    CATALOG.iter().find(|item| item.id == id).and_then(|item| item.scope).and_then(Scope::new).unwrap_or_else(Scope::app)
+}
+
+/// The panel scopes of the menu catalog's items.
+fn panel_scopes() -> Scopes {
+    CATALOG.iter().filter_map(|item| item.scope).fold(Scopes::new(), |scopes, scope| scopes.with_panel(scope))
 }
 
 /// craft-keymap's text of a stored shortcut. A symbol that needs Shift is looked up without it, so
@@ -324,7 +335,7 @@ pub(crate) fn overrides(keymap: &Keymap) -> Overrides {
 
 /// The craft-keymap map of `commands` with the stored shortcuts `stored`.
 fn keymap_of(commands: Vec<CommandDef>, stored: Overrides, platform: Platform) -> craft::keymap::Keymap {
-    craft::keymap::Keymap::new(commands, Scopes::new(), platform).with_overrides(stored).with_delete_keys(craft::keymap::DeleteKeys::Apart)
+    craft::keymap::Keymap::new(commands, panel_scopes(), platform).with_overrides(stored).with_delete_keys(craft::keymap::DeleteKeys::Apart)
 }
 
 /// The keymap with `keymap`'s shortcuts for `platform`.

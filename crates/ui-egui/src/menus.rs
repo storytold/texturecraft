@@ -163,8 +163,7 @@ pub const CATALOG: &[Item] = &[
     command("Include all", "ui.export.includeAll").hint("Select every texture set, UV tile and output map"),
     command("Open output directory", "ui.export.openOutputDirectory"),
     command("Reset to default", "ui.export.resetParameters"),
-    // PLAN: chrome-w7's `keymap::catalog()` builds this binding in `Scope::panel(item.scope)` and registers the panel
-    // scope; outputs-w6 sets `ContainerProps::command_scope` of `TEMPLATES_SCOPE` on the templates tab's container.
+    // `keymap::catalog()` builds this command in its panel scope; the templates tab's container is its instance.
     command("Rename", "ui.export.renameTemplate").in_scope(TEMPLATES_SCOPE, "F2"),
 ];
 
