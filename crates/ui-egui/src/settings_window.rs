@@ -158,7 +158,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if let Some(viewport) = native {
         let title = tr("Settings");
         let mut escape = false;
-        ctx.show_viewport_immediate(viewport, crate::os_window::builder().with_title(title).with_inner_size(size), |ui, _| {
+        // A modal settings window is neither minimised nor zoomed, as the platform's own settings windows.
+        let window = crate::os_window::builder().with_title(title).with_inner_size(size).with_minimize_button(false).with_maximize_button(false);
+        ctx.show_viewport_immediate(viewport, window, |ui, _| {
             if opening {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
             }
