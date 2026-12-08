@@ -282,22 +282,24 @@ mod tests {
         let mut texture = None;
         let mut options = None;
         for _ in 0..120 {
-            let frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
                 texture = thumbs.texture(ui.ctx(), &key, 200.0, Priority::VISIBLE);
             });
-            if let Some(id) = texture {
-                if let Some(set) = frame.textures_delta.set.get(&id) {
-                    options = set.first().map(|delta| delta.options);
-                }
-                if options.is_some() {
-                    break;
-                }
+            if let Some(id) = texture
+                && let Some(set) = frame.textures_delta.set.get(&id)
+            {
+                options = set.first().map(|delta| delta.options);
+            }
+            // No renderer takes the frame's uploads
+            frame.textures_delta.clear();
+            if options.is_some() {
+                break;
             }
         }
         let texture = texture.expect("the stencil store makes its texture");
         let options = options.expect("the texture was uploaded");
 
-        let frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
             paint_stencil(ui.painter(), view, texture, &stencil, 0.25, Color32::WHITE, true);
         });
         let mesh = frame
@@ -313,5 +315,6 @@ mod tests {
         if mesh.vertices.iter().any(|vertex| !(0.0..=1.0).contains(&vertex.uv.x) || !(0.0..=1.0).contains(&vertex.uv.y)) {
             assert_eq!(options.wrap_mode, egui::TextureWrapMode::Repeat, "the image repeats outside its first tile");
         }
+        frame.textures_delta.clear();
     }
 }
