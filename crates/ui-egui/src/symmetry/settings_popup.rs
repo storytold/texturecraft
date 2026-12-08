@@ -128,8 +128,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     Section::new(tr("Display")).show(ui, |ui, _| {
         let color = app.ui.symmetry.color;
-        if let Some((linear, _)) = crate::color_bar::color_bar(app, ui, tr("Symmetry color display"), color, ColorPopoverKind::Hanging) {
-            app.ui.symmetry.color = linear;
+        if let Some(edit) = crate::color_bar::color_bar(app, ui, tr("Symmetry color display"), None, color, ColorPopoverKind::Hanging) {
+            app.ui.symmetry.color = edit.color;
         }
         if edited.x || edited.y || edited.z {
             check(ui, tr("Show plane"), &mut app.ui.symmetry.show_plane, true);
