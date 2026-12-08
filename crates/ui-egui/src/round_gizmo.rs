@@ -1018,6 +1018,36 @@ pub(crate) mod tests {
         assert_ne!(projection(&harness, layer), before, "the next press slides again");
     }
 
+    /// While a dropped image's channel menu waits, the next press is the menu's: the handles stand aside, so the pointer
+    /// over one shows no handle cursor, and once the menu is gone they take it again (L-153)
+    #[test]
+    fn handles_stand_aside_while_a_dropped_images_menu_waits() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, _) = fill_app("triplanar");
+        let center = gizmo(&harness).center;
+        let app = harness.state_mut();
+        let view = app.viewport_rect;
+        app.decal_drop = Some(crate::decal_drop::DecalDrop {
+            image: "decal.png".to_owned(),
+            texture_set: app.session.ts(),
+            view_position: vec2(20.0, 20.0),
+            view_size: view.size(),
+            camera: app.session.camera,
+            screen_position: view.left_top() + vec2(20.0, 20.0),
+        });
+        harness.hover_at(center);
+        harness.run_steps(2);
+
+        assert!(harness.state().decal_drop.is_some(), "the menu waits");
+        assert_ne!(harness.output().platform_output.cursor_icon, egui::CursorIcon::Grab, "the centre square does not offer its slide");
+
+        harness.state_mut().decal_drop = None;
+        harness.event(egui::Event::PointerMoved(center + vec2(1.0, 0.0)));
+        harness.run_steps(2);
+
+        assert_eq!(harness.output().platform_output.cursor_icon, egui::CursorIcon::Grab, "with the menu gone it does");
+    }
+
     /// A press on a handle's edge that drifts just off it before release (still a click) is the handle's: it paints no dab
     #[test]
     fn a_click_that_drifts_off_a_handle_paints_nothing() {

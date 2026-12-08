@@ -142,8 +142,8 @@ impl<G: Gizmo> Default for DragSlot<G> {
 /// - Pointer: a primary drag on a handle reports `Begin`, `Update` and `Commit`; Escape or a window blur reports
 ///   `Cancel` with its reason; a projection replaced under the drag (`Gizmo::same_projection` false) reports
 ///   `Cancel(HostChanged)`; Alt pressed mid-drag reports `HandOver`. A press that never passes slop reports nothing.
-/// - Withheld (Alt held, a Move on model hold, or a press the tool's order takes first: a waiting pick, a held S, V
-///   or R, the brush resize chord): no handles, so the press is the view's or the tool's.
+/// - Withheld (Alt held, a Move on model hold, a press the tool's order takes first: a waiting pick, a held S, V or R,
+///   the brush resize chord; or an open popup the app keeps): no handles, so neither a handle cursor nor a press.
 /// - Keyboard: none; the Projection properties set every value a handle drags.
 #[derive(craft::ui::contract::Component, craft::ui::contract::Props)]
 #[component(canvas_control, content_painter, unregistered)]
@@ -151,8 +151,8 @@ pub(crate) struct GizmoHandles<'a, G: Gizmo + 'static> {
     #[common]
     common: Common,
     gizmo: &'a G,
-    /// No handles: Alt is held, the Move on model pad is held, or the tool takes the press first, so a press goes to
-    /// the view or the tool
+    /// No handles: Alt is held, the Move on model pad is held, the tool takes the press first, or an open popup owns
+    /// the next press
     #[prop]
     withheld: bool,
     report: Report<G>,
@@ -283,8 +283,14 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
 /// their drag did this pass. `held` says which keys the canvas's tool found down this pass.
 fn show_handles<G: Gizmo>(app: &mut TextureCraftApp, ui: &mut Ui, canvas: egui::Id, space: &CanvasSpace, gizmo: &G, held: &dyn Fn(Key) -> bool) {
     let mods = Mods::from_egui(&ui.input(|input| input.modifiers), craft::keymap::egui::platform(ui.ctx()));
-    // Alt navigates, the held Move on model pad owns the pointer, and the tool's own press order goes first
-    let withheld = mods.alt || crate::move_on_model::holding(app) || crate::viewport::takes_before_gizmo(app, held, mods);
+    // Alt navigates, the held Move on model pad owns the pointer, the tool's own press order goes first, and an open
+    // popup the app keeps (the Properties popup, the R layer list, a dropped image's channel menu) owns the next press
+    let withheld = mods.alt
+        || crate::move_on_model::holding(app)
+        || crate::viewport::takes_before_gizmo(app, held, mods)
+        || app.properties_popup.open
+        || app.layer_pick_list.is_some()
+        || app.decal_drop.is_some();
     let output = GizmoHandles::new(gizmo).withheld(withheld).id(handles_id()).show_at(ui, space.view.rect);
     let (Some(gesture), Some(start), Some(opened)) = (output.gesture, output.start, output.opened) else { return };
 
