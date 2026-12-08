@@ -256,7 +256,7 @@ fn tip(ui: &mut Ui, shown: &SwatchCx<'_, '_>, tooltip: &str, inverted: bool) {
             Text::new(tr("Inverted")).show(ui);
         }
         Divider::horizontal().show(ui);
-        let (title, details) = preview_lines(shown.map, shown.cx.planned);
+        let (title, details) = preview_lines(shown.cx.planned);
         // A planned file is the tip's title; why the output writes nothing reads as a note.
         if shown.cx.planned.is_some() {
             Text::new(title).role(TypeRole::BodyStrong).show(ui);
