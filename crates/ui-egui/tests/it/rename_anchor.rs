@@ -147,21 +147,8 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     reopen(&mut h, &file);
     assert_eq!(effect_name(&h, effect), "Pitted rust", "the reopened project keeps the name");
     let layer = h.state().session.doc.project.effect(LayerId(effect)).unwrap().0;
-    eprintln!(
-        "DIAG renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen: reopened target {:?} selected {:?} project {}",
-        h.state().session.target,
-        h.state().session.selected_layer(),
-        h.state().session.project_id
-    );
     h.state_mut().run("layer.select", json!({"layer": layer.0}));
     h.run_steps(3);
-    eprintln!(
-        "DIAG renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen: after select target {:?} selected {:?} project {} rows {:?}",
-        h.state().session.target,
-        h.state().session.selected_layer(),
-        h.state().session.project_id,
-        super::query_layer_row(&h, "Pitted rust").map(|row| (row.accesskit_node().role(), row.accesskit_node().label(), row.rect()))
-    );
     assert!(super::query_layer_row(&h, "Pitted rust").is_none(), "the reopened stack starts closed");
     click_selected_content_thumbnail(&mut h);
     assert!(super::query_layer_row(&h, "Pitted rust").is_some(), "the reopened stack shows the name");
