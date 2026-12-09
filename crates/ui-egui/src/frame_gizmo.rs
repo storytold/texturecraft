@@ -700,8 +700,11 @@ pub(crate) mod tests {
         harness.event_modifiers(egui::Event::PointerMoved(from), modifiers);
         harness.event_modifiers(egui::Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers }, modifiers);
         harness.run_steps(2);
+        // The revision of the preview square's picture while the button is held, on the open mesh
         let revision = |harness: &egui_kittest::Harness<'_, TextureCraftApp>, shown: &Projection| {
-            crate::projection_preview::preview_revision(harness.state(), shown, true, preview_colors())
+            let app = harness.state();
+            let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
+            crate::projection_preview::square(shown, bounds, true, preview_colors()).map(|square| square.revision)
         };
         let mut was = projection(harness, layer);
         let mut shown = revision(&*harness, &was);

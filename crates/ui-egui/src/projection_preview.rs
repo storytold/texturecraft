@@ -182,12 +182,8 @@ pub(crate) fn projection_preview(
     held: bool,
     colors: PreviewColors,
 ) -> Option<Picture<'static>> {
-    let shown = shown_projection(projection, bounds)?;
-    let shape = shape_for(&shown);
+    let Square { shown, shape, resting, half, supersample, revision } = square(projection, bounds, held, colors)?;
     let outline = ProjectorOutline::of(&shown, shape.half_size());
-    let (resting, half) = resting_fit(&shown, shape);
-    let supersample = supersample(held);
-    let revision = revision_of(&shown, half, supersample, colors);
 
     // PLAN: assumed `Picture::sized(label, key, image: impl Fn(usize) -> ColorImage + 'a)`, the framework size hint of decision 33: the image closure gets the picture's drawn pixel side
     let image = move |side: usize| render(&shown, side.clamp(1, MAX_SIDE_PX), half, supersample, colors);
@@ -206,13 +202,31 @@ pub(crate) fn projection_preview(
     }))
 }
 
-/// The revision of `projection`'s preview square on the open mesh: it changes when the shown projection, its view, the `colors` or the sample level change. `held` (a button down in any window, `pointer::held_in_any_window`) picks the lighter level, so the release renders the same projection in full again
-pub(crate) fn preview_revision(app: &TextureCraftApp, projection: &Projection, held: bool, colors: PreviewColors) -> u64 {
-    let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
-    let Some(shown) = shown_projection(projection, bounds) else { return 0 };
+/// What the preview square renders of a projection, decided once per pass: the picture's inputs and its revision
+pub(crate) struct Square {
+    /// The projection as the square shows it, on the preview shape
+    shown: Projection,
+    shape: PreviewShape,
+    /// The projection's outline where it rests, whose centre the Offset dots start from
+    resting: Option<ProjectorOutline>,
+    /// Half the extent the square frames
+    half: f32,
+    /// Rays per pixel along each axis
+    supersample: usize,
+    /// The picture's revision: it changes when the shown projection, its view, the colours or the sample level change
+    pub(crate) revision: u64,
+}
 
-    let (_, half) = resting_fit(&shown, shape_for(&shown));
-    revision_of(&shown, half, supersample(held), colors)
+/// The square of `projection` on a mesh within `bounds` (None for projections without one: UV, warp). `held` (a button
+/// down in any window, `pointer::held_in_any_window`) picks the lighter sample level, so the release renders the same
+/// projection in full again
+pub(crate) fn square(projection: &Projection, bounds: (Vec3, Vec3), held: bool, colors: PreviewColors) -> Option<Square> {
+    let shown = shown_projection(projection, bounds)?;
+    let shape = shape_for(&shown);
+    let (resting, half) = resting_fit(&shown, shape);
+    let supersample = supersample(held);
+    let revision = revision_of(&shown, half, supersample, colors);
+    Some(Square { shown, shape, resting, half, supersample, revision })
 }
 
 /// Rays per pixel along each axis: fewer while held, so the square keeps up with the pointer
@@ -868,19 +882,24 @@ mod tests {
         let (harness, _) = crate::frame_gizmo::tests::fill_app("spherical");
         let app = harness.state();
         let colors = colors();
-        let rest = preview_revision(app, &spherical(1.0), false, colors);
+        // The revision the picture `projection_preview` builds carries, on the open mesh
+        let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
+        let preview_revision =
+            |projection: &Projection, held: bool, colors: PreviewColors| square(projection, bounds, held, colors).map(|square| square.revision);
+        let rest = preview_revision(&spherical(1.0), false, colors);
 
-        assert_eq!(preview_revision(app, &spherical(1.0), false, colors), rest, "at rest an unchanged projection keeps its picture");
+        assert!(rest.is_some(), "a spherical projection has a preview square");
+        assert_eq!(preview_revision(&spherical(1.0), false, colors), rest, "at rest an unchanged projection keeps its picture");
 
-        let dragged = preview_revision(app, &spherical(2.0), true, colors);
-        let released = preview_revision(app, &spherical(2.0), false, colors);
+        let dragged = preview_revision(&spherical(2.0), true, colors);
+        let released = preview_revision(&spherical(2.0), false, colors);
 
         assert_ne!(dragged, rest, "a change while held renders the square again");
         assert_ne!(dragged, released, "while held it renders at a level the rest state does not share: lighter");
         assert_ne!(released, rest, "the release shows the new projection");
-        assert_eq!(released, preview_revision(app, &spherical(2.0), false, colors), "and keeps the full picture while nothing changes");
+        assert_eq!(released, preview_revision(&spherical(2.0), false, colors), "and keeps the full picture while nothing changes");
 
         let light = PreviewColors { text: Color32::from_gray(20), field: Color32::from_gray(240), ..colors };
-        assert_ne!(preview_revision(app, &spherical(2.0), false, light), released, "another theme renders it again");
+        assert_ne!(preview_revision(&spherical(2.0), false, light), released, "another theme renders it again");
     }
 }
