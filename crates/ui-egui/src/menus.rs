@@ -564,6 +564,11 @@ pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: V
     // The shortcut recorder takes the keys while it records: a key it took never runs a command, now or later. The runtime
     // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
     let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
+
+    if !fired.is_empty() && std::thread::current().name().is_some_and(|name| name.ends_with("alt_up_and_down_move_the_selected_effect")) {
+        let shown: Vec<_> = fired.iter().map(|f| (f.command.id.as_str().to_owned(), f.phase, f.source, f.target.is_some())).collect();
+        eprintln!("DIAG alt_up_and_down_move_the_selected_effect: fired {shown:?}");
+    }
     let fired = fired.into_iter().filter(|fired| {
         fired.target.is_none()
             && matches!(fired.phase, FirePhase::Press | FirePhase::Repeat)

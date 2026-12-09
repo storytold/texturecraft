@@ -33,12 +33,6 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
     // A double click on the name starts the list's in-place rename; the row's centre can fall on a thumbnail, whose
     // double click opens what it shows instead
     let row = super::layer_row(h, &current).rect();
-    let cells: Vec<_> = h
-        .query_all_by(|n| matches!(n.role(), Role::Cell | Role::Label | Role::Image | Role::Button))
-        .filter(|n| row.contains(n.rect().center()))
-        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
-        .collect();
-    eprintln!("DIAG {}: row {row:?} parts {cells:?}", std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default());
     let at = h
         .query_all_by(|n| n.role() == Role::Cell && n.label().as_deref() == Some(current.as_str()))
         .map(|n| n.rect())
@@ -55,9 +49,21 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
         h.run_steps(1);
     }
     h.run_steps(2);
+    let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
+    let inputs: Vec<_> =
+        h.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().value(), n.accesskit_node().is_focused(), n.rect())).collect();
+    let focused: Vec<_> = h.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect();
+    eprintln!(
+        "DIAG {test}: clicked {at:?} selected {:?} history {:?} inputs {inputs:?} focused {focused:?}",
+        h.state().session.selected_layer(),
+        h.state().session.history_labels().last()
+    );
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
     h.run_steps(3);
+    let inputs: Vec<_> =
+        h.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().value(), n.accesskit_node().is_focused())).collect();
+    eprintln!("DIAG {test}: typed inputs {inputs:?}");
 }
 
 #[test]
