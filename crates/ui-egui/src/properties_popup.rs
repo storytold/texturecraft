@@ -37,6 +37,23 @@ pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, ui: &Ui, response: 
         && app.generator_point_pick.is_none()
         && ui.input(|input| input.modifiers.is_none());
 
+    if ui.input(|input| input.pointer.button_released(PointerButton::Secondary)) {
+        eprintln!(
+            "DIAG a_right_click_opens_the_popup_at_the_cursor_in_both_views: free {free} mode {:?} open {} stroke {} moving {} key {gesture_key_held} focus {} point {} mods {:?} clicked {} secondary {} sense {:?} hovered {} contains {}",
+            app.ui.mode,
+            app.properties_popup.open,
+            app.session.stroke_active(),
+            app.moving_on_model.is_some(),
+            app.picking_focus_distance,
+            app.generator_point_pick.is_some(),
+            ui.input(|input| input.modifiers),
+            response.clicked_by(PointerButton::Secondary),
+            response.secondary_clicked(),
+            response.sense,
+            response.hovered(),
+            response.contains_pointer(),
+        );
+    }
     if !free || !response.clicked_by(PointerButton::Secondary) {
         return;
     }
