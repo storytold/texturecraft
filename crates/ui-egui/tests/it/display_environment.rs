@@ -6,6 +6,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 use texturecraft_engine::core::project::DisplaySettings;
 use texturecraft_ui_egui::TextureCraftApp;
+use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::shelf::Asset;
 
 const SETTLE: usize = 3;
@@ -42,6 +43,19 @@ fn press(h: &mut Harness<'_, TextureCraftApp>, label: &str, key: egui::Key) {
 /// The environment slot, which shows the environment's name
 fn slot<'a>(h: &'a Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'a> {
     h.get_all_by_label("Environment Map").next().expect("the environment slot")
+}
+
+/// Press at `from`, move to `to` in steps and release: a flyout's grip dragged out floats its panel there
+fn float_by_grip(h: &mut Harness<'_, TextureCraftApp>, from: egui::Pos2, to: egui::Pos2) {
+    h.hover_at(from);
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.run_steps(1);
+    for step in 1..=SETTLE {
+        h.event(egui::Event::PointerMoved(from + (to - from) * (step as f32 / SETTLE as f32)));
+        h.run_steps(1);
+    }
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.run_steps(SETTLE);
 }
 
 #[test]
@@ -89,19 +103,19 @@ fn an_image_dropped_on_the_slot_becomes_the_environment() {
     let name = h.state_mut().session.import_resource_bytes("sky.hdr", hdr).unwrap();
     h.run_steps(SETTLE);
 
+    // A press in the Assets panel closes the flyout, as any press outside it does: the panel is dragged out by its
+    // grip first, so it stays open beside the Assets panel through the drag
+    let grip = h.get_by_role_and_label(Role::Tab, "Display Settings").rect().center();
+    float_by_grip(&mut h, grip, egui::pos2(800.0, 500.0));
+    assert!(h.state().ui.flyout.is_none() && h.state().ui.dock.is_visible(Panel::Display), "Display Settings floats");
+
     slot(&h).scroll_to_me();
     h.run_steps(SETTLE);
     let at = slot(&h).rect().center();
-    eprintln!(
-        "DIAG an_image_dropped_on_the_slot_becomes_the_environment: slot {:?} at {at:?} flyout {:?}",
-        slot(&h).accesskit_node().role(),
-        h.state().ui.flyout
-    );
     crate::shelf_drop::drop_asset(&mut h, Asset::Texture(name.clone()), at);
     h.run_steps(SETTLE);
     eprintln!(
-        "DIAG an_image_dropped_on_the_slot_becomes_the_environment: after the drop flyout {:?} environment {:?} slot {:?}",
-        h.state().ui.flyout,
+        "DIAG an_image_dropped_on_the_slot_becomes_the_environment: dropped at {at:?} environment {:?} slot {:?}",
         display(&h).environment,
         h.query_all_by_label("Environment Map").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
     );

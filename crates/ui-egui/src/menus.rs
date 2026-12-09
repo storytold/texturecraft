@@ -552,6 +552,15 @@ pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut B
 /// release commits, the commands wait behind it and run in order once it is done.
 pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: Vec<Fired>) {
     let over_layers = std::mem::take(&mut app.layers_view.takes_select_all);
+    {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or_default();
+        if !fired.is_empty() && (name.contains("frame_selection") || name.contains("view2d_navigation::f_") || name.contains("f_during_a_glide")) {
+            let test = name.rsplit("::").next().unwrap_or_default();
+            let shown: Vec<_> = fired.iter().map(|f| (f.command.id.as_str().to_owned(), f.phase, f.target.is_some())).collect();
+            eprintln!("DIAG {test}: fired {shown:?} focused {:?}", ctx.memory(|memory| memory.focused()));
+        }
+    }
     // The shortcut recorder takes the keys while it records: a key it took never runs a command, now or later. The runtime
     // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
     let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
