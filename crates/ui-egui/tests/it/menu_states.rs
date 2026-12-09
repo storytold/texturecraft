@@ -128,13 +128,14 @@ fn escape_peels_one_layer_at_a_time() {
     h.key_press(egui::Key::Escape);
     h.run_steps(SETTLE_FRAMES);
 
-    assert!(!h.state().picking_symmetry_plane, "the first Escape ends the pick");
-    assert!(h.state().session.stroke_active(), "and leaves the stroke");
+    // L-155c: a held press cancels first, in the framework's press-cancel order (production ended the pick first)
+    assert!(!h.state().session.stroke_active(), "the first Escape cancels the stroke");
+    assert!(h.state().picking_symmetry_plane, "and leaves the pick armed");
 
     h.key_press(egui::Key::Escape);
     h.run_steps(SETTLE_FRAMES);
 
-    assert!(!h.state().session.stroke_active(), "the second Escape cancels the stroke");
+    assert!(!h.state().picking_symmetry_plane, "the second Escape ends the pick");
     h.drop_at(center + egui::vec2(30.0, 0.0));
     h.run_steps(SETTLE_FRAMES);
 }
