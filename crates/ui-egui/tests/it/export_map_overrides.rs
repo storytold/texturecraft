@@ -23,8 +23,9 @@ fn harness_at(size: egui::Vec2) -> Harness<'static, TextureCraftApp> {
     h.run_steps(4);
     h.state_mut().ui.windows.export = true;
     h.run_steps(4);
+    // The window's set list row; its name cell carries the same name, and the dock's list comes first
     let name = h.state().session.doc.project.texture_sets[0].name.clone();
-    h.get_all_by_label(&name).last().unwrap().click();
+    h.get_all_by_role_and_label(egui::Role::ListItem, &name).last().unwrap().click();
     h.run_steps(4);
     h
 }
