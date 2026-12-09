@@ -373,15 +373,6 @@ fn cards(
         }
     }
 
-    if std::thread::current().name().is_some_and(|name| name.contains("invert_toggle_changes_the_saved_template"))
-        && ui.input(|input| input.pointer.any_released())
-    {
-        eprintln!(
-            "DIAG invert_toggle_changes_the_saved_template: output maps list on a release: menu request column {:?} events {}",
-            out.menu.as_ref().map(|request| request.column.clone()),
-            out.events.len()
-        );
-    }
     // The card's menu: Move up and Move down, as long as the list reports the card's request
     if let Some(request) = &out.menu
         && let Some(&index) = index_of.get(&request.key)
