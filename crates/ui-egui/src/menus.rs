@@ -551,7 +551,7 @@ pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut B
     let _ = MenuBarUi::new(&app.menu_bar).show(ui);
 }
 
-/// Runs the app-scope commands the runtime fired this frame: menu rows, keys in any of the app's windows, the palette.
+/// Runs the app's catalog commands the runtime fired this frame: menu rows, keys in any of the app's windows, the palette.
 /// A held key's repeats run its command again; a release runs nothing. A command the runtime's modal rule or gate
 /// refuses, or a key the Shortcuts recorder takes, never reaches this list, so it cannot run later. While a paint
 /// release commits, the commands wait behind it and run in order once it is done.
@@ -570,9 +570,10 @@ pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: V
     // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
     let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
 
+    // A panel-scope command of the app's catalog (F2 in the Output templates tab) arrives with its instance as its
+    // target, and runs here as any other.
     let fired = fired.into_iter().filter(|fired| {
-        fired.target.is_none()
-            && matches!(fired.phase, FirePhase::Press | FirePhase::Repeat)
+        matches!(fired.phase, FirePhase::Press | FirePhase::Repeat)
             && !(recording && matches!(fired.source, FireSource::Key))
             && ChromeCommand::from_ref(&fired.command).is_none()
     });
