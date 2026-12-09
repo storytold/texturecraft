@@ -251,12 +251,12 @@ fn texture_set_map_sizes_are_reachable_on_a_narrow_screen() {
     let mut h = harness_at(egui::vec2(800.0, 480.0));
     let size_list = |h: &Harness<'_, TextureCraftApp>| {
         let lists = h.get_all_by_role(egui::Role::ComboBox);
-        lists.filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map "))).last().expect("a map size list").rect()
+        lists.filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map "))).next_back().expect("a map size list").rect()
     };
 
     h.get_all_by_role(egui::Role::ComboBox)
         .filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map ")))
-        .last()
+        .next_back()
         .expect("a map size list")
         .scroll_to_me();
     h.run_steps(12);
@@ -265,7 +265,7 @@ fn texture_set_map_sizes_are_reachable_on_a_narrow_screen() {
     assert!(h.ctx.content_rect().contains_rect(shown), "the last map's size list is inside the window: {shown:?}");
     h.get_all_by_role(egui::Role::ComboBox)
         .filter(|list| list.accesskit_node().label().is_some_and(|label| label.starts_with("Size of map ")))
-        .last()
+        .next_back()
         .expect("a map size list")
         .click();
     h.run_steps(4);

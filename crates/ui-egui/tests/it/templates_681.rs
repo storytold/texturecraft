@@ -2,7 +2,6 @@
 //! list's reference names and the remembered template
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::NodeT as _;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use texturecraft_ui_egui::TextureCraftApp;

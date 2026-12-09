@@ -3,7 +3,6 @@
 
 use egui::{Event, Key, Modifiers, OutputCommand, ViewportId};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
 use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
@@ -40,9 +39,12 @@ fn camera_angles(h: &Shell) -> (f32, f32) {
     (h.state().session.camera.yaw, h.state().session.camera.pitch)
 }
 
+/// A key row: the command, how the shell runs it, the key events that fire it
+type KeyRow = (&'static str, fn(&mut Shell) -> Fired, Vec<Event>);
+
 #[test]
 fn keys_fire_their_catalog_commands() {
-    let rows: [(&str, fn(&mut Shell) -> Fired, Vec<Event>); 5] = [
+    let rows: [KeyRow; 5] = [
         (
             "Tab hides the chrome",
             |h: &mut Shell| -> Fired {

@@ -51,7 +51,7 @@ fn show_area(h: &mut Harness<'static, TextureCraftApp>, area: &str) {
     let select = h
         .get_all_by_role(Role::ComboBox)
         .filter(|node| node.accesskit_node().label().as_deref() == Some("Show:"))
-        .last()
+        .next_back()
         .expect("the dialog's Show: select")
         .rect();
     crate::click_at(h, select.center());

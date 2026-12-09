@@ -2,7 +2,7 @@
 //! brush controls are in Common Settings.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable, by};
+use egui_kittest::kittest::{Queryable, by};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
 

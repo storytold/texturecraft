@@ -2,7 +2,6 @@
 //! these keys as clipboard events, not key presses, so the tests send those events.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
 use texturecraft_engine::core::LayerId;
 use texturecraft_ui_egui::TextureCraftApp;
 

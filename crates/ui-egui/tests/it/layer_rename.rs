@@ -4,7 +4,7 @@
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable};
+use egui_kittest::kittest::Queryable;
 use texturecraft_ui_egui::TextureCraftApp;
 
 fn harness() -> (Harness<'static, TextureCraftApp>, u64) {

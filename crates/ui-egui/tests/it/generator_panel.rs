@@ -270,10 +270,13 @@ fn color_stops(harness: &Harness<'_, TextureCraftApp>) -> usize {
 }
 
 /// The rows a switch adds show once it is turned, the ones it takes away go, and rows of another kind or setting stay out
+/// A switch row: the generator, its switch, the rows that appear, are shown after, go, and are absent after
+type SwitchRow = (serde_json::Value, &'static str, &'static [&'static str], &'static [&'static str], &'static [&'static str], &'static [&'static str]);
+
 #[test]
 fn rows_follow_their_switches() {
     // (generator, switch, rows that appear, rows shown after, rows that go, rows absent after)
-    let rows: [(serde_json::Value, &str, &[&str], &[&str], &[&str], &[&str]); 3] = [
+    let rows: [SwitchRow; 3] = [
         // Ambient Occlusion's micro details have no curvature
         (
             json!({"generator": "ambientOcclusion"}),

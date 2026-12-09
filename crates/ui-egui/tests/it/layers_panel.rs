@@ -908,7 +908,7 @@ fn visible_rows_get_their_thumbnails() {
     let arrived = |h: &Harness<'_, TextureCraftApp>| {
         let content = h.get_by_label(&content_thumbnail_name("Masked fill")).rect();
         let mask = h.get_by_label(&mask_thumbnail_name("Masked fill")).rect();
-        let effect = super::layer_row(&h, "Effect A").rect();
+        let effect = super::layer_row(h, "Effect A").rect();
         [content, mask, effect].into_iter().all(|rect| picture_in(h, rect))
     };
     let started = std::time::Instant::now();

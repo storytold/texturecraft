@@ -77,10 +77,13 @@ fn settings_select_with_broken_draft(h: &mut Harness<'_, TextureCraftApp>) {
     settings_select(h, "Beta tpl");
 }
 
+/// A guard case: its name, the action, the question's button that keeps everything
+type GuardCase = (&'static str, fn(&mut Harness<'_, TextureCraftApp>), &'static str);
+
 #[test]
 fn actions_that_leave_or_delete_ask_first_and_cancel_keeps_everything() {
     // (case, the action, the question's button that keeps everything)
-    let cases: [(&str, fn(&mut Harness<'_, TextureCraftApp>), &str); 3] = [
+    let cases: [GuardCase; 3] = [
         ("remove", remove, "Cancel"),
         ("new-broken", new_with_broken_draft, "Keep editing"),
         ("select-broken", settings_select_with_broken_draft, "Keep editing"),
