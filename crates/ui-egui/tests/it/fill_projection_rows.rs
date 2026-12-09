@@ -125,7 +125,15 @@ fn the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in
         .query_all_by_label("Reset Filtering and edges")
         .map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.rect()))
         .collect();
-    eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: resets {resets:?}");
+    let headers: Vec<_> =
+        harness.query_all_by_label("Filtering and edges").map(|node| (node.accesskit_node().role(), node.rect(), node.parent().map(|parent| parent.rect()))).collect();
+    eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: resets {resets:?} headers {headers:?}");
+    if let Some((_, header, _)) = headers.first() {
+        harness.hover_at(header.center());
+        harness.run_steps(SETTLE_FRAMES);
+        let hovered: Vec<_> = harness.query_all_by_label("Reset Filtering and edges").map(|node| node.rect()).collect();
+        eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: over the header the reset is at {hovered:?}");
+    }
     click_node(&mut harness, Role::Button, "Reset Filtering and edges");
     let after_band = fill(&harness, layer);
 
