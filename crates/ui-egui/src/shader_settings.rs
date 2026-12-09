@@ -1,19 +1,18 @@
 //! The Shader Settings panel: the shader and its instance name, then shader parameters and displacement under jump tabs
 
-use std::cell::Cell;
 use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::color_ui::ui::ColorPopoverKind;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, BodyCx, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::form::{Field, FieldDecimals, SliderField};
-use craft::ui::layout_components::Row;
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::patterns::presets::{PickerField, PresetPicker, PresetRow, PresetSource};
 use craft::ui::pickers::Select;
 use craft::ui::primitives::IconSpec;
-use craft::ui::sections::{JumpSection, JumpTabs, Panel, Section};
+use craft::ui::sections::{JumpSection, JumpTabs, Section};
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
@@ -41,25 +40,21 @@ const SUBDIVISION_COUNT_SHOWN: f32 = 1.0;
 const PARAMETERS: &str = "shader_parameters";
 const DISPLACEMENT: &str = "displacement_tessellation";
 
-/// The Shader Settings panel body (a dock tab or flyout)
-pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
+/// The Shader Settings panel body (a dock tab or flyout); `cx` is the dock body's context, which the tab strip reads the
+/// scroll position from. The dock group is the body's panel and scrolls it, so the body is measured at its content's
+/// height and a flyout opens as tall as the page.
+pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) {
     let sections = [
         JumpSection { key: PARAMETERS, title: tr("Shader parameters").into(), icon: IconSpec::svg(IconId::new("globe_hemisphere_west")) },
         JumpSection { key: DISPLACEMENT, title: tr("Displacement & tessellation").into(), icon: IconSpec::svg(IconId::new("diamond")) },
     ];
 
-    // The strip runs before the body in a pass; the section a tab click named reaches the body through this cell, so no
-    // jump state outlives the pass
-    let jumped = Cell::new(None);
-    let _ = Panel::new(tr("Shader Settings")).labels(LabelScheme::Inspector).strip(|ui, cx| jumped.set(JumpTabs::new(&sections).show(ui, cx).jumped)).show(
-        ui,
-        |ui, _| {
-            header(app, ui);
-            let jumped = jumped.get();
-            let _ = JumpTabs::section(ui, &PARAMETERS, jumped.as_ref(), None, |ui| shader_parameters(app, ui));
-            let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped.as_ref(), None, |ui| displacement(app, ui));
-        },
-    );
+    let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
+        header(app, ui);
+        let jumped = JumpTabs::new(&sections).show(ui, cx).jumped;
+        let _ = JumpTabs::section(ui, &PARAMETERS, jumped.as_ref(), None, |ui| shader_parameters(app, ui));
+        let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped.as_ref(), None, |ui| displacement(app, ui));
+    });
 }
 
 /// The tooltip of a control that cannot work: it gives the reason, also while the control is disabled

@@ -230,11 +230,12 @@ mod tests {
     }
 }
 
-/// The 3D view's Alt navigation as its tool host's Alt stand-in: it takes the press the viewport tool does not get,
-/// the one that closes a popover asking about outside presses (the colour bar's), so an Alt drag there still moves the
-/// camera as an Alt drag anywhere else does (`chord`, `drag`). The viewport tool holds the app while the host runs, so
-/// the stand-in records its steps and [`apply`](Self::apply) moves the camera after the host ran; the held move lives
-/// in the app (`ViewportToolState::alt_navigation`), across the passes of its press.
+/// The 3D view's Alt navigation as its tool host's Alt stand-in: the viewport tool leaves every Alt navigation press to
+/// it, so the host knows the press only moves the view and a popup stays open over it, and an Alt drag beside a
+/// popover asking about outside presses (the colour bar's) moves the camera too (`chord`, `drag`). The viewport tool
+/// holds the app while the host runs, so the stand-in records its steps and [`apply`](Self::apply) moves the camera
+/// after the host ran; the held move lives in the app (`ViewportToolState::alt_navigation`), across the passes of its
+/// press.
 pub(crate) struct AltNavigation {
     /// Whether it takes presses: not while a popup the app opened over the view is open, whose outside press only
     /// closes it, nor while the Move on model pad is held (as the viewport tool's own `takes` says)
