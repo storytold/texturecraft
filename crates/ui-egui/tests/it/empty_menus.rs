@@ -16,7 +16,7 @@ fn app() -> Harness<'static, TextureCraftApp> {
     h
 }
 
-/// Answers the pending file pick through the control channel, as a script does.
+/// Answers the next file pick through the control channel, as a script does before the action that asks.
 fn pick(h: &mut Harness<'_, TextureCraftApp>, answer: serde_json::Value) {
     let ctx = h.ctx.clone();
     let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &answer);
@@ -54,9 +54,9 @@ fn loading_a_mode_layout_preserves_the_other_modes_and_preferences() {
     h.run_steps(3);
     h.state_mut().ui.dock.focus(Panel::Renderer);
     let ctx = h.ctx.clone();
+    pick(&mut h, serde_json::json!({"save": file}));
     menus::invoke(h.state_mut(), &ctx, "ui.layout.save.rendering");
     h.run_steps(4);
-    pick(&mut h, serde_json::json!({"save": file}));
     h.state_mut().ui.mode = Mode::Painting;
     h.run_steps(3);
     h.state_mut().ui.dock.close(Panel::Assets);
@@ -64,9 +64,9 @@ fn loading_a_mode_layout_preserves_the_other_modes_and_preferences() {
     h.state_mut().ui.mode = Mode::Baking;
     h.run_steps(3);
     h.state_mut().ui.dock.close(Panel::MeshMapBakers);
+    pick(&mut h, serde_json::json!({"files": [file]}));
     menus::invoke(h.state_mut(), &ctx, "ui.layout.load");
     h.run_steps(4);
-    pick(&mut h, serde_json::json!({"files": [file]}));
     assert_eq!(h.state().ui.mode, Mode::Rendering);
     assert!(h.state().ui.dock.is_open(Panel::Renderer));
     assert_eq!(h.state().ui.prefs.autosave_minutes, 17);

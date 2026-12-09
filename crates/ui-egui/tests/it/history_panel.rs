@@ -251,7 +251,9 @@ fn the_newest_step_shows_past_the_history_cap() {
     let mut harness = history_harness(long_session(steps));
     let capped = harness.state().session.history_labels().len();
     assert!(capped < steps, "the history is full");
+    eprintln!("DIAG the_newest_step_shows_past_the_history_cap: before list {:?} current {:?}", harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(), current_rows(&harness));
     scroll_to_top(&mut harness);
+    eprintln!("DIAG the_newest_step_shows_past_the_history_cap: after list {:?} current {:?}", harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(), current_rows(&harness));
     assert!(!current_shown(&harness, "Rename layer"));
 
     execute(&mut harness.state_mut().session, "layer.add.paint", &json!({})).unwrap();
@@ -267,7 +269,9 @@ fn the_newest_step_shows_past_the_history_cap() {
 fn a_repeated_step_shows_past_the_history_cap() {
     let mut harness = history_harness(long_session(texturecraft_engine::history_limit::DEFAULT_HISTORY_STEPS as usize));
     let capped = harness.state().session.history_labels();
+    eprintln!("DIAG a_repeated_step_shows_past_the_history_cap: before list {:?} current {:?}", harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(), current_rows(&harness));
     scroll_to_top(&mut harness);
+    eprintln!("DIAG a_repeated_step_shows_past_the_history_cap: after list {:?} current {:?}", harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(), current_rows(&harness));
     assert!(!current_shown(&harness, "Rename layer"));
 
     execute(&mut harness.state_mut().session, "layer.rename", &json!({"name": "Once more"})).unwrap();

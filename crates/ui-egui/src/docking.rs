@@ -733,6 +733,10 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
     for action in output.actions.into_iter().chain(output.requested) {
         app.ui.dock.apply(action);
     }
+    // A panel dragged out of its flyout (floated or docked elsewhere) has left the iconic column: its flyout is gone
+    if app.ui.flyout.as_ref().is_some_and(|panel| !app.ui.dock.workspace().layout().opens_in_flyout(panel)) {
+        app.ui.flyout = None;
+    }
 }
 
 /// The panels' contents for the dock area

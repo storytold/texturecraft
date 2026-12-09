@@ -7,7 +7,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
-use texturecraft_ui_egui::state::{Mode, UiState, ViewLayout};
+use texturecraft_ui_egui::state::{Mode, ViewLayout};
 
 /// A 2D view zoom no reset gives
 const CHANGED_ZOOM: f64 = 2.5;
@@ -32,9 +32,16 @@ fn changed_app() -> Harness<'static, TextureCraftApp> {
     h
 }
 
-/// The 2D view zoom a fresh interface starts with
-fn default_zoom() -> f64 {
-    UiState::default().uv_view.zoom
+/// An app on a fresh interface, as many frames in as [`changed_app`] and a reset leave theirs: the 2D pass keeps the
+/// view it shows, so a fresh interface's 2D view is the fitted one the pane drew.
+fn fresh_app() -> Harness<'static, TextureCraftApp> {
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.run_steps(4);
+    h
 }
 
 fn invoke(h: &mut Harness<'_, TextureCraftApp>, id: &str) {
@@ -56,7 +63,8 @@ fn everything_reset(h: &Harness<'_, TextureCraftApp>) {
     let ui = &h.state().ui;
     assert!(ui.dock.is_open(Panel::Assets));
     assert_eq!((ui.layout, ui.mesh_wireframe, ui.mode), (ViewLayout::Split, false, Mode::Painting));
-    assert_eq!(ui.uv_view.zoom, default_zoom());
+    assert_ne!(ui.uv_view.zoom, CHANGED_ZOOM);
+    assert_eq!(ui.uv_view, fresh_app().state().ui.uv_view, "the 2D view is the one a fresh interface shows");
     assert_eq!(ui.prefs.language, texturecraft_ui_egui::i18n::SYSTEM_LANGUAGE);
 }
 

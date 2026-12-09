@@ -470,7 +470,7 @@ fn keep_unnamed_session_fields(ui: &mut crate::UiState, current: &mut crate::UiS
         };
     }
 
-    keep!(filter_picker, levels_display, property_views, layer_stack, texture_sets, log_selection, history_follow, uv_view);
+    keep!(filter_picker, levels_display, property_views, layer_stack, texture_sets, log_selection, log_id, history_follow, uv_view);
 }
 
 /// The banners `ui.banner` sets, found by their `key`.

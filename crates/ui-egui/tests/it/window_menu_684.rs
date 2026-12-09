@@ -35,7 +35,7 @@ fn open_sub(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
     h.run_steps(3);
 }
 
-/// Answers the pending file pick through the control channel, as a script does.
+/// Answers the next file pick through the control channel, as a script does before the action that asks.
 fn pick(h: &mut Harness<'_, TextureCraftApp>, answer: serde_json::Value) {
     let ctx = h.ctx.clone();
     let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &answer);
@@ -83,10 +83,10 @@ fn save_ui_layout_has_one_entry_per_mode_and_writes_that_modes_layout() {
     ] {
         let mut h = app();
         let path = dir.join(file);
+        pick(&mut h, serde_json::json!({"save": path}));
         open_sub(&mut h, "Save UI Layout");
         h.get_by_label_contains(item).click();
         h.run_steps(4);
-        pick(&mut h, serde_json::json!({"save": path}));
 
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap_or_else(|e| panic!("{item}: {e}"))).unwrap();
         assert_eq!(saved["mode"], serde_json::to_value(mode).unwrap(), "{item}");
@@ -107,9 +107,9 @@ fn the_legacy_layout_save_command_saves_the_active_mode() {
     h.run_steps(3);
     let ctx = h.ctx.clone();
 
+    pick(&mut h, serde_json::json!({"save": path}));
     let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.menu.invoke", &serde_json::json!({"id": "ui.layout.save"}));
     h.run_steps(4);
-    pick(&mut h, serde_json::json!({"save": path}));
 
     assert_eq!(reply["ok"], true);
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
