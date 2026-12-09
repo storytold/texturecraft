@@ -1088,6 +1088,12 @@ impl TextureCraftApp {
             // Wait for the sender to close so the last map also gets a preview frame
             match running.maps.try_recv() {
                 Ok(map) => {
+                    eprintln!(
+                        "DIAG a_ready_result_waits_for_the_map_stream_to_close: map {:?} in pass {} of frame {}",
+                        map.map,
+                        ctx.current_pass_index(),
+                        ctx.cumulative_frame_nr()
+                    );
                     running.finished.resolution = map.resolution;
                     running.finished.maps.insert(map.map, map.data.clone());
                     self.session.bake_log.map_baked(set_index, map.map);
@@ -1612,7 +1618,11 @@ impl eframe::App for TextureCraftApp {
                 web_files::dropped(self, ctx, file);
             }
         }
-        self.poll_bake(ctx);
+        // `logic` runs before every pass of a frame: the bake is read in the first pass only, so each streamed map
+        // reaches a painted frame before the next one replaces it
+        if ctx.current_pass_index() == 0 {
+            self.poll_bake(ctx);
+        }
         self.bake_map_thumbnails.retain_mesh(ctx, self.session.mesh_id);
         bake_mode::poll_live_preview(self);
         auto_rebake::poll(self, ctx);
