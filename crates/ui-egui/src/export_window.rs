@@ -35,6 +35,9 @@ pub(crate) use choices::{depth_label, depth_options, has_width, padding_label, t
 use job::{export_selection, start_export};
 pub(crate) use job::{logic, step};
 use params::largest_set;
+
+/// The Export window's body when it first opens, as production's window (1100 x 740); the size the user leaves it at wins
+const EXPORT_BODY_SIZE: egui::Vec2 = egui::vec2(1100.0, 740.0);
 pub(crate) use params::{export_params, set_params};
 
 /// The label shown for a stored template name. Custom template names pass through unchanged.
@@ -223,6 +226,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         .escape_leaves_fields(true)
         .initial_focus(Initial::First)
         .resizable(true)
+        .default_body_size(EXPORT_BODY_SIZE)
         .remember(SaveKey::new("texturecraft.export_window"))
         .opened(Bind::bound(&mut open));
 

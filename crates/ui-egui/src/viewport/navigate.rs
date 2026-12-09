@@ -277,6 +277,11 @@ impl CanvasTool for AltNavigation {
         self.takes && mods.alt && chord(button, mods).is_some()
     }
 
+    /// The Alt orbit, pan and zoom only move the camera, so a popup stays open over them (L-156c)
+    fn view_only(&self) -> bool {
+        true
+    }
+
     fn press(&mut self, pointer: &ToolPointer, _: &mut ToolContext<'_>) -> ToolAction {
         self.steps.push(AltStep::Press { button: pointer.button, mods: pointer.mods, at: pointer.pos });
         ToolAction::Claimed

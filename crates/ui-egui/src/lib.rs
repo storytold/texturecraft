@@ -595,6 +595,9 @@ impl TextureCraftApp {
             let ctx = cc.egui_ctx.clone();
             craft::dialogs::service::FileService::new(craft::dialogs::Wake::new(move || ctx.request_repaint()))
         };
+        // With no window (tests, install_headless) a pick waits for its scripted answer instead of a native panel (L-156a)
+        #[cfg(not(target_arch = "wasm32"))]
+        let framework_files = framework_files.held(framework::windowing(&cc.egui_ctx) == framework::Windowing::None);
 
         // Bakes cast their rays on a GPU device of their own (created on the first bake)
         #[cfg(not(target_arch = "wasm32"))]
