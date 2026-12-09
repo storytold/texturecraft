@@ -39,9 +39,10 @@ fn include_map(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
     click_checkbox(harness, &format!("Include {name}"));
 }
 
-/// The query for the control labelled `label`: a setting's field group carries its label too
+/// The query for the control labelled `label`: a setting's field group carries its label too, and a slider row's
+/// number field shares its slider's name and state, so the slider stands for the row
 fn control(label: &str) -> egui_kittest::kittest::By<'_> {
-    by().label(label).predicate(|node| node.role() != Role::Group)
+    by().label(label).predicate(|node| !matches!(node.role(), Role::Group | Role::SpinButton))
 }
 
 /// Whether the control labelled `label` is greyed out
@@ -63,9 +64,9 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     harness.run_steps(3);
 }
 
-/// Type `text` as the value of the slider labelled `label`: a click on its value turns it into a field with the value selected
+/// Type `text` as the value of the slider labelled `label`, in the number field beside its track
 fn type_slider_value(harness: &mut Harness<'_, TextureCraftApp>, label: &str, text: &str) {
-    harness.get_by_role_and_label(Role::Label, &format!("{label} value")).click();
+    harness.get_by_role_and_label(Role::SpinButton, label).click();
     harness.run_steps(2);
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.event(egui::Event::Text(text.into()));
@@ -171,7 +172,20 @@ fn map_selection_stays_per_set() {
     let mut harness = harness(Some(BakedMap::AmbientOcclusion));
     let second = harness.state().session.doc.project.texture_sets[1].bake.clone();
 
+    let cell = harness.get_by_role_and_label(Role::CheckBox, "Include Ambient Occlusion");
+    eprintln!(
+        "DIAG map_selection_stays_per_set: cell rect {:?} toggled {:?} disabled {} row rect {:?}",
+        cell.rect(),
+        cell.accesskit_node().toggled(),
+        cell.accesskit_node().is_disabled(),
+        harness.get_by_role_and_label(Role::ListItem, "Ambient Occlusion").rect()
+    );
     include_map(&mut harness, "Ambient Occlusion");
+    eprintln!(
+        "DIAG map_selection_stays_per_set: after toggled {:?} enabled {:?}",
+        harness.get_by_role_and_label(Role::CheckBox, "Include Ambient Occlusion").accesskit_node().toggled(),
+        enabled_maps(&harness)
+    );
     assert!(enabled_maps(&harness).is_empty());
     assert_eq!(harness.state().session.doc.project.texture_sets[1].bake, second);
 
@@ -294,6 +308,14 @@ fn bake_texture_sets_list_uv_tiles_and_their_resolutions() {
 
     harness.get_by_role_and_label(Role::TreeItem, "UV tile 1001");
     harness.get_by_role_and_label(Role::TreeItem, "UV tile 1002");
+    let cell = harness.get_by_role_and_label(Role::CheckBox, "Include UV tile 1002 in bake");
+    eprintln!(
+        "DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: cell rect {:?} toggled {:?} disabled {} row rect {:?}",
+        cell.rect(),
+        cell.accesskit_node().toggled(),
+        cell.accesskit_node().is_disabled(),
+        harness.get_by_role_and_label(Role::TreeItem, "UV tile 1002").rect()
+    );
     click_checkbox(&mut harness, "Include UV tile 1002 in bake");
     assert!(harness.state().session.doc.project.texture_sets[0].bake_excluded_tiles.contains(&1002));
     assert!(!harness.get_by_label("Bake (7)").accesskit_node().is_disabled(), "7 checked maps on the one tile left");

@@ -156,12 +156,12 @@ fn the_rows_icon_turns_auto_rebake_on_for_its_map_and_off_again() {
     harness.run_steps(2);
     harness.get_by_label("Auto-rebake Normal");
 
-    // ID is the selected row (the first checked map), which shows its icons
-    harness.get_by_label("Auto-rebake ID").click();
+    // ID is the selected row (the first checked map), which shows its icons; the hovered icon's tooltip carries its name too
+    harness.get_by_role_and_label(egui::Role::Switch, "Auto-rebake ID").click();
     harness.run_steps(2);
     assert_eq!(auto_rebake(&harness), Some(BakedMap::Id), "one map per set: ID replaces Position");
 
-    harness.get_by_label("Auto-rebake ID").click();
+    harness.get_by_role_and_label(egui::Role::Switch, "Auto-rebake ID").click();
     harness.run_steps(2);
     assert_eq!(auto_rebake(&harness), None);
 }

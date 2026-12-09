@@ -78,6 +78,7 @@ impl<'a> BakePaintTool<'a> {
         let previous = if continues { self.stroke.last } else { None };
         let points: Vec<[f32; 2]> = previous.into_iter().chain([uv]).collect();
         let args = json!({"points": points, "radius": brush.radius, "value": brush.value, "hardness": brush.hardness, "continue": continues});
+        eprintln!("DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: dab {args} atlas {:?}", atlas(self.app));
         if self.app.run(paint_command(brush.target), args).is_some() {
             self.stroke.last = Some(uv);
         }

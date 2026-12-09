@@ -493,6 +493,7 @@ fn apply_events(app: &mut TextureCraftApp, mode: SetListMode, rows: &[SetRow], o
             // The project always has an active set: the list keeps it rather than showing none picked
             CollectionEvent::Selection { change: SelectionChange::Clear, .. } => {}
             CollectionEvent::Toggle(edit) => {
+                eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: toggle {edit:?}");
                 let Some(cell) = edit.landed() else { continue };
                 let Some(row) = rows.get(cell.key.set()) else { continue };
                 match cell.key {
