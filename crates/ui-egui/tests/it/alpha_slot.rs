@@ -57,10 +57,13 @@ fn click_clear(harness: &mut Harness<'_, TextureCraftApp>) {
     harness.run_steps(SLOT_CLICK_FRAMES);
 }
 
-/// Clicks the built-in shape `label`: the Shapes come first, above a library alpha of the same name
+/// Clicks the built-in shape `label`: the Shapes come first, above a library alpha of the same name. The grid builds
+/// only the tiles in view, so the picker's search, which has the focus as it opens, brings the tile up first
 fn click_shape(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    harness.event(egui::Event::Text(label.to_owned()));
+    harness.run_steps(SLOT_CLICK_FRAMES);
     let tile = harness
-        .query_all_by_role_and_label(Role::ListBoxOption, label)
+        .query_all_by_role_and_label(Role::ListItem, label)
         .map(|node| node.rect())
         .min_by(|a, b| a.top().total_cmp(&b.top()))
         .unwrap_or_else(|| panic!("no {label} tile"));
@@ -101,7 +104,7 @@ fn the_picker_offers_the_library_alphas() {
     click(&mut harness, Role::ComboBox, SLOT);
     harness.event(egui::Event::Text(alpha.label.clone()));
     harness.run_steps(SLOT_CLICK_FRAMES);
-    click(&mut harness, Role::ListBoxOption, &alpha.label);
+    click(&mut harness, Role::ListItem, &alpha.label);
 
     let brush = &harness.state().session.tool.brush;
     assert_eq!(brush.alpha_library.as_deref(), Some(alpha.id.as_str()));

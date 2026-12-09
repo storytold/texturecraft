@@ -54,11 +54,24 @@ fn add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask()
         let items = harness.query_all_by_role(Role::MenuItem).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
         eprintln!("DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: before {item}: {items:?}");
         click_widget(&mut harness, Role::MenuItem, item);
+        let focused = |harness: &Harness<'_, TextureCraftApp>| {
+            harness.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+        };
+        eprintln!(
+            "DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: after {item}: open {} focus {:?}",
+            harness.query_by_role_and_label(Role::MenuItem, item).is_some(),
+            focused(&harness)
+        );
 
         assert_eq!(harness.state().session.history_labels().len(), steps, "{item} is greyed on the layer content, not sent to the mask");
 
         harness.key_press(egui::Key::Escape);
         harness.run_steps(SETTLE_FRAMES);
+        eprintln!(
+            "DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: after Escape: open {} focus {:?}",
+            harness.query_by_role_and_label(Role::MenuItem, item).is_some(),
+            focused(&harness)
+        );
     }
 
     assert!(harness.state().session.doc.project.layer(layer).unwrap().mask.is_none());
@@ -104,14 +117,12 @@ fn bitmap_opens_the_texture_picker_and_adds_the_mask_only_once_one_is_picked() {
     assert!(harness.state().session.doc.project.layer(layer).unwrap().mask.is_none(), "Escape adds nothing");
 
     pick(&mut harness, "Add mask", "Bitmap");
+    // The grid builds only the tiles in view: the search, which has the focus as the picker opens, brings the tile up
+    harness.event(egui::Event::Text(alpha.label.to_string()));
+    harness.run_steps(SETTLE_FRAMES);
     let tile = harness.get_by_label(&alpha.label).rect();
-    let role = harness.get_by_label(&alpha.label).accesskit_node().role();
     click_at(&mut harness, tile.center());
     let kinds = mask_kinds(&harness, layer);
-    eprintln!(
-        "DIAG bitmap_opens_the_texture_picker_and_adds_the_mask_only_once_one_is_picked: tile {role:?} {tile:?} open after click {}",
-        bitmap_picker_open(&harness, &alpha.label)
-    );
     let name = texturecraft_engine::fill_alpha::resource_name(alpha);
     assert!(matches!(kinds.as_slice(), [EffectKind::Fill { source: Source::Image { name: read, .. }, .. }] if *read == name), "{kinds:?}");
 }

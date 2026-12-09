@@ -23,6 +23,16 @@ fn open_picker_of(harness: &Harness<'_, TextureCraftApp>) -> Option<u64> {
 /// Clicks the filter card of effect `effect`, which opens its picker
 fn open_picker(harness: &mut Harness<'_, TextureCraftApp>, effect: LayerId) {
     let at = filter_card_rect(harness).expect("Properties shows the filter card").center();
+    let named: Vec<_> = harness
+        .query_all_by_label("Invert")
+        .map(|n| (n.accesskit_node().role(), n.rect(), n.accesskit_node().is_disabled()))
+        .collect();
+    let under: Vec<_> = harness
+        .query_all_by(|n| n.bounding_box().is_some())
+        .filter(|n| n.rect().contains(at) && n.rect().area() < 200_000.0)
+        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
+        .collect();
+    eprintln!("DIAG picking_from_the_slot_swaps_the_filter: card at {at:?} named {named:?} under {under:?}");
     click_at(harness, at);
     assert_eq!(open_picker_of(harness), Some(effect.0), "clicking the card opens the picker");
 }
@@ -73,14 +83,10 @@ fn add_filter_adds_a_filter_selects_it_and_opens_its_picker() {
     assert!(matches!(filter_of(&harness, added), Filter::Empty), "{:?}", filter_of(&harness, added));
     assert!(filter_card_rect(&harness).is_some(), "Properties shows the new filter's card");
     assert_eq!(open_picker_of(&harness), Some(added.0), "the new filter's picker is open to choose the real filter");
-    let tiles = harness.query_all_by_role(Role::ListItem).filter_map(|n| n.accesskit_node().label()).collect::<Vec<_>>();
-    let sharpen = harness.query_all_by_label("Sharpen").map(|n| n.accesskit_node().role()).collect::<Vec<_>>();
-    eprintln!("DIAG add_filter_adds_a_filter_selects_it_and_opens_its_picker: tiles {tiles:?} Sharpen {sharpen:?}");
-    assert!(harness.query_by_label("Sharpen").is_some(), "the picker shows its filters");
+    assert!(harness.query_by_label("Blur").is_some(), "the picker shows its filters");
 
     // The search field has the focus, and a search brings Sharpen into view
-    harness.event(egui::Event::Text("sharp".into()));
-    harness.run_steps(3);
+    search(&mut harness, "sharp");
     let at = harness.get_by_label("Sharpen").rect().center();
     click_at(&mut harness, at);
 
@@ -92,14 +98,14 @@ fn escape_after_add_filter_keeps_the_empty_filter() {
     let (mut harness, _) = app_with_invert();
     add_filter_from_the_wand(&mut harness);
 
-    assert!(harness.query_by_label("Sharpen").is_some(), "Add filter opened the picker");
+    assert!(harness.query_by_label("Blur").is_some(), "Add filter opened the picker");
 
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
 
     let added = selected_effect(&harness);
     assert_eq!(open_picker_of(&harness), None, "Escape closes the picker");
-    assert!(harness.query_by_label("Sharpen").is_none());
+    assert!(harness.query_by_label("Blur").is_none());
     assert!(matches!(filter_of(&harness, added), Filter::Empty), "{:?}", filter_of(&harness, added));
 
     harness.state_mut().run("edit.undo", Value::Null);
@@ -124,9 +130,20 @@ fn add_filter_on_a_mask_adds_it_to_the_mask() {
     assert!(mask.effects.iter().any(|effect| effect.id == added), "the filter went on the mask");
     assert!(matches!(filter_of(&harness, added), Filter::Empty), "{:?}", filter_of(&harness, added));
     assert_eq!(open_picker_of(&harness), Some(added.0), "the mask filter's picker is open");
+    // The grid builds only the tiles in view, so each filter is looked for through the search
+    search(&mut harness, "sharp");
     assert!(harness.query_by_label("Sharpen").is_some(), "mask filters are listed");
+    search(&mut harness, "normal invert");
     assert!(harness.query_by_label("Normal Invert").is_none(), "the picker leaves out content-only filters");
+    search(&mut harness, "grayscale");
     assert!(harness.query_by_label("Grayscale Conversion").is_some(), "masks take Grayscale Conversion");
+}
+
+/// Replaces the text of the open picker's search field, which holds the focus, with `text`
+fn search(harness: &mut Harness<'_, TextureCraftApp>, text: &str) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text(text.into()));
+    harness.run_steps(3);
 }
 
 #[test]
@@ -142,5 +159,5 @@ fn add_filter_reopens_closed_properties_to_show_its_picker() {
     let added = selected_effect(&harness);
     assert!(filter_card_rect(&harness).is_some(), "Add filter reveals Properties");
     assert_eq!(open_picker_of(&harness), Some(added.0), "the request held until Properties showed");
-    assert!(harness.query_by_label("Sharpen").is_some(), "the picker opens immediately");
+    assert!(harness.query_by_label("Blur").is_some(), "the picker opens immediately");
 }

@@ -79,7 +79,7 @@ fn a_mask_fills_projection_moves_on_the_model_and_resets_with_its_section() {
     let Projection::Uv { offset, .. } = mask_fill(&harness, effect).1 else { panic!("still UV") };
     assert!(offset[0] != 0.0 && offset[1] == 0.0, "a drag across slides the image across: {offset:?}");
 
-    click(&mut harness, Role::Button, "Fill: Reset to defaults");
+    click(&mut harness, Role::Button, "Reset Fill");
 
     assert_eq!(mask_fill(&harness, effect).1, Projection::default(), "the Fill section's reset reaches the mask fill");
 }
@@ -90,10 +90,13 @@ fn a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white(
     let (mut harness, _, effect) = app_with_mask_fill("uv");
 
     click(&mut harness, Role::ComboBox, "Grayscale");
+    // The picker opens scrolled to the current choice and builds only the tiles in view; its search, which has the
+    // focus, brings Clouds up
+    harness.event(Event::Text("Clouds".into()));
+    harness.run_steps(SETTLE_FRAMES);
     let clouds = harness.query_all_by_label_contains("Clouds").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
-    let options = harness.query_all_by_role(Role::ListBoxOption).count();
-    eprintln!("DIAG a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white: Clouds {clouds:?} options {options}");
-    click(&mut harness, Role::ListBoxOption, "Clouds");
+    eprintln!("DIAG a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white: Clouds {clouds:?}");
+    click(&mut harness, Role::ListItem, "Clouds");
 
     let (Source::Procedural { pattern, low, high, .. }, _) = mask_fill(&harness, effect) else { panic!("a procedural") };
     assert_eq!((pattern.kind, low, high), (ProceduralKind::Clouds, [0.0; 3], [1.0; 3]), "a gray pattern spans black to white");
@@ -130,7 +133,7 @@ fn an_inherited_mask_fill_lists_only_anchors_below_its_owner() {
     click(&mut harness, Role::ComboBox, "Grayscale");
     click(&mut harness, Role::Tab, "Anchor points");
 
-    let offered: Vec<_> = harness.get_all_by_role(Role::ListBoxOption).filter_map(|row| row.accesskit_node().label()).collect();
+    let offered: Vec<_> = harness.get_all_by_role(Role::ListItem).filter_map(|row| row.accesskit_node().label()).collect();
     assert!(offered.iter().any(|label| label.contains(BELOW)), "the anchor below the source is offered");
     assert!(!offered.iter().any(|label| label.contains(BETWEEN)), "the anchor above the source is excluded");
 }

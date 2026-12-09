@@ -4,7 +4,7 @@
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use texturecraft_ui_egui::TextureCraftApp;
 
 fn harness() -> (Harness<'static, TextureCraftApp>, u64) {
@@ -30,12 +30,31 @@ fn editor_open(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
 /// Open the editor on `layer` by a double click on its name, select its text and type `text`.
 fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
     let current = name(h, layer);
-    // A double click on the name starts the list's in-place rename
+    // A double click on the name starts the list's in-place rename; the row's centre can fall on a thumbnail, whose
+    // double click opens what it shows instead
+    let row = super::layer_row(h, &current).rect();
+    let cells: Vec<_> = h
+        .query_all_by(|n| matches!(n.role(), Role::Cell | Role::Label | Role::Image | Role::Button))
+        .filter(|n| row.contains(n.rect().center()))
+        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
+        .collect();
+    eprintln!("DIAG {}: row {row:?} parts {cells:?}", std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default());
+    let at = h
+        .query_all_by(|n| n.role() == Role::Cell && n.label().as_deref() == Some(current.as_str()))
+        .map(|n| n.rect())
+        .filter(|cell| row.contains(cell.center()))
+        // The thumbnail's cell carries the row's name too; the name column is the wider
+        .max_by(|a, b| a.width().total_cmp(&b.width()))
+        .expect("the row shows its name in the name column")
+        .center();
     // Each press in its own frame, as a pointer's double click arrives
-    super::layer_row(h, &current).click();
-    h.run_steps(1);
-    super::layer_row(h, &current).click();
-    h.run_steps(3);
+    for _ in 0..2 {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
     h.run_steps(3);
