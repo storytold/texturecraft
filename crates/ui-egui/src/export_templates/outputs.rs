@@ -243,6 +243,7 @@ fn cards(
 
     let out = List::<u64>::new(tr("Output maps"))
         .select(SelectMode::Single)
+        .natural_height(true)
         .drag_scope(DragScope::Grabbed)
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
         .header(false)

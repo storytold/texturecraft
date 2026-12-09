@@ -62,7 +62,7 @@ fn open_window(h: &mut Harness<'_, TextureCraftApp>) {
 }
 
 fn window_is_open(h: &Harness<'_, TextureCraftApp>) -> bool {
-    h.query_by_label(TITLE).is_some()
+    h.query_all_by_role_and_label(Role::Dialog, TITLE).next().is_some()
 }
 
 fn click(h: &mut Harness<'_, TextureCraftApp>, role: Role, label: &str) {
@@ -148,7 +148,16 @@ fn another_file_shows_its_path_and_ticks_reimport() {
     std::fs::write(&tri, TRIANGLE).unwrap();
 
     open_window(&mut h);
-    select(&mut h, &tri);
+    eprintln!("DIAG another_file_shows_its_path_and_ticks_reimport: open={} pick_before={}", window_is_open(&h), inspect(&mut h)["pick"]);
+    click(&mut h, Role::Button, "Select...");
+    eprintln!("DIAG another_file_shows_its_path_and_ticks_reimport: pick_after_select={}", inspect(&mut h)["pick"]);
+    answer_pick(&mut h, &tri);
+    h.run_steps(3);
+    eprintln!(
+        "DIAG another_file_shows_its_path_and_ticks_reimport: fields={} obj_labels={:?}",
+        dialog_fields(&mut h),
+        h.query_all_by_label_contains(".obj").map(|node| format!("{:?} {:?}", node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
+    );
 
     assert!(h.query_by_label_contains("tri.obj").is_some(), "the chosen file is shown");
     assert!(reimport_ticked(&h));

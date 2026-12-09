@@ -117,6 +117,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let out = List::<SetRow>::new(tr("Texture sets"))
         .select(SelectMode::Single)
+        .natural_height(true)
         .allow_empty(false)
         .header(false)
         .space(SpaceAction::ToggleCell)

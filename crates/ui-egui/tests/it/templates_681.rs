@@ -63,8 +63,18 @@ fn save_as_template_asks_in_the_templates_folder_and_saves_without_a_message() {
     let chosen = dir.join("My starter v1.2");
 
     open_more_save_options(&mut h);
+    eprintln!(
+        "DIAG save_as_template_asks_in_the_templates_folder_and_saves_without_a_message: items={:?} enabled={}",
+        h.query_all_by_label_contains("Save As Template").map(|node| format!("{:?} {:?} disabled={}", node.accesskit_node().role(), node.accesskit_node().label(), node.accesskit_node().is_disabled())).collect::<Vec<_>>(),
+        texturecraft_ui_egui::menus::enabled(h.state(), "ui.saveAsTemplate")
+    );
     h.get_by_label_contains("Save As Template").click();
     h.run_steps(4);
+    eprintln!(
+        "DIAG save_as_template_asks_in_the_templates_folder_and_saves_without_a_message: after notices={:?} pick={}",
+        notices(&h),
+        call(&mut h, "ui.inspect", json!({}))["pick"]
+    );
 
     let inspected = call(&mut h, "ui.inspect", json!({}));
     let pick = &inspected["pick"];

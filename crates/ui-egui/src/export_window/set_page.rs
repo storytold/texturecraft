@@ -246,7 +246,7 @@ fn output_maps(ui: &mut Ui, ts: usize, rows: &[MapRow], maps: &BTreeMap<usize, M
     ];
     let source = keyed(rows, |row: &MapRow| row.map).with_toggled(|row, column| *column == TICK && enabled(row.map));
 
-    let out = List::<usize>::new(tr("Output map list")).id_salt(("export_maps", ts)).select(SelectMode::None).header(false).columns(columns).show_items(
+    let out = List::<usize>::new(tr("Output map list")).id_salt(("export_maps", ts)).select(SelectMode::None).natural_height(true).header(false).columns(columns).show_items(
         ui,
         &source,
         &mut |key, icx| {

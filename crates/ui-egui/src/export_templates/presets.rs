@@ -73,7 +73,7 @@ pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListActio
                 .rename(true)
                 .can_rename(|name: &String| user.contains(name.as_str()))
                 .selection(Bind::bound(&mut held))
-                .sizing(Sizing::Fill);
+                .natural_height(true);
             let items = keyed(&names, |name: &String| name.clone());
             let out = list.show_items(ui, &items, &mut |name, _| {
                 let glyph = if user.contains(name.as_str()) { "file-text" } else { "file-lock" };
