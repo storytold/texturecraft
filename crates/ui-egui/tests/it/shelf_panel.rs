@@ -76,8 +76,8 @@ fn the_breadcrumb_level_menus_pick_a_library_then_a_folder() {
     let mut harness = shelf(REFERENCE_WINDOW);
     let material = plain_materials()[0].label;
 
-    // Level 0 lists the libraries
-    button(&harness, "Browse All libraries").click();
+    // Level 0 lists the libraries: the level button after the last crumb browses inside it
+    button(&harness, "Browse inside All libraries").click();
     harness.run_steps(2);
     for library in ["Project", "Starter assets", "Your assets"] {
         assert!(harness.query_by_label(library).is_some(), "the level-0 menu offers {library}");
@@ -87,7 +87,7 @@ fn the_breadcrumb_level_menus_pick_a_library_then_a_folder() {
     assert_eq!(harness.state().ui.shelf_path, ["starter"]);
 
     // Level 1 lists the folders inside the library
-    button(&harness, "Browse Starter assets").click();
+    button(&harness, "Browse inside Starter assets").click();
     harness.run_steps(2);
     harness.get_all_by_label("Brushes").last().unwrap().click();
     harness.run_steps(3);
