@@ -106,7 +106,10 @@ mod tests {
 
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut harness, _) = crate::frame_gizmo::tests::fill_app("triplanar");
-        let popover_open = |harness: &egui_kittest::Harness<'_, TextureCraftApp>| harness.query_by_label("Copy RGB values").is_some();
+        // The popover's picker carries the screen sample button (the bar's own eyedropper is named "Pick color")
+        let popover_open = |harness: &egui_kittest::Harness<'_, TextureCraftApp>| {
+            harness.query_by_role_and_label(egui::accesskit::Role::Button, "Sample color from the screen").is_some()
+        };
         harness.state_mut().session.tool.brush.symmetry.x = true;
         harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Material").click();
         harness.run_steps(25);

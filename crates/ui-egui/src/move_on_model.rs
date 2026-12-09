@@ -464,7 +464,17 @@ mod tests {
         assert_eq!(harness.state().session.history_labels().len(), steps + 1, "the whole hold is one undo step");
 
         // Let go over the 3D view, the pointer still there
+        let zoom_before = harness.state().session.camera.distance;
         wheel(&mut harness);
+        eprintln!(
+            "DIAG shift_or_the_right_button_turns_and_the_wheel_scales_while_held: holding {} pointer {:?} view {:?} distance {} -> {} wheel taken by the tool {}",
+            holding(harness.state()),
+            harness.ctx.input(|input| input.pointer.latest_pos()),
+            harness.state().viewport_rect,
+            zoom_before,
+            harness.state().session.camera.distance,
+            harness.state().scene_canvas.is_some_and(|canvas| craft::ui::canvas::ToolHost::controls_pressing(&harness.ctx, canvas)),
+        );
 
         assert_ne!(harness.state().session.camera, camera, "let go, the wheel zooms the camera");
         assert_eq!(uv_of(&projection(&harness, layer)), scaled, "and leaves the projection alone");

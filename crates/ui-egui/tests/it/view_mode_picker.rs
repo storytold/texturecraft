@@ -2,7 +2,7 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use texturecraft_engine::ViewMode;
 use texturecraft_ui_egui::TextureCraftApp;
 
@@ -24,6 +24,17 @@ fn picker<'a>(h: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittest:
 
 /// Clicks the entry `label` of the open list (a long list scrolls inside the viewport's height)
 fn pick(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    if h.query_by_label(label).is_none() {
+        let shown: Vec<_> = h
+            .get_all_by_role(Role::ListBoxOption)
+            .chain(h.get_all_by_role(Role::MenuItem))
+            .map(|node| (node.accesskit_node().label(), node.rect()))
+            .collect();
+        eprintln!(
+            "DIAG other_opens_an_image_picker_and_shows_the_chosen_image: no {label}; popup open {} entries {shown:?}",
+            egui::Popup::is_any_open(&h.ctx)
+        );
+    }
     h.get_by_label(label).scroll_to_me();
     h.run_steps(12);
     h.get_by_label(label).click();
