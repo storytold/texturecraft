@@ -176,10 +176,13 @@ fn the_colour_picker_window_and_the_symmetry_settings_leave_the_view_its_wheel_m
 
     let mut harness = screen(|_| {});
 
-    // The paint controls overflow the bar at this width; its arrow brings the Symmetry buttons into view
-    harness.get_by_label("Scroll right").click();
-    harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label("Symmetry settings").click();
+    // The open popover carries the button's name, so the button is found by its role
+    eprintln!(
+        "DIAG the_colour_picker_window_and_the_symmetry_settings_leave_the_view_its_wheel_middle_drag_and_alt_orbit: settings button {:?} toolbar {:?}",
+        harness.query_by_role_and_label(Role::Button, "Symmetry settings").map(|node| node.rect()),
+        harness.query_all_by_label("Tools").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
+    );
+    harness.get_by_role_and_label(Role::Button, "Symmetry settings").click();
     harness.run_steps(SETTLE_FRAMES);
     let settings_open = |harness: &Harness<'_, TextureCraftApp>| harness.query_by_label("Radial symmetry").is_some();
     assert!(settings_open(&harness), "the settings open");
