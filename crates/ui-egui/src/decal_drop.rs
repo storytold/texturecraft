@@ -51,10 +51,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, canvas: &Response) {
         .pick(ui, &entries)
         .picked;
 
-    eprintln!(
-        "DIAG an_image_drop_places_nothing_until_a_pick_and_nothing_on_the_background: drop menu at {:?} canvas {:?} open {open} picked {picked:?}",
-        drop.screen_position, canvas.rect
-    );
     // The menu writes `false` through its binding for every way it closes
     if picked.is_some() || !open {
         app.decal_drop = None;

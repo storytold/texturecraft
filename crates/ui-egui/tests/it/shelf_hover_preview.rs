@@ -94,9 +94,12 @@ fn check_high_dpi_orb_hover(shelf_tab: usize, label: &str) {
             .filter(|(size, _)| size.min_elem() >= 64.0)
             .collect();
         let tile = harness.get_by_role_and_label(egui::Role::ListItem, label).accesskit_node().bounding_box();
+        // The tile and, while the tip is open, its caption carry the name
+        let named = harness.query_all_by_label(label).map(|node| format!("{:?}", node.accesskit_node().role())).collect::<Vec<_>>();
         eprintln!(
-            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: after {:?} tile {tile:?} pointer {:?} drawn {drawn:?}",
+            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: after {:?} frame {} tile {tile:?} pointer {:?} drawn {drawn:?} named {named:?}",
             started.elapsed(),
+            harness.ctx.cumulative_frame_nr(),
             harness.ctx.pointer_latest_pos()
         );
     }

@@ -69,8 +69,6 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
     harness.state_mut().ui.shelf_tab = tab;
     harness.state_mut().ui.shelf_filter = label.clone();
     harness.run_steps(3);
-    let shown: Vec<String> = harness.query_all_by_role(egui::Role::ListItem).filter_map(|node| node.accesskit_node().label()).take(12).collect();
-    eprintln!("DIAG a_material_dropped_on_the_background_changes_nothing: tab {tab} filter {label:?} items {shown:?}");
     let tile = crate::shelf_tile(harness, &label).rect().center();
 
     harness.hover_at(tile);

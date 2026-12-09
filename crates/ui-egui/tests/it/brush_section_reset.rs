@@ -90,12 +90,6 @@ fn band<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, title: &str) -> egu
 /// The reset on the band titled `title`
 fn reset_icon<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, title: &str) -> egui_kittest::Node<'tree> {
     let band = band(harness, title).rect();
-    let resets: Vec<egui::Rect> = harness
-        .query_all_by_role(egui::Role::Button)
-        .filter(|node| node.accesskit_node().label().as_deref() == Some("Restore defaults"))
-        .map(|node| node.rect())
-        .collect();
-    eprintln!("DIAG each_reset_puts_back_only_its_own_section: {title} band {band:?} resets {resets:?}");
     harness
         .query_all_by_role(egui::Role::Button)
         .find(|node| node.accesskit_node().label().as_deref() == Some("Restore defaults") && node.rect().y_range().intersects(band.y_range()))

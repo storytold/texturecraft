@@ -380,10 +380,13 @@ fn tip(ui: &mut Ui, app: &TextureCraftApp, entries: &[(ShelfEntry, Option<usize>
     });
     if shown <= 3 || shown % 200 == 0 || texture.is_some() && shown < 400 {
         eprintln!(
-            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: tip {shown} for {} preview {} texture {:?}",
+            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: tip {shown} for {} preview {} texture {:?} frame {} sizing {} layer {:?}",
             entry.label(),
             entry.preview(&app.session).is_some(),
-            texture
+            texture,
+            ctx.cumulative_frame_nr(),
+            ui.is_sizing_pass(),
+            ui.layer_id()
         );
     }
     ui.set_max_width(BIG_PREVIEW_SIZE);
