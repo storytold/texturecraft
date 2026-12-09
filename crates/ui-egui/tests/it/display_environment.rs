@@ -6,7 +6,6 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 use texturecraft_engine::core::project::DisplaySettings;
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::shelf::Asset;
 
 const SETTLE: usize = 3;
@@ -19,7 +18,9 @@ fn app() -> Harness<'static, TextureCraftApp> {
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
     h.run_steps(4);
-    h.state_mut().ui.dock.focus(Panel::Display);
+    // Display Settings sits in the icon column: Window ▸ Views shows it in its flyout
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.display");
     h.run_steps(4);
     h
 }
