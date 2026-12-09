@@ -50,6 +50,9 @@ pub(crate) fn picker(app: &mut TextureCraftApp, ui: &mut Ui, effect: u64, filter
         };
         if empty { picker } else { picker.clear_part(tr("Clear")) }
     });
+    if std::thread::current().name().is_some_and(|name| name.ends_with("picking_from_the_slot_swaps_the_filter")) && (output.open || open) {
+        eprintln!("DIAG picking_from_the_slot_swaps_the_filter: given open {open} output open {}", output.open);
+    }
     if output.open {
         app.ui.filter_picker = Some(effect);
     } else if open {
