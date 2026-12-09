@@ -1,157 +1,95 @@
-//! Copying unchanged entries from a project file this process saved or opened.
+//! Reuse compressed entries whose data still matches a previously opened or saved archive.
 //!
-//! Baked maps, paint layers and meshes stay the same through most saves, and compressing them
-//! again is most of the work of a save. After a save or an open, each such entry of the file is
-//! remembered together with the data it holds, by a weak reference to that data. Editing shared
-//! data while a weak reference exists always moves it to a new allocation, so a remembered entry
-//! matches only data that is still exactly what the file holds. The next save copies a matching
-//! entry from that file as it is compressed, if the file still has the length, modification time
-//! and entry checksum it had; anything else is compressed again. A save whose source file changes
-//! while the entries are copied fails before it replaces the target, and the file is forgotten.
+//! The cache retains archive metadata and weak references to entry data. Edits move shared
+//! data to a new allocation, so a match can skip serialization and compression of that entry.
 
-use std::sync::Arc;
-
-use texturecraft_texel::TileImage;
-
-/// The shared data an entry encodes.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(super) enum Source<'a> {
-    /// A dense map: its values and their width, height and components.
-    Floats(&'a Arc<Vec<f32>>, (u32, u32, usize)),
-    Tiles(&'a TileImage),
-    Bytes(&'a Arc<Vec<u8>>),
-}
+mod earlier_entry;
+mod entry_source;
+pub(super) use earlier_entry::EarlierEntry;
+pub(super) use entry_source::EntrySource;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) use native::{EarlierEntry, attach, loaded, remember, unchanged_sources, written};
-
-/// Entries are never copied on the web: a save there builds the file in memory.
-#[cfg(target_arch = "wasm32")]
-pub(super) enum EarlierEntry {}
-
-#[cfg(target_arch = "wasm32")]
-impl EarlierEntry {
-    pub(super) fn write_to<W: std::io::Write + std::io::Seek>(self, _zip: &mut zip::ZipWriter<W>) -> crate::Result<()> {
-        match self {}
-    }
-}
+mod archive_record;
+#[cfg(not(target_arch = "wasm32"))]
+mod archive_snapshot;
+#[cfg(not(target_arch = "wasm32"))]
+mod entry_identity;
+#[cfg(not(target_arch = "wasm32"))]
+mod opened_archive;
+#[cfg(not(target_arch = "wasm32"))]
+mod remembered_entry;
+#[cfg(not(target_arch = "wasm32"))]
+mod save_reuse;
+#[cfg(not(target_arch = "wasm32"))]
+mod source_file;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use save_reuse::SaveReuse;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::collections::{HashMap, HashSet};
-    use std::fs::File;
-    use std::io::{BufReader, Read, Seek, Write};
-    use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex, PoisonError, Weak};
-    use std::time::SystemTime;
+    use std::collections::HashSet;
+    use std::fs::{File, Metadata};
+    use std::io::{self, BufReader, Read, Seek};
+    use std::path::Path;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-    use texturecraft_texel::TileIdentity;
-    use zip::{ZipArchive, ZipWriter};
+    use zip::ZipArchive;
 
-    use super::Source;
-    use crate::Result;
-    use crate::project_file::entries::Entry;
-    use crate::project_file::zip_err;
+    use super::archive_record::ArchiveRecord;
+    use super::archive_snapshot::ArchiveSnapshot;
+    use super::opened_archive::OpenedArchive;
+    use super::save_reuse::SaveReuse;
+    use super::{EarlierEntry, EntrySource};
+    use crate::project_file::{ProjectFile, baked_entry_name, entries::Entry, layer_entry_name, mask_entry_name, zip_err};
+    use crate::{FormatError, Result};
 
-    type Archive = Arc<Mutex<ZipArchive<BufReader<File>>>>;
+    // Keep several recent manual saves and autosaves without retaining the history of every document
+    const MAX_REMEMBERED_ARCHIVES: usize = 16;
+    static RECORDS: Mutex<Vec<ArchiveRecord>> = Mutex::new(Vec::new());
 
-    /// What a remembered entry was written from.
-    enum Held {
-        Floats(Weak<Vec<f32>>, (u32, u32, usize)),
-        Tiles(TileIdentity, (u32, u32, usize)),
-        Bytes(Weak<Vec<u8>>),
-    }
-
-    impl Source<'_> {
-        fn hold(&self) -> Held {
-            match self {
-                Source::Floats(data, layout) => Held::Floats(Arc::downgrade(data), *layout),
-                Source::Tiles(image) => Held::Tiles(image.identity(), (image.width(), image.height(), image.comps())),
-                Source::Bytes(bytes) => Held::Bytes(Arc::downgrade(bytes)),
-            }
-        }
-
-        /// Whether this is the very data `held` was taken from: a live allocation is never at the
-        /// address of another one a weak reference still keeps.
-        fn is(&self, held: &Held) -> bool {
-            match (self, held) {
-                (Source::Floats(data, layout), Held::Floats(weak, held_layout)) => layout == held_layout && std::ptr::eq(Arc::as_ptr(data), weak.as_ptr()),
-                (Source::Tiles(image), Held::Tiles(identity, layout)) => {
-                    (image.width(), image.height(), image.comps()) == *layout && image.matches_identity(identity)
-                }
-                (Source::Bytes(bytes), Held::Bytes(weak)) => std::ptr::eq(Arc::as_ptr(bytes), weak.as_ptr()),
-                _ => false,
-            }
-        }
-    }
-
-    /// One entry of a remembered file.
-    struct Remembered {
-        held: Held,
-        crc32: u32,
-        compressed_size: u64,
-        size: u64,
-    }
-
-    /// A project file as this process left it.
-    struct FileRecord {
-        path: PathBuf,
-        len: u64,
-        modified: SystemTime,
-        entries: HashMap<String, Remembered>,
-    }
-
-    static RECORDS: Mutex<Vec<FileRecord>> = Mutex::new(Vec::new());
-
-    fn records() -> std::sync::MutexGuard<'static, Vec<FileRecord>> {
+    fn records() -> MutexGuard<'static, Vec<ArchiveRecord>> {
         RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// An entry to copy from an earlier file instead of compressing it.
-    pub(in crate::project_file) struct EarlierEntry {
-        archive: Archive,
-        index: usize,
-    }
+    /// Give matching save entries their compressed source and remember the data written.
+    pub(in crate::project_file) fn attach(entries: &mut [Entry<'_>]) -> SaveReuse {
+        let mut records = records();
+        let mut opened = (0..records.len()).map(|_| None).collect::<Vec<_>>();
+        let mut copied = vec![false; records.len()];
+        let mut written_entries = Vec::new();
 
-    impl EarlierEntry {
-        pub(in crate::project_file) fn write_to<W: Write + Seek>(self, zip: &mut ZipWriter<W>) -> Result<()> {
-            let mut archive = self.archive.lock().unwrap_or_else(PoisonError::into_inner);
-            let entry = archive.by_index_raw(self.index).map_err(zip_err)?;
-            zip.raw_copy_file(entry).map_err(zip_err)
+        for entry in entries {
+            let Some(source) = &entry.source else { continue };
+
+            for ((record, archive), copied_from_archive) in records.iter().zip(&mut opened).zip(&mut copied).rev() {
+                let Some(remembered) = record.snapshot.entries.get(&entry.name).filter(|remembered| source.matches(&remembered.identity)) else { continue };
+
+                let Some(archive) = archive.get_or_insert_with(|| OpenedArchive::open(record)) else { continue };
+
+                if let Some(index) = archive.matching_index(&entry.name, remembered) {
+                    entry.copy = Some(EarlierEntry::new(Arc::clone(&archive.archive), index));
+                    *copied_from_archive = true;
+                    break;
+                }
+            }
+
+            written_entries.push((entry.name.clone(), source.identity(), entry.copy.is_some()));
         }
+
+        let mut stale = opened.iter().map(|archive| matches!(archive, Some(None)));
+        records.retain(|_| !stale.next().unwrap_or(false));
+
+        let sources =
+            opened.into_iter().zip(copied).filter_map(|(archive, copied)| archive.flatten().filter(|_| copied).map(|archive| archive.source)).collect();
+        SaveReuse { entries: written_entries, sources }
     }
 
-    /// A remembered file opened for copying, with a second handle on the same file to see whether
-    /// it changed while entries were copied.
-    struct Opened {
-        archive: Archive,
-        probe: Probe,
-    }
-
-    /// A file entries are copied from, as it was when it was opened.
-    struct Probe {
-        path: PathBuf,
-        file: File,
-        len: u64,
-        modified: SystemTime,
-    }
-
-    /// Entries of a save, by name, with the data they are written from, and the files they are
-    /// copied from.
-    pub(in crate::project_file) struct Reused {
-        held: Vec<(String, Held)>,
-        sources: Vec<Probe>,
-    }
-
-    /// Whether every file the save copied from still has the length and modification time it had
-    /// when it was opened. A file that changed is forgotten, so the next save writes it afresh.
-    pub(in crate::project_file) fn unchanged_sources(reused: &Reused) -> bool {
+    /// Forget sources whose open file changed while it was being copied.
+    pub(in crate::project_file) fn unchanged_sources(reused: &SaveReuse) -> bool {
         let mut unchanged = true;
-        for probe in &reused.sources {
-            let same =
-                probe.file.metadata().is_ok_and(|metadata| metadata.len() == probe.len && metadata.modified().is_ok_and(|modified| modified == probe.modified));
-            if !same {
-                records().retain(|record| record.path != probe.path);
+        for source in &reused.sources {
+            if !source.is_unchanged() {
+                remember(&source.path, None);
                 unchanged = false;
             }
         }
@@ -159,106 +97,77 @@ mod native {
         unchanged
     }
 
-    /// Give every entry whose data a remembered file still holds a copy from that file. Returns
-    /// what the entries were written from, for [`remember`] once the save is in place.
-    pub(in crate::project_file) fn attach(entries: &mut [Entry<'_>]) -> Reused {
+    /// A failed copy must not use the same sources again on retry.
+    pub(in crate::project_file) fn forget_sources(reused: &SaveReuse) {
         let mut records = records();
-        let mut opened: Vec<Option<Option<Opened>>> = records.iter().map(|_| None).collect();
-        let mut copied = vec![false; records.len()];
-        let mut held = Vec::new();
-        for entry in entries.iter_mut() {
-            let Some(source) = &entry.source else { continue };
-            held.push((entry.name.clone(), source.hold()));
-            for ((record, archive), copied) in records.iter().zip(opened.iter_mut()).zip(copied.iter_mut()) {
-                let Some(remembered) = record.entries.get(&entry.name).filter(|remembered| source.is(&remembered.held)) else { continue };
-                let Some(archive) = archive.get_or_insert_with(|| open_unchanged(record)) else { continue };
-                if let Some(index) = matching_index(&archive.archive, &entry.name, remembered) {
-                    entry.copy = Some(EarlierEntry { archive: Arc::clone(&archive.archive), index });
-                    *copied = true;
-                    break;
+        records.retain(|record| reused.sources.iter().all(|source| record.path != source.path));
+    }
+
+    /// Validate copied payloads in the temporary output before it can replace the target.
+    pub(in crate::project_file) fn written(path: &Path, reused: SaveReuse) -> Result<Option<ArchiveSnapshot>> {
+        let inspected = (|| -> Result<_> {
+            let file = File::open(path)?;
+            let metadata = file.metadata()?;
+            let mut archive = ZipArchive::new(BufReader::new(file)).map_err(zip_err)?;
+
+            // A raw ZIP copy preserves the index checksum without checking the bytes it read
+            for (name, _, _) in reused.entries.iter().filter(|(_, _, copied)| *copied) {
+                let mut entry = archive.by_name(name).map_err(zip_err)?;
+                if io::copy(&mut entry, &mut io::sink())? != entry.size() {
+                    return Err(FormatError::Invalid(format!("copied project entry {name} has an incorrect size")));
                 }
             }
+
+            Ok((archive, metadata))
+        })();
+
+        match inspected {
+            Err(error) if !reused.sources.is_empty() => {
+                forget_sources(&reused);
+
+                Err(FormatError::Invalid(format!("could not verify copied project entries: {error}. Try saving again")))
+            }
+            Err(_) => Ok(None),
+            Ok((archive, metadata)) => Ok(ArchiveSnapshot::new(&archive, &metadata, reused.entries.into_iter().map(|(name, identity, _)| (name, identity)))),
         }
-
-        // Files that changed since this process left them can never be copied from again
-        let mut stale = opened.iter().map(|archive| matches!(archive, Some(None)));
-        records.retain(|_| !stale.next().unwrap_or(false));
-
-        let sources =
-            opened.into_iter().zip(copied).filter_map(|(archive, copied)| archive.flatten().filter(|_| copied).map(|archive| archive.probe)).collect();
-
-        Reused { held, sources }
     }
 
-    /// The remembered file, if it is still as this process left it.
-    fn open_unchanged(record: &FileRecord) -> Option<Opened> {
-        let file = File::open(&record.path).ok()?;
-        let metadata = file.metadata().ok()?;
-        if metadata.len() != record.len || metadata.modified().ok()? != record.modified {
-            return None;
-        }
-
-        let probe = Probe { path: record.path.clone(), file: file.try_clone().ok()?, len: record.len, modified: record.modified };
-        let archive = ZipArchive::new(BufReader::new(file)).ok()?;
-        Some(Opened { archive: Arc::new(Mutex::new(archive)), probe })
-    }
-
-    fn matching_index(archive: &Archive, name: &str, remembered: &Remembered) -> Option<usize> {
-        let archive = archive.lock().unwrap_or_else(PoisonError::into_inner);
-        let index = archive.index_for_name(name)?;
-        let entry = archive.by_index_data(index).ok()?;
-        (entry.crc32() == remembered.crc32 && entry.compressed_size() == remembered.compressed_size && entry.size() == remembered.size).then_some(index)
-    }
-
-    /// A written or loaded file's entries, as remembered under its path.
-    pub(in crate::project_file) struct Snapshot {
-        len: u64,
-        modified: SystemTime,
-        entries: HashMap<String, Remembered>,
-    }
-
-    /// The entries a save just wrote to `file` (its temporary path, before it replaces the target).
-    pub(in crate::project_file) fn written(file: &Path, reused: Reused) -> Option<Snapshot> {
-        let file = File::open(file).ok()?;
-        let metadata = file.metadata().ok()?;
-        let archive = ZipArchive::new(BufReader::new(file)).ok()?;
-        snapshot(&archive, &metadata, reused.held)
-    }
-
-    /// Pair the loaded data with the index that supplied it and the file state before loading.
+    /// Pair the retained raster entries with the index that supplied the loaded values.
     pub(in crate::project_file) fn loaded(
         archive: &ZipArchive<impl Read + Seek>,
-        before: &std::fs::Metadata,
-        project_file: &crate::project_file::ProjectFile,
+        before: &Metadata,
+        project_file: &ProjectFile,
         aliased: &HashSet<String>,
-    ) -> Option<Snapshot> {
-        // A later alias can overwrite what the archive stores under the canonical name
-        let entries = crate::project_file::entries(project_file).ok()?;
-        let held = entries
-            .iter()
-            .filter(|entry| !aliased.contains(&entry.name))
-            .filter_map(|entry| Some((entry.name.clone(), entry.source.as_ref()?.hold())))
-            .collect();
-        snapshot(archive, before, held)
+    ) -> Option<ArchiveSnapshot> {
+        let layers = project_file.pixels.layers.iter().map(|(&(id, channel), image)| (layer_entry_name(id, channel), EntrySource::Tiles(image)));
+        let masks = project_file.pixels.masks.iter().map(|(&id, image)| (mask_entry_name(id), EntrySource::Tiles(image)));
+        let baked = project_file.baked.iter().flat_map(|(&texture_set, maps)| {
+            maps.maps.iter().map(move |(&map, values)| {
+                let layout = (maps.resolution, maps.height(map), map.components());
+                (baked_entry_name(texture_set, map), EntrySource::Floats(values, layout))
+            })
+        });
+
+        // The last alias can supply different data than the canonical entry
+        let entries = layers.chain(masks).chain(baked).filter(|(name, _)| !aliased.contains(name)).map(|(name, source)| (name, source.identity()));
+        ArchiveSnapshot::new(archive, before, entries)
     }
 
-    fn snapshot(archive: &ZipArchive<impl Read + Seek>, metadata: &std::fs::Metadata, held: Vec<(String, Held)>) -> Option<Snapshot> {
-        let modified = metadata.modified().ok()?;
-        let mut entries = HashMap::new();
-        for (name, held) in held {
-            let Some(entry) = archive.index_for_name(&name).and_then(|index| archive.by_index_data(index).ok()) else { continue };
-            entries.insert(name, Remembered { held, crc32: entry.crc32(), compressed_size: entry.compressed_size(), size: entry.size() });
-        }
-
-        Some(Snapshot { len: metadata.len(), modified, entries })
-    }
-
-    /// `path` now holds the file of `snapshot` (or a file nothing is known about, for `None`).
-    pub(in crate::project_file) fn remember(path: &Path, snapshot: Option<Snapshot>) {
+    /// Replace the record for a path after opening or committing a saved file.
+    pub(in crate::project_file) fn remember(path: &Path, snapshot: Option<ArchiveSnapshot>) {
         let mut records = records();
         records.retain(|record| record.path != path);
-        if let Some(Snapshot { len, modified, entries }) = snapshot.filter(|snapshot| !snapshot.entries.is_empty()) {
-            records.push(FileRecord { path: path.to_path_buf(), len, modified, entries });
+        if let Some(snapshot) = snapshot.filter(|snapshot| !snapshot.entries.is_empty()) {
+            if records.len() == MAX_REMEMBERED_ARCHIVES {
+                records.remove(0);
+            }
+
+            records.push(ArchiveRecord { path: path.to_path_buf(), snapshot });
         }
     }
+
+    pub(super) type CopyArchive = Arc<Mutex<ZipArchive<craft_zip::MetadataReader<BufReader<File>>>>>;
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use native::{attach, forget_sources, loaded, remember, unchanged_sources, written};

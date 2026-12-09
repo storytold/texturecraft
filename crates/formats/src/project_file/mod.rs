@@ -65,29 +65,14 @@ const MAX_THUMBNAIL: u64 = 64 << 20;
 /// Bound ZIP index parsing before the archive exposes its entry count.
 const MAX_ZIP_METADATA_BYTES: u64 = 32 << 20;
 
+mod archive_bytes;
 mod bake_paint_data;
 mod recovery;
 mod stroke_replay_data;
 mod stroke_replay_source;
+pub use archive_bytes::ArchiveBytes;
 pub use bake_paint_data::BakePaintData;
 pub use stroke_replay_data::StrokeReplayData;
-
-/// Mesh bytes a project file holds: its own, or shared with the document. Shared bytes that a
-/// file this process saved or opened still holds are copied from that file on the next save.
-pub trait ArchiveBytes: Borrow<Vec<u8>> {
-    /// The shared allocation, when the bytes are shared
-    fn shared(&self) -> Option<&Arc<Vec<u8>>> {
-        None
-    }
-}
-
-impl ArchiveBytes for Vec<u8> {}
-
-impl ArchiveBytes for Arc<Vec<u8>> {
-    fn shared(&self) -> Option<&Arc<Vec<u8>>> {
-        Some(self)
-    }
-}
 
 /// Everything a project file holds.
 #[derive(Clone, Debug)]
@@ -155,22 +140,28 @@ pub fn save_project(path: &std::path::Path, project_file: &ProjectFile) -> Resul
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_project_atomic(
+fn write_project_atomic<M: Borrow<Vec<u8>>>(
     path: &std::path::Path,
-    project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>,
+    project_file: &ProjectFile<impl Borrow<Vec<u8>>, M>,
     progress: Option<&SaveProgress>,
+    shared_mesh: fn(&M) -> Option<&Arc<Vec<u8>>>,
 ) -> Result<()> {
     let (temporary_path, file) = crate::create_temp(path)?;
     let result = (|| -> Result<()> {
         let mut file = std::io::BufWriter::new(file);
+
         // Unchanged entries come from a file this process saved or opened, still compressed
-        let reused = write_project_with(&mut file, project_file, progress, reuse::attach)?;
-        // Copied entries keep the checksum of the file they came from: never keep them from a file that changed meanwhile
+        let mut reused = reuse::SaveReuse::default();
+        write_project_with(&mut file, entries(project_file, shared_mesh)?, progress, |entries| reused = reuse::attach(entries))
+            .inspect_err(|_| reuse::forget_sources(&reused))?;
+
         if !reuse::unchanged_sources(&reused) {
             return Err(FormatError::Invalid(format!("{} changed while it was saved: try again", path.display())));
         }
+
         file.into_inner().map_err(|error| error.into_error())?.sync_all()?;
-        let written = reuse::written(&temporary_path, reused);
+        let written = reuse::written(&temporary_path, reused)?;
+
         std::fs::rename(&temporary_path, path)?;
         reuse::remember(path, written);
         Ok(())
@@ -243,8 +234,20 @@ fn write_baked(w: &mut dyn Write, res: u32, h: u32, comps: usize, data: &[f32]) 
     craft_tcraft::write_baked(w, layout, data).map_err(codec_write_error)
 }
 
-/// The zip entries of a project file, in file order. Bodies run later, possibly on other threads.
-fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) -> Result<Vec<Entry<'_>>> {
+fn layer_entry_name(id: LayerId, channel: Channel) -> String {
+    format!("pixels/layer_{}_{}.bin", id.0, channel.id())
+}
+
+fn mask_entry_name(id: LayerId) -> String {
+    format!("pixels/mask_{}.bin", id.0)
+}
+
+fn baked_entry_name(texture_set: usize, map: BakedMap) -> String {
+    format!("baked/{texture_set}_{}.bin", map.id())
+}
+
+/// The ZIP entries of a project file, in file order. Bodies run later, possibly on other threads.
+fn entries<M: Borrow<Vec<u8>>>(project_file: &ProjectFile<impl Borrow<Vec<u8>>, M>, shared_mesh: fn(&M) -> Option<&Arc<Vec<u8>>>) -> Result<Vec<Entry<'_>>> {
     project_file.validate_mesh_uvs()?;
 
     let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).large_file(true);
@@ -272,6 +275,7 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) 
         let weight = bytes.len() as u64;
         out.push(Entry { name: STROKE_REPLAY_ENTRY.into(), options: deflate, weight, body: Box::new(move |w| w.write_all(&bytes)), source: None, copy: None });
     }
+
     if let Some((ext, mesh)) = &project_file.mesh {
         let bytes = mesh.borrow();
         out.push(Entry {
@@ -279,7 +283,7 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) 
             options: deflate,
             weight: bytes.len() as u64,
             body: Box::new(move |w| w.write_all(bytes)),
-            source: mesh.shared().map(reuse::Source::Bytes),
+            source: shared_mesh(mesh).map(reuse::EntrySource::Bytes),
             copy: None,
         });
     }
@@ -296,14 +300,14 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) 
     }
 
     let mut used = HashSet::new();
-    for (dir, (name, mesh)) in project_file.high_poly.iter().map(|m| ("highpoly", m)).chain(project_file.cage.iter().map(|m| ("cage", m))) {
+    for (dir, (name, mesh)) in project_file.high_poly.iter().map(|mesh| ("highpoly", mesh)).chain(project_file.cage.iter().map(|mesh| ("cage", mesh))) {
         let bytes = mesh.borrow();
         out.push(Entry {
             name: unique_entry_name(dir, name, &mut used),
             options: deflate,
             weight: bytes.len() as u64,
             body: Box::new(move |w| w.write_all(bytes)),
-            source: mesh.shared().map(reuse::Source::Bytes),
+            source: shared_mesh(mesh).map(reuse::EntrySource::Bytes),
             copy: None,
         });
     }
@@ -329,48 +333,49 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) 
     }
 
     let mut layers: Vec<_> = project_file.pixels.layers.iter().collect();
-    layers.sort_by_key(|(k, _)| **k);
-    for ((id, c), img) in layers {
-        let weight = (img.allocated_count() * (TILE_AREA * img.comps() * 2 + 8)) as u64;
+    layers.sort_by_key(|(key, _)| **key);
+    for ((id, channel), image) in layers {
+        let weight = (image.allocated_count() * (TILE_AREA * image.comps() * 2 + 8)) as u64;
         out.push(Entry {
-            name: format!("pixels/layer_{}_{}.bin", id.0, c.id()),
+            name: layer_entry_name(*id, *channel),
             options: deflate,
             weight,
-            body: Box::new(move |mut w| write_tiles(&mut w, img)),
-            source: Some(reuse::Source::Tiles(img)),
+            body: Box::new(move |mut writer| write_tiles(&mut writer, image)),
+            source: Some(reuse::EntrySource::Tiles(image)),
             copy: None,
         });
     }
 
     let mut masks: Vec<_> = project_file.pixels.masks.iter().collect();
-    masks.sort_by_key(|(k, _)| **k);
-    for (id, img) in masks {
-        let weight = (img.allocated_count() * (TILE_AREA * img.comps() * 2 + 8)) as u64;
+    masks.sort_by_key(|(id, _)| **id);
+    for (id, image) in masks {
+        let weight = (image.allocated_count() * (TILE_AREA * image.comps() * 2 + 8)) as u64;
         out.push(Entry {
-            name: format!("pixels/mask_{}.bin", id.0),
+            name: mask_entry_name(*id),
             options: deflate,
             weight,
-            body: Box::new(move |mut w| write_tiles(&mut w, img)),
-            source: Some(reuse::Source::Tiles(img)),
+            body: Box::new(move |mut writer| write_tiles(&mut writer, image)),
+            source: Some(reuse::EntrySource::Tiles(image)),
             copy: None,
         });
     }
-    for (ts, maps) in &project_file.baked {
-        let r = maps.resolution;
-        for (m, data) in &maps.maps {
+
+    for (texture_set, maps) in &project_file.baked {
+        let width = maps.resolution;
+        for (map, values) in &maps.maps {
             // Skip inconsistent maps so the saved project can reopen and bake them again
-            let h = maps.height(*m);
-            if h == 0 || data.len() != (r as usize) * (h as usize) * m.components() {
+            let height = maps.height(*map);
+            let components = map.components();
+            if height == 0 || values.len() != (width as usize) * (height as usize) * components {
                 continue;
             }
 
-            let comps = m.components();
             out.push(Entry {
-                name: format!("baked/{ts}_{}.bin", m.id()),
+                name: baked_entry_name(*texture_set, *map),
                 options: deflate,
-                weight: data.len() as u64 * 4,
-                body: Box::new(move |w| write_baked(w, r, h, comps, data)),
-                source: Some(reuse::Source::Floats(data, (r, h, comps))),
+                weight: values.len() as u64 * 4,
+                body: Box::new(move |writer| write_baked(writer, width, height, components, values)),
+                source: Some(reuse::EntrySource::Floats(values, (width, height, components))),
                 copy: None,
             });
         }
@@ -403,25 +408,23 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>) 
     Ok(out)
 }
 
-fn write_project<W: Write + Seek>(out: W, pf: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>, progress: Option<&SaveProgress>) -> Result<()> {
-    write_project_with(out, pf, progress, |_| ())
-}
-
 /// Write the archive after `prepare` has seen its entries.
-fn write_project_with<W: Write + Seek, T>(
+fn write_project_with<'a, W: Write + Seek, T>(
     out: W,
-    pf: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>,
-    progress: Option<&SaveProgress>,
-    prepare: impl FnOnce(&mut [Entry<'_>]) -> T,
+    mut entries: Vec<Entry<'a>>,
+    progress: Option<&'a SaveProgress>,
+    prepare: impl FnOnce(&mut [Entry<'a>]) -> T,
 ) -> Result<T> {
     let mut zip = ZipWriter::new(out);
-    let mut entries = entries(pf)?;
     let prepared = prepare(&mut entries);
+
     if let Some(progress) = progress {
         progress.track(&mut entries);
     }
+
     entries::write_entries(&mut zip, entries)?;
     zip.finish().map_err(zip_err)?;
+
     Ok(prepared)
 }
 
@@ -438,6 +441,7 @@ pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
     let file = std::fs::File::open(path).map_err(read_error)?;
     let before = file.metadata().map_err(read_error)?;
     let size = before.len();
+
     let loaded = crate::guard(KIND, || {
         let mut archive = open_archive(std::io::BufReader::new(&file), MAX_ZIP_METADATA_BYTES)?;
         let mut aliased = HashSet::new();
@@ -445,9 +449,11 @@ pub fn load_project(path: &std::path::Path) -> Result<ProjectFile> {
         let snapshot = reuse::loaded(&archive, &before, &project_file, &aliased);
         Ok((project_file, snapshot))
     });
+
     if file.metadata().map_err(read_error)?.len() != size {
         return Err(FormatError::Invalid(format!("{} changed while it was read: try again once it is saved", path.display())));
     }
+
     let (project_file, snapshot) = loaded?;
 
     // The next save copies what is unchanged from this file
@@ -677,14 +683,14 @@ fn load_archive<R: Read + Seek>(zip: &mut ZipArchive<R>, mut budget: LoadBudget,
 
             let img = read_tiles(&mut entry, size, c.components() + 1, &mut budget, &name)?;
             project_file.pixels.layers.insert((id, c), img);
-            note_alias(aliased.as_deref_mut(), &name, || format!("pixels/layer_{}_{}.bin", id.0, c.id()));
+            note_alias(aliased.as_deref_mut(), &name, || layer_entry_name(id, c));
         } else if let Some(rest) = name.strip_prefix("pixels/mask_").and_then(|r| r.strip_suffix(".bin")) {
             let id = LayerId(rest.parse().map_err(|_| malformed(KIND, format!("bad entry name {name}")))?);
             let Some(size) = size_of(id) else { continue };
 
             let img = read_tiles(&mut entry, size, 2, &mut budget, &name)?;
             project_file.pixels.masks.insert(id, img);
-            note_alias(aliased.as_deref_mut(), &name, || format!("pixels/mask_{}.bin", id.0));
+            note_alias(aliased.as_deref_mut(), &name, || mask_entry_name(id));
         } else if let Some(rest) = name.strip_prefix("baked/").and_then(|r| r.strip_suffix(".bin")) {
             let (ts, map) = rest.split_once('_').ok_or_else(|| malformed(KIND, format!("bad entry name {name}")))?;
             let ts: usize = ts.parse().map_err(|_| malformed(KIND, format!("bad entry name {name}")))?;
@@ -706,7 +712,7 @@ fn load_archive<R: Read + Seek>(zip: &mut ZipArchive<R>, mut budget: LoadBudget,
             }
 
             maps.maps.insert(m, Arc::new(data));
-            note_alias(aliased.as_deref_mut(), &name, || format!("baked/{ts}_{}.bin", m.id()));
+            note_alias(aliased.as_deref_mut(), &name, || baked_entry_name(ts, m));
         }
     }
 

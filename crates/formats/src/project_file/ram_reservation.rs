@@ -3,8 +3,8 @@ use std::io::Cursor;
 use std::sync::{Condvar, Mutex};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::SaveProgress;
-use super::{ProjectFile, ram_operation::RamOperation, write_project};
+use super::{ArchiveBytes, SaveProgress};
+use super::{ProjectFile, entries, ram_operation::RamOperation, write_project_with};
 use crate::{FormatError, Result};
 
 static ACTIVE_OPERATION: Mutex<Option<RamOperation>> = Mutex::new(None);
@@ -56,28 +56,41 @@ impl RamReservation {
         Some(Self(RamOperation::Save))
     }
 
-    pub fn save_bytes(&mut self, project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl super::ArchiveBytes>) -> Result<Vec<u8>> {
+    pub fn save_bytes(&mut self, project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>) -> Result<Vec<u8>> {
         self.check_save()?;
         let mut out = Cursor::new(Vec::new());
-        write_project(&mut out, project_file, None)?;
+        write_project_with(&mut out, entries(project_file, |_| None)?, None, |_| ())?;
+
         Ok(out.into_inner())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn save(&mut self, path: &std::path::Path, project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl super::ArchiveBytes>) -> Result<()> {
+    pub fn save(&mut self, path: &std::path::Path, project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>) -> Result<()> {
         self.check_save()?;
-        super::write_project_atomic(path, project_file, None)
+        super::write_project_atomic(path, project_file, None, |_| None)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save_with_progress(
         &mut self,
         path: &std::path::Path,
-        project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl super::ArchiveBytes>,
+        project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>>,
         progress: &SaveProgress,
     ) -> Result<()> {
         self.check_save()?;
-        super::write_project_atomic(path, project_file, Some(progress))
+        super::write_project_atomic(path, project_file, Some(progress), |_| None)
+    }
+
+    /// Save a document snapshot that can identify shared mesh allocations for compressed reuse.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_shared_meshes(
+        &mut self,
+        path: &std::path::Path,
+        project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl ArchiveBytes>,
+        progress: Option<&SaveProgress>,
+    ) -> Result<()> {
+        self.check_save()?;
+        super::write_project_atomic(path, project_file, progress, ArchiveBytes::shared)
     }
 
     fn check_save(&self) -> Result<()> {

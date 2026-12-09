@@ -30,9 +30,11 @@ impl SaveProgress {
 
     pub(super) fn track<'a>(&'a self, entries: &mut [Entry<'a>]) {
         self.processed.store(0, Ordering::Relaxed);
-        // Copied entries are not compressed again, so the progress counts only the others
-        let compressed = || entries.iter().filter(|entry| entry.copy.is_none());
-        self.total.store(compressed().fold(0u64, |sum, entry| sum.saturating_add(entry.weight)), Ordering::Relaxed);
+
+        // Only the entry bodies report progress through the writer
+        let total = entries.iter().filter(|entry| entry.copy.is_none()).fold(0u64, |sum, entry| sum.saturating_add(entry.weight));
+        self.total.store(total, Ordering::Relaxed);
+
         for entry in entries.iter_mut().filter(|entry| entry.copy.is_none()) {
             let body = std::mem::replace(&mut entry.body, Box::new(|_| Ok(())));
             let remaining = entry.weight;

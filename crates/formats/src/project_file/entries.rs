@@ -31,7 +31,7 @@ pub(super) struct Entry<'a> {
     pub body: Body<'a>,
     /// The shared data the body writes, if an unchanged copy may stand in for it
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub source: Option<super::reuse::Source<'a>>,
+    pub source: Option<super::reuse::EntrySource<'a>>,
     /// The entry as an earlier file holds it, copied instead of running the body
     pub copy: Option<super::reuse::EarlierEntry>,
 }
@@ -150,9 +150,10 @@ pub(super) fn write_entries<W: Write + Seek>(zip: &mut ZipWriter<W>, entries: Ve
 
 /// One entry after the other straight into `zip`.
 pub(super) fn write_serial<W: Write + Seek>(zip: &mut ZipWriter<W>, entries: Vec<Entry<'_>>) -> Result<()> {
-    for e in entries {
-        write_direct(zip, e)?;
+    for entry in entries {
+        write_direct(zip, entry)?;
     }
+
     Ok(())
 }
 
@@ -164,6 +165,7 @@ fn write_direct<W: Write + Seek>(zip: &mut ZipWriter<W>, entry: Entry<'_>) -> Re
 
     zip.start_file(entry.name, entry.options).map_err(zip_err)?;
     (entry.body)(zip)?;
+
     Ok(())
 }
 
@@ -260,7 +262,7 @@ pub(super) mod parallel {
 
         let mut remaining = entries.into_iter().peekable();
         while let Some(entry) = remaining.next() {
-            // Copies and stored bytes gain nothing from a worker; oversized entries must not get a whole-entry buffer
+            // Direct entries bypass worker buffers
             if streams_directly(&entry, budget) {
                 super::write_direct(zip, entry)?;
                 continue;

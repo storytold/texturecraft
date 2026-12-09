@@ -369,7 +369,7 @@ fn big_sample() -> ProjectFile {
 
 fn serial_bytes(pf: &ProjectFile) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    entries::write_serial(&mut zip, entries(pf).unwrap()).unwrap();
+    entries::write_serial(&mut zip, entries(pf, |_| None).unwrap()).unwrap();
     zip.finish().unwrap().into_inner()
 }
 
@@ -377,15 +377,15 @@ fn serial_bytes(pf: &ProjectFile) -> Vec<u8> {
 #[cfg(not(target_arch = "wasm32"))]
 fn stored_copy(zip: &[u8]) -> Vec<u8> {
     let mut archive = ZipArchive::new(Cursor::new(zip)).unwrap();
-    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).unwrap();
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data).unwrap();
-        out.start_file(entry.name().unwrap().into_owned(), SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).unwrap();
-        out.write_all(&data).unwrap();
+        output.start_file(entry.name().unwrap().into_owned(), SimpleFileOptions::default().compression_method(CompressionMethod::Stored)).unwrap();
+        std::io::copy(&mut entry, &mut output).unwrap();
     }
-    out.finish().unwrap().into_inner()
+
+    output.finish().unwrap().into_inner()
 }
 
 /// The compression of every baked map and paint entry of the file at `path`.
@@ -404,21 +404,21 @@ fn raster_methods(path: &std::path::Path) -> BTreeMap<String, CompressionMethod>
 #[cfg(not(target_arch = "wasm32"))]
 fn parallel_bytes(pf: &ProjectFile, workers: usize, budget: u64) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    entries::parallel::write(&mut zip, entries(pf).unwrap(), workers, budget).unwrap();
+    entries::parallel::write(&mut zip, entries(pf, |_| None).unwrap(), workers, budget).unwrap();
     zip.finish().unwrap().into_inner()
 }
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn save_plan_follows_the_reserved_cores_and_the_ram_share() {
-    // No cap of 8 workers any more, only the entry count and the cores.
+    // Only the entry count and available cores cap the worker count
     assert_eq!(entries::plan(64, 1, 100, 1000, 50), (63, 500));
     assert_eq!(entries::plan(64, 1, 20, 1000, 50).0, 20);
-    // 0 reserved uses every core; more reserved than cores still leaves one worker.
+    // Over-reserving still leaves one worker
     assert_eq!(entries::plan(16, 0, 100, 1000, 100), (16, 1000));
     assert_eq!(entries::plan(4, 9, 100, 1000, 100).0, 1);
     assert_eq!(entries::plan(1, 0, 100, 1000, 100).0, 1);
-    // The share is of the RAM given, clamped to 1..=100 percent, and never overflows.
+    // Clamp the RAM share even at extreme values
     assert_eq!(entries::plan(2, 1, 5, 1000, 0).1, 10);
     assert_eq!(entries::plan(2, 1, 5, 1000, 250).1, 1000);
     assert_eq!(entries::plan(2, 1, 5, u64::MAX, 100).1, u64::MAX);
@@ -431,14 +431,14 @@ fn parallel_save_with_any_reserved_cores_and_ram_share_matches_serial() {
     let pf = big_sample();
     let want = payloads(&serial_bytes(&pf));
     let n = want.len();
-    // (cpus, reserved cores, available RAM, percent): none reserved, all reserved, a tiny and a huge share.
+    // Vary worker capacity and the amount of RAM available to each batch
     for (cpus, reserved, ram, percent) in [(8, 0, 1u64 << 40, 100u8), (8, 1, 1 << 40, 50), (8, 99, 1 << 40, 50), (16, 0, 1000, 1), (6, 1, u64::MAX, 100)] {
         let (workers, budget) = entries::plan(cpus, reserved, n, ram, percent);
         let got = parallel_bytes(&pf, workers, budget);
         assert!(payloads(&got) == want, "{cpus} cpus, {reserved} reserved, {ram} bytes at {percent}%");
         assert_same(&pf, &load_project_bytes(&got).unwrap());
     }
-    // The setting is read by the public save; extreme values still save the same entries.
+    // The public save must apply the same limits without changing its output
     for (reserved, percent) in [(0, 100), (1000, 1), (1, 50)] {
         set_save_resources(reserved, percent);
         assert!(payloads(&save_project_bytes(&pf).unwrap()) == want, "{reserved} reserved, {percent}%");
@@ -458,7 +458,7 @@ fn parallel_save_writes_the_same_entries_as_serial() {
         assert!(payloads(&got) == want, "{workers} workers, budget {budget}");
         assert_same(&pf, &load_project_bytes(&got).unwrap());
     }
-    // The public entry point (threads chosen by the machine) agrees too, and loads back.
+    // The public entry point also chooses its worker count and preserves the payload
     assert!(payloads(&save_project_bytes(&pf).unwrap()) == want);
     assert_same(&pf, &load_project_bytes(&serial).unwrap());
 }
@@ -632,6 +632,7 @@ fn a_failing_entry_is_an_error_not_a_hang() {
                     if i == 5 && fail_at == 9 {
                         panic!("worker panic");
                     }
+
                     w.write_all(&[i as u8; 100])
                 }),
                 source: None,
@@ -646,7 +647,7 @@ fn a_failing_entry_is_an_error_not_a_hang() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn a_late_failing_entry_after_good_ones_is_its_own_error() {
-    // Only the last entry fails and nothing panics, so the error must come from that entry.
+    // A late error must reach the caller even after earlier entries were written
     for (workers, budget) in [(4usize, 25u64), (4, u64::MAX), (2, 1)] {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -662,12 +663,14 @@ fn a_late_failing_entry_after_good_ones_is_its_own_error() {
                 })
                 .collect();
             let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-            let res = entries::parallel::write(&mut zip, list, workers, budget);
-            let _ = tx.send(res.map_err(|e| matches!(&e, FormatError::Io(io) if io.to_string() == "late boom")));
+            let result = entries::parallel::write(&mut zip, list, workers, budget);
+            let _ = tx.send(result.map_err(|e| matches!(&e, FormatError::Io(io) if io.to_string() == "late boom")));
         });
-        let res =
+
+        let result =
             rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|e| panic!("save did not finish ({e}): {workers} workers, budget {budget}"));
-        assert_eq!(res, Err(true), "{workers} workers, budget {budget}");
+
+        assert_eq!(result, Err(true), "{workers} workers, budget {budget}");
     }
 }
 
@@ -1084,17 +1087,17 @@ fn rebuilt_uvs_without_a_valid_saved_layout_are_refused() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn saves_copy_unchanged_entries_from_the_file_opened_or_saved_before() {
-    let dir = std::env::temp_dir().join(format!("texturecraft-copied-entries-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    // Stored entries mark what was copied: a fresh save deflates every one of them
-    let opened = dir.join("opened.tcraft");
+    let dir = tempfile::tempdir().unwrap();
+    let opened = dir.path().join("opened.tcraft");
+    let saved = dir.path().join("saved.tcraft");
+
+    // Only copied raster entries retain the stored compression method
     std::fs::write(&opened, stored_copy(&serial_bytes(&big_sample()))).unwrap();
     let mut project = load_project(&opened).unwrap();
-    let edited = *project.pixels.layers.keys().find(|(_, channel)| *channel == Channel::BaseColor).unwrap();
-    project.pixels.layers.get_mut(&edited).unwrap().set(5, 5, &[9, 9, 9, 9]);
-    let edited_entry = format!("pixels/layer_{}_{}.bin", edited.0.0, edited.1.id());
+    let edited_layer = *project.pixels.layers.keys().find(|(_, channel)| *channel == Channel::BaseColor).unwrap();
+    project.pixels.layers.get_mut(&edited_layer).unwrap().set(5, 5, &[9, 9, 9, 9]);
+    let edited_entry = layer_entry_name(edited_layer.0, edited_layer.1);
 
-    let saved = dir.join("saved.tcraft");
     save_project(&saved, &project).unwrap();
     let after_open = raster_methods(&saved);
     let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
@@ -1104,10 +1107,9 @@ fn saves_copy_unchanged_entries_from_the_file_opened_or_saved_before() {
     save_project(&saved, &project).unwrap();
     let after_save = raster_methods(&saved);
     let saved_again = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(after_open.get(&edited_entry), Some(&CompressionMethod::Deflated), "the edited layer is compressed again");
-    assert_eq!(after_open.values().filter(|method| **method == CompressionMethod::Stored).count(), after_open.len() - 1, "{after_open:?}");
+    assert!(after_open.iter().filter(|(name, _)| **name != edited_entry).all(|(_, method)| *method == CompressionMethod::Stored));
     assert_same(&project, &saved_project);
     assert_eq!(after_save, after_open, "a second save copies every entry from the first");
     assert_same(&project, &saved_again);
@@ -1130,7 +1132,8 @@ fn resave_keeps_the_raster_values_loaded_from_the_last_entry() {
         data[BIN_HEADER_BYTES + 8..].fill(value);
         data
     };
-    // Generate both archive orders. Either spelling can supply the last value for a map or tile image
+
+    // Either spelling can supply the last value for a map or tile image
     for alias_last in [true, false] {
         let opened = dir.path().join(format!("opened-{alias_last}.tcraft"));
         let saved = dir.path().join(format!("saved-{alias_last}.tcraft"));
@@ -1149,14 +1152,17 @@ fn resave_keeps_the_raster_values_loaded_from_the_last_entry() {
             let (older, newer) = if alias_last { (canonical, alternate) } else { (alternate, canonical) };
             entries.extend([(older, first), (newer, last)]);
         }
+
         std::fs::write(&opened, stored_copy(&zip_with(&entries))).unwrap();
         let loaded = load_project(&opened).unwrap();
+
         assert_eq!(loaded.baked[&0].maps[&BakedMap::AmbientOcclusion][0], 0.875);
         assert_eq!(loaded.pixels.layer(fixture.paint, Channel::BaseColor).unwrap().get(0, 0), [0x0202; 4]);
         assert_eq!(loaded.pixels.masks[&LayerId(mask)].get(0, 0), [0x0202, 0x0202, 0, 0]);
 
         save_project(&saved, &loaded).unwrap();
         let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
+
         assert_same(&loaded, &saved_project);
         let methods = raster_methods(&saved);
         let expected = if alias_last { CompressionMethod::Deflated } else { CompressionMethod::Stored };
@@ -1170,23 +1176,104 @@ fn resave_keeps_the_raster_values_loaded_from_the_last_entry() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn a_file_changed_since_it_was_opened_is_not_copied_from() {
-    let dir = std::env::temp_dir().join(format!("texturecraft-changed-source-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let opened = dir.join("opened.tcraft");
+    let dir = tempfile::tempdir().unwrap();
+    let opened = dir.path().join("opened.tcraft");
+    let saved = dir.path().join("saved.tcraft");
     std::fs::write(&opened, stored_copy(&serial_bytes(&big_sample()))).unwrap();
     let project = load_project(&opened).unwrap();
-    // Same entries and length, other paint: only the checks of the file tell it apart
+
+    // Preserve the entry names and length so the source metadata or CRC detects the rewrite
     let mut changed = big_sample();
-    let layer = changed.pixels.layers.values_mut().next().unwrap();
-    layer.set(0, 0, &vec![12345; layer.comps()]);
+    let (_, layer) = changed.pixels.layers.iter_mut().find(|((_, channel), _)| *channel == Channel::BaseColor).unwrap();
+    layer.set(0, 0, &[12345; 4]);
     std::fs::write(&opened, stored_copy(&serial_bytes(&changed))).unwrap();
 
-    let saved = dir.join("saved.tcraft");
     save_project(&saved, &project).unwrap();
     let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
 
     assert_same(&project, &saved_project);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_source_changed_after_the_copy_was_planned_is_forgotten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.tcraft");
+    std::fs::write(&path, stored_copy(&serial_bytes(&sample().pf))).unwrap();
+    let project = load_project(&path).unwrap();
+    let source = std::fs::File::options().write(true).open(&path).unwrap();
+    let modified = source.metadata().unwrap().modified().unwrap();
+
+    let reused = write_project_with(Cursor::new(Vec::new()), entries(&project, |_| None).unwrap(), None, |entries| {
+        let reused = reuse::attach(entries);
+        assert!(entries.iter().any(|entry| entry.copy.is_some()));
+        assert!(reuse::unchanged_sources(&reused));
+        source.set_modified(modified + std::time::Duration::from_secs(2)).unwrap();
+        reused
+    })
+    .unwrap();
+
+    assert!(!reuse::unchanged_sources(&reused));
+
+    // Restoring the timestamp must not bring the invalidated source back
+    source.set_modified(modified).unwrap();
+    let mut entries = entries(&project, |_| None).unwrap();
+    reuse::attach(&mut entries);
+    assert!(entries.iter().all(|entry| entry.copy.is_none()));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_resave_preserves_the_destination_when_copied_bytes_fail_their_checksum() {
+    assert_retry_recompresses_when_the_source_changes(true);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_resave_can_retry_when_the_raw_copy_fails_to_read_an_entry() {
+    assert_retry_recompresses_when_the_source_changes(false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn assert_retry_recompresses_when_the_source_changes(damage_payload: bool) {
+    use std::fs::{self, File};
+    use std::io::SeekFrom;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.tcraft");
+    let destination = dir.path().join("destination.tcraft");
+    let original_destination = serial_bytes(&sample().pf);
+    fs::write(&destination, &original_destination).unwrap();
+    fs::write(&source, stored_copy(&serial_bytes(&sample().pf))).unwrap();
+    let project = load_project(&source).unwrap();
+    let mut archive = ZipArchive::new(File::open(&source).unwrap()).unwrap();
+    let entry = archive.by_name("baked/0_ambientOcclusion.bin").unwrap();
+    let offset = if damage_payload { entry.data_start().unwrap() + BIN_HEADER_BYTES as u64 } else { entry.header_start() };
+    drop(entry);
+    drop(archive);
+
+    // Model an incomplete external rewrite whose size, timestamp and ZIP index remain unchanged
+    let mut file = File::options().read(true).write(true).open(&source).unwrap();
+    let before = file.metadata().unwrap();
+    let mut original_byte = [0];
+    file.seek(SeekFrom::Start(offset)).unwrap();
+    file.read_exact(&mut original_byte).unwrap();
+    file.seek(SeekFrom::Start(offset)).unwrap();
+    file.write_all(&[!original_byte[0]]).unwrap();
+    file.set_modified(before.modified().unwrap()).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), before.len());
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before.modified().unwrap());
+    drop(file);
+
+    let result = save_project(&destination, &project);
+
+    assert!(result.is_err(), "the raw copy reported success with damaged raster data");
+    assert_eq!(fs::read(&destination).unwrap(), original_destination);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "the incomplete output was removed");
+
+    save_project(&destination, &project).unwrap();
+    let retried = load_project_bytes(&fs::read(&destination).unwrap()).unwrap();
+    assert_same(&project, &retried);
 }
 
 #[test]
@@ -1195,10 +1282,10 @@ fn resave_compares_entries_with_the_index_used_to_load_them() {
     let dir = tempfile::tempdir().unwrap();
     let opened = dir.path().join("opened.tcraft");
     let saved = dir.path().join("saved.tcraft");
-    let Sample { mut pf, paint } = sample();
-    let original = stored_copy(&serial_bytes(&pf));
-    pf.pixels.layer_mut(paint, Channel::BaseColor, (128, 128)).set(0, 0, &[9, 8, 7, 6]);
-    std::fs::write(&opened, stored_copy(&serial_bytes(&pf))).unwrap();
+    let Sample { pf: mut project, paint } = sample();
+    let original = stored_copy(&serial_bytes(&project));
+    project.pixels.layer_mut(paint, Channel::BaseColor, (128, 128)).set(0, 0, &[9, 8, 7, 6]);
+    std::fs::write(&opened, stored_copy(&serial_bytes(&project))).unwrap();
 
     // Give the decoded view the candidate's file metadata so only the entry checksum distinguishes them
     let mut archive = open_archive(Cursor::new(&original), MAX_ZIP_METADATA_BYTES).unwrap();
@@ -1206,24 +1293,24 @@ fn resave_compares_entries_with_the_index_used_to_load_them() {
     let loaded = load(&mut archive, Some(&mut aliased)).unwrap();
     let before = std::fs::metadata(&opened).unwrap();
     reuse::remember(&opened, reuse::loaded(&archive, &before, &loaded, &aliased));
+
     save_project(&saved, &loaded).unwrap();
 
     let saved_project = load_project_bytes(&std::fs::read(&saved).unwrap()).unwrap();
     assert_same(&loaded, &saved_project);
     let methods = raster_methods(&saved);
-    assert_eq!(methods.get(&format!("pixels/layer_{}_baseColor.bin", paint.0)), Some(&CompressionMethod::Deflated));
+    assert_eq!(methods.get(&layer_entry_name(paint, Channel::BaseColor)), Some(&CompressionMethod::Deflated));
     assert_eq!(methods.get("baked/0_ambientOcclusion.bin"), Some(&CompressionMethod::Stored));
 }
 
-#[test]
 #[cfg(not(target_arch = "wasm32"))]
-fn meshes_shared_with_the_document_are_copied_on_the_next_save() {
-    let path = std::env::temp_dir().join(format!("texturecraft-shared-meshes-{}.tcraft", std::process::id()));
+fn project_with_mesh_storage<M>(store: impl Fn(Vec<u8>) -> M) -> ProjectFile<Arc<Vec<u8>>, M> {
     let owned = sample().pf;
-    let shared = ProjectFile {
-        mesh: owned.mesh.map(|(ext, bytes)| (ext, Arc::new(bytes))),
-        high_poly: owned.high_poly.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect(),
-        cage: owned.cage.map(|(name, bytes)| (name, Arc::new(bytes))),
+
+    ProjectFile {
+        mesh: owned.mesh.map(|(ext, bytes)| (ext, store(bytes))),
+        high_poly: owned.high_poly.into_iter().map(|(name, bytes)| (name, store(bytes))).collect(),
+        cage: owned.cage.map(|(name, bytes)| (name, store(bytes))),
         resources: owned.resources.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect(),
         project: owned.project,
         pixels: owned.pixels,
@@ -1233,16 +1320,50 @@ fn meshes_shared_with_the_document_are_copied_on_the_next_save() {
         bake_paint: owned.bake_paint,
         thumbnail: owned.thumbnail,
         warnings: owned.warnings,
-    };
-    RamReservation::for_save().unwrap().save(&path, &shared).unwrap();
+    }
+}
 
-    let copied = write_project_with(Cursor::new(Vec::new()), &shared, None, |entries| {
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn reservation_saves_accept_borrowed_mesh_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("borrowed.tcraft");
+    let project = project_with_mesh_storage(Box::new);
+    let mut reservation = RamReservation::for_save().unwrap();
+
+    let bytes = reservation.save_bytes(&project).unwrap();
+    reservation.save(&path, &project).unwrap();
+    let saved = load_project(&path).unwrap();
+    reservation.save_with_progress(&path, &project, &SaveProgress::default()).unwrap();
+
+    let expected = sample().pf;
+    for loaded in [load_project_bytes(&bytes).unwrap(), saved, load_project(&path).unwrap()] {
+        assert_eq!(loaded.mesh, expected.mesh);
+        assert_eq!(loaded.cage, expected.cage);
+        assert_eq!(loaded.high_poly, expected.high_poly);
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn meshes_shared_with_the_document_are_copied_on_the_next_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared-meshes.tcraft");
+    let shared = project_with_mesh_storage(Arc::new);
+
+    RamReservation::for_save().unwrap().save_shared_meshes(&path, &shared, None).unwrap();
+    let copied = write_project_with(Cursor::new(Vec::new()), entries(&shared, ArchiveBytes::shared).unwrap(), None, |entries| {
         reuse::attach(entries);
         entries.iter().filter(|entry| entry.copy.is_some()).map(|entry| entry.name.clone()).collect::<Vec<_>>()
-    });
-    std::fs::remove_file(&path).unwrap();
+    })
+    .unwrap();
 
-    let copied = copied.unwrap();
+    let progress = SaveProgress::default();
+    RamReservation::for_save().unwrap().save_shared_meshes(&path, &shared, Some(&progress)).unwrap();
+    let saved = load_project(&path).unwrap();
+
+    assert!(progress.fraction() > 0.0);
+    assert_same(&sample().pf, &saved);
     for mesh in ["mesh.glb", "highpoly/b_high.obj", "highpoly/a_high.ply", "cage/cage.obj"] {
         assert!(copied.iter().any(|name| name == mesh), "{mesh} in {copied:?}");
     }
