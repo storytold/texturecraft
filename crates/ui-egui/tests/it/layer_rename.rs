@@ -41,6 +41,10 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
         .max_by(|a, b| a.width().total_cmp(&b.width()))
         .expect("the row shows its name in the name column")
         .center();
+    let (x, y) = (f64::from(at.x), f64::from(at.y));
+    let contains = |b: egui::accesskit::Rect| b.x0 <= x && x <= b.x1 && b.y0 <= y && y <= b.y1;
+    let under: Vec<_> = h.query_all_by(|n| n.accesskit_node().bounding_box().is_some_and(|b| contains(b))).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect();
+    eprintln!("DIAG {}: under the click {under:?} row {row:?}", std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default());
     // Each press in its own frame, as a pointer's double click arrives
     for _ in 0..2 {
         h.event(egui::Event::PointerMoved(at));

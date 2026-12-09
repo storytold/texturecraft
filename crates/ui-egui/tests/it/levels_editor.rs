@@ -148,6 +148,18 @@ fn auto_fits_the_input_range_to_the_histogram() {
     assert_eq!(undo_steps(&harness), steps, "Auto again changes nothing, so it adds no undo step");
 }
 
+/// A double click at `at`, each click in its own frame as a pointer's clicks arrive
+fn double_click(harness: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
+    harness.event(egui::Event::PointerMoved(at));
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        harness.run_steps(1);
+    }
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 #[test]
 fn opening_exact_entry_does_not_round_the_saved_value() {
     let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "gamma": 1.23456}));
@@ -155,11 +167,7 @@ fn opening_exact_entry_does_not_round_the_saved_value() {
 
     // A double click on the gamma thumb opens the fields with the focus in its own
     let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
-    harness.event(egui::Event::PointerMoved(at));
-    for pressed in [true, false, true, false] {
-        harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-    }
-    harness.run_steps(SETTLE_FRAMES);
+    double_click(&mut harness, at);
     assert!(harness.query_by_role_and_label(Role::TextInput, "Gamma").is_some(), "the double click opened the fields");
 
     harness.key_press(egui::Key::Enter);
@@ -185,11 +193,7 @@ fn a_held_value_commits_to_its_own_effect_when_the_selection_changes() {
     let second_before = levels(&harness, second);
 
     let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
-    harness.event(egui::Event::PointerMoved(at));
-    for pressed in [true, false, true, false] {
-        harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-    }
-    harness.run_steps(SETTLE_FRAMES);
+    double_click(&mut harness, at);
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.get_by_role_and_label(Role::TextInput, "Gamma").type_text("2.5");
     harness.run_steps(2);
