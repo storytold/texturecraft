@@ -47,7 +47,8 @@ fn offered(h: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
 #[test]
 fn the_bit_depth_list_follows_the_file_type() {
     let mut h = harness();
-    assert!(combo(&h, "").accesskit_node().is_disabled(), "empty and greyed while the template decides");
+    let depth = h.get_by_role_and_label(egui::Role::ComboBox, "Bit depth");
+    assert!(depth.value().unwrap_or_default().is_empty() && depth.accesskit_node().is_disabled(), "empty and greyed while the template decides");
 
     pick_type(&mut h, "Based on output template", "psd");
     assert_eq!((h.state().ui.export.format.as_str(), h.state().ui.export.bit_depth), ("psd", 8));
