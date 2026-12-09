@@ -300,31 +300,7 @@ fn bake_texture_sets_list_uv_tiles_and_their_resolutions() {
 
     harness.get_by_role_and_label(Role::TreeItem, "UV tile 1001");
     harness.get_by_role_and_label(Role::TreeItem, "UV tile 1002");
-    let cell = harness.get_by_role_and_label(Role::CheckBox, "Include UV tile 1002 in bake");
-    eprintln!(
-        "DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: cell rect {:?} toggled {:?} disabled {} row rect {:?}",
-        cell.rect(),
-        cell.accesskit_node().toggled(),
-        cell.accesskit_node().is_disabled(),
-        harness.get_by_role_and_label(Role::TreeItem, "UV tile 1002").rect()
-    );
-    let boxes: Vec<_> = harness
-        .query_all(by().label_contains("in bake"))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect(), node.accesskit_node().toggled()))
-        .collect();
-    eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: boxes {boxes:?}");
-    let (x, y) = (f64::from(cell.rect().center().x), f64::from(cell.rect().center().y));
-    let under: Vec<_> = harness
-        .query_all(by().predicate(move |node| node.bounding_box().is_some_and(|rect| rect.x0 <= x && x <= rect.x1 && rect.y0 <= y && y <= rect.y1)))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
-        .collect();
-    eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: nodes under the press {under:?}");
     click_checkbox(&mut harness, "Include UV tile 1002 in bake");
-    eprintln!(
-        "DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: after click excluded {:?} toggled {:?}",
-        harness.state().session.doc.project.texture_sets[0].bake_excluded_tiles,
-        harness.get_by_role_and_label(Role::CheckBox, "Include UV tile 1002 in bake").accesskit_node().toggled()
-    );
     assert!(harness.state().session.doc.project.texture_sets[0].bake_excluded_tiles.contains(&1002));
     assert!(!harness.get_by_label("Bake (7)").accesskit_node().is_disabled(), "7 checked maps on the one tile left");
     click_checkbox(&mut harness, "Include UV tile 1001 in bake");
@@ -557,6 +533,12 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     click(&mut harness, "Custom File");
 
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.cage.kind, CageType::CustomFile);
+    let named: Vec<_> = harness
+        .query_all(by().label_contains("Cage"))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
+        .collect();
+    let lists: Vec<_> = harness.query_all_by_role(Role::List).map(|node| (node.accesskit_node().label(), node.rect())).collect();
+    eprintln!("DIAG cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason: Cage nodes {named:?} lists {lists:?}");
     // The field and its list both carry the name; the list is the cage file's row
     harness.get_by_role_and_label(Role::List, "Cage Scene");
     assert!(harness.query_by_label("Max Frontal Distance").is_none());
