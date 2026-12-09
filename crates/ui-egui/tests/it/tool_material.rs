@@ -56,7 +56,7 @@ fn click_in_card(harness: &mut Harness<'_, TextureCraftApp>, card: &str, role: R
 #[test]
 fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default() {
     let mut harness = material_section("paint");
-    assert!(harness.query_by_role_and_label(Role::Button, "Base color").is_some(), "Base color is a colour bar");
+    assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_some(), "Base color is a colour bar");
     for gray in ["Metallic", "Roughness", "Height"] {
         assert!(harness.query_by_role_and_label(Role::Slider, gray).is_some(), "{gray} is a gray ramp");
     }

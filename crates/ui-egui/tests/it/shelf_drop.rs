@@ -19,6 +19,7 @@ const MENU_REACH: f32 = 60.0;
 
 /// The types' positions in the shelf's type row (its table is crate-private)
 const MATERIALS_TYPE: usize = 0;
+const SMART_MATERIALS_TYPE: usize = 1;
 const TEXTURES_TYPE: usize = 6;
 
 /// How far the pointer moves from the tile before it counts as a drag
@@ -57,7 +58,10 @@ fn drop_material(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
 /// Drag the shelf tile of `asset` to `position` and release it there, through the pointer events of a user
 pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
     let (tab, label) = match &asset {
-        Asset::Material(id) => (MATERIALS_TYPE, MATERIALS.iter().find(|material| material.id == *id).expect("a built-in material").label.to_string()),
+        Asset::Material(id) => {
+            let material = MATERIALS.iter().find(|material| material.id == *id).expect("a built-in material");
+            (if material.smart { SMART_MATERIALS_TYPE } else { MATERIALS_TYPE }, material.label.to_string())
+        }
         Asset::Texture(name) => (TEXTURES_TYPE, name.clone()),
         _ => panic!("the helper knows the tiles of materials and images only"),
     };
@@ -67,7 +71,7 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
     harness.run_steps(3);
     let shown: Vec<String> = harness.query_all_by_role(egui::Role::ListItem).filter_map(|node| node.accesskit_node().label()).take(12).collect();
     eprintln!("DIAG a_material_dropped_on_the_background_changes_nothing: tab {tab} filter {label:?} items {shown:?}");
-    let tile = harness.get_all_by_label(&label).next().unwrap_or_else(|| panic!("no tile {label}")).rect().center();
+    let tile = crate::shelf_tile(harness, &label).rect().center();
 
     harness.hover_at(tile);
     harness.run_steps(1);
@@ -152,9 +156,10 @@ fn an_image_dropped_on_another_set_asks_for_a_channel_then_goes_to_that_set() {
     assert_eq!(layer.channels.keys().copied().collect::<Vec<_>>(), [Channel::Roughness], "the image fills the picked channel");
 }
 
-/// Whether the drop menu is open at `position` (its Mask item near there)
+/// Whether the drop menu is open at `position` (its Mask item near there; the item spans the menu's width, so its
+/// edge, not its centre, is what sits by the drop point)
 fn menu_open(harness: &Harness<'_, TextureCraftApp>, position: Pos2) -> bool {
-    harness.query_all_by_label("Mask").any(|node| node.rect().center().distance(position) < MENU_REACH)
+    harness.query_all_by_label("Mask").any(|node| node.rect().distance_to_pos(position) < MENU_REACH)
 }
 
 /// Press and release the primary button at `position`
@@ -290,12 +295,7 @@ fn a_material_dropped_on_a_layer_row_goes_directly_below_that_row() {
     let before = ball_stack_names(&harness);
     let row_name = before.last().unwrap().clone();
     // The layer's row, not the other nodes that carry its name
-    let row = harness
-        .get_all_by_label(&row_name)
-        .find(|node| matches!(node.accesskit_node().role(), egui::accesskit::Role::TreeItem | egui::accesskit::Role::ListItem))
-        .expect("the layer row")
-        .rect()
-        .center();
+    let row = crate::layer_row(&harness, &row_name).rect().center();
 
     drop_asset(&mut harness, Asset::Material("copper"), row);
 

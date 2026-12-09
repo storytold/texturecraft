@@ -25,7 +25,7 @@ fn shelf(tab: usize) -> Harness<'static, TextureCraftApp> {
 }
 
 fn right_click(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
-    harness.get_all_by_label(label).next().unwrap_or_else(|| panic!("no tile {label}")).click_secondary();
+    crate::shelf_tile(harness, label).click_secondary();
     harness.run_steps(3);
 }
 
@@ -116,7 +116,7 @@ fn a_project_image_menu_renames_it_keeping_its_star_and_greys_reload_without_a_f
 /// Whether the tile `first` comes before the tile `second` in the grid (rows top to bottom, each left to right)
 fn comes_before(harness: &Harness<'_, TextureCraftApp>, first: &str, second: &str) -> bool {
     let place = |label: &str| {
-        let rect = harness.get_by_label(label).rect();
+        let rect = crate::shelf_tile(harness, label).rect();
         (rect.top(), rect.left())
     };
     place(first) < place(second)
@@ -139,7 +139,7 @@ fn favorites_come_first_newest_first_with_a_star_until_removed() {
     pick_from_menu(&mut harness, second, "Add to favorites");
 
     assert!(comes_before(&harness, second, third) && comes_before(&harness, third, first), "favorites first, the newest first");
-    let names = |label: &str| harness.get_by_label_contains(label).accesskit_node().label().unwrap_or_default();
+    let names = |label: &str| crate::shelf_tile(&harness, label).accesskit_node().label().unwrap_or_default();
     assert!(names(second).contains("Favorite"), "the star is announced with the tile's name");
     assert!(!names(first).contains("Favorite"));
 

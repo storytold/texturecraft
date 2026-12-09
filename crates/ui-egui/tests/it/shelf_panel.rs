@@ -35,6 +35,17 @@ fn plain_materials() -> Vec<&'static SmartMaterial> {
     plain
 }
 
+fn diag_shelf(harness: &Harness<'_, TextureCraftApp>, test: &str) {
+    let search = harness.query_all_by_label("Search").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
+    let types = harness.query_all_by_label("Filter by type").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
+    let tiles = harness
+        .query_all_by_role(egui::Role::ListItem)
+        .filter_map(|node| Some((node.accesskit_node().label()?, node.rect())))
+        .take(16)
+        .collect::<Vec<_>>();
+    eprintln!("DIAG {test}: search {search:?} type row {types:?} tiles {tiles:?}");
+}
+
 /// A clickable node labelled `label` (its tooltip, once shown, has the same label)
 fn button<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     harness.get_all_by_label(label).next().unwrap_or_else(|| panic!("no {label}"))
@@ -48,6 +59,7 @@ fn the_search_narrows_the_picked_type_and_greys_types_without_matches() {
     harness.state_mut().ui.shelf_filter = "rust".into();
     harness.state_mut().ui.shelf_tab = SMART_MASKS_TYPE;
     harness.run_steps(3);
+    diag_shelf(&harness, "the_search_narrows_the_picked_type_and_greys_types_without_matches");
 
     assert!(harness.query_by_label(mask.label).is_some(), "the matching mask shows");
     assert!(harness.query_by_label(material.label).is_none(), "a matching material of another type does not");
@@ -168,7 +180,8 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
     let mut harness = shelf(REFERENCE_WINDOW);
     harness.state_mut().ui.shelf_panes.saved_searches = true;
     harness.run_steps(3);
-    button(&harness, favorite).click_secondary();
+    diag_shelf(&harness, "the_favorites_search_shows_only_favorites_until_all_is_picked");
+    crate::shelf_tile(&harness, favorite).click_secondary();
     harness.run_steps(3);
     button(&harness, "Add to favorites").click();
     harness.run_steps(3);
@@ -176,14 +189,14 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
     button(&harness, "Favorites").click();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label(favorite).is_some(), "the favorite shows");
-    assert!(harness.query_by_label(other).is_none(), "an asset that is no favorite is hidden");
+    assert!(crate::query_shelf_tile(&harness, favorite).is_some(), "the favorite shows");
+    assert!(crate::query_shelf_tile(&harness, other).is_none(), "an asset that is no favorite is hidden");
     assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_none(), "the saved brushes list is no favorite either");
 
     button(&harness, "All").click();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label(other).is_some(), "All shows every asset again");
+    assert!(crate::query_shelf_tile(&harness, other).is_some(), "All shows every asset again");
     assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some(), "All shows the saved brushes list again");
 }
 
