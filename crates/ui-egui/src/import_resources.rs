@@ -170,10 +170,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 let edits = &edits;
                 let usages = &usages;
                 let by_id = &by_id;
-                let _ = Table::<u64>::new(tr("Resources"), columns.clone()).min_rows(LIST_ROWS).max_rows(LIST_ROWS).selection(Bind::bound(&mut *selection)).show_items(
-                    ui,
-                    &source,
-                    &mut |key, icx| {
+                let _ = Table::<u64>::new(tr("Resources"), columns.clone())
+                    .min_rows(LIST_ROWS)
+                    .max_rows(LIST_ROWS)
+                    .selection(Bind::bound(&mut *selection))
+                    .show_items(ui, &source, &mut |key, icx| {
                         let Some(row) = by_id.get(key) else { return ListRow::new(String::new()).cells(icx.cells()) };
                         let (id, material) = (row.id, is_material(row));
 
@@ -204,8 +205,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                                     edits.borrow_mut().push((id, RowEdit::Usage(usage)));
                                 }
                             })
-                    },
-                );
+                    });
 
                 if !project_open {
                     Notice::new(Tone::Info, tr("Open a project to import resources. Importing into the asset library is not available yet."))

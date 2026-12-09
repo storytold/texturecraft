@@ -492,7 +492,9 @@ fn r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_withou
     let view = h.state().viewport_rect;
     // A row of the list is named by its layer and then its second line, the channels it lays down
     let in_list = |h: &Harness<'_, TextureCraftApp>, name: &str| {
-        h.query_all_by(|node| node.label().is_some_and(|label| super::names_row(&label, name))).map(|node| node.rect()).find(|rect| view.contains(rect.center()))
+        h.query_all_by(|node| node.label().is_some_and(|label| super::names_row(&label, name)))
+            .map(|node| node.rect())
+            .find(|rect| view.contains(rect.center()))
     };
     let open_list = |h: &mut Harness<'_, TextureCraftApp>| {
         let key = |pressed| egui::Event::Key { key: egui::Key::R, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };

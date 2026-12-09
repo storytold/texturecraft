@@ -112,18 +112,18 @@ fn presets(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, open
         let indexes: Vec<usize> = (0..presets.len()).collect();
         let source = keyed(&indexes, |index| *index);
         // Inline rows between the name field and Apply to All: the popover's body scrolls them all
-        let out = List::<usize>::new(tr("Saved presets"))
-            .select(SelectMode::Single)
-            .empty(tr("No saved presets"))
-            .natural_height(true)
-            .show_items(ui, &source, &mut |index, _| {
-            let preset = &presets[*index];
-            ListRow::new(preset.name.clone()).tooltip(tr("Load this preset into the active texture set")).trailing_part(
-                DELETE,
-                TrailingFace::Icon(glyph("trash")),
-                trf("Delete preset {name}", &[("name", &preset.name)]),
-            )
-        });
+        let out = List::<usize>::new(tr("Saved presets")).select(SelectMode::Single).empty(tr("No saved presets")).natural_height(true).show_items(
+            ui,
+            &source,
+            &mut |index, _| {
+                let preset = &presets[*index];
+                ListRow::new(preset.name.clone()).tooltip(tr("Load this preset into the active texture set")).trailing_part(
+                    DELETE,
+                    TrailingFace::Icon(glyph("trash")),
+                    trf("Delete preset {name}", &[("name", &preset.name)]),
+                )
+            },
+        );
         for event in out.events {
             match event {
                 CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => load = keys.last().copied().or(load),
@@ -259,10 +259,7 @@ fn map_list(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSettings,
             .select(SelectMode::Single)
             .selection(Bind::given(Selection::single(selected)))
             .natural_height(true)
-            .show_items(
-            ui,
-            &source,
-            &mut |map, icx| {
+            .show_items(ui, &source, &mut |map, icx| {
                 let map = *map;
                 let name = tr(baked_map_label(map));
                 let mut row = ListRow::new(name)
@@ -301,8 +298,7 @@ fn map_list(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSettings,
                     );
                 }
                 row
-            },
-        )
+            })
     };
 
     let mut toggles = Vec::new();

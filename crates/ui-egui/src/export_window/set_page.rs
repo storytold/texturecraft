@@ -246,10 +246,13 @@ fn output_maps(ui: &mut Ui, ts: usize, rows: &[MapRow], maps: &BTreeMap<usize, M
     ];
     let source = keyed(rows, |row: &MapRow| row.map).with_toggled(|row, column| *column == TICK && enabled(row.map));
 
-    let out = List::<usize>::new(tr("Output map list")).id_salt(("export_maps", ts)).select(SelectMode::None).natural_height(true).header(false).columns(columns).show_items(
-        ui,
-        &source,
-        &mut |key, icx| {
+    let out = List::<usize>::new(tr("Output map list"))
+        .id_salt(("export_maps", ts))
+        .select(SelectMode::None)
+        .natural_height(true)
+        .header(false)
+        .columns(columns)
+        .show_items(ui, &source, &mut |key, icx| {
             let Some(row) = rows.get(icx.at).filter(|row| row.map == *key) else { return ListRow::spacer() };
             let map_export = maps.get(&row.map).cloned().unwrap_or_default();
             let map = row.map;
@@ -298,8 +301,7 @@ fn output_maps(ui: &mut Ui, ts: usize, rows: &[MapRow], maps: &BTreeMap<usize, M
                 }
             });
             if map_export.enabled { item } else { item.ink(RowInk::Muted) }
-        },
-    );
+        });
 
     for event in &out.events {
         if let CollectionEvent::Toggle(edit) = event

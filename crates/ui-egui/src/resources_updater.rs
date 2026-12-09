@@ -234,11 +234,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         })
         .show(ui, |ui, _| {
             Text::new(format!("{} {}", tr("Project :"), project_name)).show(ui);
-            TabStrip::<u8>::new(tr("Resources"))
-                .kind(TabKind::Text)
-                .shown(0)
-                .natural_height(true)
-                .show_items(ui, &keyed(&[0u8], |key: &u8| *key), &mut |_, _| Tab::new(tr("Resources")));
+            TabStrip::<u8>::new(tr("Resources")).kind(TabKind::Text).shown(0).natural_height(true).show_items(
+                ui,
+                &keyed(&[0u8], |key: &u8| *key),
+                &mut |_, _| Tab::new(tr("Resources")),
+            );
 
             let name_filter_before = window.name_filter.clone();
             let _ = name_filter_before;
