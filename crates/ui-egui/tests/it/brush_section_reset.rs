@@ -90,16 +90,24 @@ fn band<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, title: &str) -> egu
 /// The reset on the band titled `title`
 fn reset_icon<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, title: &str) -> egui_kittest::Node<'tree> {
     let band = band(harness, title).rect();
+    let resets: Vec<egui::Rect> =
+        harness.query_all_by_role(egui::Role::Button).filter(|node| node.accesskit_node().label().as_deref() == Some("Restore defaults")).map(|node| node.rect()).collect();
+    eprintln!("DIAG each_reset_puts_back_only_its_own_section: {title} band {band:?} resets {resets:?}");
     harness
         .query_all_by_role(egui::Role::Button)
         .find(|node| node.accesskit_node().label().as_deref() == Some("Restore defaults") && node.rect().y_range().intersects(band.y_range()))
         .unwrap_or_else(|| panic!("no reset on the {title} band"))
 }
 
-/// Scrolls the band titled `title` into view and clicks its reset
-fn click_reset(harness: &mut Harness<'_, TextureCraftApp>, title: &str) {
+/// Scrolls the band titled `title` into view: Properties shows only what is in view
+fn show_band(harness: &mut Harness<'_, TextureCraftApp>, title: &str) {
     band(harness, title).scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Scrolls the band titled `title` into view and clicks its reset
+fn click_reset(harness: &mut Harness<'_, TextureCraftApp>, title: &str) {
+    show_band(harness, title);
 
     reset_icon(harness, title).click();
     harness.run_steps(SETTLE_FRAMES);
@@ -111,6 +119,7 @@ fn each_reset_puts_back_only_its_own_section() {
 
     for (title, reset_section) in SECTIONS {
         let mut harness = app_with_brush(changed_brush());
+        show_band(&mut harness, title);
         assert!(!reset_icon(&harness, title).accesskit_node().is_disabled(), "the {title} reset is enabled once its section changed");
         let history = harness.state().session.history_labels();
 
@@ -128,6 +137,7 @@ fn at_the_defaults_the_reset_icons_are_inert() {
     let mut harness = app_with_brush(BrushSettings::default());
 
     for (title, _) in SECTIONS {
+        show_band(&mut harness, title);
         assert!(reset_icon(&harness, title).accesskit_node().is_disabled(), "the {title} reset is disabled at the defaults");
 
         click_reset(&mut harness, title);

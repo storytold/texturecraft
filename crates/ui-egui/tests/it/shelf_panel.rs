@@ -129,7 +129,7 @@ fn brush_management_follows_the_shelf_type_folder_and_search() {
     harness.run_steps(3);
 
     assert!(harness.query_by_label("Save current brush").is_some());
-    assert!(harness.query_by_label("My brushes").is_some());
+    assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some());
 
     harness.state_mut().ui.shelf_filter = "no matching brush".into();
     harness.run_steps(2);
@@ -178,13 +178,13 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
 
     assert!(harness.query_by_label(favorite).is_some(), "the favorite shows");
     assert!(harness.query_by_label(other).is_none(), "an asset that is no favorite is hidden");
-    assert!(harness.query_by_label("My brushes").is_none(), "the saved brushes list is no favorite either");
+    assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_none(), "the saved brushes list is no favorite either");
 
     button(&harness, "All").click();
     harness.run_steps(3);
 
     assert!(harness.query_by_label(other).is_some(), "All shows every asset again");
-    assert!(harness.query_by_label("My brushes").is_some(), "All shows the saved brushes list again");
+    assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some(), "All shows the saved brushes list again");
 }
 
 /// The shelf on the Materials type with the first plain material made a favorite through its menu

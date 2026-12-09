@@ -3,7 +3,7 @@
 use craft::behavior::cursor::IconId;
 use craft::behavior::dock::SplitSize;
 use craft::behavior::flow::Axis;
-use craft::behavior::{Selection, keyed};
+use craft::behavior::{Selection, SelectionChange, keyed};
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::CollectionEvent;
 use craft::ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits};
@@ -191,8 +191,14 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
                     row.cells(item.cells()).state(item.row.clone())
                 },
             );
+            // A click on another row changes the selection; a click on the selected one picks it again
             for event in out.events {
-                if let CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) = event {
+                let key = match event {
+                    CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => keys.last().cloned(),
+                    CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) => Some(key),
+                    _ => None,
+                };
+                if let Some(key) = key {
                     match key {
                         PathKey::All => picked = Some(Vec::new()),
                         PathKey::Folder(path) => picked = Some(path),
@@ -262,9 +268,12 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery
                     row.cells(item.cells()).state(item.row.clone())
                 },
             );
+            // A click on another row changes the selection; a click on the selected one picks it again
             for event in out.events {
-                if let CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) = event {
-                    picked = Some(key);
+                match event {
+                    CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => picked = keys.last().copied().or(picked),
+                    CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) => picked = Some(key),
+                    _ => {}
                 }
             }
             if let Some(SearchKey::Saved(index)) = out.menu.map(|request| request.key) {
