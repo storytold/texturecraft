@@ -9,6 +9,7 @@ use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SaveKey
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Divider, Progress, Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
+use craft::ui::runtime::commands::CommandScope;
 use craft::ui::runtime::focus::Initial;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::tabs::{StripEnd, Tab, TabKind, TabStrip};
@@ -240,8 +241,14 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             return;
         }
 
-        // The body takes the dialog's room, so the LIST OF EXPORTS split area that fills it has a height
-        Stack::new().fill().show(ui, |ui, _| {
+        // The body takes the dialog's room, so the LIST OF EXPORTS split area that fills it has a height. While it shows
+        // Output templates the whole body is the templates' scope, so F2 renames the selected template wherever the
+        // keyboard is in the window, the tab strip included, as in the reference
+        let mut body = Stack::new().fill();
+        if tab == ExportTab::Templates {
+            body = body.command_scope(CommandScope::new(crate::menus::TEMPLATES_SCOPE));
+        }
+        body.show(ui, |ui, _| {
             tab_strip(app, ui, tab);
             match ExportTab::of(app.ui.export.tab) {
                 ExportTab::Templates => crate::export_templates::tab(app, ui),

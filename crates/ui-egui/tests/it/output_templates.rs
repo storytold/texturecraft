@@ -151,7 +151,6 @@ fn the_right_click_menu_renames_and_removes_user_templates_only() {
     }
     assert!(field_with(&h, "Mine").is_none(), "no editor before Rename");
     click(&mut h, "Rename");
-    diag_rename(&h, "the_right_click_menu_renames_and_removes_user_templates_only", "after Rename");
 
     assert!(field_with(&h, "Mine").is_some(), "Rename opens the row's editor on the template's name");
     press(&mut h, Key::Escape);
@@ -185,9 +184,7 @@ fn f2_renames_the_selected_template_and_leaves_the_views_alone() {
     assert!(field_with(&h, "Unreal Engine (Packed)").is_none());
 
     select_preset(&mut h, "Mine");
-    diag_rename(&h, "f2_renames_the_selected_template_and_leaves_the_views_alone", "before F2");
     press(&mut h, Key::F2);
-    diag_rename(&h, "f2_renames_the_selected_template_and_leaves_the_views_alone", "after F2");
 
     assert!(field_with(&h, "Mine").is_some(), "F2 opens the rename editor of the selected user template");
     assert_eq!(h.state().ui.layout, layout, "F2 does not switch to the 3D view here");
