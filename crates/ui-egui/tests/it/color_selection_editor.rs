@@ -197,7 +197,7 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
 }
 
 /// The drawn bounds of `node`, none for a node that draws nothing
-fn bounds(node: &egui_kittest::Node<'_>) -> Option<egui::Rect> {
+fn drawn_bounds(node: &egui_kittest::Node<'_>) -> Option<egui::Rect> {
     let rect = node.accesskit_node().bounding_box()?;
     Some(egui::Rect::from_min_max(egui::pos2(rect.x0 as f32, rect.y0 as f32), egui::pos2(rect.x1 as f32, rect.y1 as f32)))
 }
@@ -216,14 +216,14 @@ fn picking_from_the_popup_closes_it_before_the_viewport_click() {
     // node with no bounds (a live region, a group that only names its children) draws nothing and is passed over
     let (button, button_rect) = harness
         .query_all_by_label(PICK_COLOR)
-        .filter_map(|node| bounds(&node).map(|rect| (node, rect)))
+        .filter_map(|node| drawn_bounds(&node).map(|rect| (node, rect)))
         .min_by(|(_, a), (_, b)| a.min.distance(at).total_cmp(&b.min.distance(at)))
         .unwrap();
     let center = harness.state().viewport_rect.center();
     let mut container = button.parent();
     let popup = loop {
         let Some(node) = container else { panic!("the popup covers a point of the viewport") };
-        if let Some(rect) = bounds(&node).filter(|rect| rect.contains(center)) {
+        if let Some(rect) = drawn_bounds(&node).filter(|rect| rect.contains(center)) {
             break rect;
         }
         container = node.parent();
@@ -426,11 +426,13 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
 
-    let faces: Vec<_> =
-        harness.query_all_by_label("ID Mask").map(|node| (node.accesskit_node().role(), bounds(&node), node.accesskit_node().data().is_expanded())).collect();
+    let faces: Vec<_> = harness
+        .query_all_by_label("ID Mask")
+        .map(|node| (node.accesskit_node().role(), drawn_bounds(&node), node.accesskit_node().data().is_expanded()))
+        .collect();
     let tiles: Vec<_> = harness
         .query_all(egui_kittest::kittest::by().role(Role::ListItem))
-        .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), bounds(&node)))
+        .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), drawn_bounds(&node)))
         .collect();
     eprintln!(
         "DIAG reading_the_mesh_map_shows_no_tile_as_the_current_id_mask: id map {:?} faces {faces:?} tiles {tiles:?}",

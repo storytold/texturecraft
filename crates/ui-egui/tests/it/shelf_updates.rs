@@ -1,7 +1,7 @@
 //! The Assets panel's refresh popover: automatic updates of the panel and of the project's images
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::json;
 use texturecraft_engine::brush_preset_cmds::UserBrush;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -136,7 +136,10 @@ fn a_file_that_fails_to_read_is_reported_again_in_the_next_project() {
                 .query_all(
                     egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|label| texts.iter().any(|text| label.contains(text.as_str())))),
                 )
-                .map(|node| (node.role(), node.bounding_box(), node.is_hidden()))
+                .map(|node| {
+                    let node = node.accesskit_node();
+                    (node.role(), node.bounding_box(), node.is_hidden())
+                })
                 .collect();
             eprintln!(
                 "DIAG a_file_that_fails_to_read_is_reported_again_in_the_next_project: project {project} notices {:?} nodes {regions:?} popup open {} time {}",
