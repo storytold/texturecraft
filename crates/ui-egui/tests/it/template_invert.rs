@@ -2,7 +2,7 @@
 //! right-click menu, and the inversion is saved in the template.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::json;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::formats::{Dest, ExportPreset, FileFormat, MapSpec, SourceRef};
@@ -37,6 +37,11 @@ fn toggle_invert(h: &mut Harness<'_, TextureCraftApp>, swatch: &str) {
     node.click_secondary();
     h.run_steps(4);
 
+    eprintln!(
+        "DIAG invert_toggle_changes_the_saved_template: swatch at {at:?} menu={:?} inverts={:?}",
+        h.query_all_by_label("Channel options").map(|n| (n.accesskit_node().role(), n.rect())).collect::<Vec<_>>(),
+        h.query_all_by_label("Invert").map(|n| (n.accesskit_node().role(), n.rect())).collect::<Vec<_>>()
+    );
     let invert = h.get_all_by_label("Invert").min_by(|a, b| a.rect().center().distance(at).total_cmp(&b.rect().center().distance(at))).unwrap();
     invert.click();
     h.run_steps(4);
