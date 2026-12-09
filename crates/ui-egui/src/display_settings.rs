@@ -53,7 +53,7 @@ const WIREFRAME_COLOR_SHOWN: Srgba = Srgba { r: 89.0 / 255.0, g: 89.0 / 255.0, b
 /// group's context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
 pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<Part> {
     crate::view_mode_picker::show(app, ui);
-    JumpTabs::new(&sections()).show(ui, cx).jumped
+    JumpTabs::new(&sections()).shows(craft::ui::tabs::TabShows::Icon).show(ui, cx).jumped
 }
 
 /// The Display Settings panel body (a dock tab or rail popup), which the dock group scrolls; `jumped` is the section the

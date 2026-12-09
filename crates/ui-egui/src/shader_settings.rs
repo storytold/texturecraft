@@ -54,7 +54,7 @@ pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> 
     let mut jumped = None;
     let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
         header(app, ui);
-        jumped = JumpTabs::new(&sections()).show(ui, cx).jumped;
+        jumped = JumpTabs::new(&sections()).shows(craft::ui::tabs::TabShows::Icon).show(ui, cx).jumped;
     });
     jumped
 }
