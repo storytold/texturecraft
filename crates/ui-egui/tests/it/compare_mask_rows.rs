@@ -2,7 +2,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::json;
 use texturecraft_engine::core::{Channel, CompareOp, CompareSource, EffectKind, LayerId};
 use texturecraft_engine::execute;
@@ -43,9 +43,19 @@ fn has_slider(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
     harness.query_by_role_and_label(Role::Slider, label).is_some()
 }
 
-/// Opens the list named `name` and picks `option`
+/// Whether `node` sits in the Layers panel's toolbar, whose displayed-channel list is also named Channel
+fn in_layer_toolbar(node: &egui_kittest::Node<'_>) -> bool {
+    std::iter::successors(node.parent(), |node| node.parent()).any(|node| node.accesskit_node().label().as_deref() == Some("Layer toolbar"))
+}
+
+/// Opens the list named `name` in Properties and picks `option`
 fn pick_source(harness: &mut Harness<'_, TextureCraftApp>, name: &str, option: &str) {
-    harness.get_by_role_and_label(Role::ComboBox, name).click();
+    {
+        let mut lists = harness.query_all_by_role_and_label(Role::ComboBox, name).filter(|node| !in_layer_toolbar(node));
+        let list = lists.next().unwrap_or_else(|| panic!("Properties shows the {name} list"));
+        assert!(lists.next().is_none(), "one {name} list outside the Layer toolbar");
+        list.click();
+    }
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_role_and_label(Role::ListBoxOption, option).click();
     harness.run_steps(REDRAW_FRAMES);

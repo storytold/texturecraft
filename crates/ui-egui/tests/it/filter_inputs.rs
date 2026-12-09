@@ -13,8 +13,11 @@ fn input(harness: &Harness<'_, TextureCraftApp>, effect: LayerId, id: &str) -> O
     harness.state().session.doc.project.effect(effect).unwrap().1.inputs.get(id).cloned()
 }
 
-/// A click on the lowest node named `label`: a picker's tile, under the card that shows the same name
+/// A click on the lowest node named `label`: a picker's tile, under the card that shows the same name. The picker
+/// builds only the tiles in view, so its search, which has the focus as it opens, brings the tile up first
 fn click_lowest(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    harness.event(egui::Event::Text(label.to_owned()));
+    harness.run_steps(3);
     let at = harness.get_all_by_label(label).map(|node| node.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap().center();
     click_at(harness, at);
 }

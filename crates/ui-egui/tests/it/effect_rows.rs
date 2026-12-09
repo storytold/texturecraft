@@ -126,6 +126,12 @@ fn an_effect_row_sets_its_blend_mode_and_opacity() {
 
     let nodes = harness.query_all_by_label_contains("Effect A").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
     eprintln!("DIAG an_effect_row_sets_its_blend_mode_and_opacity: {nodes:?}");
+    let pairs = harness
+        .query_all_by(|n| n.label().is_some_and(|label| label.starts_with("Blend Mode of") || label.starts_with("Opacity of")))
+        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
+        .collect::<Vec<_>>();
+    let panel = harness.query_all_by_role(egui::accesskit::Role::TreeItem).map(|n| n.rect().width()).fold(0.0_f32, f32::max);
+    eprintln!("DIAG an_effect_row_sets_its_blend_mode_and_opacity: row width {panel} pairs {pairs:?}");
     let mode_at = harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Blend Mode of Effect A").rect().center();
     harness.drag_at(mode_at);
     harness.drop_at(mode_at);
