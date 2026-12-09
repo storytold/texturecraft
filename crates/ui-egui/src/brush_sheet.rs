@@ -36,6 +36,10 @@ use crate::thumbs::AppThumbKey;
 /// The place key of the brush sheet's pictures, apart from the same brush's pictures elsewhere
 const BRUSH_SHEET: &str = "brush-sheet";
 
+/// The most brush rows the presets popover shows before its list scrolls: the list keeps its own scroll, as the
+/// presets did in a scroll area about this many rows tall
+const PRESET_ROWS: u16 = 16;
+
 /// The alignments in `Select` order: the value, `tool.brush`'s name for it and its label
 const ALIGNMENTS: [(Alignment, &str, &str); 2] = [(Alignment::Tangent, "tangent", "Tangent | Wrap"), (Alignment::Camera, "camera", "Camera")];
 
@@ -494,6 +498,7 @@ pub(crate) fn presets_button(app: &mut TextureCraftApp, ui: &mut Ui) {
             .view_lock(PresetView::List)
             .list_style(PresetListStyle::TextOnly)
             .group_heads(GroupHeads::Titled)
+            .max_rows(PRESET_ROWS)
             .row_body(|ui, key| {
                 if let PresetKey::User(name) = key
                     && MenuItem::new(t("Replace with the current brush")).show(ui).ran
