@@ -175,6 +175,11 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
     let fill = source_color(source).map_or(SwatchFill::Empty, SwatchFill::from);
     let bar = if constant { None } else { bar_of(target) };
 
+    let rgb = matches!(target, ChannelTarget::Rgb | ChannelTarget::One(Dest::R | Dest::G | Dest::B));
+    // The menus open from the swatch inside its slot, so an open menu is the slot's layer and the slot runs while it
+    // has the focus; their rows write what they ask into `actions` in the run that took the click, which a replayed
+    // run's missing inner value cannot drop.
+    let actions = &mut run.actions;
     let slot_shown = DropAction::<SourceRef>::new(|_| true).id_salt(("export_swatch_slot", slot)).show(ui, |ui, _| {
         let mut well =
             Swatch::with_fill(name.clone(), fill.clone()).caption(label).marks(CellMarks::default().inverted(inverted)).id_salt(("export_swatch", slot));
@@ -183,39 +188,37 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
         }
         // The tip runs only while it shows: that is the "hovered" signal the preview pictures follow. A disabled
         // swatch (a built-in template) still shows it (`tooltip::run` counts the pointer over a disabled root).
-        well.show_with_tip(ui, |ui| {
+        let well = well.show_with_tip(ui, |ui| {
             shown.wanted.set(true);
             tip(ui, shown, &tooltip, inverted);
-        })
+        });
+
+        let _ = Menu::new(tr("Channel")).id_salt(("export_swatch_menu", slot)).opened_by(&well.response, Trigger::Click).show(ui, |ui, _| {
+            if MenuItem::new(tr("Clear channel")).show(ui).ran {
+                actions.push(Action::Clear(target));
+            }
+            if rgb {
+                // Collapsing would drop maps that R, G and B read differently.
+                let mut row = MenuItem::new(tr("Separate R, G and B")).check(shown.shows_split);
+                if shown.shows_split && !rgb_one_map(map) {
+                    row = row.disabled_reason(tr("R, G and B can only be joined when they read the same map and are inverted alike"));
+                }
+                if row.show(ui).ran {
+                    actions.push(Action::Split(shown.shows_split));
+                }
+            }
+        });
+
+        let _ = Menu::context(tr("Channel options"), &well.response).id_salt(("export_swatch_extras", slot)).show(ui, |ui, _| {
+            if let Some(asked) = extras_menu(ui, map, target) {
+                actions.push(asked);
+            }
+        });
     });
     if let Some(dropped) = slot_shown.output.dropped.clone() {
         run.actions.push(Action::Dropped(target, dropped));
     }
     run.slots.push((target, slot_shown.output.response.clone()));
-    let Some(well) = slot_shown.inner else { return };
-
-    let rgb = matches!(target, ChannelTarget::Rgb | ChannelTarget::One(Dest::R | Dest::G | Dest::B));
-    let click = Menu::new(tr("Channel")).id_salt(("export_swatch_menu", slot)).opened_by(&well.response, Trigger::Click).show(ui, |ui, _| {
-        let mut asked = None;
-        if MenuItem::new(tr("Clear channel")).show(ui).ran {
-            asked = Some(Action::Clear(target));
-        }
-        if rgb {
-            // Collapsing would drop maps that R, G and B read differently.
-            let mut row = MenuItem::new(tr("Separate R, G and B")).check(shown.shows_split);
-            if shown.shows_split && !rgb_one_map(map) {
-                row = row.disabled_reason(tr("R, G and B can only be joined when they read the same map and are inverted alike"));
-            }
-            if row.show(ui).ran {
-                asked = Some(Action::Split(shown.shows_split));
-            }
-        }
-        asked
-    });
-    run.actions.extend(click.inner.flatten());
-
-    let extras = Menu::context(tr("Channel options"), &well.response).id_salt(("export_swatch_extras", slot)).show(ui, |ui, _| extras_menu(ui, map, target));
-    run.actions.extend(extras.inner.flatten());
 }
 
 /// TextureCraft's own swatch tools on the right click: invert, the constants, the constant's value and the output
@@ -294,9 +297,11 @@ fn pictures(ui: &mut Ui, shown: &SwatchCx<'_, '_>) {
     let revision = shown.previews.revision();
     // The pictures' aspect is height over width; a picture's is width over height.
     let aspect = ThumbAspect::from_ratio(1.0 / pictures.aspect);
+    // Each picture is named for a screen reader: an unnamed one is decorative and leaves the tip without its images
+    let file_name = shown.cx.planned.map(|planned| planned.file.clone()).unwrap_or_default();
     Row::new().id_salt(("export_preview", index)).show(ui, |ui, _| {
         let file = Arc::clone(&pictures.file);
-        Picture::new("", picture_key(index, 0), move || (*file).clone())
+        Picture::new(trf("Preview of {file}", &[("file", &file_name)]), picture_key(index, 0), move || (*file).clone())
             .revision(revision)
             .aspect(aspect)
             .extent(PictureSize::Thumb(ThumbSize::Large))
@@ -318,7 +323,9 @@ fn pictures(ui: &mut Ui, shown: &SwatchCx<'_, '_>) {
                 let line = swatch_tooltip(map, source, source_target, source_target.dests().iter().any(|dest| map.inverted.contains(dest)));
                 Row::new().id_salt(("export_preview_channel", at)).show(ui, |ui, _| {
                     let image = Arc::clone(image);
-                    Picture::new("", picture_key(index, at + 1), move || (*image).clone())
+                    Picture::new(trf("Preview of channel {channel}", &[("channel", &target_label(target))]), picture_key(index, at + 1), move || {
+                        (*image).clone()
+                    })
                         .revision(revision)
                         .aspect(aspect)
                         .extent(PictureSize::Thumb(ThumbSize::Small))

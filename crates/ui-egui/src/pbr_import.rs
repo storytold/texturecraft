@@ -250,7 +250,7 @@ fn body(ui: &mut Ui, value: &mut PbrDialog) {
 }
 
 /// Scan `source` (`{path}` or `{files}`) and open the dialog on the result (an error toast when nothing is found).
-/// An open dialog is replaced.
+/// An open dialog is replaced by the open itself: a close by id would land at the next run and close the new one.
 pub(crate) fn begin(app: &mut TextureCraftApp, source: Value) {
     let Some(scan) = app.run("file.scanPbrFolder", source.clone()) else { return };
     let name = scan.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -264,7 +264,6 @@ pub(crate) fn begin(app: &mut TextureCraftApp, source: Value) {
         #[cfg(not(target_arch = "wasm32"))]
         library: false,
     };
-    discard(app);
     app.framework_dialogs.open(PbrImportDialog::new(value));
 }
 

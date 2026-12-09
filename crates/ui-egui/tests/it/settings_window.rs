@@ -138,7 +138,26 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(10);
 
     // The resolution changes in Display Settings first; Settings then opens and OK refreshes its draft over the prefs
+    let nodes = |h: &Harness<'_, TextureCraftApp>, label: &str| {
+        h.query_all_by_label(label)
+            .map(|node| {
+                let access = node.accesskit_node();
+                (access.role(), access.bounding_box(), access.data().is_expanded(), access.is_hidden())
+            })
+            .collect::<Vec<_>>()
+    };
+    eprintln!(
+        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: before Half: render={:?} half={:?} resolution={:?}",
+        nodes(&h, "Render settings"),
+        nodes(&h, "Half"),
+        nodes(&h, "Texture resolution")
+    );
     click(&mut h, "Half");
+    eprintln!(
+        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: after Half: half={:?} texture={}",
+        nodes(&h, "Half"),
+        h.state().ui.prefs.viewport_texture
+    );
     assert_eq!(h.state().ui.prefs.viewport_texture, 1, "Display Settings applies the resolution immediately");
     open_settings(&mut h);
     click(&mut h, "OK");

@@ -406,6 +406,9 @@ struct GeneralShown {
     cores_note: String,
     #[cfg(not(target_arch = "wasm32"))]
     save_ram_help: String,
+    /// The bytes the percentage stands for on this machine, shown with the row as the reference shows it beside it
+    #[cfg(not(target_arch = "wasm32"))]
+    save_ram_estimate: String,
     #[cfg(not(target_arch = "wasm32"))]
     local_cache_default: String,
     /// The Nightly profile's data folder, which the launcher fixes before the app starts.
@@ -432,11 +435,8 @@ impl GeneralShown {
         {
             let (cores, available_ram_bytes) = settings_resources(ctx);
             let budget_bytes = texturecraft_engine::formats::save_ram_budget(available_ram_bytes, prefs.save_ram_percent);
-            let save_ram_help = format!(
-                "{}\n≈ {:.2} GiB",
-                tr("Share of free memory that saving and imports may use. 0 % uses at least 1 %"),
-                budget_bytes as f64 / (1_u64 << 30) as f64
-            );
+            let save_ram_help = tr("Share of free memory that saving and imports may use. 0 % uses at least 1 %").to_owned();
+            let save_ram_estimate = format!("≈ {:.2} GiB", budget_bytes as f64 / (1_u64 << 30) as f64);
             GeneralShown {
                 drawable,
                 gpu_raytracing_supported: texturecraft_render::gpu_bake::raytracing_available(),
@@ -445,6 +445,7 @@ impl GeneralShown {
                 cores,
                 cores_note: cores_in_total(cores),
                 save_ram_help,
+                save_ram_estimate,
                 local_cache_default: crate::local_cache_folder("").display().to_string(),
                 data_root: crate::has_data_root().then(|| crate::data_dir().display().to_string()),
                 data_folder_default: crate::data_folder("").display().to_string(),
@@ -568,6 +569,7 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
             )
             .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
             RowSpec::new(key::SAVE_RAM, tr("Max RAM for file work"), RowKind::int(i64::from(prefs.save_ram_percent), 0..=100).counting(UnitKind::Percent))
+                .help(&shown.save_ram_estimate)
                 .tooltip(&shown.save_ram_help),
         ]
     };

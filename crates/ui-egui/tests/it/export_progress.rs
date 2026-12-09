@@ -136,14 +136,6 @@ fn the_list_is_a_tree_per_texture_set_with_the_console_beside_it() {
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
     let set = h.state().session.doc.project.texture_sets[0].name.clone();
-    eprintln!(
-        "DIAG the_list_is_a_tree_per_texture_set_with_the_console_beside_it: plans={} tree={:?} split={:?} items={} cells={}",
-        h.state().ui.export.plans.len(),
-        h.query_by_label("Files to export").map(|n| n.rect()),
-        h.query_by_label("Files and console").map(|n| n.rect()),
-        h.query_all_by_role(egui::Role::TreeItem).count(),
-        h.query_all_by_role(egui::Role::Cell).count()
-    );
     assert!(
         h.query_all_by_role_and_label(egui::Role::TreeItem, &set).next().is_some(),
         "the export tree has a node for the set (the dock list row carries the same name)"
@@ -159,7 +151,8 @@ fn the_list_is_a_tree_per_texture_set_with_the_console_beside_it() {
     let preset = h.state().ui.export.preset.clone();
     let plan = texturecraft_engine::execute(&mut h.state_mut().session, "export.plan", &serde_json::json!({"preset": preset, "ts": 0})).unwrap();
     let file = plan[0]["file"].as_str().unwrap().to_string();
-    let at = h.get_by_label(&file).rect().center();
+    // The row's name cell carries the file name too: the row is the tree item
+    let at = h.get_by_role_and_label(egui::Role::TreeItem, &file).rect().center();
     h.hover_at(at);
     h.run_steps(30);
 
@@ -379,18 +372,19 @@ fn a_folded_set_stays_folded_while_a_selection_is_exported() {
     let preset = harness.state().ui.export.preset.clone();
     let plan = texturecraft_engine::execute(&mut harness.state_mut().session, "export.plan", &json!({"preset": preset, "ts": 1})).unwrap();
     let file = plan[0]["file"].as_str().unwrap();
-    assert!(harness.query_by_label(file).is_some());
+    let file_row = |harness: &Harness<'_, TextureCraftApp>| harness.query_by_role_and_label(egui::Role::TreeItem, file).is_some();
+    assert!(file_row(&harness));
 
     harness.get_all_by_role_and_label(egui::Role::Button, &format!("Collapse {set}")).last().expect("the set row's fold").click();
     harness.run_steps(2);
 
-    assert!(harness.query_by_label(file).is_none());
+    assert!(!file_row(&harness));
 
     click(&mut harness, "Export");
     harness.run_steps(1);
 
     assert!(harness.query_by_label("Cancel Export").is_some(), "the selection is being written");
-    assert!(harness.query_by_label(file).is_none(), "starting the export keeps the selected set folded");
+    assert!(!file_row(&harness), "starting the export keeps the selected set folded");
     let row = harness.get_all_by_role_and_label(egui::Role::TreeItem, &set).last().expect("the set's row in the export tree");
     assert_eq!(row.accesskit_node().data().is_expanded(), Some(false));
 }
