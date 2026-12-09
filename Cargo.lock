@@ -6058,6 +6058,7 @@ dependencies = [
  "winit",
  "winresource",
  "winsafe",
+ "x11rb",
  "x11rb-protocol",
 ]
 
