@@ -36,6 +36,12 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
     h.run_steps(4);
 }
 
+/// Opens the Settings page `name` from the page list (an open page is also a group named after it).
+fn open_page(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
+    h.get_by_role_and_label(Role::ListItem, name).click();
+    h.run_steps(4);
+}
+
 fn toggled(h: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
     h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
 }
@@ -130,7 +136,17 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(3);
     h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
     h.run_steps(10);
+    eprintln!(
+        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: before Settings: resolution={:?} half={:?}",
+        h.query_all_by_label("Texture resolution").map(|n| n.accesskit_node().role()).collect::<Vec<_>>(),
+        h.query_all_by_label_contains("Half").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
     open_settings(&mut h);
+    eprintln!(
+        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: after Settings: resolution={:?} half={:?}",
+        h.query_all_by_label("Texture resolution").map(|n| n.accesskit_node().role()).collect::<Vec<_>>(),
+        h.query_all_by_label_contains("Half").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
 
     click(&mut h, "Half");
     assert_eq!(h.state().ui.prefs.viewport_texture, 1, "Display Settings applies the resolution immediately");
@@ -265,7 +281,7 @@ fn a_library_location_is_added_removed_and_kept() {
     let mut h = harness(Session::closed().unwrap());
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));
     open_settings(&mut h);
-    click(&mut h, "Libraries");
+    open_page(&mut h, "Libraries");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
         assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
@@ -285,7 +301,7 @@ fn a_library_location_is_added_removed_and_kept() {
     assert_eq!(restored.prefs.libraries, h.state().ui.prefs.libraries, "added locations are kept between runs");
 
     open_settings(&mut h);
-    click(&mut h, "Libraries");
+    open_page(&mut h, "Libraries");
     click(&mut h, "Remove my_assets");
     click(&mut h, "OK");
     assert!(h.state().ui.prefs.libraries.is_empty());
@@ -295,7 +311,7 @@ fn a_library_location_is_added_removed_and_kept() {
 fn library_locations_cannot_change_while_a_project_is_open() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     open_settings(&mut h);
-    click(&mut h, "Libraries");
+    open_page(&mut h, "Libraries");
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_none());
     assert!(h.query_by_label("Add the location").is_none());
     assert!(h.get_by_label("Remove your_assets").accesskit_node().is_disabled());
@@ -305,7 +321,7 @@ fn library_locations_cannot_change_while_a_project_is_open() {
 fn changing_the_layout_through_control_keeps_pending_edits() {
     let mut harness = harness(texturecraft_engine::Session::closed().unwrap());
     open_settings(&mut harness);
-    click(&mut harness, "Libraries");
+    open_page(&mut harness, "Libraries");
     type_into(&mut harness, "Name", "Studio");
     harness.state_mut().ui.bake_preset_name = "Fast preview".into();
     let context = harness.ctx.clone();
@@ -325,7 +341,7 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     h.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
     open_settings(&mut h);
-    click(&mut h, "Libraries");
+    open_page(&mut h, "Libraries");
     assert!(h.query_by_label(PROJECT_OPEN_NOTE).is_some());
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_none(), "no add row while a project is open");
     assert!(h.query_by_label("Add the location").is_none());
@@ -334,7 +350,7 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     let mut h = harness(Session::closed().unwrap());
     h.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
     open_settings(&mut h);
-    click(&mut h, "Libraries");
+    open_page(&mut h, "Libraries");
     assert!(h.query_by_label(PROJECT_OPEN_NOTE).is_none());
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_some());
     h.get_by_label("Remove your_assets").hover();
@@ -409,7 +425,7 @@ fn settings_general_has_a_working_background_color_with_two_eyedroppers() {
     let top = sample.to_linear_rgb();
     h.get_by_role_and_label(Role::Button, "Pick the Top background Color from the Screen").click();
     h.run_steps(2);
-    h.state_mut().screen_pick.answer(("settings_background", 0), sample);
+    assert!(h.state_mut().screen_pick.answer_armed(sample), "the Top eyedropper waits for a colour");
     h.run_steps(3);
     assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.background[0], top, "the picked colour is in the draft");
     assert_ne!(h.state().ui.prefs.background[0], top, "the colour waits for OK");
