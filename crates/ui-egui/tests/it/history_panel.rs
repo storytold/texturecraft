@@ -215,9 +215,6 @@ fn clicking_a_history_step_returns_to_it() {
     assert!(!h.state().session.can_redo());
 }
 
-/// Enough steps that the History cannot show them all at once
-const STEPS_PAST_THE_PANEL: usize = 100;
-
 /// A session `steps` renames long, so its History list is taller than the panel
 fn long_session(steps: usize) -> Session {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();

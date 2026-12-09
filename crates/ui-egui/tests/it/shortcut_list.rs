@@ -48,12 +48,8 @@ fn search(h: &mut Harness<'static, TextureCraftApp>, query: &str) {
 
 /// Picks `area` in the dialog's Show select: the fixed rows are listed under their own area, Fixed Keys.
 fn show_area(h: &mut Harness<'static, TextureCraftApp>, area: &str) {
-    let select = h
-        .get_all_by_role(Role::ComboBox)
-        .filter(|node| node.accesskit_node().label().as_deref() == Some("Show:"))
-        .next_back()
-        .expect("the dialog's Show: select")
-        .rect();
+    let select =
+        h.get_all_by_role(Role::ComboBox).rfind(|node| node.accesskit_node().label().as_deref() == Some("Show:")).expect("the dialog's Show: select").rect();
     crate::click_at(h, select.center());
     h.get_by_role_and_label(Role::ListBoxOption, area).click();
     h.run_steps(3);

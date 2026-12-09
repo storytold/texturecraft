@@ -233,36 +233,6 @@ const REDRAW_FRAMES: usize = 4;
 /// One wheel notch over the view, in points
 const WHEEL_NOTCH: f32 = 60.0;
 
-/// How far left of a list's button a click lands, clear of the list and its popup
-const OUTSIDE_OFFSET: f32 = 400.0;
-
-/// A Properties list that `open` opens (returning its button's rect) leaves the view its wheel, and closes on Escape and on a click outside
-fn assert_list_leaves_the_wheel_and_closes(harness: &mut Harness<'_, TextureCraftApp>, open: impl Fn(&mut Harness<'_, TextureCraftApp>) -> egui::Rect) {
-    open(harness);
-    assert!(egui::Popup::is_any_open(&harness.ctx), "the list opens");
-    let distance = harness.state().session.camera.distance;
-    harness.hover_at(harness.state().viewport_rect.center());
-    harness.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, WHEEL_NOTCH),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(REDRAW_FRAMES);
-    assert_ne!(harness.state().session.camera.distance, distance, "the wheel over the view zooms with the list open");
-
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(SETTLE_FRAMES);
-    assert!(!egui::Popup::is_any_open(&harness.ctx), "Escape closes the list");
-
-    let button = open(harness);
-    assert!(egui::Popup::is_any_open(&harness.ctx), "the list reopens before the outside click");
-
-    click_at(harness, egui::pos2(button.min.x - OUTSIDE_OFFSET, button.min.y));
-    assert!(!egui::Popup::is_any_open(&harness.ctx), "a click outside closes the list");
-}
-
 /// Maximum frames to wait for a test condition
 const STEP_UNTIL_FRAMES: usize = 4000;
 /// Time to yield to background workers between frames
@@ -331,15 +301,4 @@ fn log_rows<'h>(harness: &'h Harness<'_, TextureCraftApp>, line: &str) -> Vec<eg
 fn click_widget(harness: &mut Harness<'_, TextureCraftApp>, role: egui::Role, label: &str) {
     let at = harness.get_by_role_and_label(role, label).rect().center();
     click_at(harness, at);
-}
-
-/// The close button of a docked panel's tab `title`: in the tab's right half, on its row
-fn panel_close_button(harness: &Harness<'_, TextureCraftApp>, title: egui::Rect) -> egui::Rect {
-    harness
-        .get_all_by_role(egui::Role::Button)
-        .filter(|button| button.accesskit_node().label().is_some_and(|label| label.starts_with("Close ")))
-        .map(|button| button.rect())
-        .filter(|close| close.center().x > title.center().x && title.y_range().contains(close.center().y))
-        .min_by(|a, b| a.min.x.total_cmp(&b.min.x))
-        .expect("a close button right of the title")
 }
