@@ -787,7 +787,10 @@ impl CanvasTool for ViewportTool<'_> {
 
     fn claims(&self) -> ToolClaims {
         let Ok(mut app) = self.app.try_borrow_mut() else { return ToolClaims::NONE };
-        with_delegate(&mut app, self.target, None, |tool| tool.claims()).unwrap_or(ToolClaims::NONE)
+        let claims = with_delegate(&mut app, self.target, None, |tool| tool.claims()).unwrap_or(ToolClaims::NONE);
+        // The 2D view has a view of its own: Shift or Ctrl + wheel sizes the brush there too, as production's did
+        // (L-154d); a plain wheel still zooms the view
+        if self.target == ViewTarget::Uv && tool_acts(&app) && brush_tool(app.session.tool.tool) { claims.modified_wheel() } else { claims }
     }
 
     fn key(&mut self, key: &ToolKey, cx: &mut ToolContext<'_>) -> bool {
@@ -866,8 +869,12 @@ impl CanvasTool for ViewportTool<'_> {
     fn wheel(&mut self, wheel: &Wheel, _pointer: Pos2, cx: &mut ToolContext<'_>) -> bool {
         let (target, rect) = (self.target, view_rect(cx));
         let app: &mut TextureCraftApp = self.app.get_mut();
-        // Only the 3D canvas, which has no view of its own, hands the tool its wheel
-        target == ViewTarget::Scene && (super::brush_adjust::wheel(app, wheel) || super::navigate::wheel(app, wheel, rect))
+        // The 3D canvas, which has no view of its own, hands the tool every wheel; the 2D view only a Shift or Ctrl
+        // wheel, which it claims (`claims`), for the brush size
+        match target {
+            ViewTarget::Scene => super::brush_adjust::wheel(app, wheel) || super::navigate::wheel(app, wheel, rect),
+            ViewTarget::Uv => super::brush_adjust::wheel(app, wheel),
+        }
     }
 
     fn takes(&self, button: PointerButton, mods: Mods) -> bool {
