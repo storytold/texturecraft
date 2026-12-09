@@ -105,6 +105,10 @@ mod native {
 
     /// Validate copied payloads in the temporary output before it can replace the target.
     pub(in crate::project_file) fn written(path: &Path, reused: SaveReuse) -> Result<Option<ArchiveSnapshot>> {
+        if reused.entries.is_empty() {
+            return Ok(None);
+        }
+
         let inspected = (|| -> Result<_> {
             let file = File::open(path)?;
             let metadata = file.metadata()?;
