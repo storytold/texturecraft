@@ -53,7 +53,11 @@ fn export_shows_progress_logs_the_steps_and_keeps_the_window_open() {
     h.run_steps(1);
 
     assert!(h.query_by_label("Cancel Export").is_some());
-    assert_eq!(h.get_by_role(egui::Role::ProgressIndicator).accesskit_node().live(), egui::accesskit::Live::Polite);
+    assert!(h.query_by_role(egui::Role::ProgressIndicator).is_some(), "the footer shows the bar");
+    assert!(
+        h.query_all_by_label_contains("%").any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite),
+        "each written set is announced politely, away from the focus"
+    );
     assert!(h.query_by_label("Cancel").is_none(), "the progress bar replaces the buttons");
     assert_eq!(console(&h).first().map(String::as_str), Some("Preparing texture export"));
 
@@ -132,8 +136,16 @@ fn the_list_is_a_tree_per_texture_set_with_the_console_beside_it() {
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
     let set = h.state().session.doc.project.texture_sets[0].name.clone();
+    eprintln!(
+        "DIAG the_list_is_a_tree_per_texture_set_with_the_console_beside_it: plans={} tree={:?} split={:?} items={} cells={}",
+        h.state().ui.export.plans.len(),
+        h.query_by_label("Files to export").map(|n| n.rect()),
+        h.query_by_label("Files and console").map(|n| n.rect()),
+        h.query_all_by_role(egui::Role::TreeItem).count(),
+        h.query_all_by_role(egui::Role::Cell).count()
+    );
     assert!(
-        h.query_by_role_and_label(egui::Role::DisclosureTriangle, &set).is_some(),
+        h.query_all_by_role_and_label(egui::Role::TreeItem, &set).next().is_some(),
         "the export tree has a node for the set (the dock list row carries the same name)"
     );
     assert!(h.query_all_by_label("256x256 (Texture Set size)").next().is_some());
@@ -369,7 +381,7 @@ fn a_folded_set_stays_folded_while_a_selection_is_exported() {
     let file = plan[0]["file"].as_str().unwrap();
     assert!(harness.query_by_label(file).is_some());
 
-    harness.get_by_role_and_label(egui::Role::DisclosureTriangle, &set).click();
+    harness.get_all_by_role_and_label(egui::Role::Button, &format!("Collapse {set}")).last().expect("the set row's fold").click();
     harness.run_steps(2);
 
     assert!(harness.query_by_label(file).is_none());
@@ -379,7 +391,8 @@ fn a_folded_set_stays_folded_while_a_selection_is_exported() {
 
     assert!(harness.query_by_label("Cancel Export").is_some(), "the selection is being written");
     assert!(harness.query_by_label(file).is_none(), "starting the export keeps the selected set folded");
-    assert_eq!(harness.get_by_role_and_label(egui::Role::DisclosureTriangle, &set).accesskit_node().data().is_expanded(), Some(false));
+    let row = harness.get_all_by_role_and_label(egui::Role::TreeItem, &set).last().expect("the set's row in the export tree");
+    assert_eq!(row.accesskit_node().data().is_expanded(), Some(false));
 }
 
 #[test]
@@ -400,7 +413,7 @@ fn long_filenames_leave_the_export_details_reachable_by_scrolling() {
     assert!(h.query_all_by_label(bits_label).next().is_some(), "the bit depth has an accessible name");
 
     // The wheel scrolls the tree sideways until the bit depth column is in view
-    let over = h.get_by_role_and_label(egui::Role::DisclosureTriangle, &name).rect().center();
+    let over = h.get_all_by_role_and_label(egui::Role::TreeItem, &name).last().expect("the set's row in the export tree").rect().center();
     for _ in 0..40 {
         if bits_fit(&h) {
             break;
@@ -424,8 +437,14 @@ fn open_output_directory_makes_a_missing_folder_first() {
     let (mut h, dir) = harness("open");
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
+    eprintln!(
+        "DIAG open_output_directory_makes_a_missing_folder_first: nodes={:?} enabled={}",
+        h.query_all_by_label("Open output directory").map(|n| format!("{:?} disabled={}", n.accesskit_node().role(), n.accesskit_node().is_disabled())).collect::<Vec<_>>(),
+        texturecraft_ui_egui::menus::enabled(h.state(), "ui.export.openOutputDirectory")
+    );
     h.get_all_by_label("Open output directory").last().expect("the List tab's Open output directory").click();
     h.run_steps(4);
+    eprintln!("DIAG open_output_directory_makes_a_missing_folder_first: after notices={:?} dir={}", super::notices(&h), dir.is_dir());
 
     assert!(dir.is_dir(), "a missing folder is created before it is shown");
     let failed = super::notices(&h).into_iter().any(|(text, bad)| bad && text.starts_with("Could not open"));
