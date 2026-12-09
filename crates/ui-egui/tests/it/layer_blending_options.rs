@@ -29,7 +29,7 @@ fn set_distinct(h: &mut Harness<'_, TextureCraftApp>, layer: LayerId) {
 
 fn menu_item(h: &mut Harness<'_, TextureCraftApp>, layer: LayerId, item: &str) {
     let name = h.state().session.doc.project.layers[&layer].name.clone();
-    h.get_by_label(&name).click_secondary();
+    super::layer_row(h, &name).click_secondary();
     h.run_steps(3);
     h.get_all_by_label("Blending options").last().unwrap().click();
     h.run_steps(3);
@@ -107,7 +107,7 @@ fn paste_is_disabled_until_something_is_copied() {
     let mut h = harness();
     let layer = first_layer(&h);
     let name = h.state().session.doc.project.layers[&layer].name.clone();
-    h.get_by_label(&name).click_secondary();
+    super::layer_row(&h, &name).click_secondary();
     h.run_steps(3);
     h.get_all_by_label("Blending options").last().unwrap().click();
     h.run_steps(3);

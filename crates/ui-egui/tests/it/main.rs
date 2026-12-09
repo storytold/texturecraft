@@ -163,6 +163,17 @@ pub(crate) fn notices(h: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// The Layers panel's row (a layer, a folder or an effect) named `name`: its tree item, not the label and eye cells
+/// that carry the same name
+pub(crate) fn layer_row<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> egui_kittest::Node<'h> {
+    h.get_by_role_and_label(egui::Role::TreeItem, name)
+}
+
+/// The Layers panel's row named `name`, `None` while no row shows it
+pub(crate) fn query_layer_row<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> Option<egui_kittest::Node<'h>> {
+    h.query_by_role_and_label(egui::Role::TreeItem, name)
+}
+
 /// Window of the Properties tests: tall enough that a whole sheet shows without scrolling
 const PROPERTIES_WINDOW: egui::Vec2 = egui::vec2(1600.0, 1400.0);
 

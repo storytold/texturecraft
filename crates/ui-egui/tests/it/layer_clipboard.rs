@@ -16,7 +16,7 @@ fn harness() -> (Harness<'static, TextureCraftApp>, LayerId) {
     h.run_steps(4);
     let layer = h.state().session.selected_layer().unwrap();
     let name = h.state().session.doc.project.layers[&layer].name.clone();
-    h.get_by_label(&name).click();
+    super::layer_row(&h, &name).click();
     h.run_steps(3);
     (h, layer)
 }

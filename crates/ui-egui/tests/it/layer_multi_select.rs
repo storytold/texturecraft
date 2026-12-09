@@ -27,14 +27,14 @@ const SCROLL_FRAMES: usize = 25;
 
 /// Scrolls the row `name` into view: six rows overflow the Layers panel
 fn show_row(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
-    harness.get_by_label(name).scroll_to_me();
+    super::layer_row(harness, name).scroll_to_me();
     harness.run_steps(SCROLL_FRAMES);
 }
 
 /// Click the row `name` while `modifiers` are held (pressed before and released after the click).
 fn click(harness: &mut Harness<'_, TextureCraftApp>, name: &str, modifiers: Modifiers) {
     show_row(harness, name);
-    let at: Pos2 = harness.get_by_label(name).rect().center();
+    let at: Pos2 = super::layer_row(harness, name).rect().center();
 
     harness.event(Event::PointerMoved(at));
     harness.event(Event::ModifiersChanged(modifiers));
@@ -49,7 +49,7 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, name: &str, modifiers: Modi
 
 fn highlighted(h: &Harness<'_, TextureCraftApp>, name: &str) -> bool {
     // The list reports a selected row as selected
-    h.get_by_label(name).accesskit_node().is_selected() == Some(true)
+    super::layer_row(h, name).accesskit_node().is_selected() == Some(true)
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn shift_click_selects_a_range_and_highlights_its_rows() {
 fn row_menu(harness: &mut Harness<'_, TextureCraftApp>, name: &str, item: &str) {
     show_row(harness, name);
 
-    harness.get_by_label(name).click_secondary();
+    super::layer_row(harness, name).click_secondary();
     harness.run_steps(3);
     harness.get_by(|node| node.label().is_some_and(|label| label.starts_with(item))).click();
     harness.run_steps(3);

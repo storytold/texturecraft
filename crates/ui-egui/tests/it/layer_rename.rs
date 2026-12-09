@@ -31,8 +31,8 @@ fn editor_open(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
 fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
     let current = name(h, layer);
     // A double click on the name starts the list's in-place rename
-    h.get_by_label(&current).click();
-    h.get_by_label(&current).click();
+    super::layer_row(h, &current).click();
+    super::layer_row(h, &current).click();
     h.run_steps(3);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));

@@ -37,7 +37,7 @@ fn harness() -> Harness<'static, TextureCraftApp> {
 
 /// Selects the Layers panel row named `name` with a pointer click, as a user does
 fn select_row(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
-    let at = harness.get_by_label(name).rect().center();
+    let at = super::layer_row(harness, name).rect().center();
     click_at(harness, at);
     harness.run_steps(REDRAW_FRAMES);
 }

@@ -30,7 +30,7 @@ fn harness(mask: bool) -> Harness<'static, TextureCraftApp> {
 }
 
 fn open_menu(h: &mut Harness<'_, TextureCraftApp>) {
-    h.get_by_label(LAYER).click_secondary();
+    super::layer_row(h, LAYER).click_secondary();
     h.run_steps(3);
 }
 
