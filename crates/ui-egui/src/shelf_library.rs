@@ -33,9 +33,9 @@ use crate::TextureCraftApp;
 use crate::i18n::tr;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::i18n::trf;
-use crate::shelf::{Asset, matches};
+use crate::shelf::matches;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::shelf::{ShelfDrag, apply};
+use crate::shelf::{Asset, ShelfDrag, apply};
 
 // PLAN: assumed module paths `craft::ui::{list, menu, buttons, display, text}` and `craft::i18n::matcher::Matcher`; `CollectionResponse::menu: Option<K>` is the row whose context menu is open; `request_rename(ctx, list, &key)` asks the list to rename a row; `CollectionEvent::Rename(edit)` with `edit.value() -> Option<&Rename<K>>`. The brush-name draft lives in egui memory because `TextField` has no kept binding I could read back here.
 
