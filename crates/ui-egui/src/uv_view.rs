@@ -72,17 +72,34 @@ impl SavedUvView {
     /// The view of `rect` showing an atlas of `atlas` texels. A view never placed, or one whose numbers are not finite,
     /// shows the atlas fitted about its centre and upright.
     pub fn into_view(&self, rect: Rect, atlas: (u32, u32)) -> CanvasView {
-        let placed = self.zoom.is_finite() && self.zoom > 0.0 && self.center.iter().all(|c| c.is_finite()) && self.rotation.is_finite();
-        if placed {
+        if self.placed() {
             CanvasView::new(rect, Point::new(self.center[0], self.center[1]), self.zoom * fit_points(atlas, rect)).rotation(self.rotation)
         } else {
             CanvasView::new(rect, atlas_center(atlas), fit_points(atlas, rect))
         }
     }
 
+    /// Whether the view was placed: a positive zoom and finite numbers.
+    fn placed(&self) -> bool {
+        self.zoom.is_finite() && self.zoom > 0.0 && self.center.iter().all(|c| c.is_finite()) && self.rotation.is_finite()
+    }
+
     /// What the state keeps of `view`, a view of an atlas of `atlas` texels; a frame request is the caller's to carry.
     pub fn from_view(view: &CanvasView, atlas: (u32, u32)) -> Self {
         SavedUvView { center: [view.center.x, view.center.y], zoom: view.zoom / fit_points(atlas, view.rect), rotation: view.rotation, frame_request: false }
+    }
+
+    /// Keeps what a pass changed: `view` is where the pass left `shown`, the view this saved view gave it. A view never
+    /// placed is placed where the pass showed it. A zoom the pass left alone stays the saved number, so a pan or a turn
+    /// never moves it by a rounding.
+    pub(crate) fn keep(&mut self, shown: &CanvasView, view: &CanvasView, atlas: (u32, u32)) {
+        let placed = self.placed();
+        if placed && view == shown {
+            return;
+        }
+        let kept = SavedUvView::from_view(view, atlas);
+        let zoom = if placed && view.zoom == shown.zoom { self.zoom } else { kept.zoom };
+        *self = SavedUvView { zoom, frame_request: self.frame_request, ..kept };
     }
 
     /// A divider drag that resizes the pane from `before` to `after`: the texture keeps its screen size and its offset
