@@ -19,6 +19,8 @@ mod auto_rebake;
 mod autosave_name;
 #[cfg(not(target_arch = "wasm32"))]
 mod autosave_notice;
+#[cfg(not(target_arch = "wasm32"))]
+mod autosave_recovery;
 mod bake_job;
 pub mod bake_mode;
 mod bake_preset;
@@ -157,6 +159,10 @@ pub mod properties_popup;
 mod property_sheet;
 mod query_field;
 mod rail_popup;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery_opening;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery_request;
 mod reference;
 pub mod render_mode;
 mod resolution_band;
@@ -443,6 +449,15 @@ pub struct TextureCraftApp {
     project_name_editor_opening: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     autosave_notice: autosave_notice::AutosaveNotice,
+    /// This run's marker in the autosave folder; None until [`TextureCraftApp::watch_sessions`]
+    #[cfg(not(target_arch = "wasm32"))]
+    session_marker: Option<texturecraft_engine::session_marker::SessionMarker>,
+    /// Keeps other running apps off the copy name this one writes a saved project's autosave to
+    #[cfg(not(target_arch = "wasm32"))]
+    autosave_claim: Option<texturecraft_engine::copy_claim::CopyClaim>,
+    /// What interrupted runs left to recover
+    #[cfg(not(target_arch = "wasm32"))]
+    autosave_recovery: Option<autosave_recovery::AutosaveRecovery>,
     /// The brightness and accent the style was last built for.
     styled: Option<(theme::Brightness, theme::Accent)>,
     /// Whether the window had focus last frame.
@@ -626,6 +641,12 @@ impl TextureCraftApp {
             project_name_editor_opening: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave_notice: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            session_marker: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave_claim: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave_recovery: None,
             styled: None,
             focused: true,
             #[cfg(not(target_arch = "wasm32"))]
@@ -669,6 +690,7 @@ impl TextureCraftApp {
             // The first window of the process fixes it; a new folder applies on restart
             let _ = DATA_FOLDER.set(data_folder(&app.ui.prefs.data_folder));
             app.samples_folder = user_dir(sample_project::SAMPLES_FOLDER);
+            app.session.autosave_dir = Some(user_dir("autosave"));
 
             if cc.winit_window().is_some() {
                 match session_log_file::SessionLogFile::start(&crate::data_dir().join("logs")) {
@@ -1350,12 +1372,20 @@ impl TextureCraftApp {
         let dir = user_dir(autosave_name::AUTOSAVE_DIR);
         let path = self.autosave_path(&dir);
         let snapshot = self.session.project_snapshot();
+        let saved_project = self.session.path.clone().map(std::path::PathBuf::from);
+        let run = self.session_marker.as_ref().map(|marker| marker.id().to_owned());
         let reporter = self.autosave_notice.reporter(ctx);
         let spawn_reporter = self.autosave_notice.reporter(ctx);
         let target = path.clone();
         let spawned = std::thread::Builder::new().name("texturecraft-autosave".into()).spawn(move || {
-            let result =
-                std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| reservation.save(&path, &snapshot).map_err(|error| error.to_string()));
+            let result = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| {
+                // The record goes first: a run that ends between the two writes still finds its copy under its name
+                let recorded = texturecraft_engine::autosave_cmds::record_origin(&path, saved_project.as_deref(), run.as_deref());
+
+                // The work is saved even without a record
+                reservation.save(&path, &snapshot).map_err(|error| error.to_string())?;
+                recorded.map_err(|error| i18n::trf("the copy was written, but it may not be offered for recovery: {error}", &[("error", &error)]))
+            });
             drop(snapshot);
 
             // Report while the reservation still holds off the next autosave, so results arrive in the order of the attempts

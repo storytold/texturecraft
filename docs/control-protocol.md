@@ -838,6 +838,31 @@ the mesh. `viewport.frameSelection` (Shift+F) is the same as `target: "selection
 frames the whole mesh. Both return the camera like `camera.get`.
 In the app, `viewport.frame` also resets the 2D view (pan, zoom and rotation), as F does, on the next 2D draw. This happens only when the layout is not `Only3D` and the mode is not `Rendering`; otherwise the previous pan, zoom and rotation stay. In a UV tile set the reset frames tile 1001, or the lowest tile when tile 1001 is absent. The engine alone has no 2D view state.
 
+## Autosave copies
+
+`project.autosaves {dir?}` lists the autosave copies, newest first: `path`, `name`, `modified`
+(RFC 3339, UTC), `savedProject` (the project file the copy was made from; null for a project never
+saved, or a copy without a record), `newer` (false once that file has been saved after the copy) and
+`session` (the app run that wrote it, or null).
+The desktop app lists its own `autosave` folder; elsewhere give `dir`. Automation clients are refused
+`dir`, as every host folder. Beside each copy the app keeps `<copy>.origin.json` with the saved
+project's path and the run.
+
+`project.autosave.discard {path, dir?}` deletes a copy and its record; it refuses anything that is
+not a project file directly inside that folder. Automation clients are refused it, as it takes a host
+path.
+
+While it runs, the desktop app holds a lock on `<run>.running` in the autosave folder and deletes it
+on a normal quit. At startup, copies that are `newer` and were written by a run that left its marker
+are offered in **Recover Unsaved Work**: Recover (`file.open`, as an unsaved project), Show in folder
+and Discard. Copies left unanswered are offered again at the next start. Runs started with
+`--control` do none of this.
+
+An autosave never writes over a copy of another run whose marker is still there: a saved project's
+copy then takes another name, until that run quits or what it left has been answered. While an app
+writes a saved project's copy it holds a lock on `<copy>.claim`, so a second app with the same
+project open takes another name too.
+
 ## Camera views and projection
 
 `camera.view {view}` looks at the mesh from one side (`front` from +Z, `back`, `left` from -X,

@@ -10,6 +10,11 @@
 
 pub mod add_mask_cmds;
 mod anchored_micro_edit;
+pub mod autosave_cmds;
+#[cfg(not(target_arch = "wasm32"))]
+mod autosave_copy;
+#[cfg(not(target_arch = "wasm32"))]
+mod autosave_record;
 pub mod bake;
 pub mod bake_log_cmds;
 pub mod bake_preview;
@@ -20,6 +25,8 @@ pub mod color_selection_cmds;
 pub mod commands;
 pub mod composite_device;
 mod copied_mask;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod copy_claim;
 pub mod decal_cmds;
 pub mod depth_device;
 pub mod distance_params;
@@ -105,6 +112,8 @@ pub mod resource_status;
 pub mod resource_update_cmds;
 pub mod session;
 mod session_log;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session_marker;
 pub mod set_cmds;
 pub mod shader_parameters;
 pub mod smart_masks;
