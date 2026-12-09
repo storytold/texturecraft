@@ -368,56 +368,56 @@ impl TextureCraftApp {
     /// cancels the stroke and says so.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn poll_paint_release(&mut self, ctx: &Context) {
-            let Some(job) = self.paint_release.job.as_ref() else { return };
-            let answer = match job.result.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Disconnected) => Err("The paint readback worker stopped.".into()),
-                Err(mpsc::TryRecvError::Empty) => return,
-            };
-            let Some(job) = self.paint_release.job.take() else { return };
-            for &viewport in self.paint_release.input.keys() {
-                ctx.request_repaint_of(viewport);
-            }
+        let Some(job) = self.paint_release.job.as_ref() else { return };
+        let answer = match job.result.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Disconnected) => Err("The paint readback worker stopped.".into()),
+            Err(mpsc::TryRecvError::Empty) => return,
+        };
+        let Some(job) = self.paint_release.job.take() else { return };
+        for &viewport in self.paint_release.input.keys() {
+            ctx.request_repaint_of(viewport);
+        }
 
-            if job.project != self.session.project_id {
-                return;
-            }
+        if job.project != self.session.project_id {
+            return;
+        }
 
-            if self.session.releasing_stroke() != Some(job.stroke) {
-                return;
-            }
+        if self.session.releasing_stroke() != Some(job.stroke) {
+            return;
+        }
 
-            let start = Instant::now();
-            let result = match answer {
-                Ok(paint) => self.session.finish_paint_release(paint),
-                Err(message) => {
-                    self.session.cancel_stroke();
-                    Err(texturecraft_engine::EngineError::Other(format!("GPU stroke readback failed: {message}")))
-                }
-            };
-            if texturecraft_engine::log::gpu_diagnostics_enabled() {
-                self.session.log.performance(format!(
-                    "GPU trace stroke end: gpu=true tiles={} async=true elapsed_ms={:.1} publish_ms={:.1} ok={}",
-                    job.tiles,
-                    job.started.elapsed().as_secs_f64() * 1000.0,
-                    start.elapsed().as_secs_f64() * 1000.0,
-                    result.is_ok()
-                ));
+        let start = Instant::now();
+        let result = match answer {
+            Ok(paint) => self.session.finish_paint_release(paint),
+            Err(message) => {
+                self.session.cancel_stroke();
+                Err(texturecraft_engine::EngineError::Other(format!("GPU stroke readback failed: {message}")))
             }
-            match result {
-                Err(error) => {
-                    if job.save.is_some_and(|save| save.for_prompt) {
-                        self.saving_for_prompt = false;
-                    }
-                    self.toast(crate::i18n::trf("Could not record the paint stroke: {error}", &[("error", &error)]), true);
+        };
+        if texturecraft_engine::log::gpu_diagnostics_enabled() {
+            self.session.log.performance(format!(
+                "GPU trace stroke end: gpu=true tiles={} async=true elapsed_ms={:.1} publish_ms={:.1} ok={}",
+                job.tiles,
+                job.started.elapsed().as_secs_f64() * 1000.0,
+                start.elapsed().as_secs_f64() * 1000.0,
+                result.is_ok()
+            ));
+        }
+        match result {
+            Err(error) => {
+                if job.save.is_some_and(|save| save.for_prompt) {
+                    self.saving_for_prompt = false;
                 }
-                Ok(()) => {
-                    self.after_paint_commit(job.after_commit);
-                    if let Some(save) = job.save {
-                        self.start_save(&save.path, save.adopt, save.for_prompt, save.remember);
-                    }
+                self.toast(crate::i18n::trf("Could not record the paint stroke: {error}", &[("error", &error)]), true);
+            }
+            Ok(()) => {
+                self.after_paint_commit(job.after_commit);
+                if let Some(save) = job.save {
+                    self.start_save(&save.path, save.adopt, save.for_prompt, save.remember);
                 }
             }
+        }
     }
 }
 

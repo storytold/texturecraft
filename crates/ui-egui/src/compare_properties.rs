@@ -85,7 +85,8 @@ pub(crate) fn compare_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: 
         // A constant has no spread: no count is asked for when both sides read one
         let constants = sides.map(|side| side == CompareSource::Constant);
         let counts = if constants.contains(&false)
-            && let Some(PanelHistogram::Compare(counts)) = app.histograms.show(&app.session, app.thumbs.preview_device().current(), ui, HistogramRequest::Compare(effect_id))
+            && let Some(PanelHistogram::Compare(counts)) =
+                app.histograms.show(&app.session, app.thumbs.preview_device().current(), ui, HistogramRequest::Compare(effect_id))
         {
             Some(counts)
         } else {
