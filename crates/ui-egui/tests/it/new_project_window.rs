@@ -259,7 +259,7 @@ fn create_asks_before_discarding_edits_made_after_the_form_opened() {
     h.get_by_role_and_label(Role::Button, "Create").click();
     h.run_steps(3);
 
-    assert!(h.query_by_label("Unsaved Changes").is_some());
+    assert!(h.query_all_by_role(Role::AlertDialog).next().is_some(), "Create asks whether to save the changes first");
     assert_eq!(h.state().session.doc.project.name, "Open");
 
     h.get_by_role_and_label(Role::Button, "Don't save").click();

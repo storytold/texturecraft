@@ -48,9 +48,14 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
     h.run_steps(3);
 }
 
+/// The row named `name` (its name cell carries the same label).
+fn row<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> Option<egui_kittest::Node<'h>> {
+    h.query_all_by_role_and_label(Role::ListItem, name).next()
+}
+
 /// Plain click on the row named `name`.
 fn select_row(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
-    h.get_by_label(name).click();
+    row(h, name).expect("the row").click();
     h.run_steps(3);
 }
 
@@ -107,11 +112,14 @@ fn added_files_are_listed_and_import_keeps_their_names() {
     eprintln!(
         "DIAG added_files_are_listed_and_import_keeps_their_names: rows={:?} combos={:?}",
         h.state().ui.windows.import_resources.as_ref().map(|w| w.rows.len()),
-        h.query_all_by_role(Role::ComboBox).map(|n| format!("{:?}={:?}", n.accesskit_node().label(), n.value())).collect::<Vec<_>>()
+        h.query_all_by_role(Role::ComboBox)
+            .filter(|n| n.accesskit_node().label().as_deref() == Some("Usage"))
+            .map(|n| format!("value={:?} numeric={:?} rect={:?}", n.value(), n.accesskit_node().numeric_value(), n.rect()))
+            .collect::<Vec<_>>()
     );
 
     assert!(combos(&h, "All files (2)").next().is_some());
-    assert!(h.query_by_label("bluenoise.png").is_some() && h.query_by_label("scratch.png").is_some());
+    assert!(row(&h, "bluenoise.png").is_some() && row(&h, "scratch.png").is_some());
     assert!(resources(&h).is_empty(), "adding only lists");
 
     // The same file twice is one row
@@ -133,8 +141,8 @@ fn remove_selected_drops_only_the_selected_rows() {
     select_row(&mut h, "one.png");
     click(&mut h, "Remove selected resources");
 
-    assert!(h.query_by_label("one.png").is_none());
-    assert!(h.query_by_label("two.png").is_some());
+    assert!(row(&h, "one.png").is_none());
+    assert!(row(&h, "two.png").is_some());
     assert!(combos(&h, "All files (1)").next().is_some());
     click(&mut h, "Import");
     assert_eq!(resources(&h), ["two.png"]);
@@ -151,7 +159,7 @@ fn the_usage_defaults_to_undefined_and_the_choice_reaches_the_import() {
     select_row(&mut h, "brush.png");
     choose_usage(&mut h, 1, "alpha");
 
-    h.get_by_label("plain.png").click_modifiers(egui::Modifiers::SHIFT);
+    row(&h, "plain.png").expect("the row").click_modifiers(egui::Modifiers::SHIFT);
     h.run_steps(3);
     assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selection.items.len(), 2);
 
@@ -176,7 +184,7 @@ fn choosing_a_usage_updates_the_selected_images() {
     choose_usage(&mut h, 1, "alpha");
 
     select_row(&mut h, "one.png");
-    h.get_by_label("coat.MTLX").click_modifiers(egui::Modifiers::SHIFT);
+    row(&h, "coat.MTLX").expect("the row").click_modifiers(egui::Modifiers::SHIFT);
     h.run_steps(3);
     combos(&h, "All files (5)").next().expect("the filter dropdown").click();
     h.run_steps(3);
@@ -184,7 +192,7 @@ fn choosing_a_usage_updates_the_selected_images() {
     h.run_steps(3);
 
     assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selection.items.len(), 4);
-    assert!(h.query_by_label("two.png").is_none(), "the selected image with a different usage is filtered out");
+    assert!(row(&h, "two.png").is_none(), "the selected image with a different usage is filtered out");
 
     choose_usage(&mut h, 0, "texture");
 
