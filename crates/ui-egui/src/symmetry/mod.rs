@@ -13,6 +13,7 @@ use craft::behavior::IconId;
 use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
 use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::popover::Popover;
+use craft::ui::runtime::overlay::CloseReason;
 use egui::Ui;
 use texturecraft_engine::Tool;
 use texturecraft_engine::paint::Symmetry;
@@ -98,9 +99,15 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.symmetry_settings_open = !app.symmetry_settings_open;
     }
 
-    // The popover closes itself (Escape, a press outside it and its child popups); the body edits the app
+    // The popover closes itself (Escape, a press outside it and its child popups); the body edits the app. Escape while
+    // Pick point waits ends the pick and keeps the popover, as the colour bar does with its eyedropper; the next closes it
     let mut open = app.symmetry_settings_open;
-    Popover::new(tr("Symmetry settings"), Bind::bound(&mut open)).opened_by(&settings.response).show(ui, |ui, _| settings_popup::show(app, ui));
+    let picking = app.picking_symmetry_plane;
+    let shown = Popover::new(tr("Symmetry settings"), Bind::bound(&mut open)).opened_by(&settings.response).show(ui, |ui, _| settings_popup::show(app, ui));
+    if picking && shown.closed == Some(CloseReason::Escape) {
+        app.picking_symmetry_plane = false;
+        open = true;
+    }
     app.symmetry_settings_open = open;
 }
 
