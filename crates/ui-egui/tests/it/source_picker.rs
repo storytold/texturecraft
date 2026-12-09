@@ -59,6 +59,11 @@ fn diag_nodes_named(harness: &Harness<'_, TextureCraftApp>, test: &str, label: &
     }
     let tiles = harness.query_all_by_role(Role::ListItem).count();
     eprintln!("DIAG {test}: {tiles} list items");
+    let shown: Vec<_> =
+        harness.query_all_by_role(Role::ListItem).filter_map(|node| Some((node.accesskit_node().label()?, node.rect()))).skip(tiles.saturating_sub(24)).collect();
+    eprintln!("DIAG {test}: last list items {shown:?}");
+    let groups: Vec<_> = harness.query_all_by_role(Role::Group).filter_map(|node| node.accesskit_node().label()).take(40).collect();
+    eprintln!("DIAG {test}: groups {groups:?}");
 }
 
 fn type_search(harness: &mut Harness<'_, TextureCraftApp>, text: &str) {

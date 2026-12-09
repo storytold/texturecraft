@@ -43,16 +43,17 @@ fn tool_app(tool: Tool) -> (Harness<'static, TextureCraftApp>, String) {
     (harness, name)
 }
 
-/// The number field a click on a slider's value opens, on the slider's line
+/// The number field beside a slider, on the slider's line
 fn number_field<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &str) -> egui_kittest::Node<'a> {
     let row = harness.get_by_role_and_label(Role::Slider, label).rect().center().y;
-    harness.get_all(by().role(Role::TextInput)).find(|node| (node.rect().center().y - row).abs() < 4.0).unwrap()
+    harness
+        .get_all(by().predicate(|node| matches!(node.role(), Role::TextInput | Role::SpinButton)))
+        .find(|node| (node.rect().center().y - row).abs() < 4.0)
+        .unwrap_or_else(|| panic!("no number field beside {label}"))
 }
 
 /// Type a complete value in the number field of a uniquely labelled slider
 fn set_number(harness: &mut Harness<'_, TextureCraftApp>, label: &str, value: &str) {
-    harness.get_by_label(&format!("{label} value")).click();
-    harness.run_steps(2);
     let length = number_field(harness, label).value().unwrap().len();
     number_field(harness, label).focus();
     harness.run_steps(2);

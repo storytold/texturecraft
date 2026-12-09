@@ -50,7 +50,7 @@ fn a_former_generator_name_finds_the_reworded_picker_option() {
     harness.event(egui::Event::Text("fiber glass edge wear".into()));
     harness.run_steps(3);
 
-    harness.get_by_role_and_label(Role::ListItem, "Exposed Glass Fibers").click();
+    crate::shelf_tile(&harness, "Exposed Glass Fibers").click();
     harness.run_steps(3);
 
     assert_eq!(kind(&harness, effect), Some(GeneratorKind::FiberGlassEdgeWear));
@@ -62,9 +62,13 @@ fn the_picker_leaves_thin_areas_out() {
     let (mut harness, _) = app_with_dirt();
     open_picker(&mut harness);
 
-    // The picker's tiles are the list items named after generators
+    // The picker's tiles are the list items named after generators; the grid shows the tiles in view, so each kind is
+    // searched for in the field that has the focus as the picker opens
     for kind in GeneratorKind::ALL {
-        let offered = harness.query_all_by_role_and_label(Role::ListItem, kind.label()).count() > 0;
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.event(egui::Event::Text(kind.label().into()));
+        harness.run_steps(3);
+        let offered = crate::query_shelf_tile(&harness, kind.label()).is_some();
         assert_eq!(offered, kind.in_picker(), "{kind:?}");
     }
 }
