@@ -108,7 +108,8 @@ pub(crate) fn file_list(
     let remove_label: Label = remove_label.into();
     let can_add = add.enabled && ui.is_enabled();
     let add_label = Label::from(add.label.to_owned());
-    // The list is as tall as its rows, never scrolling, as a property row's file list
+    // The list spans the row beside the add button, empty too, and is as tall as its rows, never scrolling, as a
+    // property row's file list
     let tall = u16::try_from(rows.len()).unwrap_or(u16::MAX).max(min_rows);
     let source = Rows::new(rows);
     let mut added = false;
@@ -121,7 +122,7 @@ pub(crate) fn file_list(
         .show(ui, |ui, _| {
             List::<String>::new(label.clone())
                 .select(SelectMode::None)
-                .sizing(Sizing::Content)
+                .sizing(Sizing::FillWidth)
                 .min_rows(min_rows)
                 .max_rows(tall)
                 .show_items(ui, &source, &mut |key, _| {

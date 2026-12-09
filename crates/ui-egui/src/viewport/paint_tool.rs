@@ -897,7 +897,8 @@ impl CanvasTool for ViewportTool<'_> {
         match self.target {
             // An Alt navigation press is the Alt stand-in's (`navigate::AltNavigation`), so the host knows it only moves
             // the view and a popup stays open over it; a Ctrl+drag that resizes the brush stays the tool's
-            ViewTarget::Scene if mods.alt && super::navigate::chord(button, mods).is_some() && !ResizeChords::CommandDrag.takes(button, mods) => false,
+            // (`ResizeChords::takes` is true for every primary press, so the resize is asked by its axes)
+            ViewTarget::Scene if mods.alt && super::navigate::chord(button, mods).is_some() && ResizeChords::CommandDrag.axes(button, mods).is_none() => false,
             ViewTarget::Scene => {
                 button == PointerButton::Primary || super::navigate::chord(button, mods).is_some() || ResizeChords::CommandDrag.takes(button, mods)
             }
