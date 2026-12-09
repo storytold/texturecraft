@@ -483,6 +483,9 @@ fn rows_list(
 /// Runs what the list reported: picks, eyes and checks, folds and renames
 fn apply_events(app: &mut TextureCraftApp, mode: SetListMode, rows: &[SetRow], out: &CollectionResponse<RowKey, RowEvent>) {
     for event in &out.events {
+        if mode == SetListMode::Baking {
+            eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: event {event:?}");
+        }
         match event {
             CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                 if let Some(key) = keys.last() {
@@ -493,7 +496,6 @@ fn apply_events(app: &mut TextureCraftApp, mode: SetListMode, rows: &[SetRow], o
             // The project always has an active set: the list keeps it rather than showing none picked
             CollectionEvent::Selection { change: SelectionChange::Clear, .. } => {}
             CollectionEvent::Toggle(edit) => {
-                eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: toggle {edit:?}");
                 let Some(cell) = edit.landed() else { continue };
                 let Some(row) = rows.get(cell.key.set()) else { continue };
                 match cell.key {

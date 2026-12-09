@@ -39,10 +39,10 @@ fn include_map(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
     click_checkbox(harness, &format!("Include {name}"));
 }
 
-/// The query for the control labelled `label`: a setting's field group carries its label too, and a slider row's
-/// number field shares its slider's name and state, so the slider stands for the row
+/// The query for the control labelled `label`: a setting's field group and its side label's text node carry its label
+/// too, and a slider row's number field shares its slider's name and state, so the slider stands for the row
 fn control(label: &str) -> egui_kittest::kittest::By<'_> {
-    by().label(label).predicate(|node| !matches!(node.role(), Role::Group | Role::SpinButton))
+    by().label(label).predicate(|node| !matches!(node.role(), Role::Group | Role::Label | Role::SpinButton))
 }
 
 /// Whether the control labelled `label` is greyed out
@@ -172,20 +172,7 @@ fn map_selection_stays_per_set() {
     let mut harness = harness(Some(BakedMap::AmbientOcclusion));
     let second = harness.state().session.doc.project.texture_sets[1].bake.clone();
 
-    let cell = harness.get_by_role_and_label(Role::CheckBox, "Include Ambient Occlusion");
-    eprintln!(
-        "DIAG map_selection_stays_per_set: cell rect {:?} toggled {:?} disabled {} row rect {:?}",
-        cell.rect(),
-        cell.accesskit_node().toggled(),
-        cell.accesskit_node().is_disabled(),
-        harness.get_by_role_and_label(Role::ListItem, "Ambient Occlusion").rect()
-    );
     include_map(&mut harness, "Ambient Occlusion");
-    eprintln!(
-        "DIAG map_selection_stays_per_set: after toggled {:?} enabled {:?}",
-        harness.get_by_role_and_label(Role::CheckBox, "Include Ambient Occlusion").accesskit_node().toggled(),
-        enabled_maps(&harness)
-    );
     assert!(enabled_maps(&harness).is_empty());
     assert_eq!(harness.state().session.doc.project.texture_sets[1].bake, second);
 
@@ -316,7 +303,17 @@ fn bake_texture_sets_list_uv_tiles_and_their_resolutions() {
         cell.accesskit_node().is_disabled(),
         harness.get_by_role_and_label(Role::TreeItem, "UV tile 1002").rect()
     );
+    let boxes: Vec<_> = harness
+        .query_all(by().label_contains("in bake"))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect(), node.accesskit_node().toggled()))
+        .collect();
+    eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: boxes {boxes:?}");
     click_checkbox(&mut harness, "Include UV tile 1002 in bake");
+    eprintln!(
+        "DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: after click excluded {:?} toggled {:?}",
+        harness.state().session.doc.project.texture_sets[0].bake_excluded_tiles,
+        harness.get_by_role_and_label(Role::CheckBox, "Include UV tile 1002 in bake").accesskit_node().toggled()
+    );
     assert!(harness.state().session.doc.project.texture_sets[0].bake_excluded_tiles.contains(&1002));
     assert!(!harness.get_by_label("Bake (7)").accesskit_node().is_disabled(), "7 checked maps on the one tile left");
     click_checkbox(&mut harness, "Include UV tile 1001 in bake");
@@ -603,6 +600,15 @@ fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {
     assert!(!control_disabled(&harness, "Mesh"), "the eye starts off");
     harness.get_by_label("Hide Baking Meshes").click();
     harness.run_steps(3);
+    let mesh: Vec<_> = harness
+        .query_all_by_label("Mesh")
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.rect()))
+        .collect();
+    eprintln!(
+        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: hide {} eye toggled {:?} Mesh nodes {mesh:?}",
+        harness.state().ui.bake_visualization.hide_baking_meshes,
+        harness.get_by_label("Hide Baking Meshes").accesskit_node().toggled()
+    );
 
     for greyed in ["Mesh", "Matching Error", "Cage Surface", "Cage Wireframe Opacity"] {
         assert!(control_disabled(&harness, greyed), "{greyed} is greyed");
