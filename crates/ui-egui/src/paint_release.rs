@@ -425,7 +425,8 @@ impl TextureCraftApp {
 #[path = "../tests/ui_snapshots/dropped_path.rs"]
 mod dropped_path;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tests {
     use super::*;
     use craft::keymap::CommandRef;

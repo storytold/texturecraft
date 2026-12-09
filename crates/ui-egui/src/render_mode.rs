@@ -490,8 +490,8 @@ pub(crate) enum RenderFrame {
     Gpu {
         /// The texture to show; `None` shows the "Starting render..." placeholder.
         texture: Option<egui::TextureId>,
-        /// The paint callback that traces and resolves on the GPU.
-        callback: TraceCallback,
+        /// The paint callback that traces and resolves on the GPU, boxed: it holds the whole trace's state.
+        callback: Box<TraceCallback>,
     },
     /// A texture alone: the CPU render, or a GPU pass that traces nothing (a failed scene, or materials still being
     /// prepared for displacement).
@@ -511,7 +511,7 @@ pub(crate) fn advance(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect
         && let Some(frame) = advance_gpu(app, ctx, rect)
     {
         return match frame.callback {
-            Some(callback) => RenderFrame::Gpu { texture: frame.texture, callback },
+            Some(callback) => RenderFrame::Gpu { texture: frame.texture, callback: Box::new(callback) },
             None => RenderFrame::Texture { texture: frame.texture },
         };
     }
@@ -665,7 +665,7 @@ pub(crate) fn paint(frame: &RenderFrame, rect: Rect) -> Vec<egui::Shape> {
         shapes.push(egui::Shape::image(texture, rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE));
     }
     if let RenderFrame::Gpu { callback, .. } = frame {
-        shapes.push(egui_wgpu::Callback::new_paint_callback(rect, callback.clone()).into());
+        shapes.push(egui_wgpu::Callback::new_paint_callback(rect, TraceCallback::clone(callback)).into());
     }
     shapes
 }
