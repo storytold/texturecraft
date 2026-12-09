@@ -82,5 +82,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         })
         .dismiss(Dismiss::new().outside(outside))
         .show(ui, |ui, _| crate::properties_panel::properties(app, ui, PastEnd::WhenScrolling));
-    app.properties_popup.open = open;
+    // The popover's close joins one its body made this pass (an ID colour pick it started closes it), never undoing it
+    app.properties_popup.open &= open;
 }
