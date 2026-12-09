@@ -136,20 +136,11 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(3);
     h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
     h.run_steps(10);
-    eprintln!(
-        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: before Settings: resolution={:?} half={:?}",
-        h.query_all_by_label("Texture resolution").map(|n| n.accesskit_node().role()).collect::<Vec<_>>(),
-        h.query_all_by_label_contains("Half").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
-    );
-    open_settings(&mut h);
-    eprintln!(
-        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: after Settings: resolution={:?} half={:?}",
-        h.query_all_by_label("Texture resolution").map(|n| n.accesskit_node().role()).collect::<Vec<_>>(),
-        h.query_all_by_label_contains("Half").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
-    );
 
+    // The resolution changes in Display Settings first; Settings then opens and OK refreshes its draft over the prefs
     click(&mut h, "Half");
     assert_eq!(h.state().ui.prefs.viewport_texture, 1, "Display Settings applies the resolution immediately");
+    open_settings(&mut h);
     click(&mut h, "OK");
 
     assert_eq!(h.state().ui.prefs.viewport_texture, 1, "Settings leaves the Display Settings choice in place");
