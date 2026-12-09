@@ -48,7 +48,8 @@ fn picking_from_the_slot_swaps_the_filter() {
 
     assert!(matches!(filter_of(&harness, effect), Filter::Sharpen { .. }), "{:?}", filter_of(&harness, effect));
     assert_eq!(open_picker_of(&harness), None, "a pick closes the picker");
-    assert!(harness.query_by_label("Sharpen Intensity").is_some(), "the sheet shows the new filter's rows");
+    // The row is a group named after its caption around its slider of the same name
+    assert!(harness.query_by_role_and_label(Role::Slider, "Sharpen Intensity").is_some(), "the sheet shows the new filter's rows");
 }
 
 /// Opens the wand's Add effect menu and clicks Filter

@@ -48,6 +48,12 @@ fn dragging_an_effect_row_reorders_its_stack() {
     let order =
         |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
     assert_eq!(order(&harness), [a, b, c]);
+    eprintln!(
+        "DIAG dragging_an_effect_row_reorders_its_stack: row {:?} mode {:?} opacity {:?}",
+        super::layer_row(&harness, "Effect A").rect(),
+        harness.query_all_by_label("Blend Mode of Effect A").map(|n| n.rect()).collect::<Vec<_>>(),
+        harness.query_all_by_label("Opacity of Effect A").map(|n| n.rect()).collect::<Vec<_>>()
+    );
 
     // Rows show C, B, A; dropping A above C moves it to the top
     drag(&mut harness, "Effect A", "Effect C", false);
@@ -124,14 +130,6 @@ fn an_effect_row_sets_its_blend_mode_and_opacity() {
     harness.state_mut().ui.layer_material_view = false;
     harness.run_steps(2);
 
-    let nodes = harness.query_all_by_label_contains("Effect A").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
-    eprintln!("DIAG an_effect_row_sets_its_blend_mode_and_opacity: {nodes:?}");
-    let pairs = harness
-        .query_all_by(|n| n.label().is_some_and(|label| label.starts_with("Blend Mode of") || label.starts_with("Opacity of")))
-        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
-        .collect::<Vec<_>>();
-    let panel = harness.query_all_by_role(egui::accesskit::Role::TreeItem).map(|n| n.rect().width()).fold(0.0_f32, f32::max);
-    eprintln!("DIAG an_effect_row_sets_its_blend_mode_and_opacity: row width {panel} pairs {pairs:?}");
     let mode_at = harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Blend Mode of Effect A").rect().center();
     harness.drag_at(mode_at);
     harness.drop_at(mode_at);
@@ -172,8 +170,6 @@ fn an_opacity_drag_starting_without_a_change_is_its_own_undo_step() {
     let effect_of = |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects[0].clone();
 
     let history = harness.state().session.history_labels().len();
-    let nodes = harness.query_all_by_label_contains("Effect A").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
-    eprintln!("DIAG an_opacity_drag_starting_without_a_change_is_its_own_undo_step: {nodes:?}");
     let opacity_at = harness.get_by_label("Opacity of Effect A").rect().center();
 
     // Equal right and down movement adds nothing to the value: the drag starts without a change
