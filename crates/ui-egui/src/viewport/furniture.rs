@@ -157,6 +157,15 @@ impl ViewFurniture {
             let on_line: Vec<usize> = children.iter().copied().filter(|&member| self.slots[member].line == line).collect();
             let mut placed: Vec<(usize, f32, Vec2)> =
                 self.columns(inner.width(), &on_line, sizes).into_iter().map(|(member, x)| (member, x, sizes[member])).collect();
+            for &member in &on_line {
+                if !placed.iter().any(|&(kept, _, _)| kept == member) && sizes[member].y > 0.0 {
+                    eprintln!(
+                        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: {edge:?} line {line} drops member {member} of size {:?} in width {}",
+                        sizes[member],
+                        inner.width()
+                    );
+                }
+            }
             let mut height = placed.iter().map(|&(_, _, size)| size.y).fold(0.0, f32::max);
             if height <= 0.0 {
                 continue;
@@ -170,7 +179,13 @@ impl ViewFurniture {
                 } else {
                     None
                 };
-                let Some(fitted) = fitted else { continue };
+                let Some(fitted) = fitted else {
+                    eprintln!(
+                        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: {edge:?} line {line} drops for height {height} in room {room}; refits {:?}",
+                        placed.iter().filter(|_| room > 0.0).map(|&(member, _, size)| fit(member, vec2(size.x, room))).collect::<Vec<_>>()
+                    );
+                    continue;
+                };
                 for (entry, fitted) in placed.iter_mut().zip(fitted) {
                     entry.2 = vec2(entry.2.x, fitted.y);
                 }

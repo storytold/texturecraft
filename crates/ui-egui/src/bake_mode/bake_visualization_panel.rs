@@ -5,7 +5,7 @@ use craft::color_ui::ui::{ColorPopover, ColorPopoverKind, PickedColor, ScreenPic
 use craft::theme::Srgba;
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, BodyCx, Entry, FieldLayout, Props as _, Show, ShowContainer};
+use craft::ui::contract::{Bind, BodyCx, Entry, FieldLayout, Props as _, Show, ShowContainer, Sizing};
 use craft::ui::form::{Field, FieldDecimals, Help, SliderField};
 use craft::ui::layout::Placed;
 use craft::ui::pickers::Select;
@@ -149,7 +149,10 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         };
         (edit.toggles.is_some() || edit.sections.is_some() || edit.arm.is_some()).then_some(edit)
     };
-    Some(Placed::container_with_output("bake_card", Panel::new(tr("Baking Visualization")).framed(), body, out))
+    // As wide and tall as its content: a filling panel would measure as the whole view and the corner would drop it;
+    // where the view is shorter than the card, the furniture gives it the room left and it scrolls there
+    let panel = Panel::new(tr("Baking Visualization")).framed().sizing(Sizing::Content);
+    Some(Placed::container_with_output("bake_card", panel, body, out))
 }
 
 /// The card's outer section with the eye; returns the overlay whose eyedropper was pressed
