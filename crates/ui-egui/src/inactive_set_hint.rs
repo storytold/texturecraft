@@ -23,15 +23,6 @@ pub fn inactive_set_under(session: &Session, screen: Vec2) -> Option<String> {
 
 /// Show the toast for a stroke that starts at viewport pixel `screen` (call once, when the stroke begins). Returns whether it did.
 pub fn hint_on_stroke_start(app: &mut TextureCraftApp, screen: Vec2) -> bool {
-    if std::thread::current().name().is_some_and(|name| name.ends_with("a_stroke_starting_on_another_set_shows_the_hint_once_and_paints_nothing")) {
-        eprintln!(
-            "DIAG a_stroke_starting_on_another_set_shows_the_hint_once_and_paints_nothing: stroke start {screen:?} tool {:?} set under {:?} active {} viewport {:?}",
-            app.session.tool.tool,
-            app.session.texture_set_at(screen, app.session.viewport),
-            app.session.ts(),
-            app.session.viewport
-        );
-    }
     let Some(name) = inactive_set_under(&app.session, screen) else { return false };
     app.toast(trf("Texture set '{name}' is not active for painting. Select it in the Texture Sets list.", &[("name", &name)]), false);
     true
