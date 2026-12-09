@@ -197,21 +197,21 @@ fn sections_body(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, opens: &mu
     let meshes_editable = !toggles.hide_baking_meshes;
 
     let mut reset = false;
-    section(ui, tr("High Definition Mesh (HP)"), opens.high_poly, Some(&mut reset), meshes_editable, |ui| {
-        overlay_row(ui, Overlay::HighPoly, toggles, true, inputs, arm);
-        overlay_row(ui, Overlay::MatchingError, toggles, inputs.matching_error_applies, inputs, arm);
+    section(ui, tr("High Definition Mesh (HP)"), opens.high_poly, Some(&mut reset), meshes_editable, |ui, editable| {
+        overlay_row(ui, Overlay::HighPoly, toggles, editable, inputs, arm);
+        overlay_row(ui, Overlay::MatchingError, toggles, editable && inputs.matching_error_applies, inputs, arm);
     });
     if reset {
         toggles.reset_high_poly();
     }
 
     let mut reset = false;
-    section(ui, tr("Cage"), opens.cage, Some(&mut reset), meshes_editable, |ui| {
-        overlay_row(ui, Overlay::CageSurface, toggles, true, inputs, arm);
-        let on = toggles.cage_surface.shown;
+    section(ui, tr("Cage"), opens.cage, Some(&mut reset), meshes_editable, |ui, editable| {
+        overlay_row(ui, Overlay::CageSurface, toggles, editable, inputs, arm);
+        let on = editable && toggles.cage_surface.shown;
         slider(ui, tr("Cage Surface Opacity"), &mut toggles.cage_surface.opacity, on);
-        overlay_row(ui, Overlay::CageWire, toggles, true, inputs, arm);
-        let on = toggles.cage_wire.shown;
+        overlay_row(ui, Overlay::CageWire, toggles, editable, inputs, arm);
+        let on = editable && toggles.cage_wire.shown;
         slider(ui, tr("Cage Wireframe Opacity"), &mut toggles.cage_wire.opacity, on);
     });
     if reset {
@@ -219,18 +219,18 @@ fn sections_body(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, opens: &mu
     }
 
     let mut reset = false;
-    section(ui, tr("UV Seams"), opens.seams, Some(&mut reset), true, |ui| {
-        overlay_row(ui, Overlay::MissingSeams, toggles, true, inputs, arm);
+    section(ui, tr("UV Seams"), opens.seams, Some(&mut reset), true, |ui, editable| {
+        overlay_row(ui, Overlay::MissingSeams, toggles, editable, inputs, arm);
     });
     if reset {
         toggles.reset_seams();
     }
 
     let mut reset = false;
-    section(ui, tr("Project Mesh (LP)"), opens.project_mesh, Some(&mut reset), true, |ui| {
-        overlay_row(ui, Overlay::ProjectMesh, toggles, meshes_editable, inputs, arm);
-        let neutral_editable = toggles.project_mesh.shown && toggles.neutral_shown;
-        section(ui, tr("Neutral Material"), opens.neutral, None, neutral_editable, |ui| neutral_material(ui, &mut toggles.neutral));
+    section(ui, tr("Project Mesh (LP)"), opens.project_mesh, Some(&mut reset), true, |ui, editable| {
+        overlay_row(ui, Overlay::ProjectMesh, toggles, editable && meshes_editable, inputs, arm);
+        let neutral_editable = editable && toggles.project_mesh.shown && toggles.neutral_shown;
+        section(ui, tr("Neutral Material"), opens.neutral, None, neutral_editable, |ui, editable| neutral_material(ui, &mut toggles.neutral, editable));
     });
     if reset {
         toggles.reset_project_mesh();
@@ -242,7 +242,7 @@ fn sections_body(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, opens: &mu
     }
     let open_before = *opens.map_preview;
     let mut reset = false;
-    section(ui, tr("Map Preview"), opens.map_preview, Some(&mut reset), true, |ui| {
+    section(ui, tr("Map Preview"), opens.map_preview, Some(&mut reset), true, |ui, _| {
         Checkbox::new(Bind::bound(&mut toggles.map_preview)).label(tr("Preview the Selected Map")).show(ui);
         let entries: Vec<_> = PREVIEW_SIZES.iter().map(|(size, name)| Entry::new(*size, *name)).collect();
         Select::new(tr("Resolution"), Bind::bound(&mut toggles.map_preview_size), &entries).enabled(toggles.map_preview).show(ui);
@@ -255,21 +255,23 @@ fn sections_body(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, opens: &mu
     }
 }
 
-/// The project mesh's neutral material (picked in the 3D view's view menu): its quality, roughness, metallic, occlusion strength and bent normal
-fn neutral_material(ui: &mut Ui, neutral: &mut texturecraft_render::NeutralMaterial) {
+/// The project mesh's neutral material (picked in the 3D view's view menu): its quality, roughness, metallic, occlusion strength and bent normal,
+/// greyed unless `editable`
+fn neutral_material(ui: &mut Ui, neutral: &mut texturecraft_render::NeutralMaterial, editable: bool) {
     let entries: Vec<_> = QUALITIES.iter().map(|(samples, name)| Entry::new(*samples, tr(name))).collect();
-    Select::new(tr("Quality"), Bind::bound(&mut neutral.samples_per_pixel), &entries).show(ui);
-    slider(ui, tr("Roughness"), &mut neutral.roughness, true);
-    slider(ui, tr("Metallic"), &mut neutral.metallic, true);
-    slider(ui, tr("AO intensity"), &mut neutral.ao_intensity, true);
-    Checkbox::new(Bind::bound(&mut neutral.bent_normal)).label(tr("Bent Normal")).show(ui);
-    let on = neutral.bent_normal;
+    Select::new(tr("Quality"), Bind::bound(&mut neutral.samples_per_pixel), &entries).enabled(editable).show(ui);
+    slider(ui, tr("Roughness"), &mut neutral.roughness, editable);
+    slider(ui, tr("Metallic"), &mut neutral.metallic, editable);
+    slider(ui, tr("AO intensity"), &mut neutral.ao_intensity, editable);
+    Checkbox::new(Bind::bound(&mut neutral.bent_normal)).label(tr("Bent Normal")).enabled(editable).show(ui);
+    let on = editable && neutral.bent_normal;
     slider(ui, tr("Bent Normal Diffuse Amount"), &mut neutral.bent_normal_diffuse, on);
     slider(ui, tr("Bent Normal Specular Amount"), &mut neutral.bent_normal_specular, on);
 }
 
-/// A section `title` bound to `open`, with a reset button on its header when `reset` is given (set when it is clicked) and its contents greyed unless `editable`
-fn section(ui: &mut Ui, title: &'static str, open: &mut bool, reset: Option<&mut bool>, editable: bool, mut body: impl FnMut(&mut Ui)) {
+/// A section `title` bound to `open`, with a reset button on its header when `reset` is given (set when it is clicked) and its contents greyed unless `editable`:
+/// `body` gets `editable` and greys its rows by it, while the header still opens and closes, as the reference's did
+fn section(ui: &mut Ui, title: &'static str, open: &mut bool, reset: Option<&mut bool>, editable: bool, mut body: impl FnMut(&mut Ui, bool)) {
     // Dimmed while the section is closed, as the reference draws it
     let was_open = *open;
     let mut section = Section::new(title).open(Bind::bound(open));
@@ -282,7 +284,7 @@ fn section(ui: &mut Ui, title: &'static str, open: &mut bool, reset: Option<&mut
             }
         });
     }
-    section.show(ui, |ui, _| body(ui));
+    section.show(ui, |ui, _| body(ui, editable));
 }
 
 /// A slider over 0 to 1 with two decimals; `value` changes only when the slider moved it
