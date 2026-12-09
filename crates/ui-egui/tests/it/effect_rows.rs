@@ -215,7 +215,8 @@ fn an_effect_rows_blending_options_reach_every_channel() {
     let open_blending_options = |harness: &mut Harness<'_, TextureCraftApp>| {
         super::layer_row(harness, "Effect A").click_secondary();
         harness.run_steps(3);
-        harness.get_by_label("Blending options").click();
+        // The item, not the submenu it opens (a menu named after it)
+        harness.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Blending options").click();
         harness.run_steps(3);
     };
     open_blending_options(&mut harness);
@@ -268,7 +269,18 @@ fn alt_up_and_down_move_the_selected_effect() {
     super::layer_row(&harness, "Effect A").click();
     harness.run_steps(3);
 
+    eprintln!(
+        "DIAG alt_up_and_down_move_the_selected_effect: before target {:?}, focused {:?}",
+        harness.state().session.target,
+        harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
     press(&mut harness, egui::Key::ArrowUp);
+    eprintln!(
+        "DIAG alt_up_and_down_move_the_selected_effect: after target {:?}, history {:?}, focused {:?}",
+        harness.state().session.target,
+        harness.state().session.history_labels().last(),
+        harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
     assert_eq!(order(&harness), [b, a, c], "Alt+Up moves the selected effect one place up");
     press(&mut harness, egui::Key::ArrowUp);
     assert_eq!(order(&harness), [b, c, a]);

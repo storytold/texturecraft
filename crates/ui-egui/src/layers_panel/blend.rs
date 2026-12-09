@@ -16,12 +16,13 @@ use crate::edit_merge::merged;
 use crate::i18n::tr;
 
 /// The modes the select offers, in menu order with the engine's separators, keyed by the mode's variant name and
-/// labelled in the interface language; built each pass, so a language change shows at once.
+/// labelled in the interface language; the closed select shows the mode's short name, so the pair fits beside a row's
+/// name. Built each pass, so a language change shows at once.
 pub(crate) fn modes() -> Vec<Entry<String>> {
     BlendMode::MENU
         .iter()
         .map(|item| match item {
-            Some(mode) => Entry::new(format!("{mode:?}"), tr(mode.label())),
+            Some(mode) => Entry::new(format!("{mode:?}"), tr(mode.label())).closed_label(tr(mode.short())),
             None => Entry::separator(),
         })
         .collect()

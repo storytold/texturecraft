@@ -13,7 +13,7 @@ const DRAG_THRESHOLD: f32 = 6.0;
 #[test]
 fn a_color_quantity_drag_is_its_own_undo_step() {
     let (mut harness, effect) = app_with("gradientMap", "content", WINDOW_HEIGHT);
-    let linear = harness.get_by_role_and_label(Role::CheckBox, "Blend Color in Linear").rect();
+    let linear = harness.get_by_role_and_label(Role::Switch, "Blend Color in Linear").rect();
     click_at(&mut harness, linear.center());
 
     assert!(matches!(filter_of(&harness, effect), Filter::GradientMap { linear: false, .. }));
