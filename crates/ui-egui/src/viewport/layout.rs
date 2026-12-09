@@ -181,7 +181,9 @@ fn show_views(
     let order = pane_views(layout, swapped);
     let (arrangement, count) = arrangement(layout);
     let share = if movable { app.ui.split_ratio } else { 0.5 };
-    let given = SplitAt::new(start_share(share, swapped), 0.5);
+    // Only the layout's own line: a divider drag writes the lines the layout has, and a given value with more (a row
+    // line the side by side views lack) would differ from the drag's proposal and end the drag as an outside change.
+    let given = SplitAt::lines(vec![start_share(share, swapped)], Vec::new());
     let mut at = given.clone();
     let bind = if movable { Bind::bound(&mut at) } else { Bind::given(given.clone()) };
 
