@@ -8,6 +8,8 @@ use std::sync::Arc;
 use craft::host::queue::Priority;
 use craft::i18n::matcher::Matcher;
 use craft::ui::contract::{Bind, ListDrag, MemoKey, MemoProps, SelectMode, Show as _, ShowContainer as _};
+use craft::ui::layout::RowAlign;
+use craft::ui::layout_components::Row;
 use craft::ui::patterns::presets::{PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetRowMenu, PresetSource, PresetState};
 use craft::ui::runtime::env::Env;
 use craft::ui::sections::Panel;
@@ -313,7 +315,11 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
             let (app, query) = &mut *guard;
             crate::shelf_folders::breadcrumb(ui, &paths, &mut query.path);
             let _ = TextField::search(tr("Search"), Bind::bound(&mut query.filter)).show(ui);
-            crate::shelf_tabs::row(ui, &mut query.tab, &counts);
+            // The type row at the start, the thumbnail size menu at its end
+            Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
+                crate::shelf_tabs::row(ui, &mut query.tab, &counts);
+                crate::shelf_view::menu(app, ui);
+            });
             crate::shelf_panes::show(app, ui, query, pane_folders, |app, ui, _| grid(app, ui, &input));
         });
 }
