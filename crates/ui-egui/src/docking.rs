@@ -457,8 +457,6 @@ impl Dock {
         let bake_panels = [Panel::MeshMapSettings, Panel::CommonSettings, Panel::MeshMapBakers, Panel::BakingLog];
         hidden.retain(|(panel, _)| !bake_panels.contains(panel));
 
-        // The divider between the two columns is the dock's own gap
-        let gutter_width = craft::theme::sizes::builtin(craft::theme::Size::default()).base.space.gap.tight;
         let list_column = split(Axis::Y, SplitSize::Ratio(TEXTURE_SET_LIST_SHARE), tabs(&[Panel::TextureSetList]), tabs(&[Panel::MeshMapBakers]));
         let settings_column = tabs(&[Panel::CommonSettings, Panel::MeshMapSettings]);
         let columns = split(Axis::X, SplitSize::FixedFirst(BAKERS_COLUMN_WIDTH), list_column, settings_column);
@@ -553,6 +551,7 @@ pub(crate) fn open_panel(app: &mut TextureCraftApp, panel: Panel) {
 
 /// `ui.dock.apply` for the automation interface: the dock action applied as the dock area applies one, kept only
 /// when the result also passes the viewport's rules. `None` for any other method. TextureCraft has no panel lock.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dock_method(app: &mut TextureCraftApp, method: &str, params: &Value) -> Option<Result<Value, String>> {
     let mut next = app.ui.dock.workspace.clone();
     let reply = craft::automation::dock::dock_method(&mut next, &*app.docks.specs, false, method, params)?;
@@ -567,6 +566,7 @@ pub(crate) fn dock_method(app: &mut TextureCraftApp, method: &str, params: &Valu
 }
 
 /// The dock's part of `ui.inspect`: the workspace as JSON.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dock_inspect(app: &TextureCraftApp) -> Value {
     craft::automation::dock::inspect(app.ui.dock.workspace())
 }

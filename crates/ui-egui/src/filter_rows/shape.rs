@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 
 use craft::behavior::Value;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft::ui::form::Field;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::ContentPainterCx;

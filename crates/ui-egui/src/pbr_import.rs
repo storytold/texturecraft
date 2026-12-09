@@ -8,10 +8,12 @@
 
 use std::collections::BTreeMap;
 
-use craft::behavior::Value as _;
 use craft::theme::variant::Tone;
+#[cfg(not(target_arch = "wasm32"))]
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::contract::Props as _;
+use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, StackDialog, dialog_id};
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::Field;
@@ -140,16 +142,18 @@ impl StackDialog for PbrImportDialog {
     /// and, on desktop, `library`.
     fn json_fields(&self) -> Option<Value> {
         let dialog = &self.value;
-        let mut fields = json!({
+        let fields = json!({
             "name": dialog.name,
             "choose": dialog.choose,
             "normal": NORMAL_FORMATS[dialog.normal.min(2)],
             "projection": if dialog.triplanar { "triplanar" } else { "uv" },
         });
         #[cfg(not(target_arch = "wasm32"))]
-        {
+        let fields = {
+            let mut fields = fields;
             fields["library"] = json!(dialog.library);
-        }
+            fields
+        };
         Some(fields)
     }
 

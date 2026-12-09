@@ -3,7 +3,7 @@
 use craft::behavior::{Selection, SelectionChange, keyed};
 use craft::layers::ui::thumbs::{LayerThumb, ThumbContents};
 use craft::ui::contract::overlay::{Dismiss, Outside};
-use craft::ui::contract::{Bind, CollectionEvent, LeadOnOpen, LeadSource, Props as _, SelectMode, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{Bind, CollectionEvent, LeadOnOpen, LeadSource, SelectMode, ShowCollection as _, ShowContainer as _};
 use craft::ui::list::{List, ListRow, ThumbSize};
 use craft::ui::popover::Popover;
 use egui::{Color32, Pos2, Ui};

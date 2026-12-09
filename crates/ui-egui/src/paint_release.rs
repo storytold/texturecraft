@@ -366,9 +366,8 @@ impl TextureCraftApp {
 
     /// Records a commit its worker finished, then runs what waited for it (the anchor, a held save); a failed commit
     /// cancels the stroke and says so.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn poll_paint_release(&mut self, ctx: &Context) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
             let Some(job) = self.paint_release.job.as_ref() else { return };
             let answer = match job.result.try_recv() {
                 Ok(result) => result,
@@ -419,7 +418,6 @@ impl TextureCraftApp {
                     }
                 }
             }
-        }
     }
 }
 

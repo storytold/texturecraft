@@ -28,7 +28,7 @@ pub(super) fn progress(job: &crate::state::ExportJob) -> f32 {
 /// belongs to one opening; while it is open it keeps the settings with the project, takes the
 /// snapshot Cancel goes back to and plans the files the footer counts and the List of exports tab
 /// shows. The export itself advances in `step`, after the panels.
-pub(crate) fn logic(app: &mut TextureCraftApp, ctx: &egui::Context) {
+pub(crate) fn logic(app: &mut TextureCraftApp) {
     if !app.ui.windows.export {
         // The window opens on Settings again; an export stops with it
         let export = &mut app.ui.export;

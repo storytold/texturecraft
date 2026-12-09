@@ -20,6 +20,7 @@ pub(crate) enum Bound {
     /// The continuation does not depend on the open project.
     App,
     /// The Settings draft that asked for a folder.
+    #[cfg(not(target_arch = "wasm32"))]
     Settings(u64),
 }
 
@@ -38,6 +39,7 @@ enum Then {
 struct AskKey {
     request: PickRequest,
     project: Option<u64>,
+    #[cfg(not(target_arch = "wasm32"))]
     settings: Option<u64>,
     origin: &'static Location<'static>,
 }
@@ -74,11 +76,16 @@ impl TextureCraftApp {
 
     fn ask(&mut self, request: PickRequest, bound: Bound, origin: &'static Location<'static>, then: Then) -> bool {
         let project = (bound == Bound::Project).then_some(self.session.project_id);
-        let settings = match bound {
-            Bound::Settings(id) => Some(id),
-            _ => None,
+        let key = AskKey {
+            request,
+            project,
+            #[cfg(not(target_arch = "wasm32"))]
+            settings: match bound {
+                Bound::Settings(id) => Some(id),
+                _ => None,
+            },
+            origin,
         };
-        let key = AskKey { request, project, settings, origin };
         // The host `Files` has no raise: an ask already waiting leaves its OS panel as it is
         if self.asked_files.iter().any(|asked| asked.key == key) {
             return false;
@@ -125,6 +132,7 @@ pub(crate) fn run_file_dialog_answers(app: &mut TextureCraftApp) {
 
 fn settle(app: &mut TextureCraftApp, asked: Asked, answer: Picked) {
     let Asked { key, then, .. } = asked;
+    #[cfg(not(target_arch = "wasm32"))]
     if key.settings.is_some_and(|id| !app_settings_is_current(app, id)) {
         return;
     }
@@ -187,6 +195,7 @@ fn unless_moved_on<T>(app: &mut TextureCraftApp, moved_on: bool, chosen: Vec<T>)
     Vec::new()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn app_settings_is_current(app: &TextureCraftApp, id: u64) -> bool {
     app.ui.windows.settings && app.ui.windows.settings_draft.as_ref().is_some_and(|draft| draft.id == id)
 }

@@ -31,7 +31,7 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::{EditEvent, EditEvents, IconId, Value as EditValue};
 use craft::ui::bars::BreadcrumbBar;
-use craft::ui::buttons::{IconButton, ToggleButton};
+use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, BodyCx, Entry, Props, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::form::{FieldDecimals, SliderField};

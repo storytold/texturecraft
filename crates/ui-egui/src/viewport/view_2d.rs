@@ -6,7 +6,7 @@
 use craft::behavior::kurbo::{Point, Rect as DocRect, Size, Vec2 as DocVec};
 use craft::ui::canvas::{Canvas, NavigationOptions, StandInKey, ToolHost, ViewTarget, WheelScheme, canvas_space, tool_pass};
 use craft::ui::canvas_controls::CanvasGrid;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft::ui::runtime::env::with_env;
 use egui::{Rect, Ui, Vec2};
 use texturecraft_engine::Tool;

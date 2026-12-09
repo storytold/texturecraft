@@ -32,14 +32,14 @@ mod set_list;
 mod set_page;
 mod tree_file;
 
-pub(crate) use choices::{depth_label, depth_options, has_width, padding_label, template_groups};
+pub(crate) use choices::{depth_label, depth_options, template_groups};
 use job::{export_selection, start_export};
 pub(crate) use job::{logic, step};
 use params::largest_set;
 
 /// The Export window's body when it first opens, as production's window (1100 x 740); the size the user leaves it at wins
 const EXPORT_BODY_SIZE: egui::Vec2 = egui::vec2(1100.0, 740.0);
-pub(crate) use params::{export_params, set_params};
+pub(crate) use params::set_params;
 
 /// The label shown for a stored template name. Custom template names pass through unchanged.
 pub(super) fn template_label<'a>(session: &texturecraft_engine::Session, name: &'a str) -> &'a str {

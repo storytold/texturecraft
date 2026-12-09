@@ -6,7 +6,7 @@ use craft::behavior::cursor::IconId;
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
-use craft::ui::display::{Picture, PictureSize};
+use craft::ui::display::PictureSize;
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::ThumbSize;

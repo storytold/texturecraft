@@ -162,6 +162,7 @@ impl AppThumbKey {
     }
 
     /// Whether the picture is made on the baked orb or the composite device, which the idle gate holds on the browser.
+    #[cfg(target_arch = "wasm32")]
     fn on_worker(&self) -> bool {
         matches!(
             &self.picture,
@@ -594,9 +595,13 @@ impl Thumbs {
 
     /// Every store.
     fn stores(&self) -> Vec<&Thumbnails<AppThumbKey>> {
-        let mut stores = vec![&self.pictures, &self.stencil, &self.id_maps];
+        let stores = vec![&self.pictures, &self.stencil, &self.id_maps];
         #[cfg(target_arch = "wasm32")]
-        stores.push(&self.workers);
+        let stores = {
+            let mut stores = stores;
+            stores.push(&self.workers);
+            stores
+        };
         stores
     }
 

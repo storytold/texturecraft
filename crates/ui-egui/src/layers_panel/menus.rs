@@ -14,7 +14,9 @@ use texturecraft_engine::core::{Channel, ChannelBlend, Effect, EffectKind, Layer
 use super::events::toggle_solo;
 use super::tree::LayerKey;
 use crate::TextureCraftApp;
-use crate::i18n::{n_, tr, trf};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::i18n::trf;
+use crate::i18n::{n_, tr};
 
 /// The grey of Add mask's White swatch: it stands for the mask's value, which no theme token names.
 const WHITE_VALUE: u8 = 235;

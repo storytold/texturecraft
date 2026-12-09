@@ -9,7 +9,9 @@ use std::sync::Arc;
 use craft::behavior::{EditEvent, IconId, Mixed};
 // PLAN: `craft` (the facade) is not yet a dependency of texturecraft-ui-egui; chrome-w19 adds the colour crates (ct.A6) and owns Cargo.toml
 use craft::color_ui::ui::ColorPopoverKind;
-use craft::ui::buttons::{Button, IconButton};
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::buttons::Button;
+use craft::ui::buttons::IconButton;
 use craft::ui::choice::{Segmented, Switch};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::form::{FieldDecimals, SliderField};

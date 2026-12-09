@@ -3,7 +3,7 @@
 //! press on one is the gizmo's and never the tool's, and the brush cursor yields over them.
 
 mod gizmo;
-mod shown_gizmo;
+pub(crate) mod shown_gizmo;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -23,7 +23,6 @@ use crate::TextureCraftApp;
 use crate::i18n::tr;
 
 pub(crate) use gizmo::Gizmo;
-pub(crate) use shown_gizmo::ShownGizmo;
 pub(crate) use shown_gizmo::show;
 
 /// A handle of the gizmo: `HANDLE.at(grab_index(grab))`

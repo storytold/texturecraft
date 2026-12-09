@@ -2,7 +2,7 @@
 
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, MemoKey, MemoProps, Props as _, Show as _, ShowContainer as _};
-use craft::ui::patterns::presets::{PickerField, PresetFns, PresetPicker, PresetRow, PresetSource, PresetState, ThumbInfo};
+use craft::ui::patterns::presets::{PickerField, PresetFns, PresetPicker, PresetRow, PresetSource, ThumbInfo};
 use craft::ui::primitives::ContentPainterCx;
 use craft::ui::runtime::env::Env;
 use craft::ui::sections::DropAction;
