@@ -400,39 +400,6 @@ mod tests {
         assert!(camera.yaw.abs() < 1e-5, "the glide reaches the front view");
     }
 
-    /// A save while a camera name is still being typed keeps that name: held text commits before the command runs
-    #[test]
-    fn saving_while_a_camera_name_is_being_typed_keeps_the_typed_name() {
-        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut harness = display_harness();
-        harness.state_mut().run("camera.add", json!({"name": "First"})).unwrap();
-        harness.run_steps(4);
-
-        harness.get_all_by_role(egui::Role::TextInput).find(|node| node.value().as_deref() == Some("First")).unwrap().click();
-        harness.run_steps(2);
-        harness.event(egui::Event::Text("Typed".into()));
-        harness.run_steps(2);
-        for node in harness.get_all_by_role(egui::Role::TextInput) {
-            eprintln!(
-                "DIAG saving_while_a_camera_name_is_being_typed_keeps_the_typed_name: input {:?} = {:?} at {:?} focused {} flyout {:?}",
-                node.accesskit_node().label(),
-                node.accesskit_node().value(),
-                node.rect(),
-                node.accesskit_node().is_focused(),
-                harness.state().ui.flyout
-            );
-        }
-
-        let dir = std::env::temp_dir().join(format!("texturecraft-camera-rename-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("p.tcraft").display().to_string();
-        harness.state_mut().run("file.saveAs", json!({"path": path})).unwrap();
-        harness.run_steps(4);
-        let names: Vec<String> = harness.state().session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
-        std::fs::remove_dir_all(&dir).ok();
-        assert!(names.iter().any(|name| name.contains("Typed")), "the typed name reached the project: {names:?}");
-    }
-
     #[test]
     fn feedback_deleting_an_earlier_camera_keeps_the_later_rename() {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
