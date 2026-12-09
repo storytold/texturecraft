@@ -78,8 +78,7 @@ impl LayersView {
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     // Ctrl+A (Cmd+A) is hover-scoped: over the panel it selects every layer, over other panels it is left alone, and a
     // focused text or number field keeps it
-    app.layers_view.takes_select_all =
-        app.session.project_open && ui.rect_contains_pointer(ui.max_rect()) && !crate::framework::widget_has_keyboard(ui.ctx());
+    app.layers_view.takes_select_all = app.session.project_open && ui.rect_contains_pointer(ui.max_rect()) && !crate::framework::widget_has_keyboard(ui.ctx());
 
     if !app.session.project_open {
         // The empty state has no layers: the toolbar stays, greyed

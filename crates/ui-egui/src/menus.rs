@@ -418,9 +418,8 @@ pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
         }
         // A view's check follows what its item toggles (`docking::toggle_panel`): the flyout for a panel of an
         // iconic column, else the dock
-        id => crate::docking::view_panel(id).map(|p| {
-            if app.ui.dock.workspace().layout().opens_in_flyout(&p) { app.ui.flyout == Some(p) } else { app.ui.dock.is_open(p) }
-        }),
+        id => crate::docking::view_panel(id)
+            .map(|p| if app.ui.dock.workspace().layout().opens_in_flyout(&p) { app.ui.flyout == Some(p) } else { app.ui.dock.is_open(p) }),
     }
 }
 
