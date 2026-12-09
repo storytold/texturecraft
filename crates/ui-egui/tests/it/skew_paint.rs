@@ -6,9 +6,14 @@ use egui_kittest::kittest::{Queryable, by};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
 
-/// A stroke inside the 2D view, right of bake mode's two settings columns
-const STROKE_START: egui::Pos2 = egui::pos2(700.0, 500.0);
-const STROKE_END: egui::Pos2 = egui::pos2(900.0, 500.0);
+/// Half the stroke's length, in points: the stroke crosses the middle of the 2D view, where the fitted texture lies
+const STROKE_HALF: f32 = 60.0;
+
+/// A stroke across the middle of the 2D view: its start and end
+fn stroke(h: &Harness<'_, TextureCraftApp>) -> (egui::Pos2, egui::Pos2) {
+    let centre = h.get_by_role_and_label(egui::accesskit::Role::Canvas, "2D view").rect().center();
+    (centre - egui::vec2(STROKE_HALF, 0.0), centre + egui::vec2(STROKE_HALF, 0.0))
+}
 
 /// A bake-mode app with a high poly, the 2D view, and Common Settings in front
 fn harness() -> Harness<'static, TextureCraftApp> {
@@ -33,9 +38,10 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
     assert!(h.state().session.doc.bake_paint.is_empty() && !h.state().ui.bake_paint_brush.on);
 
     // Off: a drag in the view paints nothing
-    h.drag_at(STROKE_START);
-    h.hover_at(STROKE_END);
-    h.drop_at(STROKE_END);
+    let (start, end) = stroke(&h);
+    h.drag_at(start);
+    h.hover_at(end);
+    h.drop_at(end);
     h.run_steps(3);
 
     assert!(h.state().session.doc.bake_paint.is_empty(), "the brush is off");
@@ -48,11 +54,13 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
 
     assert!(h.state().ui.bake_paint_brush.on);
     h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Radius");
-    h.drag_at(STROKE_START);
+    let (start, end) = stroke(&h);
+    eprintln!("DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: stroke {start:?} to {end:?}");
+    h.drag_at(start);
     h.run_steps(2);
-    h.hover_at(STROKE_END);
+    h.hover_at(end);
     h.run_steps(2);
-    h.drop_at(STROKE_END);
+    h.drop_at(end);
     h.run_steps(3);
     let map = h.state().session.doc.bake_paint.get(&(0, texturecraft_engine::core::BakePaintTarget::Skew)).cloned().expect("the stroke made a skew map");
     let painted = map.values.iter().filter(|v| **v > 0.5).count();
