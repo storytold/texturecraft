@@ -24,9 +24,10 @@ pub(crate) fn mask_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
     // PLAN: assumed `placement_sections(app, ui, fill, base, reader, jumped: Option<&'static str>)` (decision 13; properties-w5 keys its sections "fill" and "symmetry")
     crate::fill_panel::placement_sections(app, ui, &placement, &base, layer_id, jumped);
 
-    // PLAN: assumed `JumpTabs::section(ui, &key, jumped: Option<&K>, estimate: Option<f32>, body)` with `K = &'static str` (decisions 13 and 14)
-    JumpTabs::section(ui, &"grayscale", jumped.as_ref(), None, |ui| {
-        Section::fixed(tr("Grayscale")).id_salt(("mask_fill_grayscale", effect_id.0)).show(ui, |ui, _| {
+    // The title is the key of the page's Grayscale tab
+    let key = tr("Grayscale");
+    JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
+        Section::fixed(key).id_salt(("mask_fill_grayscale", effect_id.0)).show(ui, |ui, _| {
             source_card(app, ui, &source, &base, SourceSlot::Grayscale, layer_id, false);
         });
     });

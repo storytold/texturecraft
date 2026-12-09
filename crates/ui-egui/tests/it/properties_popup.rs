@@ -147,17 +147,22 @@ fn its_jump_tabs_scroll_to_a_section_and_light_it_without_moving_the_docked_pane
     let docked_fill = harness.get_all_by_role_and_label(Role::Tab, "Fill").map(|tab| tab.rect()).find(|tab| !popup.contains_rect(*tab)).unwrap();
 
     let docked = egui::Rect::from_min_max(docked_fill.min, docked_fill.max + vec2(DOCKED_STRIP_WIDTH, 0.0));
-    let in_popup = |harness: &Harness<'_, TextureCraftApp>, label: &str| harness.query_all_by_label(label).any(|node| popup.contains_rect(node.rect()));
+    // The Fill section's Projection select, which holds the UV projection
+    let uv_projection_in_popup = |harness: &Harness<'_, TextureCraftApp>| {
+        harness
+            .query_all_by_role_and_label(Role::ComboBox, "Projection")
+            .any(|node| node.accesskit_node().value().as_deref() == Some("UV projection") && popup.contains_rect(node.rect()))
+    };
 
     assert!(tab_lit(&harness, popup, "Fill"), "it opens on Fill");
-    assert!(in_popup(&harness, "UV projection"));
+    assert!(uv_projection_in_popup(&harness));
 
     let material = harness.get_all_by_role_and_label(Role::Tab, "Material").find(|tab| popup.contains_rect(tab.rect())).unwrap().rect().center();
     click(&mut harness, PointerButton::Primary, material);
     harness.run_steps(JUMP_FRAMES);
 
     assert!(is_open(&harness), "a tab click keeps it open");
-    assert!(!in_popup(&harness, "UV projection"), "the list jumped down to MATERIAL");
+    assert!(!uv_projection_in_popup(&harness), "the list jumped down to MATERIAL");
     assert!(tab_lit(&harness, popup, "Material"), "the section in view is lit");
     assert!(!tab_lit(&harness, popup, "Fill"));
     assert!(tab_lit(&harness, docked, "Fill"), "the docked panel keeps its own place");
@@ -189,7 +194,23 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
 
     harness.run_steps(SCROLL_FRAMES);
     let button = harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().rect();
+    let under: Vec<_> = harness
+        .query_all_by(|node| node.bounding_box().is_some())
+        .filter(|node| node.rect().contains(button.center()) && node.rect().area() < 200_000.0)
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
+        .collect();
+    eprintln!(
+        "DIAG an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour: popup {popup:?} now {:?} button {button:?} open {} under {under:?}",
+        harness.query_by_role_and_label(Role::Dialog, "Properties").map(|node| node.rect()),
+        is_open(&harness)
+    );
     click(&mut harness, PointerButton::Primary, button.center());
+    eprintln!(
+        "DIAG an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour: after the click open {} armed {:?} focus {:?}",
+        is_open(&harness),
+        harness.state().screen_pick.armed(),
+        harness.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
+    );
 
     assert!(harness.state().screen_pick.armed().is_some(), "the eyedropper waits for a click on the model");
 
