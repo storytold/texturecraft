@@ -193,7 +193,7 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
             tip(ui, shown, &tooltip, inverted);
         });
 
-        let channel_menu = Menu::new(tr("Channel")).id_salt(("export_swatch_menu", slot)).opened_by(&well.response, Trigger::Click).show(ui, |ui, _| {
+        let _ = Menu::new(tr("Channel")).id_salt(("export_swatch_menu", slot)).opened_by(&well.response, Trigger::Click).show(ui, |ui, _| {
             if MenuItem::new(tr("Clear channel")).show(ui).ran {
                 actions.push(Action::Clear(target));
             }
@@ -208,22 +208,6 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
                 }
             }
         });
-        if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_released())
-            && std::thread::current().name().is_some_and(|name| name.contains("invert_toggle_changes_the_saved_template"))
-        {
-            eprintln!(
-                "DIAG invert_toggle_changes_the_saved_template: swatch {slot} press/release secondary down {} released {}: contract clicked {} egui clicked {} secondary clicked {} pressed {} channel menu rect {:?} closed {:?}",
-                ui.input(|input| input.pointer.button_pressed(egui::PointerButton::Secondary)),
-                ui.input(|input| input.pointer.button_released(egui::PointerButton::Secondary)),
-                craft::ui::contract::clicked(&well.response),
-                well.response.clicked(),
-                well.response.secondary_clicked(),
-                craft::ui::contract::pressed(&well.response),
-                channel_menu.output.response.rect,
-                channel_menu.output.closed
-            );
-        }
-
         let _ = Menu::context(tr("Channel options"), &well.response).id_salt(("export_swatch_extras", slot)).show(ui, |ui, _| {
             if let Some(asked) = extras_menu(ui, map, target) {
                 actions.push(asked);
@@ -241,17 +225,7 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
 fn extras_menu(ui: &mut Ui, map: &MapSpec, target: ChannelTarget) -> Option<Action> {
     let mut asked = None;
     let on = inverted(map, target);
-    let invert_ran = MenuItem::new(tr("Invert")).check(on).tooltip(tr("Write 1 minus the value in this channel")).show(ui).ran;
-    if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_released())
-        && std::thread::current().name().is_some_and(|name| name.contains("invert_toggle_changes_the_saved_template"))
-    {
-        eprintln!(
-            "DIAG invert_toggle_changes_the_saved_template: extras menu ran with a press or release at {:?}, invert ran {invert_ran}, frame {}",
-            ui.input(|input| input.pointer.interact_pos()),
-            ui.ctx().cumulative_frame_nr()
-        );
-    }
-    if invert_ran {
+    if MenuItem::new(tr("Invert")).check(on).tooltip(tr("Write 1 minus the value in this channel")).show(ui).ran {
         asked = Some(Action::Invert(target));
     }
     Divider::horizontal().show(ui);
@@ -369,11 +343,6 @@ fn pictures(ui: &mut Ui, shown: &SwatchCx<'_, '_>) {
 fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop>, index: usize, slots: &[(ChannelTarget, Response)]) -> bool {
     let Some(waiting) = pending.clone().filter(|waiting| waiting.map == index) else { return false };
     let Some((_, slot)) = slots.iter().find(|(target, _)| *target == waiting.target) else {
-        eprintln!(
-            "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: no slot for {:?} among {:?}",
-            waiting.target,
-            slots.iter().map(|(target, response)| (*target, response.rect)).collect::<Vec<_>>()
-        );
         *pending = None;
         return false;
     };
@@ -390,13 +359,6 @@ fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop
     let mut open = true;
     let shown = Menu::new(question).id_salt(("export_source_menu", index)).opened_by(slot, Trigger::Manual).open(Bind::bound(&mut open)).pick(ui, &entries);
     if shown.picked.is_some() || shown.closed.is_some() || !open {
-        eprintln!(
-            "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: menu ended picked={} closed={:?} open={open} slot={:?} clip={:?}",
-            shown.picked.is_some(),
-            shown.closed,
-            slot.rect,
-            ui.clip_rect()
-        );
         *pending = None;
     }
     let Some(Some(pick)) = shown.picked else { return false };
