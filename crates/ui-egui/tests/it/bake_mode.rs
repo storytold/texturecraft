@@ -600,10 +600,8 @@ fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {
     assert!(!control_disabled(&harness, "Mesh"), "the eye starts off");
     harness.get_by_label("Hide Baking Meshes").click();
     harness.run_steps(3);
-    let mesh: Vec<_> = harness
-        .query_all_by_label("Mesh")
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.rect()))
-        .collect();
+    let mesh: Vec<_> =
+        harness.query_all_by_label("Mesh").map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.rect())).collect();
     eprintln!(
         "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: hide {} eye toggled {:?} Mesh nodes {mesh:?}",
         harness.state().ui.bake_visualization.hide_baking_meshes,

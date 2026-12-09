@@ -172,8 +172,11 @@ pub(crate) fn names_row(label: &str, name: &str) -> bool {
 /// The shown grid tile named `name`: the name alone, or followed by what its badges say (", Favorite"), which the
 /// grid joins with ", "
 pub(crate) fn query_shelf_tile<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> Option<egui_kittest::Node<'h>> {
-    h.query_all(egui_kittest::kittest::by().predicate(move |node| node.role() == egui::accesskit::Role::ListItem && node.label().is_some_and(|label| names_row(&label, name))))
-        .next()
+    h.query_all(
+        egui_kittest::kittest::by()
+            .predicate(move |node| node.role() == egui::accesskit::Role::ListItem && node.label().is_some_and(|label| names_row(&label, name))),
+    )
+    .next()
 }
 
 /// [`query_shelf_tile`], which must be shown

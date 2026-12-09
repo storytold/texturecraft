@@ -177,17 +177,12 @@ fn a_shader_edit_marks_the_project_modified() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(!harness.state().session.doc.project.display.parallax);
 
-    let boxes: Vec<_> = harness
-        .get_all_by_role(Role::CheckBox)
-        .map(|node| (node.accesskit_node().label(), node.rect(), node.accesskit_node().is_disabled()))
-        .collect();
+    let boxes: Vec<_> =
+        harness.get_all_by_role(Role::CheckBox).map(|node| (node.accesskit_node().label(), node.rect(), node.accesskit_node().is_disabled())).collect();
     let panels: Vec<_> = harness.get_all_by_role(Role::TabPanel).map(|node| (node.accesskit_node().label(), node.rect())).collect();
     let tabs: Vec<_> =
         harness.get_all_by_role(Role::Tab).map(|node| (node.accesskit_node().label(), node.rect(), node.accesskit_node().is_selected())).collect();
-    eprintln!(
-        "DIAG a_shader_edit_marks_the_project_modified: flyout {:?} boxes {boxes:?} panels {panels:?} tabs {tabs:?}",
-        harness.state().ui.flyout
-    );
+    eprintln!("DIAG a_shader_edit_marks_the_project_modified: flyout {:?} boxes {boxes:?} panels {panels:?} tabs {tabs:?}", harness.state().ui.flyout);
     harness.get_by_role_and_label(Role::CheckBox, "Parallax occlusion (height channel)").click();
     harness.run_steps(SETTLE_FRAMES);
     eprintln!(

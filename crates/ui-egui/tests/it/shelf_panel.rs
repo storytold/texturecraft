@@ -38,11 +38,8 @@ fn plain_materials() -> Vec<&'static SmartMaterial> {
 fn diag_shelf(harness: &Harness<'_, TextureCraftApp>, test: &str) {
     let search = harness.query_all_by_label("Search").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
     let types = harness.query_all_by_label("Filter by type").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
-    let tiles = harness
-        .query_all_by_role(egui::Role::ListItem)
-        .filter_map(|node| Some((node.accesskit_node().label()?, node.rect())))
-        .take(16)
-        .collect::<Vec<_>>();
+    let tiles =
+        harness.query_all_by_role(egui::Role::ListItem).filter_map(|node| Some((node.accesskit_node().label()?, node.rect()))).take(16).collect::<Vec<_>>();
     eprintln!("DIAG {test}: search {search:?} type row {types:?} tiles {tiles:?}");
 }
 

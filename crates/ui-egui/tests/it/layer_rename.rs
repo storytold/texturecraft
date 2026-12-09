@@ -61,8 +61,7 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
     h.run_steps(3);
-    let inputs: Vec<_> =
-        h.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().value(), n.accesskit_node().is_focused())).collect();
+    let inputs: Vec<_> = h.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().value(), n.accesskit_node().is_focused())).collect();
     eprintln!("DIAG {test}: typed inputs {inputs:?}");
 }
 

@@ -161,7 +161,8 @@ fn pressing_on_the_divider_neither_paints_nor_moves_the_camera() {
     {
         let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
         let divider = craft::ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0));
-        let canvases: Vec<_> = harness.query_all_by(|node| node.role() == Role::Canvas).map(|node| (node.label().map(|label| label.to_string()), node.rect())).collect();
+        let canvases: Vec<_> =
+            harness.query_all_by(|node| node.role() == Role::Canvas).map(|node| (node.label().map(|label| label.to_string()), node.rect())).collect();
         eprintln!(
             "DIAG pressing_on_the_divider_neither_paints_nor_moves_the_camera: tiles {tiles} after click {after_click} after drag {after_drag} after right drag {} divider part {divider:?} canvases {canvases:?} 3D {:?}",
             painted_tiles(&harness),
