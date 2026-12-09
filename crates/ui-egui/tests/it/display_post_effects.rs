@@ -38,7 +38,11 @@ fn app() -> Harness<'static, TextureCraftApp> {
     harness.run_steps(SETTLE_FRAMES);
 
     // The page is one scroll of sections: the section's tab jumps to it
-    harness.get_all_by_label(SECTION).next().unwrap().click();
+    for node in harness.get_all_by_label(SECTION) {
+        let test = std::thread::current().name().and_then(|n| n.rsplit("::").next()).unwrap_or_default().to_owned();
+        eprintln!("DIAG {test}: post effects node {:?} {:?}", node.accesskit_node().role(), node.rect());
+    }
+    harness.get_by_role_and_label(Role::Tab, SECTION).click();
     harness.run_steps(SETTLE_FRAMES * 3);
     assert!(harness.query_by_role_and_label(Role::CheckBox, SWITCH).is_none(), "the section starts folded");
     // The jump leaves the section folded: its header (the widest label) unfolds it

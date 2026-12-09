@@ -881,14 +881,22 @@ impl TextureCraftApp {
     }
 
     /// After command `id` ran without starting a glide (the camera was `before`): a projection switch
-    /// carries over into a running glide, which would otherwise put back the projection it recorded;
-    /// any other command that moved the camera, or named where it should be, ends the glide, which
-    /// would put the camera back or carry it on to the glide's old destination.
+    /// or a field of view edit (Display Settings) carries over into a running glide, which would
+    /// otherwise put back the projection or field of view it recorded; any other command that moved
+    /// the camera, or named where it should be, ends the glide, which would put the camera back or
+    /// carry it on to the glide's old destination.
     pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
+        let camera = self.session.camera;
+        let fov_only = camera.fov != before.fov && texturecraft_engine::geom::OrbitCamera { fov: camera.fov, ..before } == camera;
         if matches!(id, "camera.perspective" | "camera.orthographic") {
             if let Some(glide) = &mut self.camera_glide {
-                glide.from.ortho = self.session.camera.ortho;
-                glide.to.ortho = self.session.camera.ortho;
+                glide.from.ortho = camera.ortho;
+                glide.to.ortho = camera.ortho;
+            }
+        } else if fov_only && !sets_camera(id) {
+            if let Some(glide) = &mut self.camera_glide {
+                glide.from.fov = camera.fov;
+                glide.to.fov = camera.fov;
             }
         } else if self.session.camera != before || sets_camera(id) {
             self.camera_glide = None;

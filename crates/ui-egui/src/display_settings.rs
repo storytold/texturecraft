@@ -84,16 +84,6 @@ fn set(app: &mut TextureCraftApp, params: Value) {
     app.run("display.set", params);
 }
 
-/// Sets the field of view; a running camera glide takes the edited value too, so it does not end on the old one
-fn set_fov(app: &mut TextureCraftApp, fov: f32) {
-    set(app, json!({"fov": fov}));
-    let fov = app.session.camera.fov;
-    if let Some(glide) = &mut app.camera_glide {
-        glide.from.fov = fov;
-        glide.to.fov = fov;
-    }
-}
-
 /// The tooltip of a row that cannot work yet, shown while it is disabled
 fn unavailable() -> TooltipSpec {
     TooltipSpec::new(tr(NOT_AVAILABLE)).disabled_text(tr(NOT_AVAILABLE))
@@ -211,7 +201,8 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     if let Some(fov) = slider(ui, "Field of view (deg)", display.fov, 5.0..=120.0, 0, true, None) {
-        set_fov(app, fov);
+        // A running camera glide takes the edited value too (`settle_camera_glide`), so it does not end on the old one
+        set(app, json!({"fov": fov}));
     }
     if let Some(ortho) = checkbox(ui, "Orthographic", app.session.camera.ortho, true, None) {
         app.run("camera.set", json!({"ortho": ortho}));
@@ -420,6 +411,16 @@ mod tests {
         harness.run_steps(2);
         harness.event(egui::Event::Text("Typed".into()));
         harness.run_steps(2);
+        for node in harness.get_all_by_role(egui::Role::TextInput) {
+            eprintln!(
+                "DIAG saving_while_a_camera_name_is_being_typed_keeps_the_typed_name: input {:?} = {:?} at {:?} focused {} flyout {:?}",
+                node.accesskit_node().label(),
+                node.accesskit_node().value(),
+                node.rect(),
+                node.accesskit_node().is_focused(),
+                harness.state().ui.flyout
+            );
+        }
 
         let dir = std::env::temp_dir().join(format!("texturecraft-camera-rename-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -441,10 +442,20 @@ mod tests {
         harness.run_steps(4);
 
         let second = harness.get_all_by_role(egui::Role::TextInput).find(|node| node.value().as_deref() == Some("Second")).unwrap();
+        eprintln!("DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: field at {:?}", second.rect());
         second.click();
         harness.run_steps(2);
         harness.event(egui::Event::Text("Edited".into()));
         harness.run_steps(2);
+        for node in harness.get_all_by_role(egui::Role::TextInput) {
+            eprintln!(
+                "DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: input {:?} = {:?} focused {} flyout {:?}",
+                node.accesskit_node().label(),
+                node.accesskit_node().value(),
+                node.accesskit_node().is_focused(),
+                harness.state().ui.flyout
+            );
+        }
         let edited = harness.get_all_by_role(egui::Role::TextInput).find_map(|node| node.value().filter(|text| text.contains("Edited"))).unwrap();
         // Commit the rename in the same frame that the earlier row is deleted
         harness
