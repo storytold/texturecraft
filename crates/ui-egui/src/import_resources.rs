@@ -86,7 +86,14 @@ fn file_name(row: &ImportRow) -> String {
 
 /// The usages a row's dropdown offers; the ones not available yet are listed disabled.
 fn usage_entries() -> Vec<Entry<ResourceUsage>> {
-    ResourceUsage::ALL.into_iter().map(|usage| Entry::new(usage, usage.name()).enabled(usage.available()).disabled_reason(tr("Not available yet"))).collect()
+    // `disabled_reason` disables the entry it explains, so only the usages not available yet carry it
+    ResourceUsage::ALL
+        .into_iter()
+        .map(|usage| {
+            let entry = Entry::new(usage, usage.name());
+            if usage.available() { entry } else { entry.disabled_reason(tr("Not available yet")) }
+        })
+        .collect()
 }
 
 /// Sets the usage a row's dropdown chose. On a row of a multi-selection it applies to every selected image,
