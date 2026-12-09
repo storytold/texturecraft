@@ -626,13 +626,14 @@ impl TextureCraftApp {
         let activity = Arc::<user_activity::UserActivity>::default();
         let device_lost = Arc::<std::sync::atomic::AtomicBool>::default();
         // PLAN: assumed `gpu::init(rs, ctx, &jobs, activity) -> Result<GpuLink, String>` (bk.A4 with main's activity argument)
-        let (gpu, gpu_error) = match cc.wgpu_render_state.as_ref().map(|rs| gpu::init(rs, &cc.egui_ctx, &jobs, activity.clone(), device_lost.clone())).transpose() {
-            Ok(gpu) => (gpu, None),
-            Err(error) => {
-                session.log.error("GPU", error.clone());
-                (None, Some(error))
-            }
-        };
+        let (gpu, gpu_error) =
+            match cc.wgpu_render_state.as_ref().map(|rs| gpu::init(rs, &cc.egui_ctx, &jobs, activity.clone(), device_lost.clone())).transpose() {
+                Ok(gpu) => (gpu, None),
+                Err(error) => {
+                    session.log.error("GPU", error.clone());
+                    (None, Some(error))
+                }
+            };
 
         // The first run speaks the OS (or browser) language
         let mut ui_store = ui_state_store::UiStateStore::new(ui_state_store::FILE.get().cloned());

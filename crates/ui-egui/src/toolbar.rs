@@ -463,35 +463,33 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
     let mut cancel_bake = false;
     let readout_app: &TextureCraftApp = app;
 
-    Bar::new(tr("Status"), BarKind::Status)
-        .trailing(|ui: &mut Ui, _: &mut BodyCx<'_>| cache_status::show(readout_app, ui))
-        .show(ui, |ui, _| {
-            if app.session.project_open {
-                let (label, reason) = app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
-                StatusMessage::new(tr(label).to_owned()).tooltip(tr(reason).to_owned()).show(ui);
-            }
+    Bar::new(tr("Status"), BarKind::Status).trailing(|ui: &mut Ui, _: &mut BodyCx<'_>| cache_status::show(readout_app, ui)).show(ui, |ui, _| {
+        if app.session.project_open {
+            let (label, reason) = app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
+            StatusMessage::new(tr(label).to_owned()).tooltip(tr(reason).to_owned()).show(ui);
+        }
 
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(progress) = app.save_progress() {
-                StatusProgress::new(tr("Saving project"), Some(progress)).show(ui);
-            }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(progress) = app.save_progress() {
+            StatusProgress::new(tr("Saving project"), Some(progress)).show(ui);
+        }
 
-            if let Some(progress) = app.bake_progress() {
-                cancel_bake |= StatusProgress::new(tr("Baking"), Some(progress)).cancel(tr("Cancel")).show(ui).cancelled;
-            } else if let Some(job) = &app.resize {
-                StatusProgress::new(tr("Resizing textures"), Some(job.progress.fraction())).show(ui);
-            } else if app.gpu.as_ref().is_some_and(|gpu| gpu.cpu_padding_pending()) {
-                StatusProgress::new(tr("CPU preparing UV padding"), None).show(ui);
-            } else if let Some(progress) = app.gpu.as_ref().and_then(|gpu| gpu.composite_progress(&app.session)) {
-                StatusProgress::new(tr("CPU compositing"), Some(progress)).show(ui);
-                // The CPU compositor reports progress without waking the window
-                ui.ctx().request_repaint();
-            } else if app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()) {
-                StatusProgress::new(tr("GPU compositing"), None).show(ui);
-            } else if let Some(entry) = app.session.log.last() {
-                StatusMessage::new(entry.message.clone()).show(ui);
-            }
-        });
+        if let Some(progress) = app.bake_progress() {
+            cancel_bake |= StatusProgress::new(tr("Baking"), Some(progress)).cancel(tr("Cancel")).show(ui).cancelled;
+        } else if let Some(job) = &app.resize {
+            StatusProgress::new(tr("Resizing textures"), Some(job.progress.fraction())).show(ui);
+        } else if app.gpu.as_ref().is_some_and(|gpu| gpu.cpu_padding_pending()) {
+            StatusProgress::new(tr("CPU preparing UV padding"), None).show(ui);
+        } else if let Some(progress) = app.gpu.as_ref().and_then(|gpu| gpu.composite_progress(&app.session)) {
+            StatusProgress::new(tr("CPU compositing"), Some(progress)).show(ui);
+            // The CPU compositor reports progress without waking the window
+            ui.ctx().request_repaint();
+        } else if app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()) {
+            StatusProgress::new(tr("GPU compositing"), None).show(ui);
+        } else if let Some(entry) = app.session.log.last() {
+            StatusMessage::new(entry.message.clone()).show(ui);
+        }
+    });
 
     if cancel_bake {
         app.cancel_bake();
