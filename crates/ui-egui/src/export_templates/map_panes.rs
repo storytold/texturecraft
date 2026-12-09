@@ -115,7 +115,7 @@ fn pane(ui: &mut Ui, label: &'static str, rows: &'static [PaneRow], marked: &[(S
     let items = PaneItems(rows);
     let columns = vec![ColumnSpec::new(NAME, tr(n_("Name")), ColumnWidth::fill(1.0))];
     let source_of = move |drag: &ListDrag<usize>| rows.get(drag.grabbed).and_then(|row| row.source.clone());
-    let _ = List::<usize>::new(tr(label)).select(SelectMode::None).header(false).columns(columns).drag_payload(source_of).show_items(
+    let _ = List::<usize>::new(tr(label)).select(SelectMode::None).natural_height(true).header(false).columns(columns).drag_payload(source_of).show_items(
         ui,
         &items,
         &mut |key, icx| {

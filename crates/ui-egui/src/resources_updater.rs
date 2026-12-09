@@ -37,6 +37,9 @@ use crate::web_files::IMAGE_EXTS;
 
 /// How long the "changed on disk" notice stays, in seconds: long enough to reach its button
 const NOTICE_SECONDS: f32 = 12.0;
+
+/// Rows the resource table shows before it scrolls.
+const LIST_ROWS: u16 = 12;
 /// Time between two checks while the window is open, in seconds (each check looks at every file; an unchanged one is not read)
 const RECHECK_SECONDS: f64 = 0.5;
 
@@ -234,6 +237,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             TabStrip::<u8>::new(tr("Resources"))
                 .kind(TabKind::Text)
                 .shown(0)
+                .natural_height(true)
                 .show_items(ui, &keyed(&[0u8], |key: &u8| *key), &mut |_, _| Tab::new(tr("Resources")));
 
             let name_filter_before = window.name_filter.clone();
@@ -254,7 +258,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             window.status_filter = status_at.checked_sub(1).and_then(|index| ResourceStatus::ALL.get(index).copied());
 
             let visible = visible_rows(&window);
-            let mut table = Table::<String>::new(tr("Resources"), columns()).empty(tr("No resources match the filters"));
+            let mut table = Table::<String>::new(tr("Resources"), columns()).max_rows(LIST_ROWS).empty(tr("No resources match the filters"));
             if let Some(key) = reveal {
                 table = table.reveal(key);
             }

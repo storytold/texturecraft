@@ -104,7 +104,7 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
     // to choose, so the group holds row 0 and its one radio is inert.
     let mut default_row = 0_usize;
     RadioGroup::new(tr("Default library"), Bind::bound(&mut default_row)).show(ui, |ui, _| {
-        List::<usize>::new(tr("Locations")).select(SelectMode::None).sizing(Sizing::Content).show_items(ui, &source, &mut |at, _| {
+        List::<usize>::new(tr("Locations")).select(SelectMode::None).sizing(Sizing::Content).natural_height(true).show_items(ui, &source, &mut |at, _| {
             let at = *at;
             let (name, path) = rows.get(at).cloned().unwrap_or_default();
             let is_built_in = at < built_in.len();
