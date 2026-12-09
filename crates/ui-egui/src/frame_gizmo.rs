@@ -1419,11 +1419,12 @@ pub(crate) mod tests {
         drag_frames(&mut harness, layer, center, center + vec2(30.0, -10.0), Modifiers::NONE, true, check(layer));
         let slid = placement(&projection(&harness, layer), harness.state().session.mesh.bounds()).unwrap();
 
-        // The top edge dot and a corner inside the view (the frame starts bigger than the model)
+        // The bottom edge dot and a corner inside the view (the frame starts bigger than the model). The top edge dot
+        // lies under the view header's picker, which takes a press drawn over a handle.
         let side = gizmo(&harness);
         {
             use egui_kittest::kittest::{NodeT as _, Queryable as _};
-            let at = side.sides[0];
+            let at = side.sides[2];
             let under: Vec<_> = harness
                 .query_all_by(|_| true)
                 .filter_map(|node| {
@@ -1439,7 +1440,7 @@ pub(crate) mod tests {
                 harness.state().viewport_rect
             );
         }
-        drag_frames(&mut harness, layer, side.sides[0], side.center + (side.sides[0] - side.center) * 0.5, Modifiers::NONE, true, check(layer));
+        drag_frames(&mut harness, layer, side.sides[2], side.center + (side.sides[2] - side.center) * 0.5, Modifiers::NONE, true, check(layer));
         let narrowed = placement(&projection(&harness, layer), harness.state().session.mesh.bounds()).unwrap();
 
         assert!(narrowed.scale[1] < slid.scale[1] * 0.75 && (narrowed.scale[0] - slid.scale[0]).abs() < 1e-4, "{slid:?} -> {narrowed:?}");
