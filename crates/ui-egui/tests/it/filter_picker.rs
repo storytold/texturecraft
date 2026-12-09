@@ -23,13 +23,6 @@ fn open_picker_of(harness: &Harness<'_, TextureCraftApp>) -> Option<u64> {
 /// Clicks the filter card of effect `effect`, which opens its picker
 fn open_picker(harness: &mut Harness<'_, TextureCraftApp>, effect: LayerId) {
     let at = filter_card_rect(harness).expect("Properties shows the filter card").center();
-    let named: Vec<_> = harness.query_all_by_label("Invert").map(|n| (n.accesskit_node().role(), n.rect(), n.accesskit_node().is_disabled())).collect();
-    let under: Vec<_> = harness
-        .query_all_by(|n| n.bounding_box().is_some())
-        .filter(|n| n.rect().contains(at) && n.rect().area() < 200_000.0)
-        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
-        .collect();
-    eprintln!("DIAG picking_from_the_slot_swaps_the_filter: card at {at:?} named {named:?} under {under:?}");
     click_at(harness, at);
     assert_eq!(open_picker_of(harness), Some(effect.0), "clicking the card opens the picker");
 }
@@ -39,11 +32,14 @@ fn picking_from_the_slot_swaps_the_filter() {
     let (mut harness, effect) = app_with_invert();
     assert!(harness.query_by_label("Sharpen Intensity").is_none(), "Invert has no Sharpen rows");
     open_picker(&mut harness, effect);
+
+    // The picker's search field has the focus as it opens. The grid opens at the current filter and builds only the
+    // tiles in view, so another filter is looked for through the search
+    harness.event(egui::Event::Text("blur".into()));
+    harness.run_steps(3);
     assert!(harness.query_all_by_label("Blur").count() > 0, "the picker lists the library's filters");
 
-    // The picker's search field has the focus as it opens
-    harness.event(egui::Event::Text("sharp".into()));
-    harness.run_steps(3);
+    search(&mut harness, "sharp");
 
     assert_eq!(harness.query_all_by_label("Blur").count(), 0, "the search hides filters that don't match");
 
