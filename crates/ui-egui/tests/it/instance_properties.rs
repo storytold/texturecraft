@@ -45,7 +45,8 @@ fn the_source_card_names_the_source_and_its_texture_set_and_a_click_selects_it()
     let (mut harness, instance, source) = instance_harness(false);
     assert_eq!(harness.state().session.selected_layer(), Some(instance));
 
-    let card = format!("Steel {}", set_name(&harness, source));
+    // The card's name is its label and then its second line, the set
+    let card = format!("Steel, {}", set_name(&harness, source));
     harness.get_by_role_and_label(Role::ListItem, &card).click();
     harness.run_steps(SETTLE_FRAMES);
 
@@ -55,7 +56,7 @@ fn the_source_card_names_the_source_and_its_texture_set_and_a_click_selects_it()
 #[test]
 fn a_source_that_is_gone_shows_a_missing_layer_that_takes_no_click() {
     let (mut harness, instance, _) = instance_harness(true);
-    let card = format!("Missing layer {}", set_name(&harness, instance));
+    let card = format!("Missing layer, {}", set_name(&harness, instance));
     let missing = harness.get_by_role_and_label(Role::ListItem, &card);
     assert!(missing.accesskit_node().is_disabled(), "a missing source can't be gone to");
 
