@@ -283,14 +283,13 @@ fn cards(
                 }
             };
 
+            // The strip edits the map in place in whichever run of the cell it takes a menu row or a drop, measuring
+            // runs included, so it reports the change from that run rather than through the cell's output
             let strip = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
                 let mut maps = maps_ref.borrow_mut();
                 let mut split = split_ref.borrow_mut();
-                let (Some(map), Some(row_split)) = (maps.get_mut(index), split.get_mut(index)) else { return None };
-                Some(swatches::strip(ui, StripCx { planned }, map, row_split, &mut pending_ref.borrow_mut(), previews, index))
-            };
-            let strip_edit = move |shown: Inner<_, Option<swatches::StripEdit>>| {
-                let Some(Some(edit)) = shown.inner else { return };
+                let (Some(map), Some(row_split)) = (maps.get_mut(index), split.get_mut(index)) else { return };
+                let edit = swatches::strip(ui, StripCx { planned }, map, row_split, &mut pending_ref.borrow_mut(), previews, index);
                 if edit.changed {
                     changed_ref.set(true);
                 }
@@ -298,6 +297,7 @@ fn cards(
                     wanted_ref.set(Some(index));
                 }
             };
+            let strip_edit = |_: Inner<_, ()>| {};
 
             let file_type = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
                 let Some((format, depth)) = maps_ref.borrow().get(index).map(|map| (map.format, map.bit_depth)) else { return (None, None) };
