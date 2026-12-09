@@ -367,7 +367,7 @@ fn the_id_mask_slot_picks_a_texture_and_its_x_goes_back_to_the_mesh_map() {
 
     harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_role_and_label(Role::ListBoxOption, &texture).click();
+    picker_tile(&harness, &texture).click();
     harness.run_steps(REDRAW_FRAMES);
 
     assert_eq!(selection(&harness, effect).id_map.as_deref(), Some(texture.as_str()));
@@ -379,9 +379,15 @@ fn the_id_mask_slot_picks_a_texture_and_its_x_goes_back_to_the_mesh_map() {
     assert!(harness.query_by_role_and_label(Role::Button, "Clear").is_none(), "the mesh map has no ×");
 }
 
-/// Whether the ID Mask picker's tile `label` shows as the current one (egui reports a selected tile as toggled)
+/// The open ID Mask picker's tile `label`: the picker's popover draws after the panels, so its tile is the last list
+/// item of that name (the Assets panel may list the same image)
+fn picker_tile<'h>(harness: &'h Harness<'_, TextureCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
+    harness.get_all_by_role_and_label(Role::ListItem, label).last().unwrap_or_else(|| panic!("no picker tile {label}"))
+}
+
+/// Whether the ID Mask picker's tile `label` shows as the current one: the picker's selection
 fn tile_is_current(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
-    harness.get_by_role_and_label(Role::ListBoxOption, label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    picker_tile(harness, label).accesskit_node().is_selected() == Some(true)
 }
 
 #[test]
@@ -402,7 +408,7 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     assert!(!tile_is_current(&harness, "Import..."), "Import... is an action, not the map read");
     assert!(!tile_is_current(&harness, &texture));
 
-    harness.get_by_role_and_label(Role::ListBoxOption, &texture).click();
+    picker_tile(&harness, &texture).click();
     harness.run_steps(REDRAW_FRAMES);
     harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);

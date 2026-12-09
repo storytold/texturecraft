@@ -169,10 +169,15 @@ fn id_mask_slot(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId, selecti
     let id = effect.0;
     let ctx = ui.ctx().clone();
     let set_index = app.session.doc.project.locate(effect_owner(app, effect)).map_or(app.session.ts(), |(set_index, _, _)| set_index);
-    let (line, has_id_map) = match &selection.id_map {
-        Some(name) => (format!("{name} · {}", tr("texture")), app.session.images.contains_key(name)),
-        None if app.session.baked(set_index).is_some() => (format!("{} · {}", tr("ID"), tr("mesh map")), true),
-        None => (tr("None").to_owned(), false),
+    // With no image chosen the selection reads the set's baked ID mesh map, when the set has one
+    let id_mesh_map = match &selection.id_map {
+        None => app.session.baked(set_index).and_then(|baked| AppThumbKey::id_map(set_index, baked)),
+        Some(_) => None,
+    };
+    let (line, has_id_map) = match (&selection.id_map, &id_mesh_map) {
+        (Some(name), _) => (format!("{name} · {}", tr("texture")), app.session.images.contains_key(name)),
+        (None, Some(_)) => (format!("{} · {}", tr("ID"), tr("mesh map")), true),
+        (None, None) => (tr("None").to_owned(), false),
     };
 
     // The picker's ids are `Some(name)` for an image and `None` for Import..., so no image chosen is no current item
@@ -181,17 +186,14 @@ fn id_mask_slot(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId, selecti
     let clearable = selection.id_map.is_some();
     // With no image chosen the card shows the baked ID mesh map's picture, since the bound value `None` names no listed item
     // PLAN: assumed `Thumbs: Clone` (a cheap `Arc` handle, ruling #33) so the face painter can own it
-    let face = match (&selection.id_map, app.session.baked(set_index)) {
-        (None, Some(baked)) => AppThumbKey::id_map(set_index, baked).map(|key| {
-            let thumbs = app.thumbs.clone();
-            let mut hash = DefaultHasher::new();
-            ("id mask face", set_index).hash(&mut hash);
-            FacePaint::new(hash.finish(), move |cx, rect| {
-                thumbs.paint(cx, rect, &key);
-            })
-        }),
-        _ => None,
-    };
+    let face = id_mesh_map.map(|key| {
+        let thumbs = app.thumbs.clone();
+        let mut hash = DefaultHasher::new();
+        ("id mask face", set_index).hash(&mut hash);
+        FacePaint::new(hash.finish(), move |cx, rect| {
+            thumbs.paint(cx, rect, &key);
+        })
+    });
     let shown = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
         resource_picker::show(ui, tr("ID Mask"), Bind::given(current.clone()), &tabs, &app.thumbs, |picker| {
             let picker = picker.field(craft::ui::patterns::presets::PickerField::Card).detail(line.clone());

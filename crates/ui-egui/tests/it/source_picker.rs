@@ -48,7 +48,7 @@ fn click_slot(harness: &mut Harness<'_, TextureCraftApp>, slot: &str) {
 
 /// Clicks the picker's tile labelled `label`
 fn click_tile(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
-    click_widget(harness, Role::ListBoxOption, label);
+    click_widget(harness, Role::ListItem, label);
 }
 
 fn type_search(harness: &mut Harness<'_, TextureCraftApp>, text: &str) {
@@ -67,7 +67,7 @@ fn a_procedural_tile_sets_the_channel_and_closes_the_picker() {
     click_tile(&mut harness, FIRST_TILE);
     let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Roughness) else { panic!("a procedural") };
     assert_eq!(pattern.kind, ProceduralKind::Clouds);
-    assert!(harness.query_by_role_and_label(Role::ListBoxOption, FIRST_TILE).is_none(), "a pick closes the picker");
+    assert!(harness.query_by_role_and_label(Role::ListItem, FIRST_TILE).is_none(), "a pick closes the picker");
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn an_alpha_from_the_search_becomes_the_channels_source() {
     // The search field has the focus as the picker opens and searches every Resources group
     type_search(&mut harness, "crack");
 
-    assert!(harness.query_by_role_and_label(Role::ListBoxOption, FIRST_TILE).is_none(), "the search hides what doesn't match");
+    assert!(harness.query_by_role_and_label(Role::ListItem, FIRST_TILE).is_none(), "the search hides what doesn't match");
 
     click_tile(&mut harness, "Cracks");
     let Source::Image { name, .. } = source(&harness, layer, Channel::Roughness) else { panic!("an alpha is read as an image") };
@@ -98,8 +98,8 @@ fn the_picker_opens_on_the_current_sources_tab_scrolled_to_it() {
     harness.run_steps(SCROLL_FRAMES);
 
     // The last alpha sits far below the picker's first rows; it shows, outlined as the current
-    let tile = harness.get_by_role_and_label(Role::ListBoxOption, "Stencil Z");
-    assert_eq!(tile.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "the current tile is outlined");
+    let tile = harness.get_by_role_and_label(Role::ListItem, "Stencil Z");
+    assert_eq!(tile.accesskit_node().is_selected(), Some(true), "the current tile is the picker's selection");
 
     let picker = picker_rect(&harness, "Stencil Z");
     assert!(picker.contains_rect(tile.rect()), "the current tile is scrolled into view: {:?} in {picker:?}", tile.rect());
@@ -116,9 +116,9 @@ fn the_anchor_points_tab_lists_the_stacks_anchors() {
     click_slot(&mut harness, "Roughness");
     click_widget(&mut harness, Role::Tab, "Anchor points");
 
-    assert!(harness.query_by_role_and_label(Role::ListBoxOption, "Clouds").is_none(), "the tab shows anchors only");
+    assert!(harness.query_by_role_and_label(Role::ListItem, "Clouds").is_none(), "the tab shows anchors only");
 
-    let anchor = harness.get_all_by_role(Role::ListBoxOption).find_map(|node| node.accesskit_node().label().filter(|label| label.contains("Edge wear")));
+    let anchor = harness.get_all_by_role(Role::ListItem).find_map(|node| node.accesskit_node().label().filter(|label| label.contains("Edge wear")));
     click_tile(&mut harness, &anchor.expect("the anchor below is offered"));
 
     assert!(matches!(source(&harness, reader, Channel::Roughness), Source::Anchor { .. }));
@@ -133,7 +133,7 @@ fn the_anchor_points_tab_lists_mask_anchor_points_by_name() {
     let reader = harness.state().session.selected_layer().unwrap();
     click_slot(&mut harness, "Roughness");
     click_widget(&mut harness, Role::Tab, "Anchor points");
-    let anchor = harness.get_all_by_role(Role::ListBoxOption).find_map(|node| node.accesskit_node().label().filter(|label| label.starts_with("Dirt mask")));
+    let anchor = harness.get_all_by_role(Role::ListItem).find_map(|node| node.accesskit_node().label().filter(|label| label.starts_with("Dirt mask")));
     click_tile(&mut harness, &anchor.expect("the mask anchor point below is offered under its own name"));
 
     assert!(matches!(source(&harness, reader, Channel::Roughness), Source::Anchor { .. }));
@@ -141,7 +141,7 @@ fn the_anchor_points_tab_lists_mask_anchor_points_by_name() {
 
 /// The open picker's popup: the area under its shown tile `label`
 fn picker_rect(harness: &Harness<'_, TextureCraftApp>, label: &str) -> egui::Rect {
-    let tile = harness.get_by_role_and_label(Role::ListBoxOption, label).rect().center();
+    let tile = harness.get_by_role_and_label(Role::ListItem, label).rect().center();
     let layer = harness.ctx.layer_id_at(tile).expect("a layer under the tile");
     harness.ctx.memory(|memory| memory.area_rect(layer.id)).expect("the picker's area")
 }

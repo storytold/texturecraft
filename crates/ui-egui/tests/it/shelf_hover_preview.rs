@@ -71,7 +71,7 @@ fn check_high_dpi_orb_hover(shelf_tab: usize, label: &str) {
     harness.state_mut().ui.shelf_tab = shelf_tab;
     harness.run_steps(4);
     assert_eq!(harness.ctx.pixels_per_point(), 3.0, "the test uses the native 300% display scale");
-    harness.get_by_role_and_label(egui::Role::ListBoxOption, label).hover();
+    harness.get_by_role_and_label(egui::Role::ListItem, label).hover();
 
     // The pointer rests past the tooltip delay, then the preview renders
     harness.run_steps((DELAY / f64::from(STEP_SECONDS)).ceil() as usize + 1);

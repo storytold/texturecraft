@@ -335,7 +335,7 @@ fn an_inherited_generators_micro_height_lists_only_anchors_below_its_owner() {
     harness.get_by_role_and_label(Role::Tab, "Anchor points").click();
     harness.run_steps(3);
 
-    let offered: Vec<_> = harness.get_all_by_role(Role::ListBoxOption).filter_map(|row| row.accesskit_node().label()).collect();
+    let offered: Vec<_> = harness.get_all_by_role(Role::ListItem).filter_map(|row| row.accesskit_node().label()).collect();
     assert!(offered.iter().any(|label| label.contains(BELOW)), "the anchor below the source is offered: {offered:?}");
     assert!(!offered.iter().any(|label| label.contains(BETWEEN)), "the anchor above the source is excluded: {offered:?}");
 }
