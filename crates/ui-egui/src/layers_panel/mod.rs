@@ -49,6 +49,9 @@ pub(crate) struct LayersView {
     commit_rename: bool,
     /// The snapshot the layer pictures render from, refreshed once per frame by `thumbs::begin_frame`.
     snapshots: ThumbSnapshots,
+    /// Whether the panel's last pass had the pointer over it with no widget holding the keyboard, so a Select All that
+    /// pass fired selects every layer; `menus::run_fired` takes it once per frame.
+    pub(crate) takes_select_all: bool,
 }
 
 impl LayersView {
@@ -73,6 +76,11 @@ impl LayersView {
 
 /// The Layers panel body: the toolbar over the layer rows, greyed and empty with no project.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    // Ctrl+A (Cmd+A) is hover-scoped: over the panel it selects every layer, over other panels it is left alone, and a
+    // focused text or number field keeps it
+    app.layers_view.takes_select_all =
+        app.session.project_open && ui.rect_contains_pointer(ui.max_rect()) && !crate::framework::widget_has_keyboard(ui.ctx());
+
     if !app.session.project_open {
         // The empty state has no layers: the toolbar stays, greyed
         with_env(ui, |set| set.enabled = Some(false), |ui| crate::layer_toolbar::show(app, ui));

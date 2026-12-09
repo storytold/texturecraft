@@ -552,6 +552,7 @@ pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut B
 /// refuses, or a key the Shortcuts recorder takes, never reaches this list, so it cannot run later. While a paint
 /// release commits, the commands wait behind it and run in order once it is done.
 pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: Vec<Fired>) {
+    let over_layers = std::mem::take(&mut app.layers_view.takes_select_all);
     // The shortcut recorder takes the keys while it records: a key it took never runs a command, now or later. The runtime
     // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
     let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
@@ -575,13 +576,17 @@ pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: V
     };
 
     for fired in fired {
-        run_fired_command(app, ctx, &fired);
+        run_fired_command(app, ctx, &fired, over_layers);
     }
 }
 
-/// One fired command: the edit commands act on the layer stack, a recent project row opens its path.
-fn run_fired_command(app: &mut TextureCraftApp, ctx: &egui::Context, fired: &Fired) {
+/// One fired command: the edit commands act on the layer stack (Select All only with the pointer over the Layers
+/// panel, `over_layers`), a recent project row opens its path.
+fn run_fired_command(app: &mut TextureCraftApp, ctx: &egui::Context, fired: &Fired, over_layers: bool) {
     match fired.command.id.as_str() {
+        "edit.select_all" if over_layers => {
+            app.run("layer.select", json!({"all": true}));
+        }
         "edit.copy" => run_shortcut(app, ctx, "layer.copy"),
         "edit.cut" => run_shortcut(app, ctx, "layer.cut"),
         "edit.paste" => run_shortcut(app, ctx, "layer.paste"),
