@@ -33,6 +33,7 @@ pub(crate) struct LibrariesOutput {
     pub changed: bool,
     /// Browse of the Path row was pressed: the window asks for the folder through its own route (`ask_file` bound to
     /// the draft), so an answer that arrives after the window was cancelled and reopened cannot land in the new draft.
+    #[cfg(not(target_arch = "wasm32"))]
     pub browse: bool,
 }
 
@@ -67,7 +68,11 @@ pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft, project_open: bool) -
             Change::Remove(name) => draft.prefs.libraries.retain(|location| location.name != name),
         }
     }
-    LibrariesOutput { changed: before != (draft.library_name.clone(), draft.library_path.clone(), draft.prefs.libraries.clone()), browse }
+    LibrariesOutput {
+        changed: before != (draft.library_name.clone(), draft.library_path.clone(), draft.prefs.libraries.clone()),
+        #[cfg(not(target_arch = "wasm32"))]
+        browse,
+    }
 }
 
 /// The Name and Path fields and the add button; `Some(Change::Add)` from the run the button is pressed in. `browse` is

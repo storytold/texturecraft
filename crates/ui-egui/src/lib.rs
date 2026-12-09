@@ -48,6 +48,7 @@ mod export_panel;
 pub mod export_templates;
 mod export_window;
 pub mod file_dialogs;
+#[cfg(not(target_arch = "wasm32"))]
 mod file_jobs;
 mod file_list;
 mod fill_material_panel;
@@ -274,6 +275,7 @@ pub struct LinkCook {
 }
 
 /// A MaterialCraft import's result: the source package, its file extension and the cooked maps.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ImportedMaterial = (Arc<Vec<u8>>, &'static str, texturecraft_engine::link_cmds::CookedMaterial);
 
 /// The key of a job on the app's link queue. At most one link job is live at a time (a start is refused while one
@@ -412,6 +414,7 @@ pub struct TextureCraftApp {
     /// The texture set bakes, one set at a time, keyed by set index (`pub`: integration tests submit to it).
     pub bake_jobs: JobQueue<usize, texturecraft_engine::Result<texturecraft_engine::StreamedBake>>,
     /// High poly files loading for the bake, keyed by project.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) high_poly_jobs: JobQueue<u64, texturecraft_engine::Result<texturecraft_engine::HighPolyLoad>>,
     /// Texture set resizes, keyed by project.
     pub(crate) resize_jobs: JobQueue<u64, texturecraft_engine::Result<texturecraft_engine::ResizeOutput>>,
@@ -603,6 +606,7 @@ impl TextureCraftApp {
         let wake_ctx = cc.egui_ctx.clone();
         let jobs = AppJobs::new(framework_host.jobs_shared().clone(), craft::host::Wake::new(move || wake_ctx.request_repaint()));
         let bake_jobs = jobs.queue("texturecraft-bake");
+        #[cfg(not(target_arch = "wasm32"))]
         let high_poly_jobs = jobs.queue("texturecraft-high-poly");
         let resize_jobs = jobs.queue("texturecraft-resize");
         #[cfg(not(target_arch = "wasm32"))]
@@ -663,6 +667,7 @@ impl TextureCraftApp {
             asked_files: Vec::new(),
             jobs,
             bake_jobs,
+            #[cfg(not(target_arch = "wasm32"))]
             high_poly_jobs,
             resize_jobs,
             #[cfg(not(target_arch = "wasm32"))]

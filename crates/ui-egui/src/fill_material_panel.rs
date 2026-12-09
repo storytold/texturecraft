@@ -95,6 +95,7 @@ const MATERIAL_ICON: IconId = IconId::new("sphere");
 const INVERT_ICON: IconId = IconId::new("contrast");
 
 /// The catalog icon of Open in MaterialCraft
+#[cfg(not(target_arch = "wasm32"))]
 const OPEN_ICON: IconId = IconId::new("open");
 
 /// One parameter edit of a pattern's rows: its command key, its value and whether it continues the gesture's undo step

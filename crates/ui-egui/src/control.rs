@@ -250,8 +250,8 @@ fn confined_refusal(params: &Value) -> Option<String> {
 
 /// A screenshot reply: `{width, height, png}` with the PNG in base64. `fit` downscales it to the
 /// size an agent's reply may have (the agent link's server sends at most 8 MiB per reply).
+#[cfg(not(target_arch = "wasm32"))]
 fn png_reply(w: u32, h: u32, png: Vec<u8>, fit: bool) -> Result<Value, String> {
-    #[cfg(not(target_arch = "wasm32"))]
     let (w, h, png) = if fit {
         use texturecraft_automation::budgets::{MAX_PNG_SIDE, fit_png};
         let png = fit_png(png, MAX_PNG_SIDE).map_err(|e| e.to_string())?;
@@ -261,8 +261,6 @@ fn png_reply(w: u32, h: u32, png: Vec<u8>, fit: bool) -> Result<Value, String> {
     } else {
         (w, h, png)
     };
-    #[cfg(target_arch = "wasm32")]
-    let _ = fit;
     Ok(json!({ "width": w, "height": h, "png": base64::engine::general_purpose::STANDARD.encode(png) }))
 }
 

@@ -24,7 +24,9 @@ const NOTICE_SECONDS: f32 = 3.0;
 /// What a toast's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToastAction {
-    /// "Update": read every outdated resource file of `project` again (the desktop's "changed on disk" notice).
+    /// "Update": read every outdated resource file of `project` again (the desktop's "changed on disk" notice; the
+    /// browser has no files to read again).
+    #[cfg(not(target_arch = "wasm32"))]
     UpdateResources {
         /// The project the notice is about; the button does nothing once another one is open.
         project: u64,
@@ -37,6 +39,7 @@ impl ToastAction {
     /// The button's text (English; translated where it is posted).
     pub(crate) fn label(self) -> &'static str {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             ToastAction::UpdateResources { .. } => "Update",
             ToastAction::OpenLog => "Open Log",
         }
@@ -46,12 +49,10 @@ impl ToastAction {
     pub(crate) fn run(self, app: &mut TextureCraftApp) {
         match self {
             // Another project's notice is stale
+            #[cfg(not(target_arch = "wasm32"))]
             ToastAction::UpdateResources { project } if project != app.session.project_id => {}
             #[cfg(not(target_arch = "wasm32"))]
             ToastAction::UpdateResources { .. } => crate::resources_updater::update(app, None),
-            // The browser has no files to read again
-            #[cfg(target_arch = "wasm32")]
-            ToastAction::UpdateResources { .. } => {}
             ToastAction::OpenLog => {
                 app.ui.log_channel = crate::log_panel::LogChannel::General;
                 crate::docking::open_panel(app, crate::docking::Panel::Log);
@@ -153,6 +154,7 @@ impl TextureCraftApp {
     }
 
     /// A notice with a button that runs `action`, up for `seconds` (a notice the user needs longer to act on).
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn toast_with_action_for(&mut self, text: impl Into<String>, error: bool, action: ToastAction, seconds: f32) {
         self.notices.post_for(text.into(), error, false, Some(action), seconds);
     }
