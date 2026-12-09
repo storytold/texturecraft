@@ -163,6 +163,15 @@ pub(crate) fn notices(h: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// The 2D view as its pane draws it now: the saved view, whose zoom is in fit units of whatever pane shows it, placed
+/// in the 2D canvas's rect. Its zoom is screen points per texel.
+pub(crate) fn uv_view_on_screen(h: &Harness<'_, TextureCraftApp>) -> craft::behavior::CanvasView {
+    let rect = h.get_by_role_and_label(egui::accesskit::Role::Canvas, "2D view").rect();
+    let app = h.state();
+    let atlas = app.session.doc.project.texture_sets[app.session.ts()].size();
+    app.ui.uv_view.into_view(rect, atlas)
+}
+
 /// Whether a row's accessible name `label` is the row `name`: the name alone, or followed by the row's second line
 /// (a layer row's kind and effect count), which the list joins with ", "
 pub(crate) fn names_row(label: &str, name: &str) -> bool {

@@ -93,7 +93,7 @@ fn wheel(h: &mut Harness<'_, TextureCraftApp>, at: Pos2, delta_y: f32, modifiers
     h.run_steps(2);
 }
 
-/// The 2D view's saved zoom, in screen points per texel.
+/// The 2D view's saved zoom, in fit units of its pane.
 fn uv_zoom(h: &Harness<'_, TextureCraftApp>) -> f64 {
     h.state().ui.uv_view.zoom
 }

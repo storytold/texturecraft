@@ -2474,7 +2474,8 @@ pub(crate) mod tests {
         let mut gpu = link();
 
         // The zoomed square spans four by four tiles at the lower right of the atlas: 64-texel tiles 12..16 are texels 768..1024, a 512 pt pane at 2 pt per texel centred on texel 896
-        let saved = crate::uv_view::SavedUvView { center: [896.0, 896.0], zoom: 2.0, rotation: 0.0, frame_request: false };
+        // Fit zoom 1 puts the atlas's 1024 texels across 0.92 of the pane, so 2 pt per texel is 4 / 0.92 fit units
+        let saved = crate::uv_view::SavedUvView { center: [896.0, 896.0], zoom: 4.0 / 0.92, rotation: 0.0, frame_request: false };
         let view = saved.into_view(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512.0, 512.0)), (1024, 1024));
         let bounds = crate::uv_view::uv_visible_bounds(&view, (1024, 1024));
         let out = gpu.sync_view(&mut s, None, None, 0, FRAME_BUDGET_MS, Some(bounds));

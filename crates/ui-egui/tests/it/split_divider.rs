@@ -95,18 +95,20 @@ fn painted_tiles(harness: &Harness<'_, TextureCraftApp>) -> usize {
     session.doc.pixels.layer(layer, Channel::BaseColor).map_or(0, |image| image.allocated_count())
 }
 
-/// The 2D view's texture as drawn while it is the end pane: its centre's offset from the view's centre and its half
-/// width and height, in points
-fn uv_texture_on_screen(harness: &Harness<'_, TextureCraftApp>) -> [f32; 4] {
+/// The atlas size in texels
+fn atlas(harness: &Harness<'_, TextureCraftApp>) -> (u32, u32) {
     let app = harness.state();
-    let views = views_rect(harness);
-    let rect = Rect::from_min_max(pos2(divider_x(harness), views.top()), views.max);
-    let atlas = app.session.doc.project.texture_sets[app.session.ts()].size();
-    let view = app.ui.uv_view.into_view(rect, atlas);
+    app.session.doc.project.texture_sets[app.session.ts()].size()
+}
+
+/// The 2D view's texture as drawn: its centre's offset from the view's centre and its half width and height, in points
+fn uv_texture_on_screen(harness: &Harness<'_, TextureCraftApp>) -> [f32; 4] {
+    let view = crate::uv_view_on_screen(harness);
+    let atlas = atlas(harness);
     let (min, max) = (view.to_screen(Point::ZERO), view.to_screen(Point::new(f64::from(atlas.0), f64::from(atlas.1))));
     let half = (max - min) * 0.5;
     let centre = min + half;
-    [centre.x - rect.center().x, centre.y - rect.center().y, half.x.abs(), half.y.abs()]
+    [centre.x - view.rect.center().x, centre.y - view.rect.center().y, half.x.abs(), half.y.abs()]
 }
 
 /// The 3D camera's yaw and pitch
@@ -139,11 +141,8 @@ fn pressing_on_the_divider_neither_paints_nor_moves_the_camera() {
 
     // Move the texture's centre under the divider, so a press there would paint if the 2D view got it
     let x = divider_x(&harness);
-    let to_the_line = f64::from(views_right(&harness) - x) * 0.5 / harness.state().ui.uv_view.zoom;
-    let atlas = {
-        let app = harness.state();
-        app.session.doc.project.texture_sets[app.session.ts()].size()
-    };
+    let to_the_line = f64::from(views_right(&harness) - x) * 0.5 / crate::uv_view_on_screen(&harness).zoom;
+    let atlas = atlas(&harness);
     harness.state_mut().ui.uv_view.center[0] = f64::from(atlas.0) * 0.5 + to_the_line;
     harness.run_steps(2);
     let y = views_rect(&harness).center().y;
@@ -225,9 +224,10 @@ fn dragging_the_divider_keeps_the_uv_texture_size_and_offset_on_screen() {
     for zoom in [1.0, 4.0] {
         let mut harness = split_app();
         let fitted = harness.state().ui.uv_view.zoom;
+        let points_per_texel = crate::uv_view_on_screen(&harness).zoom;
         harness.state_mut().ui.uv_view.zoom = fitted * zoom;
-        harness.state_mut().ui.uv_view.center[0] += 20.0 / fitted;
-        harness.state_mut().ui.uv_view.center[1] += 10.0 / fitted;
+        harness.state_mut().ui.uv_view.center[0] += 20.0 / points_per_texel;
+        harness.state_mut().ui.uv_view.center[1] += 10.0 / points_per_texel;
         harness.run_steps(2);
 
         let views = views_rect(&harness);

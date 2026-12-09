@@ -90,7 +90,7 @@ fn atlas(harness: &Harness<'_, TextureCraftApp>) -> (f64, f64) {
 
 /// The atlas's width on screen in points, in an unturned view
 fn atlas_screen_width(harness: &Harness<'_, TextureCraftApp>) -> f64 {
-    harness.state().ui.uv_view.zoom * atlas(harness).0
+    crate::uv_view_on_screen(harness).zoom * atlas(harness).0
 }
 
 /// What a plain F gives the untiled sample: the texture's width on screen
@@ -105,7 +105,7 @@ fn assert_framed(harness: &Harness<'_, TextureCraftApp>, texture_width: f64, cen
     let view = &harness.state().ui.uv_view;
     assert!(view.rotation.abs() < 1e-6, "unturned: {}", view.rotation);
     assert!((view.center[0] - centre[0]).abs() < 1.0 && (view.center[1] - centre[1]).abs() < 1.0, "centred on {centre:?}: {:?}", view.center);
-    let shown = view.zoom * texture_width;
+    let shown = crate::uv_view_on_screen(harness).zoom * texture_width;
     assert!((shown - width).abs() < width * 0.01, "fitted to {width}: {shown}");
 }
 
@@ -200,12 +200,13 @@ fn ctrl_alt_left_pans_one_to_one() {
     let marks = painted(&harness);
     let brush = harness.state().session.tool.brush.clone();
     let before = harness.state().ui.uv_view;
+    let points_per_texel = crate::uv_view_on_screen(&harness).zoom;
     drag(&mut harness, PointerButton::Primary, Modifiers::ALT | ctrl, start(view), vec2(100.0, -40.0));
     assert_eq!(harness.state().session.tool.brush, brush, "the brush is left alone");
     let after = harness.state().ui.uv_view;
 
     // The document follows the pointer, so the centre moves the other way
-    let moved = vec2(-(after.center[0] - before.center[0]) as f32, -(after.center[1] - before.center[1]) as f32) * before.zoom as f32;
+    let moved = vec2(-(after.center[0] - before.center[0]) as f32, -(after.center[1] - before.center[1]) as f32) * points_per_texel as f32;
     assert!((moved - vec2(100.0, -40.0)).length() < 1.5, "moved {moved:?}");
     assert_eq!((after.rotation, after.zoom, painted(&harness)), (before.rotation, before.zoom, marks), "only a pan");
 }
@@ -218,12 +219,13 @@ fn alt_middle_and_plain_middle_pan_one_to_one_and_paint_nothing() {
         let marks = painted(&harness);
         let brush = harness.state().session.tool.brush.clone();
         let before = harness.state().ui.uv_view;
+        let points_per_texel = crate::uv_view_on_screen(&harness).zoom;
         drag(&mut harness, PointerButton::Middle, modifiers, start(view), vec2(100.0, -40.0));
         assert_eq!(harness.state().session.tool.brush, brush, "{modifiers:?}: the brush is left alone");
         let after = harness.state().ui.uv_view;
 
         // The document follows the pointer, so the centre moves the other way
-        let moved = vec2(-(after.center[0] - before.center[0]) as f32, -(after.center[1] - before.center[1]) as f32) * before.zoom as f32;
+        let moved = vec2(-(after.center[0] - before.center[0]) as f32, -(after.center[1] - before.center[1]) as f32) * points_per_texel as f32;
         assert!((moved - vec2(100.0, -40.0)).length() < 1.5, "{modifiers:?}: moved {moved:?}");
         assert_eq!((after.rotation, after.zoom, painted(&harness)), (before.rotation, before.zoom, marks), "{modifiers:?}: only a pan");
     }

@@ -46,9 +46,9 @@ fn engine_marker(harness: &Harness<'_, TextureCraftApp>) -> [f32; 2] {
     [uv.x, uv.y]
 }
 
-/// Screen points per unit of texture coordinate in the 2D view as it is saved now (it is not turned in these tests).
+/// Screen points per unit of texture coordinate in the 2D view as it is drawn now (it is not turned in these tests).
 fn points_per_uv(harness: &Harness<'_, TextureCraftApp>) -> f32 {
-    (harness.state().ui.uv_view.zoom * f64::from(ATLAS)) as f32
+    (crate::uv_view_on_screen(harness).zoom * f64::from(ATLAS)) as f32
 }
 
 #[test]
