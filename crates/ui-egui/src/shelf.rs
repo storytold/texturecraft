@@ -255,6 +255,15 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
             .collect()
     };
 
+    // Hiding non-applicable folders, Filter by path lists only the folders of the assets the search, the type and the
+    // favorites keep, in any folder
+    let hiding = app.ui.shelf_panes.filter_by_path && app.ui.shelf_panes.hide_non_applicable;
+    let mut applicable = if hiding {
+        crate::shelf_folders::paths(matching.iter().map(|(entry, _)| entry).filter(|entry| crate::shelf_tabs::shows(query.tab, entry.tab())))
+    } else {
+        Vec::new()
+    };
+
     // All libraries includes every result without constructing an asset path
     if !folder.is_empty() {
         matching.retain(|(entry, _)| entry.in_folder(&folder));
@@ -269,7 +278,11 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
         if in_user_library && let Some(count) = TABS.iter().position(|(shown, _, _)| *shown == tab).and_then(|position| counts.get_mut(position)) {
             *count += saved;
         }
+        if hiding && !favorites_only && saved > 0 && crate::shelf_tabs::shows(query.tab, tab) {
+            applicable.push(vec![crate::shelf_entry::USER.to_string()]);
+        }
     }
+    let pane_folders: &[Vec<String>] = if hiding { &applicable } else { &paths };
 
     // PLAN: assumed `shelf_tabs::shows(tab: usize, kind: Tab) -> bool` stays (as.A6 lists it as replaced; the rule "no type picked shows every type" lives there)
     let tab = query.tab;
@@ -301,8 +314,7 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
             crate::shelf_folders::breadcrumb(ui, &paths, &mut query.path);
             let _ = TextField::search(tr("Search"), Bind::bound(&mut query.filter)).show(ui);
             crate::shelf_tabs::row(ui, &mut query.tab, &counts);
-            // PLAN: as.A6's `shelf_panes::show` takes one folder list; the folders with results under the picked type (shelf.rs old :291-296) have no parameter, assets-w5 owns that
-            crate::shelf_panes::show(app, ui, query, &paths, |app, ui, _| grid(app, ui, &input));
+            crate::shelf_panes::show(app, ui, query, pane_folders, |app, ui, _| grid(app, ui, &input));
         });
 }
 
