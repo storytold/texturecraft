@@ -26,17 +26,21 @@ fn press(harness: &mut Harness<'_, TextureCraftApp>, key: Key) {
     harness.run_steps(3);
 }
 
-/// The labels and bounds of the rows the list shows as selected
-fn current_rows(harness: &Harness<'_, TextureCraftApp>) -> Vec<(String, Rect)> {
+/// The labels, shown bounds and selection of the History rows
+fn history_rows(harness: &Harness<'_, TextureCraftApp>) -> Vec<(String, Rect, bool)> {
     let session = &harness.state().session;
     let undone = session.redo_labels().into_iter().map(|label| format!("{label} (undone)"));
     let names: Vec<String> = session.history_labels().into_iter().chain(undone).chain(["Project opened".to_owned()]).collect();
     harness
         .get_all_by_role(egui::accesskit::Role::ListItem)
-        .filter(|node| node.accesskit_node().is_selected() == Some(true))
-        .filter_map(|node| Some((node.accesskit_node().label()?, node.rect())))
-        .filter(|(name, _)| names.contains(name))
+        .filter_map(|node| Some((node.accesskit_node().label()?, node.rect(), node.accesskit_node().is_selected() == Some(true))))
+        .filter(|(name, _, _)| names.contains(name))
         .collect()
+}
+
+/// The labels and shown bounds of the rows the list shows as selected
+fn current_rows(harness: &Harness<'_, TextureCraftApp>) -> Vec<(String, Rect)> {
+    history_rows(harness).into_iter().filter(|(_, _, selected)| *selected).map(|(name, rect, _)| (name, rect)).collect()
 }
 
 /// Three document rows provide an intermediate target that detects both short and excessive jumps
@@ -223,11 +227,16 @@ fn long_session(steps: usize) -> Session {
     session
 }
 
-/// Whether the entire current row named `name` is within the History list's viewport
+/// Whether the entire current row named `name` is within the History list's viewport. A row's bounds are the part
+/// of it in view (a row scrolled away keeps bounds of no height on the view's edge), so a whole row is as tall as
+/// the tallest History row shown.
 fn current_shown(harness: &Harness<'_, TextureCraftApp>, name: &str) -> bool {
     let viewport = harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect();
+    let whole = history_rows(harness).iter().map(|(_, row, _)| row.height()).fold(0.0, f32::max);
 
-    current_rows(harness).iter().any(|(label, row)| label == name && viewport.top() <= row.top() && row.bottom() <= viewport.bottom())
+    current_rows(harness)
+        .iter()
+        .any(|(label, row)| label == name && row.height() > 0.0 && row.height() >= whole && viewport.top() <= row.top() && row.bottom() <= viewport.bottom())
 }
 
 /// Scroll the History list back to its first rows with the mouse wheel
