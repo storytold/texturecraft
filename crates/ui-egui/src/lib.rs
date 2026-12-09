@@ -1755,6 +1755,12 @@ impl eframe::App for TextureCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.framework_files.pump(Some(&*frame));
 
+        // A running export writes its next texture set once per frame, in the pass that is kept, after the window
+        // has handled a Cancel or a close
+        if !ctx.will_discard() {
+            export_window::step(self, &ctx);
+        }
+
         let end_ms = now_ms();
         let ui_frame_ms = (end_ms - ui_start_ms) as f32;
         self.ui_ms = if self.ui_ms == 0.0 { ui_frame_ms } else { self.ui_ms * FRAME_AVERAGE_KEEP + ui_frame_ms * (1.0 - FRAME_AVERAGE_KEEP) };
