@@ -44,11 +44,6 @@ pub(crate) fn anchor_properties(app: &mut TextureCraftApp, ui: &mut Ui, anchor: 
     Section::fixed(tr("Anchor point")).id_salt(("anchor_properties", anchor.0)).show(ui, |ui, _| {
         Field::new(tr("Anchor point name")).show(ui, |ui, _| {
             let out = TextField::with_codec(tr("Anchor point name"), Bind::given(name.to_owned()), AnchorName).id_salt(("anchor_name", anchor.0)).show(ui);
-            eprintln!(
-                "DIAG the_name_field_renames_on_enter_escape_keeps_it_and_a_blank_name_is_refused: anchor {} committed {:?}",
-                anchor.0,
-                out.events.committed()
-            );
             // Enter or a blur ends the typing in one `Set`; a gesture that ran over passes ends in a `Commit`
             if let Some(after) = out.events.committed()
                 && after != name

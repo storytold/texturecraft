@@ -167,16 +167,14 @@ fn slot_reading<'a>(harness: &'a Harness<'_, TextureCraftApp>, value: &str) -> e
 }
 
 fn diag_dropdowns(harness: &Harness<'_, TextureCraftApp>, test: &str) {
+    let mentions = |text: Option<String>| text.is_some_and(|text| text.contains("Empty") || text.contains("Micro"));
     let found: Vec<_> = harness
-        .query_all_by_label("Random")
-        .chain(harness.query_all_by_label("Empty"))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.rect()))
+        .query_all(egui_kittest::kittest::by().predicate(move |node| {
+            mentions(node.label()) || mentions(node.value()) || mentions(node.description())
+        }))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.rect()))
         .collect();
-    let combos: Vec<_> = harness
-        .query_all_by_role(Role::ComboBox)
-        .map(|node| (node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.rect()))
-        .collect();
-    eprintln!("DIAG {test}: named Random or Empty {found:?} combo boxes {combos:?}");
+    eprintln!("DIAG {test}: nodes naming Empty or Micro {found:?}");
 }
 
 /// How many nodes carry `label`
@@ -235,8 +233,8 @@ fn a_section_control_moves_an_earlier_generator_onto_the_section_controls() {
 enum Flip {
     /// The switch, check box or segment named so
     Toggle(&'static str),
-    /// The dropdown showing the first, set to the option named the second
-    Choose(&'static str, &'static str),
+    /// The segment named so, in a row of segments
+    Segment(&'static str),
 }
 
 /// Turns the live toggle named `label`: the node that has an on or off state, not a caption of the same name
@@ -256,17 +254,10 @@ fn toggle(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     click_at(harness, at);
 }
 
-/// Opens the dropdown named or showing `select` and picks its option `option`
-fn choose(harness: &mut Harness<'_, TextureCraftApp>, select: &str, option: &str) {
-    diag_dropdowns(harness, "rows_follow_their_switches");
-    let rect = harness
-        .get_all_by_role(Role::ComboBox)
-        .find(|node| node.accesskit_node().label().as_deref() == Some(select) || node.value().as_deref() == Some(select))
-        .expect("the dropdown")
-        .rect();
-    click_at(harness, rect.center());
-    harness.get_by_role_and_label(Role::ListBoxOption, option).click();
-    harness.run_steps(3);
+/// Picks the segment named `label`
+fn pick_segment(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    let at = harness.get_by_role_and_label(Role::RadioButton, label).rect().center();
+    click_at(harness, at);
 }
 
 /// The rows a switch adds show once it is turned, the ones it takes away go, and rows of another kind or setting stay out
@@ -288,7 +279,7 @@ fn rows_follow_their_switches() {
         // Random checker colours have no colour to pick; the borders keep theirs
         (json!({"generator": "uvChecker"}), Flip::Toggle("Random"), &[], &["UV Borders Color"], &["Checker Color"], &[]),
         // A custom gradient shows its stops
-        (json!({"generator": "uvRandomColor"}), Flip::Choose("Random", "Custom Gradient"), &["Color 1", "Color 2"], &[], &[], &[]),
+        (json!({"generator": "uvRandomColor"}), Flip::Segment("Custom Gradient"), &["Color 1", "Color 2"], &[], &[], &[]),
     ];
     for (added, flip, appear, shown, gone, absent) in rows {
         let (mut harness, _) = harness_with(added.clone());
@@ -301,7 +292,7 @@ fn rows_follow_their_switches() {
 
         match flip {
             Flip::Toggle(label) => toggle(&mut harness, label),
-            Flip::Choose(select, option) => choose(&mut harness, select, option),
+            Flip::Segment(label) => pick_segment(&mut harness, label),
         }
 
         for label in appear.iter().chain(shown) {
