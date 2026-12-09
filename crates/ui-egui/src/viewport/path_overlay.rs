@@ -745,7 +745,7 @@ fn draw_curve(draw: &Draw<'_>, curve: &ScreenCurve, color: StyleColor) {
 
 /// The id the overlay of the view `uv` is shown under
 fn overlay_id(uv: bool) -> egui::Id {
-    egui::Id::new(("texturecraft.path_overlay", uv))
+    egui::Id::unique(("texturecraft.path_overlay", uv))
 }
 
 /// Shows the Path tool's parts on the canvas whose body `ui` is, which `view` maps, and applies what a press or a

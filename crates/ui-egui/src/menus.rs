@@ -521,7 +521,7 @@ pub(crate) fn sync(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.session.tool.tool.id().hash(&mut hasher);
     }
     let key = hasher.finish();
-    let key_id = egui::Id::new("menus.model_key");
+    let key_id = egui::Id::unique("menus.model_key");
     if ctx.data(|data| data.get_temp::<u64>(key_id)) != Some(key) {
         let model = model(app);
         app.menu_bar.edit(|current| *current = model);

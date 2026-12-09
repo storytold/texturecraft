@@ -483,7 +483,7 @@ pub(crate) mod tests {
         let (mut release, _hold) = held(1, 1);
         let ctx = Context::default();
         let canvas = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
-        let canvas_id = egui::Id::new("a viewport canvas");
+        let canvas_id = egui::Id::unique("a viewport canvas");
         let mut output = ctx.run_ui(Default::default(), |ui| {
             let _ = ui.interact(canvas, canvas_id, egui::Sense::click_and_drag());
         });

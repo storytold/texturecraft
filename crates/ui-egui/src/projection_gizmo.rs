@@ -39,7 +39,7 @@ fn grab_index<Grab: Hash>(grab: Grab) -> u64 {
 
 /// The id the gizmo's handles are shown under: one 3D view shows one gizmo, so one id serves both kinds
 fn handles_id() -> egui::Id {
-    egui::Id::new("texturecraft.projection_gizmo.handles")
+    egui::Id::unique("texturecraft.projection_gizmo.handles")
 }
 
 /// One pointer step of a drag on a handle

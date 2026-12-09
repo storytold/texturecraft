@@ -42,7 +42,7 @@ pub(crate) enum Windowing {
 
 /// The context slot the installed [`Windowing`] is kept under.
 fn windowing_id() -> egui::Id {
-    egui::Id::new("texturecraft.windowing")
+    egui::Id::unique("texturecraft.windowing")
 }
 
 /// The window system the runtime was installed with on `ctx`; [`Windowing::None`] before any install.

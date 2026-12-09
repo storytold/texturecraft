@@ -55,7 +55,7 @@ struct Tracked<T> {
 
 /// The temp-memory key of gesture `id`'s record
 fn key(id: GestureId) -> Id {
-    Id::new("edit_merge gesture").with(id)
+    Id::unique("edit_merge gesture").with(id)
 }
 
 /// Each value `events` apply, in event order, with the command's `merge` flag: `false` opens an undo step, `true`

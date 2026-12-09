@@ -31,7 +31,7 @@ const READ_ONLY: &str = crate::i18n::n_("Built-in templates are read-only: dupli
 
 /// The Presets list's id: the same in every pass and from a command, which has no `Ui` to salt with.
 pub(super) fn list_id() -> egui::Id {
-    egui::Id::new(LIST_ID)
+    egui::Id::unique(LIST_ID)
 }
 
 /// The Presets column: Duplicate, "−" and "+" with the template file menu in the header, the templates under it. A
