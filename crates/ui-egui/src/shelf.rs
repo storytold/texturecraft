@@ -284,6 +284,13 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
     entries.sort_by_cached_key(|(entry, rank)| (rank.unwrap_or(usize::MAX), entry.label().to_lowercase()));
 
     let input = GridInput { entries: &entries, matcher: matcher.as_ref(), filter: query.filter.clone(), saved, show_user_brushes };
+    eprintln!(
+        "DIAG the_search_narrows_the_picked_type_and_greys_types_without_matches: shelf shown in {:?} clip {:?}, tab {tab}, filter {:?}, {} entries",
+        ui.max_rect(),
+        ui.clip_rect(),
+        query.filter,
+        entries.len()
+    );
 
     // The footer and the body both edit the app and the query, one after the other
     let state = RefCell::new((app, query));

@@ -1,7 +1,7 @@
 //! Properties of an anchor point: its name, typed in place, and the References band with what reads it (a click selects that)
 
 use craft::behavior::codec::{Codec, NotAValue};
-use craft::behavior::{EditEvent, IconId};
+use craft::behavior::IconId;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::form::Field;
@@ -44,12 +44,12 @@ pub(crate) fn anchor_properties(app: &mut TextureCraftApp, ui: &mut Ui, anchor: 
     Section::fixed(tr("Anchor point")).id_salt(("anchor_properties", anchor.0)).show(ui, |ui, _| {
         Field::new(tr("Anchor point name")).show(ui, |ui, _| {
             let out = TextField::with_codec(tr("Anchor point name"), Bind::given(name.to_owned()), AnchorName).id_salt(("anchor_name", anchor.0)).show(ui);
-            for event in out.events.iter() {
-                if let EditEvent::Commit { after, .. } = event
-                    && after != name
-                {
-                    app.run("effect.set", json!({"effect": anchor.0, "name": after}));
-                }
+            eprintln!("DIAG the_name_field_renames_on_enter_escape_keeps_it_and_a_blank_name_is_refused: anchor {} committed {:?}", anchor.0, out.events.committed());
+            // Enter or a blur ends the typing in one `Set`; a gesture that ran over passes ends in a `Commit`
+            if let Some(after) = out.events.committed()
+                && after != name
+            {
+                app.run("effect.set", json!({"effect": anchor.0, "name": after}));
             }
         });
     });
@@ -64,7 +64,12 @@ pub(crate) fn anchor_properties(app: &mut TextureCraftApp, ui: &mut Ui, anchor: 
         .show(ui, |ui, _| {
             // The rows are few and each is its own press target, so they are shown in turn
             for reference in &references {
-                let row = ListRow::new(reference.name.clone()).icon(IconSpec::svg(reference.icon.clone())).trailing(tr(reference.kind));
+                // The kind is drawn at the trailing end, so the name a screen reader reads ends with it too
+                let kind = tr(reference.kind);
+                let row = ListRow::new(reference.name.clone())
+                    .accessible_name(format!("{} {kind}", reference.name))
+                    .icon(IconSpec::svg(reference.icon.clone()))
+                    .trailing(kind);
                 if row.show(ui).response.clicked() {
                     let target = reference.effect.map_or_else(|| json!("content"), |effect| json!(effect.0));
                     app.run("layer.select", json!({"layer": reference.layer.0, "target": target}));
