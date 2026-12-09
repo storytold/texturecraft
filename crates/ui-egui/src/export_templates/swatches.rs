@@ -226,7 +226,17 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
 fn extras_menu(ui: &mut Ui, map: &MapSpec, target: ChannelTarget) -> Option<Action> {
     let mut asked = None;
     let on = inverted(map, target);
-    if MenuItem::new(tr("Invert")).check(on).tooltip(tr("Write 1 minus the value in this channel")).show(ui).ran {
+    let invert_ran = MenuItem::new(tr("Invert")).check(on).tooltip(tr("Write 1 minus the value in this channel")).show(ui).ran;
+    if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_released())
+        && std::thread::current().name().is_some_and(|name| name.contains("invert_toggle_changes_the_saved_template"))
+    {
+        eprintln!(
+            "DIAG invert_toggle_changes_the_saved_template: extras menu ran with a press or release at {:?}, invert ran {invert_ran}, frame {}",
+            ui.input(|input| input.pointer.interact_pos()),
+            ui.ctx().cumulative_frame_nr()
+        );
+    }
+    if invert_ran {
         asked = Some(Action::Invert(target));
     }
     Divider::horizontal().show(ui);
