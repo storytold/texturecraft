@@ -251,6 +251,9 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     match output.picked.and_then(|at| actions.get(at)).map(|(action, _)| *action) {
         Some(FooterAction::Export) => {
             start_export(app);
+            if let Some(job) = app.ui.export.job.as_mut() {
+                job.frame = ui.ctx().cumulative_frame_nr();
+            }
             ui.ctx().request_repaint();
         }
         Some(FooterAction::CancelExport) => app.ui.export.job = None,

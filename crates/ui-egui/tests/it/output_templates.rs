@@ -94,10 +94,21 @@ fn files(h: &Harness<'_, TextureCraftApp>) -> Vec<String> {
     h.state().session.export_preset("Mine").unwrap().maps.iter().map(|map| map.file.clone()).collect()
 }
 
-/// The Presets section's menu button. The Presets list is the first section in the dialog, so its header menu is the first
-/// button of the framework's section-menu name in the tree.
+/// The Presets section's header menu button, named after the section.
 fn presets_menu<'h>(h: &'h Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'h> {
-    h.get_all_by_role_and_label(egui::Role::Button, "More actions").next().unwrap_or_else(|| panic!("no Presets menu button"))
+    h.get_by_role_and_label(egui::Role::Button, "Presets menu")
+}
+
+/// Prints what a rename left behind: the text fields, the focus, the selected template and its draft
+fn diag_rename(h: &Harness<'_, TextureCraftApp>, test: &str, at: &str) {
+    eprintln!(
+        "DIAG {test}: {at}: fields={:?} focused={:?} preset={} draft={} ask={:?}",
+        h.query_all_by_role(egui::Role::TextInput).map(|field| (field.accesskit_node().label(), field.value())).collect::<Vec<_>>(),
+        h.ctx.memory(|memory| memory.focused()),
+        h.state().ui.export.preset,
+        h.state().ui.export.draft.is_some(),
+        h.state().ui.export.ask.is_some()
+    );
 }
 
 /// Answer the file pick that is waiting with `path`
@@ -140,6 +151,7 @@ fn the_right_click_menu_renames_and_removes_user_templates_only() {
     }
     assert!(field_with(&h, "Mine").is_none(), "no editor before Rename");
     click(&mut h, "Rename");
+    diag_rename(&h, "the_right_click_menu_renames_and_removes_user_templates_only", "after Rename");
 
     assert!(field_with(&h, "Mine").is_some(), "Rename opens the row's editor on the template's name");
     press(&mut h, Key::Escape);
@@ -173,7 +185,9 @@ fn f2_renames_the_selected_template_and_leaves_the_views_alone() {
     assert!(field_with(&h, "Unreal Engine (Packed)").is_none());
 
     select_preset(&mut h, "Mine");
+    diag_rename(&h, "f2_renames_the_selected_template_and_leaves_the_views_alone", "before F2");
     press(&mut h, Key::F2);
+    diag_rename(&h, "f2_renames_the_selected_template_and_leaves_the_views_alone", "after F2");
 
     assert!(field_with(&h, "Mine").is_some(), "F2 opens the rename editor of the selected user template");
     assert_eq!(h.state().ui.layout, layout, "F2 does not switch to the 3D view here");
@@ -198,6 +212,7 @@ fn texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one() {
 
     // F2, a new name in the row's editor, Enter
     press(&mut h, Key::F2);
+    diag_rename(&h, "texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one", "after F2");
     field_with(&h, "Mine").unwrap_or_else(|| panic!("no rename editor")).set_text_value_accesskit("Yours");
     h.run_steps(2);
     press(&mut h, Key::Enter);
@@ -351,8 +366,20 @@ fn a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use() {
         "channel": serde_json::to_value(Dest::G).unwrap(),
         "source": serde_json::to_value(&source).unwrap(),
     });
-    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
-    h.run_steps(4);
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
+    eprintln!(
+        "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: reply={reply} pending={} draft={}",
+        h.state().ui.export.pending_drop.is_some(),
+        h.state().ui.export.draft.is_some()
+    );
+    h.run_steps(1);
+    eprintln!(
+        "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: one step: pending={} tab={} channel options={:?}",
+        h.state().ui.export.pending_drop.is_some(),
+        h.state().ui.export.tab,
+        h.query_all_by_label_contains("channel").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
+    h.run_steps(3);
 
     assert!(h.state().ui.export.pending_drop.is_some(), "the drop waits for a pick");
     assert_eq!(h.state().session.export_preset("Mine").unwrap(), before, "the drop alone assigns nothing");
@@ -421,8 +448,13 @@ fn escape_closes_the_drop_question_without_assigning() {
         "channel": serde_json::to_value(Dest::L).unwrap(),
         "source": serde_json::to_value(&source).unwrap(),
     });
-    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
     h.run_steps(4);
+    eprintln!(
+        "DIAG escape_closes_the_drop_question_without_assigning: reply={reply} pending={} which={:?}",
+        h.state().ui.export.pending_drop.is_some(),
+        h.query_all_by_label_contains("Which part").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
     let question = "Which part of Metallic?";
     assert!(h.query_all_by_label(question).next().is_some(), "the drop asks which part to read");
 

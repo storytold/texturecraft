@@ -72,11 +72,18 @@ pub(crate) fn logic(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
 /// Writes the next texture set of a running export, once per frame after the panels have handled
 /// their input, so a Cancel or a close in this frame stops the export before another set is
-/// written. It runs outside the frame's passes, so a second pass writes no second texture set.
+/// written. The frame that started the export writes nothing, and a second pass of a frame writes
+/// no second texture set.
 pub(crate) fn step(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if app.ui.export.job.is_none() || !app.ui.windows.export {
+    if !app.ui.windows.export {
         return;
     }
+    let frame = ctx.cumulative_frame_nr();
+    let Some(job) = app.ui.export.job.as_mut() else { return };
+    if job.frame == frame {
+        return;
+    }
+    job.frame = frame;
     export_step(app);
 
     // The bar sits in the footer, away from the focus: each written set is announced

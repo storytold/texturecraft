@@ -131,8 +131,8 @@ fn opencolorio_can_be_looked_at_but_changes_nothing() {
     h.get_by_label("OpenColorIO").click();
     h.run_steps(3);
 
-    assert!(h.query_by_label("Bitmap import color space defaults").is_some());
-    assert!(h.query_by_label("Export color spaces").is_some());
+    assert!(h.query_by_role_and_label(Role::Heading, "Bitmap import color space defaults").is_some());
+    assert!(h.query_by_role_and_label(Role::Heading, "Export color spaces").is_some());
 
     click(&mut h, Role::Button, "OK");
 
@@ -421,7 +421,10 @@ fn the_normal_map_format_changes_on_ok_and_shows_in_the_texture_set_panel() {
     h.run_steps(3);
 
     // The panel's dropdown shows the project's format (the project window is closed by now)
-    assert!(h.query_all_by_role_and_label(Role::ComboBox, "DirectX").next().is_some(), "the Texture Set Settings panel shows the project's format");
+    assert!(
+        h.query_all_by_role_and_label(Role::ComboBox, "Normal map format").any(|combo| combo.accesskit_node().value().as_deref() == Some("DirectX")),
+        "the Texture Set Settings panel shows the project's format"
+    );
 
     // One undo step puts it back
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
