@@ -45,6 +45,12 @@ fn toggle_invert(h: &mut Harness<'_, TextureCraftApp>, swatch: &str) {
     let invert = h.get_all_by_label("Invert").min_by(|a, b| a.rect().center().distance(at).total_cmp(&b.rect().center().distance(at))).unwrap();
     invert.click();
     h.run_steps(4);
+    eprintln!(
+        "DIAG invert_toggle_changes_the_saved_template: after click draft inverted={:?} menu open={} preset={}",
+        h.state().ui.export.draft.as_ref().map(|draft| draft.maps[0].inverted.clone()),
+        h.query_all_by_label("Channel options").next().is_some(),
+        h.state().ui.export.preset
+    );
 }
 
 fn template() -> ExportPreset {

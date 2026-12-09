@@ -108,6 +108,7 @@ pub(super) fn strip(
             }
             Action::Split(showed_split) => edit.changed |= split_or_collapse(map, split, showed_split),
             Action::Invert(target) => {
+                eprintln!("DIAG invert_toggle_changes_the_saved_template: Invert ran on {target:?} of map {index}");
                 let on = inverted(map, target);
                 map.inverted.retain(|dest| !target.dests().contains(dest));
                 if !on {
