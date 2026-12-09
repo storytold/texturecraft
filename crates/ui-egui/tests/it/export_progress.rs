@@ -439,7 +439,9 @@ fn open_output_directory_makes_a_missing_folder_first() {
     h.run_steps(4);
     eprintln!(
         "DIAG open_output_directory_makes_a_missing_folder_first: nodes={:?} enabled={}",
-        h.query_all_by_label("Open output directory").map(|n| format!("{:?} disabled={}", n.accesskit_node().role(), n.accesskit_node().is_disabled())).collect::<Vec<_>>(),
+        h.query_all_by_label("Open output directory")
+            .map(|n| format!("{:?} disabled={}", n.accesskit_node().role(), n.accesskit_node().is_disabled()))
+            .collect::<Vec<_>>(),
         texturecraft_ui_egui::menus::enabled(h.state(), "ui.export.openOutputDirectory")
     );
     h.get_all_by_label("Open output directory").last().expect("the List tab's Open output directory").click();

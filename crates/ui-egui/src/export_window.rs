@@ -32,8 +32,8 @@ mod set_page;
 mod tree_file;
 
 pub(crate) use choices::{depth_label, depth_options, has_width, padding_label, template_groups};
-pub(crate) use job::{logic, step};
 use job::{export_selection, start_export};
+pub(crate) use job::{logic, step};
 use params::largest_set;
 pub(crate) use params::{export_params, set_params};
 

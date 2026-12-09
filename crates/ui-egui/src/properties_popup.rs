@@ -1,10 +1,10 @@
 //! The Properties panel's contents in a popup at the cursor: a right click in the 3D or 2D view opens it
 
 use craft::behavior::overlay::MinWidth;
+use craft::ui::canvas::{ContextRequest, ContextSource};
 use craft::ui::contract::ShowContainer as _;
 use craft::ui::contract::overlay::{Dismiss, Outside, OverlayFit, ViewportShare};
 use craft::ui::contract::{Bind, PastEnd};
-use craft::ui::canvas::{ContextRequest, ContextSource};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
 use egui::{Pos2, Rect, Ui};

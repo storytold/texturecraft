@@ -272,14 +272,20 @@ fn alt_up_and_down_move_the_selected_effect() {
     eprintln!(
         "DIAG alt_up_and_down_move_the_selected_effect: before target {:?}, focused {:?}",
         harness.state().session.target,
-        harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+        harness
+            .query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused()))
+            .map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
+            .collect::<Vec<_>>()
     );
     press(&mut harness, egui::Key::ArrowUp);
     eprintln!(
         "DIAG alt_up_and_down_move_the_selected_effect: after target {:?}, history {:?}, focused {:?}",
         harness.state().session.target,
         harness.state().session.history_labels().last(),
-        harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+        harness
+            .query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused()))
+            .map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
+            .collect::<Vec<_>>()
     );
     assert_eq!(order(&harness), [b, a, c], "Alt+Up moves the selected effect one place up");
     press(&mut harness, egui::Key::ArrowUp);
