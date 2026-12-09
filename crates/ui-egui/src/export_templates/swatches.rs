@@ -193,7 +193,7 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
             tip(ui, shown, &tooltip, inverted);
         });
 
-        let _ = Menu::new(tr("Channel")).id_salt(("export_swatch_menu", slot)).opened_by(&well.response, Trigger::Click).show(ui, |ui, _| {
+        let channel_menu = Menu::new(tr("Channel")).id_salt(("export_swatch_menu", slot)).opened_by(&well.response, Trigger::Click).show(ui, |ui, _| {
             if MenuItem::new(tr("Clear channel")).show(ui).ran {
                 actions.push(Action::Clear(target));
             }
@@ -208,6 +208,21 @@ fn swatch(ui: &mut Ui, shown: &SwatchCx<'_, '_>, run: &mut StripRun) {
                 }
             }
         });
+        if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_released())
+            && std::thread::current().name().is_some_and(|name| name.contains("invert_toggle_changes_the_saved_template"))
+        {
+            eprintln!(
+                "DIAG invert_toggle_changes_the_saved_template: swatch {slot} press/release secondary down {} released {}: contract clicked {} egui clicked {} secondary clicked {} pressed {} channel menu rect {:?} closed {:?}",
+                ui.input(|input| input.pointer.button_pressed(egui::PointerButton::Secondary)),
+                ui.input(|input| input.pointer.button_released(egui::PointerButton::Secondary)),
+                craft::ui::contract::clicked(&well.response),
+                well.response.clicked(),
+                well.response.secondary_clicked(),
+                craft::ui::contract::pressed(&well.response),
+                channel_menu.output.response.rect,
+                channel_menu.output.closed
+            );
+        }
 
         let _ = Menu::context(tr("Channel options"), &well.response).id_salt(("export_swatch_extras", slot)).show(ui, |ui, _| {
             if let Some(asked) = extras_menu(ui, map, target) {
