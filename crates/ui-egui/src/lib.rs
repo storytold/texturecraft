@@ -1092,6 +1092,7 @@ impl TextureCraftApp {
                     running.finished.resolution = map.resolution;
                     running.finished.maps.insert(map.map, map.data.clone());
                     self.session.bake_log.map_baked(set_index, map.map);
+                    baking_log::follow(self);
                     self.session.bake_preview_map(set_index, map);
                     return;
                 }
@@ -1142,6 +1143,7 @@ impl TextureCraftApp {
 
         self.session.bake_preview_set_current(set_index);
         self.session.bake_log.set_started(set_index);
+        baking_log::follow(self);
         let task = match (rebake, only) {
             (Some((map, true)), _) => self.session.bake_painted_task(set_index, map),
             (Some((map, false)), _) => self.session.bake_task_for(set_index, &self.session.auto_rebake_maps(set_index, map)),

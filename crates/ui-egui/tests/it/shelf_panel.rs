@@ -112,6 +112,22 @@ fn the_breadcrumb_level_menus_pick_a_library_then_a_folder() {
 }
 
 #[test]
+fn the_thumbnail_size_menu_switches_to_the_list() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    let material = plain_materials()[0].label;
+    let tile = harness.get_by_label(material).rect();
+
+    button(&harness, "Thumbnail size").click();
+    harness.run_steps(2);
+    harness.get_all_by_label("List").last().unwrap().click();
+    harness.run_steps(3);
+
+    assert_eq!(harness.state().ui.shelf_view, texturecraft_ui_egui::shelf_view::ShelfView::List);
+    let row = harness.get_by_label(material).rect();
+    assert!(row.width() > tile.width(), "a list row spans the grid, wider than the tile it replaces");
+}
+
+#[test]
 fn a_saved_search_restores_its_query() {
     let mut harness = shelf(REFERENCE_WINDOW);
     button(&harness, "Saved searches").click();

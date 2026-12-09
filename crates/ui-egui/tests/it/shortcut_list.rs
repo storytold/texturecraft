@@ -115,6 +115,21 @@ fn a_key_listed_for_a_missing_function_is_reported_as_shared() {
 }
 
 #[test]
+fn a_shortcut_shared_with_another_command_is_marked_in_the_dialog() {
+    let mut h = harness();
+    // Undo's default key
+    h.state_mut().ui.keymap.insert("file.save".into(), "Ctrl+Z".into());
+    open_shortcuts_dialog(&mut h);
+    search(&mut h, "Save project");
+
+    let marked = |h: &Harness<'static, TextureCraftApp>| {
+        h.query_all_by(|node| node.label().is_some_and(|label| label.contains("Save project")))
+            .any(|node| node.accesskit_node().description().is_some_and(|text| text.contains("Shares a shortcut")))
+    };
+    assert!(marked(&h), "Save project's row says it shares Undo's key");
+}
+
+#[test]
 fn recording_shift_escape_warns_that_the_key_is_reserved() {
     let mut h = harness();
     open_shortcuts_dialog(&mut h);

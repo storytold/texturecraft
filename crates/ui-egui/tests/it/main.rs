@@ -91,6 +91,7 @@ mod properties_popup;
 mod properties_scroll;
 mod rail;
 mod rename_anchor;
+mod render_placeholder;
 mod reset_ui;
 mod resources_updater;
 mod sample_project;

@@ -44,6 +44,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         // A run that settled no space or tool pass (a measuring run) leaves the app alone
         let (Some(space), Some(pass)) = (canvas_space(&body.env), tool_pass(&body.env)) else { return };
 
+        // Until the render has a first image the view says it is starting, under the furniture and its render card
+        if let Some(frame) = &render {
+            space.paint_overlay(ui, |draw, _| crate::render_mode::placeholder(frame, draw, rect));
+        }
+
         // The move pad's pass has no canvas of its own: it places its gizmo through the space shown here
         app.scene_space = Some(space);
 
