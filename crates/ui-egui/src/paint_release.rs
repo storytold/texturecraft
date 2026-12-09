@@ -827,6 +827,14 @@ pub(crate) mod tests {
         harness.run_steps(4);
         harness.get_by_label("Shortcuts").click();
         harness.run_steps(3);
+        for node in harness.query_all_by(|node| node.label().is_some_and(|label| label.contains("Shortcut"))) {
+            eprintln!(
+                "DIAG a_shortcut_blocked_by_key_capture_is_not_run_behind_the_release: {:?} {:?} at {:?}",
+                node.accesskit_node().role(),
+                node.accesskit_node().label(),
+                node.rect()
+            );
+        }
         harness.get_by_role_and_label(egui::Role::Button, "Edit Shortcuts...").click();
         harness.run_steps(4);
         let records = |label: &str| label.starts_with("Add a shortcut to ") || label.starts_with("Replace ");

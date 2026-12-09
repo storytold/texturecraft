@@ -973,6 +973,9 @@ mod tests {
             harness.state().notices.shown(),
         );
 
+        for tab in egui_kittest::kittest::Queryable::get_all_by_role(&harness, egui::Role::Tab) {
+            eprintln!("DIAG a_waiting_eyedropper_keeps_a_2d_view_click_from_painting: tab {:?} at {:?}", tab.accesskit_node().label(), tab.rect());
+        }
         assert_eq!(harness.state().session.undo_label(), Some("Polygon fill"), "without a pick the same click paints");
     }
 

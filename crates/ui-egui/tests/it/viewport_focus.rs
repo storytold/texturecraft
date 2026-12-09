@@ -68,7 +68,14 @@ fn every_drawn_view_holds_the_focus_and_toggles_the_ui_with_and_without_a_projec
                         focus(&mut h, view);
                     }
                     for shown_next in [false, true] {
+                        let id = |h: &AppHarness| h.query_by_role_and_label(Role::Canvas, view).map(|node| node.accesskit_node().id());
+                        let before = id(&h);
                         press(&mut h, Modifiers::NONE, Key::Tab);
+                        eprintln!(
+                            "DIAG every_drawn_view_holds_the_focus_and_toggles_the_ui_with_and_without_a_project: {view} project {project} focused {focus_view} canvas id {before:?} -> {:?}, hidden {}",
+                            id(&h),
+                            hidden(&h)
+                        );
                         assert_eq!(hidden(&h), !shown_next, "{view}, project {project}, focused {focus_view}");
                         if focus_view {
                             assert!(view_focused(&h, view), "{view} keeps the focus, project {project}");
@@ -85,7 +92,11 @@ fn shortcuts_run_with_a_view_focused() {
     for view in [VIEW_3D, VIEW_2D] {
         let mut h = harness(sample(), ViewLayout::Split);
         let name = h.state().session.doc.project.layers[&h.state().session.selected_layer().unwrap()].name.clone();
-        let row = h.get_by_label(&name).rect().center();
+        // The row and its name both carry the layer's name; either point is over the Layers panel
+        for node in h.get_all_by_label(&name) {
+            eprintln!("DIAG shortcuts_run_with_a_view_focused: {:?} {:?} at {:?}", node.accesskit_node().role(), node.accesskit_node().label(), node.rect());
+        }
+        let row = h.get_all_by_label(&name).next().expect("the selected layer's row").rect().center();
         focus(&mut h, view);
         let layers = |h: &AppHarness| h.state().session.doc.project.layers.len();
         let before = layers(&h);
