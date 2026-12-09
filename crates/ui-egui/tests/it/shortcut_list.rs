@@ -29,7 +29,8 @@ fn open_settings(h: &mut Harness<'static, TextureCraftApp>) {
 /// Settings ▸ Shortcuts ▸ Edit Shortcuts…: the shortcuts dialog over the Settings window.
 fn open_shortcuts_dialog(h: &mut Harness<'static, TextureCraftApp>) {
     open_settings(h);
-    h.get_by_role_and_label(Role::Tab, "Shortcuts").click();
+    // The Settings pages are the rows of its section list
+    h.get_by_role_and_label(Role::ListItem, "Shortcuts").click();
     h.run_steps(4);
     h.get_by_role_and_label(Role::Button, "Edit Shortcuts...").click();
     h.run_steps(4);
@@ -51,15 +52,18 @@ fn draft_shortcut(h: &Harness<'static, TextureCraftApp>, id: &str) -> Option<Str
 
 #[test]
 fn no_two_default_shortcuts_are_the_same() {
+    // A panel scope's key wins over the app scope's inside that panel (F2 renames a template on Output templates), so
+    // defaults are compared within one scope
+    let scope_of = |id: &str| texturecraft_ui_egui::menus::CATALOG.iter().find(|item| item.id == id).and_then(|item| item.scope);
     let mut seen = std::collections::BTreeMap::new();
     for b in bindings() {
         if let Some(key) = b.default {
-            assert_eq!(seen.insert(key, b.id), None, "{key} is the default of {} and another item", b.id);
+            assert_eq!(seen.insert((scope_of(b.id), key), b.id), None, "{key} is the default of {} and another item in its scope", b.id);
         }
     }
     for (_, row) in &NOT_AVAILABLE_ACTIONS {
         if let Some(key) = row.default {
-            assert_eq!(seen.insert(key, row.id), None, "{key} is reserved for {} and another item", row.label);
+            assert_eq!(seen.insert((None, key), row.id), None, "{key} is reserved for {} and another item", row.label);
         }
     }
 }
