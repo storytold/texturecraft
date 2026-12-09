@@ -46,11 +46,15 @@ fn open_on(h: &mut Harness<'_, TextureCraftApp>, dir: &Path) {
     control(h, "ui.pbr.open", json!({ "path": dir.display().to_string() }));
 }
 
+/// Runs engine command `id` as a script does, through `command.run`
+fn command(h: &mut Harness<'_, TextureCraftApp>, id: &str, params: serde_json::Value) -> serde_json::Value {
+    control(h, "command.run", json!({ "id": id, "params": params }))
+}
+
 /// Whether the import dialog is open, read from the automation inspection: its fields carry the per-map `choose`.
 fn dialog_open(h: &mut Harness<'_, TextureCraftApp>) -> bool {
-    // PLAN: assumed `ui.inspect` lists open dialogs as `dialogs: [{fields, ..}]` (ch.A19).
     let reply = control(h, "ui.inspect", json!({}));
-    reply
+    reply["result"]
         .get("dialogs")
         .and_then(|dialogs| dialogs.as_array())
         .is_some_and(|dialogs| dialogs.iter().any(|dialog| dialog.get("fields").is_some_and(|fields| fields.get("choose").is_some())))
@@ -89,7 +93,7 @@ fn the_import_runs_with_the_shown_choice_per_map_and_the_normal_format() {
     assert!(resources.keys().any(|name| name.contains("tile_albedo_4k")), "{resources:?}");
     assert!(!resources.keys().any(|name| name.contains("tile_albedo_8k")), "{resources:?}");
     assert!(resources.keys().any(|name| name.contains("tile_normal_dx")), "{resources:?}");
-    let inspected = control(&mut h, "project.inspect", json!({})).to_string();
+    let inspected = command(&mut h, "project.inspect", json!({})).to_string();
     assert!(inspected.contains("\"normalFormat\":\"directX\""), "{inspected}");
     assert!(!dialog_open(&mut h));
 }
@@ -117,10 +121,10 @@ fn replacing_the_project_closes_the_dialog_but_a_refused_replacement_keeps_it() 
     open_on(&mut h, &dir);
     assert!(dialog_open(&mut h));
 
-    control(&mut h, "project.new", json!({ "mesh": "not-a-mesh" }));
+    command(&mut h, "project.new", json!({ "mesh": "not-a-mesh" }));
     assert!(dialog_open(&mut h));
 
-    control(&mut h, "project.new", json!({ "resolution": 128 }));
+    command(&mut h, "project.new", json!({ "resolution": 128 }));
     assert!(!dialog_open(&mut h));
 }
 
@@ -147,7 +151,7 @@ fn two_recognised_files_dropped_together_open_the_dialog_and_one_does_not() {
     assert!(!has_combo(&h, "m_albedo_4k.png"));
     assert!(h.query_by_label("n_roughness.png").is_some());
 
-    control(&mut h, "project.new", json!({ "resolution": 128 }));
+    command(&mut h, "project.new", json!({ "resolution": 128 }));
     assert!(texturecraft_ui_egui::pbr_import::dropped(h.state_mut(), &[path("m_albedo_4k.png")]).is_empty());
     h.run_steps(2);
     assert!(!dialog_open(&mut h));
