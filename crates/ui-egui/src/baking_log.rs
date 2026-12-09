@@ -44,7 +44,9 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut open_settings = None;
     let mut folds = Vec::new();
 
+    // Each tab's body is one list, which scrolls its rows under the strip
     Panel::new(tr("Baking Log").to_owned())
+        .collection_body()
         .strip(|ui, _| {
             Row::new().show(ui, |ui, _| {
                 let strip = TabStrip::new(tr("Baking Log Tabs").to_owned()).kind(TabKind::Panel).shown(tab.get()).show_items(

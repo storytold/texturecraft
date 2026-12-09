@@ -111,7 +111,12 @@ fn presets(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, open
 
         let indexes: Vec<usize> = (0..presets.len()).collect();
         let source = keyed(&indexes, |index| *index);
-        let out = List::<usize>::new(tr("Saved presets")).select(SelectMode::Single).empty(tr("No saved presets")).show_items(ui, &source, &mut |index, _| {
+        // Inline rows between the name field and Apply to All: the popover's body scrolls them all
+        let out = List::<usize>::new(tr("Saved presets"))
+            .select(SelectMode::Single)
+            .empty(tr("No saved presets"))
+            .natural_height(true)
+            .show_items(ui, &source, &mut |index, _| {
             let preset = &presets[*index];
             ListRow::new(preset.name.clone()).tooltip(tr("Load this preset into the active texture set")).trailing_part(
                 DELETE,
@@ -248,8 +253,13 @@ fn map_list(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSettings,
         let session = &app.session;
         let thumbnails = &app.bake_map_thumbnails;
         let settings = &*settings;
-        // PLAN: the sheet's `Selection::one` is `Selection::single` in the framework
-        List::<BakedMap>::new(tr("Mesh Map Bakers")).columns(columns).select(SelectMode::Single).selection(Bind::given(Selection::single(selected))).show_items(
+        // One row per map, a short fixed list: it scrolls with the header and Check All above it
+        List::<BakedMap>::new(tr("Mesh Map Bakers"))
+            .columns(columns)
+            .select(SelectMode::Single)
+            .selection(Bind::given(Selection::single(selected)))
+            .natural_height(true)
+            .show_items(
             ui,
             &source,
             &mut |map, icx| {
