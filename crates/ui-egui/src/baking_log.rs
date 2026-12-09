@@ -118,6 +118,14 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// Points the Baking Process list at the map being baked, called after the bake poll moves the log: the next body scrolls to it once.
+/// With no map baking the request stays as it was.
+pub(crate) fn follow(app: &mut TextureCraftApp) {
+    if let Some(row) = app.session.bake_log.maps.iter().find(|row| row.state == BakeMapState::Baking) {
+        app.ui.baking_log_reveal = Some((row.texture_set, row.map));
+    }
+}
+
 /// Show `map`'s settings of `texture_set` in Mesh Map Settings, as picking it in Mesh Map Bakers does
 fn open_map_settings(app: &mut TextureCraftApp, texture_set: usize, map: BakedMap) {
     // A guard against a row naming a set the session no longer has

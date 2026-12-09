@@ -139,6 +139,34 @@ fn a_failed_maps_arrow_opens_its_settings() {
     );
 }
 
+#[test]
+fn the_baking_process_list_follows_the_map_being_baked() {
+    let mut harness = harness();
+    for set in 0..2 {
+        harness.state_mut().session.doc.project.texture_sets[set].bake.maps.select([BakedMap::Normal, BakedMap::WorldNormal, BakedMap::Id, BakedMap::Position]);
+    }
+
+    harness.state_mut().start_bake(vec![0, 1]);
+    let last_row_baking = |app: &TextureCraftApp| app.session.bake_log.maps.last().is_some_and(|row| row.state == BakeMapState::Baking);
+    super::step_until(&mut harness, "the last map's bake", last_row_baking);
+    harness.run_steps(super::SETTLE_FRAMES);
+
+    let app = harness.state();
+    let (first, last) = (app.session.bake_log.maps.first().cloned(), app.session.bake_log.maps.last().cloned());
+    let map_name = |map| match map {
+        BakedMap::Normal => "Normal",
+        BakedMap::WorldNormal => "World Space Normal",
+        BakedMap::Id => "ID",
+        _ => "Position",
+    };
+    let name = |row: Option<BakeLogMap>| row.map(|row| format!("{} {}", row.set_name, map_name(row.map))).unwrap_or_default();
+    let (first, last) = (name(first), name(last));
+    let list = harness.get_by_label("Maps of the latest bake").rect();
+    let in_view = |label: &str| harness.query_by_role_and_label(egui::Role::ListItem, label).is_some_and(|row| list.contains_rect(row.rect()));
+    assert!(in_view(&last), "the list scrolled to the map being baked, below its first rows");
+    assert!(!in_view(&first), "the rows are more than the list shows, so following the bake scrolled the first one away");
+}
+
 /// Put a finished bake of set 0's ID and Position maps in the log, the Position map ending as `position`
 fn log_a_bake(harness: &mut Harness<'static, TextureCraftApp>, position: BakeMapState) -> String {
     let set_name = harness.state().session.doc.project.texture_sets[0].name.clone();
