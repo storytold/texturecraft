@@ -170,7 +170,15 @@ fn diag_dropdowns(harness: &Harness<'_, TextureCraftApp>, test: &str) {
     let mentions = |text: Option<String>| text.is_some_and(|text| text.contains("Empty") || text.contains("Micro"));
     let found: Vec<_> = harness
         .query_all(egui_kittest::kittest::by().predicate(move |node| mentions(node.label()) || mentions(node.value()) || mentions(node.description())))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.accesskit_node().bounding_box()))
+        .map(|node| {
+            (
+                node.accesskit_node().role(),
+                node.accesskit_node().label(),
+                node.value(),
+                node.accesskit_node().description(),
+                node.accesskit_node().bounding_box(),
+            )
+        })
         .collect();
     eprintln!("DIAG {test}: nodes naming Empty or Micro {found:?}");
 }
@@ -254,9 +262,9 @@ fn pick_segment(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
 fn color_stops(harness: &Harness<'_, TextureCraftApp>) -> usize {
     harness
         .query_all(egui_kittest::kittest::by().predicate(|node| {
-            node.label().and_then(|label| label.strip_prefix("Color stop ").map(str::to_owned)).is_some_and(|rest| {
-                rest.split_once(" of ").is_some_and(|(i, n)| i.parse::<usize>().is_ok() && n.parse::<usize>().is_ok())
-            })
+            node.label()
+                .and_then(|label| label.strip_prefix("Color stop ").map(str::to_owned))
+                .is_some_and(|rest| rest.split_once(" of ").is_some_and(|(i, n)| i.parse::<usize>().is_ok() && n.parse::<usize>().is_ok()))
         }))
         .count()
 }
@@ -267,7 +275,14 @@ fn rows_follow_their_switches() {
     // (generator, switch, rows that appear, rows shown after, rows that go, rows absent after)
     let rows: [(serde_json::Value, &str, &[&str], &[&str], &[&str], &[&str]); 3] = [
         // Ambient Occlusion's micro details have no curvature
-        (json!({"generator": "ambientOcclusion"}), "Use Micro Details", &["AO Radius", "AO Depth"], &["Micro Height", "Micro Normal"], &[], &["Curvature Type"]),
+        (
+            json!({"generator": "ambientOcclusion"}),
+            "Use Micro Details",
+            &["AO Radius", "AO Depth"],
+            &["Micro Height", "Micro Normal"],
+            &[],
+            &["Curvature Type"],
+        ),
         // The texture's rows and its slot; Triplanar Contrast waits for Triplanar
         (json!({"generator": "position"}), "Use Texture", &["Texture Opacity", "Texture"], &["Triplanar", "Scale"], &[], &["Triplanar Contrast"]),
         // Random checker colours have no colour to pick; the borders keep theirs

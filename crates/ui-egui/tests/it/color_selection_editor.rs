@@ -426,8 +426,12 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
 
-    let faces: Vec<_> = harness.query_all_by_label("ID Mask").map(|node| (node.accesskit_node().role(), bounds(&node), node.accesskit_node().data().is_expanded())).collect();
-    let tiles: Vec<_> = harness.query_all(egui_kittest::kittest::by().role(Role::ListItem)).map(|node| (node.accesskit_node().label().map(|label| label.to_string()), bounds(&node))).collect();
+    let faces: Vec<_> =
+        harness.query_all_by_label("ID Mask").map(|node| (node.accesskit_node().role(), bounds(&node), node.accesskit_node().data().is_expanded())).collect();
+    let tiles: Vec<_> = harness
+        .query_all(egui_kittest::kittest::by().role(Role::ListItem))
+        .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), bounds(&node)))
+        .collect();
     eprintln!(
         "DIAG reading_the_mesh_map_shows_no_tile_as_the_current_id_mask: id map {:?} faces {faces:?} tiles {tiles:?}",
         selection(&harness, effect).id_map

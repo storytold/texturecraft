@@ -879,6 +879,13 @@ impl CanvasTool for ViewportTool<'_> {
         }
     }
 
+    fn secondary_navigates(&self, mods: Mods) -> bool {
+        // The 3D view's right drag orbits; a right click there still opens the properties popup (L-160b)
+        self.target == ViewTarget::Scene
+            && super::navigate::chord(PointerButton::Secondary, mods).is_some()
+            && !ResizeChords::CommandDrag.takes(PointerButton::Secondary, mods)
+    }
+
     fn takes(&self, button: PointerButton, mods: Mods) -> bool {
         let Ok(app) = self.app.try_borrow() else { return false };
         // A press outside a popup the app opened only closes it; the held Move on model pad owns the pointer, its right

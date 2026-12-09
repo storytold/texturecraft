@@ -1213,7 +1213,12 @@ impl GpuLink {
                     // Replaced textures can receive dirty tiles only after recomposition
                     diag_refill(
                         "set layout",
-                        format!("set {ts} resend {resend} mesh {} shift {} -> {shift} layout changed {}", out.mesh.is_some(), self.shift, self.sets.get(ts) != Some(layout)),
+                        format!(
+                            "set {ts} resend {resend} mesh {} shift {} -> {shift} layout changed {}",
+                            out.mesh.is_some(),
+                            self.shift,
+                            self.sets.get(ts) != Some(layout)
+                        ),
                     );
                     cache.queue_ready_uploads();
                     self.pending_overviews.remove(&ts);

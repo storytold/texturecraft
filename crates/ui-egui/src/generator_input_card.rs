@@ -84,8 +84,8 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
         resource_picker::show(ui, slot.title(), Bind::bound(&mut shown), &tabs, thumbs, |picker| {
             // A slot holding nothing names what it reads ("Empty", its mesh map) where a held source shows its name
             let picker = match source {
-                Some(_) => picker.field(PickerField::Card).detail(line.clone()),
-                None => picker.field(PickerField::Card).placeholder(line.clone()),
+                Some(_) => picker.field(PickerField::Card).detail(line.clone()).reveal_current(current != Some(SourceChoice::Uniform)),
+                None => picker.field(PickerField::Card).placeholder(line.clone()).reveal_current(current != Some(SourceChoice::Uniform)),
             };
             let picker = match (map_slot, source.is_some()) {
                 (true, changed) => picker.reset_part(changed),

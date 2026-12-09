@@ -533,10 +533,8 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     click(&mut harness, "Custom File");
 
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.cage.kind, CageType::CustomFile);
-    let named: Vec<_> = harness
-        .query_all(by().label_contains("Cage"))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
-        .collect();
+    let named: Vec<_> =
+        harness.query_all(by().label_contains("Cage")).map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect())).collect();
     let lists: Vec<_> = harness.query_all_by_role(Role::List).map(|node| (node.accesskit_node().label(), node.rect())).collect();
     eprintln!("DIAG cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason: Cage nodes {named:?} lists {lists:?}");
     // The field and its list both carry the name; the list is the cage file's row

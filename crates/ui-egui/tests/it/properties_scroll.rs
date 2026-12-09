@@ -91,10 +91,16 @@ fn diag_place(harness: &Harness<'_, TextureCraftApp>, when: &str) {
         .map(|tab| (tab.accesskit_node().label(), tab.accesskit_node().is_selected()))
         .collect();
     let headings: Vec<_> = harness
-        .query_all_by(|node| node.role() == Role::Heading && node.label().is_some_and(|label| ["Fill", "Symmetry", "Grayscale", "Material"].iter().any(|name| label.eq_ignore_ascii_case(name))))
+        .query_all_by(|node| {
+            node.role() == Role::Heading
+                && node.label().is_some_and(|label| ["Fill", "Symmetry", "Grayscale", "Material"].iter().any(|name| label.eq_ignore_ascii_case(name)))
+        })
         .map(|node| (node.accesskit_node().label(), node.rect()))
         .collect();
-    let panel: Vec<_> = harness.query_all_by(|node| node.role() == Role::TabPanel && node.label().is_some_and(|label| label.starts_with("Properties"))).map(|node| node.rect()).collect();
+    let panel: Vec<_> = harness
+        .query_all_by(|node| node.role() == Role::TabPanel && node.label().is_some_and(|label| label.starts_with("Properties")))
+        .map(|node| node.rect())
+        .collect();
     eprintln!("DIAG a_layers_content_and_its_mask_fill_each_keep_their_own_place: {when}: tabs {tabs:?} headings {headings:?} panel {panel:?}");
 }
 

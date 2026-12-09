@@ -133,7 +133,9 @@ fn a_file_that_fails_to_read_is_reported_again_in_the_next_project() {
         if !super::notices(&harness).is_empty() {
             let texts: Vec<String> = super::notices(&harness).into_iter().map(|(text, _)| text).collect();
             let regions: Vec<_> = harness
-                .query_all(egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|label| texts.iter().any(|text| label.contains(text.as_str())))))
+                .query_all(
+                    egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|label| texts.iter().any(|text| label.contains(text.as_str())))),
+                )
                 .map(|node| (node.role(), node.bounding_box(), node.is_hidden()))
                 .collect();
             eprintln!(
