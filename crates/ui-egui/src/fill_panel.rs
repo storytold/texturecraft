@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use craft::behavior::{IconId, Mixed};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Switch;
-use craft::ui::contract::{Bind, Entry, FieldLayout, GlyphLabel, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft::ui::contract::{Bind, Entry, FieldLayout, GlyphLabel, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
 use craft::ui::display::Picture;
 use craft::ui::form::Field;
 use craft::ui::layout_components::{Row, Stack};
@@ -527,12 +527,13 @@ fn placement_rows(
     let colors = PreviewColors::of(&Env::of(ui).tokens);
     let held = !pointer::held_in_any_window(ui.ctx()).is_empty();
 
-    let block = Row::new().show(ui, |ui, _| {
+    // The sliders beside the square take the row's room after it, so their tracks end at the panel's end
+    let block = Row::new().sizing(Sizing::FillWidth).show(ui, |ui, _| {
         let mut edits = Vec::new();
         let square = preview(app, &fill.projection, warp, placement, held, colors);
         pad(app, ui, square, target);
 
-        Stack::new().show(ui, |ui, _| {
+        Stack::new().sizing(Sizing::FillWidth).show(ui, |ui, _| {
             let values = shown.map(|value| Mixed::Same(Some(f64::from(value))));
             let range = f64::from(*typed.start())..=f64::from(*typed.end());
             // PLAN: assumed `LinkedLayout::Sliders` with `track(range)` and `decimals(n)`: linked slider pairs over a track, typing reaching `range` (ruling 21, controls-w2)
@@ -544,6 +545,7 @@ fn placement_rows(
                 .decimals(decimals)
                 .range(range)
                 .edit_target(salt)
+                .sizing(Sizing::FillWidth)
                 .show(ui);
             if let Some(&on) = sized.link.value().filter(|on| **on != linked) {
                 edits.push(Edit::Link(link.clone(), on));
