@@ -277,7 +277,7 @@ impl<'c> Members<'c> {
 }
 
 /// Shows the view's furniture over the room `ui` has left (the whole pane). The 2D pane passes its `canvas` view, the 3D pane `None`.
-pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, mut canvas: Option<&mut CanvasView>) {
+pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Option<&mut CanvasView>) {
     if app.ui.mode == Mode::Baking {
         bake_visualization_panel::take_picks(app);
     }
