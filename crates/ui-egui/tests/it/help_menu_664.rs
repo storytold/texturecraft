@@ -33,20 +33,11 @@ fn export_log_writes_every_line_with_time_and_level() {
     let dir = std::env::temp_dir().join(format!("texturecraft-help-menu-664-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("log.txt");
-    click_help_item(&mut h, "Export Log");
+    // `ui.pick` answers the next file picker, as a script does before the action that asks
     let ctx = h.ctx.clone();
-    for _ in 0..20 {
-        let inspected = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &json!({}));
-        if !inspected["pick"].is_null() {
-            break;
-        }
-        h.step();
-    }
-    let inspected = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &json!({}));
-    eprintln!("DIAG export_log_writes_every_line_with_time_and_level: pick {}", inspected["result"]["pick"]);
     let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"save": file}));
-    eprintln!("DIAG export_log_writes_every_line_with_time_and_level: reply {reply}");
-    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(reply.get("error").is_none(), "{reply}");
+    click_help_item(&mut h, "Export Log");
     h.run_steps(4);
     eprintln!("DIAG export_log_writes_every_line_with_time_and_level: notices {:?}", crate::notices(&h));
 

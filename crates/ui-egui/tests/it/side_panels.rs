@@ -132,14 +132,12 @@ fn export_mesh_asks_the_options_then_the_file() {
     }
     assert!(says_not_available(&mut harness, "With displacement/tessellation"));
 
-    button_named(&harness, "Export").click();
-    harness.run_steps(SETTLE_FRAMES);
-
-    // The dialog's file is asked for once the options are confirmed; the pick answers it
-
+    // The file is asked for once the options are confirmed; `ui.pick` answers that next pick
     let picked = texturecraft_ui_egui::control::handle(harness.state_mut(), &ctx, "ui.pick", &serde_json::json!({"save": file.to_string_lossy()}));
-    assert!(picked.get("error").is_none(), "the mesh export asked for a file: {picked}");
+    assert!(picked.get("error").is_none(), "{picked}");
+    button_named(&harness, "Export").click();
     harness.run_steps(SETTLE_FRAMES * 3);
+    eprintln!("DIAG export_mesh_asks_the_options_then_the_file: notices {:?}", crate::notices(&harness));
 
     assert!(!mesh_options_open(&harness), "Export closes the options");
     assert!(file.exists(), "the mesh went to the picked file");
