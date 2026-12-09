@@ -38,6 +38,13 @@ pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<Con
         && !gesture_key_held
         && !app.picking_focus_distance
         && app.generator_point_pick.is_none();
+    if let Some(request) = &context {
+        let test = std::thread::current().name().and_then(|name| name.rsplit("::").next()).unwrap_or_default().to_owned();
+        eprintln!(
+            "DIAG {test}: context request source {:?} mods {:?} at {:?}; free {free} (mode {:?}, open {}, gesture key {gesture_key_held})",
+            request.source, request.mods, request.at, app.ui.mode, app.properties_popup.open
+        );
+    }
     let Some(request) = context.filter(|request| request.source == ContextSource::Pointer && request.mods == Default::default()) else { return };
     if free {
         app.properties_popup = PropertiesPopup { open: true, at: request.at, bounds: view };
