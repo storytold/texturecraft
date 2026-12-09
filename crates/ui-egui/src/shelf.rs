@@ -378,15 +378,16 @@ fn tip(ui: &mut Ui, app: &TextureCraftApp, entries: &[(ShelfEntry, Option<usize>
         count.set(count.get() + 1);
         count.get()
     });
-    if shown <= 3 || shown % 200 == 0 || texture.is_some() && shown < 400 {
+    if shown <= 3 || shown % 10 == 0 || texture.is_some() && shown < 400 {
+        // Seconds the hover picture's job has waited: None when no job of it is queued or running
+        let waited = entry.preview(&app.session).map(|preview| app.thumbs.pictures.waited(&ctx, &AppThumbKey::hover(preview)));
         eprintln!(
-            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: tip {shown} for {} preview {} texture {:?} frame {} sizing {} layer {:?}",
+            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: tip {shown} for {} texture {:?} waited {waited:?} frame {} sizing {} measuring {}",
             entry.label(),
-            entry.preview(&app.session).is_some(),
             texture,
             ctx.cumulative_frame_nr(),
             ui.is_sizing_pass(),
-            ui.layer_id()
+            craft::ui::runtime::measure::active(&ctx),
         );
     }
     ui.set_max_width(BIG_PREVIEW_SIZE);
