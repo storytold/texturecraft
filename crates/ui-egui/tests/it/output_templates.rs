@@ -99,18 +99,6 @@ fn presets_menu<'h>(h: &'h Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'
     h.get_by_role_and_label(egui::Role::Button, "Presets menu")
 }
 
-/// Prints what a rename left behind: the text fields, the focus, the selected template and its draft
-fn diag_rename(h: &Harness<'_, TextureCraftApp>, test: &str, at: &str) {
-    eprintln!(
-        "DIAG {test}: {at}: fields={:?} focused={:?} preset={} draft={} ask={:?}",
-        h.query_all_by_role(egui::Role::TextInput).map(|field| (field.accesskit_node().label(), field.value())).collect::<Vec<_>>(),
-        h.ctx.memory(|memory| memory.focused()),
-        h.state().ui.export.preset,
-        h.state().ui.export.draft.is_some(),
-        h.state().ui.export.ask.is_some()
-    );
-}
-
 /// Answer the file pick that is waiting with `path`
 fn pick(h: &mut Harness<'_, TextureCraftApp>, path: &std::path::Path) {
     let ctx = h.ctx.clone();
@@ -208,21 +196,11 @@ fn texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one() {
     h.run_steps(4);
 
     // F2, a new name in the row's editor, Enter
-    let rename = craft::ui::runtime::commands::resolve(&h.ctx, "ui.export.renameTemplate");
-    eprintln!(
-        "DIAG texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one: before F2: rename enabled={} chord={:?} tab={} window={}",
-        rename.enabled,
-        rename.chord_text,
-        h.state().ui.export.tab,
-        h.state().ui.windows.export
-    );
     press(&mut h, Key::F2);
-    diag_rename(&h, "texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one", "after F2");
     assert!(field_with(&h, "Mine").is_some(), "F2 opens the rename editor");
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text("Yours".into()));
     h.run_steps(2);
-    diag_rename(&h, "texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one", "after typing");
     press(&mut h, Key::Enter);
 
     assert!(h.state().session.export_preset("Yours").is_some(), "the template is saved under its new name");
@@ -375,20 +353,8 @@ fn a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use() {
         "channel": serde_json::to_value(Dest::G).unwrap(),
         "source": serde_json::to_value(&source).unwrap(),
     });
-    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
-    eprintln!(
-        "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: reply={reply} pending={} draft={}",
-        h.state().ui.export.pending_drop.is_some(),
-        h.state().ui.export.draft.is_some()
-    );
-    h.run_steps(1);
-    eprintln!(
-        "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: one step: pending={} tab={} channel options={:?}",
-        h.state().ui.export.pending_drop.is_some(),
-        h.state().ui.export.tab,
-        h.query_all_by_label_contains("channel").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
-    );
-    h.run_steps(3);
+    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
+    h.run_steps(4);
 
     assert!(h.state().ui.export.pending_drop.is_some(), "the drop waits for a pick");
     assert_eq!(h.state().session.export_preset("Mine").unwrap(), before, "the drop alone assigns nothing");
@@ -457,13 +423,8 @@ fn escape_closes_the_drop_question_without_assigning() {
         "channel": serde_json::to_value(Dest::L).unwrap(),
         "source": serde_json::to_value(&source).unwrap(),
     });
-    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
+    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
     h.run_steps(4);
-    eprintln!(
-        "DIAG escape_closes_the_drop_question_without_assigning: reply={reply} pending={} which={:?}",
-        h.state().ui.export.pending_drop.is_some(),
-        h.query_all_by_label_contains("Which part").map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
-    );
     let question = "Which part of Metallic?";
     assert!(h.query_all_by_label(question).next().is_some(), "the drop asks which part to read");
 
@@ -490,8 +451,9 @@ fn click_first_file_name(h: &mut Harness<'_, TextureCraftApp>) -> String {
     first
 }
 
-/// Escape in a file name field leaves the field and keeps the export window open, with or without typing in it (the
-/// typing is dropped); the next Escape is Cancel and closes the window (L-152: one Escape, one step).
+/// Escape in a file name field leaves the field and keeps the export window open, with or without typing in it; the
+/// typing stays, as every valid edit of the template is saved at once, and the next Escape is Cancel and closes the
+/// window (L-152: one Escape, one step).
 #[test]
 fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
     for typing in ["", "_typed"] {
@@ -504,30 +466,13 @@ fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
             h.run_steps(4);
         }
 
-        let focused_node = |h: &Harness<'_, TextureCraftApp>| {
-            h.query_all_by(|node| node.is_focused())
-                .map(|node| {
-                    let node = node.accesskit_node();
-                    (node.role(), node.label(), node.value())
-                })
-                .collect::<Vec<_>>()
-        };
-        eprintln!(
-            "DIAG escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window: {typing:?} before Escape: focus={:?} nodes={:?}",
-            h.ctx.memory(|memory| memory.focused()),
-            focused_node(&h)
-        );
         press(&mut h, Key::Escape);
-        eprintln!(
-            "DIAG escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window: {typing:?} after Escape: focus={:?} nodes={:?}",
-            h.ctx.memory(|memory| memory.focused()),
-            focused_node(&h)
-        );
 
+        let typed = format!("{first}{typing}");
         assert!(h.state().ui.windows.export, "the window stays open ({typing:?} typed)");
         assert!(!h.ctx.egui_wants_keyboard_input(), "the field let go of the keyboard ({typing:?} typed)");
-        assert_eq!(files(&h)[0], first, "the typing is dropped ({typing:?} typed)");
-        assert!(field_with(&h, &first).is_some(), "the field shows its name again ({typing:?} typed)");
+        assert_eq!(files(&h)[0], typed, "the typing stays saved ({typing:?} typed)");
+        assert!(field_with(&h, &typed).is_some(), "the field shows the typed name ({typing:?} typed)");
 
         press(&mut h, Key::Escape);
 
