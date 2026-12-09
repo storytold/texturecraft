@@ -169,7 +169,10 @@ pub(crate) fn placement_sections(app: &mut TextureCraftApp, ui: &mut Ui, fill: &
     if let Some(shown) = shown {
         let edits = shown.inner.unwrap_or_default();
         if !edits.is_empty() {
-            eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: the Fill section returned {} edits", edits.len());
+            eprintln!(
+                "DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: the Fill section returned {} edits",
+                edits.len()
+            );
         }
         apply(app, edits);
     }

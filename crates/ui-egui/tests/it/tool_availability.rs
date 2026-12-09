@@ -82,10 +82,8 @@ fn a_fill_layer_greys_the_paint_tools_and_shows_its_own_properties() {
     assert!(shelf_button_disabled(&harness, "Polygon fill"));
     assert!(!shelf_button_selected(&harness, "Polygon fill"), "the equipped tool doesn't show as selected while greyed");
     assert!(!shelf_button_disabled(&harness, "Geometry mask"));
-    let titles: Vec<_> = harness
-        .query_all_by_label_contains("Properties")
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
-        .collect();
+    let titles: Vec<_> =
+        harness.query_all_by_label_contains("Properties").map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect())).collect();
     eprintln!("DIAG a_fill_layer_greys_the_paint_tools_and_shows_its_own_properties: {titles:?}");
     // The Properties tab is named for what it shows; its painted title may be elided in a narrow column
     assert!(harness.query_all_by_label("Properties - Fill").next().is_some(), "a fill layer shows its fill whatever the tool");

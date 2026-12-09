@@ -23,10 +23,7 @@ fn open_picker_of(harness: &Harness<'_, TextureCraftApp>) -> Option<u64> {
 /// Clicks the filter card of effect `effect`, which opens its picker
 fn open_picker(harness: &mut Harness<'_, TextureCraftApp>, effect: LayerId) {
     let at = filter_card_rect(harness).expect("Properties shows the filter card").center();
-    let named: Vec<_> = harness
-        .query_all_by_label("Invert")
-        .map(|n| (n.accesskit_node().role(), n.rect(), n.accesskit_node().is_disabled()))
-        .collect();
+    let named: Vec<_> = harness.query_all_by_label("Invert").map(|n| (n.accesskit_node().role(), n.rect(), n.accesskit_node().is_disabled())).collect();
     let under: Vec<_> = harness
         .query_all_by(|n| n.bounding_box().is_some())
         .filter(|n| n.rect().contains(at) && n.rect().area() < 200_000.0)

@@ -136,7 +136,9 @@ fn the_resets_put_the_parameters_back() {
         h.run_steps(3);
         eprintln!(
             "DIAG the_resets_put_the_parameters_back: {button}: nodes={:?} enabled={}",
-            h.query_all_by_label(button).map(|n| format!("{:?} disabled={} {:?}", n.accesskit_node().role(), n.accesskit_node().is_disabled(), n.rect())).collect::<Vec<_>>(),
+            h.query_all_by_label(button)
+                .map(|n| format!("{:?} disabled={} {:?}", n.accesskit_node().role(), n.accesskit_node().is_disabled(), n.rect()))
+                .collect::<Vec<_>>(),
             texturecraft_ui_egui::menus::enabled(h.state(), "ui.export.resetParameters")
         );
         click(&mut h, button);
