@@ -205,7 +205,7 @@ fn add_effect(h: &mut Harness<'_, TextureCraftApp>, item: &str) {
     h.get_by_role_and_label(Role::Button, "Add effect").click();
     h.run_steps(3);
     let distance = |rect: egui::Rect| rect.center().distance(menu.center());
-    let row = h.get_all_by_role_and_label(Role::Button, item).map(|node| node.rect()).min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap();
+    let row = h.get_all_by_role_and_label(Role::MenuItem, item).map(|node| node.rect()).min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap();
     crate::filter_support::click_at(h, row.center());
 }
 

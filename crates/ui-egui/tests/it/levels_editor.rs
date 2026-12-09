@@ -148,24 +148,13 @@ fn auto_fits_the_input_range_to_the_histogram() {
     assert_eq!(undo_steps(&harness), steps, "Auto again changes nothing, so it adds no undo step");
 }
 
-/// DIAG: the nodes that name the levels editor's parts, with their roles
-fn diag_gamma(harness: &Harness<'_, TextureCraftApp>) {
-    let test = std::thread::current().name().and_then(|name| name.rsplit("::").next()).unwrap_or_default().to_owned();
-    let parts = harness
-        .query_all_by(|n| n.label().is_some_and(|label| label.contains("Gamma") || label.contains("Levels") || label.contains("Input")))
-        .map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect()))
-        .collect::<Vec<_>>();
-    eprintln!("DIAG {test}: target {:?} parts {parts:?}", harness.state().session.target);
-}
-
 #[test]
 fn opening_exact_entry_does_not_round_the_saved_value() {
     let (mut harness, effect) = levels_harness("effect.add.levels", json!({"target": "mask", "gamma": 1.23456}));
     let steps = undo_steps(&harness);
 
     // A double click on the gamma thumb opens the fields with the focus in its own
-    diag_gamma(&harness);
-    let at = harness.get_by_role_and_label(Role::Slider, "Gamma").rect().center();
+    let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
     harness.event(egui::Event::PointerMoved(at));
     for pressed in [true, false, true, false] {
         harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
@@ -195,8 +184,7 @@ fn a_held_value_commits_to_its_own_effect_when_the_selection_changes() {
     harness.run_steps(SETTLE_FRAMES);
     let second_before = levels(&harness, second);
 
-    diag_gamma(&harness);
-    let at = harness.get_by_role_and_label(Role::Slider, "Gamma").rect().center();
+    let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
     harness.event(egui::Event::PointerMoved(at));
     for pressed in [true, false, true, false] {
         harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
