@@ -9,13 +9,14 @@
 use craft::behavior::Wheel;
 use craft::ui::canvas::{CanvasSpace, ToolContext, ToolPointer};
 use craft::ui::canvas_controls::CanvasControlWords;
-use craft::ui::canvas_controls::brush::{BrushDimensions, BrushLevel, BrushResizeOptions, ResizeAxes, ResizeChords};
-use egui::{Pos2, Rect};
+use craft::ui::canvas_controls::brush::{BrushDimensions, BrushLevel, BrushResizeOptions, ResizeAxes, ResizeChords, TipFalloff};
+use craft::ui::contract::Show as _;
+use egui::{Pos2, Rect, Ui};
 use texturecraft_engine::brush_ranges::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 use texturecraft_engine::geom::glam::Vec3;
 
 use super::brush_cursor::{brush_tip, surface_at};
-use super::paint_tool::{ViewTarget, brush_tool, tool_acts};
+use super::paint_tool::{Gesture, ViewTarget, brush_tool, tool_acts};
 use crate::TextureCraftApp;
 use crate::viewport::project;
 
@@ -35,6 +36,8 @@ const WHEEL_BRUSH_SIZE_PER_POINT: f32 = 0.002;
 // `brush_cursor::paint` reads the press from there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BrushAdjust {
+    /// The view whose press started the resize: only its canvas shows the resize's preview.
+    pub(crate) target: ViewTarget,
     /// The press on screen: the resize's anchor.
     pub(crate) at: Pos2,
     /// The model's position and normal under the press (3D view), found once at the press: the outline stays on it and
@@ -68,7 +71,7 @@ pub(crate) fn begin(app: &mut TextureCraftApp, target: ViewTarget, space: &Canva
     let start = BrushDimensions::new(f64::from(brush.size) * scale, level).with_angle(f64::from(brush.angle));
     let options = BrushResizeOptions::new(f64::from(MAX_BRUSH_SIZE) * scale).chords(ResizeChords::CommandDrag).level(kind);
     app.viewport_tool.resize.begin(&space.view, pointer.pos, axes, start, &options)?;
-    Some(BrushAdjust { at: pointer.pos, axes, surface })
+    Some(BrushAdjust { target, at: pointer.pos, axes, surface })
 }
 
 /// The pointer moved to `pointer` during the resize `adjust`: the brush takes the values the framework's travel
@@ -108,6 +111,21 @@ pub(crate) fn readout(app: &TextureCraftApp, cx: &mut ToolContext<'_>) {
     let rows = app.viewport_tool.resize.readout_rows(&cx.units(), &cx.words::<CanvasControlWords>());
     if !rows.is_empty() {
         cx.hud(rows);
+    }
+}
+
+/// The 2D view's preview of a resize it holds: the tip's falloff at the current diameter and hardness, centred on the
+/// press, where the brush outline stays while the pointer is hidden. The 3D view draws the outline on the model instead
+/// (`brush_cursor::paint`).
+pub(crate) fn preview(app: &TextureCraftApp, ui: &mut Ui, space: &CanvasSpace) {
+    let Some(Gesture::Resize(adjust)) = &app.viewport_tool.gesture else { return };
+    if adjust.target != ViewTarget::Uv {
+        return;
+    }
+    let Some(dimensions) = app.viewport_tool.resize.dimensions() else { return };
+    let falloff = TipFalloff::from_hardness(dimensions.diameter / 2.0, f64::from(app.session.tool.brush.hardness));
+    if let Some(preview) = app.viewport_tool.resize.preview(&falloff) {
+        let _ = preview.show_at(ui, space.view.rect);
     }
 }
 

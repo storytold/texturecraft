@@ -66,6 +66,44 @@ fn ctrl_drag_changes_the_brush_instead_of_painting_or_orbiting() {
     assert_eq!(h.state().session.tool.brush, b2);
 }
 
+/// How many meshes the last frame painted centred within a point of `at`
+fn meshes_centred_on(h: &Harness<'_, TextureCraftApp>, at: Pos2) -> usize {
+    fn count(shape: &egui::Shape, at: Pos2, found: &mut usize) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| count(shape, at, found)),
+            egui::Shape::Mesh(mesh) if !mesh.vertices.is_empty() && mesh.calc_bounds().center().distance(at) <= 1.0 => *found += 1,
+            _ => {}
+        }
+    }
+    let mut found = 0;
+    h.output().shapes.iter().for_each(|clipped| count(&clipped.shape, at, &mut found));
+    found
+}
+
+#[test]
+fn a_ctrl_right_drag_in_the_2d_view_previews_the_tip_at_the_press() {
+    let mut h = app(ViewLayout::Only2D);
+    let c = egui::pos2(800.0, 480.0);
+    h.hover_at(c);
+    h.run_steps(2);
+    let before = meshes_centred_on(&h, c);
+
+    h.event(Event::ModifiersChanged(Modifiers::COMMAND));
+    h.event(Event::PointerButton { pos: c, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::COMMAND });
+    h.run_steps(2);
+    for k in 1..=4 {
+        h.hover_at(c + vec2(60.0, 30.0) * (k as f32 / 4.0));
+        h.run_steps(1);
+    }
+    let during = meshes_centred_on(&h, c);
+    assert!(during > before, "the falloff preview stays centred on the press while the pointer moves away");
+
+    h.event(Event::PointerButton { pos: c + vec2(60.0, 30.0), button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::COMMAND });
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(3);
+    assert!(meshes_centred_on(&h, c) < during, "the preview ends with the resize");
+}
+
 fn app(layout: ViewLayout) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut h = Harness::builder()
