@@ -165,7 +165,7 @@ pub(crate) fn notices(h: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool)> {
 
 /// Whether a row's accessible name `label` is the row `name`: the name alone, or followed by the row's second line
 /// (a layer row's kind and effect count), which the list joins with ", "
-fn names_row(label: &str, name: &str) -> bool {
+pub(crate) fn names_row(label: &str, name: &str) -> bool {
     label.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(", "))
 }
 
