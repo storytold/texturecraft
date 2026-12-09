@@ -89,7 +89,8 @@ pub(crate) fn show(
         .show(ui, |ui, body| {
             for (side, rect) in body.group_frames::<Side>() {
                 eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: pane frame {side:?} at {rect:?}");
-                Stack::new().show_at(ui, rect, |ui, _| match side {
+                // Each pane fills its frame, so the grid's browser, which fills its room, has the frame's height
+                Stack::new().fill().show_at(ui, rect, |ui, _| match side {
                     Side::Column => column(app, ui, query, folders),
                     Side::Grid => {
                         if let Some(grid) = grid.take() {
@@ -125,7 +126,7 @@ fn column(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery, folder
         .divider_label(tr("Resize Assets filter panes"))
         .show(ui, |ui, body| {
             for (pane, rect) in body.group_frames::<Pane>() {
-                Stack::new().show_at(ui, rect, |ui, _| match pane {
+                Stack::new().fill().show_at(ui, rect, |ui, _| match pane {
                     Pane::Saved => saved_searches(app, ui, query),
                     Pane::Path => filter_by_path(app, ui, query, folders),
                 });
