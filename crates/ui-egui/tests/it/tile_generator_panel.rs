@@ -95,7 +95,8 @@ fn the_slot_names_the_anchor_in_a_mask_it_reads() {
     harness.state_mut().ui.dock.focus(Panel::Properties);
     harness.run_steps(6);
 
-    let slot = harness.get_by_label("Grayscale");
+    // The slot card, not the field label that names it
+    let slot = harness.get_by_role_and_label(Role::ComboBox, "Grayscale");
     let shown = slot.accesskit_node().value().or_else(|| slot.accesskit_node().label()).unwrap_or_default();
 
     assert!(shown.contains("Wear"), "the slot names the anchor: {shown}");

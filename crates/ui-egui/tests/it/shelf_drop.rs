@@ -2,7 +2,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::Tool;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::glam::Vec2;
@@ -287,7 +287,13 @@ fn a_material_dropped_on_a_layer_row_goes_directly_below_that_row() {
     let mut harness = sample_app();
     let before = ball_stack_names(&harness);
     let row_name = before.last().unwrap().clone();
-    let row = harness.get_by_label(&row_name).rect().center();
+    // The layer's row, not the other nodes that carry its name
+    let row = harness
+        .get_all_by_label(&row_name)
+        .find(|node| matches!(node.accesskit_node().role(), egui::accesskit::Role::TreeItem | egui::accesskit::Role::ListItem))
+        .expect("the layer row")
+        .rect()
+        .center();
 
     drop_asset(&mut harness, Asset::Material("copper"), row);
 
