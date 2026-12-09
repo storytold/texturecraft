@@ -22,17 +22,13 @@ fn picker<'a>(h: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittest:
     h.get_all_by_role(Role::ComboBox).find(|node| node.value().as_deref() == Some(value)).unwrap_or_else(|| panic!("a view picker showing {value}"))
 }
 
-/// Clicks the entry `label` of the open list (a long list scrolls inside the viewport's height)
-fn pick(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
-    if h.query_by_label(label).is_none() {
-        let shown: Vec<_> =
-            h.get_all_by_role(Role::ListBoxOption).chain(h.get_all_by_role(Role::MenuItem)).map(|node| (node.accesskit_node().label(), node.rect())).collect();
-        eprintln!("DIAG other_opens_an_image_picker_and_shows_the_chosen_image: no {label}; popup open {} entries {shown:?}", egui::Popup::is_any_open(&h.ctx));
+/// Picks the open list's last entry from the keyboard: the long list shows only the rows in its scrolled window, so
+/// End brings the last one in and makes it active, and Enter picks it
+fn pick_last(h: &mut Harness<'_, TextureCraftApp>) {
+    for key in [egui::Key::End, egui::Key::Enter] {
+        h.key_press(key);
+        h.run_steps(3);
     }
-    h.get_by_label(label).scroll_to_me();
-    h.run_steps(12);
-    h.get_by_label(label).click();
-    h.run_steps(3);
 }
 
 fn open(h: &mut Harness<'_, TextureCraftApp>, value: &str) {
@@ -53,7 +49,8 @@ fn other_opens_an_image_picker_and_shows_the_chosen_image() {
     let name = h.state_mut().session.import_resource_bytes("stone.png", png()).unwrap();
     h.run_steps(3);
     open(&mut h, "Material");
-    pick(&mut h, "Other...");
+    // "Other..." is the list's last entry
+    pick_last(&mut h);
 
     h.get_by_label(&name).click();
     h.run_steps(3);

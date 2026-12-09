@@ -154,8 +154,20 @@ fn pressing_on_the_divider_neither_paints_nor_moves_the_camera() {
     harness.event(Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.event(Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(3);
+    let after_click = painted_tiles(&harness);
     drag(&mut harness, PointerButton::Primary, pos2(x, y), pos2(x, y + 120.0));
+    let after_drag = painted_tiles(&harness);
     drag(&mut harness, PointerButton::Secondary, pos2(x, y), pos2(x + 120.0, y));
+    {
+        let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
+        let divider = craft::ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0));
+        let canvases: Vec<_> = harness.query_all_by(|node| node.role() == Role::Canvas).map(|node| (node.label().map(|label| label.to_string()), node.rect())).collect();
+        eprintln!(
+            "DIAG pressing_on_the_divider_neither_paints_nor_moves_the_camera: tiles {tiles} after click {after_click} after drag {after_drag} after right drag {} divider part {divider:?} canvases {canvases:?} 3D {:?}",
+            painted_tiles(&harness),
+            harness.state().viewport_rect,
+        );
+    }
     assert_eq!(painted_tiles(&harness), tiles, "nothing painted");
     assert_eq!(camera_angles(&harness), angles, "no orbit");
     assert_eq!(divider_x(&harness), x, "a click, a vertical drag or a right-button drag leaves the divider in place");
