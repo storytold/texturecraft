@@ -3,10 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use craft::behavior::cursor::IconId;
-use craft::behavior::{ColumnWidth, Selection, keyed};
+use craft::behavior::{ColumnWidth, Selection, SelectionChange, keyed};
 use craft::i18n::matcher::Matcher;
 use craft::ui::buttons::{Button, IconButton};
-use craft::ui::contract::{Bind, CollectionEvent, ColumnKey, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{
+    Bind, CollectionEvent, ColumnKey, ColumnSpec, LeadSource, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
+};
 use craft::ui::contract::{ListDrag, request_rename};
 use craft::ui::display::{Shade, Text};
 use craft::ui::list::{List, ListRow};
@@ -75,6 +77,16 @@ pub(crate) fn scan_library(app: &mut TextureCraftApp) {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn scan_library(_: &mut TextureCraftApp) {}
 
+/// The row a click or Enter applies. These lists keep no selection, so a click on a row is a selection change to it
+/// (`Picked` only follows a click that leaves a held selection as it was); a key that moves the lead applies nothing.
+fn applied<K, E>(event: CollectionEvent<K, E>) -> Option<K> {
+    match event {
+        CollectionEvent::Selection { change: SelectionChange::Set(keys), by: LeadSource::Pointer, .. } => keys.into_iter().last(),
+        CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) => Some(key),
+        _ => None,
+    }
+}
+
 /// The asset a library file stands for
 fn asset_of(path: &Path, masks: bool) -> Asset {
     let location = path.display().to_string();
@@ -131,7 +143,7 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                         .state(item.row.clone())
                 });
             for event in out.events {
-                if let CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) = event {
+                if let Some(key) = applied(event) {
                     clicked = Some(key);
                 }
             }
@@ -186,13 +198,16 @@ pub(crate) fn my_brushes(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option
             });
         for event in out.events {
             match event {
-                CollectionEvent::Picked { key, .. } | CollectionEvent::Activate(key) => action = Some(BrushAction::Apply(key)),
                 CollectionEvent::Rename(edit) => {
                     if let Some(rename) = edit.value() {
                         action = Some(BrushAction::Rename(rename.key.clone(), rename.name.clone()));
                     }
                 }
-                _ => {}
+                event => {
+                    if let Some(key) = applied(event) {
+                        action = Some(BrushAction::Apply(key));
+                    }
+                }
             }
         }
         if let Some(name) = out.menu.clone().map(|request| request.key) {

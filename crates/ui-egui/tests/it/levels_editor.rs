@@ -151,12 +151,11 @@ fn auto_fits_the_input_range_to_the_histogram() {
 /// A double click at `at`
 fn double_click(harness: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
     crate::double_click_at(harness, at);
-    let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
-    let focused: Vec<_> = harness.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect();
-    let sliders: Vec<_> =
-        harness.query_all_by(|n| n.role() == Role::Slider).map(|n| (n.accesskit_node().label(), n.rect(), n.accesskit_node().numeric_value())).collect();
-    let inputs: Vec<_> = harness.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().label(), n.accesskit_node().value())).collect();
-    eprintln!("DIAG {test}: double click at {at:?} focused {focused:?} sliders {sliders:?} inputs {inputs:?}");
+}
+
+/// The open gamma field: a number field, named by its label
+fn gamma_field<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> Option<egui_kittest::Node<'a>> {
+    harness.query_by_role_and_label(Role::SpinButton, "Gamma")
 }
 
 #[test]
@@ -167,7 +166,7 @@ fn opening_exact_entry_does_not_round_the_saved_value() {
     // A double click on the gamma thumb opens the fields with the focus in its own
     let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
     double_click(&mut harness, at);
-    assert!(harness.query_by_role_and_label(Role::TextInput, "Gamma").is_some(), "the double click opened the fields");
+    assert!(gamma_field(&harness).is_some_and(|field| field.is_focused()), "the double click opened the fields, the focus in gamma's");
 
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
@@ -194,7 +193,7 @@ fn a_held_value_commits_to_its_own_effect_when_the_selection_changes() {
     let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
     double_click(&mut harness, at);
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    harness.get_by_role_and_label(Role::TextInput, "Gamma").type_text("2.5");
+    gamma_field(&harness).expect("the double click opened the fields").type_text("2.5");
     harness.run_steps(2);
 
     let session = &mut harness.state_mut().session;

@@ -832,9 +832,6 @@ fn focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard() {
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
     h.run_steps(SETTLE_FRAMES);
     assert!(h.query_by_label("Toggle mask").is_some(), "Shift+F10 opens the mask thumbnail's menu");
-    let focused = |h: &Harness<'_, TextureCraftApp>| {
-        h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
-    };
     // A menu opened from the keyboard takes the focus on its first item
     assert!(h.get_by_label("Toggle mask").is_focused(), "the menu opens with the focus on its first item");
 
@@ -845,12 +842,6 @@ fn focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard() {
     h.key_press(egui::Key::Escape);
     h.run_steps(SETTLE_FRAMES);
     assert!(h.query_by_label("Toggle mask").is_none(), "Escape dismisses the menu");
-    eprintln!(
-        "DIAG focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard: after Escape focused {:?}, egui focus {:?}, thumbnail {:?}",
-        focused(&h),
-        h.ctx.memory(|memory| memory.focused()),
-        h.query_all_by_label(&thumbnail).map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
-    );
     assert!(h.get_by_label(&thumbnail).is_focused(), "and the focus returns to the thumbnail");
 }
 

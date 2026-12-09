@@ -22,9 +22,14 @@ fn name(h: &Harness<'_, TextureCraftApp>, layer: u64) -> String {
     h.state().session.doc.project.layers.values().find(|l| l.id.0 == layer).unwrap().name.clone()
 }
 
-/// Whether the rename editor shows `text`: a text input holding it.
+/// Whether the rename editor shows `text`: a shown text input holding it.
 fn editor_open(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
-    h.query_all_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some(text)).next().is_some()
+    h.query_all_by(|n| is_editor(n, text)).next().is_some()
+}
+
+/// The editor the user meets: its field also carries a hidden inner text node with the same value.
+fn is_editor(n: &egui_kittest::kittest::AccessKitNode<'_>, text: &str) -> bool {
+    n.role() == Role::TextInput && !n.is_hidden() && n.value().as_deref() == Some(text)
 }
 
 /// Open the editor on `layer` by a double click on its name, select its text and type `text`.
@@ -42,10 +47,6 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
         .expect("the row shows its name in the name column")
         .center();
     super::double_click_at(h, at);
-    let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
-    let focused: Vec<_> =
-        h.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.accesskit_node().value())).collect();
-    eprintln!("DIAG {test}: after the double click at {at:?} focused {focused:?}");
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
     h.run_steps(3);
@@ -87,7 +88,7 @@ fn a_click_elsewhere_renames() {
     let (mut h, layer) = harness();
     start(&mut h, layer, "Clicked away");
     assert!(editor_open(&h, "Clicked away"), "the double click opened the editor");
-    let edit = h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("Clicked away")).rect();
+    let edit = h.get_by(|n| is_editor(n, "Clicked away")).rect();
     // Below the editor's row, in the layer stack
     let away = egui::pos2(edit.center().x, edit.bottom() + 120.0);
     h.drag_at(away);

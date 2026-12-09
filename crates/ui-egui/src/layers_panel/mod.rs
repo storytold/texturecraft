@@ -86,8 +86,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         return;
     }
 
-    // A new or reopened project starts with its effect stacks closed, though its layer ids may match the last one's
-    if app.layers_view.shown_stack.is_some_and(|(project, _)| project != app.session.project_id) {
+    // A new or reopened project starts with its effect stacks closed, though its layer ids may match the last one's.
+    // Replacing the project also replaces the panel's view, so a view that has shown no stack yet starts closed too.
+    if app.layers_view.shown_stack.is_none_or(|(project, _)| project != app.session.project_id) {
         app.ui.layer_stack = None;
     }
     app.ui.layer_stack = tree::follow_selection(&app.session, app.ui.layer_stack);
