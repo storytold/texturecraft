@@ -84,6 +84,20 @@ fn lands_where_each_layer_was_scrolled(mut harness: Harness<'_, TextureCraftApp>
     assert!(!tab_lit(&harness, "Material"));
 }
 
+fn diag_place(harness: &Harness<'_, TextureCraftApp>, when: &str) {
+    let tabs: Vec<_> = harness
+        .query_all_by_role(Role::Tab)
+        .filter(|tab| tab.accesskit_node().is_selected().is_some())
+        .map(|tab| (tab.accesskit_node().label(), tab.accesskit_node().is_selected()))
+        .collect();
+    let headings: Vec<_> = harness
+        .query_all_by(|node| node.role() == Role::Heading && node.label().is_some_and(|label| ["Fill", "Symmetry", "Grayscale", "Material"].iter().any(|name| label.eq_ignore_ascii_case(name))))
+        .map(|node| (node.accesskit_node().label(), node.rect()))
+        .collect();
+    let panel: Vec<_> = harness.query_all_by(|node| node.role() == Role::TabPanel && node.label().is_some_and(|label| label.starts_with("Properties"))).map(|node| node.rect()).collect();
+    eprintln!("DIAG a_layers_content_and_its_mask_fill_each_keep_their_own_place: {when}: tabs {tabs:?} headings {headings:?} panel {panel:?}");
+}
+
 /// Runs command `id` through the app's own command path, as the automation interface does, and lets the panels redraw
 fn run(harness: &mut Harness<'_, TextureCraftApp>, id: &str, params: serde_json::Value) -> serde_json::Value {
     let reply = harness.state_mut().run(id, params).unwrap_or_else(|| panic!("{id} runs"));
@@ -114,6 +128,7 @@ fn a_layers_content_and_its_mask_fill_each_keep_their_own_place() {
     assert!(!tab_lit(&harness, "Grayscale"));
     click_widget(&mut harness, Role::Tab, "Grayscale");
     harness.run_steps(REDRAW_FRAMES);
+    diag_place(&harness, "after the Grayscale jump");
     assert!(tab_lit(&harness, "Grayscale"), "the jump scrolled the mask fill down to GRAYSCALE");
 
     run(&mut harness, "layer.select", json!({"layer": layer, "target": "content"}));
@@ -121,6 +136,9 @@ fn a_layers_content_and_its_mask_fill_each_keep_their_own_place() {
     assert!(!tab_lit(&harness, "Fill"));
 
     run(&mut harness, "layer.select", json!({"layer": layer, "target": effect}));
+    diag_place(&harness, "back on the mask fill");
+    harness.run_steps(REDRAW_FRAMES);
+    diag_place(&harness, "a few frames later");
     assert!(tab_lit(&harness, "Grayscale"), "the mask fill is back where it was scrolled");
     assert!(!tab_lit(&harness, "Fill"));
 }
