@@ -63,6 +63,9 @@ pub(crate) fn rows(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter) -> b
     true
 }
 
+/// A choice's shown name and its id, each read from the value
+type NameAndId<T> = (fn(T) -> &'static str, fn(T) -> &'static str);
+
 /// A choice among `all` setting `key` to the picked one's id
 fn pick_key<T: Copy + PartialEq + Send + Sync + 'static>(
     ui: &mut Ui,
@@ -71,7 +74,7 @@ fn pick_key<T: Copy + PartialEq + Send + Sync + 'static>(
     look: ChoiceLook,
     all: &[T],
     current: T,
-    (name, id_of): (fn(T) -> &'static str, fn(T) -> &'static str),
+    (name, id_of): NameAndId<T>,
 ) {
     if let Some(picked) = choice_row(ui, tr(label), look, all, current, name) {
         edit.set(key, json!(id_of(picked)), false);

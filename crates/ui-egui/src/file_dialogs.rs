@@ -24,13 +24,20 @@ pub(crate) enum Bound {
     Settings(u64),
 }
 
+/// The code that runs with the chosen paths
+type PathsThen = Box<dyn FnOnce(&mut TextureCraftApp, Vec<PathBuf>)>;
+
+/// The code that runs with the chosen files' names and bytes
+#[cfg(target_arch = "wasm32")]
+type ContentsThen = Box<dyn FnOnce(&mut TextureCraftApp, Vec<(String, Vec<u8>)>)>;
+
 /// What runs with the answer. The list is empty when nothing was chosen.
 enum Then {
     /// Continues with the chosen paths.
-    Paths(Box<dyn FnOnce(&mut TextureCraftApp, Vec<PathBuf>)>),
+    Paths(PathsThen),
     /// Continues with the chosen files' names and bytes, as the browser reads them.
     #[cfg(target_arch = "wasm32")]
-    Contents(Box<dyn FnOnce(&mut TextureCraftApp, Vec<(String, Vec<u8>)>)>),
+    Contents(ContentsThen),
 }
 
 /// Which pick was asked for, for which project or Settings draft and by which code. Asking again
