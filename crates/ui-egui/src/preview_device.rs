@@ -22,6 +22,7 @@ pub(crate) struct PreviewDevice(Arc<RwLock<Option<Weak<dyn CompositeDevice>>>>);
 
 impl PreviewDevice {
     /// Composite the next previews on `device`, and post their errors to `notices`
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set(&self, device: Device, notices: &Notices) {
         *NOTICES.lock().unwrap_or_else(PoisonError::into_inner) = Some(notices.clone());
 
@@ -72,7 +73,7 @@ pub(crate) fn show_error(message: impl AsRef<str>) {
 #[cfg(test)]
 pub(crate) static TEST_DEVICE_LOCK: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::sync::{Arc, PoisonError};
 

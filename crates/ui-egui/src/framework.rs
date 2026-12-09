@@ -35,6 +35,7 @@ pub use craft::ui::shell::embed::before_ui;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Windowing {
     /// The OS's windows (the desktop app).
+    #[cfg(not(target_arch = "wasm32"))]
     Os,
     /// No windows of its own: the browser canvas and test windows.
     None,
@@ -46,6 +47,7 @@ fn windowing_id() -> egui::Id {
 }
 
 /// The window system the runtime was installed with on `ctx`; [`Windowing::None`] before any install.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn windowing(ctx: &egui::Context) -> Windowing {
     ctx.data(|data| data.get_temp::<Windowing>(windowing_id())).unwrap_or(Windowing::None)
 }

@@ -5,6 +5,7 @@
 //! picker, and [`run_file_dialog_answers`] runs the continuation with the answer on a later pass.
 
 use std::panic::Location;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 use craft::host::{PickId, PickRequest, Picked};
@@ -25,6 +26,7 @@ pub(crate) enum Bound {
 }
 
 /// The code that runs with the chosen paths
+#[cfg(not(target_arch = "wasm32"))]
 type PathsThen = Box<dyn FnOnce(&mut TextureCraftApp, Vec<PathBuf>)>;
 
 /// The code that runs with the chosen files' names and bytes
@@ -34,6 +36,7 @@ type ContentsThen = Box<dyn FnOnce(&mut TextureCraftApp, Vec<(String, Vec<u8>)>)
 /// What runs with the answer. The list is empty when nothing was chosen.
 enum Then {
     /// Continues with the chosen paths.
+    #[cfg(not(target_arch = "wasm32"))]
     Paths(PathsThen),
     /// Continues with the chosen files' names and bytes, as the browser reads them.
     #[cfg(target_arch = "wasm32")]
@@ -63,6 +66,7 @@ impl TextureCraftApp {
     /// none after Cancel, after a picker that could not be shown, and when `bound` is
     /// [`Bound::Project`] and another project has been opened since. Returns false, and drops
     /// `then`, when the same pick from the same code is still waiting.
+    #[cfg(not(target_arch = "wasm32"))]
     #[track_caller]
     pub(crate) fn ask_file(&mut self, request: PickRequest, bound: Bound, then: impl FnOnce(&mut TextureCraftApp, Vec<PathBuf>) + 'static) -> bool {
         self.ask(request, bound, Location::caller(), Then::Paths(Box::new(then)))
@@ -146,6 +150,7 @@ fn settle(app: &mut TextureCraftApp, asked: Asked, answer: Picked) {
 
     let moved_on = key.project.is_some_and(|project| project != app.session.project_id);
     match then {
+        #[cfg(not(target_arch = "wasm32"))]
         Then::Paths(then) => {
             let paths = chosen_paths(app, answer);
             let paths = unless_moved_on(app, moved_on, paths);
@@ -160,6 +165,7 @@ fn settle(app: &mut TextureCraftApp, asked: Asked, answer: Picked) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn chosen_paths(app: &mut TextureCraftApp, answer: Picked) -> Vec<PathBuf> {
     match answer {
         Picked::Paths(paths) => paths,
@@ -207,7 +213,7 @@ fn app_settings_is_current(app: &TextureCraftApp, id: u64) -> bool {
     app.ui.windows.settings && app.ui.windows.settings_draft.as_ref().is_some_and(|draft| draft.id == id)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
