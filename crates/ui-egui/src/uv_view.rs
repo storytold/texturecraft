@@ -3,12 +3,13 @@
 //! that turn, zoom and pan it.
 //!
 //! The document of the 2D canvas is the active texture set's atlas in texels: `CanvasView::center` is the texel drawn
-//! at the pane's centre and `CanvasView::zoom` screen points per texel. Because both are absolute, a pane that changes
-//! size keeps the texture at its screen size and offset from the pane's centre without a rule of its own.
+//! at the pane's centre and `CanvasView::zoom` screen points per texel.
 //!
 //! Zoom levels in "fit units" are the renderer's (`texturecraft_render::uv_view_scale`): 1 puts the atlas's longer
 //! side across 0.92 of the pane's shorter side. The zoom scheme's 100 % is that fit, so the range
-//! `UV_VIEW_MIN_ZOOM..=UV_VIEW_MAX_ZOOM` keeps meaning what it means to the renderer.
+//! `UV_VIEW_MIN_ZOOM..=UV_VIEW_MAX_ZOOM` keeps meaning what it means to the renderer. The saved view keeps its zoom in
+//! fit units, so a layout change or a window resize refits the texture to the new pane; only a divider drag keeps the
+//! texture's screen size ([`SavedUvView::follow_divider`]).
 // PLAN: `mod uv_view;` in lib.rs (beside the removed `mod uv_view_map;`) is hub-lib's line.
 
 use craft::behavior::canvas::zoom;
@@ -38,14 +39,14 @@ const DRAG_ZOOM_PER_POINT_DOWN: f64 = 0.00077;
 /// Step of an Alt+Shift+left drag's turn, in degrees.
 const SNAP_DEGREES: f64 = 90.0;
 
-/// The 2D view as the user's state keeps it: the texel at the pane's centre, screen points per texel and the turn in
-/// degrees clockwise on screen, the units of `CanvasView` (behavior canvas/view.rs). A zoom that is not a positive
-/// number (the default) is a view never placed: the pane shows it fitted, at fit zoom 1 about the atlas's centre.
+/// The 2D view as the user's state keeps it: the texel at the pane's centre, the zoom in fit units of whatever pane
+/// shows it and the turn in degrees clockwise on screen. A zoom that is not a positive number (the default) is a view
+/// never placed: the pane shows it fitted, at fit zoom 1 about the atlas's centre.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SavedUvView {
     /// The texel drawn at the pane's centre, in atlas texels.
     pub center: [f64; 2],
-    /// Screen points per texel.
+    /// Fit units: 1 puts the atlas's longer side across 0.92 of the pane's shorter side.
     pub zoom: f64,
     /// Degrees, clockwise on screen.
     pub rotation: f64,
@@ -73,20 +74,28 @@ impl SavedUvView {
     pub fn into_view(&self, rect: Rect, atlas: (u32, u32)) -> CanvasView {
         let placed = self.zoom.is_finite() && self.zoom > 0.0 && self.center.iter().all(|c| c.is_finite()) && self.rotation.is_finite();
         if placed {
-            CanvasView::new(rect, Point::new(self.center[0], self.center[1]), self.zoom).rotation(self.rotation)
+            CanvasView::new(rect, Point::new(self.center[0], self.center[1]), self.zoom * fit_points(atlas, rect)).rotation(self.rotation)
         } else {
             CanvasView::new(rect, atlas_center(atlas), fit_points(atlas, rect))
         }
     }
 
-    /// What the state keeps of `view`; a frame request is the caller's to carry.
-    pub fn from_view(view: &CanvasView) -> Self {
-        SavedUvView { center: [view.center.x, view.center.y], zoom: view.zoom, rotation: view.rotation, frame_request: false }
+    /// What the state keeps of `view`, a view of an atlas of `atlas` texels; a frame request is the caller's to carry.
+    pub fn from_view(view: &CanvasView, atlas: (u32, u32)) -> Self {
+        SavedUvView { center: [view.center.x, view.center.y], zoom: view.zoom / fit_points(atlas, view.rect), rotation: view.rotation, frame_request: false }
+    }
+
+    /// A divider drag that resizes the pane from `before` to `after`: the texture keeps its screen size and its offset
+    /// from the pane's centre, so the fit-unit zoom takes the change of the fit. A view never placed is placed first.
+    pub(crate) fn follow_divider(&mut self, atlas: (u32, u32), before: Rect, after: Rect) {
+        let mut view = self.into_view(before, atlas);
+        view.rect = after;
+        *self = SavedUvView { frame_request: self.frame_request, ..SavedUvView::from_view(&view, atlas) };
     }
 
     /// The view that shows the atlas where the old fields `uv_zoom`, `uv_pan` and `uv_rotation` showed it in `rect`:
-    /// the texel under the pane's centre, the old fit-unit zoom as points per texel, and the old counter-clockwise
-    /// radians as clockwise degrees.
+    /// the texel under the pane's centre, the old fit-unit zoom, and the old counter-clockwise radians as clockwise
+    /// degrees.
     pub fn migrate(uv_zoom: f32, uv_pan: [f32; 2], uv_rotation: f32, atlas: (u32, u32), rect: Rect) -> Self {
         let size = rect.size().max(egui::vec2(1.0, 1.0));
         let half = size * 0.5;
@@ -103,7 +112,7 @@ impl SavedUvView {
         SavedUvView {
             center: [f64::from(u) * width, f64::from(v) * height],
             // The atlas's width spans `2 · scale_x · half.x` points
-            zoom: f64::from(scale_x * size.x) / width,
+            zoom: f64::from(scale_x * size.x) / width / fit_points(atlas, rect),
             rotation: -f64::from(uv_rotation).to_degrees(),
             frame_request: false,
         }
@@ -129,8 +138,7 @@ fn fit_points(atlas: (u32, u32), rect: Rect) -> f64 {
 }
 
 /// The 2D canvas's zoom scheme for a pane of `rect`: the renderer's fit-unit range, with 100 % at fit zoom 1 as device
-/// zoom. Built each pass from that pass's pane, since the fit follows the pane; a zoom a pane change leaves outside the
-/// new range stays until the next zoom step clamps it.
+/// zoom. Built each pass from that pass's pane, since the fit follows the pane.
 pub(crate) fn uv_zoom_scheme(atlas: (u32, u32), rect: Rect, pixels_per_point: f32) -> ZoomScheme {
     let fit = CanvasView::points_per_unit(1.0, pixels_per_point).recip() * fit_points(atlas, rect);
     ZoomScheme::new(&UV_ZOOM_RUNGS, ZoomFloor::Fixed(f64::from(UV_VIEW_MIN_ZOOM)), f64::from(UV_VIEW_MAX_ZOOM)).with_hundred(fit)
@@ -183,7 +191,7 @@ pub(crate) fn frame_on_request(saved: &mut SavedUvView, set: Option<&TextureSet>
     let atlas = set.map_or((1, 1), TextureSet::size);
     let view = saved.into_view(rect, atlas);
     let (center, fit_units) = set.and_then(|set| framed_tile(set, atlas)).unwrap_or((atlas_center(atlas), 1.0));
-    *saved = SavedUvView::from_view(&placed(&view, center, fit_units, atlas, pixels_per_point));
+    *saved = SavedUvView::from_view(&placed(&view, center, fit_units, atlas, pixels_per_point), atlas);
 }
 
 /// The centre of tile 1001 of a UV tile `set` (else its lowest tile) in texels and the fit zoom that lets the tile fill

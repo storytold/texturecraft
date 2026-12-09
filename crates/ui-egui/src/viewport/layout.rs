@@ -8,7 +8,7 @@ use craft::ui::layout::arrange;
 use craft::ui::runtime::env::in_room;
 use craft::ui::runtime::frame;
 use craft::ui::style::TypeRole;
-use egui::{Rect, Ui};
+use egui::{Rect, Ui, Vec2};
 use texturecraft_engine::core::{BakePaintTarget, CageType};
 
 use super::furniture::{self, Slot, SlotAlign, SlotEdge, ViewFurniture};
@@ -73,7 +73,7 @@ pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: boo
             app.decal_drop = None;
         }
         // The empty views split in the middle and have no divider to move
-        show_views(app, ui, layout, false, |app, ui, view, _| {
+        show_views(app, ui, layout, false, |app, ui, view, _, _| {
             // The empty 3D pane is still where the view is, for `ui.inspect` and the readers of the view's place
             if view == NavView::Scene {
                 app.viewport_rect = ui.max_rect();
@@ -99,10 +99,10 @@ pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: boo
     if layout == ViewLayout::Only2D {
         app.decal_drop = None;
     }
-    show_views(app, ui, layout, true, |app, ui, view, pane| {
+    show_views(app, ui, layout, true, |app, ui, view, pane, divider_move| {
         match view {
             NavView::Scene => view_3d::show(app, ui, &mut sync),
-            NavView::Uv => view_2d::show(app, ui, &mut sync),
+            NavView::Uv => view_2d::show(app, ui, &mut sync, divider_move),
         }
         if app.gpu.is_none() {
             no_gpu_notice(ui, pane);
@@ -168,8 +168,15 @@ fn view_name(view: NavView) -> &'static str {
 /// Shows the views of `layout` on one `SplitViews`, `body` filling each pane with its view. The divider sits where
 /// `split_ratio`, the 3D view's share, puts it; a drag writes the share back. A press in either view also reaches
 /// the view. The views are equals: no pane is marked active. With `movable` off the divider lies in the middle and a
-/// drag changes nothing.
-fn show_views(app: &mut TextureCraftApp, ui: &mut Ui, layout: ViewLayout, movable: bool, mut body: impl FnMut(&mut TextureCraftApp, &mut Ui, NavView, Rect)) {
+/// drag changes nothing. `body` gets the pane's rect in this pass and, in a pass whose divider drag resizes the pane,
+/// the pane's size before and after the drag.
+fn show_views(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    layout: ViewLayout,
+    movable: bool,
+    mut body: impl FnMut(&mut TextureCraftApp, &mut Ui, NavView, Rect, Option<(Vec2, Vec2)>),
+) {
     let swapped = app.ui.swap_views;
     let order = pane_views(layout, swapped);
     let (arrangement, count) = arrangement(layout);
@@ -180,9 +187,11 @@ fn show_views(app: &mut TextureCraftApp, ui: &mut Ui, layout: ViewLayout, movabl
 
     let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_mark(ActiveMark::None).pane_press(PanePress::Interact).show_panes(
         ui,
-        |ui, _, pane| {
+        |ui, cx, pane| {
             if let Some(&view) = order.get(pane.index) {
-                body(app, ui, view, pane.rect);
+                let settled = given.rects(arrangement, count, cx.rect).get(pane.index).copied().unwrap_or(pane.rect).size();
+                let divider_move = (settled != pane.rect.size()).then_some((settled, pane.rect.size()));
+                body(app, ui, view, pane.rect, divider_move);
             }
         },
     );

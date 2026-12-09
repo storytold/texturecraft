@@ -8,7 +8,7 @@ use craft::ui::canvas::{Canvas, NavigationOptions, StandInKey, ToolHost, ViewTar
 use craft::ui::canvas_controls::CanvasGrid;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::runtime::env::with_env;
-use egui::Ui;
+use egui::{Rect, Ui, Vec2};
 use texturecraft_engine::Tool;
 use texturecraft_render::Frame;
 
@@ -22,14 +22,21 @@ use crate::viewport::layout::VIEW_2D;
 use crate::viewport::paint_tool::{ViewTarget as ToolTarget, ViewportTool, clone_source_held, tool_acts};
 use crate::viewport::sync::{PendingSync, shade};
 
-/// Shows the 2D pane in `ui`'s rect: migrates a view saved in the old fields, takes F's request, shows the canvas with
-/// its marks, the painted bake map and the viewport tool, then the pane's furniture, and keeps the view the pass ends
-/// with in the user's state.
-pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSync) {
+/// Shows the 2D pane in `ui`'s rect: follows this pass's divider drag (`divider_move`, the pane's size before and
+/// after it), migrates a view saved in the old fields, takes F's request, shows the canvas with its marks, the painted
+/// bake map and the viewport tool, then the pane's furniture, and keeps the view the pass ends with in the user's
+/// state.
+pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSync, divider_move: Option<(Vec2, Vec2)>) {
     let rect = ui.max_rect();
     let pixels_per_point = ui.ctx().pixels_per_point();
     let ts = app.session.ts();
     let atlas = app.session.doc.project.texture_sets.get(ts).map_or((1, 1), |set| set.size());
+
+    // A divider drag keeps the texture on screen; a layout change or a window resize refits it
+    if let Some((before, after)) = divider_move {
+        let pane = |size| Rect::from_center_size(rect.center(), size);
+        app.ui.uv_view.follow_divider(atlas, pane(before), pane(after));
+    }
 
     // Only this pass knows the pane and the atlas an old saved view was measured against
     if let Some(old) = app.ui.take_legacy_uv() {
@@ -134,7 +141,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
 
     // The request F set during this pass (after `frame_on_request` took the last one) waits for the next pass
     let frame_request = app.ui.uv_view.frame_request;
-    app.ui.uv_view = SavedUvView { frame_request, ..SavedUvView::from_view(&view) };
+    app.ui.uv_view = SavedUvView { frame_request, ..SavedUvView::from_view(&view, atlas) };
 }
 
 /// The tile marks over a UV tile set (one grid line per tile, the axes, the painted tiles' outlines and their
