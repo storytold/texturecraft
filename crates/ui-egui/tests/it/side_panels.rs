@@ -52,6 +52,11 @@ fn says_not_available(harness: &mut Harness<'_, TextureCraftApp>, label: &str) -
     disabled && node.accesskit_node().description().is_some_and(|hint| !hint.is_empty())
 }
 
+/// Whether the Mesh Export Options dialog is open
+fn mesh_options_open(harness: &Harness<'_, TextureCraftApp>) -> bool {
+    harness.query_all_by_role_and_label(Role::Dialog, "Mesh Export Options").next().is_some()
+}
+
 fn is_on(node: &egui_kittest::Node<'_>) -> bool {
     node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
 }
@@ -97,12 +102,14 @@ fn mesh_export_options_close_on_project_replacement() {
     let context = harness.ctx.clone();
     texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
     harness.run_steps(SETTLE_FRAMES);
-    assert!(harness.query_by_label("Mesh Export Options").is_some());
+    let named: Vec<_> = harness.query_all_by_label("Mesh Export Options").map(|node| node.accesskit_node().role()).collect();
+    eprintln!("DIAG mesh_export_options_close_on_project_replacement: nodes named Mesh Export Options {named:?}");
+    assert!(mesh_options_open(&harness));
 
     harness.state_mut().run("project.sample", serde_json::json!({})).unwrap();
     harness.run_steps(SETTLE_FRAMES);
 
-    assert!(harness.query_by_label("Mesh Export Options").is_none());
+    assert!(!mesh_options_open(&harness));
 }
 
 #[test]
@@ -117,7 +124,7 @@ fn export_mesh_asks_the_options_then_the_file() {
     texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "file.exportMesh");
     harness.run_steps(SETTLE_FRAMES);
 
-    assert!(harness.query_by_label("Mesh Export Options").is_some());
+    assert!(mesh_options_open(&harness));
     let inspected = texturecraft_ui_egui::control::handle(harness.state_mut(), &ctx, "ui.inspect", &serde_json::json!({}));
     assert!(inspected["pick"].is_null(), "no file is asked for before the options");
     for label in ["Without displacement/tessellation", "With displacement/tessellation", "Apply triangulation", "Recompute vertex normals"] {
@@ -134,7 +141,7 @@ fn export_mesh_asks_the_options_then_the_file() {
     assert!(picked.get("error").is_none(), "the mesh export asked for a file: {picked}");
     harness.run_steps(SETTLE_FRAMES * 3);
 
-    assert!(harness.query_by_label("Mesh Export Options").is_none(), "Export closes the options");
+    assert!(!mesh_options_open(&harness), "Export closes the options");
     assert!(file.exists(), "the mesh went to the picked file");
     let _ = std::fs::remove_dir_all(&dir);
 }

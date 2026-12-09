@@ -32,7 +32,7 @@ fn current_rows(harness: &Harness<'_, TextureCraftApp>) -> Vec<(String, Rect)> {
     let undone = session.redo_labels().into_iter().map(|label| format!("{label} (undone)"));
     let names: Vec<String> = session.history_labels().into_iter().chain(undone).chain(["Project opened".to_owned()]).collect();
     harness
-        .get_all_by_role(egui::accesskit::Role::ListBoxOption)
+        .get_all_by_role(egui::accesskit::Role::ListItem)
         .filter(|node| node.accesskit_node().is_selected() == Some(true))
         .filter_map(|node| Some((node.accesskit_node().label()?, node.rect())))
         .filter(|(name, _)| names.contains(name))
@@ -191,6 +191,9 @@ fn clicking_a_history_step_returns_to_it() {
     let done = session.history_labels().len();
     let mut h = history_harness(session);
     let name = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.layers[&layer].name.clone();
+    let lists: Vec<_> = h.query_all_by_label("History").map(|node| (node.accesskit_node().role(), node.rect())).collect();
+    let rows: Vec<_> = h.query_all_by_role(egui::accesskit::Role::ListItem).map(|node| (node.accesskit_node().label(), node.rect())).collect();
+    eprintln!("DIAG clicking_a_history_step_returns_to_it: History nodes {lists:?}, rows {rows:?}");
     // The first state: everything undone, and listed as undone.
     h.get_by_label("Project opened").click();
     h.run_steps(3);
@@ -222,7 +225,7 @@ fn long_session(steps: usize) -> Session {
 
 /// Whether the entire current row named `name` is within the History list's viewport
 fn current_shown(harness: &Harness<'_, TextureCraftApp>, name: &str) -> bool {
-    let viewport = harness.get_by_role_and_label(egui::accesskit::Role::ListBox, "History").rect();
+    let viewport = harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect();
 
     current_rows(harness).iter().any(|(label, row)| label == name && viewport.top() <= row.top() && row.bottom() <= viewport.bottom())
 }
