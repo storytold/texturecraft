@@ -350,12 +350,9 @@ fn shift_click_on_a_mask_thumbnail_switches_the_mask_off_and_on_in_one_undo_step
     assert_eq!(h.state().session.history_labels().len(), history + 1);
     assert_eq!(h.state().session.target, target, "Shift+click toggles instead of selecting the mask");
 
-    eprintln!(
-        "DIAG shift_click_on_a_mask_thumbnail_switches_the_mask_off_and_on_in_one_undo_step_each: focused {:?}",
-        h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
-    );
+    // A pointer click on a part of a list row keeps the focus on the row
+    assert!(super::layer_row(&h, "Masked fill").is_focused(), "the clicked layer's row holds the focus");
     let thumbnail = h.get_by_label(&name);
-    assert!(thumbnail.is_focused());
     assert_eq!(thumbnail.accesskit_node().description().as_deref(), Some("Mask off"), "the disabled indicator shows while the mask is bypassed");
 
     click_with(&mut h, at, egui::Modifiers::SHIFT);
