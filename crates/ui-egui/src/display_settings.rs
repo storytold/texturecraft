@@ -435,13 +435,14 @@ mod tests {
             );
         }
         let edited = harness.get_all_by_role(egui::Role::TextInput).find_map(|node| node.value().filter(|text| text.contains("Edited"))).unwrap();
-        // Commit the rename in the same frame that the earlier row is deleted
+        // Delete the earlier row while the rename is in progress: the click takes the focus to the delete button, so
+        // the field commits its rename in the same pass that the deletion shifts the rows. The harness runs a frame
+        // per queued event, so no second event can join that pass.
         harness
             .get_all_by_role_and_label(egui::Role::Button, "Delete this camera")
             .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
             .unwrap()
             .click_accesskit();
-        harness.key_press(egui::Key::Enter);
         for step in 0..4 {
             let names: Vec<_> = harness.state().session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
             let focused: Vec<_> = harness
