@@ -202,9 +202,10 @@ fn split(axis: Axis, size: SplitSize, first: Node<Panel>, second: Node<Panel>) -
 /// split still needs a valid one.
 const DOCK_SPLIT: SplitSize = SplitSize::Ratio(0.5);
 
-/// The start edge's dock: the tool shelf in a column of its own.
+/// The start edge's dock: the tool shelf in a column of its own, one tool button wide. The column is stepped, so the
+/// shelf's grid sizes it; without steps it would take a whole panel column's width.
 fn tool_dock() -> Node<Panel> {
-    Node::dock(DockEdge::Start, vec![Column::new(vec![Group::new(vec![Panel::Tools], 0)])])
+    Node::dock(DockEdge::Start, vec![Column::new(vec![Group::new(vec![Panel::Tools], 0)]).with_steps(1)])
 }
 
 /// The end edge's dock: `panels` in one iconic column, a group each, in order; `None` when there are none, since a
