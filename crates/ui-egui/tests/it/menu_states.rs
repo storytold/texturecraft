@@ -106,7 +106,10 @@ fn checked_follows_state() {
     assert_eq!(hide_ui_check(&h), Some(Toggled::True), "the check follows the shell's hidden panels");
 
     let before = menus::checked(h.state(), "ui.view.history");
-    assert_eq!(before, Some(h.state().ui.dock.is_open(Panel::History)));
+    // L-155b: a panel that opens in a flyout is checked while its flyout is open, a docked one while it is open
+    let ui = &h.state().ui;
+    let shown = if ui.dock.workspace().layout().opens_in_flyout(&Panel::History) { ui.flyout == Some(Panel::History) } else { ui.dock.is_open(Panel::History) };
+    assert_eq!(before, Some(shown), "the check reads whether History shows");
     invoke(&mut h, "ui.view.history");
     assert_eq!(menus::checked(h.state(), "ui.view.history"), before.map(|open| !open), "a view's check follows the dock");
 }
