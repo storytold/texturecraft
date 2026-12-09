@@ -76,6 +76,12 @@ fn a_stroke_starting_on_another_set_shows_the_hint_once_and_paints_nothing() {
 
     let base = point_over(&harness, 1);
     drag(&mut harness, base, vec2(24.0, 0.0));
+    eprintln!(
+        "DIAG a_stroke_starting_on_another_set_shows_the_hint_once_and_paints_nothing: pressed at {base:?} in view {:?}; notices {:?}; history {:?}",
+        harness.state().viewport_rect,
+        notices(&harness),
+        harness.state().session.history_labels().last()
+    );
 
     assert_eq!(hint_count(&harness), 1, "one toast for the whole drag, not one per frame");
     assert_eq!(harness.state().session.history_labels().len(), history, "nothing was painted");
