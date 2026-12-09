@@ -46,6 +46,19 @@ fn search(h: &mut Harness<'static, TextureCraftApp>, query: &str) {
     h.run_steps(3);
 }
 
+/// Picks `area` in the dialog's Show select: the fixed rows are listed under their own area, Fixed Keys.
+fn show_area(h: &mut Harness<'static, TextureCraftApp>, area: &str) {
+    let select = h
+        .get_all_by_role(Role::ComboBox)
+        .filter(|node| node.accesskit_node().label().as_deref() == Some("Show:"))
+        .last()
+        .expect("the dialog's Show: select")
+        .rect();
+    crate::click_at(h, select.center());
+    h.get_by_role_and_label(Role::ListBoxOption, area).click();
+    h.run_steps(3);
+}
+
 fn draft_shortcut(h: &Harness<'static, TextureCraftApp>, id: &str) -> Option<String> {
     h.state().ui.windows.settings_draft.as_ref().and_then(|draft| draft.keymap.get(id).cloned())
 }
@@ -72,12 +85,16 @@ fn no_two_default_shortcuts_are_the_same() {
 fn the_settings_page_disables_editing_shortcuts_for_unavailable_actions() {
     let mut h = harness();
     open_shortcuts_dialog(&mut h);
+    show_area(&mut h, "Fixed Keys");
     for row in NOT_AVAILABLE_ACTIONS.iter().map(|(_, row)| row).chain(&REFERENCE_ACTIONS) {
         let action = row.label;
         search(&mut h, action);
 
         // A fixed row is named "action: keys" and has no shortcut cell to record into
         let named = format!("{action}:");
+        let found: Vec<_> =
+            h.query_all_by(|node| node.label().is_some_and(|label| label.contains(action))).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect();
+        eprintln!("DIAG the_settings_page_disables_editing_shortcuts_for_unavailable_actions: {action} nodes {found:?}");
         assert!(h.query_by(move |node| node.label().is_some_and(|label| label.starts_with(named.as_str()))).is_some(), "{action} is listed");
         assert!(h.query_by_label(&format!("Add a shortcut to {action}")).is_none(), "{action} has no function yet, so it takes no shortcut");
     }
@@ -101,8 +118,13 @@ fn recording_shift_escape_warns_that_the_key_is_reserved() {
     open_shortcuts_dialog(&mut h);
     search(&mut h, "Save project");
 
-    // Save project holds its one shortcut, so recording replaces it
-    h.get_by(|node| node.label().is_some_and(|label| label.starts_with("Replace ") && label.ends_with(" for Save project"))).click();
+    let named: Vec<_> = h
+        .query_all_by(|node| node.label().is_some_and(|label| label.contains("Save project")))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label()))
+        .collect();
+    eprintln!("DIAG recording_shift_escape_warns_that_the_key_is_reserved: nodes {named:?}");
+    // Save project holds its one shortcut, so a click on its chip records over it
+    h.get_by(|node| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with("Save project: "))).click();
     h.run_steps(3);
     h.key_press_modifiers(Modifiers::SHIFT, Key::Escape);
     h.run_steps(4);
