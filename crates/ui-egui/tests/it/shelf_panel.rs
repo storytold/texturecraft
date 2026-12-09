@@ -35,20 +35,6 @@ fn plain_materials() -> Vec<&'static SmartMaterial> {
     plain
 }
 
-fn diag_shelf(harness: &Harness<'_, TextureCraftApp>, test: &str) {
-    let search = harness.query_all_by_label("Search").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
-    let types = harness.query_all_by_label("Filter by type").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
-    let tiles =
-        harness.query_all_by_role(egui::Role::ListItem).filter_map(|node| Some((node.accesskit_node().label()?, node.rect()))).take(16).collect::<Vec<_>>();
-    let panel = harness.query_all_by_label("Assets").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
-    let panes = harness.query_all_by_label("Assets panes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
-    let items = harness.query_all_by_role(egui::Role::ListItem).count();
-    eprintln!("DIAG {test}: panes {panes:?} list items {items}");
-    let screen = harness.ctx.content_rect();
-    let points = harness.ctx.pixels_per_point();
-    eprintln!("DIAG {test}: search {search:?} type row {types:?} tiles {tiles:?} panel {panel:?} screen {screen:?} ppp {points}");
-}
-
 /// A clickable node labelled `label` (its tooltip, once shown, has the same label)
 fn button<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     harness.get_all_by_label(label).next().unwrap_or_else(|| panic!("no {label}"))
@@ -62,7 +48,6 @@ fn the_search_narrows_the_picked_type_and_greys_types_without_matches() {
     harness.state_mut().ui.shelf_filter = "rust".into();
     harness.state_mut().ui.shelf_tab = SMART_MASKS_TYPE;
     harness.run_steps(3);
-    diag_shelf(&harness, "the_search_narrows_the_picked_type_and_greys_types_without_matches");
 
     assert!(harness.query_by_label(mask.label).is_some(), "the matching mask shows");
     assert!(harness.query_by_label(material.label).is_none(), "a matching material of another type does not");
@@ -199,7 +184,6 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
     let mut harness = shelf(REFERENCE_WINDOW);
     harness.state_mut().ui.shelf_panes.saved_searches = true;
     harness.run_steps(3);
-    diag_shelf(&harness, "the_favorites_search_shows_only_favorites_until_all_is_picked");
     crate::shelf_tile(&harness, favorite).click_secondary();
     harness.run_steps(3);
     button(&harness, "Add to favorites").click();
@@ -216,6 +200,22 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
     harness.run_steps(3);
 
     assert!(crate::query_shelf_tile(&harness, other).is_some(), "All shows every asset again");
+
+    // The saved brushes list is under every type's tiles, in the grid's scroll: content out of view does not run, so the
+    // user scrolls down to it
+    let before = harness.query_all_by_label("My brushes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
+    let at = crate::shelf_tile(&harness, other).rect().center();
+    harness.hover_at(at);
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -100_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(12);
+    let after = harness.query_all_by_label("My brushes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
+    eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: My brushes before the scroll {before:?} after {after:?}");
     assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some(), "All shows the saved brushes list again");
 }
 
