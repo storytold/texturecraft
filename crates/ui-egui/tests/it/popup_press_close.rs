@@ -124,7 +124,14 @@ fn an_alt_orbit_keeps_the_brush_presets_open() {
     let mut harness = app(&MemoryStorage::default());
     open_brush_presets(&mut harness);
 
+    let camera = harness.state().session.camera;
     stroke_on_model(&mut harness, Modifiers::ALT);
+    eprintln!(
+        "DIAG an_alt_orbit_keeps_the_brush_presets_open: camera moved {} presets open {} history {:?}",
+        harness.state().session.camera != camera,
+        presets_open(&harness),
+        harness.state().session.history_labels().last()
+    );
 
     assert!(presets_open(&harness), "an Alt+drag orbits the camera and keeps the popup, like the colour picker");
 }
