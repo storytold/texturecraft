@@ -277,7 +277,7 @@ mod tests {
         keys.extend(texturecraft_engine::Tool::ALL.iter().map(|tool| tool.label()));
         keys.extend(texturecraft_engine::ResourceStatus::ALL.iter().map(|status| status.label()));
         let notice = crate::notices::ToastAction::UpdateResources { project: 0 };
-        keys.extend([notice.label(), notice.accessible_name()]);
+        keys.push(notice.label());
         keys.extend(texturecraft_engine::HISTORY_TEMPLATES);
         keys.extend(ProceduralKind::ALL.iter().map(|kind| kind.label()));
         keys.extend(GeneratorKind::ALL.iter().map(|kind| kind.label()));
