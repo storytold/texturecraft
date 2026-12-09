@@ -319,6 +319,21 @@ mod tests {
         harness.state_mut().ui.layout = ViewLayout::Split;
         harness.state_mut().ui.swap_views = false;
 
+        // The harness has no renderer, so no frame's callback is prepared and every scene update would count as lost
+        // (`GpuLink::lost`), sending everything again. A drawn step stands in for the renderer taking each update.
+        let drawn_step = |harness: &mut Harness<'_, TextureCraftApp>| {
+            let passes = harness.ctx.cumulative_pass_nr();
+            harness.step();
+            eprintln!(
+                "DIAG split_view_uploads_the_second_views_brush_before_either_draw: step ran {} passes, lost {}",
+                harness.ctx.cumulative_pass_nr() - passes,
+                harness.state().gpu.as_ref().is_some_and(|gpu| gpu.lost.load(std::sync::atomic::Ordering::Acquire)),
+            );
+            if let Some(gpu) = &harness.state().gpu {
+                gpu.lost.store(false, std::sync::atomic::Ordering::Release);
+            }
+        };
+
         // Everything the project starts with is uploaded first, so the press's frame has only the dab to send
         let settled = |harness: &Harness<'_, TextureCraftApp>| {
             let cache = &harness.state().session.caches[0];
@@ -328,7 +343,7 @@ mod tests {
             if settled(&harness) {
                 break;
             }
-            harness.step();
+            drawn_step(&mut harness);
         }
         eprintln!(
             "DIAG split_view_uploads_the_second_views_brush_before_either_draw: gpu {} project_open {} dirty {} upload {} layout {:?} viewport_rect {:?}",
@@ -345,14 +360,14 @@ mod tests {
         let views = harness.get_by_role_and_label(Role::Group, super::super::layout::VIEWS_NAME).rect();
         let on_the_texture = egui::pos2(views.left() + views.width() * 0.75, views.center().y);
         harness.event(egui::Event::PointerMoved(on_the_texture));
-        harness.step();
+        drawn_step(&mut harness);
         harness.event(egui::Event::PointerButton {
             pos: on_the_texture,
             button: egui::PointerButton::Primary,
             pressed: true,
             modifiers: egui::Modifiers::NONE,
         });
-        harness.step();
+        drawn_step(&mut harness);
 
         assert!(harness.state().session.stroke_active(), "the press paints in the 2D view");
         assert!(settled(&harness), "the second view's dab waited for a later frame's scene update");

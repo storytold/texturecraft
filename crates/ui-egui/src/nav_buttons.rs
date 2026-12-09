@@ -28,9 +28,10 @@ pub(crate) fn placed<'c>(app: &'c TextureCraftApp, view: NavView, out: &'c mut O
 }
 
 /// Moves the view by a pass's drag on `button`, at the speeds and in the directions of the mouse shortcuts. `canvas` is
-/// the 2D pane's view; the 3D pane has none and moves the session camera. A press, release or cancel moves nothing.
+/// the 2D pane's view; the 3D pane has none and moves the session camera. The pass that begins the drag moves the
+/// view by its own movement too, as the views' own drags do; a release or cancel moves nothing.
 pub(crate) fn apply(app: &mut TextureCraftApp, view: NavView, button: NavButton, drag: NavDrag, canvas: Option<&mut CanvasView>, pixels_per_point: f32) {
-    if !matches!(drag.phase, GesturePhase::Update) {
+    if !matches!(drag.phase, GesturePhase::Begin | GesturePhase::Update) || drag.delta == egui::Vec2::ZERO {
         return;
     }
     let delta = drag.delta;
