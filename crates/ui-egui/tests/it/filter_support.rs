@@ -129,5 +129,6 @@ pub(crate) fn filter_card_rect(harness: &Harness<'_, TextureCraftApp>) -> Option
         Filter::Empty => "Filter effect".to_owned(),
         filter => filter.label().to_owned(),
     };
-    harness.query_all_by_label(&name).map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top()))
+    // The card is a picker field: the effect's row in the Layers panel carries the same name
+    harness.query_all_by_role_and_label(Role::ComboBox, &name).map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top()))
 }

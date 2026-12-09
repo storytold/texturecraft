@@ -60,7 +60,8 @@ fn a_saved_smart_mask_is_listed_with_the_smart_masks_and_applies_to_the_selected
 
     harness.state_mut().ui.shelf_tab = SMART_MASKS_TYPE;
     harness.run_steps(3);
-    harness.get_by_label_contains("Zebra Saved").click();
+    // The shelf's tile, not its picture, which carries the same name
+    harness.get_by_role_and_label(egui::accesskit::Role::ListItem, "Zebra Saved").click();
     harness.run_steps(3);
     std::fs::remove_dir_all(&dir).unwrap();
 
@@ -75,7 +76,7 @@ fn create_smart_mask_disabled(name: &str) -> bool {
         add_layer(session, "Plain layer", false);
         add_layer(session, "Masked layer", true);
     });
-    harness.get_all_by_label(name).next().expect("the layer row").click_secondary();
+    super::layer_row(&harness, name).click_secondary();
     harness.run_steps(3);
     harness.get_all_by_label("Create smart mask").last().expect("the row menu lists Create smart mask").accesskit_node().is_disabled()
 }

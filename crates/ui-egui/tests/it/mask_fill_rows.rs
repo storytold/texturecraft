@@ -90,6 +90,9 @@ fn a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white(
     let (mut harness, _, effect) = app_with_mask_fill("uv");
 
     click(&mut harness, Role::ComboBox, "Grayscale");
+    let clouds = harness.query_all_by_label_contains("Clouds").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
+    let options = harness.query_all_by_role(Role::ListBoxOption).count();
+    eprintln!("DIAG a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white: Clouds {clouds:?} options {options}");
     click(&mut harness, Role::ListBoxOption, "Clouds");
 
     let (Source::Procedural { pattern, low, high, .. }, _) = mask_fill(&harness, effect) else { panic!("a procedural") };

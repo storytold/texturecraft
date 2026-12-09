@@ -102,8 +102,13 @@ fn bitmap_opens_the_texture_picker_and_adds_the_mask_only_once_one_is_picked() {
 
     pick(&mut harness, "Add mask", "Bitmap");
     let tile = harness.get_by_label(&alpha.label).rect();
+    let role = harness.get_by_label(&alpha.label).accesskit_node().role();
     click_at(&mut harness, tile.center());
     let kinds = mask_kinds(&harness, layer);
+    eprintln!(
+        "DIAG bitmap_opens_the_texture_picker_and_adds_the_mask_only_once_one_is_picked: tile {role:?} {tile:?} open after click {}",
+        bitmap_picker_open(&harness, &alpha.label)
+    );
     let name = texturecraft_engine::fill_alpha::resource_name(alpha);
     assert!(matches!(kinds.as_slice(), [EffectKind::Fill { source: Source::Image { name: read, .. }, .. }] if *read == name), "{kinds:?}");
 }

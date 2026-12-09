@@ -107,7 +107,7 @@ fn effect_harness() -> (Harness<'static, TextureCraftApp>, u64) {
 
 /// Choose Rename effect from the row's context menu and type `text` over the old name.
 fn rename_from_the_menu(h: &mut Harness<'_, TextureCraftApp>, old: &str, text: &str) {
-    h.get_by_label(old).click_secondary();
+    super::layer_row(h, old).click_secondary();
     h.run_steps(2);
     h.get_by_label("Rename effect").click();
     h.run_steps(3);
@@ -125,18 +125,18 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     h.run_steps(3);
     assert!(!editor_open(&h, "Pitted rust"), "Enter closes the editor");
     assert_eq!(effect_name(&h, effect), "Pitted rust");
-    assert!(h.query_by_label("Pitted rust").is_some(), "the row shows the new name");
-    assert!(h.query_by_label("Effect A").is_none(), "the old name is gone from the row");
+    assert!(super::query_layer_row(&h, "Pitted rust").is_some(), "the row shows the new name");
+    assert!(super::query_layer_row(&h, "Effect A").is_none(), "the old name is gone from the row");
 
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
     assert_eq!(effect_name(&h, effect), "Effect A", "Ctrl+Z restores the old name");
-    assert!(h.query_by_label("Effect A").is_some(), "the row shows the old name again");
+    assert!(super::query_layer_row(&h, "Effect A").is_some(), "the row shows the old name again");
 
     h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
     h.run_steps(3);
     assert_eq!(effect_name(&h, effect), "Pitted rust", "Ctrl+Y redoes the rename");
-    assert!(h.query_by_label("Pitted rust").is_some());
+    assert!(super::query_layer_row(&h, "Pitted rust").is_some());
 
     let file = temp_file("rename");
     save_to(&mut h, &file);
@@ -149,9 +149,9 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     let layer = h.state().session.doc.project.effect(LayerId(effect)).unwrap().0;
     h.state_mut().run("layer.select", json!({"layer": layer.0}));
     h.run_steps(3);
-    assert!(h.query_by_label("Pitted rust").is_none(), "the reopened stack starts closed");
+    assert!(super::query_layer_row(&h, "Pitted rust").is_none(), "the reopened stack starts closed");
     click_selected_content_thumbnail(&mut h);
-    assert!(h.query_by_label("Pitted rust").is_some(), "the reopened stack shows the name");
+    assert!(super::query_layer_row(&h, "Pitted rust").is_some(), "the reopened stack shows the name");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
@@ -164,9 +164,9 @@ fn collapsing_an_effect_stack_finishes_its_rename() {
     click_selected_content_thumbnail(&mut h);
     assert!(!editor_open(&h, "Pitted rust"), "the editor closed with its stack");
     assert_eq!(effect_name(&h, effect), "Pitted rust", "the typed name is kept");
-    assert!(h.query_by_label("Pitted rust").is_none(), "the effect stack closed");
+    assert!(super::query_layer_row(&h, "Pitted rust").is_none(), "the effect stack closed");
     click_selected_content_thumbnail(&mut h);
-    assert!(h.query_by_label("Pitted rust").is_some(), "the reopened stack shows the kept name");
+    assert!(super::query_layer_row(&h, "Pitted rust").is_some(), "the reopened stack shows the kept name");
 }
 
 /// Composited base color at the middle texel of the sphere's texture.

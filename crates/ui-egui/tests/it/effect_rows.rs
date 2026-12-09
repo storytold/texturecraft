@@ -20,8 +20,8 @@ fn base_color_blend(effect: &texturecraft_engine::core::Effect) -> texturecraft_
 
 /// Drag the row labelled `from` onto the upper (`below` false) or lower half of the row `to`.
 fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: &str, to: &str, below: bool) {
-    let start = harness.get_by_label(from).rect().center();
-    let row_rect = harness.get_by_label(to).rect();
+    let start = super::layer_row(harness, from).rect().center();
+    let row_rect = super::layer_row(harness, to).rect();
     let end = egui::pos2(row_rect.center().x, if below { row_rect.bottom() - 4.0 } else { row_rect.top() + 4.0 });
     harness.drag_at(start);
     harness.run_steps(2);
@@ -83,7 +83,7 @@ fn an_effect_rows_menu_moves_it_within_its_stack() {
     let order =
         |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
     let menu_item = |harness: &mut Harness<'_, TextureCraftApp>, row: &str, item: &str| {
-        harness.get_by_label(row).click_secondary();
+        super::layer_row(harness, row).click_secondary();
         harness.run_steps(3);
         harness.get_by_label(item).click();
         harness.run_steps(3);
@@ -98,7 +98,7 @@ fn an_effect_rows_menu_moves_it_within_its_stack() {
     menu_item(&mut harness, "Effect A", "Move to bottom");
     assert_eq!(order(&harness), [a, c, b]);
 
-    harness.get_by_label("Effect A").click_secondary();
+    super::layer_row(&harness, "Effect A").click_secondary();
     harness.run_steps(3);
     assert!(harness.get_by_label("Move down").accesskit_node().is_disabled(), "the bottom effect can't go lower");
     assert!(!harness.get_by_label("Move up").accesskit_node().is_disabled());
@@ -124,6 +124,8 @@ fn an_effect_row_sets_its_blend_mode_and_opacity() {
     harness.state_mut().ui.layer_material_view = false;
     harness.run_steps(2);
 
+    let nodes = harness.query_all_by_label_contains("Effect A").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
+    eprintln!("DIAG an_effect_row_sets_its_blend_mode_and_opacity: {nodes:?}");
     let mode_at = harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Blend Mode of Effect A").rect().center();
     harness.drag_at(mode_at);
     harness.drop_at(mode_at);
@@ -164,6 +166,8 @@ fn an_opacity_drag_starting_without_a_change_is_its_own_undo_step() {
     let effect_of = |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects[0].clone();
 
     let history = harness.state().session.history_labels().len();
+    let nodes = harness.query_all_by_label_contains("Effect A").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
+    eprintln!("DIAG an_opacity_drag_starting_without_a_change_is_its_own_undo_step: {nodes:?}");
     let opacity_at = harness.get_by_label("Opacity of Effect A").rect().center();
 
     // Equal right and down movement adds nothing to the value: the drag starts without a change
@@ -209,7 +213,7 @@ fn an_effect_rows_blending_options_reach_every_channel() {
     assert_eq!(effect_of(&harness).blend_of(Some(Channel::Roughness)).mode, BlendMode::Normal);
 
     let open_blending_options = |harness: &mut Harness<'_, TextureCraftApp>| {
-        harness.get_by_label("Effect A").click_secondary();
+        super::layer_row(harness, "Effect A").click_secondary();
         harness.run_steps(3);
         harness.get_by_label("Blending options").click();
         harness.run_steps(3);
@@ -261,7 +265,7 @@ fn alt_up_and_down_move_the_selected_effect() {
         harness.key_press_modifiers(egui::Modifiers::ALT, key);
         harness.run_steps(3);
     };
-    harness.get_by_label("Effect A").click();
+    super::layer_row(&harness, "Effect A").click();
     harness.run_steps(3);
 
     press(&mut harness, egui::Key::ArrowUp);

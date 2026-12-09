@@ -424,7 +424,7 @@ mod tests {
         let rect = harness.get_by_role_and_label(role, label).rect();
 
         // A row's middle is under its size list in a narrow panel: aim at its name
-        let at = if role == egui::Role::ListItem { egui::pos2(rect.left() + rect.width() * 0.25, rect.center().y) } else { rect.center() };
+        let at = if role == egui::Role::TreeItem { egui::pos2(rect.left() + rect.width() * 0.25, rect.center().y) } else { rect.center() };
         click_at(harness, at);
     }
 
@@ -463,7 +463,8 @@ mod tests {
         let tiles = harness.state().session.doc.project.texture_sets[0].uv_tiles.clone();
         assert!(harness.query_by_role_and_label(egui::Role::ComboBox, &format!("Size of UV tile {}", tiles[1])).is_none());
 
-        click(&mut harness, egui::Role::ListItem, &format!("UV tile {}", tiles[1]));
+        // A tile's row sits under its set's row in the list
+        click(&mut harness, egui::Role::TreeItem, &format!("UV tile {}", tiles[1]));
         click(&mut harness, egui::Role::ComboBox, &format!("Size of UV tile {}", tiles[1]));
         click(&mut harness, egui::Role::ListBoxOption, "256");
         harness.run_steps(3);
