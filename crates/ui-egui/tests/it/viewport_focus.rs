@@ -146,6 +146,13 @@ fn the_path_keys_work_with_the_view_focused() {
     place(&mut h);
     assert_eq!(points(&h), 3);
     press(&mut h, Modifiers::NONE, Key::Escape);
+    eprintln!(
+        "DIAG the_path_keys_work_with_the_view_focused: after Escape points {} editing {:?} view focused {} tool {:?}",
+        points(&h),
+        h.state().session.tool.path.editing,
+        view_focused(&h, VIEW_2D),
+        h.state().session.tool.tool
+    );
     assert_eq!(points(&h), 0, "Escape cancels the next one");
     assert!(view_focused(&h, VIEW_2D));
 }

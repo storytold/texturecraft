@@ -76,7 +76,8 @@ fn the_slot_shows_the_environment_name_and_the_picker_lists_thumbnails() {
     h.get_by_label("Night").click();
     h.run_steps(SETTLE);
     assert_eq!(display(&h).environment, "Night");
-    assert!(h.query_all_by_label("Night").next().is_some(), "the slot now names it");
+    // The slot is a picker field: the environment it shows is the field's value
+    assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Environment Map").value().as_deref(), Some("Night"), "the slot now names it");
 }
 
 #[test]
@@ -91,11 +92,22 @@ fn an_image_dropped_on_the_slot_becomes_the_environment() {
     slot(&h).scroll_to_me();
     h.run_steps(SETTLE);
     let at = slot(&h).rect().center();
+    eprintln!(
+        "DIAG an_image_dropped_on_the_slot_becomes_the_environment: slot {:?} at {at:?} flyout {:?}",
+        slot(&h).accesskit_node().role(),
+        h.state().ui.flyout
+    );
     crate::shelf_drop::drop_asset(&mut h, Asset::Texture(name.clone()), at);
     h.run_steps(SETTLE);
+    eprintln!(
+        "DIAG an_image_dropped_on_the_slot_becomes_the_environment: after the drop flyout {:?} environment {:?} slot {:?}",
+        h.state().ui.flyout,
+        display(&h).environment,
+        h.query_all_by_label("Environment Map").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
+    );
 
     assert_eq!(display(&h).environment, format!("resource:{name}"));
-    assert!(h.query_all_by_label(&name).next().is_some(), "the slot names the image");
+    assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Environment Map").value().as_deref(), Some(name.as_str()), "the slot names the image");
 }
 
 #[test]

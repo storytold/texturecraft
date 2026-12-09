@@ -1741,11 +1741,7 @@ impl eframe::App for TextureCraftApp {
             .status(true, |_| None, toolbar::status_bar)
             .body(|ui, cx, app: &mut TextureCraftApp| {
                 let chrome_hidden = cx.shell().is_some_and(|shell| shell.chrome_hidden());
-                if chrome_hidden {
-                    viewport::central(app, ui, chrome_hidden);
-                } else {
-                    docking::show(app, ui);
-                }
+                docking::show(app, ui, chrome_hidden);
             })
             .show(ui, self);
 

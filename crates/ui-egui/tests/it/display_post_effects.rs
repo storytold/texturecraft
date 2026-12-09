@@ -42,6 +42,10 @@ fn app() -> Harness<'static, TextureCraftApp> {
         let test = std::thread::current().name().and_then(|n| n.rsplit("::").next()).unwrap_or_default().to_owned();
         eprintln!("DIAG {test}: post effects node {:?} {:?}", node.accesskit_node().role(), node.rect());
     }
+    for tab in harness.get_all_by_role(Role::Tab) {
+        let test = std::thread::current().name().and_then(|n| n.rsplit("::").next()).unwrap_or_default().to_owned();
+        eprintln!("DIAG {test}: tab {:?} at {:?} flyout {:?}", tab.accesskit_node().label(), tab.rect(), harness.state().ui.flyout);
+    }
     harness.get_by_role_and_label(Role::Tab, SECTION).click();
     harness.run_steps(SETTLE_FRAMES * 3);
     assert!(harness.query_by_role_and_label(Role::CheckBox, SWITCH).is_none(), "the section starts folded");
