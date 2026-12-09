@@ -33,8 +33,7 @@ pub(super) fn apply(app: &mut TextureCraftApp, ctx: &Context, events: Vec<Layers
             LayersEvent::HostDrop { payload, target, position, .. } => {
                 if let Some(drag) = payload.get::<ShelfDrag>() {
                     // Only a folder takes a material inside; on another row's middle it goes directly below the row
-                    let position =
-                        if position == LayerPosition::Into && !app.layers_view.model.is_folder(&target) { LayerPosition::After } else { position };
+                    let position = if position == LayerPosition::Into && !app.layers_view.model.is_folder(&target) { LayerPosition::After } else { position };
                     for (command, params) in crate::shelf_drop::onto_layer(&drag.asset, target.0, position) {
                         app.run(command, params);
                     }

@@ -287,24 +287,22 @@ pub fn tab(app: &mut TextureCraftApp, ui: &mut Ui) {
     sync_draft(app);
 
     let mut list_action = None;
-    Stack::new()
-        .sizing(Sizing::Fill)
-        .show(ui, |ui, _| {
-            Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
-                // A pass that has no input asks for nothing, so a later pass never drops this pass's request
-                if let Some(action) = presets::column(app, ui) {
-                    list_action = Some(action);
-                }
-                Divider::vertical().show(ui);
-                outputs::show(app, ui);
-                // Read after the outputs' edits of this pass, once for both panes
-                let marked = marked_sources(app);
-                Divider::vertical().show(ui);
-                map_panes::input_maps(ui, &marked);
-                Divider::vertical().show(ui);
-                map_panes::mesh_and_converted(ui, &marked);
-            });
+    Stack::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+        Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+            // A pass that has no input asks for nothing, so a later pass never drops this pass's request
+            if let Some(action) = presets::column(app, ui) {
+                list_action = Some(action);
+            }
+            Divider::vertical().show(ui);
+            outputs::show(app, ui);
+            // Read after the outputs' edits of this pass, once for both panes
+            let marked = marked_sources(app);
+            Divider::vertical().show(ui);
+            map_panes::input_maps(ui, &marked);
+            Divider::vertical().show(ui);
+            map_panes::mesh_and_converted(ui, &marked);
         });
+    });
     if let Some(action) = list_action {
         apply(app, ui.ctx(), action);
     }
