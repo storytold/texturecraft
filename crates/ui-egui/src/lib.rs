@@ -1643,7 +1643,11 @@ impl eframe::App for TextureCraftApp {
             self.ui.windows.generator_preview = None;
             self.generator_point_pick = None;
         }
-        // PLAN: clearing `ui.log_selection` when `session.log_id` changes is chrome-w17's (it owns the log panel state)
+        // A new session (another project, a mesh reimport) has a new log: lines chosen in the old one are not its lines
+        if self.ui.log_id != self.session.log_id {
+            self.ui.log_id = self.session.log_id;
+            self.ui.log_selection = Default::default();
+        }
 
         // The library shelf rescans when the window comes back (MaterialCraft may have sent a material). Logic runs once
         // per frame, so the frame's event is read once.
