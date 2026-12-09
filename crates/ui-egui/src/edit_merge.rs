@@ -237,7 +237,10 @@ mod tests {
         assert_eq!(undone, vec![(1, true)], "a cancel goes back to the start within the gesture's step");
         let unchanged = GestureId::new(6);
         merged(&[begin(unchanged, 1)]);
-        assert!(merged(&[EditEvent::cancel(unchanged, CancelReason::Escape, Some(Mixed::Same(1)))]).is_empty(), "a cancelled gesture that changed nothing undoes nothing");
+        assert!(
+            merged(&[EditEvent::cancel(unchanged, CancelReason::Escape, Some(Mixed::Same(1)))]).is_empty(),
+            "a cancelled gesture that changed nothing undoes nothing"
+        );
         let removed = merged(&[EditEvent::cancel(drag, CancelReason::Removed, Some(Mixed::Same(0)))]);
         assert!(removed.is_empty(), "a removed component keeps its value");
         let host = merged(&[EditEvent::cancel(drag, CancelReason::HostChanged, Some(Mixed::Same(0)))]);

@@ -21,9 +21,9 @@ use texturecraft_engine::Session;
 use texturecraft_engine::core::{ColorSelection, LayerId, SelectionBackground};
 
 use crate::TextureCraftApp;
+use crate::edit_merge::merged;
 use crate::i18n::{tr, trf};
 use crate::id_color_pick::IdColorPick;
-use crate::edit_merge::merged;
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
 use crate::resource_picker;
