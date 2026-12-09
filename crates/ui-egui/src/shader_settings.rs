@@ -40,20 +40,32 @@ const SUBDIVISION_COUNT_SHOWN: f32 = 1.0;
 const PARAMETERS: &str = "shader_parameters";
 const DISPLACEMENT: &str = "displacement_tessellation";
 
-/// The Shader Settings panel body (a dock tab or flyout); `cx` is the dock body's context, which the tab strip reads the
-/// scroll position from. The dock group is the body's panel and scrolls it, so the body is measured at its content's
-/// height and a flyout opens as tall as the page.
-pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) {
-    let sections = [
+/// The tabs of the page: each section's title and icon
+fn sections() -> [JumpSection<&'static str>; 2] {
+    [
         JumpSection { key: PARAMETERS, title: tr("Shader parameters").into(), icon: IconSpec::svg(IconId::new("globe_hemisphere_west")) },
         JumpSection { key: DISPLACEMENT, title: tr("Displacement & tessellation").into(), icon: IconSpec::svg(IconId::new("diamond")) },
-    ];
+    ]
+}
 
+/// The Shader Settings panel's strip, pinned above its body: the header and the section tabs. `cx` is the dock group's
+/// context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
+pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<&'static str> {
+    let mut jumped = None;
     let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
         header(app, ui);
-        let jumped = JumpTabs::new(&sections).show(ui, cx).jumped;
-        let _ = JumpTabs::section(ui, &PARAMETERS, jumped.as_ref(), None, |ui| shader_parameters(app, ui));
-        let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped.as_ref(), None, |ui| displacement(app, ui));
+        jumped = JumpTabs::new(&sections()).show(ui, cx).jumped;
+    });
+    jumped
+}
+
+/// The Shader Settings panel body (a dock tab or flyout). The dock group is the body's panel and scrolls it, so the body
+/// is measured at its content's height and a flyout opens as tall as the page; `jumped` is the section the strip's tab
+/// click asked for in this pass.
+pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&&'static str>) {
+    let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
+        let _ = JumpTabs::section(ui, &PARAMETERS, jumped, None, |ui| shader_parameters(app, ui));
+        let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped, None, |ui| displacement(app, ui));
     });
 }
 

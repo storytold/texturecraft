@@ -26,7 +26,7 @@ use crate::project_form::NOT_AVAILABLE;
 
 /// The page's sections, in the reference's tab order
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Part {
+pub(crate) enum Part {
     Environment,
     Camera,
     PostEffects,
@@ -49,14 +49,16 @@ fn sections() -> [JumpSection<Part>; 5] {
 /// What the greyed wireframe color shows: the 3D wireframe's gray; the color is not settable yet
 const WIREFRAME_COLOR_SHOWN: Srgba = Srgba { r: 89.0 / 255.0, g: 89.0 / 255.0, b: 89.0 / 255.0, a: 1.0 };
 
-/// The Display Settings panel body (a dock tab or rail popup); `cx` is the dock body's context, which the tab strip
-/// reads the scroll position from
-pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) {
+/// The Display Settings panel's strip, pinned above its body: the view mode and the section tabs. `cx` is the dock
+/// group's context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
+pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<Part> {
     crate::view_mode_picker::show(app, ui);
+    JumpTabs::new(&sections()).show(ui, cx).jumped
+}
 
-    let tabs = sections();
-    let jumped = JumpTabs::new(&tabs).show(ui, cx).jumped;
-    let jumped = jumped.as_ref();
+/// The Display Settings panel body (a dock tab or rail popup), which the dock group scrolls; `jumped` is the section the
+/// strip's tab click asked for in this pass
+pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&Part>) {
     let mut import_hdr = false;
     page_section(ui, Part::Environment, "Environment settings", jumped, |ui| import_hdr |= environment(app, ui));
     page_section(ui, Part::Camera, "Camera settings", jumped, |ui| camera(app, ui));

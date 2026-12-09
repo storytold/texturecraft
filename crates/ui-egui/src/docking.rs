@@ -631,6 +631,8 @@ impl PanelSpecs<Panel> for DockSpecs {
             Panel::Tools => spec.grid(DockGrid::rail(crate::toolbar::shelf_cells())),
             // The lists fill their flyout, so it opens at one height whatever they hold; docked they give way
             Panel::History | Panel::Log => spec.heights(DockHeights::new(LIST_PANEL_HEIGHT).compact(PANEL_MIN_SIZE.y)),
+            // The section tabs (and the view mode, the shader header) stay pinned above the body the group scrolls
+            Panel::Display | Panel::Shader => spec.strip(),
             _ => spec,
         }
     }
@@ -702,7 +704,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
     // Keep drag targets on the dock so a floating title bar only moves its window
     let config = DockConfig::default().new_dock_zones(false).title_bar_docks(false).tab_close_buttons(true);
     let output = {
-        let mut panels = Panels { app: &mut *app };
+        let mut panels = Panels { app: &mut *app, jumped: Jumped::default() };
         let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config).flyout(Bind::bound(&mut flyout)).auto_collapse();
         if hiding {
             area = area.hide(HidePanels::Except(&kept));
@@ -742,6 +744,15 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
 /// The panels' contents for the dock area
 struct Panels<'a> {
     app: &'a mut TextureCraftApp,
+    jumped: Jumped,
+}
+
+/// The section a jump tab in a panel's strip asked for in this pass: the dock runs the strip before the body, which
+/// reveals it
+#[derive(Default)]
+pub(crate) struct Jumped {
+    display: Option<crate::display_settings::Part>,
+    shader: Option<&'static str>,
 }
 
 /// Room between a panel's edges and its contents
@@ -774,9 +785,9 @@ fn min_size(panel: Panel) -> Vec2 {
     }
 }
 
-/// The body of every panel except the viewport, in a dock tab, a floating window or a flyout, with the `cx` the dock
-/// gives the body
-pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>, panel: Panel) {
+/// The body of every panel except the viewport, in a dock tab, a floating window or a flyout; `jumped` is the section
+/// its strip's jump tab asked for in this pass
+pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, jumped: &Jumped) {
     // No project open: the library, the log and the shelf (greyed) work, the other panels about a project stay empty
     let works_empty = matches!(
         panel,
@@ -812,9 +823,10 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx
         Panel::Properties => crate::properties_panel::properties(app, ui, PastEnd::Always),
         Panel::Tools => crate::toolbar::tool_shelf(app, ui),
 
+        // The dock group scrolls these two, under their pinned strip
+        Panel::Display => crate::display_settings::body(app, ui, jumped.display.as_ref()),
+        Panel::Shader => crate::shader_settings::body(app, ui, jumped.shader.as_ref()),
         // Each of these panels owns its scroll area
-        Panel::Display => crate::display_settings::body(app, ui, cx),
-        Panel::Shader => crate::shader_settings::body(app, ui, cx),
         Panel::History => crate::history_panel::body(app, ui),
         Panel::Log => crate::log_panel::body(app, ui),
         Panel::BakingLog => crate::baking_log::body(app, ui),
@@ -825,11 +837,25 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx
 }
 
 impl DockPanels<Panel> for Panels<'_> {
-    fn body(&mut self, panel: &Panel, ui: &mut Ui, cx: &mut BodyCx<'_>) {
+    fn body(&mut self, panel: &Panel, ui: &mut Ui, _: &mut BodyCx<'_>) {
         // The viewport is its group's `group_view`
         if *panel != Panel::Viewport {
-            panel_body(self.app, ui, cx, *panel);
+            panel_body(self.app, ui, *panel, &self.jumped);
         }
+    }
+
+    /// The pinned strip of Display and Shader Settings, inset as their bodies are
+    fn strip(&mut self, panel: &Panel, ui: &mut Ui, cx: &mut BodyCx<'_>) {
+        // No project open: the body stays empty, and so does its strip
+        if !self.app.session.project_open {
+            return;
+        }
+        let Self { app, jumped } = self;
+        egui::Frame::new().inner_margin(PANEL_BODY_MARGIN).show(ui, |ui| match panel {
+            Panel::Display => jumped.display = crate::display_settings::strip(app, ui, cx),
+            Panel::Shader => jumped.shader = crate::shader_settings::strip(app, ui, cx),
+            _ => {}
+        });
     }
 
     /// The viewport, edge to edge in its group.
