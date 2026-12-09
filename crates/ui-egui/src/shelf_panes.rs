@@ -88,6 +88,7 @@ pub(crate) fn show(
         .divider_label(tr("Resize Assets filter panes and grid"))
         .show(ui, |ui, body| {
             for (side, rect) in body.group_frames::<Side>() {
+                eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: pane frame {side:?} at {rect:?}");
                 Stack::new().show_at(ui, rect, |ui, _| match side {
                     Side::Column => column(app, ui, query, folders),
                     Side::Grid => {

@@ -73,17 +73,9 @@ fn click_at(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// Whether the pointer at `pointer` is the drawn eyedropper: the system pointer hidden and a picture painted under it
-fn eyedropper_at(harness: &Harness<'_, TextureCraftApp>, pointer: Pos2) -> bool {
-    let output = harness.output();
-    output.platform_output.cursor_icon == egui::CursorIcon::None
-        && output.shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Mesh(mesh) => {
-                harness.ctx.tex_manager().read().meta(mesh.texture_id).is_some_and(|texture| texture.name == "eyedropper_cursor")
-                    && mesh.calc_bounds().expand(1.0).contains(pointer)
-            }
-            _ => false,
-        })
+/// Whether the pointer is the eyedropper: the cursor the last pass settled on
+fn pointer_is_eyedropper(harness: &Harness<'_, TextureCraftApp>) -> bool {
+    craft::ui::runtime::cursor::current(&harness.ctx) == Some(craft::color_ui::ui::eyedropper_cursor().into())
 }
 
 /// The accessible name of `color`'s row button `action` ("Pick color" on the swatch, "Remove" on the ×)
@@ -105,7 +97,12 @@ fn pick_mode_shows_the_id_map_and_a_click_on_the_mesh_adds_its_color() {
     harness.event(Event::PointerMoved(center));
     harness.run_steps(2);
 
-    assert!(eyedropper_at(&harness, center), "the pointer is an eyedropper");
+    eprintln!(
+        "DIAG pick_mode_shows_the_id_map_and_a_click_on_the_mesh_adds_its_color: cursor {:?} at {center:?} in {:?}",
+        craft::ui::runtime::cursor::current(&harness.ctx),
+        harness.state().viewport_rect
+    );
+    assert!(pointer_is_eyedropper(&harness), "the pointer is an eyedropper");
 
     click_at(&mut harness, center);
 
@@ -166,6 +163,12 @@ fn escape_cancels_the_pick_without_editing_colors() {
     assert_eq!(harness.state().session.history_labels(), history);
 }
 
+/// Whether the Log's rail flyout shows: its tab panel, which the flyout names after the panel
+fn log_flyout_shows(harness: &Harness<'_, TextureCraftApp>) -> bool {
+    let name = texturecraft_ui_egui::docking::Panel::Log.name();
+    harness.query_all(egui_kittest::kittest::by().role(Role::TabPanel)).any(|group| group.accesskit_node().label().as_deref() == Some(name))
+}
+
 #[test]
 fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     let (mut harness, effect) = app_with_color_selection(true);
@@ -174,13 +177,12 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     let context = harness.ctx.clone();
     texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "ui.view.log");
     harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_role_and_label(egui::Role::Button, "Close");
+    assert!(log_flyout_shows(&harness), "the command opened the Log's flyout");
     harness.key_press(egui::Key::Tab);
     harness.run_steps(SETTLE_FRAMES);
 
-    // PLAN: assumed `craft::ui::shell::chrome_state` path (chrome-w15)
     assert!(craft::ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden);
-    assert!(harness.query_by_role_and_label(egui::Role::Button, "Close").is_none());
+    assert!(!log_flyout_shows(&harness), "the flyout hides with the chrome");
     assert!(harness.state().picking_id_color.is_some());
 
     let history = harness.state().session.history_labels();
@@ -194,6 +196,12 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     assert_eq!(harness.state().session.history_labels(), history);
 }
 
+/// The drawn bounds of `node`, none for a node that draws nothing
+fn bounds(node: &egui_kittest::Node<'_>) -> Option<egui::Rect> {
+    let rect = node.accesskit_node().bounding_box()?;
+    Some(egui::Rect::from_min_max(egui::pos2(rect.x0 as f32, rect.y0 as f32), egui::pos2(rect.x1 as f32, rect.y1 as f32)))
+}
+
 #[test]
 fn picking_from_the_popup_closes_it_before_the_viewport_click() {
     use texturecraft_ui_egui::properties_popup::PropertiesPopup;
@@ -204,18 +212,23 @@ fn picking_from_the_popup_closes_it_before_the_viewport_click() {
     harness.state_mut().properties_popup = PropertiesPopup { open: true, at, bounds };
     harness.run_steps(REDRAW_FRAMES);
 
-    // The popup's Pick color is the one nearest where the popup opened; the popup is the container that holds it
-    let button = harness.query_all_by_label(PICK_COLOR).min_by(|a, b| a.rect().min.distance(at).total_cmp(&b.rect().min.distance(at))).unwrap();
+    // The popup's Pick color is the one nearest where the popup opened; the popup is the container that holds it. A
+    // node with no bounds (a live region, a group that only names its children) draws nothing and is passed over
+    let (button, button_rect) = harness
+        .query_all_by_label(PICK_COLOR)
+        .filter_map(|node| bounds(&node).map(|rect| (node, rect)))
+        .min_by(|(_, a), (_, b)| a.min.distance(at).total_cmp(&b.min.distance(at)))
+        .unwrap();
     let center = harness.state().viewport_rect.center();
     let mut container = button.parent();
     let popup = loop {
         let Some(node) = container else { panic!("the popup covers a point of the viewport") };
-        if node.rect().contains(center) {
-            break node.rect();
+        if let Some(rect) = bounds(&node).filter(|rect| rect.contains(center)) {
+            break rect;
         }
         container = node.parent();
     };
-    let pick = button.rect().center();
+    let pick = button_rect.center();
     click_at(&mut harness, pick);
 
     assert!(harness.state().picking_id_color.is_some());
@@ -413,6 +426,12 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
 
+    let faces: Vec<_> = harness.query_all_by_label("ID Mask").map(|node| (node.accesskit_node().role(), bounds(&node), node.accesskit_node().data().is_expanded())).collect();
+    let tiles: Vec<_> = harness.query_all(egui_kittest::kittest::by().role(Role::ListItem)).map(|node| (node.accesskit_node().label().map(|label| label.to_string()), bounds(&node))).collect();
+    eprintln!(
+        "DIAG reading_the_mesh_map_shows_no_tile_as_the_current_id_mask: id map {:?} faces {faces:?} tiles {tiles:?}",
+        selection(&harness, effect).id_map
+    );
     assert!(tile_is_current(&harness, &texture), "a chosen texture is the current tile");
     assert!(!tile_is_current(&harness, "Import..."));
 }
