@@ -42,13 +42,9 @@ fn band_resets_are_live_only_on_changed_bands() {
         harness.state_mut().run("resource.text", json!({"text": "A"})).and_then(|result| result["name"].as_str().map(str::to_string)).expect("a text image");
     harness.state_mut().run("tool.stencil", json!({"image": image}));
     harness.run_steps(SETTLE_FRAMES);
-    let stencil: Vec<_> = harness.query_all_by_label("Stencil").map(|node| (node.accesskit_node().role(), node.rect())).collect();
-    let bands: Vec<_> = harness.query_all_by_role(egui::Role::Button).filter_map(|node| node.accesskit_node().label()).take(60).collect();
-    eprintln!(
-        "DIAG band_resets_are_live_only_on_changed_bands: tool {:?} stencil {:?} nodes named Stencil {stencil:?} buttons {bands:?}",
-        harness.state().session.tool.tool,
-        harness.state().session.tool.stencil.is_some()
-    );
+    // The page's tab strip brings the Stencil band into view
+    harness.get_by_role_and_label(egui::Role::Tab, "Stencil").click();
+    harness.run_steps(SETTLE_FRAMES);
     show_reset(&mut harness, "Stencil");
     assert!(reset_on(&harness, "Stencil").accesskit_node().is_disabled(), "a stencil in its start placement has nothing to restore");
 

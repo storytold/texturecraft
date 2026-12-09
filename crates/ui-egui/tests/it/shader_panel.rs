@@ -1,7 +1,7 @@
 //! Shader Settings shows each of its settings once: the height strength lives in the texture set settings
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 
@@ -24,21 +24,9 @@ fn shader_settings_leave_the_height_strength_to_the_texture_set_settings() {
 
     // The labels below are English; a first run would speak the system's language
     harness.state_mut().ui.prefs.language = "en".into();
-    harness.state_mut().ui.dock.focus(Panel::Shader);
     harness.run_steps(STARTUP_FRAMES);
-    let named = |text: &'static str| {
-        harness
-            .query_all(egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|label| label.contains(text))))
-            .map(|node| (node.accesskit_node().role(), node.accesskit_node().label()))
-            .collect::<Vec<_>>()
-    };
-    eprintln!(
-        "DIAG shader_settings_leave_the_height_strength_to_the_texture_set_settings: shader visible {} intensity {:?} base surface {:?} shader {:?}",
-        harness.state().ui.dock.is_visible(Panel::Shader),
-        named("Intensity"),
-        named("Base Surface"),
-        named("Shader")
-    );
+    // Shader Settings is a panel of the dock's icon column: Window ▸ Views shows it in the column's flyout
+    crate::show_rail_panel(&mut harness, "ui.view.shader", Panel::Shader);
 
     assert!(harness.query_by_label("AO Intensity").is_some(), "the Shader Settings panel is shown");
 

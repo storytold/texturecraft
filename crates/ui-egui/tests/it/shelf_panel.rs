@@ -40,7 +40,13 @@ fn diag_shelf(harness: &Harness<'_, TextureCraftApp>, test: &str) {
     let types = harness.query_all_by_label("Filter by type").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
     let tiles =
         harness.query_all_by_role(egui::Role::ListItem).filter_map(|node| Some((node.accesskit_node().label()?, node.rect()))).take(16).collect::<Vec<_>>();
-    eprintln!("DIAG {test}: search {search:?} type row {types:?} tiles {tiles:?}");
+    let panel = harness.query_all_by_label("Assets").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
+    let panes = harness.query_all_by_label("Assets panes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
+    let items = harness.query_all_by_role(egui::Role::ListItem).count();
+    eprintln!("DIAG {test}: panes {panes:?} list items {items}");
+    let screen = harness.ctx.content_rect();
+    let points = harness.ctx.pixels_per_point();
+    eprintln!("DIAG {test}: search {search:?} type row {types:?} tiles {tiles:?} panel {panel:?} screen {screen:?} ppp {points}");
 }
 
 /// A clickable node labelled `label` (its tooltip, once shown, has the same label)
