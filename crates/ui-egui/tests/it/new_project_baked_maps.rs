@@ -94,6 +94,11 @@ fn create_imports_the_listed_maps_in_the_chosen_normal_format() {
     let mut h = harness_for(&dir);
     let paths = bake_files(&dir, &["Ball_normal.png", "Base_ao.png", "Ball_notes.png"]);
     set(&mut h, json!([{"field": "bakedMaps", "value": paths}, {"field": "normalFormat", "value": "directX"}]));
+    eprintln!(
+        "DIAG create_imports_the_listed_maps_in_the_chosen_normal_format: budget {} (cores, available) {:?}",
+        texturecraft_engine::formats::configured_ram_budget(),
+        texturecraft_engine::formats::available_save_resources()
+    );
 
     create(&mut h);
 
@@ -124,6 +129,11 @@ fn a_failed_import_keeps_the_file_list_and_created_project() {
     let paths = bake_files(&dir, &["Ball_normal.png", "Base_ao.png"]);
     std::fs::write(&paths[1], b"not an image").unwrap();
     set(&mut h, json!([{"field": "bakedMaps", "value": paths}]));
+    eprintln!(
+        "DIAG a_failed_import_keeps_the_file_list_and_created_project: budget {} (cores, available) {:?}",
+        texturecraft_engine::formats::configured_ram_budget(),
+        texturecraft_engine::formats::available_save_resources()
+    );
 
     create(&mut h);
 

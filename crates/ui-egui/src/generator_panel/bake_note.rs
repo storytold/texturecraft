@@ -61,6 +61,13 @@ fn note(app: &TextureCraftApp, ui: &mut Ui, (texture_set, map): (usize, BakedMap
         .description(reasons.join(" "))
         .action(bake)
         .show(ui);
+    eprintln!(
+        "DIAG the_notes_bake_button_turns_the_map_on_and_bakes_it_in_the_background: map {map:?} action {:?} rect {:?} enabled {} running {}",
+        shown.action,
+        shown.response.rect,
+        ui.is_enabled(),
+        app.bake.is_some()
+    );
     shown.action == Some(0)
 }
 
