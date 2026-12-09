@@ -194,7 +194,9 @@ fn id_mask_slot(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId, selecti
     });
     let shown = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
         resource_picker::show(ui, tr("ID Mask"), Bind::given(current.clone()), &tabs, &app.thumbs, |picker| {
-            let picker = picker.field(craft::ui::patterns::presets::PickerField::Card).detail(line.clone());
+            // With no image chosen the card names what the selection reads (the ID mesh map, or none) in its name's place
+            let picker = picker.field(craft::ui::patterns::presets::PickerField::Card);
+            let picker = if clearable { picker.detail(line.clone()) } else { picker.placeholder(line.clone()) };
             let picker = if clearable { picker.clear_part(tr("Clear")) } else { picker };
             match face.clone() {
                 Some(face) => picker.value_face(face),

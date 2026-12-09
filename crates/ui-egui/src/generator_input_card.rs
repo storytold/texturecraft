@@ -82,7 +82,11 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
     let thumbs = &app.thumbs;
     let card = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
         resource_picker::show(ui, slot.title(), Bind::bound(&mut shown), &tabs, thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(line.clone());
+            // A slot holding nothing names what it reads ("Empty", its mesh map) where a held source shows its name
+            let picker = match source {
+                Some(_) => picker.field(PickerField::Card).detail(line.clone()),
+                None => picker.field(PickerField::Card).placeholder(line.clone()),
+            };
             let picker = match (map_slot, source.is_some()) {
                 (true, changed) => picker.reset_part(changed),
                 (false, true) => picker.clear_part(tr("Clear")),
