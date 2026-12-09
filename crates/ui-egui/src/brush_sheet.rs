@@ -519,14 +519,6 @@ pub(crate) fn presets_button(app: &mut TextureCraftApp, ui: &mut Ui) {
         });
         PopoverWork { events: browsed.events, replace: replace.take(), save }
     });
-    if let Some(reason) = shown.output.closed {
-        eprintln!(
-            "DIAG an_alt_orbit_keeps_the_brush_presets_open: presets closed {reason:?} focus {:?} alt {}",
-            ui.ctx().memory(|memory| memory.focused()),
-            ui.ctx().input(|input| input.modifiers.alt)
-        );
-    }
-
     let saved = match shown.inner.as_ref() {
         Some(work) => run_popover_work(app, work),
         None => false,

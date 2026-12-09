@@ -102,21 +102,9 @@ fn changing_one_physical_size_preserves_the_other_axes_tiling() {
 
     // Unequal tiling starts unlinked, so the first size field moves alone
     click_node(&mut harness, Role::SpinButton, "Size (cm) 1");
-    let focused = |harness: &Harness<'_, TextureCraftApp>| -> Vec<_> {
-        harness
-            .query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused()))
-            .map(|node| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), node.accesskit_node().value()))
-            .collect()
-    };
-    let sizes: Vec<_> = harness
-        .query_all_by_label("Size (cm) 1")
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().bounding_box(), node.accesskit_node().value()))
-        .collect();
-    eprintln!("DIAG changing_one_physical_size_preserves_the_other_axes_tiling: after the click focused {:?} parts {sizes:?}", focused(&harness));
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.event(egui::Event::Text("50".into()));
     harness.run_steps(1);
-    eprintln!("DIAG changing_one_physical_size_preserves_the_other_axes_tiling: typed, focused {:?}", focused(&harness));
     harness.key_press(egui::Key::Enter);
     harness.run_steps(SETTLE_FRAMES);
 
@@ -134,23 +122,11 @@ fn the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in
     let changed = fill(&harness, layer);
 
     // The Filtering and edges reset puts back only that section's rows
-    let bounds = |node: &egui_kittest::Node<'_>| node.accesskit_node().bounding_box();
-    let resets: Vec<_> = harness
-        .query_all_by_label("Reset Filtering and edges")
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.accesskit_node().is_hidden(), bounds(&node)))
-        .collect();
-    let headers: Vec<_> = harness
-        .query_all_by_label("Filtering and edges")
-        .map(|node| (node.accesskit_node().role(), bounds(&node), node.parent().and_then(|parent| bounds(&parent))))
-        .collect();
-    eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: resets {resets:?} headers {headers:?}");
-    if let Some(header) = headers.iter().find_map(|(_, header, _)| *header) {
+    // The pointer rests on the section's header first, as a user's does on the way to its reset
+    let header = harness.query_all_by_label("Filtering and edges").find_map(|node| node.accesskit_node().bounding_box());
+    if let Some(header) = header {
         harness.hover_at(egui::pos2(((header.x0 + header.x1) / 2.0) as f32, ((header.y0 + header.y1) / 2.0) as f32));
         harness.run_steps(SETTLE_FRAMES);
-        let hovered: Vec<_> = harness.query_all_by_label("Reset Filtering and edges").map(|node| bounds(&node)).collect();
-        eprintln!(
-            "DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: over the header the reset is at {hovered:?}"
-        );
     }
     click_node(&mut harness, Role::Button, "Reset Filtering and edges");
     let after_band = fill(&harness, layer);

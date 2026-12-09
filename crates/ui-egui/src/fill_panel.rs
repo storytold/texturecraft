@@ -167,14 +167,7 @@ pub(crate) fn placement_sections(app: &mut TextureCraftApp, ui: &mut Ui, fill: &
         app.run("layer.fill.resetProjection", base.clone());
     }
     if let Some(shown) = shown {
-        let edits = shown.inner.unwrap_or_default();
-        if !edits.is_empty() {
-            eprintln!(
-                "DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: the Fill section returned {} edits",
-                edits.len()
-            );
-        }
-        apply(app, edits);
+        apply(app, shown.inner.unwrap_or_default());
     }
     crate::fill_symmetry_panel::symmetry_section(app, ui, &fill.projection, fill.sampling, base, jumped);
 }
@@ -309,7 +302,6 @@ fn edge_rows(ui: &mut Ui, fill: &Fill, base: &Value, kind: ProjectionKind) -> Ve
 
     let mut edits = Vec::new();
     if reset {
-        eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: the band reset was pressed");
         let mut fields = json!({"filtering": Filtering::default().id(), "wrap": UvWrap::default().id()});
         if crop.is_some() {
             fields["shapeCrop"] = json!(ShapeCrop::default().id());
@@ -550,20 +542,11 @@ fn placement_rows(
             if let Some(&on) = sized.link.value().filter(|on| **on != linked) {
                 edits.push(Edit::Link(link.clone(), on));
             }
-            if length.is_some() && sized.edit.events.iter().count() > 0 {
-                eprintln!("DIAG changing_one_physical_size_preserves_the_other_axes_tiling: {} size events, shown {shown:?}", sized.edit.events.iter().count());
-            }
             if let Some((parts, merge)) = last_edit(ui.ctx(), &sized.edit.events) {
                 let values: [f32; 2] = std::array::from_fn(|axis| match parts[axis] {
                     Mixed::Same(Some(value)) => value as f32,
                     _ => shown[axis],
                 });
-                if length.is_some() {
-                    eprintln!(
-                        "DIAG changing_one_physical_size_preserves_the_other_axes_tiling: typed {values:?} shown {shown:?} converted {:?}",
-                        tiling_for_length(&fill.projection, size, values.map(|cm| cm / CM_PER_UNIT))
-                    );
-                }
                 if values != shown {
                     let tiling = match length {
                         Some(_) => tiling_for_length(&fill.projection, size, values.map(|cm| cm / CM_PER_UNIT)).map_or(tiling, |converted| {

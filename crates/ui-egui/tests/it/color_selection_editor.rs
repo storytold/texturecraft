@@ -97,11 +97,6 @@ fn pick_mode_shows_the_id_map_and_a_click_on_the_mesh_adds_its_color() {
     harness.event(Event::PointerMoved(center));
     harness.run_steps(2);
 
-    eprintln!(
-        "DIAG pick_mode_shows_the_id_map_and_a_click_on_the_mesh_adds_its_color: cursor {:?} at {center:?} in {:?}",
-        craft::ui::runtime::cursor::current(&harness.ctx),
-        harness.state().viewport_rect
-    );
     assert!(pointer_is_eyedropper(&harness), "the pointer is an eyedropper");
 
     click_at(&mut harness, center);
@@ -178,14 +173,6 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     crate::rail::click_rail(&mut harness, "Log");
     harness.run_steps(SETTLE_FRAMES);
     assert!(log_flyout_shows(&harness), "the rail icon opened the Log's flyout");
-    for node in harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())) {
-        eprintln!(
-            "DIAG escape_cancels_id_picking_with_a_hidden_rail_popup: focused {:?} {:?} picking {}",
-            node.accesskit_node().role(),
-            node.accesskit_node().label(),
-            harness.state().picking_id_color.is_some()
-        );
-    }
     harness.key_press(egui::Key::Tab);
     harness.run_steps(SETTLE_FRAMES);
 
@@ -434,18 +421,6 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     harness.get_by_label("ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
 
-    let faces: Vec<_> = harness
-        .query_all_by_label("ID Mask")
-        .map(|node| (node.accesskit_node().role(), drawn_bounds(&node), node.accesskit_node().data().is_expanded()))
-        .collect();
-    let tiles: Vec<_> = harness
-        .query_all(egui_kittest::kittest::by().role(Role::ListItem))
-        .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), drawn_bounds(&node)))
-        .collect();
-    eprintln!(
-        "DIAG reading_the_mesh_map_shows_no_tile_as_the_current_id_mask: id map {:?} faces {faces:?} tiles {tiles:?}",
-        selection(&harness, effect).id_map
-    );
     assert!(tile_is_current(&harness, &texture), "a chosen texture is the current tile");
     assert!(!tile_is_current(&harness, "Import..."));
 }
