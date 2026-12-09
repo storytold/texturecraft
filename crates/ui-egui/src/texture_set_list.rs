@@ -486,9 +486,6 @@ fn rows_list(
 /// Runs what the list reported: picks, eyes and checks, folds and renames
 fn apply_events(app: &mut TextureCraftApp, mode: SetListMode, rows: &[SetRow], out: &CollectionResponse<RowKey, RowEvent>) {
     for event in &out.events {
-        if mode == SetListMode::Baking {
-            eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: event {event:?}");
-        }
         match event {
             CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                 if let Some(key) = keys.last() {
