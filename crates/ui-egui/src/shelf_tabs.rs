@@ -46,14 +46,7 @@ pub(crate) fn row(ui: &mut Ui, tab: &mut usize, counts: &[usize]) {
         .collect();
     entries.push(Entry::new(Some(FONTS_VALUE), tr(FONTS)).icon(IconId::new(FONTS_ICON)).disabled_reason(tr(NOT_AVAILABLE)).menu_only(true));
 
-    let room = ui.available_width();
-    let shown =
-        Segmented::optional(tr("Filter by type"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Fold { icon: IconId::new(FILTER_ICON) }).show(ui);
-    eprintln!(
-        "DIAG the_search_narrows_the_picked_type_and_greys_types_without_matches: type row room {room} drawn {:?} of {} entries",
-        shown.response.rect,
-        entries.len()
-    );
+    Segmented::optional(tr("Filter by type"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Fold { icon: IconId::new(FILTER_ICON) }).show(ui);
     *tab = index_of(picked);
 }
 
