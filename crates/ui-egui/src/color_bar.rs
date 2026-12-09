@@ -146,6 +146,14 @@ pub(crate) fn color_bar(
         // Escape while the pick waits ends the pick and keeps the window; the next one closes it. Close ends both
         let closed = was_open && !session.open;
         let cancel_pick = closed && waiting;
+        if waiting && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            eprintln!(
+                "DIAG escape_ends_an_eyedropper_pick_before_the_picker_and_an_alt_orbit_keeps_the_picker_open: Escape while waiting; was_open {was_open} open {} closed {:?} focus {:?}",
+                session.open,
+                out.closed,
+                ctx.memory(|memory| memory.focused())
+            );
+        }
         if cancel_pick && out.closed == Some(CloseReason::Escape) {
             session.open = true;
         }
@@ -237,7 +245,8 @@ fn swatch_name(color: [f32; 3], space: ShownSpace) -> String {
         ShownSpace::Linear => Srgba::from_rgb_array(color),
         _ => Srgba::from_linear_rgb(color),
     };
-    format!("#{}", shown.to_rgba().to_hex())
+    // `to_hex` is already `#rrggbb`, in lowercase; a swatch reads its code in capitals
+    shown.to_rgba().to_hex().to_uppercase()
 }
 
 /// The Swatches row: the project's `swatches` (linear) as wells, wrapping, then Add swatch, which keeps `current`. The

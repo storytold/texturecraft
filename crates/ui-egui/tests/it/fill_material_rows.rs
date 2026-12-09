@@ -377,6 +377,12 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
 }
 
 /// The whole material the fill `layer` holds
+/// The open material picker's tile `label`: a tile in the picker's overlay, not on the layer of the Material card that opened it (the Assets panel beside Properties may list the same material)
+fn picker_tile<'h>(harness: &'h Harness<'_, TextureCraftApp>, label: &'h str) -> Option<egui_kittest::Node<'h>> {
+    let card = harness.ctx.layer_id_at(harness.get_by_role_and_label(Role::ComboBox, "Material").rect().center());
+    harness.query_all_by_role_and_label(Role::ListItem, label).find(|tile| harness.ctx.layer_id_at(tile.rect().center()) != card)
+}
+
 fn whole_material(harness: &Harness<'_, TextureCraftApp>, layer: LayerId) -> Option<String> {
     fill_of(harness, layer).material
 }
@@ -393,10 +399,13 @@ fn a_plain_fill_switches_to_one_whole_material_picks_it_from_its_card_and_clears
     click(&mut harness, Role::ComboBox, "Material");
 
     // The card opens the material picker: it offers the plain materials but no smart ones
-    assert!(harness.query_by_role_and_label(Role::ListBoxOption, "Steel").is_some(), "the picker offers the plain materials");
-    assert!(harness.query_by_role_and_label(Role::ListBoxOption, "Steel Painted Worn").is_none(), "smart materials are folders of layers: not offered");
+    assert!(picker_tile(&harness, "Steel").is_some(), "the picker offers the plain materials");
+    assert!(picker_tile(&harness, "Steel Painted Worn").is_none(), "smart materials are folders of layers: not offered");
 
-    click(&mut harness, Role::ListBoxOption, "Steel");
+    let_notices_expire(&mut harness);
+    let steel = picker_tile(&harness, "Steel").expect("the Steel tile").rect().center();
+    click_at(&mut harness, steel);
+    harness.run_steps(SETTLE_FRAMES);
 
     assert_eq!(whole_material(&harness, layer).as_deref(), Some("steel"), "the picker sets the whole material");
     assert_ne!(source(&harness, layer, Channel::BaseColor), Source::uniform_of(Channel::BaseColor), "the material set the channels");

@@ -48,7 +48,17 @@ fn click_slot(harness: &mut Harness<'_, TextureCraftApp>, slot: &str) {
 
 /// Clicks the picker's tile labelled `label`
 fn click_tile(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    diag_nodes_named(harness, "a_procedural_tile_sets_the_channel_and_closes_the_picker", label);
     click_widget(harness, Role::ListItem, label);
+}
+
+fn diag_nodes_named(harness: &Harness<'_, TextureCraftApp>, test: &str, label: &str) {
+    let named = label.to_owned();
+    for node in harness.query_all(egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|text| text.contains(&named)))) {
+        eprintln!("DIAG {test}: {:?} {:?}", node.accesskit_node().role(), node.accesskit_node().label());
+    }
+    let tiles = harness.query_all_by_role(Role::ListItem).count();
+    eprintln!("DIAG {test}: {tiles} list items");
 }
 
 fn type_search(harness: &mut Harness<'_, TextureCraftApp>, text: &str) {
@@ -98,6 +108,7 @@ fn the_picker_opens_on_the_current_sources_tab_scrolled_to_it() {
     harness.run_steps(SCROLL_FRAMES);
 
     // The last alpha sits far below the picker's first rows; it shows, outlined as the current
+    diag_nodes_named(&harness, "the_picker_opens_on_the_current_sources_tab_scrolled_to_it", "Stencil");
     let tile = harness.get_by_role_and_label(Role::ListItem, "Stencil Z");
     assert_eq!(tile.accesskit_node().is_selected(), Some(true), "the current tile is the picker's selection");
 
