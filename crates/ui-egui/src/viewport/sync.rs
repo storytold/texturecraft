@@ -200,6 +200,13 @@ impl PendingSync {
         let Some(gpu) = &app.gpu else { return };
         let Some(slot) = space.picture_slot() else { return };
 
+        // The uploads and the compositor finish over several passes, each pass's sync taking the next part. Asked from
+        // the canvas's own run, the repaint runs this view again in the next pass: a view that replayed its last paint
+        // would hand over no frame, and the sync, which only a handed-over frame runs, would stall.
+        if gpu.display_pending(&app.session) || gpu.gpu_composite_pending() {
+            frame::request_repaint(&self.ctx);
+        }
+
         let rect = space.view.rect;
         frame.size = frame_size_in_pixels(rect, space.pixels_per_point);
         if matches!(frame.kind, ViewKind::Uv { .. }) {
@@ -374,14 +381,18 @@ mod tests {
         let mut positions = Vec::new();
         for _ in 0..3 {
             let output = ctx.run_ui(Default::default(), |ui| super::super::central(&mut app, ui, false));
-            positions = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Callback(callback) => Some(callback.rect.left()),
-                    _ => None,
-                })
-                .collect();
+            // A canvas's picture slot holds its frame inside a list shape, in paint order
+            fn callbacks(shape: &egui::Shape, into: &mut Vec<f32>) {
+                match shape {
+                    egui::Shape::Callback(callback) => into.push(callback.rect.left()),
+                    egui::Shape::Vec(list) => list.iter().for_each(|shape| callbacks(shape, into)),
+                    _ => {}
+                }
+            }
+            positions = Vec::new();
+            for clipped in &output.shapes {
+                callbacks(&clipped.shape, &mut positions);
+            }
             eprintln!(
                 "DIAG the_scene_update_precedes_the_second_views_draw: shapes {} callbacks {} project_open {} gpu {} caches_dirty {:?}",
                 output.shapes.len(),
