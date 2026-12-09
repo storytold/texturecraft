@@ -43,13 +43,15 @@ fn tool_app(tool: Tool) -> (Harness<'static, TextureCraftApp>, String) {
     (harness, name)
 }
 
-/// The number field beside a slider, on the slider's line
+/// The number field of a slider field: the nearest one over the slider's span that does not sit below it (the stacked
+/// field puts it on the caption's line above the slider, the inline one on the slider's line)
 fn number_field<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &str) -> egui_kittest::Node<'a> {
-    let row = harness.get_by_role_and_label(Role::Slider, label).rect().center().y;
+    let slider = harness.get_by_role_and_label(Role::Slider, label).rect();
     harness
         .get_all(by().predicate(|node| matches!(node.role(), Role::TextInput | Role::SpinButton)))
-        .find(|node| (node.rect().center().y - row).abs() < 4.0)
-        .unwrap_or_else(|| panic!("no number field beside {label}"))
+        .filter(|node| node.rect().x_range().intersects(slider.x_range()) && node.rect().min.y <= slider.max.y)
+        .min_by(|a, b| (slider.min.y - a.rect().max.y).abs().total_cmp(&(slider.min.y - b.rect().max.y).abs()))
+        .unwrap_or_else(|| panic!("no number field over {label}"))
 }
 
 /// Type a complete value in the number field of a uniquely labelled slider
@@ -101,10 +103,13 @@ fn drag_holding(harness: &mut Harness<'_, TextureCraftApp>, keys: &[Key], modifi
     harness.run_steps(3);
 }
 
-/// The Stencil section's reset, named after its section
-// PLAN: tools-w7 and controls-w5 name a section's reset "Restore {title} defaults" (decision 10).
+/// The Stencil section's reset: the "Restore defaults" button on the Stencil band's header row
 fn stencil_reset<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'a> {
-    harness.get_by_role_and_label(Role::Button, "Restore Stencil defaults")
+    let band = harness.get_by_role_and_label(Role::Button, "Stencil").rect();
+    harness
+        .query_all_by_role_and_label(Role::Button, "Restore defaults")
+        .find(|node| node.rect().y_range().intersects(band.y_range()))
+        .expect("a reset on the Stencil band")
 }
 
 #[test]

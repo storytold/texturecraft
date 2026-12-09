@@ -65,8 +65,16 @@ fn diag_nodes_named(harness: &Harness<'_, TextureCraftApp>, test: &str, label: &
         .skip(tiles.saturating_sub(24))
         .collect();
     eprintln!("DIAG {test}: last list items {shown:?}");
-    let groups: Vec<_> = harness.query_all_by_role(Role::Group).filter_map(|node| node.accesskit_node().label()).take(40).collect();
-    eprintln!("DIAG {test}: groups {groups:?}");
+    for header in ["Procedurals", "Textures", "Alphas", "Uniform", "Search"] {
+        let found: Vec<_> = harness
+            .query_all_by_label(header)
+            .map(|node| (node.accesskit_node().role(), node.accesskit_node().data().is_expanded(), node.accesskit_node().is_disabled(), node.rect()))
+            .collect();
+        eprintln!("DIAG {test}: header {header} {found:?}");
+    }
+    let picker_tiles: Vec<_> =
+        harness.query_all_by_role(Role::ListItem).filter(|node| node.rect().min.x > 300.0).filter_map(|node| node.accesskit_node().label()).take(12).collect();
+    eprintln!("DIAG {test}: list items right of the shelf {picker_tiles:?}");
 }
 
 fn type_search(harness: &mut Harness<'_, TextureCraftApp>, text: &str) {

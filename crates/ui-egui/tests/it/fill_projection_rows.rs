@@ -121,6 +121,11 @@ fn the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in
     let changed = fill(&harness, layer);
 
     // The Filtering and edges reset puts back only that section's rows
+    let resets: Vec<_> = harness
+        .query_all_by_label("Reset Filtering and edges")
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.rect()))
+        .collect();
+    eprintln!("DIAG the_fill_caption_resets_the_whole_fill_section_to_its_projections_defaults_in_one_undo_step: resets {resets:?}");
     click_node(&mut harness, Role::Button, "Reset Filtering and edges");
     let after_band = fill(&harness, layer);
 
