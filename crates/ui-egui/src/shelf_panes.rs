@@ -62,13 +62,14 @@ enum Pane {
     Path,
 }
 
-/// The panes beside the grid. `folders` are the folder paths the tree lists (the caller passes the applicable ones while non-applicable folders are hidden)
+/// The panes beside the grid. `folders` are the folder paths the tree lists (the caller passes the applicable ones while non-applicable folders are hidden).
+/// `grid` runs in every run of its pane's body (the measuring run and the real one), as the pane column does
 pub(crate) fn show(
     app: &mut TextureCraftApp,
     ui: &mut Ui,
     query: &mut ShelfQuery,
     folders: &[Vec<String>],
-    grid: impl FnOnce(&mut TextureCraftApp, &mut Ui, &mut ShelfQuery),
+    mut grid: impl FnMut(&mut TextureCraftApp, &mut Ui, &mut ShelfQuery),
 ) {
     let (saved, path) = (app.ui.shelf_panes.saved_searches, app.ui.shelf_panes.filter_by_path);
     if !saved && !path {
@@ -81,22 +82,16 @@ pub(crate) fn show(
         Side::Grid => SizeLimits::at_least(vec2(GRID_MIN_WIDTH_POINTS, 0.0)),
     };
     let rules = FrameRules::new(&limits);
-    let mut grid = Some(grid);
     let size = SplitSize::Ratio(app.ui.shelf_panes_share);
     // The rules read nothing that changes: their revision is fixed.
     let area = SplitArea::pair(tr("Assets panes"), Axis::X, (Side::Column, Side::Grid), size, rules, 0)
         .divider_label(tr("Resize Assets filter panes and grid"))
         .show(ui, |ui, body| {
             for (side, rect) in body.group_frames::<Side>() {
-                eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: pane frame {side:?} at {rect:?}");
                 // Each pane fills its frame, so the grid's browser, which fills its room, has the frame's height
                 Stack::new().fill().show_at(ui, rect, |ui, _| match side {
                     Side::Column => column(app, ui, query, folders),
-                    Side::Grid => {
-                        if let Some(grid) = grid.take() {
-                            grid(app, ui, query);
-                        }
-                    }
+                    Side::Grid => grid(app, ui, query),
                 });
             }
         });
