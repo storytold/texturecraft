@@ -352,6 +352,7 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
+    use egui_kittest::kittest::NodeT as _;
     use egui_kittest::kittest::Queryable as _;
 
     use super::*;

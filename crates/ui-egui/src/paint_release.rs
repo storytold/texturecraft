@@ -433,6 +433,7 @@ pub(crate) mod tests {
     use craft::keymap::CommandRef;
     use craft::ui::runtime::commands::{FirePhase, FireSource};
     use egui::{Modifiers, PointerButton, pos2};
+    use egui_kittest::kittest::NodeT as _;
 
     /// A Cut the runtime fired from its key.
     fn cut() -> Fired {

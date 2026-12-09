@@ -906,6 +906,7 @@ mod tests {
     use super::*;
     use crate::state::ViewLayout;
     use egui::pos2;
+    use egui_kittest::kittest::NodeT as _;
     use texturecraft_engine::Session;
 
     #[test]
