@@ -209,7 +209,6 @@ fn independent_viewports_can_render_while_both_are_open() {
     assert!(second.gpu.is_some(), "the second viewport has a renderer");
 }
 
-// PLAN: this trial needs the framework's pass clock (`pass_elapsed`): drive it through a framework frame, not a bare egui context
 /// A frame that runs a second pass steers the samples per frame once, as a frame of one pass does: the second pass
 /// has the same frame time, and counting it again would grow the samples twice as fast.
 #[cfg(not(target_arch = "wasm32"))]
@@ -218,6 +217,9 @@ fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
     let Some(mut once) = gpu_app() else { return };
     let mut twice = gpu_app().expect("the second app can use the same adapter");
     let (one_pass, two_passes) = (egui::Context::default(), egui::Context::default());
+    // The samples per frame follow the framework's pass clock (`pass_elapsed`), which its pass hooks keep
+    crate::framework::install_headless(&one_pass);
+    crate::framework::install_headless(&two_passes);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
 
     for frame in 0..8 {
@@ -241,6 +243,7 @@ fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
     }
 
     let (spp_once, spp_twice) = (once.render.gpu.as_ref().unwrap().spp, twice.render.gpu.as_ref().unwrap().spp);
+    eprintln!("DIAG a_second_pass_does_not_steer_the_samples_per_frame_again: spp once {spp_once} twice {spp_twice}");
     assert!(spp_once > 1, "quick frames grow the samples per frame");
     assert_eq!(spp_twice, spp_once, "the second passes did not steer them again");
 }
