@@ -465,7 +465,16 @@ mod tests {
             .unwrap()
             .click_accesskit();
         harness.key_press(egui::Key::Enter);
-        harness.run_steps(4);
+        for step in 0..4 {
+            let names: Vec<_> = harness.state().session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
+            let focused: Vec<_> = harness
+                .query_all_by(|_| true)
+                .filter(|node| node.accesskit_node().is_focused())
+                .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.accesskit_node().value()))
+                .collect();
+            eprintln!("DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: step {step} names {names:?} focused {focused:?}");
+            harness.step();
+        }
 
         let names: Vec<_> = harness.state().session.doc.project.cameras.iter().map(|camera| camera.name.as_str()).collect();
         assert_eq!(names, [edited.as_str(), "Third"]);
