@@ -31,6 +31,11 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     harness.run_steps(3);
 }
 
+/// Whether the dialog titled `title` is open
+fn dialog_open(harness: &Harness<'_, TextureCraftApp>, title: &str) -> bool {
+    harness.query_all_by_role_and_label(Role::Dialog, title).next().is_some()
+}
+
 fn second_name(harness: &Harness<'_, TextureCraftApp>) -> String {
     harness.state().session.doc.project.texture_sets[1].name.clone()
 }
@@ -39,7 +44,7 @@ fn second_name(harness: &Harness<'_, TextureCraftApp>) -> String {
 fn the_common_settings_sync_dialog_takes_a_set_out_of_the_group() {
     let mut harness = harness();
     click(&mut harness, "Synchronize Common Settings");
-    harness.get_by_label("Common Settings Sync");
+    assert!(dialog_open(&harness, "Common Settings Sync"));
     harness.get_by_role_and_label(Role::CheckBox, "Deselect All");
 
     let second = second_name(&harness);
@@ -49,7 +54,7 @@ fn the_common_settings_sync_dialog_takes_a_set_out_of_the_group() {
     click(&mut harness, "OK");
 
     let project = &harness.state().session.doc.project;
-    assert!(harness.query_by_label("Common Settings Sync").is_none());
+    assert!(!dialog_open(&harness, "Common Settings Sync"));
     assert!(!project.texture_sets[1].bake.sync.common);
     assert_eq!(project.bake_synced_sets(0, BakeSyncGroup::Common), [0]);
     assert_eq!(project.bake_synced_sets(1, BakeSyncGroup::Map(BakedMap::Normal)), [0, 1], "map sync stays");
@@ -86,10 +91,10 @@ fn a_rows_menu_checks_the_map_for_sets_picked_in_the_dialog() {
         set.bake.maps.select([]);
     }
     harness.run_steps(3);
-    harness.get_by_role_and_label(Role::Button, "Height").click_secondary();
+    harness.get_by_role_and_label(Role::ListItem, "Height").click_secondary();
     harness.run_steps(3);
     click(&mut harness, "Check Height for More Texture Sets...");
-    harness.get_by_label("Check Height for More Texture Sets");
+    assert!(dialog_open(&harness, "Check Height for More Texture Sets"));
 
     let first = harness.state().session.doc.project.texture_sets[0].name.clone();
     assert!(harness.query_by_role_and_label(Role::CheckBox, &first).is_none(), "the active set is the source, not a target");
@@ -106,10 +111,10 @@ fn a_rows_menu_checks_the_map_for_sets_picked_in_the_dialog() {
 fn replacing_the_project_discards_the_open_sync_picker() {
     let mut harness = harness();
     click(&mut harness, "Synchronize Common Settings");
-    harness.get_by_label("Common Settings Sync");
+    assert!(dialog_open(&harness, "Common Settings Sync"));
 
     harness.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
     harness.run_steps(3);
 
-    assert!(harness.query_by_label("Common Settings Sync").is_none());
+    assert!(!dialog_open(&harness, "Common Settings Sync"));
 }

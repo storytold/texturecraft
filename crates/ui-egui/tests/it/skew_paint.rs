@@ -47,7 +47,7 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
     h.run_steps(3);
 
     assert!(h.state().ui.bake_paint_brush.on);
-    h.get_by_label("Radius");
+    h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Radius");
     h.drag_at(STROKE_START);
     h.run_steps(2);
     h.hover_at(STROKE_END);

@@ -124,6 +124,9 @@ fn a_failed_maps_arrow_opens_its_settings() {
     assert!(harness.query_by_label("Normalization Scale").is_none(), "Position's settings are not shown yet");
 
     let set_name = harness.state().session.doc.project.texture_sets[1].name.clone();
+    // The arrow shows while its row is hovered
+    harness.get_by_role_and_label(egui::Role::ListItem, &format!("{set_name} Position")).hover();
+    harness.run_steps(2);
     harness.get_by_label(&format!("Open the {set_name} Position settings")).click();
     harness.run_steps(3);
 
@@ -207,16 +210,17 @@ fn the_matching_tab_lists_the_pairs_and_its_filter_keeps_the_parts_with_no_partn
     });
     harness.get_by_label("Matching by Name").click();
     harness.run_steps(3);
-    let low = harness.get_by_label("Barrel_low").rect();
-    let high = harness.get_by_label("Barrel_high").rect();
+    // Each part is a cell of the pair's row
+    let low = harness.get_by_role_and_label(egui::Role::Cell, "Barrel_low").rect();
+    let high = harness.get_by_role_and_label(egui::Role::Cell, "Barrel_high").rect();
     assert!((low.center().y - high.center().y).abs() < low.height(), "a pair's parts share one row");
 
     harness.get_by_label("Show only rows with an issue").click();
     harness.run_steps(3);
 
     assert!(harness.query_by_label("Barrel_low").is_none(), "a pair is filtered out");
-    let strap = harness.get_by_label("Strap_low").rect();
-    let missing = harness.get_by_label("No match").rect();
+    let strap = harness.get_by_role_and_label(egui::Role::Cell, "Strap_low").rect();
+    let missing = harness.get_by_role_and_label(egui::Role::Cell, "No match").rect();
     assert!((strap.center().y - missing.center().y).abs() < strap.height(), "the missing partner is told on the part's own row");
 }
 
@@ -249,14 +253,15 @@ fn a_matching_name_cut_short_shows_in_full_on_hover() {
     harness.run_steps(3);
 
     let label = LONG_NAME;
-    let row = harness.get_by_label(label).rect();
-    assert_eq!(harness.query_all_by_label(label).count(), 1, "no tooltip before hovering");
+    let row = harness.get_by_role_and_label(egui::Role::Cell, label).rect();
+    // The row and its first cell carry the name before any tooltip does
+    let named_before = harness.query_all_by_label(label).count();
     let partner_before = harness.query_all_by_label_contains("Strap_high").count();
 
     // Over the cut-short name, in the row's first column
     harness.hover_at(row.left_center() + egui::vec2(8.0, 0.0));
     harness.run_steps(TOOLTIP_FRAMES);
 
-    assert_eq!(harness.query_all_by_label(label).count(), 2, "the tooltip carries the cut-short name in full");
+    assert_eq!(harness.query_all_by_label(label).count(), named_before + 1, "the tooltip carries the cut-short name in full");
     assert_eq!(harness.query_all_by_label_contains("Strap_high").count(), partner_before + 1, "and the partner's name with it");
 }
