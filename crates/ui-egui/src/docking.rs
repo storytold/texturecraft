@@ -660,8 +660,9 @@ fn refresh_specs(app: &mut TextureCraftApp) {
 /// From a panel's left edge to its contents' text (an empty panel's note)
 pub(crate) const HEADER_TITLE_LEFT: f32 = 12.0;
 
-/// Draw the dock (viewport and panels) into `ui`
-pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+/// Draw the dock (viewport and panels) into `ui`. While the shell hides its chrome (`chrome_hidden`) the dock shows the
+/// viewport alone: it stays the same view in the same dock, so it keeps its focus and state across Hide UI.
+pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
     // Rendering keeps disabled panels visible because it shares the painting dock
     let dock_mode = if app.ui.mode == crate::state::Mode::Rendering { crate::state::Mode::Painting } else { app.ui.mode };
     for panel in Panel::ALL {
@@ -675,10 +676,15 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     refresh_specs(app);
     let shown = app.docks.shown(&app.ui.dock.workspace);
 
-    // The set reads only the layout and the two switches, so a second pass of the frame computes the same set
-    let hiding = !(app.ui.toolbar_docks && app.ui.toolbar_tools);
+    // The set reads only the layout, the two switches and the chrome state, so a second pass of the frame computes the
+    // same set
+    let hiding = chrome_hidden || !(app.ui.toolbar_docks && app.ui.toolbar_tools);
     if hiding {
-        let kept = kept_panels(shown.layout(), app.ui.toolbar_docks, app.ui.toolbar_tools);
+        let kept = if chrome_hidden {
+            BTreeSet::from([PanelKey::of(&Panel::Viewport)])
+        } else {
+            kept_panels(shown.layout(), app.ui.toolbar_docks, app.ui.toolbar_tools)
+        };
         if *app.docks.kept != kept {
             app.docks.kept.edit(|set| *set = kept);
         }
