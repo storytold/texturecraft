@@ -1743,6 +1743,7 @@ impl eframe::App for TextureCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, &ctx);
         self.framework_dialogs.run(ui);
+        windows::unsaved(self, &ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.framework_files.pump(Some(&*frame));
 

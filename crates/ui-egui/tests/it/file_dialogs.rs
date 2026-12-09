@@ -257,6 +257,17 @@ fn save_in_the_prompt_goes_on_once_the_dialog_has_saved() {
 
         request_close(&mut h);
         h.get_by_label("Save").click();
+        for _ in 0..if untitled { 3 } else { 0 } {
+            h.step();
+            let inspect = control(&mut h, "ui.inspect", &Value::Null);
+            eprintln!(
+                "DIAG save_in_the_prompt_goes_on_once_the_dialog_has_saved: untitled={untitled} unsaved={:?} modified={} dialogs={} pick={}",
+                h.state().ui.windows.unsaved,
+                h.state().session.modified,
+                inspect["result"]["dialogs"],
+                inspect["result"]["pick"]
+            );
+        }
         // A project with a file saves there; only an untitled one asks where
         if untitled {
             answer(&mut h, save(&file));
@@ -320,6 +331,17 @@ fn canceling_the_save_dialog_keeps_the_prompt_and_its_buttons() {
     let mut h = harness(true);
     untitled_with_prompt(&mut h);
     h.get_by_label("Save").click();
+    for _ in 0..3 {
+        h.step();
+        let inspect = control(&mut h, "ui.inspect", &Value::Null);
+        eprintln!(
+            "DIAG canceling_the_save_dialog_keeps_the_prompt_and_its_buttons: unsaved={:?} modified={} dialogs={} pick={}",
+            h.state().ui.windows.unsaved,
+            h.state().session.modified,
+            inspect["result"]["dialogs"],
+            inspect["result"]["pick"]
+        );
+    }
     answer(&mut h, cancel());
     assert!(!sends(&mut h, 5, &ViewportCommand::Close));
     assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit), "the question is still open");

@@ -35,7 +35,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     #[cfg(target_arch = "wasm32")]
     export_mesh(app, ui);
     crate::pbr_import::poll(app);
-    unsaved(app, &ctx);
     reset_ui(app);
     crate::named_layouts::show(app, ui);
     crate::generator_preview_window::show(app, ui);
@@ -152,8 +151,9 @@ pub(crate) fn close_requested(app: &mut TextureCraftApp) -> bool {
 
 /// Quitting, opening or closing a project with unsaved changes asks whether to save them first
 /// (in the browser, Save downloads the project). Save is the question's held reply: it starts the
-/// save, and the question closes with it only once that save wrote the changes.
-fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
+/// save, and the question closes with it only once that save wrote the changes. It runs after the dialog host, so a
+/// reply acts in the pass that gives it; a question it opens shows from the next pass, which it asks for.
+pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     use crate::state::Unsaved;
 
     discard_replaced_prompt(app);
@@ -199,6 +199,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
         let scope = if pending == Unsaved::Quit { CloseScope::Quit } else { CloseScope::Close };
         let question = UnsavedChangesDialog::new(scope, app.session.doc.project.name.clone());
         app.framework_dialogs.open(HostedUnsavedChangesDialog::new(question).held_ok());
+        ctx.request_repaint();
     }
 
     let save_asked = {
