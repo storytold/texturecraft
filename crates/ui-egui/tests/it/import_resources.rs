@@ -94,29 +94,14 @@ fn added_files_are_listed_and_import_keeps_their_names() {
     let mut h = app();
     invoke(&mut h);
     let ctx = h.ctx.clone();
-    eprintln!(
-        "DIAG added_files_are_listed_and_import_keeps_their_names: open={} window={} add buttons={}",
-        is_open(&h),
-        h.state().ui.windows.import_resources.is_some(),
-        h.query_all_by_role_and_label(Role::Button, "Add resources").count()
-    );
     h.get_by_role_and_label(Role::Button, "Add resources").click();
     h.run_steps(3);
     let inspect = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &serde_json::Value::Null);
-    eprintln!("DIAG added_files_are_listed_and_import_keeps_their_names: pick after Add={}", inspect["result"]["pick"]);
     if !inspect["result"]["pick"].is_null() {
         let _ = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({ "cancel": true }));
         h.run_steps(3);
     }
     add(&mut h, &[a.clone(), b]);
-    eprintln!(
-        "DIAG added_files_are_listed_and_import_keeps_their_names: rows={:?} combos={:?}",
-        h.state().ui.windows.import_resources.as_ref().map(|w| w.rows.len()),
-        h.query_all_by_role(Role::ComboBox)
-            .filter(|n| n.accesskit_node().label().as_deref() == Some("Usage"))
-            .map(|n| format!("value={:?} numeric={:?} rect={:?}", n.value(), n.accesskit_node().numeric_value(), n.rect()))
-            .collect::<Vec<_>>()
-    );
 
     assert!(combos(&h, "All files (2)").next().is_some());
     assert!(row(&h, "bluenoise.png").is_some() && row(&h, "scratch.png").is_some());

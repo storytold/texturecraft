@@ -115,20 +115,9 @@ fn creating_or_opening_a_project_from_the_empty_state_works() {
     let mut harness = empty();
     harness.state_mut().samples_folder = samples_folder.clone();
 
-    eprintln!(
-        "DIAG creating_or_opening_a_project_from_the_empty_state_works: before enabled={} open={} save_job={}",
-        menus::enabled(harness.state(), "project.sample"),
-        harness.state().session.project_open,
-        menus::enabled(harness.state(), "file.save")
-    );
     invoke(&mut harness, "project.sample");
 
     let pick = inspect(&mut harness)["pick"].clone();
-    eprintln!(
-        "DIAG creating_or_opening_a_project_from_the_empty_state_works: after pick={pick} notices={:?} dialogs={}",
-        super::notices(&harness),
-        inspect(&mut harness)["dialogs"]
-    );
 
     assert_eq!(pick["directory"].as_str(), Some(samples_folder.display().to_string().as_str()), "the picker starts in the Samples folder: {pick}");
 
