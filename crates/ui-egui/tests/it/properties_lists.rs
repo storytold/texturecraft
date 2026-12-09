@@ -176,11 +176,13 @@ fn the_colour_picker_window_and_the_symmetry_settings_leave_the_view_its_wheel_m
 
     let mut harness = screen(|_| {});
 
-    // The open popover carries the button's name, so the button is found by its role
+    // The open popover carries the button's name, so the button is found by its role. The Tools bar is too long for
+    // this window: it scrolls, and shows a member past its edge once a scroll brings it in whole
+    harness.get_by_role_and_label(Role::Button, "Symmetry settings").scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
     eprintln!(
-        "DIAG the_colour_picker_window_and_the_symmetry_settings_leave_the_view_its_wheel_middle_drag_and_alt_orbit: settings button {:?} toolbar {:?}",
-        harness.query_by_role_and_label(Role::Button, "Symmetry settings").map(|node| node.rect()),
-        harness.query_all_by_label("Tools").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
+        "DIAG the_colour_picker_window_and_the_symmetry_settings_leave_the_view_its_wheel_middle_drag_and_alt_orbit: settings button after the scroll {:?}",
+        harness.query_by_role_and_label(Role::Button, "Symmetry settings").map(|node| node.rect())
     );
     harness.get_by_role_and_label(Role::Button, "Symmetry settings").click();
     harness.run_steps(SETTLE_FRAMES);
