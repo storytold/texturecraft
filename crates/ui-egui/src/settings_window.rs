@@ -386,6 +386,7 @@ fn larger_cache_budget(budget: Option<u32>, held_mib: u32) -> Option<u32> {
     Some(budget.filter(|&mib| mib > 0).map_or(held_mib, |mib| mib.saturating_mul(2)))
 }
 
+<<<<<<< HEAD
 /// A camera speed as the window keeps it: tenths, so the value shown is the value used, inside the speed range.
 fn camera_speed(value: f64) -> f32 {
     ((value as f32 * 10.0).round() / 10.0).clamp(*CAMERA_SPEED_RANGE.start(), *CAMERA_SPEED_RANGE.end())
@@ -435,6 +436,24 @@ impl GeneralShown {
                 "How much GPU memory cached layer inputs (baked maps, images, Micro Details) may hold. Auto keeps them until the GPU refuses more memory (on Direct3D 12, and on Vulkan with memory budget support, at 90% of the system's GPU memory budget; elsewhere when an allocation fails), then frees them and composites again on the GPU. A number in megabytes frees those of the least recently used other texture sets once they hold that much; the texture set being composited keeps its own, so on its own it can hold more.",
             )
         };
+=======
+    row(ui, tr("GPU memory budget"), |ui, label| {
+        let mut automatic = prefs.gpu_memory_budget_mb == 0;
+        let toggle = ui.checkbox(&mut automatic, tr("Auto"));
+        toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, toggle.enabled(), automatic, tr("Auto GPU memory budget")));
+        toggle.on_hover_text(tr(
+            "This session uses the graphics driver's allocation limits. Auto frees cached layer inputs and retries when a GPU allocation fails. The budget in megabytes applies only to cached layer inputs. When the cache exceeds the budget, TextureCraft frees inputs from other texture sets, least recently used first. The active texture set keeps its inputs even if they exceed the budget.",
+        ));
+        prefs.gpu_memory_budget_mb = match (automatic, prefs.gpu_memory_budget_mb) {
+            (true, _) => 0,
+            (false, 0) => CHOSEN_GPU_MEMORY_START_MB,
+            (false, chosen) => chosen,
+        };
+        if !automatic {
+            ui.add(egui::DragValue::new(&mut prefs.gpu_memory_budget_mb).range(1..=u32::MAX).suffix(" MB")).labelled_by(label);
+        }
+    });
+>>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 
         #[cfg(not(target_arch = "wasm32"))]
         {

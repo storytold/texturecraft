@@ -74,8 +74,16 @@ mod generator_section_rows;
 mod generator_slot;
 mod generator_wear_rows;
 pub mod gpu;
+pub mod gpu_incident;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_port_gate;
+<<<<<<< HEAD
+=======
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gpu_reset;
+mod gray_slider;
+mod grid_tile;
+>>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 #[cfg(not(target_arch = "wasm32"))]
 mod high_poly_job;
 mod histogram_cache;
@@ -534,6 +542,19 @@ pub struct TextureCraftApp {
     unsaved_autosave_file: Option<(u64, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     autosave_notice: autosave_notice::AutosaveNotice,
+<<<<<<< HEAD
+=======
+    /// Raised by the viewport device's lost callback when the driver reset the GPU (`gpu_reset`)
+    #[cfg(not(target_arch = "wasm32"))]
+    device_lost: Arc<std::sync::atomic::AtomicBool>,
+    /// What to tell the user and reopen after a driver reset, for the host to act on
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu_reset: Option<gpu_reset::GpuReset>,
+    /// The brightness and accent the style was last built for.
+    styled: Option<(theme::Brightness, theme::Accent)>,
+    /// Whether the window had focus last frame.
+    focused: bool,
+>>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
     /// The outdated resources the last "changed on disk" notice named, so an unchanged set is not announced again
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) resources_notified: std::collections::BTreeSet<String>,
@@ -615,8 +636,13 @@ impl TextureCraftApp {
         let live_preview = bake_mode::LivePreview::new(&jobs);
 
         let activity = Arc::<user_activity::UserActivity>::default();
+<<<<<<< HEAD
         // PLAN: assumed `gpu::init(rs, ctx, &jobs, activity) -> Result<GpuLink, String>` (bk.A4 with main's activity argument)
         let (gpu, gpu_error) = match cc.wgpu_render_state.as_ref().map(|rs| gpu::init(rs, &cc.egui_ctx, &jobs, activity.clone())).transpose() {
+=======
+        let device_lost = Arc::<std::sync::atomic::AtomicBool>::default();
+        let (gpu, gpu_error) = match cc.wgpu_render_state.as_ref().map(|rs| gpu::init(rs, &cc.egui_ctx, activity.clone(), device_lost.clone())).transpose() {
+>>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
             Ok(gpu) => (gpu, None),
             Err(error) => {
                 session.log.error("GPU", error.clone());
@@ -734,6 +760,15 @@ impl TextureCraftApp {
             unsaved_autosave_file: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave_notice: Default::default(),
+<<<<<<< HEAD
+=======
+            #[cfg(not(target_arch = "wasm32"))]
+            device_lost,
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu_reset: None,
+            styled: None,
+            focused: true,
+>>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
             #[cfg(not(target_arch = "wasm32"))]
             resources_notified: std::collections::BTreeSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1554,7 +1589,16 @@ impl eframe::App for TextureCraftApp {
     /// Input held back while a released stroke commits replays in order, before the runtime takes it; the pointer hold
     /// of a drag is the framework's.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+<<<<<<< HEAD
         #[cfg(not(target_arch = "wasm32"))]
+=======
+        // First, before anything uses the GPU: a driver reset saves the project for the host to restart with
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gpu_was_reset() {
+            return;
+        }
+
+>>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
         self.poll_paint_release(ctx);
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
@@ -1573,6 +1617,11 @@ impl eframe::App for TextureCraftApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gpu_was_reset() {
+            return;
+        }
+
         let logic_start_ms = now_ms();
         let now = ctx.input(|input| input.time);
         let frame_seconds = (now - self.last_time) as f32;
@@ -1726,6 +1775,11 @@ impl eframe::App for TextureCraftApp {
 
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gpu_was_reset() {
+            return;
+        }
+
         let ctx = ui.ctx().clone();
         self.histograms.shown = false;
         let ui_start_ms = now_ms();
@@ -1796,6 +1850,10 @@ impl eframe::App for TextureCraftApp {
             control::poll(self, &ctx);
             file_dialogs::run_file_dialog_answers(self);
         }
+
+        // A device lost while this frame ran: the host restarts before the frame is painted
+        #[cfg(not(target_arch = "wasm32"))]
+        self.gpu_was_reset();
     }
 }
 
