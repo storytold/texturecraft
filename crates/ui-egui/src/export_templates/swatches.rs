@@ -85,19 +85,24 @@ pub(super) fn strip(
 ) -> StripEdit {
     let wanted = Cell::new(false);
     let shows_split = *split || !rgb_collapsed(map);
-    let shown = {
+    // The body writes into `run` whichever run of the row it is: a run whose recording the row then replays returns
+    // no inner value, and the menu rows and drops it took are reported in that run only. `ran` tells a pass whose
+    // row did not run at all (its last run replayed) from one whose row no longer shows a swatch.
+    let mut run = StripRun::default();
+    let mut ran = false;
+    {
         let map: &MapSpec = map;
         let targets = swatch_targets(map, *split);
-        Row::new().id_salt(("export_swatches", index)).show(ui, |ui, _| {
-            let mut run = StripRun::default();
+        let _ = Row::new().id_salt(("export_swatches", index)).show(ui, |ui, _| {
+            ran = true;
+            // Each run lays the swatches out again: its slots replace an earlier run's
+            run.slots.clear();
             for (slot, target) in targets.iter().copied().enumerate() {
                 let Some(source) = source_of(map, target).cloned() else { continue };
                 swatch(ui, &SwatchCx { cx, map, previews, index, slot, target, source, shows_split, wanted: &wanted }, &mut run);
             }
-            run
-        })
-    };
-    let run = shown.inner.unwrap_or_default();
+        });
+    }
 
     let mut edit = StripEdit::default();
     for action in run.actions {
@@ -132,7 +137,9 @@ pub(super) fn strip(
 
     // PLAN: a `pending.map` past the template's maps cannot be seen from one map's strip; outputs-w7's apply block,
     // which shows every strip, clears it as `source_channel_popup` did.
-    edit.changed |= pending_menu(ui, map, pending, index, &run.slots);
+    if ran {
+        edit.changed |= pending_menu(ui, map, pending, index, &run.slots);
+    }
     edit.wanted_preview = wanted.get();
     edit
 }

@@ -9,7 +9,6 @@ use craft::theme::Srgba;
 use craft::ui::contract::{Entry, Props as _, Show as _, ShowContainer as _, Sizing, request_rename};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::{Row, Stack};
-use craft::ui::runtime::commands::CommandScope;
 use craft::ui::style::DataChannel;
 use craft::ui::tabs::StripEnd;
 use egui::Ui;
@@ -289,8 +288,7 @@ pub fn tab(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let mut list_action = None;
     Stack::new()
-        .sizing(Sizing::Fill) // PLAN: assumed `crate::menus::TEMPLATES_SCOPE: &'static str` (chrome-w6), the one definition of the tab's scope name
-        .command_scope(CommandScope::new(crate::menus::TEMPLATES_SCOPE))
+        .sizing(Sizing::Fill)
         .show(ui, |ui, _| {
             Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
                 // A pass that has no input asks for nothing, so a later pass never drops this pass's request

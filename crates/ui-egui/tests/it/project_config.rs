@@ -148,16 +148,9 @@ fn another_file_shows_its_path_and_ticks_reimport() {
     std::fs::write(&tri, TRIANGLE).unwrap();
 
     open_window(&mut h);
-    eprintln!("DIAG another_file_shows_its_path_and_ticks_reimport: open={} pick_before={}", window_is_open(&h), inspect(&mut h)["pick"]);
     click(&mut h, Role::Button, "Select...");
-    eprintln!("DIAG another_file_shows_its_path_and_ticks_reimport: pick_after_select={}", inspect(&mut h)["pick"]);
     answer_pick(&mut h, &tri);
     h.run_steps(3);
-    eprintln!(
-        "DIAG another_file_shows_its_path_and_ticks_reimport: fields={} obj_labels={:?}",
-        dialog_fields(&mut h),
-        h.query_all_by_label_contains(".obj").map(|node| format!("{:?} {:?}", node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
-    );
 
     assert!(h.query_by_label_contains("tri.obj").is_some(), "the chosen file is shown");
     assert!(reimport_ticked(&h));

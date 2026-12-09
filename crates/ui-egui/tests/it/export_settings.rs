@@ -79,17 +79,10 @@ fn closing_or_escape_is_cancel() {
     for escape in [false, true] {
         let mut h = harness();
         let folder = std::path::PathBuf::from(r"\\studio\projects\textures");
-        eprintln!(
-            "DIAG closing_or_escape_is_cancel: browse nodes={:?}",
-            h.query_all_by_label("Choose the output folder").map(|n| format!("{:?}", n.accesskit_node().role())).collect::<Vec<_>>()
-        );
         click(&mut h, "Choose the output folder");
         // The folder pick is answered through the control channel, as a script does
         let ctx = h.ctx.clone();
-        let inspect = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &serde_json::Value::Null);
-        eprintln!("DIAG closing_or_escape_is_cancel: pick before answer={}", inspect["result"]["pick"]);
         let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &serde_json::json!({"folder": folder}));
-        eprintln!("DIAG closing_or_escape_is_cancel: reply={reply}");
         assert!(reply.get("error").is_none(), "{reply}");
         h.run_steps(4);
         assert_eq!(h.state().ui.export.dir, folder.to_string_lossy());
@@ -97,6 +90,11 @@ fn closing_or_escape_is_cancel() {
         h.state_mut().ui.export.size = 2048;
         h.run_steps(3);
         if escape {
+            eprintln!(
+                "DIAG closing_or_escape_is_cancel: before Escape egui focus {:?} browse focused {:?}",
+                h.ctx.memory(|m| m.focused()),
+                h.query_all_by_label("Choose the output folder").map(|n| n.accesskit_node().is_focused()).collect::<Vec<_>>()
+            );
             h.key_press(egui::Key::Escape);
         } else {
             h.get_by_role_and_label(egui::Role::Button, "Close").click();
@@ -134,15 +132,7 @@ fn the_resets_put_the_parameters_back() {
         e.shader_parameters = true;
         e.skip = vec![0];
         h.run_steps(3);
-        eprintln!(
-            "DIAG the_resets_put_the_parameters_back: {button}: nodes={:?} enabled={}",
-            h.query_all_by_label(button)
-                .map(|n| format!("{:?} disabled={} {:?}", n.accesskit_node().role(), n.accesskit_node().is_disabled(), n.rect()))
-                .collect::<Vec<_>>(),
-            texturecraft_ui_egui::menus::enabled(h.state(), "ui.export.resetParameters")
-        );
         click(&mut h, button);
-        eprintln!("DIAG the_resets_put_the_parameters_back: {button}: size after={} window={}", h.state().ui.export.size, h.state().ui.windows.export);
 
         let defaults = ExportUi::default();
         let e = &h.state().ui.export;

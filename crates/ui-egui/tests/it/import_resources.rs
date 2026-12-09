@@ -53,9 +53,14 @@ fn row<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> Option<egui_ki
     h.query_all_by_role_and_label(Role::ListItem, name).next()
 }
 
+/// The name cell of the row named `name`: a press there reaches the row, where the row's centre may lie on a field.
+fn name_cell<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> egui_kittest::Node<'h> {
+    h.query_all_by_role_and_label(Role::Cell, name).next().expect("the row's name cell")
+}
+
 /// Plain click on the row named `name`.
 fn select_row(h: &mut Harness<'_, TextureCraftApp>, name: &str) {
-    row(h, name).expect("the row").click();
+    name_cell(h, name).click();
     h.run_steps(3);
 }
 
@@ -94,29 +99,14 @@ fn added_files_are_listed_and_import_keeps_their_names() {
     let mut h = app();
     invoke(&mut h);
     let ctx = h.ctx.clone();
-    eprintln!(
-        "DIAG added_files_are_listed_and_import_keeps_their_names: open={} window={} add buttons={}",
-        is_open(&h),
-        h.state().ui.windows.import_resources.is_some(),
-        h.query_all_by_role_and_label(Role::Button, "Add resources").count()
-    );
     h.get_by_role_and_label(Role::Button, "Add resources").click();
     h.run_steps(3);
     let inspect = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &serde_json::Value::Null);
-    eprintln!("DIAG added_files_are_listed_and_import_keeps_their_names: pick after Add={}", inspect["result"]["pick"]);
     if !inspect["result"]["pick"].is_null() {
         let _ = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({ "cancel": true }));
         h.run_steps(3);
     }
     add(&mut h, &[a.clone(), b]);
-    eprintln!(
-        "DIAG added_files_are_listed_and_import_keeps_their_names: rows={:?} combos={:?}",
-        h.state().ui.windows.import_resources.as_ref().map(|w| w.rows.len()),
-        h.query_all_by_role(Role::ComboBox)
-            .filter(|n| n.accesskit_node().label().as_deref() == Some("Usage"))
-            .map(|n| format!("value={:?} numeric={:?} rect={:?}", n.value(), n.accesskit_node().numeric_value(), n.rect()))
-            .collect::<Vec<_>>()
-    );
 
     assert!(combos(&h, "All files (2)").next().is_some());
     assert!(row(&h, "bluenoise.png").is_some() && row(&h, "scratch.png").is_some());
@@ -138,7 +128,17 @@ fn remove_selected_drops_only_the_selected_rows() {
     invoke(&mut h);
     add(&mut h, &[png(&dir, "one.png"), png(&dir, "two.png")]);
 
+    eprintln!(
+        "DIAG remove_selected_drops_only_the_selected_rows: row {:?} name cell {:?}",
+        row(&h, "one.png").map(|node| node.rect()),
+        name_cell(&h, "one.png").rect()
+    );
     select_row(&mut h, "one.png");
+    eprintln!(
+        "DIAG remove_selected_drops_only_the_selected_rows: selected {:?} remove enabled {:?}",
+        h.state().ui.windows.import_resources.as_ref().map(|window| window.selection.items.len()),
+        h.query_by_role_and_label(Role::Button, "Remove selected resources").map(|node| !node.accesskit_node().is_disabled())
+    );
     click(&mut h, "Remove selected resources");
 
     assert!(row(&h, "one.png").is_none());
@@ -159,7 +159,7 @@ fn the_usage_defaults_to_undefined_and_the_choice_reaches_the_import() {
     select_row(&mut h, "brush.png");
     choose_usage(&mut h, 1, "alpha");
 
-    row(&h, "plain.png").expect("the row").click_modifiers(egui::Modifiers::SHIFT);
+    name_cell(&h, "plain.png").click_modifiers(egui::Modifiers::SHIFT);
     h.run_steps(3);
     assert_eq!(h.state().ui.windows.import_resources.as_ref().unwrap().selection.items.len(), 2);
 
@@ -184,7 +184,7 @@ fn choosing_a_usage_updates_the_selected_images() {
     choose_usage(&mut h, 1, "alpha");
 
     select_row(&mut h, "one.png");
-    row(&h, "coat.MTLX").expect("the row").click_modifiers(egui::Modifiers::SHIFT);
+    name_cell(&h, "coat.MTLX").click_modifiers(egui::Modifiers::SHIFT);
     h.run_steps(3);
     combos(&h, "All files (5)").next().expect("the filter dropdown").click();
     h.run_steps(3);

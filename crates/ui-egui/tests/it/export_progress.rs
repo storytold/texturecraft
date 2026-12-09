@@ -437,16 +437,8 @@ fn open_output_directory_makes_a_missing_folder_first() {
     let (mut h, dir) = harness("open");
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
-    eprintln!(
-        "DIAG open_output_directory_makes_a_missing_folder_first: nodes={:?} enabled={}",
-        h.query_all_by_label("Open output directory")
-            .map(|n| format!("{:?} disabled={}", n.accesskit_node().role(), n.accesskit_node().is_disabled()))
-            .collect::<Vec<_>>(),
-        texturecraft_ui_egui::menus::enabled(h.state(), "ui.export.openOutputDirectory")
-    );
     h.get_all_by_label("Open output directory").last().expect("the List tab's Open output directory").click();
     h.run_steps(4);
-    eprintln!("DIAG open_output_directory_makes_a_missing_folder_first: after notices={:?} dir={}", super::notices(&h), dir.is_dir());
 
     assert!(dir.is_dir(), "a missing folder is created before it is shown");
     let failed = super::notices(&h).into_iter().any(|(text, bad)| bad && text.starts_with("Could not open"));
