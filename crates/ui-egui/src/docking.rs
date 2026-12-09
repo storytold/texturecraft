@@ -814,7 +814,7 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx
 
         // Each of these panels owns its scroll area
         Panel::Display => crate::display_settings::body(app, ui, cx),
-        Panel::Shader => crate::shader_settings::body(app, ui),
+        Panel::Shader => crate::shader_settings::body(app, ui, cx),
         Panel::History => crate::history_panel::body(app, ui),
         Panel::Log => crate::log_panel::body(app, ui),
         Panel::BakingLog => crate::baking_log::body(app, ui),
