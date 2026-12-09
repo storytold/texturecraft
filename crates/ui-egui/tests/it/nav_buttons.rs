@@ -88,6 +88,14 @@ fn orbit_button_turns_the_camera_as_far_as_the_mouse_drag_does() {
     }
     harness.event(Event::PointerButton { pos: from + vec2(40.0, 0.0), button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(3);
+    eprintln!(
+        "DIAG orbit_button_turns_the_camera_as_far_as_the_mouse_drag_does: start {:?} turned {turned} now {:?} button at {from:?} view {:?} popup {} properties {}",
+        start,
+        harness.state().session.camera,
+        harness.state().viewport_rect,
+        egui::Popup::is_any_open(&harness.ctx),
+        harness.state().properties_popup.open,
+    );
     assert_eq!(harness.state().session.camera.yaw, turned, "a secondary drag on the button turns nothing");
 
     // The same drag with the right mouse button over the view
@@ -155,11 +163,16 @@ fn buttons_stay_clear_of_the_pickers_the_gizmo_and_the_split_divider_at_1280_by_
     let in_2d = shown.iter().filter(|at| at.left() >= divider.right() && window.contains_rect(**at)).count();
     assert_eq!((in_3d, in_2d), (NavView::Scene.buttons().len(), NavView::Uv.buttons().len()), "each view holds its buttons: {shown:?}");
 
-    // The pickers, the axis gizmo, the set label and every other node lie clear of a button, or hold it (its column, the pane)
+    // The pickers, the axis gizmo, the set label and every other drawn node lie clear of a button, or hold it (its
+    // column, the pane); a node with no bounds (a live region) draws nothing
     let overlaps = |a: Rect, b: Rect| a.intersect(b).is_positive();
     let nodes: Vec<(Role, Option<String>, Rect)> = harness
         .query_all_by(|_| true)
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), node.rect()))
+        .filter_map(|node| {
+            let bounds = node.accesskit_node().bounding_box()?;
+            let rect = Rect::from_min_max(Pos2::new(bounds.x0 as f32, bounds.y0 as f32), Pos2::new(bounds.x1 as f32, bounds.y1 as f32));
+            Some((node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), rect))
+        })
         .collect();
     for at in &shown {
         assert!(!overlaps(*at, divider), "{at:?} stays off the divider {divider:?}");

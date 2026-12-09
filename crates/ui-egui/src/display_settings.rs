@@ -250,9 +250,9 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
             if IconButton::new(IconId::new("video_camera")).label(tr("View through this camera")).selected(current == Some(index)).show(ui).clicked() {
                 viewed = Some(index);
             }
-            // The field keeps an in-progress name until it commits (Enter or leaving it)
-            let mut text = name.clone();
-            let field = TextField::new(format!("{} {}", tr("Camera name"), index + 1), Bind::bound(&mut text)).show(ui);
+            // The field keeps an in-progress name until it commits (Enter or leaving it): the name goes in as a given
+            // value, so the typing run is the field's own until the commit comes out
+            let field = TextField::new(format!("{} {}", tr("Camera name"), index + 1), Bind::given(name.clone())).show(ui);
             if let Some(committed) = field.events.committed() {
                 renamed.push((index, committed.trim().to_owned()));
             }

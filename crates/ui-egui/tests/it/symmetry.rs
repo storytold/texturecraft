@@ -287,6 +287,20 @@ fn ctrl_drag_on_a_symmetry_handle_only_adjusts_the_brush() {
     harness.run_steps(2);
 
     let after = &harness.state().session.tool.brush;
+    eprintln!(
+        "DIAG ctrl_drag_on_a_symmetry_handle_only_adjusts_the_brush: from {from:?} view {:?} layout {:?} flow {} -> {} angle {} -> {} offset {:?} -> {:?} history {} -> {} stroke {}",
+        harness.state().viewport_rect,
+        harness.state().ui.layout,
+        before.flow,
+        after.flow,
+        before.angle,
+        after.angle,
+        before.symmetry.offset,
+        after.symmetry.offset,
+        history.len(),
+        harness.state().session.history_labels().len(),
+        harness.state().session.stroke_active(),
+    );
     assert!(after.flow < before.flow);
     assert_ne!(after.angle, before.angle);
     assert_eq!(after.symmetry, before.symmetry, "adjusting the brush must not also move symmetry");
@@ -325,10 +339,19 @@ fn pick_point_puts_the_planes_through_the_clicked_point_without_painting() {
     assert!(harness.state().picking_symmetry_plane);
 
     let (at, hit) = point_on_model(&harness);
+    let popover_before = harness.query_by_label("Pick point").is_some();
     click_at(&mut harness, at);
 
     let center = model_center(&harness);
     let offset = harness.state().session.tool.brush.symmetry.offset;
+    eprintln!(
+        "DIAG pick_point_puts_the_planes_through_the_clicked_point_without_painting: at {at:?} view {:?} popover {popover_before} -> {} picking {} offset {offset:?} hit {hit:?} history {} -> {}",
+        harness.state().viewport_rect,
+        harness.query_by_label("Pick point").is_some(),
+        harness.state().picking_symmetry_plane,
+        history.len(),
+        harness.state().session.history_labels().len(),
+    );
     assert_eq!(offset[0], hit.x - center.x, "the X plane passes through the clicked point");
     assert_eq!(offset[1], hit.y - center.y, "the Y plane passes through the clicked point");
     assert_eq!(offset[2], 0.0, "Z has no plane, so it stays");

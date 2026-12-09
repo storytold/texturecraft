@@ -54,7 +54,10 @@ fn the_slot_picks_an_image_to_paint_and_clear_goes_back_to_the_gray() {
     assert!(harness.query_by_role_and_label(Role::Slider, "Grayscale").is_some(), "a uniform gray shows its ramp");
 
     click(&mut harness, Role::ComboBox, "Grayscale source");
-    click(&mut harness, Role::ListBoxOption, &image);
+    // The picker builds only the tiles in view: its search, which has the focus as it opens, brings the image's up
+    harness.event(egui::Event::Text(image.clone()));
+    harness.run_steps(SETTLE_FRAMES);
+    click(&mut harness, Role::ListItem, &image);
 
     assert_eq!(harness.state().session.tool.mask_image.as_deref(), Some(image.as_str()), "the picked image is painted");
     assert!(harness.query_by_role_and_label(Role::Slider, "Grayscale").is_none(), "an image has no ramp");

@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use craft::keymap::{Active, Chord, CommandDef, CommandRef, ConflictKind, KeyInput, Layout, Lookup, Mods, Overrides, Platform, Scope, Scopes, Trigger};
 use craft::ui::runtime::commands::{AppCatalog, ChromeCommand, CommandSet as _, NavCommand, QuitCommand};
+use craft::ui::shell::ScreenModeCommands;
 use egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::i18n::{tr, trf};
@@ -326,10 +327,19 @@ fn stored_overrides(keymap: &Keymap) -> Overrides {
 /// The overrides the runtime's key stage receives: the stored shortcuts, and no key for the
 /// framework commands whose default keys TextureCraft's own table holds. Ctrl+Q is `ui.quit` and F6
 /// is `camera.orthographic` (Shift+F6 stays free for it), so the framework's quit and pane moves are
-/// unbound, as is Shift+Tab's panels toggle except tools (TextureCraft has one Hide UI).
+/// unbound, as is Shift+Tab's panels toggle except tools (TextureCraft has one Hide UI). F and Shift+F are
+/// `viewport.frame` and `viewport.frameSelection`, and TextureCraft has no screen modes, so the window's screen-mode
+/// cycle keys are unbound too.
 pub(crate) fn overrides(keymap: &Keymap) -> Overrides {
     let mut out = stored_overrides(keymap);
-    for id in [QuitCommand::Quit.id(), NavCommand::NextPane.id(), NavCommand::PreviousPane.id(), ChromeCommand::TogglePanelsKeepTools.id()] {
+    for id in [
+        QuitCommand::Quit.id(),
+        NavCommand::NextPane.id(),
+        NavCommand::PreviousPane.id(),
+        ChromeCommand::TogglePanelsKeepTools.id(),
+        ScreenModeCommands::Cycle.id(),
+        ScreenModeCommands::CycleBack.id(),
+    ] {
         if out.get(id).is_none() {
             let _ = out.insert(id, Vec::new());
         }
