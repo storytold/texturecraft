@@ -22,6 +22,7 @@ use craft::ui::pickers::Select;
 use craft::ui::primitives::FacePaint;
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::{DropAction, JumpTabs, Section};
+use craft::ui::text::TextField;
 use craft::ui::value_drag::SliderFill;
 use egui::{Color32, Ui};
 use serde_json::{Value, json};
@@ -51,6 +52,7 @@ use crate::pattern_target::PatternTarget;
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
 use crate::resolution_band::{resolution_band, resolution_row};
+use crate::resource_panel::output_size_label;
 use crate::resource_picker;
 use crate::resource_picker_item::ResourcePickerItem;
 use crate::seed_field::seed_field;
@@ -532,7 +534,11 @@ fn procedural_rows(
 
     // The size the pattern is made at, as a cooked texture would be (the texture set's own by default)
     let texture_set = texture_set_size(app, FALLBACK_TEXTURE_SET_SIZE);
-    if let Some(picked) = resolution_row(ui, band_size(pattern.resolution, texture_set), texture_set) {
+    let picked = resolution_row(ui, band_size(pattern.resolution, texture_set), texture_set);
+    if let Ok(texture_set) = app.session.doc.project.texture_set(app.session.ts()) {
+        TextField::new(tr("Output size"), Bind::given(output_size_label(&pattern.resolution, texture_set))).read_only(true).show(ui);
+    }
+    if let Some(picked) = picked {
         let size = match picked {
             CookResolution::Relative(factor) => json!({"resolution": "auto", "resolutionFactor": factor}),
             CookResolution::Fixed(size) => json!({"resolution": "custom", "customResolution": size, "resolutionFactor": 0}),

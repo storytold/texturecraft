@@ -14,7 +14,18 @@ use crate::{BAKE_RESOLUTION, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
 ///
 /// The Properties strip's jump tabs are `Role::Tab` nodes named by their section's title, so `tab` is that title ("Material", "Fill", "Symmetry")
 pub(crate) fn fill_app(settings: Value, projection: Option<&str>, tab: Option<&str>, window: egui::Vec2) -> (Harness<'static, TextureCraftApp>, LayerId) {
-    let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
+    let session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
+    fill_app_in(session, settings, projection, tab, window)
+}
+
+/// [`fill_app`] on `session` instead of the sample project
+pub(crate) fn fill_app_in(
+    mut session: texturecraft_engine::Session,
+    settings: Value,
+    projection: Option<&str>,
+    tab: Option<&str>,
+    window: egui::Vec2,
+) -> (Harness<'static, TextureCraftApp>, LayerId) {
     let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &settings).unwrap();
     let layer = added["layer"].as_u64().unwrap();
     if let Some(projection) = projection {

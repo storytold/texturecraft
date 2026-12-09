@@ -9,7 +9,7 @@ use serde_json::json;
 use texturecraft_engine::core::{Channel, CookResolution, LayerId, LayerKind, LinkParam, MaterialLink, Procedural, ProceduralKind, Source};
 use texturecraft_ui_egui::TextureCraftApp;
 
-use crate::fill_support::{click_label, click_node, fill_app, fill_of};
+use crate::fill_support::{click_label, click_node, fill_app, fill_app_in, fill_of};
 use crate::filter_support::{along, click_at, drag, undo, undo_depth};
 // PLAN: `notices(h) -> Vec<(String, bool)>` is hub-state's helper in tests/it/main.rs (chrome-w20 writer note 2), not yet written
 use crate::{SETTLE_FRAMES, TEXTURE_RESOLUTION, notices};
@@ -466,4 +466,44 @@ fn a_swatch_menu_left_open_while_the_list_changes_never_removes_another_swatch()
     let swatches = &harness.state().session.doc.project.swatches;
     assert!(swatches.contains(&blue), "blue stays: {swatches:?}");
     assert!(*swatches == vec![blue] || *swatches == vec![green, blue], "only the green swatch the menu was opened on may go: {swatches:?}");
+}
+
+/// The read-only Output size a pattern's card shows, and whether it is read-only
+fn output_size(harness: &Harness<'_, TextureCraftApp>) -> (String, bool) {
+    let node = harness.get_by_role_and_label(Role::TextInput, "Output size");
+    (node.value().unwrap_or_default(), node.accesskit_node().is_read_only())
+}
+
+/// Under a pattern's Resolution, Output size spans the UV tiles' sizes while they differ, names one size once they match, and cannot be typed in
+#[test]
+fn a_patterns_output_size_follows_the_uv_tiles_and_is_read_only() {
+    let mut session = texturecraft_engine::Session::new_project(
+        "UV tile output size",
+        texturecraft_engine::geom::primitives::udim_plane(),
+        "builtin:udim_plane",
+        None,
+        TEXTURE_RESOLUTION,
+    )
+    .unwrap();
+    let larger = TEXTURE_RESOLUTION * 2;
+    texturecraft_engine::execute(&mut session, "textureSet.tile.resolution", &json!({"tile": 1002, "resolution": larger})).unwrap();
+    let (mut harness, layer) = fill_app_in(session, json!({}), None, Some("Material"), WINDOW_SIZE);
+    let pattern = json!({"layer": layer.0, "channel": "metallic", "procedural": "Clouds"});
+    texturecraft_engine::execute(&mut harness.state_mut().session, "layer.fill.set", &pattern).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_role_and_label(Role::TextInput, "Output size").scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+
+    let (range, read_only) = output_size(&harness);
+    let (smaller, larger) = (TEXTURE_RESOLUTION.to_string(), larger.to_string());
+    assert!(range.contains(&smaller) && range.contains(&larger), "tiles of two sizes show both: {range:?}");
+    assert!(read_only, "the output size is a readout, not a field to type in");
+
+    let one_size = json!({"tile": 1002, "resolution": TEXTURE_RESOLUTION});
+    texturecraft_engine::execute(&mut harness.state_mut().session, "textureSet.tile.resolution", &one_size).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    let (single, _) = output_size(&harness);
+    assert!(single.contains(&smaller) && !single.contains(&larger), "tiles of one size show that size alone: {single:?}");
+    assert_ne!(single, range, "the readout follows the tiles' sizes");
 }
