@@ -149,7 +149,8 @@ fn two_recognised_files_dropped_together_open_the_dialog_and_one_does_not() {
     h.run_steps(3);
     assert!(h.query_by_label(&ignored(1)).is_none());
     assert!(!has_combo(&h, "m_albedo_4k.png"));
-    assert!(h.query_by_label("n_roughness.png").is_some());
+    // A map with one file shows it as its field's value
+    assert!(h.query_all_by_value("n_roughness.png").next().is_some(), "the new scan's roughness file is listed");
 
     command(&mut h, "project.new", json!({ "resolution": 128 }));
     assert!(texturecraft_ui_egui::pbr_import::dropped(h.state_mut(), &[path("m_albedo_4k.png")]).is_empty());
