@@ -306,7 +306,7 @@ fn overlay_row(ui: &mut Ui, overlay: Overlay, toggles: &mut BakeVisualizationTog
     let label = tr(overlay.label());
     let shown = slot.shown;
     let before = PickedColor::rgb(Srgba::from_linear_rgb(slot.color));
-    let mut picked = before.clone();
+    let mut picked = before;
     let mut armed = false;
 
     Field::new(label)

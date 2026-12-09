@@ -491,7 +491,6 @@ pub(crate) fn model(app: &TextureCraftApp) -> MenuBar {
 /// The app-scope state of every command the keymap lists (the catalog, the brush size keys, the bindable engine
 /// commands), from [`enabled`] and [`checked`]: the menu bar, the tool shelf, the keys and the control channel read the
 /// same states.
-
 pub(crate) fn command_states(app: &TextureCraftApp, ctx: &egui::Context) -> CommandStates {
     let chrome_hidden = craft::ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden;
     let mut states = CommandStates::new();

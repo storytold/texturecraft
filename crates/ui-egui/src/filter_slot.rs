@@ -16,7 +16,6 @@ use crate::resource_picker_item::ResourcePickerItem;
 use crate::tile_picture::TilePicture;
 
 /// The filter card of filter effect `effect` (holding `filter`; its ⟲ live while `changed`): a card whose picker lists the library's filters, mask filters only on a mask. The host runs what the output reports (`picked`, `cleared`, `reset`)
-
 pub(crate) fn picker(app: &mut TextureCraftApp, ui: &mut Ui, effect: u64, filter: &Filter, changed: bool) -> PresetPickerOutput<&'static str> {
     let on_mask = is_on_mask(app, effect);
     let current = definition(filter).map(|def| def.id);

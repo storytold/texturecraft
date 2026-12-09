@@ -254,7 +254,7 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         let (_, channel, format) = rows[*key];
         let name = tr(channel.label());
         let gear = IconButton::new(IconId::new("settings")).label(trf("{channel} format", &[("channel", &name)]));
-        let mut row = ListRow::new(name.clone()).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
+        let mut row = ListRow::new(name).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
             gear_sink.borrow_mut().push((channel, format, out.response.clone()));
         });
         let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));

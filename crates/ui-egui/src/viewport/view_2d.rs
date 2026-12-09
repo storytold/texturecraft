@@ -98,7 +98,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                     // PLAN: the fill box is drawn by `ViewportTool::paint` from its held `Gesture::FillBox` (viewport-w7); the pane has no box of its own to show.
                     show_marks(app, ui, body.rect, (width, height));
                     if tool_acts(app) && app.session.tool.tool == Tool::Path {
-                        crate::viewport::path_overlay::show(app, ui, &crate::viewport::path_overlay::PathView::view_2d(space.clone(), atlas));
+                        crate::viewport::path_overlay::show(app, ui, &crate::viewport::path_overlay::PathView::view_2d(space, atlas));
                     }
                     crate::viewport::brush_cursor::clone_marker(app, ui, ToolTarget::Uv, &space);
                     if BakePaintTool::active(app)

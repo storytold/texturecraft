@@ -300,7 +300,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, mut ca
         view_mode_picker::apply(app, choice);
     }
     if let Some(drag) = nav.and_then(|out| out.drag) {
-        apply_nav(app, ui, view, drag, canvas.as_deref_mut());
+        apply_nav(app, ui, view, drag, canvas);
     }
     if let Some(edit) = render {
         render_mode::apply_card(app, edit);

@@ -151,7 +151,6 @@ pub(crate) fn last_edit<T: Value>(ctx: &Context, events: &EditEvents<T>) -> Opti
 /// the press and a `Cancel` with the value back at the press
 ///
 /// The rules are [`merged`]'s, with a `Begin` step's value as the start the first change is compared with
-
 pub(crate) fn merged_phases<T: Clone + PartialEq>(steps: &[(GesturePhase, T)]) -> Vec<(T, bool)> {
     let mut gesture = Seen::UNSEEN;
     let mut out = Vec::new();
@@ -163,11 +162,7 @@ pub(crate) fn merged_phases<T: Clone + PartialEq>(steps: &[(GesturePhase, T)]) -
                     out.push((value.clone(), merge));
                 }
             }
-            GesturePhase::Cancel => {
-                if gesture.applied() {
-                    out.push((value.clone(), true));
-                }
-            }
+            GesturePhase::Cancel if gesture.applied() => out.push((value.clone(), true)),
             _ => {}
         }
     }

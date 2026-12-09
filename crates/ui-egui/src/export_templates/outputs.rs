@@ -363,10 +363,10 @@ fn cards(
 
     // A drag or Alt+arrow moves a card: `to` counts once the moved card is taken out, as the apply block moves
     for event in &out.events {
-        if let CollectionEvent::Reorder(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) = event {
-            if let Some(&from) = index_of.get(&after.key) {
-                *action.borrow_mut() = Some(MapAction::Move { from, to: after.to });
-            }
+        if let CollectionEvent::Reorder(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) = event
+            && let Some(&from) = index_of.get(&after.key)
+        {
+            *action.borrow_mut() = Some(MapAction::Move { from, to: after.to });
         }
     }
 

@@ -188,7 +188,7 @@ impl Component for UvTileMarks {
         }
 
         // Numbers only where a tile is wider on screen than a number's box and its inset, which also bounds how many there are
-        let box_size = number_box_size(&draw, &cx.style);
+        let box_size = number_box_size(&draw, cx.style);
         if !self.numbers || block_width * view.zoom <= f64::from(box_size.x + cx.style.inset) {
             return;
         }
@@ -209,9 +209,9 @@ impl Component for UvTileMarks {
                     continue;
                 }
                 if painted.is_some() {
-                    number_box(&draw, corner, udim, &cx.style);
+                    number_box(&draw, corner, udim, cx.style);
                 } else {
-                    draw.faded(EMPTY_NUMBER_STRENGTH, |draw| number_box(draw, corner, udim, &cx.style));
+                    draw.faded(EMPTY_NUMBER_STRENGTH, |draw| number_box(draw, corner, udim, cx.style));
                 }
             }
         }
