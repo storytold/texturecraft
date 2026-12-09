@@ -15,7 +15,7 @@ use craft::ui::contract::{
 use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::list::{List, ListRow, RowEvent, RowInk, ToggleCell, ToggleState};
 use craft::ui::menu::Menu;
-use craft::ui::pickers::Select;
+use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
 
@@ -421,10 +421,12 @@ fn rows_list(
                         item = item.toggle(ToggleCell::check(INCLUDE, ToggleState::of(row.include), tr("Include {row} in bake")));
                     } else {
                         let name = trf("Shader of {name}", &[("name", &row.name)]);
-                        item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader), |_| {});
+                        item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader).look(SelectLook::Quiet), |_| {});
                     }
                     let size_name = trf("Size of {name}", &[("name", &row.name)]);
-                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes), move |shown| {
+                    // Each size shows as wide as its face, as production's size menus did, so a row's longest entry
+                    // ("Remove resolution override") never pushes the field over the row's checks
+                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(SelectLook::Quiet), move |shown| {
                         if let Some(width) = shown.events.committed() {
                             actions.borrow_mut().push(Action::Resize(ts, *width));
                         }
@@ -469,7 +471,8 @@ fn rows_list(
                         Select::new(name, Bind::given(FOLLOWS_SET), sizes)
                     } else {
                         Select::new(name, Bind::given(FOLLOWS_SET), sizes).placeholder(size_text(mode, row.width, row.width))
-                    };
+                    }
+                    .look(SelectLook::Quiet);
                     item.trailing_field(select, move |shown| {
                         if let Some(size) = shown.events.committed().filter(|size| **size != FOLLOWS_SET) {
                             actions.borrow_mut().push(Action::TileResolution(ts, udim, *size));
