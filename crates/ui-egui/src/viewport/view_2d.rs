@@ -6,7 +6,7 @@
 use craft::behavior::kurbo::{Point, Rect as DocRect, Size, Vec2 as DocVec};
 use craft::ui::canvas::{Canvas, NavigationOptions, StandInKey, ToolHost, ViewTarget, WheelScheme, canvas_space, tool_pass};
 use craft::ui::canvas_controls::CanvasGrid;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft::ui::runtime::env::with_env;
 use egui::{Rect, Ui, Vec2};
 use texturecraft_engine::Tool;
@@ -98,7 +98,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                     // PLAN: the fill box is drawn by `ViewportTool::paint` from its held `Gesture::FillBox` (viewport-w7); the pane has no box of its own to show.
                     show_marks(app, ui, body.rect, (width, height));
                     if tool_acts(app) && app.session.tool.tool == Tool::Path {
-                        crate::viewport::path_overlay::show(app, ui, &crate::viewport::path_overlay::PathView::view_2d(space.clone(), atlas));
+                        crate::viewport::path_overlay::show(app, ui, &crate::viewport::path_overlay::PathView::view_2d(space, atlas));
                     }
                     crate::viewport::brush_cursor::clone_marker(app, ui, ToolTarget::Uv, &space);
                     if BakePaintTool::active(app)

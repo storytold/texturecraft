@@ -91,7 +91,7 @@ fn fixed_rows() -> Vec<FixedRow> {
 
     // Mouse buttons share their names with the arrow keys, so these rows carry no chord
     let mouse = keymap::MOUSE_SHORTCUTS.iter().map(|(action, binding)| FixedRow::new(tr("Mouse shortcuts"), tr(action), *binding));
-    let modifiers = keymap::MODIFIER_SHORTCUTS.iter().map(|(action, key)| keyed("Modifiers shortcuts", *action, *key));
+    let modifiers = keymap::MODIFIER_SHORTCUTS.iter().map(|(action, key)| keyed("Modifiers shortcuts", action, key));
     let gestures = keymap::fixed_gestures().into_iter().map(|(gesture, what)| FixedRow::new(tr("Viewport and brush (fixed)"), what, gesture));
     let unavailable = keymap::REFERENCE_ACTIONS.iter().chain(keymap::NOT_AVAILABLE_ACTIONS.iter().map(|(_, row)| row));
     let unavailable = unavailable.map(|row| keyed(row.group, row.label, row.default.unwrap_or("")));

@@ -39,6 +39,9 @@ const SWATCHES: ColumnKey = ColumnKey::new("swatches");
 const TYPE: ColumnKey = ColumnKey::new("type");
 const ACTIONS: ColumnKey = ColumnKey::new("actions");
 
+/// A file type cell's picks in one pass: the format's extension and the bit depth
+type FileTypePicks = (Option<String>, Option<(u8, bool)>);
+
 /// What the cards did in one pass
 #[derive(Default)]
 struct CardEdits {
@@ -317,7 +320,7 @@ fn cards(
                     .copied();
                 (picked_format, picked_depth)
             };
-            let file_type_edit = move |shown: Inner<_, (Option<String>, Option<(u8, bool)>)>| {
+            let file_type_edit = move |shown: Inner<_, FileTypePicks>| {
                 let Some((format, depth)) = shown.inner else { return };
                 let mut maps = maps_ref.borrow_mut();
                 let Some(map) = maps.get_mut(index) else { return };
@@ -363,10 +366,10 @@ fn cards(
 
     // A drag or Alt+arrow moves a card: `to` counts once the moved card is taken out, as the apply block moves
     for event in &out.events {
-        if let CollectionEvent::Reorder(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) = event {
-            if let Some(&from) = index_of.get(&after.key) {
-                *action.borrow_mut() = Some(MapAction::Move { from, to: after.to });
-            }
+        if let CollectionEvent::Reorder(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) = event
+            && let Some(&from) = index_of.get(&after.key)
+        {
+            *action.borrow_mut() = Some(MapAction::Move { from, to: after.to });
         }
     }
 

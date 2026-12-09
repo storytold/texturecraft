@@ -1239,7 +1239,7 @@ pub(crate) mod tests {
 
         assert!(!harness.state().session.doc.project.display.projection_gizmos, "the eye hides the gizmos");
         assert!(!eye_on(&harness), "and is off while they are hidden");
-        assert!(crate::projection_gizmo::ShownGizmo::of(harness.state(), &scene_space(&harness)).is_none(), "the 3D view has no frame to draw or grab");
+        assert!(crate::projection_gizmo::shown_gizmo::ShownGizmo::of(harness.state(), &scene_space(&harness)).is_none(), "the 3D view has no frame to draw or grab");
 
         let before = projection(&harness, layer);
         drag(&mut harness, shown.center, shown.center + vec2(30.0, 0.0), Modifiers::NONE);

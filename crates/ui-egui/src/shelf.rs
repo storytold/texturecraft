@@ -425,11 +425,11 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
     let inputs = ShelfRows { rows, pictures, thumbs, sections: sections_version(app, input) };
     let version = MemoKey::of(&inputs) as u64;
 
-    // The row menu, the tip and the sections each read or edit the app, one at a time
-    let cell = RefCell::new(&mut *app);
     let target = RefCell::new(None::<ShelfKey>);
     let ran = RefCell::new(Vec::new());
     let events = {
+        // The row menu, the tip and the sections each read or edit the app, one at a time
+        let cell = RefCell::new(&mut *app);
         let source = PresetSource::new(
             inputs,
             PresetFns::new(|inputs: &ShelfRows, _| inputs.rows.clone()).can_rename(|_, _| false).can_delete(|_, _| false).can_move(|_, _| false).thumb(
@@ -463,24 +463,23 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
             })
             .tip(|ui, key| {
                 let guard = cell.borrow();
-                tip(ui, &**guard, entries, key);
+                tip(ui, &guard, entries, key);
             })
             .host_version(version)
             .row_menu(PresetRowMenu::Host)
             .row_body(|ui, key| {
                 target.replace(Some(key.clone()));
                 let guard = cell.borrow();
-                crate::shelf_menu::body(&**guard, ui, key, &ran);
+                crate::shelf_menu::body(&guard, ui, key, &ran);
             })
             .after(|ui| {
                 let mut guard = cell.borrow_mut();
-                sections(&mut **guard, ui, input);
+                sections(&mut guard, ui, input);
             })
             .empty(tr("No assets match"))
             .show(ui)
             .events
     };
-    drop(cell);
 
     let actions = ran.into_inner();
     if let (Some(key), false) = (target.into_inner(), actions.is_empty()) {

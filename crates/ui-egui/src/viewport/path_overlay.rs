@@ -59,6 +59,12 @@ const SEGMENT: PartKey = PartKey::new("segment");
 /// A run of another stored path's curve: `STORED.at(stored_index(effect, index, run))`
 const STORED: PartKey = PartKey::new("stored");
 
+/// Where a path point shows on screen, read from the app (`None` behind the camera)
+type ToScreen = Box<dyn Fn(&TextureCraftApp, Vec3) -> Option<Pos2>>;
+
+/// The path point under a screen point, read from the app (`None` off the mesh)
+type ToPath = Box<dyn Fn(&TextureCraftApp, Pos2) -> Option<Vec3>>;
+
 /// How a path's points show in one view and where a pointer places one
 pub(crate) struct PathView {
     /// The view's points are texture coordinates (the 2D view)
@@ -68,10 +74,10 @@ pub(crate) struct PathView {
     /// A path point on screen (`None` behind the camera)
     // PLAN: vp.A8's note gives `show: &dyn Fn(Vec3) -> Option<Pos2>`; the 3D mapping reads the session's camera, and
     // the host holds `&mut TextureCraftApp` while it shows the overlay, so each mapping takes the app it reads
-    show: Box<dyn Fn(&TextureCraftApp, Vec3) -> Option<Pos2>>,
+    show: ToScreen,
     /// The path point under a screen point (`None` off the mesh)
     // PLAN: vp.A8's note gives `Option<(Vec3, bool)>`; no caller reads the flag, production's place is `Option<Vec3>`
-    place: Box<dyn Fn(&TextureCraftApp, Pos2) -> Option<Vec3>>,
+    place: ToPath,
 }
 
 impl PathView {
@@ -745,7 +751,7 @@ fn draw_curve(draw: &Draw<'_>, curve: &ScreenCurve, color: StyleColor) {
 
 /// The id the overlay of the view `uv` is shown under
 fn overlay_id(uv: bool) -> egui::Id {
-    egui::Id::new(("texturecraft.path_overlay", uv))
+    egui::Id::unique(("texturecraft.path_overlay", uv))
 }
 
 /// Shows the Path tool's parts on the canvas whose body `ui` is, which `view` maps, and applies what a press or a

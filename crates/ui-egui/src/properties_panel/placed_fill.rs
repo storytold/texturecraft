@@ -108,7 +108,7 @@ fn projection_editor(app: &mut TextureCraftApp, ui: &mut Ui, projection: &Projec
         edits.push(json!({"axis": picked}));
     }
     if let Projection::Triplanar { sharpness, .. } = projection {
-        let hardness = slider_row(ui, &tr("Hardness"), *sharpness, TRIPLANAR_HARDNESS_RANGE, 1, SliderFill::Start);
+        let hardness = slider_row(ui, tr("Hardness"), *sharpness, TRIPLANAR_HARDNESS_RANGE, 1, SliderFill::Start);
         edits.extend(hardness.into_iter().map(|(sharpness, merge)| json!({"sharpness": sharpness, "merge": merge})));
     }
 
@@ -151,7 +151,7 @@ fn projection_transform(app: &mut TextureCraftApp, ui: &mut Ui, projection: &Pro
 
     let mut edits = Vec::new();
     edits.extend(tiling_row(app, ui, tiling, effect).into_iter().map(|(tiling, merge)| json!({"tiling": tiling, "merge": merge})));
-    let turned = slider_row(ui, &tr("Rotation"), rotation, FILL_ROTATION_DEGREES_RANGE, 0, SliderFill::Start);
+    let turned = slider_row(ui, tr("Rotation"), rotation, FILL_ROTATION_DEGREES_RANGE, 0, SliderFill::Start);
     edits.extend(turned.into_iter().map(|(rotation, merge)| json!({"rotation": rotation, "merge": merge})));
     edits.extend(offset_sliders(ui, ["U", "V"], offset).into_iter().map(|(offset, merge)| json!({offset_key: offset, "merge": merge})));
 
@@ -194,7 +194,7 @@ fn tiling_row(app: &mut TextureCraftApp, ui: &mut Ui, tiling: [f32; 2], effect: 
 
 /// A 3D projection's scale, how many times its pattern fits across the mesh: the `effect.set` fields of the pass's edits
 fn world_scale(ui: &mut Ui, scale: f32) -> Vec<Value> {
-    slider_row(ui, &tr("Scale"), scale, FILL_SCALE_RANGE, 2, SliderFill::Start)
+    slider_row(ui, tr("Scale"), scale, FILL_SCALE_RANGE, 2, SliderFill::Start)
         .into_iter()
         .map(|(scale, merge)| json!({"scale": scale, "merge": merge}))
         .collect()
@@ -205,7 +205,7 @@ fn offset_sliders<const N: usize>(ui: &mut Ui, axes: [&str; N], mut values: [f32
     let mut edits = Vec::new();
     for (at, axis) in axes.into_iter().enumerate() {
         let Some(current) = values.get(at).copied() else { continue };
-        for (value, merge) in slider_row(ui, &trf("Offset {axis}", &[("axis", &axis)]), current, FILL_OFFSET_RANGE, 2, SliderFill::Start) {
+        if let Some((value, merge)) = slider_row(ui, &trf("Offset {axis}", &[("axis", &axis)]), current, FILL_OFFSET_RANGE, 2, SliderFill::Start) {
             if let Some(slot) = values.get_mut(at) {
                 *slot = value;
             }

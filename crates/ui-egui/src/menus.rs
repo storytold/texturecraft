@@ -6,7 +6,7 @@
 // PLAN: `crates/ui-egui/Cargo.toml` (not in this set's Files table) needs the `craft` facade with its `menu` feature,
 // in place of a direct `craft-menu` dependency; the owner of the manifest (hub-lib) adds it.
 use craft::menu::{ItemState, Menu, MenuBar, MenuBarUi, Node, apply_keymap, apply_state};
-use craft::ui::contract::{BodyCx, Tracked};
+use craft::ui::contract::BodyCx;
 use craft::ui::runtime::commands::{self, ChromeCommand, CommandRef, CommandSet, CommandState, CommandStates, FirePhase, FireSource, Fired};
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use serde_json::{Value, json};
@@ -491,7 +491,6 @@ pub(crate) fn model(app: &TextureCraftApp) -> MenuBar {
 /// The app-scope state of every command the keymap lists (the catalog, the brush size keys, the bindable engine
 /// commands), from [`enabled`] and [`checked`]: the menu bar, the tool shelf, the keys and the control channel read the
 /// same states.
-
 pub(crate) fn command_states(app: &TextureCraftApp, ctx: &egui::Context) -> CommandStates {
     let chrome_hidden = craft::ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden;
     let mut states = CommandStates::new();
@@ -521,7 +520,7 @@ pub(crate) fn sync(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.session.tool.tool.id().hash(&mut hasher);
     }
     let key = hasher.finish();
-    let key_id = egui::Id::new("menus.model_key");
+    let key_id = egui::Id::unique("menus.model_key");
     if ctx.data(|data| data.get_temp::<u64>(key_id)) != Some(key) {
         let model = model(app);
         app.menu_bar.edit(|current| *current = model);

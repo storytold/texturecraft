@@ -115,9 +115,12 @@ fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, 
     }
 }
 
+/// A tab's rows, and the picture of each item row
+type TabRows<K> = (Vec<PresetRow<RowKey<K>>>, Vec<(RowKey<K>, TilePicture)>);
+
 /// The rows and pictures of `tab`: a header row (when the group has one), a caption row where an item's caption
 /// differs from the one before it, and the items. A caption run's items sit one level inside it.
-fn tab_rows<K: Clone + Eq + Hash>(tab: &PickerTab<K>) -> (Vec<PresetRow<RowKey<K>>>, Vec<(RowKey<K>, TilePicture)>) {
+fn tab_rows<K: Clone + Eq + Hash>(tab: &PickerTab<K>) -> TabRows<K> {
     let mut rows = Vec::new();
     let mut pictures = Vec::new();
     let mut group_rows = 0u32;

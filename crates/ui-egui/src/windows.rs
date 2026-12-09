@@ -7,6 +7,7 @@ use craft::ui::dialog::{
 use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLayout, AboutLink, Credits, HostedAbout};
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use egui::ViewportId;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
 use crate::TextureCraftApp;

@@ -63,7 +63,7 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
             let dial_name = trf("{name} dial", &[("name", &rotation)]);
             let mut turned = Vec::new();
             let mut slid = Vec::new();
-            Field::new(rotation.clone())
+            Field::new(rotation)
                 .trailing(|ui, _| {
                     let dial = AngleDial::new(Bind::given(f64::from(offset.rotation))).range(range.clone()).label(dial_name.clone()).show(ui);
                     turned = merged_edits(ui.ctx(), &dial.events);

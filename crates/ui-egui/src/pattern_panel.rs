@@ -1,4 +1,4 @@
-//! A pattern's properties under its fill source slot, laid out like the reference app's: attributes, resolution, parameters, image inputs
+//! A pattern's properties under its fill source slot: the Tile Generator's parameters and image inputs
 
 use std::ops::RangeInclusive;
 
@@ -16,13 +16,10 @@ use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::DropAction;
 use craft::ui::sections::Section;
-use craft::ui::text::SelectableText;
 use craft::ui::value_drag::AngleDial;
 use egui::Ui;
 use serde_json::{Value, json};
-use texturecraft_engine::core::{
-    OutputResolution, Procedural, ProceduralKind, ResolutionMode, TileBlending, TileGenerator, TileInputDistribution, TileShape, TileSizeMode, TileSymmetry,
-};
+use texturecraft_engine::core::{Procedural, TileBlending, TileGenerator, TileInputDistribution, TileShape, TileSizeMode, TileSymmetry};
 
 use crate::TextureCraftApp;
 use crate::edit_merge::merged;
@@ -31,9 +28,7 @@ use crate::material_sheet::gray_ramp;
 use crate::pattern_target::PatternTarget;
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
-use crate::resource_panel::{factor_label, output_size_label};
 use crate::resource_picker_item::ResourcePickerItem;
-use crate::seed_field::seed_field;
 use crate::shelf::{Asset, ShelfDrag};
 use crate::shelf_drop::{AssetZone, slot_takes};
 use crate::tile_edits::TileEdits;
@@ -45,30 +40,6 @@ use crate::tile_picture::TilePicture;
 // PLAN: assumed `material_sheet::gray_ramp(ui, &str, f32, RangeInclusive<f32>) -> Option<(f32, bool)>` (pt.T13 as ruled in decision 12, tools-w7): the
 // bool is the merge flag of `edit_merge::merged`.
 // PLAN: assumed `Section::nested(bool)`, the nested look of decision 20 (controls-w5): the sub-sections sit inset under Parameters.
-
-/// The pattern scale slider's range (repeats per projection unit)
-const SCALE_RANGE: RangeInclusive<f32> = 0.1..=100.0;
-const CONTRAST_RANGE: RangeInclusive<f32> = 0.0..=8.0;
-
-/// The settings of `pattern`: its attributes, resolution, parameters and, for the Tile Generator, its image inputs
-pub(crate) fn pattern_properties(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural) {
-    let id = |name: &str| format!("pattern_{name}_{}", target.salt);
-    Section::new(tr("Attributes")).initially_open(false).id_salt(id("attributes")).show(ui, |ui, _| attributes(ui, pattern.kind));
-    Section::new(tr("Resolution")).initially_open(false).id_salt(id("resolution")).show(ui, |ui, _| resolution(app, ui, target, pattern));
-    Section::new(tr("Parameters")).id_salt(id("parameters")).show(ui, |ui, _| {
-        if let Some(seed) = seed_field(ui, tr("Seed"), pattern.seed) {
-            send(app, target, &Procedural { seed, ..pattern.clone() }, json!({}));
-        }
-        match pattern.tile.as_deref() {
-            Some(tile) => tile_parameters(app, ui, target, pattern, tile),
-            None => pattern_parameters(app, ui, target, pattern),
-        }
-        restore_row(app, ui, target, pattern);
-    });
-    if let Some(tile) = pattern.tile.as_deref() {
-        Section::new(tr("Image inputs")).initially_open(false).id_salt(id("inputs")).show(ui, |ui, _| image_inputs(app, ui, target, pattern, tile));
-    }
-}
 
 /// A Tile Generator under a slot whose rows already show its scale, contrast, seed and resolution: its own parameters and image inputs
 pub(crate) fn tile_generator_sections(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural, tile: &TileGenerator) {
@@ -118,18 +89,6 @@ pub(crate) fn send(app: &mut TextureCraftApp, target: &PatternTarget, pattern: &
     app.run(target.command, params);
 }
 
-/// What a pattern makes, its category and its tags (read only)
-fn attributes(ui: &mut Ui, kind: ProceduralKind) {
-    let description = match kind {
-        ProceduralKind::TileGenerator => tr("Shapes laid out in a grid of tiles: rows, offsets, random size, rotation and brightness."),
-        _ => tr("A procedural pattern mixing two values."),
-    };
-    let tags = [tr("pattern"), tr(kind.label()), tr("grayscale")].join(", ");
-    Field::new(tr("Description")).show(ui, |ui, _| SelectableText::new(tr("Description"), description).show(ui));
-    Field::new(tr("Category")).show(ui, |ui, _| SelectableText::new(tr("Category"), tr("Patterns")).show(ui));
-    Field::new(tr("Tags")).show(ui, |ui, _| SelectableText::new(tr("Tags"), &tags).show(ui));
-}
-
 /// A select of `entries` on `current`, in a row labelled `label`; the entry picked
 fn pick_one<T: Clone + PartialEq + Send + Sync + 'static>(
     ui: &mut Ui,
@@ -150,39 +109,9 @@ fn pick_one<T: Clone + PartialEq + Send + Sync + 'static>(
         .flatten()
 }
 
-/// What the pattern's resolution is based on, the factor applied to it, and the size it comes to
-fn resolution(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural) {
-    let current = pattern.resolution;
-    let modes: Vec<_> = ResolutionMode::ALL.into_iter().map(|mode| Entry::new(mode, tr(mode.label()))).collect();
-    let tip = tr("Auto and UV tile use the UV tile's resolution, Texture set the texture set's, Custom a size of its own.");
-    if let Some(mode) = pick_one(ui, tr("Resolution"), current.mode, &modes, Some(tip)) {
-        send(app, target, pattern, json!({"resolution": format!("{mode:?}")}));
-    }
-    if current.mode == ResolutionMode::Custom {
-        let sizes: Vec<_> = OutputResolution::CUSTOM_SIZES.into_iter().map(|size| Entry::new(size, format!("{size} × {size}"))).collect();
-        if let Some(size) = pick_one(ui, tr("Size"), current.custom, &sizes, None) {
-            send(app, target, pattern, json!({"customResolution": size}));
-        }
-    }
-    let factors: Vec<_> = OutputResolution::FACTORS.map(|factor| Entry::new(factor, factor_label(factor))).collect();
-    let tip = tr("Scales the base resolution: below 1 the pattern is drawn coarser and smoothed back up.");
-    if let Some(factor) = pick_one(ui, tr("Factor"), current.factor, &factors, Some(tip)) {
-        send(app, target, pattern, json!({"resolutionFactor": factor}));
-    }
-
-    let Ok(texture_set) = app.session.doc.project.texture_set(app.session.ts()) else { return };
-    let size_label = output_size_label(&current, texture_set);
-    Field::new(tr("Output size")).show(ui, |ui, _| Text::new(size_label.clone()).show(ui));
-}
-
 /// The edit events of `events`, each with its merge flag
 fn folded(ctx: &egui::Context, events: &EditEvents<f64>) -> Vec<(f64, bool)> {
     merged(ctx, events.iter().as_slice())
-}
-
-/// `merge` after one more edit whose own flag is `next`: one command continues a drag only when every edit of the pass does
-fn also(merge: Option<bool>, next: bool) -> Option<bool> {
-    Some(merge.unwrap_or(true) && next)
 }
 
 /// A slider with its number field in a row labelled `label`, showing `decimals` places; the values it proposes this pass
@@ -205,28 +134,6 @@ fn slide(ui: &mut Ui, label: &'static str, value: f64, range: RangeInclusive<f64
 /// A switch in a row labelled `label`; the value it was set to
 fn switch(ui: &mut Ui, label: &'static str, value: bool) -> Option<bool> {
     Field::new(label).show(ui, |ui, _| Switch::new(Bind::given(value)).label(label).show(ui).value().copied()).inner.flatten()
-}
-
-/// Scale, contrast and invert of a pattern other than the Tile Generator
-fn pattern_parameters(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural) {
-    let mut edited = pattern.clone();
-    let mut merge = None;
-    if let Some(invert) = switch(ui, tr("Invert"), pattern.invert) {
-        edited.invert = invert;
-        merge = also(merge, false);
-    }
-    for (value, step_merge) in slide(ui, tr("Pattern scale"), f64::from(pattern.scale), f64::from(*SCALE_RANGE.start())..=f64::from(*SCALE_RANGE.end()), 1) {
-        edited.scale = value as f32;
-        merge = also(merge, step_merge);
-    }
-    for (value, step_merge) in slide(ui, tr("Contrast"), f64::from(pattern.contrast), f64::from(*CONTRAST_RANGE.start())..=f64::from(*CONTRAST_RANGE.end()), 2)
-    {
-        edited.contrast = value as f32;
-        merge = also(merge, step_merge);
-    }
-    if let Some(merge) = merge {
-        send(app, target, &edited, json!({"merge": merge}));
-    }
 }
 
 /// Puts the pattern's parameters and resolution back to the defaults of its kind; its image inputs stay

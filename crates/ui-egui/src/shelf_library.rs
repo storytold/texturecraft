@@ -1,15 +1,23 @@
 //! The Assets panel's rows under the grid: the user's saved smart materials and masks, and the saved brush presets
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 use craft::behavior::cursor::IconId;
 use craft::behavior::{ColumnWidth, Selection, SelectionChange, keyed};
 use craft::i18n::matcher::Matcher;
-use craft::ui::buttons::{Button, IconButton};
+use craft::ui::buttons::Button;
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::buttons::IconButton;
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::contract::ListDrag;
+use craft::ui::contract::request_rename;
 use craft::ui::contract::{
     Bind, CollectionEvent, ColumnKey, ColumnSpec, LeadSource, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
 };
-use craft::ui::contract::{ListDrag, request_rename};
+#[cfg(not(target_arch = "wasm32"))]
 use craft::ui::display::{Shade, Text};
 use craft::ui::list::{List, ListRow};
 use craft::ui::menu::{Menu, MenuItem};
@@ -18,11 +26,16 @@ use craft::ui::sections::Section;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
+#[cfg(not(target_arch = "wasm32"))]
 use texturecraft_engine::formats::mcmat::MCMAT_EXT;
 
 use crate::TextureCraftApp;
-use crate::i18n::{tr, trf};
-use crate::shelf::{Asset, ShelfDrag, apply, matches};
+use crate::i18n::tr;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::i18n::trf;
+use crate::shelf::{Asset, matches};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::shelf::{ShelfDrag, apply};
 
 // PLAN: assumed module paths `craft::ui::{list, menu, buttons, display, text}` and `craft::i18n::matcher::Matcher`; `CollectionResponse::menu: Option<K>` is the row whose context menu is open; `request_rename(ctx, list, &key)` asks the list to rename a row; `CollectionEvent::Rename(edit)` with `edit.value() -> Option<&Rename<K>>`. The brush-name draft lives in egui memory because `TextField` has no kept binding I could read back here.
 

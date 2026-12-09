@@ -32,7 +32,7 @@ const SIZE_COLUMNS: usize = 7;
 
 /// The id of Curvature size column `index` of effect `effect`: the columns draw with it and [`solo_size`] asks the pointer about it
 fn size_column_id(effect: u64, index: usize) -> egui::Id {
-    egui::Id::new(("curvature_size_column", effect, index))
+    egui::Id::unique(("curvature_size_column", effect, index))
 }
 
 /// The Curvature size column of `effect` the pointer is over or holds, which the preview shows alone

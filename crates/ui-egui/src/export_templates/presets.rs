@@ -23,7 +23,6 @@ use crate::export_window::template_label;
 use crate::i18n::{tr, trf};
 
 /// The id salt of the Presets `List`; `list_id` turns it into the list's `Props::id`.
-
 pub(super) const LIST_ID: &str = "export_template_presets";
 
 /// Why a built-in template's Rename, Remove and "−" do nothing.
@@ -31,7 +30,7 @@ const READ_ONLY: &str = crate::i18n::n_("Built-in templates are read-only: dupli
 
 /// The Presets list's id: the same in every pass and from a command, which has no `Ui` to salt with.
 pub(super) fn list_id() -> egui::Id {
-    egui::Id::new(LIST_ID)
+    egui::Id::unique(LIST_ID)
 }
 
 /// The Presets column: Duplicate, "−" and "+" with the template file menu in the header, the templates under it. A

@@ -105,11 +105,7 @@ pub(crate) fn pad(app: &mut TextureCraftApp, ui: &mut Ui, picture: Picture<'_>, 
             hold(app, target, to - output.drag_delta, to, turn, output.wheel.y);
         }
         // A release, a window blur or the pad going away (its press cancelled) all end the hold where it is: what it did stays its one undo step, so a cancel reverts nothing
-        GesturePhase::Commit | GesturePhase::Cancel => {
-            if held {
-                app.moving_on_model = None;
-            }
-        }
+        GesturePhase::Commit | GesturePhase::Cancel if held => app.moving_on_model = None,
         _ => {}
     }
 }

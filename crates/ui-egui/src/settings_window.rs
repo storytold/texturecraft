@@ -174,10 +174,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The ids of the Settings pages, in page-list order, for the automation's page names.
 // PLAN: assumed `page_ids() -> Vec<&'static str>` for chrome-w18 (ruling #42)
 pub fn page_ids() -> Vec<&'static str> {
-    let mut ids: Vec<&'static str> = SettingsPage::ALL.into_iter().map(SettingsPage::id).collect();
+    let pages = SettingsPage::ALL.into_iter().map(SettingsPage::id);
     #[cfg(not(target_arch = "wasm32"))]
-    ids.push(SettingsPage::Agents.id());
-    ids
+    let pages = pages.chain([SettingsPage::Agents.id()]);
+    pages.collect()
 }
 
 /// The screen pick owner of the Background color row's side `index`.

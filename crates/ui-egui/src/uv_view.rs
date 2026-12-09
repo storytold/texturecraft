@@ -71,7 +71,7 @@ pub(crate) struct LegacyUvView {
 impl SavedUvView {
     /// The view of `rect` showing an atlas of `atlas` texels. A view never placed, or one whose numbers are not finite,
     /// shows the atlas fitted about its centre and upright.
-    pub fn into_view(&self, rect: Rect, atlas: (u32, u32)) -> CanvasView {
+    pub fn into_view(self, rect: Rect, atlas: (u32, u32)) -> CanvasView {
         if self.placed() {
             CanvasView::new(rect, Point::new(self.center[0], self.center[1]), self.zoom * fit_points(atlas, rect)).rotation(self.rotation)
         } else {

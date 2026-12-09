@@ -96,8 +96,17 @@ fn select_off(ui: &mut Ui, label: &str, shown: &str) {
         .show(ui, |ui, _| Select::new(label.to_string(), Bind::given(0u8), &entries).enabled(false).tooltip(unavailable()).show(ui));
 }
 
+/// How a display setting's slider reads: its label, range, decimals and tooltip
+struct SliderLook<'a> {
+    label: &'a str,
+    range: RangeInclusive<f32>,
+    decimals: usize,
+    hint: Option<&'a str>,
+}
+
 /// A slider over a display setting: every committed value goes to `display.set` under `key`
-fn display_slider(app: &mut TextureCraftApp, ui: &mut Ui, key: &str, label: &str, value: f32, range: RangeInclusive<f32>, decimals: usize, hint: Option<&str>) {
+fn display_slider(app: &mut TextureCraftApp, ui: &mut Ui, key: &str, value: f32, look: SliderLook<'_>) {
+    let SliderLook { label, range, decimals, hint } = look;
     let range = f64::from(*range.start())..=f64::from(*range.end());
     let mut field = SliderField::new(label.to_string(), Bind::given(f64::from(value)), range).field_decimals(FieldDecimals::Fixed(decimals));
     if let Some(hint) = hint {
@@ -147,20 +156,18 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let _ = Section::new(tr("Base Surface")).show(ui, |ui, _| {
         shader_model(app, ui, &display);
-        display_slider(app, ui, "aoIntensity", &tr("AO Intensity"), display.ao_intensity, 0.0..=1.0, 2, None);
+        let look = SliderLook { label: tr("AO Intensity"), range: 0.0..=1.0, decimals: 2, hint: None };
+        display_slider(app, ui, "aoIntensity", display.ao_intensity, look);
     });
     let _ = Section::new(tr("Specular")).show(ui, |ui, _| {
-        checkbox_off(ui, &tr("Enable anisotropy"), false);
-        display_slider(
-            app,
-            ui,
-            "ior",
-            &tr("Index of refraction"),
-            display.ior,
-            INDEX_OF_REFRACTION_RANGE,
-            2,
-            Some(tr("Controls how strongly transmissive surfaces bend light. When the checkbox below is on, it also controls dielectric reflectance.")),
-        );
+        checkbox_off(ui, tr("Enable anisotropy"), false);
+        let look = SliderLook {
+            label: tr("Index of refraction"),
+            range: INDEX_OF_REFRACTION_RANGE,
+            decimals: 2,
+            hint: Some(tr("Controls how strongly transmissive surfaces bend light. When the checkbox below is on, it also controls dielectric reflectance.")),
+        };
+        display_slider(app, ui, "ior", display.ior, look);
 
         // The value stays shown while Specular Glossiness, which reads the Specular color channel, disables it
         let mut on = display.ior_specular;
@@ -178,23 +185,20 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
             app.run("display.set", json!({"iorSpecular": on}));
         }
 
-        checkbox_off(ui, &tr("Enable specular color"), false);
+        checkbox_off(ui, tr("Enable specular color"), false);
     });
-    let _ = Section::new(tr("Transmission")).show(ui, |ui, _| checkbox_off(ui, &tr("Enable transmission"), false));
+    let _ = Section::new(tr("Transmission")).show(ui, |ui, _| checkbox_off(ui, tr("Enable transmission"), false));
     let _ = Section::new(tr("Subsurface")).show(ui, |ui, _| {
-        checkbox_off(ui, &tr("Enable"), true);
-        display_slider(
-            app,
-            ui,
-            "scatterRadius",
-            &tr("Subsurface radius"),
-            display.scatter_radius,
-            0.0..=1.0,
-            3,
-            Some(tr("How far light travels under the surface, as a fraction of the mesh size (where the Scattering weight channel is painted)")),
-        );
-        slider_off(ui, &tr("Subsurface scatter anisotropy"), SCATTER_ANISOTROPY_SHOWN, -1.0..=1.0, 1);
-        checkbox_off(ui, &tr("Use thickness map"), false);
+        checkbox_off(ui, tr("Enable"), true);
+        let look = SliderLook {
+            label: tr("Subsurface radius"),
+            range: 0.0..=1.0,
+            decimals: 3,
+            hint: Some(tr("How far light travels under the surface, as a fraction of the mesh size (where the Scattering weight channel is painted)")),
+        };
+        display_slider(app, ui, "scatterRadius", display.scatter_radius, look);
+        slider_off(ui, tr("Subsurface scatter anisotropy"), SCATTER_ANISOTROPY_SHOWN, -1.0..=1.0, 1);
+        checkbox_off(ui, tr("Use thickness map"), false);
 
         let description = tr("Color of the light that travels under the surface (each channel goes as far as its value)");
         if let Some(edit) = color_bar(app, ui, tr("Scatter color"), Some(description), display.scatter_color, ColorPopoverKind::Hanging) {
@@ -233,9 +237,9 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         app,
         ui,
         "displacement",
-        &tr("Enable"),
+        tr("Enable"),
         display.displacement,
-        &tr(
+        tr(
             "Moves the surface by the height channel on a finer copy of the mesh, at the height to normal strength (viewport only: painting follows the base surface)",
         ),
     );
@@ -243,21 +247,21 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         app,
         ui,
         "parallax",
-        &tr("Parallax occlusion (height channel)"),
+        tr("Parallax occlusion (height channel)"),
         display.parallax,
-        &tr("Offsets the textures by the height channel, at the height to normal strength"),
+        tr("Offsets the textures by the height channel, at the height to normal strength"),
     );
 
     let _ = Section::new(tr("Displacement")).show(ui, |ui, _| {
         // The height channel is the only source TextureCraft displaces by
         let entries = [Entry::new(0u8, tr("Height"))];
         let _ = Field::new(tr("Source Channel")).show(ui, |ui, _| Select::new(tr("Source Channel"), Bind::given(0u8), &entries).show(ui));
-        select_off(ui, &tr("Scale unit"), &tr("Normalized"));
-        slider_off(ui, &tr("Scale amount"), 0.0, -1.0..=1.0, 0);
+        select_off(ui, tr("Scale unit"), tr("Normalized"));
+        slider_off(ui, tr("Scale amount"), 0.0, -1.0..=1.0, 0);
     });
     let _ = Section::new(tr("Tessellation")).show(ui, |ui, _| {
-        select_off(ui, &tr("Subdivision Mode"), &tr("Uniform"));
-        slider_off(ui, &tr("Subdivision Count"), SUBDIVISION_COUNT_SHOWN, 1.0..=6.0, 0);
+        select_off(ui, tr("Subdivision Mode"), tr("Uniform"));
+        slider_off(ui, tr("Subdivision Count"), SUBDIVISION_COUNT_SHOWN, 1.0..=6.0, 0);
     });
 
     let defaults = DisplaySettings::default();

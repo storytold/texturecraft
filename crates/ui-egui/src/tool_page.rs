@@ -117,7 +117,7 @@ pub(crate) fn tool_page(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&
 /// Runs `run` on the app the page's header controls and section bodies share; they run one after the other, never
 /// inside each other, so the borrow is always free, and a nested run is a bug that must show
 fn with_app(app: &RefCell<&mut TextureCraftApp>, run: impl FnOnce(&mut TextureCraftApp)) {
-    run(&mut **app.borrow_mut());
+    run(&mut app.borrow_mut());
 }
 
 /// The rows of `section`

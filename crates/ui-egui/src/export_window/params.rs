@@ -102,11 +102,6 @@ pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json:
     params
 }
 
-/// The template texture set `ts` exports with
-pub(super) fn set_template(app: &TextureCraftApp, ts: usize) -> String {
-    app.ui.export.sets.get(&ts).and_then(|o| o.preset.clone()).unwrap_or_else(|| app.ui.export.preset.clone())
-}
-
 /// The plans of the texture sets ticked for export, in set order
 pub(super) fn selected_plans(app: &mut TextureCraftApp) -> Vec<ExportSetPlan> {
     export_selection(app)

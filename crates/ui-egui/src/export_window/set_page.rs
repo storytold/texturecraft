@@ -42,14 +42,14 @@ const SIZE: ColumnKey = ColumnKey::new("size");
 /// The value of a map's size list that keeps the export size: `size_entries` lists it first
 const EXPORT_SIZE: u32 = 0;
 
-/// A pick in the Output maps menu
+/// A pick in the Output maps menu; each applies to every map
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MapsMenu {
-    CheckAll,
-    UncheckAll,
-    InvertAll,
-    OverrideAll,
-    ClearAll,
+    Check,
+    Uncheck,
+    Invert,
+    Override,
+    ClearOverrides,
 }
 
 /// What a control of an output map row asked for in the pass it was shown, applied once the list is drawn
@@ -128,13 +128,13 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
     Section::fixed(tr("Output maps"))
         .actions([HeaderAction::Menu])
         .menu(|ui, _| {
-            for (pick, label) in [(MapsMenu::CheckAll, tr("Check all")), (MapsMenu::UncheckAll, tr("Uncheck all")), (MapsMenu::InvertAll, tr("Invert all"))] {
+            for (pick, label) in [(MapsMenu::Check, tr("Check all")), (MapsMenu::Uncheck, tr("Uncheck all")), (MapsMenu::Invert, tr("Invert all"))] {
                 if MenuItem::new(label).show(ui).ran {
                     menu = Some(pick);
                 }
             }
             Divider::horizontal().show(ui);
-            for (pick, label) in [(MapsMenu::OverrideAll, tr("Override every item")), (MapsMenu::ClearAll, tr("Clear all overrides"))] {
+            for (pick, label) in [(MapsMenu::Override, tr("Override every item")), (MapsMenu::ClearOverrides, tr("Clear all overrides"))] {
                 if MenuItem::new(label).show(ui).ran {
                     menu = Some(pick);
                 }
@@ -153,12 +153,12 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
         for row in &rows {
             let map_export = overrides.maps.entry(row.map).or_default();
             match menu {
-                MapsMenu::CheckAll => map_export.enabled = true,
-                MapsMenu::UncheckAll => map_export.enabled = false,
-                MapsMenu::InvertAll => map_export.enabled = !map_export.enabled,
-                MapsMenu::OverrideAll if map_export.file_type.is_none() => map_export.file_type = Some(row.inherited.clone()),
-                MapsMenu::OverrideAll => {}
-                MapsMenu::ClearAll => (map_export.file_type, map_export.size) = (None, None),
+                MapsMenu::Check => map_export.enabled = true,
+                MapsMenu::Uncheck => map_export.enabled = false,
+                MapsMenu::Invert => map_export.enabled = !map_export.enabled,
+                MapsMenu::Override if map_export.file_type.is_none() => map_export.file_type = Some(row.inherited.clone()),
+                MapsMenu::Override => {}
+                MapsMenu::ClearOverrides => (map_export.file_type, map_export.size) = (None, None),
             }
         }
     }

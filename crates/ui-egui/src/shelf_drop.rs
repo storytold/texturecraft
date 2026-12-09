@@ -88,7 +88,7 @@ impl DropTarget<ShelfDrag> for ViewTarget<'_> {
 pub(crate) fn view_target(app: &TextureCraftApp, ui: &mut Ui, layer: UiLayer, rect: Rect, zone: AssetZone) -> Option<ShelfDrop> {
     let target = ViewTarget { app, rect, zone };
     // PLAN: assumed `DropZone::new` takes the egui `LayerId` of the view
-    drag::zone_target::<ShelfDrag, _>(ui, ui.id(), DropZone::new(layer, rect), &target)
+    drag::zone_target::<ShelfDrag, _>(ui, ui.scope_id(), DropZone::new(layer, rect), &target)
 }
 
 /// What a drop on `view` does: a texture on a set opens the decal drop, a material goes to the set under the point, the rest applies as a click.

@@ -173,6 +173,6 @@ mod tests {
         app.layers_view.snapshots.refresh(&app.session, 2_000.0, None);
 
         assert_eq!(LayerPictures::new(app).revision(&key, &request).get(), revision.get(), "a stroke on the upper layer keeps the lower picture");
-        assert!(matches!(job(&Cancel::new()), Ok(_)), "the request made before the replacement delivers the lower layer's picture");
+        assert!(job(&Cancel::new()).is_ok(), "the request made before the replacement delivers the lower layer's picture");
     }
 }

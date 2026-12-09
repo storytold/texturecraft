@@ -31,7 +31,7 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::{EditEvent, EditEvents, IconId, Value as EditValue};
 use craft::ui::bars::BreadcrumbBar;
-use craft::ui::buttons::{IconButton, ToggleButton};
+use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, BodyCx, Entry, Props, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::form::{FieldDecimals, SliderField};
@@ -292,6 +292,9 @@ pub(super) fn selected_map(selection: Option<BakedMap>, settings: &BakeSettings)
     selection.or_else(|| settings.maps.enabled().next()).unwrap_or(BakedMap::Normal)
 }
 
+/// The strip a settings panel draws above its sections (the Mesh Map Settings crumbs)
+type SettingsStrip<'a> = &'a mut dyn FnMut(&mut Ui, &mut BodyCx<'_>);
+
 /// Send changed fields and explicitly reset sections through the same undoable command. One drag is one undo step:
 /// the command's `merge` is on only when every value step of the pass continues an open gesture. Returns what the
 /// pass's controls did, for the live-preview hand-off.
@@ -300,7 +303,7 @@ fn edit_settings(
     ui: &mut Ui,
     title: &'static str,
     texture_sets: Value,
-    strip: Option<&mut dyn FnMut(&mut Ui, &mut BodyCx<'_>)>,
+    strip: Option<SettingsStrip<'_>>,
     mut contents: impl FnMut(&mut TextureCraftApp, &mut Ui, &mut BakeSettings, &mut Edits) -> Option<Value>,
 ) -> Gesture {
     let set_index = app.session.ts();

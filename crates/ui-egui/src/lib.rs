@@ -388,6 +388,7 @@ pub struct TextureCraftApp {
     /// The requests of the `--control` server (or the web page), answered by `control::poll`.
     pub control: Option<craft::automation::ControlChannel>,
     /// The `--control` server; dropping it stops accepting connections.
+    #[cfg(not(target_arch = "wasm32"))]
     pub control_server: Option<craft::automation::server::Listening>,
     /// Whether the `--control` server was started with `--read-root`/`--write-root`: `command.run` refuses host paths.
     pub control_confined: bool,
@@ -415,6 +416,7 @@ pub struct TextureCraftApp {
     /// Texture set resizes, keyed by project.
     pub(crate) resize_jobs: JobQueue<u64, texturecraft_engine::Result<texturecraft_engine::ResizeOutput>>,
     /// Manual saves, keyed by project.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) save_jobs: JobQueue<u64, texturecraft_engine::Result<texturecraft_engine::file_cmds::SaveOutput>>,
     /// MaterialCraft cooks and imports; at most one is live.
     pub(crate) link_jobs: JobQueue<LinkKey, LinkResult>,
@@ -571,20 +573,9 @@ pub(crate) fn start_ui(saved: Option<UiState>, session: &mut Session) -> UiState
     }
 }
 
-fn uses_wayland(ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<bool>(egui::Id::unique("wayland_window")).unwrap_or(false))
-}
-
 impl TextureCraftApp {
     /// The app around `session`, with the saved UI state (or defaults in the OS language) and the GPU viewport.
     pub fn new(cc: &eframe::CreationContext<'_>, mut session: Session) -> TextureCraftApp {
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            let uses_wayland = raw_window_handle::HasWindowHandle::window_handle(cc)
-                .is_ok_and(|window| matches!(window.as_raw(), raw_window_handle::RawWindowHandle::Wayland(_)));
-            cc.egui_ctx.data_mut(|data| data.insert_temp(egui::Id::unique("wayland_window"), uses_wayland));
-        }
-
         let installed_fonts = fonts::install_fonts(&cc.egui_ctx, i18n::current().code);
         // The rail's Export, Log and History icons draw from the app's own set, registered before the first pass
         craft::ui::primitives::register_app_icons(&app_icons::ICONS);
@@ -614,6 +605,7 @@ impl TextureCraftApp {
         let bake_jobs = jobs.queue("texturecraft-bake");
         let high_poly_jobs = jobs.queue("texturecraft-high-poly");
         let resize_jobs = jobs.queue("texturecraft-resize");
+        #[cfg(not(target_arch = "wasm32"))]
         let save_jobs = jobs.queue("texturecraft-save");
         let link_jobs = jobs.queue("texturecraft-link");
         let live_preview = bake_mode::LivePreview::new(&jobs);
@@ -657,6 +649,7 @@ impl TextureCraftApp {
             ui_store,
             gpu,
             control: None,
+            #[cfg(not(target_arch = "wasm32"))]
             control_server: None,
             control_confined: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -672,6 +665,7 @@ impl TextureCraftApp {
             bake_jobs,
             high_poly_jobs,
             resize_jobs,
+            #[cfg(not(target_arch = "wasm32"))]
             save_jobs,
             link_jobs,
             gpu_memory: (Vec::new(), None),
@@ -1553,6 +1547,7 @@ impl eframe::App for TextureCraftApp {
     /// Input held back while a released stroke commits replays in order, before the runtime takes it; the pointer hold
     /// of a drag is the framework's.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.poll_paint_release(ctx);
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
@@ -1696,7 +1691,7 @@ impl eframe::App for TextureCraftApp {
         // A pick whose project changed is cancelled
         self.screen_pick.tick(ctx, self.session.project_id);
         move_on_model::end_when_gone(self);
-        export_window::logic(self, ctx);
+        export_window::logic(self);
 
         // The Path tool's curve repaints (a preview while placed) as its points, brush or material change
         if let Err(error) = self.session.path_live() {

@@ -366,9 +366,8 @@ impl TextureCraftApp {
 
     /// Records a commit its worker finished, then runs what waited for it (the anchor, a held save); a failed commit
     /// cancels the stroke and says so.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn poll_paint_release(&mut self, ctx: &Context) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
             let Some(job) = self.paint_release.job.as_ref() else { return };
             let answer = match job.result.try_recv() {
                 Ok(result) => result,
@@ -419,7 +418,6 @@ impl TextureCraftApp {
                     }
                 }
             }
-        }
     }
 }
 
@@ -427,7 +425,8 @@ impl TextureCraftApp {
 #[path = "../tests/ui_snapshots/dropped_path.rs"]
 mod dropped_path;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tests {
     use super::*;
     use craft::keymap::CommandRef;
@@ -485,7 +484,7 @@ pub(crate) mod tests {
         let (mut release, _hold) = held(1, 1);
         let ctx = Context::default();
         let canvas = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
-        let canvas_id = egui::Id::new("a viewport canvas");
+        let canvas_id = egui::Id::unique("a viewport canvas");
         let mut output = ctx.run_ui(Default::default(), |ui| {
             let _ = ui.interact(canvas, canvas_id, egui::Sense::click_and_drag());
         });

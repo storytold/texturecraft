@@ -19,7 +19,6 @@ use craft::ui::contract::{Bind, BodyCx, Props as _, Show as _, ShowContainer as 
 use craft::ui::display::{Progress, Shade, Text};
 use craft::ui::form::Field;
 use craft::ui::layout::Placed;
-use craft::ui::primitives::{Draw, HAlign, PaintShape, TextRun};
 // PLAN: assumed `pass_elapsed(ctx: &egui::Context) -> f64` (seconds since the viewport's previous pass, 0 on a frame's later passes), from controls-w4's ui-contract runtime/frame.rs
 use craft::ui::runtime::frame::pass_elapsed;
 // PLAN: assumed path of `SurfaceKind`
@@ -27,7 +26,7 @@ use craft::ui::sections::GroupBox;
 use craft::ui::style::SurfaceKind;
 use craft::ui::text::NumberField;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
-use egui::{Color32, ColorImage, CornerRadius, Rect, TextureHandle, TextureOptions, Ui};
+use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui};
 use texturecraft_engine::compose::{Composite, ImageRes};
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::{Bvh, Mesh, OrbitCamera};
@@ -490,8 +489,8 @@ pub(crate) enum RenderFrame {
     Gpu {
         /// The texture to show; `None` shows the "Starting render..." placeholder.
         texture: Option<egui::TextureId>,
-        /// The paint callback that traces and resolves on the GPU.
-        callback: TraceCallback,
+        /// The paint callback that traces and resolves on the GPU, boxed: it holds the whole trace's state.
+        callback: Box<TraceCallback>,
     },
     /// A texture alone: the CPU render, or a GPU pass that traces nothing (a failed scene, or materials still being
     /// prepared for displacement).
@@ -511,7 +510,7 @@ pub(crate) fn advance(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect
         && let Some(frame) = advance_gpu(app, ctx, rect)
     {
         return match frame.callback {
-            Some(callback) => RenderFrame::Gpu { texture: frame.texture, callback },
+            Some(callback) => RenderFrame::Gpu { texture: frame.texture, callback: Box::new(callback) },
             None => RenderFrame::Texture { texture: frame.texture },
         };
     }
@@ -665,21 +664,9 @@ pub(crate) fn paint(frame: &RenderFrame, rect: Rect) -> Vec<egui::Shape> {
         shapes.push(egui::Shape::image(texture, rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE));
     }
     if let RenderFrame::Gpu { callback, .. } = frame {
-        shapes.push(egui_wgpu::Callback::new_paint_callback(rect, callback.clone()).into());
+        shapes.push(egui_wgpu::Callback::new_paint_callback(rect, TraceCallback::clone(callback)).into());
     }
     shapes
-}
-
-/// Paints the "Starting render..." placeholder over `rect` while `frame` has no texture to show, and nothing
-/// otherwise. The 3D body calls it through the canvas's overlay painter.
-pub(crate) fn placeholder(frame: &RenderFrame, draw: &Draw<'_>, rect: Rect) {
-    let (RenderFrame::Gpu { texture, .. } | RenderFrame::Texture { texture }) = frame;
-    if texture.is_some() {
-        return;
-    }
-
-    draw.fill(&PaintShape::Rect(rect, CornerRadius::ZERO), draw.role(|colors| colors.surface.canvas));
-    draw.text(rect, &TextRun::new(tr("Starting render...")).align(HAlign::Center));
 }
 
 /// What a GPU pass shows: the texture, and the callback that traces when the pass adds samples.

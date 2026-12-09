@@ -1,7 +1,7 @@
 //! The Resolution of a cooked source, Relative (follows the texture set) or Fixed, each size pictured against the texture set's: a material's band, a procedural slot's row
 
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::pickers::Select;
 use craft::ui::primitives::{ContentPainterCx, Glyph, IconSpec, StrokeWidth};

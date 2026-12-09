@@ -345,12 +345,15 @@ mod tests {
         }
     }
 
+    /// A brush picture kind's constructor, tinted white
+    type WhitePicture = fn(&BrushSettings, Option<&Arc<ImageRes>>) -> BrushPicture;
+
     #[test]
     fn a_held_picture_does_not_keep_the_brush_alpha_alive() {
         const ALPHA_SIDE_PX: u32 = 1024;
         let brush = BrushSettings::default();
         let request = ThumbRequest::for_cell(48.0, 1.0);
-        let constructors: [fn(&BrushSettings, Option<&Arc<ImageRes>>) -> BrushPicture; 4] = [
+        let constructors: [WhitePicture; 4] = [
             |brush, alpha| BrushPicture::stroke(brush, alpha, StrokeTint::Flat([u8::MAX; 3])),
             |brush, alpha| BrushPicture::stamp(brush, alpha, [u8::MAX; 3]),
             |brush, alpha| BrushPicture::jitter(brush, alpha, [u8::MAX; 3]),

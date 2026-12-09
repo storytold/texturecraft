@@ -3,7 +3,7 @@
 //! press on one is the gizmo's and never the tool's, and the brush cursor yields over them.
 
 mod gizmo;
-mod shown_gizmo;
+pub(crate) mod shown_gizmo;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -23,7 +23,6 @@ use crate::TextureCraftApp;
 use crate::i18n::tr;
 
 pub(crate) use gizmo::Gizmo;
-pub(crate) use shown_gizmo::ShownGizmo;
 pub(crate) use shown_gizmo::show;
 
 /// A handle of the gizmo: `HANDLE.at(grab_index(grab))`
@@ -40,7 +39,7 @@ fn grab_index<Grab: Hash>(grab: Grab) -> u64 {
 
 /// The id the gizmo's handles are shown under: one 3D view shows one gizmo, so one id serves both kinds
 fn handles_id() -> egui::Id {
-    egui::Id::new("texturecraft.projection_gizmo.handles")
+    egui::Id::unique("texturecraft.projection_gizmo.handles")
 }
 
 /// One pointer step of a drag on a handle
@@ -91,8 +90,6 @@ pub(crate) struct GizmoHandlesOutput<G: Gizmo> {
     pub(crate) response: Response,
     /// The drag's step this pass
     pub(crate) gesture: Option<GizmoGesture<G::Grab>>,
-    /// The handle under the pointer
-    pub(crate) hovered: Option<G::Grab>,
     /// The gizmo as the drag found it at its start, while `gesture` is set
     pub(crate) start: Option<G>,
     /// Whether the drag's edits opened an undo step yet, shared with the press slot so it lasts the drag; the host
@@ -165,14 +162,13 @@ pub(crate) struct GizmoHandles<'a, G: Gizmo + 'static> {
 
 struct Report<G: Gizmo> {
     gesture: Option<GizmoGesture<G::Grab>>,
-    hovered: Option<G::Grab>,
     start: Option<G>,
     opened: Option<Arc<AtomicBool>>,
 }
 
 impl<G: Gizmo> Default for Report<G> {
     fn default() -> Self {
-        Report { gesture: None, hovered: None, start: None, opened: None }
+        Report { gesture: None, start: None, opened: None }
     }
 }
 
@@ -233,9 +229,6 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
 
         for (grab, _, _) in self.gizmo.handles() {
             let Some(result) = cx.part_if_declared(HANDLE.at(grab_index(grab))) else { continue };
-            if result.hovered {
-                self.report.hovered = Some(grab);
-            }
             let mods = result.press.mods;
             let mine = held.as_ref().is_some_and(|drag| drag.grab == grab);
             match result.press.phase {
@@ -280,8 +273,8 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> GizmoHandlesOutput<G> {
-        let Report { gesture, hovered, start, opened } = self.report;
-        GizmoHandlesOutput { response: cx.response.clone(), gesture, hovered, start, opened }
+        let Report { gesture, start, opened } = self.report;
+        GizmoHandlesOutput { response: cx.response.clone(), gesture, start, opened }
     }
 }
 

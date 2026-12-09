@@ -126,7 +126,7 @@ pub(crate) fn preview_button(app: &mut TextureCraftApp, ui: &mut Ui, effect: u64
         let picture = preview_picture(app, effect, generator, solo);
         // PLAN: assumed `Button::picture_face(picture)`, the variant whose face is the picture at the size its row gives (L-146 decision 65, controls-w4)
         let shown = Button::new(tr("Enlarge preview")).picture_face(picture).selected(open).show(ui);
-        shown.clicked().then(|| shown.response.rect)
+        shown.clicked().then_some(shown.response.rect)
     };
     if let Some(rect) = clicked {
         app.ui.windows.generator_preview = (!open).then(|| GeneratorPreview { effect, beside: pos2(rect.left() - BESIDE_GAP, rect.center().y) });

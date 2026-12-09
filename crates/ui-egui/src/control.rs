@@ -225,6 +225,7 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
     let reply = match scope {
         #[cfg(not(target_arch = "wasm32"))]
         Scope::Agent(agent) => handle_agent(app, ctx, method, params, agent),
+        #[cfg(not(target_arch = "wasm32"))]
         Scope::Control { confined: true } if method == "command.run" => match confined_refusal(params) {
             Some(refusal) => err(refusal),
             None => handle(app, ctx, method, params),
@@ -237,6 +238,7 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
 
 /// Why a confined `--control` channel may not run this `command.run`: its desktop file actions
 /// belong to the window. `None` when the command names no host path.
+#[cfg(not(target_arch = "wasm32"))]
 fn confined_refusal(params: &Value) -> Option<String> {
     let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
     texturecraft_automation::workspace::authorize_command(id, params.get("params").unwrap_or(&Value::Null)).err().map(|_| {
@@ -553,7 +555,7 @@ fn arm_eyedropper(app: &mut TextureCraftApp, params: &Value) -> Result<Value, St
 /// `ui.export.drop {output, channel, source}`: a source dropped on channel `channel` (RGB, R, G, B,
 /// A or L) of output map `output` of the template being edited, waiting for its source channel as
 /// a drop on the swatch does.
-fn export_drop(app: &mut TextureCraftApp, ctx: &egui::Context, params: &Value) -> Result<Value, String> {
+fn export_drop(app: &mut TextureCraftApp, params: &Value) -> Result<Value, String> {
     use crate::export_templates::{ChannelTarget, PendingDrop};
     let maps = app
         .ui
@@ -778,7 +780,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             ok(Value::Null)
         }
         "ui.eyedropper" => arm_eyedropper(app, params).map_or_else(err, ok),
-        "ui.export.drop" => export_drop(app, ctx, params).map_or_else(err, ok),
+        "ui.export.drop" => export_drop(app, params).map_or_else(err, ok),
         #[cfg(not(target_arch = "wasm32"))]
         "ui.update.status" => update_status(app, ctx, params).map_or_else(err, ok),
         #[cfg(not(target_arch = "wasm32"))]
