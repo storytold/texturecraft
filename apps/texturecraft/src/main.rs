@@ -320,7 +320,9 @@ fn start_control_server(
             return None;
         }
     };
-    match craft::automation::server::serve(listener, token, craft::ui::runtime::windows::WindowHost::of(ctx)) {
+    // Production took requests up to 8 MiB (a `ui.set` dock or a large batch); the framework's default is 1 MiB.
+    let limits = craft::automation::server::ServerLimits::default().max_request(8 << 20);
+    match craft::automation::server::serve_with(listener, token, craft::ui::runtime::windows::WindowHost::of(ctx), limits) {
         Ok(served) => {
             eprintln!("texturecraft: control server listening on {}", served.1.addr);
             Some(served)

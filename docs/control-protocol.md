@@ -289,7 +289,7 @@ texturecraft --control 7878
 
 Loopback TCP (`127.0.0.1` only), one JSON object per line each way. Requests are
 `{"id", "method", "params"}`; replies are `{"id", "ok": true, "result"}` or
-`{"id", "ok": false, "error"}`. Requests are limited to 8 MiB.
+`{"id", "ok": false, "error"}`. Requests are limited to 8 MiB once authenticated (1 MiB before), replies to 8 MiB. The server is the framework's (`craft::automation::server`); a connection idle for 30 seconds is closed, and `texturecraft-cli mcp --bridge` reconnects once when that happens.
 
 **Authentication.** The first request on every connection must be
 
@@ -306,7 +306,7 @@ stays off: set `TEXTURECRAFT_CONTROL_TOKEN` instead. Clients (`texturecraft-cli 
 only read a token file that is a regular file owned by them with no group or other permissions.
 
 A connection must authenticate within 10 seconds. Any other first request, or a wrong token, is
-refused and the connection closed. At most 16 connections are served at once.
+refused and the connection closed. At most 16 connections are served at once. The `auth` reply is `{"id", "ok": true, "result": {"authenticated": true}}`.
 
 Scripted runs (agents, recordings, tests) can set `TEXTURECRAFT_NO_PREFS` (any value) so the app
 neither reads nor overwrites the user's saved layout and settings: it starts from the defaults and
@@ -332,8 +332,25 @@ keeps its state in a throwaway file.
 | `viewport.screenshot` | `{view?: "3d" \| "2d"}` | `{width, height, png}` (PNG, base64) |
 | `ui.screenshot` | | `{width, height, png}` of the whole window, after the next frame |
 | `ui.resize` | `{width, height}` | Sets the window's inner size in points (640–7680), leaving maximized state; for recordings and screenshots at a fixed size |
+| `ui.find` | `{name, role?, within?, index?}` | The description of the control with that accessible name (its role, state, rect and value) from the window's accessibility tree (framework method) |
+| `ui.click`, `ui.move`, `ui.drag`, `ui.wheel`, `ui.release`, `ui.focus`, `ui.key`, `ui.type`, `ui.ime`, `ui.capsLock` | the input's point, button, keys or text | Synthetic input through the real frame loop (framework methods); the reply waits until the input was handled |
+| `ui.drop` | `{paths, hover_only?, x?, y?}` | Hovers files over the point and drops them, as a drop from the file manager (framework method). Refused on a held agent channel |
+| `ui.pick` | exactly one of `{files: [path]}`, `{folder}`, `{save}`, `{cancel: true}` | Answers the file picker that is waiting (`ui.inspect` `pick` shows it). Paths are refused on a held agent channel |
+| `ui.dialog.set`, `ui.dialog.confirm`, `ui.dialog.cancel` | `{dialog, field?, value?, fields?, choice?}` | Fills, confirms or cancels an open dialog by its id (`ui.inspect` `dialogs` lists them; framework methods) |
+| `ui.banner` | `{key}` (`null` hides it) | Shows one of the fixed banners by key, for recordings and tests |
+| `ui.pbr.open` | `{path}` or `{files}` | Scans a PBR texture folder or files and opens the PBR import dialog on the result (an error notice when nothing is found). Refused on a held agent channel |
+| `ui.eyedropper` | `{bar}` | Arms the eyedropper of the colour bar with that persistent id (as `ui.find` lists it), as its eyedropper button does |
+| `ui.export.drop` | `{output, channel, source}` | A source dropped on channel `channel` (RGB, R, G, B, A or L) of output map `output` of the export template being edited, as a drop on the swatch |
+| `ui.update.status` | `{status: "available" \| "none" \| "error", version?}` | Starts an update check now that finds that answer, without the network (desktop only) |
+| `ui.resources.check` | | Checks the project's resource files for changes now, as the Resources Updater does on its schedule (desktop only) |
+| `debug.holdProgress` | `{kind, fraction}` | Holds the status bar's progress of `kind` at `fraction` (0 to 1, `null` for no fraction) until `{kind: null}` |
+| `debug.holdPreviews` | `{on}` | `true` holds thumbnail and preview jobs, `false` lets them finish |
+| `debug.previewGpuError` | `{id, error}` | Reports a GPU error from the preview device `id`, as a real one would show |
+| `debug.renderFault` | `{kind: "gpuTrace" \| "cpuRender", error}` | The renderer fails with `error`, as a real failure would show |
 | `debug.paintTest` | `{from: [x, y], to: [x, y], frames?: 120}` | Paints a straight stroke through the real frame loop (viewport pixels, one point per frame) for performance work |
 | `debug.frames` | | Frame timing since the last call (then cleared): `{frames, intervalMs, uiMs, syncMs, logicMs}` each `{avg, p95, max}`; `syncMs` is compositing plus display tile conversion, `logicMs` input, control requests and scripted strokes before the UI is built; `worst` breaks down the slowest frame; `strokeEnd` lists the frame that committed a `debug.paintTest` stroke and the one after it (null without one) |
+
+Window > Hide UI's menu id is `window.toggle_panels`. The old id `ui.hideUi` stays an alias for `ui.menu.invoke`, and a saved shortcut on it moves to the new id.
 
 The empty-project menus keep Recent Projects openable with Clear disabled when the list is empty.
 `ui.recent.clear` clears that list. More Save Options is disabled until a project is open.
@@ -350,7 +367,7 @@ Example session:
 
 ```text
 > {"id":0,"method":"auth","params":{"token":"3f9c…"}}
-< {"id":0,"ok":true}
+< {"id":0,"ok":true,"result":{"authenticated":true}}
 > {"id":1,"method":"command.run","params":{"id":"layer.add.fill","params":{"color":"#336699","roughness":0.2}}}
 < {"id":1,"ok":true,"result":{"layer":7}}
 > {"id":2,"method":"command.run","params":{"id":"mask.add.black"}}
