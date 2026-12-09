@@ -10,6 +10,9 @@ use crate::filter_support::{WINDOW_HEIGHT, along, app_with, click_at, filter_of}
 #[test]
 fn histogram_shift_position_middle_is_a_half_turn_back() {
     let (mut harness, effect) = app_with("histogramShift", "mask", WINDOW_HEIGHT);
+    let sliders = harness.query_all_by_role(Role::Slider).map(|n| (n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
+    let named = harness.query_all_by_label("Position").map(|n| (n.accesskit_node().role(), n.rect())).collect::<Vec<_>>();
+    eprintln!("DIAG histogram_shift_position_middle_is_a_half_turn_back: sliders {sliders:?} named Position {named:?}");
     let position = harness.get_by_role_and_label(Role::Slider, "Position").rect();
 
     click_at(&mut harness, position.center());

@@ -163,15 +163,21 @@ pub(crate) fn notices(h: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// Whether a row's accessible name `label` is the row `name`: the name alone, or followed by the row's second line
+/// (a layer row's kind and effect count), which the list joins with ", "
+fn names_row(label: &str, name: &str) -> bool {
+    label.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(", "))
+}
+
 /// The Layers panel's row (a layer, a folder or an effect) named `name`: its tree item, not the label and eye cells
 /// that carry the same name
 pub(crate) fn layer_row<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> egui_kittest::Node<'h> {
-    h.get_by_role_and_label(egui::Role::TreeItem, name)
+    h.get_by(move |node| node.role() == egui::accesskit::Role::TreeItem && node.label().is_some_and(|label| names_row(&label, name)))
 }
 
 /// The Layers panel's row named `name`, `None` while no row shows it
 pub(crate) fn query_layer_row<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> Option<egui_kittest::Node<'h>> {
-    h.query_by_role_and_label(egui::Role::TreeItem, name)
+    h.query_by(move |node| node.role() == egui::accesskit::Role::TreeItem && node.label().is_some_and(|label| names_row(&label, name)))
 }
 
 /// Window of the Properties tests: tall enough that a whole sheet shows without scrolling

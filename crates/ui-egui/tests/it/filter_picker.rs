@@ -2,7 +2,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::StackTarget;
 use texturecraft_engine::core::{Filter, LayerId};
@@ -73,6 +73,9 @@ fn add_filter_adds_a_filter_selects_it_and_opens_its_picker() {
     assert!(matches!(filter_of(&harness, added), Filter::Empty), "{:?}", filter_of(&harness, added));
     assert!(filter_card_rect(&harness).is_some(), "Properties shows the new filter's card");
     assert_eq!(open_picker_of(&harness), Some(added.0), "the new filter's picker is open to choose the real filter");
+    let tiles = harness.query_all_by_role(Role::ListItem).filter_map(|n| n.accesskit_node().label()).collect::<Vec<_>>();
+    let sharpen = harness.query_all_by_label("Sharpen").map(|n| n.accesskit_node().role()).collect::<Vec<_>>();
+    eprintln!("DIAG add_filter_adds_a_filter_selects_it_and_opens_its_picker: tiles {tiles:?} Sharpen {sharpen:?}");
     assert!(harness.query_by_label("Sharpen").is_some(), "the picker shows its filters");
 
     // The search field has the focus, and a search brings Sharpen into view
