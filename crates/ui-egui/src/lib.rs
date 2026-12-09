@@ -1591,7 +1591,10 @@ impl eframe::App for TextureCraftApp {
             };
             self.session.depth_device = if self.ui.prefs.gpu_compositing { self.gpu.as_ref().and_then(gpu::GpuLink::depth_device) } else { None };
             // A preview that failed on the GPU stays empty (no CPU preview stands in): the center says why, once per text
-            preview_device::set(if self.ui.prefs.gpu_compositing { self.gpu.as_ref().and_then(gpu::GpuLink::composite_device) } else { None }, &self.notices);
+            self.thumbs.preview_device().set(
+                if self.ui.prefs.gpu_compositing { self.gpu.as_ref().and_then(gpu::GpuLink::composite_device) } else { None },
+                &self.notices,
+            );
 
             // Flattening runs on the GPU unless the GPU is turned off or composites nothing
             self.session.flatten_device = if self.ui.prefs.gpu_compositing { self.gpu.as_ref().and_then(gpu::GpuLink::flatten_device) } else { None };

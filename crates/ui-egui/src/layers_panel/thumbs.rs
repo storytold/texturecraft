@@ -126,7 +126,7 @@ pub(crate) fn thumbnails(ctx: &Context, ledger: LedgerShare) -> Thumbnails<Layer
 // PLAN: decisions.md prints `begin_frame(app, ctx)`; the activity clock's answer is hub-lib's (lib.rs:1456), so hub-lib passes it as `user_active`.
 pub(crate) fn begin_frame(app: &mut TextureCraftApp, ctx: &Context, user_active: bool) {
     let now = ctx.input(|input| input.time);
-    app.layers_view.snapshots.refresh(&app.session, now, crate::preview_device::current());
+    app.layers_view.snapshots.refresh(&app.session, now, app.thumbs.preview_device().current());
     app.layer_thumbs.hold(user_active || app.session.stroke_active());
 }
 

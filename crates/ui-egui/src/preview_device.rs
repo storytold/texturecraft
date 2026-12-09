@@ -10,36 +10,40 @@ use crate::notices::Notices;
 
 type Device = Option<Arc<dyn CompositeDevice>>;
 
-static DEVICE: RwLock<Option<Weak<dyn CompositeDevice>>> = RwLock::new(None);
-
-/// The preview GPU errors and notice texts told since the device was set
+/// The preview GPU errors and notice texts told since a preview device changed
 static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// The window's notices, which preview errors are posted to from any thread
 static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
 
-/// Composite the next previews on `device`, and post their errors to `notices`
-pub(crate) fn set(device: Device, notices: &Notices) {
-    *NOTICES.lock().unwrap_or_else(PoisonError::into_inner) = Some(notices.clone());
+/// One app's preview device; clones share it. It holds the device weakly: the app's GPU link owns it.
+#[derive(Clone, Default)]
+pub(crate) struct PreviewDevice(Arc<RwLock<Option<Weak<dyn CompositeDevice>>>>);
 
-    let mut registered = DEVICE.write().unwrap_or_else(PoisonError::into_inner);
-    let next = device.as_ref().map(Arc::downgrade);
-    let same = match (&*registered, &next) {
-        (Some(current), Some(next)) => current.ptr_eq(next),
-        (None, None) => true,
-        _ => false,
-    };
-    if same {
-        return;
+impl PreviewDevice {
+    /// Composite the next previews on `device`, and post their errors to `notices`
+    pub(crate) fn set(&self, device: Device, notices: &Notices) {
+        *NOTICES.lock().unwrap_or_else(PoisonError::into_inner) = Some(notices.clone());
+
+        let mut registered = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let next = device.as_ref().map(Arc::downgrade);
+        let same = match (&*registered, &next) {
+            (Some(current), Some(next)) => current.ptr_eq(next),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+
+        *registered = next;
+        REPORTED.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
-    *registered = next;
-    REPORTED.lock().unwrap_or_else(PoisonError::into_inner).clear();
-}
-
-/// The device previews composite on now
-pub(crate) fn current() -> Device {
-    DEVICE.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(Weak::upgrade)
+    /// The device previews composite on now
+    pub(crate) fn current(&self) -> Device {
+        self.0.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(Weak::upgrade)
+    }
 }
 
 /// Tell the user the GPU error of preview `id`, once per distinct error: when the device fails, every preview
@@ -63,7 +67,8 @@ pub(crate) fn show_error(message: impl AsRef<str>) {
     }
 }
 
-/// The preview device and the errors told are process-wide: the tests that change either run one at a time
+/// The errors told and the notices they reach are process-wide: the tests that report errors or change a preview
+/// device run one at a time
 #[cfg(test)]
 pub(crate) static TEST_DEVICE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -96,8 +101,7 @@ mod tests {
         let _only = super::TEST_DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         // PLAN: assumed `Notices::default()` and `Notices::shown(&self)` with `Debug` items (chrome-w5, L-44)
         let notices = crate::notices::Notices::default();
-        // The device stays as it is: other tests install theirs
-        super::set(super::current(), &notices);
+        super::PreviewDevice::default().set(None, &notices);
         let ours = || format!("{:?}", notices.shown()).matches(MARKER).count();
 
         assert!(super::report_error("material:a", &format!("{MARKER}: adapter lost")));
@@ -115,21 +119,20 @@ mod tests {
     fn a_device_change_reports_the_same_error_again() {
         let _only = super::TEST_DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let notices = crate::notices::Notices::default();
-        let previous = super::current();
+        let preview = super::PreviewDevice::default();
         let error = format!("{MARKER}: the device was lost");
         let ours = || format!("{:?}", notices.shown()).matches(MARKER).count();
         let devices: [Arc<dyn CompositeDevice>; 2] = [Arc::new(TestDevice), Arc::new(TestDevice)];
         let mut told = Vec::new();
 
         for device in &devices {
-            super::set(Some(Arc::clone(device)), &notices);
+            preview.set(Some(Arc::clone(device)), &notices);
             let before = ours();
             let new = super::report_error("a layer thumbnail", &error);
             told.push(new && ours() > before);
 
             assert!(!super::report_error("another layer thumbnail", &error), "one device tells the same error once");
         }
-        super::set(previous, &notices);
 
         assert!(told.iter().all(|told| *told), "each device tells its error with a notice: {told:?}");
     }

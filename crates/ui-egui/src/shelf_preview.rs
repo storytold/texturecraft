@@ -114,7 +114,8 @@ impl ShelfPreview {
     }
 
     /// Render a `size²` image; unknown assets return None
-    /// Smart masks, generators and smart materials return None here because they render on the baked orb (`AppThumbs`)
+    /// Smart masks, generators and smart materials return None here because they render on the baked orb, and filters
+    /// because they render on the app's preview device (`AppThumbs`)
     pub fn image(&self, size: usize) -> Option<ColorImage> {
         match self {
             ShelfPreview::Material(id) => Some(sphere_image(size, &preview::material(id, size)?)),
@@ -122,8 +123,8 @@ impl ShelfPreview {
             | ShelfPreview::Generator(_)
             | ShelfPreview::Curvature { .. }
             | ShelfPreview::GeneratorSet { .. }
-            | ShelfPreview::SmartMaterial(_) => None,
-            ShelfPreview::Filter(id) => filter_image(id, size, crate::preview_device::current().as_deref(), None).ok().flatten(),
+            | ShelfPreview::SmartMaterial(_)
+            | ShelfPreview::Filter(_) => None,
             ShelfPreview::Procedural(kind) => Some(procedural_image(*kind, size)),
             ShelfPreview::Alpha(alpha) => Some(alpha_image(alpha, size)),
             ShelfPreview::Brush(preset) => Some(stroke_preview(&preset.applied(&BrushSettings::default()), size, None)),

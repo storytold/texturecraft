@@ -32,6 +32,7 @@ use crate::mask_preview_image::mask_preview_image;
 use crate::material_preview_image::material_preview_image;
 use crate::orb_material::OrbMaterial;
 use crate::orb_shape::OrbShape;
+use crate::preview_device::PreviewDevice;
 use crate::preview_image::{aces, shade};
 use crate::shelf_preview::{ShelfPreview, filter_image, read_saved_brush, settings_hash};
 use crate::user_activity::UserActivity;
@@ -251,11 +252,14 @@ pub(crate) struct AppThumbs {
     snapshot: Mutex<Snapshot>,
     /// The pictures are frozen ([`Thumbs::hold`])
     held: AtomicBool,
+    /// The device the smart material and filter pictures composite on, read when a job runs
+    device: PreviewDevice,
 }
 
 impl AppThumbs {
     fn new(activity: Arc<UserActivity>) -> Self {
         AppThumbs {
+            device: PreviewDevice::default(),
             shape: Arc::default(),
             activity,
             files: AtomicU64::new(0),
@@ -370,9 +374,9 @@ impl AppThumbs {
                 self.on_orb(move |orb, _| Ok(orb.generator_reading(generator, &images, side).map(|pixels| mask_preview_image(side, &pixels))))
             }
             ShelfPreview::SmartMaterial(id) => {
-                let id = *id;
+                let (id, device) = (*id, self.device.clone());
                 self.on_orb(move |orb, cancel| {
-                    orb.set_composite_device(crate::preview_device::current());
+                    orb.set_composite_device(device.current());
                     match orb.material_with_cancel(id, side, Some(cancel.flag())) {
                         Ok(pixels) => Ok(pixels.map(|pixels| material_preview_image(side, &pixels))),
                         // The tile stays empty; the user was told through a notice unless the job was cancelled
@@ -389,9 +393,9 @@ impl AppThumbs {
 
             // A cold filter pipeline compiles on the lane, so opening the filters never waits for it
             ShelfPreview::Filter(id) => {
-                let id = *id;
+                let (id, device) = (*id, self.device.clone());
                 self.later(move |cancel| {
-                    let device = crate::preview_device::current();
+                    let device = device.current();
                     match filter_image(id, side, device.as_deref(), Some(cancel.flag())) {
                         Ok(image) => Ok(picture_or_blank(image)),
                         // A failed filter settles as an empty picture, not a pending one; `filter_image` told the user
@@ -591,6 +595,12 @@ impl Thumbs {
             source: Arc::new(AppThumbs::new(activity)),
             ctx: ctx.clone(),
         }
+    }
+
+    /// The device the app's previews composite on: the app sets it each frame, and the layer pictures and histograms
+    /// read it too.
+    pub(crate) fn preview_device(&self) -> &PreviewDevice {
+        &self.source.device
     }
 
     /// Every store.
@@ -830,7 +840,7 @@ mod tests {
 
         use super::*;
 
-        // The preview device is process-wide: the tests that install one run one at a time
+        // The errors a preview device tells are process-wide: the tests that install one run one at a time
         use crate::preview_device::TEST_DEVICE_LOCK as DEVICE;
 
         /// A device that fails every composite
@@ -871,9 +881,10 @@ mod tests {
         fn a_filter_that_fails_on_the_gpu_settles_as_an_empty_picture() {
             let _only = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
             let device: Arc<dyn CompositeDevice> = Arc::new(FailingDevice);
-            crate::preview_device::set(Some(Arc::clone(&device)), &crate::notices::Notices::new());
+            let thumbs = thumbs();
+            thumbs.preview_device().set(Some(Arc::clone(&device)), &crate::notices::Notices::new());
 
-            let made = finish(thumbs().source.render(&AppThumbKey::shelf(ShelfPreview::Filter("blur")), &request()));
+            let made = finish(thumbs.source.render(&AppThumbKey::shelf(ShelfPreview::Filter("blur")), &request()));
 
             assert!(matches!(made, Ok(LoadedPicture::Blank)), "a failed filter is an empty picture, not a pending or failed one");
         }
@@ -887,34 +898,21 @@ mod tests {
                 let (entered, started) = mpsc::channel();
                 let (finished, completion) = mpsc::channel();
                 let device: Arc<dyn CompositeDevice> = Arc::new(PausedPreviewDevice { activity: Arc::clone(&activity), entered, finished });
-                crate::preview_device::set(Some(Arc::clone(&device)), &crate::notices::Notices::new());
                 let thumbs = Thumbs::new(&Context::default(), Arc::clone(&activity));
-                let label = if matches!(preview, ShelfPreview::Filter(_)) { "filter" } else { "smart material" };
+                // The handle holds the device weakly: `device` keeps it for the iteration
+                thumbs.preview_device().set(Some(Arc::clone(&device)), &crate::notices::Notices::new());
                 let ThumbRender::Later(job) = thumbs.source.render(&AppThumbKey::shelf(preview), &request()) else { panic!("a job") };
                 let cancel = Cancel::new();
                 let running = cancel.clone();
                 let (done, ended) = mpsc::channel();
-                let held = Arc::clone(&device);
                 std::thread::spawn(move || {
-                    let made = job(&running);
-                    let ours = crate::preview_device::current().is_some_and(|current| Arc::ptr_eq(&current, &held));
-                    eprintln!(
-                        "DIAG closing_a_shelf_cancels_its_in_flight_filter_and_orb_jobs: {label} job ended: blank {} image {} failed {}; our device still current {ours}",
-                        matches!(made, Ok(LoadedPicture::Blank)),
-                        matches!(made, Ok(LoadedPicture::Image(_))),
-                        made.is_err(),
-                    );
+                    let _ = job(&running);
                     let _ = done.send(());
                 });
 
                 // Instrumented rendering can take much longer to reach the deliberately paused device; cancelling
                 // must still complete within the bound
-                let reached = started.recv_timeout(Duration::from_secs(180));
-                if reached.is_err() {
-                    let ours = crate::preview_device::current().is_some_and(|current| Arc::ptr_eq(&current, &device));
-                    eprintln!("DIAG closing_a_shelf_cancels_its_in_flight_filter_and_orb_jobs: {label} never reached the device; our device current {ours}");
-                }
-                reached.expect("the device received its shelf preview");
+                started.recv_timeout(Duration::from_secs(180)).expect("the device received its shelf preview");
                 cancel.cancel();
                 let cancelled = completion.recv_timeout(Duration::from_secs(3));
                 activity.set_active(false);
