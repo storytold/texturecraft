@@ -246,13 +246,14 @@ fn map_list(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSettings,
     let baking = app.bake_progress().is_some();
     let viewed = app.session.view;
     let maps = BakedMap::ALL;
-    let source = keyed(&maps[..], |map| *map);
     let columns = vec![ColumnSpec::toggle(INCLUDE, tr("Include"), ToggleColumn::sweepable())];
 
     let out = {
         let session = &app.session;
         let thumbnails = &app.bake_map_thumbnails;
         let settings = &*settings;
+        // The include column flips from what the source says is on
+        let source = keyed(&maps[..], |map| *map).with_toggled(move |map, _| settings.maps.is_enabled(*map));
         // One row per map, a short fixed list: it scrolls with the header and Check All above it
         List::<BakedMap>::new(tr("Mesh Map Bakers"))
             .columns(columns)
