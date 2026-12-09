@@ -56,7 +56,6 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
     assert!(h.state().ui.bake_paint_brush.on);
     h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Radius");
     let (start, end) = stroke(&h, "2D view");
-    eprintln!("DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: stroke {start:?} to {end:?}");
     h.drag_at(start);
     h.run_steps(2);
     h.hover_at(end);
@@ -65,19 +64,18 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
     h.run_steps(3);
     let map = h.state().session.doc.bake_paint.get(&(0, texturecraft_engine::core::BakePaintTarget::Skew)).cloned().expect("the stroke made a skew map");
     let painted = map.values.iter().filter(|v| **v > 0.5).count();
-    eprintln!(
-        "DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: map {}x{} max {:?} nonzero {}",
-        map.width,
-        map.height,
-        map.values.iter().copied().fold(f32::MIN, f32::max),
-        map.values.iter().filter(|v| **v > 0.0).count()
-    );
     assert!(painted > 50 && painted < map.values.len() / 2, "a stroke, not the whole map: {painted} of {}", map.values.len());
 
     // The section's reset menu clears the map
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Reset Skew Correction").click();
     h.run_steps(3);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Clear All Skew Paint Strokes").click();
+    let items: Vec<_> = h
+        .query_all(by().label_contains("Skew"))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
+        .collect();
+    eprintln!("DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: after the reset button {items:?}");
+    // The reset button opens a menu whose entries are menu items
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Clear All Skew Paint Strokes").click();
     h.run_steps(3);
 
     assert!(h.state().session.doc.bake_paint.is_empty());

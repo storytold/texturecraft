@@ -557,7 +557,8 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     click(&mut harness, "Custom File");
 
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.cage.kind, CageType::CustomFile);
-    harness.get_by_label("Cage Scene");
+    // The field and its list both carry the name; the list is the cage file's row
+    harness.get_by_role_and_label(Role::List, "Cage Scene");
     assert!(harness.query_by_label("Max Frontal Distance").is_none());
     assert!(control_disabled(&harness, "Edge Protection"), "the section shows greyed");
     assert!(greyed_because(&harness, "Skew Correction needs a distance-based cage: a custom cage file sets the ray directions itself."));
