@@ -495,6 +495,12 @@ fn layer_label(app: &mut TextureCraftApp, cx: &mut ToolContext<'_>, rect: Rect) 
     if let Some(text) = &label {
         cx.hud(vec![(Label::default(), text.clone())]);
     }
+    if label != app.viewport_tool.announced || held {
+        let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
+        if test == "the_label_under_the_pointer_is_announced_while_r_is_held" {
+            eprintln!("DIAG {test}: held {held} list {} pointer {:?} label {label:?}", app.layer_pick_list.is_some(), cx.pointer.as_ref().map(|p| p.pos));
+        }
+    }
     if label != app.viewport_tool.announced {
         if let Some(text) = &label {
             // PLAN: assumed `ToolContext::announce(&self, text: String, politeness: Politeness)` (decision 53, viewport-w1).
@@ -534,6 +540,15 @@ impl CanvasTool for ViewportTool<'_> {
             (clone_source_held(app, &held), layer_pick_held(app, &held), stencil_held(app, &held))
         };
 
+        // R selects the layer under the pointer, or lists them when there are several: before any armed pick, which
+        // stays armed for the click after
+        if target == ViewTarget::Scene && plain && layer_held {
+            if app.layer_pick_list.is_none() {
+                crate::layer_pick_list::click(app, pointer.pos, local(rect, pointer.pos));
+            }
+            return ToolAction::Done;
+        }
+
         if plain && let Some(action) = pick(app, target, view, rect, pointer.pos) {
             return action;
         }
@@ -550,14 +565,6 @@ impl CanvasTool for ViewportTool<'_> {
                     app.run("tool.cloneSource", json!({"uv": [uv.x, uv.y]}));
                 }
                 (ViewTarget::Uv, None) => {}
-            }
-            return ToolAction::Done;
-        }
-
-        // R selects the layer under the pointer, or lists them when there are several
-        if target == ViewTarget::Scene && plain && layer_held {
-            if app.layer_pick_list.is_none() {
-                crate::layer_pick_list::click(app, pointer.pos, local(rect, pointer.pos));
             }
             return ToolAction::Done;
         }

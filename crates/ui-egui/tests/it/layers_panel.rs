@@ -350,6 +350,10 @@ fn shift_click_on_a_mask_thumbnail_switches_the_mask_off_and_on_in_one_undo_step
     assert_eq!(h.state().session.history_labels().len(), history + 1);
     assert_eq!(h.state().session.target, target, "Shift+click toggles instead of selecting the mask");
 
+    eprintln!(
+        "DIAG shift_click_on_a_mask_thumbnail_switches_the_mask_off_and_on_in_one_undo_step_each: focused {:?}",
+        h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
+    );
     let thumbnail = h.get_by_label(&name);
     assert!(thumbnail.is_focused());
     assert_eq!(thumbnail.accesskit_node().description().as_deref(), Some("Mask off"), "the disabled indicator shows while the mask is bypassed");
@@ -513,7 +517,12 @@ fn r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_withou
     assert!(in_list(&h, "Empty on top").is_none(), "the empty top layer lays nothing down there");
     assert_eq!(h.state().session.selected_layer(), Some(empty), "opening the list selects nothing yet");
 
+    let focused = |h: &Harness<'_, TextureCraftApp>| h.query_all_by(|node| node.is_focused()).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
+    eprintln!("DIAG r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_without_painting: open, focused {:?}", focused(&h));
+    // Each key in its own frame, as a user's presses arrive
     h.key_press(egui::Key::ArrowDown);
+    h.run_steps(1);
+    eprintln!("DIAG r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_without_painting: after Down, focused {:?}", focused(&h));
     h.key_press(egui::Key::Enter);
     h.run_steps(SETTLE_FRAMES);
 
@@ -636,7 +645,9 @@ fn r_and_a_click_leaves_an_armed_eyedropper_armed() {
     two_fills(&mut h);
     let ctx = h.ctx.clone();
 
-    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.eyedropper", &json!({"bar": "armed eyedropper"}));
+    // `bar` is the waiting colour bar's id; which bar waits does not matter here
+    let armed = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.eyedropper", &json!({"bar": 1}));
+    eprintln!("DIAG r_and_a_click_leaves_an_armed_eyedropper_armed: ui.eyedropper replied {armed}");
     h.run_steps(SETTLE_FRAMES);
     assert!(eyedropper_armed(&mut h), "armed before the list opens");
 
@@ -695,7 +706,14 @@ fn the_row_menu_adds_a_bitmap_to_the_clicked_layers_mask() {
     right_click(&mut h, row.center());
     crate::click_widget(&mut h, egui::Role::MenuItem, "Add bitmap mask");
     let alpha = texturecraft_engine::paint::alphas::find("round_soft").unwrap();
-    let tile = h.get_by_label(&alpha.label).rect();
+    // The picker's grid builds only the tiles in view: its search, which has the focus as it opens, brings the tile up
+    h.event(egui::Event::Text(alpha.label.clone()));
+    h.run_steps(SETTLE_FRAMES);
+    let tile = h
+        .query_all_by_role_and_label(egui::accesskit::Role::ListItem, &alpha.label)
+        .map(|node| node.rect())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap_or_else(|| panic!("no {} tile", alpha.label));
     crate::click_at(&mut h, tile.center());
 
     let mask = h.state().session.doc.project.layers[&layer].mask.clone().unwrap();
@@ -809,10 +827,14 @@ fn focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard() {
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
     h.run_steps(SETTLE_FRAMES);
     assert!(h.query_by_label("Toggle mask").is_some(), "Shift+F10 opens the mask thumbnail's menu");
+    let focused = |h: &Harness<'_, TextureCraftApp>| h.query_all_by(|node| node.is_focused()).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
+    eprintln!("DIAG focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard: opened, focused {:?}", focused(&h));
+    // A menu opened from the keyboard takes the focus on its first item
+    assert!(h.get_by_label("Toggle mask").is_focused(), "the menu opens with the focus on its first item");
 
     h.key_press(egui::Key::ArrowDown);
     h.run_steps(SETTLE_FRAMES);
-    assert!(h.get_by_label("Toggle mask").is_focused(), "the arrow keys move the focus into the menu");
+    assert!(h.get_by_label("Invert mask background").is_focused(), "the arrow keys move the focus through the menu");
 
     h.key_press(egui::Key::Escape);
     h.run_steps(SETTLE_FRAMES);
