@@ -81,6 +81,11 @@ const BRUSH_SIZE_STEP: f32 = 1.15;
 /// The prefix of the Export window's commands.
 const EXPORT_COMMANDS: &str = "ui.export.";
 
+/// Whether `id` is a command of the Export window.
+pub(crate) fn is_export_command(id: &str) -> bool {
+    id.starts_with(EXPORT_COMMANDS)
+}
+
 /// The menu catalog (the target menu tree with our ids), then the commands without a menu item.
 pub const CATALOG: &[Item] = &[
     it("File", "New Project", "ui.newProject", Some("Ctrl+N")),
@@ -250,7 +255,7 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
         return false;
     }
 
-    if id.starts_with(EXPORT_COMMANDS) {
+    if is_export_command(id) {
         // The browser has no folder to show
         #[cfg(target_arch = "wasm32")]
         if id == "ui.export.openOutputDirectory" {

@@ -272,6 +272,10 @@ pub(crate) fn catalog(alternate_redo: Option<Chord>) -> Vec<CommandDef> {
             {
                 command = command.with_default(craft::keymap::Binding::new(chord));
             }
+            // The Export window's buttons run its commands from inside the window, a modal dialog
+            if crate::menus::is_export_command(binding.id) {
+                command = command.with_modal(craft::keymap::ModalRule::InDialogs);
+            }
 
             command
         })
