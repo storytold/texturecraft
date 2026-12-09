@@ -464,13 +464,10 @@ impl Bindings {
         refresh_captured(&self.stored, self.map.platform(), || alternate_is_bound(&self.map));
     }
 
-    /// The first conflicting action for each shortcut, computed only when a checker needs it.
+    /// The first conflicting action for each shortcut, computed only when a checker needs it. The shortcuts dialog
+    /// marks the rows itself; this is what the Settings window's OK and its error read.
     fn conflicts(&self) -> &BTreeMap<&'static str, &'static Binding> {
         self.conflicts.get_or_init(|| bindings().iter().filter_map(|binding| self.find_conflict(binding).map(|other| (binding.id, other))).collect())
-    }
-
-    fn conflict(&self, binding: &Binding) -> Option<&'static Binding> {
-        self.conflicts().get(binding.id).copied()
     }
 
     fn find_conflict(&self, b: &Binding) -> Option<&'static Binding> {
@@ -703,6 +700,11 @@ mod tests {
         bindings().iter().find(|b| b.id == id).unwrap()
     }
 
+    /// The other action `b` shares its shortcut with in `checker`: what makes the Settings window refuse OK
+    fn conflict(checker: &Bindings, b: &Binding) -> Option<&'static Binding> {
+        checker.conflicts().get(b.id).copied()
+    }
+
     /// The command a press of `chord` runs with `keymap`'s shortcuts: the catalog and overrides the
     /// runtime's key stage gets.
     fn runs_on(keymap: &Keymap, platform: Platform, chord: Chord) -> Option<String> {
@@ -723,7 +725,7 @@ mod tests {
         assert!(Bindings::default().catalog().is_some(), "the runtime accepts the shortcut catalog");
         let resolved = bindings_for(&Keymap::new());
         for b in bindings() {
-            assert!(resolved.conflict(b).is_none(), "{} shares its default shortcut", b.id);
+            assert!(conflict(&resolved, b).is_none(), "{} shares its default shortcut", b.id);
         }
     }
 
@@ -733,13 +735,13 @@ mod tests {
         let mut keymap = Keymap::new();
         rebind(&mut keymap, save, "Ctrl+Z");
         let resolved = bindings_for(&keymap);
-        assert_eq!(resolved.conflict(save).map(|b| b.id), Some("edit.undo"));
-        assert_eq!(resolved.conflict(undo).map(|b| b.id), Some("file.save"));
+        assert_eq!(conflict(&resolved, save).map(|b| b.id), Some("edit.undo"));
+        assert_eq!(conflict(&resolved, undo).map(|b| b.id), Some("file.save"));
         assert_eq!(shortcut_of(&keymap, "file.save"), Some("Ctrl+Z"));
         // Unbinding clears the conflict; binding back to the default drops the override.
         rebind(&mut keymap, save, "");
         assert_eq!(shortcut_of(&keymap, "file.save"), None);
-        assert!(bindings_for(&keymap).conflict(undo).is_none());
+        assert!(conflict(&bindings_for(&keymap), undo).is_none());
         rebind(&mut keymap, save, "Ctrl+S");
         assert!(keymap.is_empty());
     }
@@ -771,7 +773,7 @@ mod tests {
         // Another item the user put on that key keeps it, without a shared-shortcut warning
         keymap.insert("file.save".into(), "Ctrl+Shift+Z".into());
         assert_eq!(second(&keymap).as_deref(), Some("file.save"));
-        assert!(bindings_for(&keymap).conflict(binding("file.save")).is_none());
+        assert!(conflict(&bindings_for(&keymap), binding("file.save")).is_none());
 
         // Changing or clearing Redo replaces both of its keys
         for stored in ["F7", ""] {
@@ -804,7 +806,7 @@ mod tests {
         let keymap = Keymap::from([("file.save".into(), "Control+Shift+Z".into())]);
 
         assert_eq!(runs(&keymap, CMD_SHIFT, K::Z).as_deref(), Some("file.save"));
-        assert!(bindings_for(&keymap).conflict(binding("file.save")).is_none());
+        assert!(conflict(&bindings_for(&keymap), binding("file.save")).is_none());
     }
 
     #[test]
@@ -879,18 +881,18 @@ mod tests {
         rebind(&mut keymap, invert, "Ctrl+Alt+I");
         assert_eq!(shortcut_of(&keymap, "mask.invert"), Some("Ctrl+Alt+I"));
         assert_eq!(runs(&keymap, Mods { alt: true, ..Mods::CMD }, K::I).as_deref(), Some("mask.invert"));
-        assert!(bindings_for(&keymap).conflict(invert).is_none());
+        assert!(conflict(&bindings_for(&keymap), invert).is_none());
 
         // Taking the key of a default shortcut is a conflict, on both items
         rebind(&mut keymap, invert, "Ctrl+S");
         let resolved = bindings_for(&keymap);
-        assert_eq!(resolved.conflict(invert).map(|b| b.id), Some("file.save"));
-        assert_eq!(resolved.conflict(save).map(|b| b.id), Some("mask.invert"));
+        assert_eq!(conflict(&resolved, invert).map(|b| b.id), Some("file.save"));
+        assert_eq!(conflict(&resolved, save).map(|b| b.id), Some("mask.invert"));
 
         // Unbinding drops the override of an item that has no default
         rebind(&mut keymap, invert, "");
         assert_eq!(shortcut_of(&keymap, "mask.invert"), None);
-        assert!(bindings_for(&keymap).conflict(save).is_none());
+        assert!(conflict(&bindings_for(&keymap), save).is_none());
     }
 
     #[test]
