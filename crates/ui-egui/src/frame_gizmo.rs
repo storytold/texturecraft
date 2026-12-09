@@ -1415,6 +1415,24 @@ pub(crate) mod tests {
 
         // The top edge dot and a corner inside the view (the frame starts bigger than the model)
         let side = gizmo(&harness);
+        {
+            use egui_kittest::kittest::{NodeT as _, Queryable as _};
+            let at = side.sides[0];
+            let under: Vec<_> = harness
+                .query_all_by(|_| true)
+                .filter_map(|node| {
+                    let bounds = node.accesskit_node().bounding_box()?;
+                    let inside = (bounds.x0..=bounds.x1).contains(&f64::from(at.x)) && (bounds.y0..=bounds.y1).contains(&f64::from(at.y));
+                    inside.then(|| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string())))
+                })
+                .collect();
+            eprintln!(
+                "DIAG the_panel_and_its_preview_follow_every_frame_of_a_frame_drag: side dot {at:?} center {:?} sides {:?} view {:?} under {under:?}",
+                side.center,
+                side.sides,
+                harness.state().viewport_rect
+            );
+        }
         drag_frames(&mut harness, layer, side.sides[0], side.center + (side.sides[0] - side.center) * 0.5, Modifiers::NONE, true, check(layer));
         let narrowed = placement(&projection(&harness, layer), harness.state().session.mesh.bounds()).unwrap();
 

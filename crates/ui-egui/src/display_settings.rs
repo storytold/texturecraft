@@ -267,6 +267,13 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
     if let Some(index) = viewed {
         app.run("camera.select", json!({"index": index}));
     }
+    if removed.is_some() || !renamed.is_empty() {
+        eprintln!(
+            "DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: pass {} names {names:?} removed {removed:?} renamed {renamed:?} focused {:?}",
+            ui.ctx().cumulative_pass_nr(),
+            ui.ctx().memory(|memory| memory.focused())
+        );
+    }
     // A rename commits before a deletion in the same pass shifts the rows it names
     for (index, to) in renamed {
         if !to.is_empty() && names.get(index).is_some_and(|name| *name != to) {

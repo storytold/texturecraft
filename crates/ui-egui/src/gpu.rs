@@ -1440,6 +1440,17 @@ impl GpuLink {
         let order = boost.then_some((active, true)).into_iter().chain(rotation.map(|set| (set, false)));
         'uploads: for (texture_set, boosted) in order.filter(|(ts, _)| uses_cpu(*ts)) {
             let cache = &mut session.caches[texture_set];
+            if !cache.upload.is_empty() && std::thread::current().name().is_some_and(|name| name.contains("split_view_uploads_the_second_views_brush")) {
+                eprintln!(
+                    "DIAG split_view_uploads_the_second_views_brush_before_either_draw: set {texture_set} upload {} pending overview {} overview pending {} finishing {} active overview {} dirty {}",
+                    cache.upload.len(),
+                    self.pending_overviews.contains(&texture_set),
+                    self.overview_pending_for(texture_set),
+                    finish_overviews,
+                    self.active_overviews.contains(&texture_set),
+                    cache.dirty.len()
+                );
+            }
             if cache.upload.is_empty()
                 || self.pending_overviews.contains(&texture_set)
                 || self.overview_pending_for(texture_set)

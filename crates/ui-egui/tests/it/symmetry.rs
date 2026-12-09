@@ -342,15 +342,16 @@ fn pick_point_puts_the_planes_through_the_clicked_point_without_painting() {
     let popover_before = harness.query_by_label("Pick point").is_some();
     {
         use egui_kittest::kittest::NodeT as _;
-        let under: Vec<_> = harness
+        // Which members of the popover are wider than a popover should be
+        let wide: Vec<_> = harness
             .query_all_by(|_| true)
             .filter_map(|node| {
                 let bounds = node.accesskit_node().bounding_box()?;
-                let inside = (bounds.x0..=bounds.x1).contains(&f64::from(at.x)) && (bounds.y0..=bounds.y1).contains(&f64::from(at.y));
-                inside.then(|| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), bounds))
+                (bounds.width() > 600.0 && bounds.y0 > 60.0 && bounds.y1 < 700.0)
+                    .then(|| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), bounds.x0, bounds.x1, bounds.y0))
             })
             .collect();
-        eprintln!("DIAG pick_point_puts_the_planes_through_the_clicked_point_without_painting: under the click {under:?}");
+        eprintln!("DIAG pick_point_puts_the_planes_through_the_clicked_point_without_painting: wide nodes {wide:?}");
     }
     click_at(&mut harness, at);
 

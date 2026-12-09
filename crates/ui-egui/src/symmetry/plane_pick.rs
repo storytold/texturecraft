@@ -119,17 +119,9 @@ mod tests {
         assert!(popover_open(&harness), "the colour popover is open");
         harness.state_mut().picking_symmetry_plane = true;
         harness.run_steps(1);
-        let focus_before = harness.ctx.memory(|memory| memory.focused());
 
         harness.key_press(egui::Key::Escape);
         harness.run_steps(2);
-        eprintln!(
-            "DIAG escape_closes_an_open_colour_picker_before_it_cancels_pick_point: popup open {} picking {} popover {} focus moved {}",
-            egui::Popup::is_any_open(&harness.ctx),
-            harness.state().picking_symmetry_plane,
-            popover_open(&harness),
-            harness.ctx.memory(|memory| memory.focused()) != focus_before,
-        );
         assert!(!popover_open(&harness), "Escape closed the colour popover");
         assert!(harness.state().picking_symmetry_plane, "and left Pick point armed");
 
