@@ -55,8 +55,12 @@ pub(crate) fn picker(app: &mut TextureCraftApp, ui: &mut Ui, effect: u64, filter
     {
         let response = &output.edit.response;
         eprintln!(
-            "DIAG picking_from_the_slot_swaps_the_filter: given open {open} output open {} face {:?} hovered {} clicked {} pointer {:?} pass {}",
+            "DIAG picking_from_the_slot_swaps_the_filter: given open {open} output open {} closed_as {:?} cleared {} reset {} face id {:?} {:?} hovered {} clicked {} pointer {:?} pass {}",
             output.open,
+            output.closed_as,
+            output.cleared,
+            output.reset,
+            response.id,
             response.rect,
             response.hovered(),
             response.clicked(),
