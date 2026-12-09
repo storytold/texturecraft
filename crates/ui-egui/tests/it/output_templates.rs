@@ -218,8 +218,11 @@ fn texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one() {
     );
     press(&mut h, Key::F2);
     diag_rename(&h, "texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one", "after F2");
-    field_with(&h, "Mine").unwrap_or_else(|| panic!("no rename editor")).set_text_value_accesskit("Yours");
+    assert!(field_with(&h, "Mine").is_some(), "F2 opens the rename editor");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("Yours".into()));
     h.run_steps(2);
+    diag_rename(&h, "texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one", "after typing");
     press(&mut h, Key::Enter);
 
     assert!(h.state().session.export_preset("Yours").is_some(), "the template is saved under its new name");
