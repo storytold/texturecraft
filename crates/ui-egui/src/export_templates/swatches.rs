@@ -326,10 +326,10 @@ fn pictures(ui: &mut Ui, shown: &SwatchCx<'_, '_>) {
                     Picture::new(trf("Preview of channel {channel}", &[("channel", &target_label(target))]), picture_key(index, at + 1), move || {
                         (*image).clone()
                     })
-                        .revision(revision)
-                        .aspect(aspect)
-                        .extent(PictureSize::Thumb(ThumbSize::Small))
-                        .show(ui);
+                    .revision(revision)
+                    .aspect(aspect)
+                    .extent(PictureSize::Thumb(ThumbSize::Small))
+                    .show(ui);
                     Text::new(target_label(target)).role(TypeRole::BodyStrong).show(ui);
                     Text::new(line.clone()).shade(Shade::Muted).show(ui);
                 });

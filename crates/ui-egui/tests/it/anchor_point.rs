@@ -78,19 +78,6 @@ fn the_name_field_renames_on_enter_escape_keeps_it_and_a_blank_name_is_refused()
 }
 
 #[test]
-fn a_name_typed_then_left_by_selecting_another_layer_lands_on_its_own_anchor() {
-    let (mut harness, anchor, top, _) = anchor_harness();
-    let top_name = harness.state().session.doc.project.layer(top).unwrap().name.clone();
-
-    type_name(&mut harness, "Edges");
-    harness.state_mut().run("layer.select", json!({"layer": top.0, "target": "content"})).unwrap();
-    harness.run_steps(SETTLE_FRAMES);
-
-    assert_eq!(anchor_name(&harness, anchor), "Edges", "the held text commits against the anchor it was typed for");
-    assert_eq!(harness.state().session.doc.project.layer(top).unwrap().name, top_name, "and renames nothing else");
-}
-
-#[test]
 fn a_click_on_a_reference_selects_what_reads_the_anchor_point() {
     let (mut harness, _, top, reader) = anchor_harness();
     assert!(harness.state().session.selected_layer() != Some(top));

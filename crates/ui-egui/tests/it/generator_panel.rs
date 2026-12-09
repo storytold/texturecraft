@@ -169,9 +169,7 @@ fn slot_reading<'a>(harness: &'a Harness<'_, TextureCraftApp>, value: &str) -> e
 fn diag_dropdowns(harness: &Harness<'_, TextureCraftApp>, test: &str) {
     let mentions = |text: Option<String>| text.is_some_and(|text| text.contains("Empty") || text.contains("Micro"));
     let found: Vec<_> = harness
-        .query_all(egui_kittest::kittest::by().predicate(move |node| {
-            mentions(node.label()) || mentions(node.value()) || mentions(node.description())
-        }))
+        .query_all(egui_kittest::kittest::by().predicate(move |node| mentions(node.label()) || mentions(node.value()) || mentions(node.description())))
         .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.rect()))
         .collect();
     eprintln!("DIAG {test}: nodes naming Empty or Micro {found:?}");

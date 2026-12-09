@@ -43,7 +43,8 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
         .center();
     super::double_click_at(h, at);
     let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
-    let focused: Vec<_> = h.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.accesskit_node().value())).collect();
+    let focused: Vec<_> =
+        h.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.accesskit_node().value())).collect();
     eprintln!("DIAG {test}: after the double click at {at:?} focused {focused:?}");
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));

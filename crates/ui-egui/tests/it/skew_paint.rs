@@ -69,10 +69,8 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
     // The section's reset menu clears the map
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Reset Skew Correction").click();
     h.run_steps(3);
-    let items: Vec<_> = h
-        .query_all(by().label_contains("Skew"))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
-        .collect();
+    let items: Vec<_> =
+        h.query_all(by().label_contains("Skew")).map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect())).collect();
     eprintln!("DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: after the reset button {items:?}");
     // The reset button opens a menu whose entries are menu items
     h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Clear All Skew Paint Strokes").click();
