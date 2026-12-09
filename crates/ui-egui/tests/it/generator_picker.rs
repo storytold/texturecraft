@@ -36,7 +36,7 @@ fn kind(harness: &Harness<'_, TextureCraftApp>, effect: LayerId) -> Option<Gener
 
 /// Clicks the Dirt slot card, which opens its picker
 fn open_picker(harness: &mut Harness<'_, TextureCraftApp>) {
-    let options = |harness: &Harness<'_, TextureCraftApp>| harness.query_all_by_role(Role::ListBoxOption).count();
+    let options = |harness: &Harness<'_, TextureCraftApp>| harness.query_all_by_role(Role::ListItem).count();
     let closed = options(harness);
     harness.get_by_role_and_label(Role::ComboBox, "Dirt").click();
     harness.run_steps(3);
@@ -50,7 +50,7 @@ fn a_former_generator_name_finds_the_reworded_picker_option() {
     harness.event(egui::Event::Text("fiber glass edge wear".into()));
     harness.run_steps(3);
 
-    harness.get_by_role_and_label(Role::ListBoxOption, "Exposed Glass Fibers").click();
+    harness.get_by_role_and_label(Role::ListItem, "Exposed Glass Fibers").click();
     harness.run_steps(3);
 
     assert_eq!(kind(&harness, effect), Some(GeneratorKind::FiberGlassEdgeWear));
@@ -62,9 +62,9 @@ fn the_picker_leaves_thin_areas_out() {
     let (mut harness, _) = app_with_dirt();
     open_picker(&mut harness);
 
-    // The picker's tiles are the list options named after generators
+    // The picker's tiles are the list items named after generators
     for kind in GeneratorKind::ALL {
-        let offered = harness.query_all_by_role_and_label(Role::ListBoxOption, kind.label()).count() > 0;
+        let offered = harness.query_all_by_role_and_label(Role::ListItem, kind.label()).count() > 0;
         assert_eq!(offered, kind.in_picker(), "{kind:?}");
     }
 }
