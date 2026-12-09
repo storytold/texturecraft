@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, EffectKind, LayerId, Source};
 use texturecraft_engine::geom::primitives;
@@ -147,8 +147,19 @@ fn renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen() {
     reopen(&mut h, &file);
     assert_eq!(effect_name(&h, effect), "Pitted rust", "the reopened project keeps the name");
     let layer = h.state().session.doc.project.effect(LayerId(effect)).unwrap().0;
+    eprintln!(
+        "DIAG renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen: reopened target {:?} selected {:?} project {}",
+        h.state().session.target,
+        h.state().session.selected_layer(),
+        h.state().session.project_id
+    );
     h.state_mut().run("layer.select", json!({"layer": layer.0}));
     h.run_steps(3);
+    eprintln!(
+        "DIAG renaming_an_effect_row_undoes_redoes_and_survives_save_and_reopen: after select target {:?} selected {:?}",
+        h.state().session.target,
+        h.state().session.selected_layer()
+    );
     assert!(super::query_layer_row(&h, "Pitted rust").is_none(), "the reopened stack starts closed");
     click_selected_content_thumbnail(&mut h);
     assert!(super::query_layer_row(&h, "Pitted rust").is_some(), "the reopened stack shows the name");
@@ -251,7 +262,9 @@ fn a_fill_on_a_higher_layer_reads_a_mask_anchor_added_in_the_interface() {
 
     // The only anchor below is listed by its name alone
     let label = effect_name(&h, anchor);
-    h.get_by_role_and_label(Role::ListBoxOption, &label).click();
+    let named: Vec<_> = h.query_all_by_label_contains(&label).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect();
+    eprintln!("DIAG a_fill_on_a_higher_layer_reads_a_mask_anchor_added_in_the_interface: nodes named {label}: {named:?}");
+    super::shelf_tile(&h, &label).click();
     h.run_steps(3);
 
     let Source::Anchor { anchor: read, .. } = reader_source(&h, high) else { panic!("the fill reads an anchor: {:?}", reader_source(&h, high)) };

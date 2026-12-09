@@ -3,7 +3,7 @@
 use craft::behavior::{Selection, SelectionChange, keyed};
 use craft::layers::ui::thumbs::{LayerThumb, ThumbContents};
 use craft::ui::contract::overlay::{Dismiss, Outside};
-use craft::ui::contract::{Bind, CollectionEvent, LeadSource, Props as _, SelectMode, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{Bind, CollectionEvent, LeadOnOpen, LeadSource, Props as _, SelectMode, ShowCollection as _, ShowContainer as _};
 use craft::ui::list::{List, ListRow, ThumbSize};
 use craft::ui::popover::Popover;
 use egui::{Color32, Pos2, Ui};
@@ -94,9 +94,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The list's rows: one per layer with its thumbnail, name and channels line. Returns the layer a pick chose in this pass.
 fn pick_rows(app: &TextureCraftApp, ui: &mut Ui, rows: &[(LayerId, Vec<Channel>)], selected: Option<LayerId>) -> Option<LayerId> {
     let selection = selected.map_or_else(Selection::default, Selection::single);
-    // The arrows only move the lead: a pick is a click, or Enter or Space on the focused row
+    // The arrows only move the lead, which starts on the top row: a pick is a click, or Enter or Space on the focused row
     let out = List::<LayerId>::new(tr("Layers under the pointer").to_owned())
         .select(SelectMode::Single)
+        .lead_on_open(LeadOnOpen::First)
         .arrows_select(false)
         .natural_height(true)
         .selection(Bind::given(selection))

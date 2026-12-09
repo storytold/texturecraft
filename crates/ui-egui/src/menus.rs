@@ -570,10 +570,6 @@ pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: V
     // applies the window shell's own commands (Hide UI) itself; running them here would toggle twice.
     let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
 
-    if !fired.is_empty() && std::thread::current().name().is_some_and(|name| name.ends_with("alt_up_and_down_move_the_selected_effect")) {
-        let shown: Vec<_> = fired.iter().map(|f| (f.command.id.as_str().to_owned(), f.phase, f.source, f.target.is_some())).collect();
-        eprintln!("DIAG alt_up_and_down_move_the_selected_effect: fired {shown:?}");
-    }
     let fired = fired.into_iter().filter(|fired| {
         fired.target.is_none()
             && matches!(fired.phase, FirePhase::Press | FirePhase::Repeat)
@@ -629,10 +625,14 @@ enum EscapeRung {
 }
 
 /// The window's Escape that no component took: it ends the innermost armed pick, else the stroke in progress. A popup
-/// or dialog takes Escape itself. The rung is chosen before the intent is taken, so an Escape nothing here uses stays
-/// for later readers. The intent belongs to the pass that received the key: a second pass of the frame finds none.
+/// or dialog takes Escape itself: while a layer that takes keys is open (a menu, a popover, a dialog), its Escape is
+/// left to it, since the window offers a focused stop's Escape here before the layer's own pass reads it. The rung is
+/// chosen before the intent is taken, so an Escape nothing here uses stays for later readers. The intent belongs to
+/// the pass that received the key: a second pass of the frame finds none.
 pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if egui::Popup::is_any_open(ctx) || ctx.memory(|memory| memory.top_modal_layer().is_some()) {
+    use craft::ui::runtime::overlay::{OpenFilter, any_open};
+
+    if any_open(ctx, OpenFilter::Keys) {
         return;
     }
 

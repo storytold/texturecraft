@@ -495,12 +495,6 @@ fn layer_label(app: &mut TextureCraftApp, cx: &mut ToolContext<'_>, rect: Rect) 
     if let Some(text) = &label {
         cx.hud(vec![(Label::default(), text.clone())]);
     }
-    if label != app.viewport_tool.announced || held {
-        let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
-        if test == "the_label_under_the_pointer_is_announced_while_r_is_held" {
-            eprintln!("DIAG {test}: held {held} list {} pointer {:?} label {label:?}", app.layer_pick_list.is_some(), cx.pointer.as_ref().map(|p| p.pos));
-        }
-    }
     if label != app.viewport_tool.announced {
         if let Some(text) = &label {
             // PLAN: assumed `ToolContext::announce(&self, text: String, politeness: Politeness)` (decision 53, viewport-w1).

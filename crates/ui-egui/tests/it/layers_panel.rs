@@ -639,13 +639,18 @@ fn eyedropper_armed(h: &mut Harness<'_, TextureCraftApp>) -> bool {
 #[test]
 fn r_and_a_click_leaves_an_armed_eyedropper_armed() {
     let (mut h, _) = harness();
-    two_fills(&mut h);
+    let view = two_fills(&mut h);
     let ctx = h.ctx.clone();
+    // An armed eyedropper with the pointer outside every window turns into a screen capture: the user arms it with the
+    // pointer in the window
+    h.hover_at(view.center());
+    h.run_steps(1);
 
     // `bar` is the waiting colour bar's id; which bar waits does not matter here
     let armed = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.eyedropper", &json!({"bar": 1}));
-    eprintln!("DIAG r_and_a_click_leaves_an_armed_eyedropper_armed: ui.eyedropper replied {armed}");
+    eprintln!("DIAG r_and_a_click_leaves_an_armed_eyedropper_armed: ui.eyedropper replied {armed}, armed now {:?}", h.state().screen_pick.armed());
     h.run_steps(SETTLE_FRAMES);
+    eprintln!("DIAG r_and_a_click_leaves_an_armed_eyedropper_armed: after settle armed {:?}", h.state().screen_pick.armed());
     assert!(eyedropper_armed(&mut h), "armed before the list opens");
 
     open_pick_list(&mut h);
@@ -687,9 +692,14 @@ fn the_label_under_the_pointer_is_announced_while_r_is_held() {
     let view = two_fills(&mut h);
     h.event(egui::Event::Key { key: egui::Key::R, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
     h.hover_at(view.center());
-    h.run_steps(SETTLE_FRAMES);
 
-    let announced = h.query_all(by().label_contains("Upper fill  +")).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
+    // An announcement lives in the window's status node for the moment it is made, not for as long as the label shows:
+    // read it in each frame as the label appears
+    let mut announced = false;
+    for _ in 0..SETTLE_FRAMES {
+        h.step();
+        announced |= h.query_all(by().label_contains("Upper fill  +")).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
+    }
 
     assert!(announced, "the layer's name is announced without moving the focus");
 }
