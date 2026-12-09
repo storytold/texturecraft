@@ -30,6 +30,15 @@ fn shift_f_frames_the_painted_object_and_f_the_whole_scene() {
 
     press(&mut h, Key::F, Modifiers::SHIFT);
     let framed = h.state().session.camera;
+    eprintln!(
+        "DIAG shift_f_frames_the_painted_object_and_f_the_whole_scene: focused {:?} enabled frame {} frameSelection {} whole {:?} framed {:?} viewport {:?}",
+        h.ctx.memory(|memory| memory.focused()),
+        texturecraft_ui_egui::menus::enabled(h.state(), "viewport.frame"),
+        texturecraft_ui_egui::menus::enabled(h.state(), "viewport.frameSelection"),
+        whole.target,
+        framed.target,
+        h.state().viewport_rect,
+    );
     assert!((framed.target - texturecraft_engine::geom::glam::Vec3::new(0.5, 0.5, 0.0)).length() < 1e-4, "{:?}", framed.target);
     assert!(framed.distance < whole.distance * 0.05, "{} vs {}", framed.distance, whole.distance);
 

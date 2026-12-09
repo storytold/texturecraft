@@ -264,6 +264,13 @@ fn f_frames_the_texture_and_resets_the_turn() {
     let (mut harness, _) = app();
     disturb(&mut harness);
     press(&mut harness, Key::F);
+    eprintln!(
+        "DIAG f_frames_the_texture_and_resets_the_turn: focused {:?} enabled {} layout {:?} rotation {} reference {reference}",
+        harness.ctx.memory(|memory| memory.focused()),
+        texturecraft_ui_egui::menus::enabled(harness.state(), "viewport.frame"),
+        harness.state().ui.layout,
+        harness.state().ui.uv_view.rotation,
+    );
     let (width, height) = atlas(&harness);
     assert_framed(&harness, width, [width / 2.0, height / 2.0], reference);
 }
