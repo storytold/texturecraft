@@ -602,6 +602,9 @@ fn lasso_surface_positions(context: PickCtx, path: &PathState, hidden_materials:
         .collect()
 }
 
+/// The sampled surface curve of a stored mesh-space path, as [`Session::stored_path_samples`] returns it.
+pub type PathSurfaceSamples = Arc<Vec<Vec<Option<Vec3>>>>;
+
 impl Session {
     /// The path's control points in view space: viewport pixels for a 3D path (None behind the
     /// camera), texture coordinates for a 2D one.
@@ -1306,7 +1309,7 @@ impl Session {
 
     /// The held surface samples of stored path `index` of path effect `eid` (`None` for a UV or missing path): the
     /// curve [`Session::stored_path_surface`] computes, sampled once per shape and mesh by `sync_path_samples`.
-    pub fn stored_path_samples(&self, eid: LayerId, index: usize) -> Option<Arc<Vec<Vec<Option<Vec3>>>>> {
+    pub fn stored_path_samples(&self, eid: LayerId, index: usize) -> Option<PathSurfaceSamples> {
         self.path_samples.get(&(eid, index)).map(|(_, samples)| Arc::clone(samples))
     }
 

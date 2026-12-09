@@ -696,7 +696,7 @@ pub struct Session {
     symmetry_cut_inputs: Option<(u64, [f32; 3], [bool; 3])>,
     /// The sampled surface curve of each stored mesh-space path, by path effect and index, with the shape it was
     /// sampled from (L-65): kept in step by `sync_path_samples`.
-    pub(crate) path_samples: BTreeMap<(LayerId, usize), (texturecraft_core::PathShape, Arc<Vec<Vec<Option<Vec3>>>>)>,
+    pub(crate) path_samples: BTreeMap<(LayerId, usize), (texturecraft_core::PathShape, crate::path_tool::PathSurfaceSamples)>,
     /// The mesh id `path_samples` was sampled on.
     pub(crate) path_samples_mesh: Option<u64>,
     /// The user's brush presets (kept when another project opens).
