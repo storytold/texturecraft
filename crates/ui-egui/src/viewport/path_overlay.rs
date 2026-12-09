@@ -888,7 +888,8 @@ impl CanvasTool for PathTool<'_> {
     }
 
     /// The keys reach the tool only while the canvas has the keyboard and no text field keeps it, so they need no
-    /// check of their own. Enter and Backspace act bare only; Delete (`forward`) removes nothing here.
+    /// check of their own. Enter and Backspace act bare only; Delete (`forward`) removes nothing here. Escape is the
+    /// window's: in the Painting mode it ends the stroke and the path together (`menus::window_intents`).
     // PLAN: production left a bare Delete to the app's Delete action; `claims().deletes()` claims it with Backspace and
     // a refused claimed key reaches no one, so it does nothing while points exist (a framework claim for Backspace
     // alone would be viewport-w1's, `canvas/tool.rs`)
@@ -901,10 +902,6 @@ impl CanvasTool for PathTool<'_> {
             }
             ToolKey::Delete { forward: false, .. } if bare && self.has_points() => {
                 self.app.run("path.removePoint", json!({}));
-                true
-            }
-            ToolKey::Cancel if self.has_points() || self.app.session.tool.path.editing.is_some() => {
-                self.app.session.cancel_path();
                 true
             }
             _ => false,

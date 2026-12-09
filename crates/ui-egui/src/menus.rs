@@ -628,7 +628,8 @@ enum EscapeRung {
     Stroke,
 }
 
-/// The window's Escape that no component took: it ends the innermost armed pick, else the stroke in progress. A popup
+/// The window's Escape that no component took: it ends the innermost armed pick, else the stroke and the Path tool's
+/// path in progress (a press held takes Escape first, so a point drag ends alone). A popup
 /// or dialog takes Escape itself. The rung is chosen before the intent is taken, so an Escape nothing here uses stays
 /// for later readers. The intent belongs to the pass that received the key: a second pass of the frame finds none.
 pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
@@ -655,7 +656,10 @@ pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
         EscapeRung::PointPick => app.generator_point_pick = None,
         EscapeRung::IdColorPick => crate::id_color_pick::IdColorPick::end(app),
         EscapeRung::SymmetryPick => app.picking_symmetry_plane = false,
-        EscapeRung::Stroke => app.session.cancel_stroke(),
+        EscapeRung::Stroke => {
+            app.session.cancel_stroke();
+            app.session.cancel_path();
+        }
     }
 }
 
