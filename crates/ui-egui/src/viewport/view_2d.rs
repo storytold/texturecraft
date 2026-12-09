@@ -44,8 +44,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     }
     uv_view::frame_on_request(&mut app.ui.uv_view, app.session.doc.project.texture_sets.get(ts), rect, pixels_per_point);
     let scheme = uv_view::uv_zoom_scheme(atlas, rect, pixels_per_point);
-    let shown = app.ui.uv_view.into_view(rect, atlas);
-    let mut view = shown;
+    let placed = app.ui.uv_view.into_view(rect, atlas);
+    let mut view = placed;
 
     // The chords keep their drag between passes in the viewport tool's held state; they are taken out while the canvas
     // borrows the app for its tool
@@ -141,7 +141,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     crate::viewport::furniture::show(app, ui, NavView::Uv, Some(&mut view));
 
     // A request F set during this pass (after `frame_on_request` took the last one) stays for the next pass
-    app.ui.uv_view.keep(&shown, &view, atlas);
+    app.ui.uv_view.keep(&placed, &view, atlas);
 }
 
 /// The tile marks over a UV tile set (one grid line per tile, the axes, the painted tiles' outlines and their
