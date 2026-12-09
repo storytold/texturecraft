@@ -9,7 +9,7 @@ use craft::ui::display::Text;
 use craft::ui::layout::{Placed, arrange};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::Env;
-use egui::{Rect, Ui, Vec2, pos2};
+use egui::{Rect, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 use texturecraft_engine::camera_cmds::{self, DEFAULT_CAMERA};
 use texturecraft_engine::core::LayerId;
@@ -67,7 +67,8 @@ impl Slot {
 ///
 /// A member that does not fit its slot's share of the line gets an empty rect and is not shown. The centre slot of a
 /// line takes what the corner slots leave (at most a third of the line each), and the corners share what the centre
-/// leaves, so no two slots overlap. Top and bottom lines share the view's height, the top stack first.
+/// leaves, so no two slots overlap. Top and bottom lines share the view's height, the top stack first; a line taller than
+/// the height left shows only when its members fit that height (a card that scrolls takes it), and is not shown otherwise.
 pub(crate) struct ViewFurniture {
     slots: Vec<Slot>,
     /// The gap between members and between lines.
@@ -135,8 +136,17 @@ impl ViewFurniture {
         columns
     }
 
-    /// Places the lines of one edge; returns the height they take, with the gap after the last.
-    fn place_edge(&self, edge: SlotEdge, inner: Rect, remaining: f32, sizes: &[Vec2], out: &mut [Rect]) -> f32 {
+    /// Places the lines of one edge; returns the height they take, with the gap after the last. `fit(member, room)` is
+    /// the size `member` takes shown in `room`, or `None` where the placement goes by the measured sizes alone.
+    fn place_edge(
+        &self,
+        edge: SlotEdge,
+        inner: Rect,
+        remaining: f32,
+        sizes: &[Vec2],
+        fit: &mut dyn FnMut(usize, Vec2) -> Option<Vec2>,
+        out: &mut [Rect],
+    ) -> f32 {
         let children: Vec<usize> = (0..sizes.len().min(self.slots.len())).filter(|&member| self.slots[member].edge == edge).collect();
         let mut lines: Vec<u8> = children.iter().map(|&member| self.slots[member].line).collect();
         lines.sort_unstable();
@@ -145,19 +155,28 @@ impl ViewFurniture {
         let mut offset = 0.0;
         for line in lines {
             let on_line: Vec<usize> = children.iter().copied().filter(|&member| self.slots[member].line == line).collect();
-            let columns = self.columns(inner.width(), &on_line, sizes);
-            let height = columns.iter().map(|&(member, _)| sizes[member].y).fold(0.0, f32::max);
-            if height <= 0.0 || offset + height > remaining {
-                if height > 0.0 {
-                    eprintln!(
-                        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: {edge:?} line {line} not shown: height {height} offset {offset} remaining {remaining} inner {inner:?} widths {:?}",
-                        on_line.iter().map(|&member| sizes[member].x).collect::<Vec<_>>()
-                    );
-                }
+            let mut placed: Vec<(usize, f32, Vec2)> =
+                self.columns(inner.width(), &on_line, sizes).into_iter().map(|(member, x)| (member, x, sizes[member])).collect();
+            let mut height = placed.iter().map(|&(_, _, size)| size.y).fold(0.0, f32::max);
+            if height <= 0.0 {
                 continue;
             }
-            for (member, x) in columns {
-                let size = sizes[member];
+            if offset + height > remaining {
+                // A member taller than the room left may take that room and scroll in it (the Baking card); the line
+                // shows only when every member fits the room at the width its column gives it
+                let room = remaining - offset;
+                let fitted: Option<Vec<Vec2>> = if room > 0.0 {
+                    placed.iter().map(|&(member, _, size)| fit(member, vec2(size.x, room)).filter(|fitted| fitted.y <= room)).collect()
+                } else {
+                    None
+                };
+                let Some(fitted) = fitted else { continue };
+                for (entry, fitted) in placed.iter_mut().zip(fitted) {
+                    entry.2 = vec2(entry.2.x, fitted.y);
+                }
+                height = placed.iter().map(|&(_, _, size)| size.y).fold(0.0, f32::max);
+            }
+            for (member, x, size) in placed {
                 let y = match edge {
                     SlotEdge::Top => inner.top() + offset,
                     SlotEdge::Bottom => inner.bottom() - offset - size.y,
@@ -170,17 +189,28 @@ impl ViewFurniture {
     }
 }
 
-impl Arrangement for ViewFurniture {
-    fn place(&self, room: Rect, sizes: &[Vec2], out: &mut Vec<Rect>) -> Vec2 {
+impl ViewFurniture {
+    /// Places every edge's lines, the top stack first; `fit` as [`place_edge`](Self::place_edge) takes it.
+    fn place_edges(&self, room: Rect, sizes: &[Vec2], fit: &mut dyn FnMut(usize, Vec2) -> Option<Vec2>, out: &mut Vec<Rect>) -> Vec2 {
         out.clear();
         out.resize(sizes.len(), Rect::from_min_size(room.min, Vec2::ZERO));
         let inner = room.shrink(self.pad);
         let mut taken = 0.0;
         for edge in [SlotEdge::Top, SlotEdge::Bottom] {
             let remaining = (inner.height() - taken).max(0.0);
-            taken += self.place_edge(edge, inner, remaining, sizes, out);
+            taken += self.place_edge(edge, inner, remaining, sizes, fit, out);
         }
         room.size()
+    }
+}
+
+impl Arrangement for ViewFurniture {
+    fn place(&self, room: Rect, sizes: &[Vec2], out: &mut Vec<Rect>) -> Vec2 {
+        self.place_edges(room, sizes, &mut |_, _| None, out)
+    }
+
+    fn place_fitting(&self, room: Rect, sizes: &[Vec2], fit: &mut dyn FnMut(usize, Vec2) -> Vec2, out: &mut Vec<Rect>) -> Vec2 {
+        self.place_edges(room, sizes, &mut |member, room| Some(fit(member, room)), out)
     }
 }
 
