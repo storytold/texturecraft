@@ -208,6 +208,14 @@ fn texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one() {
     h.run_steps(4);
 
     // F2, a new name in the row's editor, Enter
+    let rename = craft::ui::runtime::commands::resolve(&h.ctx, "ui.export.renameTemplate");
+    eprintln!(
+        "DIAG texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one: before F2: rename enabled={} chord={:?} tab={} window={}",
+        rename.enabled,
+        rename.chord_text,
+        h.state().ui.export.tab,
+        h.state().ui.windows.export
+    );
     press(&mut h, Key::F2);
     diag_rename(&h, "texture_set_overrides_follow_a_renamed_template_and_drop_a_removed_one", "after F2");
     field_with(&h, "Mine").unwrap_or_else(|| panic!("no rename editor")).set_text_value_accesskit("Yours");
@@ -328,8 +336,9 @@ fn import_and_export_are_reachable_from_the_keyboard_alone() {
     let import = h.get_by_label("Import a template (.json)");
     assert!(import.accesskit_node().is_focused(), "the menu opens with Import focused");
 
-    press(&mut h, Key::Tab);
-    assert!(h.get_by_label("Export the selected template (.json)").accesskit_node().is_focused(), "Tab moves on to Export");
+    // The menu's rows are one roving group: the arrows move between them
+    press(&mut h, Key::ArrowDown);
+    assert!(h.get_by_label("Export the selected template (.json)").accesskit_node().is_focused(), "Down moves on to Export");
     press(&mut h, Key::Enter);
     pick(&mut h, &file);
     assert!(std::fs::read_to_string(&file).unwrap().contains("\"Mine\""), "Export wrote the selected template");
@@ -492,7 +501,25 @@ fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
             h.run_steps(4);
         }
 
+        let focused_node = |h: &Harness<'_, TextureCraftApp>| {
+            h.query_all_by(|node| node.is_focused())
+                .map(|node| {
+                    let node = node.accesskit_node();
+                    (node.role(), node.label(), node.value())
+                })
+                .collect::<Vec<_>>()
+        };
+        eprintln!(
+            "DIAG escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window: {typing:?} before Escape: focus={:?} nodes={:?}",
+            h.ctx.memory(|memory| memory.focused()),
+            focused_node(&h)
+        );
         press(&mut h, Key::Escape);
+        eprintln!(
+            "DIAG escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window: {typing:?} after Escape: focus={:?} nodes={:?}",
+            h.ctx.memory(|memory| memory.focused()),
+            focused_node(&h)
+        );
 
         assert!(h.state().ui.windows.export, "the window stays open ({typing:?} typed)");
         assert!(!h.ctx.egui_wants_keyboard_input(), "the field let go of the keyboard ({typing:?} typed)");
