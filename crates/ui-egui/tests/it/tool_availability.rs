@@ -42,12 +42,22 @@ fn select_fill_content(harness: &mut Harness<'_, TextureCraftApp>, tool: Tool) {
     harness.run_steps(4);
 }
 
+/// The shelf's button for a tool, named by its command; the top bar names the equipped tool's section the same way
+fn shelf_button<'h>(harness: &'h Harness<'_, TextureCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
+    harness.get_by_label("Tool shelf").get_by_label(label)
+}
+
+/// Whether the shelf shows a button for the tool (it shows none where it has no tools)
+fn shelf_shows(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
+    harness.query_by_label("Tool shelf").is_some_and(|shelf| shelf.query_by_label(label).is_some())
+}
+
 fn shelf_button_disabled(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
-    harness.get_by_label(label).accesskit_node().is_disabled()
+    shelf_button(harness, label).accesskit_node().is_disabled()
 }
 
 fn shelf_button_selected(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
-    harness.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    shelf_button(harness, label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
 }
 
 fn shows_text(harness: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
@@ -62,16 +72,16 @@ fn a_fill_layer_greys_the_paint_tools_and_shows_its_own_properties() {
     select(session, paint, json!("content"));
     harness.run_steps(4);
 
-    assert!(!shelf_button_disabled(&harness, "Paint (1)"));
-    assert!(shelf_button_selected(&harness, "Paint (1)"));
+    assert!(!shelf_button_disabled(&harness, "Paint"));
+    assert!(shelf_button_selected(&harness, "Paint"));
     assert!(shows_text(&harness, "Size"), "the brush controls are in the top bar");
 
     select_fill_content(&mut harness, Tool::PolygonFill);
 
-    assert!(shelf_button_disabled(&harness, "Paint (1)"));
-    assert!(shelf_button_disabled(&harness, "Polygon fill (4)"));
-    assert!(!shelf_button_selected(&harness, "Polygon fill (4)"), "the equipped tool doesn't show as selected while greyed");
-    assert!(!shelf_button_disabled(&harness, "Geometry mask (8)"));
+    assert!(shelf_button_disabled(&harness, "Paint"));
+    assert!(shelf_button_disabled(&harness, "Polygon fill"));
+    assert!(!shelf_button_selected(&harness, "Polygon fill"), "the equipped tool doesn't show as selected while greyed");
+    assert!(!shelf_button_disabled(&harness, "Geometry mask"));
     assert!(shows_text(&harness, "Properties - Fill"), "a fill layer shows its fill whatever the tool");
     assert!(!shows_text(&harness, "Size"), "a tool that can't act leaves the top bar");
 }
@@ -149,15 +159,15 @@ fn bake_painting_turns_on_the_shelf_paint_tool() {
         .build_eframe(|context| TextureCraftApp::new(context, session));
     harness.state_mut().ui.mode = Mode::Baking;
     harness.run_steps(4);
-    assert!(shelf_button_disabled(&harness, "Paint (1)"), "nothing is being painted yet");
+    assert!(shelf_button_disabled(&harness, "Paint"), "nothing is being painted yet");
 
     harness.state_mut().ui.bake_paint_brush.on = true;
     harness.run_steps(4);
 
     assert!(harness.state().ui.bake_paint_brush.on, "the high poly allows bake painting");
-    assert!(!shelf_button_disabled(&harness, "Paint (1)"), "Paint is the bake brush while it paints");
-    assert!(shelf_button_disabled(&harness, "Eraser (2)"));
-    assert!(shelf_button_disabled(&harness, "Polygon fill (4)"));
+    assert!(!shelf_button_disabled(&harness, "Paint"), "Paint is the bake brush while it paints");
+    assert!(shelf_button_disabled(&harness, "Eraser"));
+    assert!(shelf_button_disabled(&harness, "Polygon fill"));
 }
 
 #[test]
@@ -167,7 +177,7 @@ fn nothing_selected_asks_for_a_layer() {
     harness.run_steps(4);
 
     assert!(shows_text(&harness, "Select a layer to paint on"));
-    assert!(shelf_button_disabled(&harness, "Geometry mask (8)"));
+    assert!(shelf_button_disabled(&harness, "Geometry mask"));
 }
 
 #[test]
@@ -176,15 +186,15 @@ fn baking_keeps_three_greyed_tools_and_rendering_none() {
     harness.state_mut().ui.mode = Mode::Baking;
     harness.run_steps(4);
 
-    for label in ["Paint (1)", "Eraser (2)", "Polygon fill (4)"] {
+    for label in ["Paint", "Eraser", "Polygon fill"] {
         assert!(shelf_button_disabled(&harness, label), "{label}");
     }
-    assert!(harness.query_by_label("Path (7)").is_none());
+    assert!(!shelf_shows(&harness, "Path"));
 
     harness.state_mut().ui.mode = Mode::Rendering;
     harness.run_steps(4);
 
-    assert!(harness.query_by_label("Paint (1)").is_none());
+    assert!(!shelf_shows(&harness, "Paint"));
 }
 
 #[test]
@@ -230,8 +240,8 @@ fn clone_and_smudge_are_offered_for_a_layer_mask() {
     session.tool.tool = Tool::Smudge;
     harness.run_steps(4);
 
-    assert!(!shelf_button_disabled(&harness, "Smudge (5)"));
-    assert!(!shelf_button_disabled(&harness, "Clone (6)"));
-    assert!(shelf_button_selected(&harness, "Smudge (5)"));
+    assert!(!shelf_button_disabled(&harness, "Smudge"));
+    assert!(!shelf_button_disabled(&harness, "Clone"));
+    assert!(shelf_button_selected(&harness, "Smudge"));
     assert!(shows_text(&harness, "Size"), "the brush controls stay in the top bar");
 }

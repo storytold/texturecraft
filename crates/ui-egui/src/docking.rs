@@ -18,7 +18,7 @@ use craft::behavior::IconId;
 use craft::behavior::dock::{Action, Column, DockEdge, DockPlacement, Group, Layout, Location, Node, PanelPlace, PanelState, Permissions, SplitSize, node_at};
 use craft::behavior::flow::Axis;
 use craft::ui::contract::{Bind, BodyCx, PastEnd, PlainData, SizeLimits, Tracked};
-use craft::ui::docking::{DockConfig, DockGrid, DockPanels, GroupAt, HidePanels, PanelKey, PanelSpec, PanelSpecs};
+use craft::ui::docking::{DockConfig, DockGrid, DockHeights, DockPanels, GroupAt, HidePanels, PanelKey, PanelSpec, PanelSpecs};
 use craft::ui::patterns::dock::DockArea;
 use craft::ui::primitives::IconSpec;
 use egui::{Margin, Rect, Ui, Vec2, vec2};
@@ -628,6 +628,8 @@ impl PanelSpecs<Panel> for DockSpecs {
             Panel::Viewport => spec.canvas(),
             // One column of tool buttons at first; a drag widens it up to one column per slot
             Panel::Tools => spec.grid(DockGrid::rail(crate::toolbar::shelf_cells())),
+            // The lists fill their flyout, so it opens at one height whatever they hold; docked they give way
+            Panel::History | Panel::Log => spec.heights(DockHeights::new(LIST_PANEL_HEIGHT).compact(PANEL_MIN_SIZE.y)),
             _ => spec,
         }
     }
@@ -736,6 +738,9 @@ const PANEL_BODY_MARGIN: Margin = Margin::symmetric(8, 4);
 
 /// Room around a panel of full-width list rows: none at the sides
 pub(crate) const LIST_PANEL_MARGIN: Margin = Margin::symmetric(0, 4);
+
+/// Height History and Log open at in a flyout, and ask for docked while their column has room
+const LIST_PANEL_HEIGHT: f32 = 400.0;
 
 /// Narrowest Properties panel and so its dock column: the 300 point design width plus the solid scroll bar; narrower, the 3D projection settings' X, Y, Z fields (the widest row) overlap
 pub const PROPERTIES_MIN_WIDTH: f32 = 310.0;

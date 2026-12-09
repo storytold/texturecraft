@@ -46,6 +46,9 @@ fn key_click(h: &mut Harness<'_, TextureCraftApp>, text: &str, modifiers: Modifi
 #[test]
 fn lines_read_source_and_message_without_a_time_stamp() {
     let h = app();
+    let list: Vec<_> = h.query_all_by_label("Log lines").map(|node| node.rect()).collect();
+    let rows: Vec<_> = h.query_all_by_label_contains("[Exporter]").map(|node| node.rect()).collect();
+    eprintln!("DIAG lines_read_source_and_message_without_a_time_stamp: Log lines {list:?}, [Exporter] rows {rows:?}");
     assert!(!crate::log_rows(&h, "[Exporter] first").is_empty());
     assert!(!crate::log_rows(&h, "[Python] third").is_empty());
     assert!(crate::log_rows(&h, "[Library agent] asset one").is_empty(), "asset lines wait under ASSETS");

@@ -106,6 +106,10 @@ fn diag_focus(harness: &Harness<'_, TextureCraftApp>, test: &str) {
     for node in harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())) {
         eprintln!("DIAG {test}: focused {:?} {:?}", node.accesskit_node().role(), node.accesskit_node().label());
     }
+    let (focused, modal) = harness.ctx.memory(|memory| (memory.focused(), memory.top_modal_layer()));
+    let popup = egui::Popup::is_any_open(&harness.ctx);
+    let canvas = craft::ui::runtime::focus::document_focused(&harness.ctx);
+    eprintln!("DIAG {test}: egui focus {focused:?}, top modal {modal:?}, popup open {popup}, document focused {canvas}, flyout {:?}", harness.state().ui.flyout);
 }
 
 /// Whether the shell hides the editor's chrome (Tab)
