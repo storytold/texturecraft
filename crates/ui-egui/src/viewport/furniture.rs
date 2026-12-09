@@ -148,6 +148,12 @@ impl ViewFurniture {
             let columns = self.columns(inner.width(), &on_line, sizes);
             let height = columns.iter().map(|&(member, _)| sizes[member].y).fold(0.0, f32::max);
             if height <= 0.0 || offset + height > remaining {
+                if height > 0.0 {
+                    eprintln!(
+                        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: {edge:?} line {line} not shown: height {height} offset {offset} remaining {remaining} inner {inner:?} widths {:?}",
+                        on_line.iter().map(|&member| sizes[member].x).collect::<Vec<_>>()
+                    );
+                }
                 continue;
             }
             for (member, x) in columns {

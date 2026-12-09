@@ -50,6 +50,11 @@ fn control_disabled(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool
     harness.get(control(label)).accesskit_node().is_disabled()
 }
 
+/// Whether a greyed control gives `reason` as why it is greyed: its description, which its tooltip shows
+fn greyed_because(harness: &Harness<'_, TextureCraftApp>, reason: &'static str) -> bool {
+    harness.query_all(by().predicate(move |node| node.description().as_deref() == Some(reason))).next().is_some()
+}
+
 /// Click a checkbox by its name
 fn click_checkbox(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
     harness.get_by_role_and_label(Role::CheckBox, name).click();
@@ -308,6 +313,12 @@ fn bake_texture_sets_list_uv_tiles_and_their_resolutions() {
         .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect(), node.accesskit_node().toggled()))
         .collect();
     eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: boxes {boxes:?}");
+    let (x, y) = (f64::from(cell.rect().center().x), f64::from(cell.rect().center().y));
+    let under: Vec<_> = harness
+        .query_all(by().predicate(move |node| node.bounding_box().is_some_and(|rect| rect.x0 <= x && x <= rect.x1 && rect.y0 <= y && y <= rect.y1)))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
+        .collect();
+    eprintln!("DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: nodes under the press {under:?}");
     click_checkbox(&mut harness, "Include UV tile 1002 in bake");
     eprintln!(
         "DIAG bake_texture_sets_list_uv_tiles_and_their_resolutions: after click excluded {:?} toggled {:?}",
@@ -484,7 +495,7 @@ fn curvature_controls_follow_the_method_and_grey_out_by_their_switches() {
 
     assert_eq!(curvature(&harness).method, CurvatureMethod::NormalMap);
     assert!(harness.query_by_label("Sampling Radius").is_none());
-    harness.get_by_label("Details");
+    harness.get(control("Details"));
 
     assert!(!control_disabled(&harness, "Seams Intensity"));
     click(&mut harness, "Enable Seams");
@@ -502,24 +513,24 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     for needs_high in ["Match", "Max Frontal Distance", "Edge Protection"] {
         assert!(control_disabled(&harness, needs_high), "{needs_high} is greyed");
     }
-    harness.get_by_label("The cage applies once a high poly mesh is loaded.");
-    harness.get_by_label("Skew Correction applies once a high poly mesh is loaded.");
+    assert!(greyed_because(&harness, "The cage applies once a high poly mesh is loaded."));
+    assert!(greyed_because(&harness, "Skew Correction applies once a high poly mesh is loaded."));
 
     harness.state_mut().session.add_high_poly_bytes("High.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()).unwrap();
     harness.run_steps(3);
 
     assert!(!control_disabled(&harness, "Max Frontal Distance"));
-    assert!(harness.query_by_label("The cage applies once a high poly mesh is loaded.").is_none());
+    assert!(!greyed_because(&harness, "The cage applies once a high poly mesh is loaded."));
     harness.get_by_role_and_label(Role::Button, "Reset Skew Correction");
     harness.state_mut().session.doc.project.texture_sets[0].bake.cage.average_normals = false;
     harness.run_steps(3);
 
     assert!(control_disabled(&harness, "Edge Protection"), "the section shows greyed");
-    harness.get_by_label("Skew Correction needs Average Normals turned on in the cage settings.");
+    assert!(greyed_because(&harness, "Skew Correction needs Average Normals turned on in the cage settings."));
     harness.state_mut().session.doc.project.texture_sets[0].bake.high_poly.use_low_as_high = true;
     harness.run_steps(3);
-    harness.get_by_label("Skew Correction is not available while the low poly mesh is used as the high poly mesh.");
-    harness.get_by_label("The cage is not used while the low poly mesh is used as the high poly mesh.");
+    assert!(greyed_because(&harness, "Skew Correction is not available while the low poly mesh is used as the high poly mesh."));
+    assert!(greyed_because(&harness, "The cage is not used while the low poly mesh is used as the high poly mesh."));
     assert!(harness.get(by().label_contains("Paint Cage")).accesskit_node().is_disabled(), "the low poly as its own high poly has no cage to paint");
     let settings = &mut harness.state_mut().session.doc.project.texture_sets[0].bake;
     (settings.cage.average_normals, settings.high_poly.use_low_as_high) = (true, false);
@@ -540,7 +551,7 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
         harness.get_by_role_and_label(Role::CheckBox, "Matching Error").accesskit_node().is_disabled(),
         "greyed with the automatic cage, as in the reference"
     );
-    harness.get_by_label("Skew Correction needs a distance-based cage: the automatic cage is fitted to the high poly as it is.");
+    assert!(greyed_because(&harness, "Skew Correction needs a distance-based cage: the automatic cage is fitted to the high poly as it is."));
 
     click(&mut harness, "Cage Type");
     click(&mut harness, "Custom File");
@@ -549,7 +560,7 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     harness.get_by_label("Cage Scene");
     assert!(harness.query_by_label("Max Frontal Distance").is_none());
     assert!(control_disabled(&harness, "Edge Protection"), "the section shows greyed");
-    harness.get_by_label("Skew Correction needs a distance-based cage: a custom cage file sets the ray directions itself.");
+    assert!(greyed_because(&harness, "Skew Correction needs a distance-based cage: a custom cage file sets the ray directions itself."));
     harness.get_by_label("Load Cage");
 }
 
@@ -598,6 +609,12 @@ fn the_view_menu_picks_the_neutral_or_the_painted_material_in_bake_mode() {
 fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {
     let mut harness = harness(None);
     assert!(!control_disabled(&harness, "Mesh"), "the eye starts off");
+    let canvases: Vec<_> = harness.query_all_by_role(Role::Canvas).map(|node| (node.accesskit_node().label(), node.rect())).collect();
+    eprintln!(
+        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: eye at {:?} card {:?} canvases {canvases:?}",
+        harness.get_by_label("Hide Baking Meshes").rect(),
+        harness.query_all_by_label("Baking Visualization").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
+    );
     harness.get_by_label("Hide Baking Meshes").click();
     harness.run_steps(3);
     let mesh: Vec<_> =

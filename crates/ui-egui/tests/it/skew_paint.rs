@@ -6,12 +6,12 @@ use egui_kittest::kittest::{Queryable, by};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
 
-/// Half the stroke's length, in points: the stroke crosses the middle of the 2D view, where the fitted texture lies
+/// Half the stroke's length, in points: the stroke crosses the middle of the view, where the 2D view fits the texture
 const STROKE_HALF: f32 = 60.0;
 
-/// A stroke across the middle of the 2D view: its start and end
-fn stroke(h: &Harness<'_, TextureCraftApp>) -> (egui::Pos2, egui::Pos2) {
-    let centre = h.get_by_role_and_label(egui::accesskit::Role::Canvas, "2D view").rect().center();
+/// A stroke across the middle of the view named `view`: its start and end
+fn stroke(h: &Harness<'_, TextureCraftApp>, view: &str) -> (egui::Pos2, egui::Pos2) {
+    let centre = h.get_by_role_and_label(egui::accesskit::Role::Canvas, view).rect().center();
     (centre - egui::vec2(STROKE_HALF, 0.0), centre + egui::vec2(STROKE_HALF, 0.0))
 }
 
@@ -37,8 +37,9 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Reset Skew Correction");
     assert!(h.state().session.doc.bake_paint.is_empty() && !h.state().ui.bake_paint_brush.on);
 
-    // Off: a drag in the view paints nothing
-    let (start, end) = stroke(&h);
+    // Off: bake mode shows only the 3D view, and a drag in it paints nothing
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Canvas, "2D view").is_none(), "the 2D view comes with the brush");
+    let (start, end) = stroke(&h, "3D view");
     h.drag_at(start);
     h.hover_at(end);
     h.drop_at(end);
@@ -54,7 +55,7 @@ fn the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map() {
 
     assert!(h.state().ui.bake_paint_brush.on);
     h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Radius");
-    let (start, end) = stroke(&h);
+    let (start, end) = stroke(&h, "2D view");
     eprintln!("DIAG the_bake_panel_has_the_bake_paint_brush_and_dragging_paints_the_map: stroke {start:?} to {end:?}");
     h.drag_at(start);
     h.run_steps(2);
