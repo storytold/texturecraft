@@ -61,7 +61,7 @@ mod tests {
             let mut ready = false;
             let mut output = context.run_ui(Default::default(), |ui| {
                 ui.set_clip_rect(egui::Rect::NOTHING);
-                ready = matches!(histograms.show(session, ui, request), Some(PanelHistogram::Levels(_)));
+                ready = matches!(histograms.show(session, None, ui, request), Some(PanelHistogram::Levels(_)));
             });
             output.textures_delta.clear();
             ready
@@ -115,7 +115,7 @@ mod tests {
         let context = egui::Context::default();
         let mut output = context.run_ui(Default::default(), |ui| {
             ui.set_clip_rect(egui::Rect::NOTHING);
-            assert!(histograms.show(&session, ui, request).is_none());
+            assert!(histograms.show(&session, None, ui, request).is_none());
         });
         output.textures_delta.clear();
 

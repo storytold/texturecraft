@@ -2,6 +2,7 @@ use super::{
     Arc, AtomicBool, HistogramInput, HistogramJob, HistogramRequest, HistogramStamp, LevelsDisplay, Ordering, OverviewSnapshot, PanelHistogram, Session, mpsc,
     schedule_count,
 };
+use texturecraft_engine::composite_device::CompositeDevice;
 
 /// The room a compare mask's source histogram takes under where it is requested: a chart wholly outside the view starts no count
 const HISTOGRAM_HEIGHT: f32 = 70.0;
@@ -119,7 +120,14 @@ impl Histograms {
         self.job = None;
     }
 
-    pub(crate) fn show(&mut self, session: &Session, ui: &mut egui::Ui, request: HistogramRequest) -> Option<&PanelHistogram> {
+    /// The counts of `request`, counted on `device` (the app's preview device) when a count starts
+    pub(crate) fn show(
+        &mut self,
+        session: &Session,
+        device: Option<Arc<dyn CompositeDevice>>,
+        ui: &mut egui::Ui,
+        request: HistogramRequest,
+    ) -> Option<&PanelHistogram> {
         let height = match request {
             HistogramRequest::Levels(..) => EDITOR_HEIGHT,
             HistogramRequest::Compare(_) => HISTOGRAM_HEIGHT,
@@ -159,7 +167,6 @@ impl Histograms {
             && !ui.input(|i| i.pointer.any_down())
             && let Some(snap) = self.next.take()
         {
-            let device = crate::preview_device::current();
             let cancel = Arc::new(AtomicBool::new(false));
             let cancelled = cancel.clone();
             let (send, result) = mpsc::channel();

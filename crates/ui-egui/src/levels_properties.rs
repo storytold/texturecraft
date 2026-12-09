@@ -83,7 +83,7 @@ pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
         }
 
         // The chart's visibility is tested where the editor is placed next, so the request comes right before it
-        let histogram = match app.histograms.show(&app.session, ui, request) {
+        let histogram = match app.histograms.show(&app.session, app.thumbs.preview_device().current(), ui, request) {
             Some(PanelHistogram::Levels(histogram)) => Some(histogram),
             _ => None,
         };
