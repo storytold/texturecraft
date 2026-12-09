@@ -185,7 +185,7 @@ fn show_views(
     let mut at = given.clone();
     let bind = if movable { Bind::bound(&mut at) } else { Bind::given(given.clone()) };
 
-    let _ = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_mark(ActiveMark::None).pane_press(PanePress::Interact).show_panes(
+    let shown = SplitViews::new(tr(VIEWS_NAME), arrangement, bind).count(count).active_mark(ActiveMark::None).pane_press(PanePress::Interact).show_panes(
         ui,
         |ui, cx, pane| {
             if let Some(&view) = order.get(pane.index) {
@@ -195,6 +195,16 @@ fn show_views(
             }
         },
     );
+    if swapped && movable && ui.input(|input| input.pointer.primary_down() || input.pointer.any_released()) {
+        eprintln!(
+            "DIAG f4_swaps_the_views_and_both_still_work_and_the_state_is_saved: pass {} given {:?} at {:?} events {:?} pointer {:?}",
+            ui.ctx().cumulative_pass_nr(),
+            given.columns,
+            at.columns,
+            shown.output.edit.events,
+            ui.input(|input| input.pointer.latest_pos()),
+        );
+    }
 
     // A press on the divider that does not move it proposes the line where it lies, which leaves the share as it is
     if movable

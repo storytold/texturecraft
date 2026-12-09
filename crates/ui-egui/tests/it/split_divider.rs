@@ -313,7 +313,20 @@ fn f4_swaps_the_views_and_both_still_work_and_the_state_is_saved() {
         );
     };
     diag(&harness, "before the divider drag");
-    drag(&mut harness, PointerButton::Primary, pos2(divider, y), pos2(divider + 100.0, y));
+    // The steps of `drag`, with the divider read after each
+    let (from, to) = (pos2(divider, y), pos2(divider + 100.0, y));
+    harness.hover_at(from);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(2);
+    diag(&harness, &format!("pressed, captured {}", craft::ui::testing::pointer::press_captured(&harness.ctx)));
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(1);
+        diag(&harness, &format!("move {step}, captured {}", craft::ui::testing::pointer::press_captured(&harness.ctx)));
+    }
+    harness.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(3);
     diag(&harness, "after the divider drag");
     assert!((divider_x(&harness) - (divider + 100.0)).abs() < 0.5, "the divider follows the pointer");
     assert!(harness.state().viewport_rect.left() > swapped_3d.left(), "the 3D view's edge moves with it");
