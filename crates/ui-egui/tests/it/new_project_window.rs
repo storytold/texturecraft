@@ -90,7 +90,7 @@ fn create_keeps_the_mesh_buffer_for_retry_and_drops_it_after_success() {
     image::RgbaImage::new(4, 4).save(&color_map).unwrap();
     control(&mut h, "ui.pbr.open", json!({"files": [color_map]}));
     h.run_steps(3);
-    assert!(h.query_by_label("Import PBR Textures").is_some(), "the PBR import is open");
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, "Import PBR Textures").next().is_some(), "the PBR import is open");
 
     // The PBR import is modal over New Project, so Create is answered through the dialog's listed id.
     let id = new_project_dialog(&mut h).unwrap()["id"].clone();

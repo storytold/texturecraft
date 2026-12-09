@@ -250,10 +250,10 @@ fn opening_import_resources_replaces_project_configuration() {
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.projectConfig");
     h.run_steps(3);
-    assert!(h.query_by_label("Project Configuration").is_some());
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, "Project Configuration").next().is_some());
 
     invoke(&mut h);
 
     assert!(is_open(&h));
-    assert!(h.query_by_label("Project Configuration").is_none());
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, "Project Configuration").next().is_none());
 }
