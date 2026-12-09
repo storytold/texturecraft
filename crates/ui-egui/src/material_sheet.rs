@@ -107,7 +107,7 @@ pub(crate) fn gray_ramp(ui: &mut Ui, label: impl Into<Label>, value: f32, range:
                 .track_face(ramp)
                 .show(ui);
             let events: Vec<_> = shown.events.iter().cloned().collect();
-            let steps = merged(&events);
+            let steps = merged(ui.ctx(), &events);
             if let Some(&(last, _)) = steps.last() {
                 edited.set(Some((last as f32, steps.iter().all(|&(_, merge)| merge))));
             }

@@ -209,7 +209,7 @@ pub(crate) fn color_bar(
     let committed = pass.events.iter().any(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. }));
     let cancelled = pass.events.iter().any(|event| matches!(event, EditEvent::Cancel { .. }));
     // A cancel back to the stored colour has nothing to undo
-    let mut result = one_step(&merged(&pass.events)).filter(|(color, _)| *color != linear || committed).map(|(color, merge)| ColorEdit {
+    let mut result = one_step(&merged(&ctx, &pass.events)).filter(|(color, _)| *color != linear || committed).map(|(color, merge)| ColorEdit {
         color,
         merge,
         end: committed || cancelled,

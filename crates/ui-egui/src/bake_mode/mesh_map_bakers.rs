@@ -172,7 +172,7 @@ fn check_all_row(ui: &mut Ui, settings: &mut BakeSettings, several_sets: bool, s
         let check = Checkbox::new(Bind::given(shown)).label(tr("Check All")).show(ui);
         let events: Vec<EditEvent<bool>> = check.events.iter().cloned().collect();
         // PLAN: assumed `crate::edit_merge::merged` (ct.A1, controls-w9)
-        for (all, merge) in crate::edit_merge::merged(&events) {
+        for (all, merge) in crate::edit_merge::merged(ui.ctx(), &events) {
             BakedMap::ALL.into_iter().for_each(|map| settings.maps.set_enabled(map, all));
             steps.push(merge);
         }
@@ -329,7 +329,7 @@ fn map_list(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSettings,
         }
     }
     // PLAN: assumed `crate::edit_merge::merged` (ct.A1, controls-w9)
-    for (edit, merge) in crate::edit_merge::merged(&toggles) {
+    for (edit, merge) in crate::edit_merge::merged(ui.ctx(), &toggles) {
         settings.maps.set_enabled(edit.key, edit.on);
         steps.push(merge);
     }

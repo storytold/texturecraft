@@ -122,7 +122,7 @@ fn curvature_detail_rows(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, detail
                 })
                 .show(ui)
         });
-        field.inner.as_ref().and_then(|out| last_edit(&out.events))
+        field.inner.as_ref().and_then(|out| last_edit(ui.ctx(), &out.events))
     };
     if let Some((mode, _)) = picked {
         app.run("effect.set", json!({"effect": id, "mode": format!("{mode:?}")}));
@@ -138,7 +138,7 @@ fn curvature_detail_rows(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, detail
                 Text::new(format!("{:.2}", *weight)).show(ui);
                 let column =
                     Slider::new(Bind::given(f64::from(*weight)), 0.0..=1.0).axis(craft::behavior::Axis::Y).label(name).id(size_column_id(id, index)).show(ui);
-                if let Some((value, merge)) = last_edit(&column.events) {
+                if let Some((value, merge)) = last_edit(ui.ctx(), &column.events) {
                     *weight = value as f32;
                     edit = edit.or(Some(merge));
                 }

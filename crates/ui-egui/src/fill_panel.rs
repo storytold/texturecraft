@@ -551,7 +551,7 @@ fn placement_rows(
             if length.is_some() && sized.edit.events.iter().count() > 0 {
                 eprintln!("DIAG changing_one_physical_size_preserves_the_other_axes_tiling: {} size events, shown {shown:?}", sized.edit.events.iter().count());
             }
-            if let Some((parts, merge)) = last_edit(&sized.edit.events) {
+            if let Some((parts, merge)) = last_edit(ui.ctx(), &sized.edit.events) {
                 let values: [f32; 2] = std::array::from_fn(|axis| match parts[axis] {
                     Mixed::Same(Some(value)) => value as f32,
                     _ => shown[axis],
@@ -640,7 +640,7 @@ fn xyz_row(ui: &mut Ui, field: Field<'_>, label: &str, values: [f32; 3], look: A
                         number = number.unit(unit);
                     }
                     let shown = number.show(ui);
-                    if let Some((Some(value), merge)) = last_edit(&shown.edit.events) {
+                    if let Some((Some(value), merge)) = last_edit(ui.ctx(), &shown.edit.events) {
                         edit = Some((axis, value as f32, merge));
                     }
                 });

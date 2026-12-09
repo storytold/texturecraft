@@ -106,7 +106,7 @@ fn display_slider(app: &mut TextureCraftApp, ui: &mut Ui, key: &str, label: &str
     let shown = field.show(ui);
     let events: Vec<_> = shown.edit.events.iter().cloned().collect();
     // `display.set` takes no merge flag
-    for (value, _merge) in crate::edit_merge::merged(&events) {
+    for (value, _merge) in crate::edit_merge::merged(ui.ctx(), &events) {
         app.run("display.set", json!({ key: value }));
     }
 }

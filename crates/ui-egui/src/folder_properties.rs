@@ -53,7 +53,7 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
                 .typed_range(f64::from(low)..=f64::from(high))
                 .unit_kind(UnitKind::Times)
                 .show(ui);
-            for (scale, merge) in merged_edits(&out.edit.events) {
+            for (scale, merge) in merged_edits(ui.ctx(), &out.edit.events) {
                 app.run("folder.contents.set", json!({"layer": folder.0, "scale": scale, "merge": merge}));
             }
 
@@ -66,7 +66,7 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
             Field::new(rotation.clone())
                 .trailing(|ui, _| {
                     let dial = AngleDial::new(Bind::given(f64::from(offset.rotation))).range(range.clone()).label(dial_name.clone()).show(ui);
-                    turned = merged_edits(&dial.events);
+                    turned = merged_edits(ui.ctx(), &dial.events);
                 })
                 .show(ui, |ui, _| {
                     // The enclosing field shows the label and names the slider by it. The rotation adds to each fill's
@@ -78,7 +78,7 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
                         .field_decimals(FieldDecimals::Fixed(0))
                         .explicit_plus()
                         .show(ui);
-                    slid = merged_edits(&out.edit.events);
+                    slid = merged_edits(ui.ctx(), &out.edit.events);
                 });
             for (rotation, merge) in turned.into_iter().chain(slid) {
                 app.run("folder.contents.set", json!({"layer": folder.0, "rotation": rotation, "merge": merge}));

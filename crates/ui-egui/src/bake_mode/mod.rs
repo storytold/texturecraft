@@ -65,8 +65,9 @@ pub(super) struct Gesture {
 
 /// The edits one pass of a settings panel's controls reported, and the rows' shared look.
 /// Every settings row goes through here, so the merge rule, the live-preview hand-off and the greyed look each live once.
-#[derive(Default)]
 pub(super) struct Edits {
+    /// Where the gestures' undo records live ([`edit_merge::merged`])
+    ctx: egui::Context,
     /// The command `merge` flag of each value step of the pass
     merges: Vec<bool>,
     gesture: Gesture,
@@ -75,6 +76,10 @@ pub(super) struct Edits {
 }
 
 impl Edits {
+    fn new(ctx: egui::Context) -> Self {
+        Edits { ctx, merges: Vec::new(), gesture: Gesture::default(), grey: None }
+    }
+
     /// Takes the value of `events` the pass ends with, noting its merge flags and gesture kinds
     pub(super) fn record<T: EditValue>(&mut self, events: &EditEvents<T>) -> Option<T> {
         let list: Vec<EditEvent<T>> = events.iter().cloned().collect();
@@ -85,7 +90,7 @@ impl Edits {
                 _ => {}
             }
         }
-        let steps = edit_merge::merged(&list);
+        let steps = edit_merge::merged(&self.ctx, &list);
         self.merges.extend(steps.iter().map(|(_, merge)| *merge));
         steps.into_iter().last().map(|(value, _)| value)
     }
@@ -303,7 +308,7 @@ fn edit_settings(
 
     // Kept across body runs, so a rerun of the pass shows and extends what the first run edited
     let mut settings = before.clone();
-    let mut edits = Edits::default();
+    let mut edits = Edits::new(ui.ctx().clone());
     let mut reset: Option<Value> = None;
 
     let mut panel = Panel::new(title);

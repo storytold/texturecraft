@@ -63,7 +63,7 @@ fn pair(
     if let Some(on) = shown_fields.link.value().copied().filter(|on| Some(*on) != linked) {
         found.link = Some(on);
     }
-    if let Some((parts, merge)) = last_edit(&shown_fields.edit.events) {
+    if let Some((parts, merge)) = last_edit(ui.ctx(), &shown_fields.edit.events) {
         let values: [f32; 2] = std::array::from_fn(|axis| match parts[axis] {
             Mixed::Same(Some(value)) => value as f32,
             _ => shown[axis],

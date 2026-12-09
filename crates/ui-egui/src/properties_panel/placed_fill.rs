@@ -179,7 +179,7 @@ fn tiling_row(app: &mut TextureCraftApp, ui: &mut Ui, tiling: [f32; 2], effect: 
     }
 
     let events: Vec<_> = shown.edit.events.iter().cloned().collect();
-    merged(&events)
+    merged(ui.ctx(), &events)
         .into_iter()
         .map(|(parts, merge)| {
             // A part the edit left blank keeps the tiling shown this pass

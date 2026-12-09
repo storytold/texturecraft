@@ -104,7 +104,7 @@ fn colors(ui: &mut Ui, edit: &mut FilterEdit<'_>, filter: &Filter, stored: &[[f3
         .show(ui);
 
     let events: Vec<_> = output.edit.events.iter().cloned().collect();
-    for (moved, merge) in merged(&events) {
+    for (moved, merge) in merged(ui.ctx(), &events) {
         let mut new_colors = stored_colors.clone();
         let mut new_places = places.clone();
         for stop in &moved.color {

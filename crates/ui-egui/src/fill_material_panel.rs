@@ -734,7 +734,7 @@ fn link_slider(ui: &mut Ui, label: String, value: f32, range: RangeInclusive<f32
         EditEvent::Commit { before, after, .. } | EditEvent::Set { before, after, .. } => !matches!(before, Mixed::Same(held) if held == after),
         _ => false,
     });
-    let values = merged(&events).into_iter().map(|(value, merge)| (if whole { json!(value.round()) } else { json!(value) }, merge)).collect();
+    let values = merged(ui.ctx(), &events).into_iter().map(|(value, merge)| (if whole { json!(value.round()) } else { json!(value) }, merge)).collect();
     LinkEdit { values, ended }
 }
 

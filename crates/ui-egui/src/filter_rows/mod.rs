@@ -126,7 +126,7 @@ fn slider(
             control = control.typed_range(typed.clone());
         }
         let shown = look(control).show(ui);
-        if let Some(found) = last_edit(&shown.edit.events) {
+        if let Some(found) = last_edit(ui.ctx(), &shown.edit.events) {
             edit = Some(found);
         }
     });
@@ -221,7 +221,7 @@ pub(crate) fn angle_in(ui: &mut Ui, label: &str, level: u8, degrees: f32, range:
     let mut turned = None;
     let field = Field::new(label.to_owned()).level(level).trailing(|ui, _| {
         let shown = AngleDial::new(Bind::given(f64::from(degrees))).range(turn.clone()).label(dial_name.clone()).show(ui);
-        if let Some(found) = last_edit(&shown.events) {
+        if let Some(found) = last_edit(ui.ctx(), &shown.events) {
             turned = Some(found);
         }
     });

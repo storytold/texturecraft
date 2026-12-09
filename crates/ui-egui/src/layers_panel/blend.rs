@@ -75,7 +75,7 @@ struct RowEdits {
 }
 
 /// Applies the pass's edits of the blend pairs; a gesture's `Begin`, `Update`s and `Commit` are one undo step.
-pub(crate) fn apply(app: &mut TextureCraftApp, edits: Vec<(LayerRowKey<LayerKey>, LayerPropertyEdit)>) {
+pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, edits: Vec<(LayerRowKey<LayerKey>, LayerPropertyEdit)>) {
     let mut rows: Vec<RowEdits> = Vec::new();
     for (key, edit) in edits {
         let at = match rows.iter().position(|row| row.key == key) {
@@ -92,12 +92,12 @@ pub(crate) fn apply(app: &mut TextureCraftApp, edits: Vec<(LayerRowKey<LayerKey>
         }
     }
     for row in rows {
-        for (value, merge) in merged(&row.modes) {
+        for (value, merge) in merged(ctx, &row.modes) {
             if let Some(mode) = BlendMode::parse(&value) {
                 send(app, &row.key, json!({"mode": format!("{mode:?}"), "merge": merge}));
             }
         }
-        for (percent, merge) in merged(&row.opacities) {
+        for (percent, merge) in merged(ctx, &row.opacities) {
             send(app, &row.key, json!({"opacity": (percent / 100.0).clamp(0.0, 1.0), "merge": merge}));
         }
     }

@@ -131,7 +131,7 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
             app.run("effect.set", json!({"effect": id, "input": input, "inputValue": 1.0 - current}));
         }
         let events: Vec<_> = edit.edit.events.iter().cloned().collect();
-        for (value, merge) in merged(&events) {
+        for (value, merge) in merged(ui.ctx(), &events) {
             app.run("effect.set", json!({"effect": id, "input": input, "inputValue": value as f32, "merge": merge}));
         }
     }

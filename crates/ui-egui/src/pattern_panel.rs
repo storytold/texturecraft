@@ -176,8 +176,8 @@ fn resolution(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pa
 }
 
 /// The edit events of `events`, each with its merge flag
-fn folded(events: &EditEvents<f64>) -> Vec<(f64, bool)> {
-    merged(&events.iter().cloned().collect::<Vec<_>>())
+fn folded(ctx: &egui::Context, events: &EditEvents<f64>) -> Vec<(f64, bool)> {
+    merged(ctx, events.iter().as_slice())
 }
 
 /// `merge` after one more edit whose own flag is `next`: one command continues a drag only when every edit of the pass does
@@ -199,7 +199,7 @@ fn slide(ui: &mut Ui, label: &'static str, value: f64, range: RangeInclusive<f64
         })
         .inner
         .unwrap_or_default();
-    folded(&events)
+    folded(ui.ctx(), &events)
 }
 
 /// A switch in a row labelled `label`; the value it was set to
@@ -297,7 +297,7 @@ fn angle(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, deg
         })
         .inner
         .unwrap_or_default();
-    for (proposed, merge) in folded(&slider).into_iter().chain(folded(&dial)) {
+    for (proposed, merge) in folded(ui.ctx(), &slider).into_iter().chain(folded(ui.ctx(), &dial)) {
         edits.set(key, json!(proposed as f32), merge);
     }
 }

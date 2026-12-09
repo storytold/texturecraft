@@ -168,7 +168,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.layers_view.commit_rename = false;
     }
     // The blend pairs' edits were collected while the rows borrowed the app
-    blend::apply(app, edits);
+    blend::apply(app, &ctx, edits);
     events::apply(app, &ctx, out.events, out.menu_anchor);
 }
 

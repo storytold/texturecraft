@@ -128,7 +128,7 @@ fn point_row(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, point: &mut [f
                 let shown = Field::new(letter).side(side).layout(FieldLayout::Inside).show(ui, |ui, _| {
                     NumberField::new(letter, Bind::given(Some(f64::from(*coordinate)))).range(0.0..=1.0).step(0.01).scrub_step(POINT_DRAG_STEP).show(ui)
                 });
-                if let Some((Some(value), merge)) = shown.inner.as_ref().and_then(|out| last_edit(&out.events)) {
+                if let Some((Some(value), merge)) = shown.inner.as_ref().and_then(|out| last_edit(ui.ctx(), &out.events)) {
                     *coordinate = (value as f32).clamp(0.0, 1.0);
                     edit = edit.or(Some(merge));
                 }
@@ -260,7 +260,7 @@ fn random_color_rows(ui: &mut Ui, shown: UvRandomColorParameters) -> KindEdit {
     let count = used.len();
     let stops = GradientStops::new(used.iter().zip(&places).map(|(color, place)| ColorStop::new(*place, Srgba::from_linear_rgb(*color))).collect());
     let output = GradientEditor::new(tr("Custom Gradient"), Bind::given(stops.clone())).rules(StopRules::new(StopRows::ColorOnly).stops(count, count)).show(ui);
-    if let Some((next, merge)) = last_edit(&output.edit.events) {
+    if let Some((next, merge)) = last_edit(ui.ctx(), &output.edit.events) {
         let mut params = json!({});
         let mut recoloured = false;
         let mut moved = places.clone();

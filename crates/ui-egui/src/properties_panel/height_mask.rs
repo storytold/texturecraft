@@ -43,7 +43,7 @@ pub(super) fn section(app: &mut TextureCraftApp, ui: &mut Ui, layer: LayerId) {
             .enabled(height_mask.enabled)
             .show(ui);
         let events: Vec<_> = contrast.edit.events.iter().cloned().collect();
-        for (value, merge) in crate::edit_merge::merged(&events) {
+        for (value, merge) in crate::edit_merge::merged(ui.ctx(), &events) {
             app.run("layer.set", json!({"layer": layer.0, "heightMask": {"contrast": value}, "merge": merge}));
         }
 
@@ -53,7 +53,7 @@ pub(super) fn section(app: &mut TextureCraftApp, ui: &mut Ui, layer: LayerId) {
             .enabled(height_mask.enabled)
             .show(ui);
         let events: Vec<_> = offset.edit.events.iter().cloned().collect();
-        for (value, merge) in crate::edit_merge::merged(&events) {
+        for (value, merge) in crate::edit_merge::merged(ui.ctx(), &events) {
             app.run("layer.set", json!({"layer": layer.0, "heightMask": {"offset": value}, "merge": merge}));
         }
     });

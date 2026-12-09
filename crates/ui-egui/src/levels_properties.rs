@@ -102,7 +102,7 @@ pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
         }
         let shown = editor.show(ui);
         let events: Vec<EditEvent<LevelValues>> = shown.edit.events.iter().cloned().collect();
-        if let Some((value, merge)) = merged(&events).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next)) {
+        if let Some((value, merge)) = merged(ui.ctx(), &events).into_iter().reduce(|(_, merge), (value, next)| (value, merge && next)) {
             edited = Levels {
                 in_low: value.in_black as f32,
                 in_high: value.in_white as f32,

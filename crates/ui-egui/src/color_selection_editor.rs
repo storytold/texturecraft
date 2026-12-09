@@ -3,7 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
-use craft::behavior::{EditEvent, EditEvents, IconId};
+use craft::behavior::{EditEvents, IconId};
 use craft::color_ui::ui::TrackRamp;
 use craft::theme::Srgba;
 use craft::ui::buttons::{Button, IconButton};
@@ -23,7 +23,6 @@ use texturecraft_engine::core::{ColorSelection, LayerId, SelectionBackground};
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
 use crate::id_color_pick::IdColorPick;
-// PLAN: assumed `crate::edit_merge::merged` (ct.A1, controls-w9): `fn merged<T: Clone + PartialEq>(&[EditEvent<T>]) -> Vec<(T, bool)>`
 use crate::edit_merge::merged;
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
@@ -74,7 +73,7 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
                     .step(0.01)
                     .track_face(TrackFace::new(ramp.clone()))
                     .show(ui);
-                output_edits = merged_edits(&out.edit.events);
+                output_edits = merged_edits(ui.ctx(), &out.edit.events);
             });
         for (output, merge) in output_edits {
             app.run("effect.set", json!({"effect": id, "output": output, "merge": merge}));
@@ -95,7 +94,7 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
             })
             .collect();
         let out = Select::new(tr("Background Color"), Bind::given(selection.background), &entries).show(ui);
-        for (picked, _) in merged_edits(&out.events) {
+        for (picked, _) in merged_edits(ui.ctx(), &out.events) {
             app.run("effect.set", json!({"effect": id, "background": picked.id()}));
         }
     });
@@ -130,15 +129,14 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
 /// A 0..=1 slider that sends `key` to `effect.set`
 fn slider(app: &mut TextureCraftApp, ui: &mut Ui, id: u64, key: &str, label: &str, value: f32) {
     let out = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), 0.0..=1.0).step(0.01).show(ui);
-    for (value, merge) in merged_edits(&out.edit.events) {
+    for (value, merge) in merged_edits(ui.ctx(), &out.edit.events) {
         app.run("effect.set", json!({"effect": id, (key): value, "merge": merge}));
     }
 }
 
 /// The values of a pass's edit events with their command `merge` flags
-pub(crate) fn merged_edits<T: Clone + PartialEq>(events: &EditEvents<T>) -> Vec<(T, bool)> {
-    let events: Vec<EditEvent<T>> = events.iter().cloned().collect();
-    merged(&events)
+pub(crate) fn merged_edits<T: craft::behavior::Value>(ctx: &egui::Context, events: &EditEvents<T>) -> Vec<(T, bool)> {
+    merged(ctx, events.iter().as_slice())
 }
 
 /// One ID color's row: its well (a press repicks it), its values and its remove part

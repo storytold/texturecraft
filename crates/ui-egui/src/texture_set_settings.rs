@@ -108,7 +108,7 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
         })
         .inner
         .unwrap_or_default();
-    for (description, merge) in merged(&description) {
+    for (description, merge) in merged(ui.ctx(), &description) {
         edits.push(Edit::Run("textureSet.settings", json!({"ts": ts, "description": description, "merge": merge})));
     }
 
@@ -200,7 +200,7 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
         })
         .inner
         .unwrap_or_default();
-    for (strength, merge) in merged(&strength) {
+    for (strength, merge) in merged(ui.ctx(), &strength) {
         edits.push(Edit::Run("textureSet.settings", json!({"ts": ts, "heightStrength": strength as f32, "merge": merge})));
     }
 
