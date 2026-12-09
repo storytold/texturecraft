@@ -66,21 +66,8 @@ fn the_notes_bake_button_turns_the_map_on_and_bakes_it_in_the_background() {
     assert!(!harness.state().session.doc.project.texture_sets[0].bake.maps.is_enabled(BakedMap::Curvature));
 
     // The notice's action, named Bake
-    let node = harness.get_by_label("Bake");
-    eprintln!(
-        "DIAG the_notes_bake_button_turns_the_map_on_and_bakes_it_in_the_background: pass {} node {:?} rect {:?} disabled {}",
-        harness.ctx.cumulative_pass_nr(),
-        node.accesskit_node().role(),
-        node.rect(),
-        node.accesskit_node().is_disabled()
-    );
-    node.click();
+    harness.get_by_label("Bake").click();
     harness.run_steps(1);
-    eprintln!(
-        "DIAG the_notes_bake_button_turns_the_map_on_and_bakes_it_in_the_background: after one step on {} running {}",
-        harness.state().session.doc.project.texture_sets[0].bake.maps.is_enabled(BakedMap::Curvature),
-        harness.state().bake.is_some()
-    );
 
     assert!(harness.state().session.doc.project.texture_sets[0].bake.maps.is_enabled(BakedMap::Curvature), "turned on");
     assert!(harness.state().bake.is_some(), "a background bake started");

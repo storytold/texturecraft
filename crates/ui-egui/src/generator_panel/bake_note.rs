@@ -43,11 +43,10 @@ fn note(app: &TextureCraftApp, ui: &mut Ui, (texture_set, map): (usize, BakedMap
     let checked = app.session.doc.project.texture_sets.get(texture_set).is_some_and(|set| set.bake.maps.is_enabled(map));
 
     // A bake already running leaves the action disabled, and says why
-    // PLAN: assumed `NoticeAction::{disabled_reason, tooltip}` (L-146 decision 7, chrome-w1)
-    let bake = NoticeAction::new(tr("Bake"))
-        .enabled(app.bake.is_none())
-        .disabled_reason(tr("A bake is already running"))
-        .tooltip(tr("Bake this texture set's mesh maps in the background"));
+    let mut bake = NoticeAction::new(tr("Bake")).tooltip(tr("Bake this texture set's mesh maps in the background"));
+    if app.bake.is_some() {
+        bake = bake.disabled_reason(tr("A bake is already running"));
+    }
 
     // One quiet line; the title and reasons are its tooltip and its description, so a screen reader reads them with the message
     let reasons = reasons(changes, checked);
@@ -61,14 +60,6 @@ fn note(app: &TextureCraftApp, ui: &mut Ui, (texture_set, map): (usize, BakedMap
         .description(reasons.join(" "))
         .action(bake)
         .show(ui);
-    eprintln!(
-        "DIAG the_notes_bake_button_turns_the_map_on_and_bakes_it_in_the_background: pass {} map {map:?} action {:?} rect {:?} enabled {} running {}",
-        ui.ctx().cumulative_pass_nr(),
-        shown.action,
-        shown.response.rect,
-        ui.is_enabled(),
-        app.bake.is_some()
-    );
     shown.action == Some(0)
 }
 
