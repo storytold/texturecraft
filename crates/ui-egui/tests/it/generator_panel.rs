@@ -159,10 +159,24 @@ fn restore_defaults_keeps_a_wear_generator_on_its_wear_controls() {
 
 /// The slot card that shows `value`: an image input's card, by its value or its detail line
 fn slot_reading<'a>(harness: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittest::Node<'a> {
+    diag_dropdowns(harness, "an_inherited_generators_micro_height_lists_only_anchors_below_its_owner");
     harness
         .get_all_by_role(Role::ComboBox)
         .find(|node| node.value().as_deref() == Some(value) || node.accesskit_node().description().as_deref() == Some(value))
         .expect("a slot reading it")
+}
+
+fn diag_dropdowns(harness: &Harness<'_, TextureCraftApp>, test: &str) {
+    let found: Vec<_> = harness
+        .query_all_by_label("Random")
+        .chain(harness.query_all_by_label("Empty"))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.rect()))
+        .collect();
+    let combos: Vec<_> = harness
+        .query_all_by_role(Role::ComboBox)
+        .map(|node| (node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.rect()))
+        .collect();
+    eprintln!("DIAG {test}: named Random or Empty {found:?} combo boxes {combos:?}");
 }
 
 /// How many nodes carry `label`
@@ -244,6 +258,7 @@ fn toggle(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
 
 /// Opens the dropdown named or showing `select` and picks its option `option`
 fn choose(harness: &mut Harness<'_, TextureCraftApp>, select: &str, option: &str) {
+    diag_dropdowns(harness, "rows_follow_their_switches");
     let rect = harness
         .get_all_by_role(Role::ComboBox)
         .find(|node| node.accesskit_node().label().as_deref() == Some(select) || node.value().as_deref() == Some(select))
