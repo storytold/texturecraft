@@ -174,10 +174,18 @@ fn escape_cancels_id_picking_with_a_hidden_rail_popup() {
     let (mut harness, effect) = app_with_color_selection(true);
     harness.get_by_label(PICK_COLOR).click();
     harness.run_steps(SETTLE_FRAMES);
-    let context = harness.ctx.clone();
-    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "ui.view.log");
+    // The user opens the Log from its rail icon: a press leaves the focus where Tab hides the chrome
+    crate::rail::click_rail(&mut harness, "Log");
     harness.run_steps(SETTLE_FRAMES);
-    assert!(log_flyout_shows(&harness), "the command opened the Log's flyout");
+    assert!(log_flyout_shows(&harness), "the rail icon opened the Log's flyout");
+    for node in harness.query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused())) {
+        eprintln!(
+            "DIAG escape_cancels_id_picking_with_a_hidden_rail_popup: focused {:?} {:?} picking {}",
+            node.accesskit_node().role(),
+            node.accesskit_node().label(),
+            harness.state().picking_id_color.is_some()
+        );
+    }
     harness.key_press(egui::Key::Tab);
     harness.run_steps(SETTLE_FRAMES);
 

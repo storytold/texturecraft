@@ -123,37 +123,14 @@ fn a_file_that_fails_to_read_is_reported_again_in_the_next_project() {
         std::fs::write(&path, grey_png(0.2)).unwrap();
         let name = harness.state_mut().run("resource.import", json!({"path": path.to_str().unwrap()})).unwrap()["name"].as_str().unwrap().to_string();
         std::fs::remove_dir_all(&folder).unwrap();
-        // Let the earlier project's cards expire so only this project's card is read
-        for _ in 0..3000 {
-            if super::notices(&harness).is_empty() {
-                break;
-            }
-            harness.run_steps(1);
-        }
-        if !super::notices(&harness).is_empty() {
-            let texts: Vec<String> = super::notices(&harness).into_iter().map(|(text, _)| text).collect();
-            let regions: Vec<_> = harness
-                .query_all(
-                    egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|label| texts.iter().any(|text| label.contains(text.as_str())))),
-                )
-                .map(|node| {
-                    let node = node.accesskit_node();
-                    (node.role(), node.bounding_box(), node.is_hidden())
-                })
-                .collect();
-            eprintln!(
-                "DIAG a_file_that_fails_to_read_is_reported_again_in_the_next_project: project {project} notices {:?} nodes {regions:?} popup open {} time {}",
-                super::notices(&harness),
-                egui::Popup::is_any_open(&harness.ctx),
-                harness.ctx.input(|input| input.time)
-            );
-        }
-        assert!(super::notices(&harness).is_empty(), "the earlier cards expired");
 
         pass_a_minute(&mut harness);
 
+        // An error card stays until the user dismisses it, so the earlier projects' cards still show: this project's
+        // card is the one that names its own file
         let prefix = format!("{name}:");
-        reported.push(super::notices(&harness).iter().filter(|(text, error)| *error && text.starts_with(&prefix)).count());
+        let file = path.to_string_lossy().into_owned();
+        reported.push(super::notices(&harness).iter().filter(|(text, error)| *error && text.starts_with(&prefix) && text.contains(&file)).count());
     }
 
     assert_eq!(reported, [1; 3], "each project says once that its file can't be read");

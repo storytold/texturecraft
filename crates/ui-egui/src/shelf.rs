@@ -371,6 +371,21 @@ fn tip(ui: &mut Ui, app: &TextureCraftApp, entries: &[(ShelfEntry, Option<usize>
         let points = if on_the_orb(&preview) { BIG_PREVIEW_SIZE.min(MAX_PREVIEW_SIZE_PX as f32 / ctx.pixels_per_point()) } else { BIG_PREVIEW_SIZE };
         app.thumbs.texture(&ctx, &AppThumbKey::hover(preview), points, Priority(Priority::VISIBLE.0 + BIG_PREVIEW_PRIORITY_BOOST))
     });
+    thread_local! {
+        static DIAG_TIPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let shown = DIAG_TIPS.with(|count| {
+        count.set(count.get() + 1);
+        count.get()
+    });
+    if shown <= 3 || shown % 200 == 0 || texture.is_some() && shown < 400 {
+        eprintln!(
+            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: tip {shown} for {} preview {} texture {:?}",
+            entry.label(),
+            entry.preview(&app.session).is_some(),
+            texture
+        );
+    }
     ui.set_max_width(BIG_PREVIEW_SIZE);
     ui.vertical_centered(|ui| {
         let size = vec2(BIG_PREVIEW_SIZE, BIG_PREVIEW_SIZE);
