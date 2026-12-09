@@ -108,6 +108,7 @@ pub(super) fn strip(
             }
             Action::Split(showed_split) => edit.changed |= split_or_collapse(map, split, showed_split),
             Action::Invert(target) => {
+                eprintln!("DIAG invert_toggle_changes_the_saved_template: Invert ran on {target:?} of map {index}");
                 let on = inverted(map, target);
                 map.inverted.retain(|dest| !target.dests().contains(dest));
                 if !on {
@@ -329,6 +330,11 @@ fn pictures(ui: &mut Ui, shown: &SwatchCx<'_, '_>) {
 fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop>, index: usize, slots: &[(ChannelTarget, Response)]) -> bool {
     let Some(waiting) = pending.clone().filter(|waiting| waiting.map == index) else { return false };
     let Some((_, slot)) = slots.iter().find(|(target, _)| *target == waiting.target) else {
+        eprintln!(
+            "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: no slot for {:?} among {:?}",
+            waiting.target,
+            slots.iter().map(|(target, response)| (*target, response.rect)).collect::<Vec<_>>()
+        );
         *pending = None;
         return false;
     };
@@ -345,6 +351,13 @@ fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop
     let mut open = true;
     let shown = Menu::new(question).id_salt(("export_source_menu", index)).opened_by(slot, Trigger::Manual).open(Bind::bound(&mut open)).pick(ui, &entries);
     if shown.picked.is_some() || shown.closed.is_some() || !open {
+        eprintln!(
+            "DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: menu ended picked={} closed={:?} open={open} slot={:?} clip={:?}",
+            shown.picked.is_some(),
+            shown.closed,
+            slot.rect,
+            ui.clip_rect()
+        );
         *pending = None;
     }
     let Some(Some(pick)) = shown.picked else { return false };

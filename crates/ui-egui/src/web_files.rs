@@ -160,7 +160,7 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
         Ok(next) => {
             app.session.switch_to(next);
             crate::pbr_import::discard(app);
-            app.resize = None;
+            app.discard_resize();
             app.layers_view = Default::default();
             app.toast(trf("Opened {name}", &[("name", &name)]), false);
         }

@@ -400,7 +400,7 @@ fn relative_in(folder: Option<&std::path::Path>, path: &std::path::Path) -> Opti
 fn project_replaced(app: &mut TextureCraftApp) {
     // A glide still running would carry the old project's camera into the new one
     app.camera_glide = None;
-    app.resize = None;
+    app.discard_resize();
     crate::pbr_import::discard(app);
     app.layers_view = Default::default();
 }

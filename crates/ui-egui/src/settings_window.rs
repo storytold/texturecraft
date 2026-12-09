@@ -128,6 +128,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     let shown = GeneralShown::of(app, &draft.prefs, ui.ctx());
+    // Cores kept for the UI holds this machine's count at most: a preference saved on a larger machine, or an edit
+    // past the count, comes down to it
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        draft.prefs.reserved_cores = draft.prefs.reserved_cores.min(shown.cores);
+    }
     let mut host = SettingsHost {
         app: &mut *app,
         draft: &mut draft,

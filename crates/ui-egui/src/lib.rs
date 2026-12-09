@@ -830,9 +830,7 @@ impl TextureCraftApp {
                 // Pending work and thumbnail snapshots belong to the old project
                 if matches!(id, "file.open" | "file.new" | "file.close" | "project.new" | "project.sample") {
                     pbr_import::discard(self);
-                    if let Some(job) = self.resize.take() {
-                        jobs::drop_key(&self.resize_jobs, &job.project);
-                    }
+                    self.discard_resize();
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.link_imports.clear();
@@ -1323,6 +1321,14 @@ impl TextureCraftApp {
         }
     }
 
+    /// Drops the running resize with its job and any result it left in the queue, which holds the old project's
+    /// textures until it is taken.
+    pub(crate) fn discard_resize(&mut self) {
+        if let Some(job) = self.resize.take() {
+            jobs::drop_key(&self.resize_jobs, &job.project);
+        }
+    }
+
     /// Apply a finished resize (after any stroke in progress ends).
     fn poll_resize(&mut self) {
         let Some(job) = &self.resize else { return };
@@ -1330,8 +1336,7 @@ impl TextureCraftApp {
 
         // Nothing to resize without a project (a result that arrives after Close is dropped)
         if !self.session.project_open || self.session.project_id != project {
-            self.resize = None;
-            jobs::drop_key(&self.resize_jobs, &project);
+            self.discard_resize();
             return;
         }
 

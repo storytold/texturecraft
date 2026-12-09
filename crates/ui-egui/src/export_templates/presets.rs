@@ -1,6 +1,7 @@
 //! The Output templates tab's Presets column: the template list under its header tools, and the
 //! question the tab asks before deleting a template or dropping an unfinished edit.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
 
@@ -74,7 +75,9 @@ pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListActio
                 .can_rename(|name: &String| user.contains(name.as_str()))
                 .selection(Bind::bound(&mut held))
                 .natural_height(true);
-            let items = keyed(&names, |name: &String| name.clone());
+            // The row's text is where type-ahead matches and the rename editor starts
+            let session = &app.session;
+            let items = keyed(&names, |name: &String| name.clone()).with_text(|name: &String| Cow::Owned(template_label(session, name).to_owned()));
             let out = list.show_items(ui, &items, &mut |name, _| {
                 let glyph = if user.contains(name.as_str()) { "file-text" } else { "file-lock" };
                 ListRow::new(template_label(&app.session, name).to_owned()).icon(IconSpec::svg(IconId::new(glyph)))

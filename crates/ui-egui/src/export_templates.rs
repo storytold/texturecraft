@@ -238,6 +238,9 @@ fn sync_draft(app: &mut TextureCraftApp) {
         }
         Some(saved) => {
             if e.draft.as_ref().is_none_or(|d| d.name != saved.name || (d != saved && d.validate().is_ok())) {
+                if e.pending_drop.is_some() {
+                    eprintln!("DIAG a_map_dropped_on_a_channel_asks_which_of_its_channels_to_use: sync_draft reloads the draft and drops the waiting drop");
+                }
                 e.draft = Some(saved.clone());
                 e.draft_maps = (0..saved.maps.len()).map(Some).collect();
                 e.draft_base = Some(saved.clone());

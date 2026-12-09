@@ -393,7 +393,8 @@ fn a_failing_change_is_reported_as_a_toast() {
 
     assert!(notices(&h).iter().any(|(_, error)| *error), "the error shows as a toast");
     assert!(window_is_open(&h), "the window stays open");
-    assert!(h.query_by_label_contains("missing.obj").is_some(), "with the choice kept");
+    // The toast names the file too; the window shows the chosen path alone
+    assert!(h.query_by_label(&missing.display().to_string()).is_some(), "with the choice kept");
     assert_eq!(h.state().session.mesh.triangle_count(), 2, "the project keeps its mesh");
 }
 

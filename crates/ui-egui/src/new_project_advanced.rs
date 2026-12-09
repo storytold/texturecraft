@@ -542,7 +542,7 @@ fn create_project(app: &mut TextureCraftApp, new_project: &NewProject) -> bool {
             }
             app.session.switch_to(next);
             crate::pbr_import::discard(app);
-            app.resize = None;
+            app.discard_resize();
             app.layers_view = Default::default();
             app.camera_glide = None;
             true

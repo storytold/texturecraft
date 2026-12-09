@@ -79,9 +79,13 @@ fn settings_select_with_broken_draft(h: &mut Harness<'_, TextureCraftApp>) {
 
 #[test]
 fn actions_that_leave_or_delete_ask_first_and_cancel_keeps_everything() {
-    let cases: [(&str, fn(&mut Harness<'_, TextureCraftApp>)); 3] =
-        [("remove", remove), ("new-broken", new_with_broken_draft), ("select-broken", settings_select_with_broken_draft)];
-    for (case, act) in cases {
+    // (case, the action, the question's button that keeps everything)
+    let cases: [(&str, fn(&mut Harness<'_, TextureCraftApp>), &str); 3] = [
+        ("remove", remove, "Cancel"),
+        ("new-broken", new_with_broken_draft, "Keep editing"),
+        ("select-broken", settings_select_with_broken_draft, "Keep editing"),
+    ];
+    for (case, act, keep) in cases {
         let library = Library::new(&format!("ask-{case}"));
         let mut h = harness(&library);
         assert_eq!(library.files(), 2);
@@ -92,7 +96,7 @@ fn actions_that_leave_or_delete_ask_first_and_cancel_keeps_everything() {
         assert_eq!(selected(&h), "Alpha tpl", "{case}: the selection waits for the answer");
 
         // The export dialog has a Cancel too; the question's comes last
-        h.get_all_by_label("Cancel").last().unwrap().click();
+        h.get_all_by_label(keep).last().unwrap().click();
         h.run_steps(3);
 
         assert!(h.state().ui.windows.export, "{case}: the export dialog stays open");
