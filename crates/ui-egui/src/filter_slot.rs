@@ -49,28 +49,6 @@ pub(crate) fn picker(app: &mut TextureCraftApp, ui: &mut Ui, effect: u64, filter
         };
         if empty { picker } else { picker.clear_part(tr("Clear")) }
     });
-    if std::thread::current().name().is_some_and(|name| name.ends_with("picking_from_the_slot_swaps_the_filter"))
-        && (output.open || open || ui.ctx().input(|input| input.pointer.any_pressed() || input.pointer.any_released()))
-    {
-        let response = &output.edit.response;
-        eprintln!(
-            "DIAG picking_from_the_slot_swaps_the_filter: given open {open} output open {} closed_as {:?} cleared {} reset {} face id {:?} {:?} hovered {} clicked {} pointer {:?} pass {} dragged {:?} focused {:?} picked {:?} events {}",
-            output.open,
-            output.closed_as,
-            output.cleared,
-            output.reset,
-            response.id,
-            response.rect,
-            response.hovered(),
-            response.clicked(),
-            ui.ctx().input(|input| input.pointer.latest_pos()),
-            ui.ctx().cumulative_pass_nr(),
-            ui.ctx().dragged_id(),
-            ui.ctx().memory(|memory| memory.focused()),
-            output.picked,
-            output.events.len()
-        );
-    }
     if output.open {
         app.ui.filter_picker = Some(effect);
     } else if open {
