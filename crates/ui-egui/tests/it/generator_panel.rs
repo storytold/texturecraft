@@ -194,7 +194,11 @@ fn each_kind_shows_its_section_rows_and_no_earlier_ones() {
     }
 
     let (harness, _) = harness_with(json!({"generator": "worldSpaceNormals"}));
-    assert_eq!(harness.get_all_by_role_and_label(Role::ComboBox, "Linear Dodge (Add)").count(), 3, "a blending mode per axis");
+    let adding = harness
+        .get_all_by_role_and_label(Role::ComboBox, "Blending Mode")
+        .filter(|select| select.accesskit_node().value().as_deref() == Some("Linear Dodge (Add)"))
+        .count();
+    assert_eq!(adding, 3, "a blending mode per axis");
     let (harness, _) = harness_with(json!({"generator": "position", "level": 0.4}));
     assert!(count(&harness, "Level") > 0 && count(&harness, "Balance") > 0, "the earlier model keeps its level beside the section at its defaults");
 }
@@ -224,11 +228,12 @@ enum Flip {
 /// Turns the live toggle named `label`: the node that has an on or off state, not a caption of the same name
 fn toggle(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     let live = |harness: &Harness<'_, TextureCraftApp>| {
-        harness
+        let node = harness
             .query_all_by_label(label)
             .find(|node| node.accesskit_node().toggled().is_some() && !node.accesskit_node().is_disabled())
-            .expect("a live toggle")
-            .rect()
+            .expect("a live toggle");
+        // A section gated by a switch holds the gate's state; its switch ("Enable") flips it, while its title folds it
+        node.query_by_role_and_label(Role::Switch, "Enable").map_or_else(|| node.rect(), |switch| switch.rect())
     };
     let rect = live(harness);
     harness.hover_at(rect.center());

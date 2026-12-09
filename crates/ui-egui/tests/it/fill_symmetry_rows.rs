@@ -42,6 +42,13 @@ fn count_at(harness: &Harness<'_, TextureCraftApp>, count: f32) -> egui::Pos2 {
     along(track, (count - COUNT_TRACK_FEWEST) / (COUNT_TRACK_MOST - COUNT_TRACK_FEWEST))
 }
 
+/// A real pointer click on the Symmetry section's gate: the switch at the end of its caption, which the section names after what it does ("Enable")
+fn click_symmetry_switch(harness: &mut Harness<'_, TextureCraftApp>) {
+    let at = harness.get_by_role_and_label(Role::Group, "Symmetry").get_by_role_and_label(Role::Switch, "Enable").rect().center();
+    click_at(harness, at);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 #[test]
 fn the_symmetry_switch_shows_its_rows_and_each_row_changes_the_symmetry() {
     let (mut harness, layer) = app_with_fill("planar");
@@ -49,7 +56,7 @@ fn the_symmetry_switch_shows_its_rows_and_each_row_changes_the_symmetry() {
 
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Type").is_none(), "off, the section is the caption alone");
 
-    click_node(&mut harness, Role::Switch, "Symmetry");
+    click_symmetry_switch(&mut harness);
 
     assert!(symmetry(&harness, layer).on);
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Type").is_some(), "on, the settings show");
@@ -65,7 +72,7 @@ fn the_symmetry_switch_shows_its_rows_and_each_row_changes_the_symmetry() {
 
     assert!(!slider(&harness, "Axis position Y"), "the turning axis does not move along itself");
 
-    click_node(&mut harness, Role::Switch, "Symmetry");
+    click_symmetry_switch(&mut harness);
 
     assert!(!symmetry(&harness, layer).on);
     assert_eq!(symmetry(&harness, layer).kind, SymmetryKind::Radial, "switched off, the settings stay");

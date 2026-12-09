@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use craft::ui::contract::{Bind, Show};
+use craft::ui::display::{Divider, Text};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::text::TextField;
 use egui::Ui;
@@ -81,9 +82,9 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
         }
     }
     for (label, value) in shown {
-        ui.label(format!("{label} {value}"));
+        let _ = Text::new(format!("{label} {value}")).show(ui);
     }
-    ui.separator();
+    let _ = Divider::horizontal().show(ui);
 
     match &entry {
         ShelfEntry::Image(name) => {
@@ -97,13 +98,13 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
                 ran.borrow_mut().push(MenuAction::Reload);
             }
             row(ui, ran, tr("Delete"), MenuAction::Delete);
-            ui.separator();
+            let _ = Divider::horizontal().show(ui);
             row(ui, ran, tr("Export resource..."), MenuAction::Export);
         }
         ShelfEntry::SavedBrush { .. } => {
             row(ui, ran, tr("Replace with the current brush"), MenuAction::Replace);
             row(ui, ran, tr("Delete"), MenuAction::Delete);
-            ui.separator();
+            let _ = Divider::horizontal().show(ui);
             row(ui, ran, tr("Export resource..."), MenuAction::Export);
         }
         _ => {
@@ -126,7 +127,7 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
     row(ui, ran, favorite_label(app, &entry), MenuAction::Favorite);
 
     if matches!(entry, ShelfEntry::Image(_)) {
-        ui.separator();
+        let _ = Divider::horizontal().show(ui);
         row(ui, ran, tr("Add as decal (view center)"), MenuAction::AddDecal);
     }
 }
