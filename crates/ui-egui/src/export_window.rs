@@ -240,7 +240,8 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             return;
         }
 
-        Stack::new().fill_width().show(ui, |ui, _| {
+        // The body takes the dialog's room, so the LIST OF EXPORTS split area that fills it has a height
+        Stack::new().fill().show(ui, |ui, _| {
             tab_strip(app, ui, tab);
             match ExportTab::of(app.ui.export.tab) {
                 ExportTab::Templates => crate::export_templates::tab(app, ui),
