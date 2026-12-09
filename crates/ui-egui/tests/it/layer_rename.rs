@@ -41,32 +41,13 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
         .max_by(|a, b| a.width().total_cmp(&b.width()))
         .expect("the row shows its name in the name column")
         .center();
-    let (x, y) = (f64::from(at.x), f64::from(at.y));
-    let contains = |b: egui::accesskit::Rect| b.x0 <= x && x <= b.x1 && b.y0 <= y && y <= b.y1;
-    let under: Vec<_> = h.query_all_by(|n| n.bounding_box().is_some_and(&contains)).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect();
-    eprintln!("DIAG {}: under the click {under:?} row {row:?}", std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default());
-    // Each press in its own frame, as a pointer's double click arrives
-    for _ in 0..2 {
-        h.event(egui::Event::PointerMoved(at));
-        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-        h.run_steps(1);
-    }
-    h.run_steps(2);
+    super::double_click_at(h, at);
     let test = std::thread::current().name().unwrap_or_default().rsplit("::").next().unwrap_or_default().to_owned();
-    let inputs: Vec<_> =
-        h.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().value(), n.accesskit_node().is_focused(), n.rect())).collect();
-    let focused: Vec<_> = h.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect();
-    eprintln!(
-        "DIAG {test}: clicked {at:?} selected {:?} history {:?} inputs {inputs:?} focused {focused:?}",
-        h.state().session.selected_layer(),
-        h.state().session.history_labels().last()
-    );
+    let focused: Vec<_> = h.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.accesskit_node().value())).collect();
+    eprintln!("DIAG {test}: after the double click at {at:?} focused {focused:?}");
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text(text.into()));
     h.run_steps(3);
-    let inputs: Vec<_> = h.query_all_by(|n| n.role() == Role::TextInput).map(|n| (n.accesskit_node().value(), n.accesskit_node().is_focused())).collect();
-    eprintln!("DIAG {test}: typed inputs {inputs:?}");
 }
 
 #[test]

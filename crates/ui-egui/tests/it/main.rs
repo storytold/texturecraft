@@ -282,6 +282,26 @@ fn click_at(harness: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// A double click at `at`: each click's press and release in one frame and the two clicks in consecutive frames, so
+/// they fall within the double-click time. `Harness::event` would run each queued event in a frame of its own, a whole
+/// step apart, which spreads two clicks past it.
+fn double_click_at(harness: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.run_steps(1);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.run_steps(1);
+    }
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 /// Shows a panel of the dock's icon column (History, Log) in the column's flyout, as its Window ▸ Views item `view`
 /// does
 fn show_rail_panel(harness: &mut Harness<'_, TextureCraftApp>, view: &str, panel: texturecraft_ui_egui::docking::Panel) {

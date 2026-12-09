@@ -20,6 +20,9 @@ use crate::TextureCraftApp;
 use crate::color_selection_editor::merged_edits;
 use crate::i18n::{tr, trf};
 
+/// Halvings and doublings of the Scale track on each side of x1: it spans x1/4 to x4
+const SCALE_DOUBLINGS: f64 = 2.0;
+
 /// The properties of folder `folder`; every change goes through the `folder.*` commands
 pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, folder: LayerId) {
     let project = &app.session.doc.project;
@@ -43,7 +46,13 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
             }
         })
         .show(ui, |ui, _| {
-            let out = SliderField::new(tr("Scale"), Bind::given(f64::from(offset.scale)), f64::from(low)..=f64::from(high)).scale(SliderScale::Log).show(ui);
+            // The track spans SCALE_DOUBLINGS halvings and doublings about x1; typing reaches the whole range
+            let track = SCALE_DOUBLINGS.exp2().recip()..=SCALE_DOUBLINGS.exp2();
+            let out = SliderField::new(tr("Scale"), Bind::given(f64::from(offset.scale)), track)
+                .scale(SliderScale::Log)
+                .typed_range(f64::from(low)..=f64::from(high))
+                .unit_kind(UnitKind::Times)
+                .show(ui);
             for (scale, merge) in merged_edits(&out.edit.events) {
                 app.run("folder.contents.set", json!({"layer": folder.0, "scale": scale, "merge": merge}));
             }

@@ -61,8 +61,15 @@ fn a_saved_smart_mask_is_listed_with_the_smart_masks_and_applies_to_the_selected
     harness.state_mut().ui.shelf_tab = SMART_MASKS_TYPE;
     harness.run_steps(3);
     // The shelf's tile, not its picture, which carries the same name
+    let tile = harness.get_by_role_and_label(egui::accesskit::Role::ListItem, "Zebra Saved").rect();
     harness.get_by_role_and_label(egui::accesskit::Role::ListItem, "Zebra Saved").click();
     harness.run_steps(3);
+    eprintln!(
+        "DIAG a_saved_smart_mask_is_listed_with_the_smart_masks_and_applies_to_the_selected_layer: tile {tile:?} selected {:?} (target {target:?}) history {:?} toasts {:?}",
+        harness.state().session.selected_layer(),
+        harness.state().session.history_labels().iter().rev().take(2).collect::<Vec<_>>(),
+        crate::notices(&harness)
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 
     assert_ne!(before, 2, "the layer did not already have the two effects");

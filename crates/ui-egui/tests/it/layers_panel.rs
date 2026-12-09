@@ -633,7 +633,7 @@ fn the_layer_pick_list_closes_when_the_view_changes() {
 fn eyedropper_armed(h: &mut Harness<'_, TextureCraftApp>) -> bool {
     let ctx = h.ctx.clone();
     let inspect = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &Value::Null);
-    !inspect["screenPick"].is_null()
+    !inspect["result"]["screenPick"].is_null()
 }
 
 #[test]
@@ -647,10 +647,8 @@ fn r_and_a_click_leaves_an_armed_eyedropper_armed() {
     h.run_steps(1);
 
     // `bar` is the waiting colour bar's id; which bar waits does not matter here
-    let armed = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.eyedropper", &json!({"bar": 1}));
-    eprintln!("DIAG r_and_a_click_leaves_an_armed_eyedropper_armed: ui.eyedropper replied {armed}, armed now {:?}", h.state().screen_pick.armed());
+    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.eyedropper", &json!({"bar": 1}));
     h.run_steps(SETTLE_FRAMES);
-    eprintln!("DIAG r_and_a_click_leaves_an_armed_eyedropper_armed: after settle armed {:?}", h.state().screen_pick.armed());
     assert!(eyedropper_armed(&mut h), "armed before the list opens");
 
     open_pick_list(&mut h);
@@ -834,8 +832,9 @@ fn focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard() {
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
     h.run_steps(SETTLE_FRAMES);
     assert!(h.query_by_label("Toggle mask").is_some(), "Shift+F10 opens the mask thumbnail's menu");
-    let focused = |h: &Harness<'_, TextureCraftApp>| h.query_all_by(|node| node.is_focused()).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
-    eprintln!("DIAG focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard: opened, focused {:?}", focused(&h));
+    let focused = |h: &Harness<'_, TextureCraftApp>| {
+        h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
+    };
     // A menu opened from the keyboard takes the focus on its first item
     assert!(h.get_by_label("Toggle mask").is_focused(), "the menu opens with the focus on its first item");
 
@@ -846,6 +845,12 @@ fn focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard() {
     h.key_press(egui::Key::Escape);
     h.run_steps(SETTLE_FRAMES);
     assert!(h.query_by_label("Toggle mask").is_none(), "Escape dismisses the menu");
+    eprintln!(
+        "DIAG focused_mask_thumbnail_opens_and_dismisses_its_menu_from_the_keyboard: after Escape focused {:?}, egui focus {:?}, thumbnail {:?}",
+        focused(&h),
+        h.ctx.memory(|memory| memory.focused()),
+        h.query_all_by_label(&thumbnail).map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
+    );
     assert!(h.get_by_label(&thumbnail).is_focused(), "and the focus returns to the thumbnail");
 }
 
