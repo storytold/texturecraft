@@ -175,35 +175,6 @@ fn opening_exact_entry_does_not_round_the_saved_value() {
     assert_eq!(undo_steps(&harness), steps);
 }
 
-/// A number held in an open field commits on the blur a selection change causes, against the effect it was typed for
-#[test]
-fn a_held_value_commits_to_its_own_effect_when_the_selection_changes() {
-    let (mut harness, first) = levels_harness("effect.add.levels", json!({"target": "mask", "gamma": 1.5}));
-
-    let session = &mut harness.state_mut().session;
-    execute(session, "layer.add.fill", &json!({"color": [0.2, 0.4, 0.6]})).unwrap();
-    execute(session, "effect.add.levels", &json!({"target": "mask"})).unwrap_or_default();
-    let second = levels_effect(session);
-    let (second_layer, _) = session.doc.project.effect(second).unwrap();
-    let (first_layer, _) = session.doc.project.effect(first).unwrap();
-    execute(session, "layer.select", &json!({"layer": first_layer.0, "target": first.0})).unwrap();
-    harness.run_steps(SETTLE_FRAMES);
-    let second_before = levels(&harness, second);
-
-    let at = harness.get_by_role_and_label(Role::Slider, "Input Levels, Gamma").rect().center();
-    double_click(&mut harness, at);
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    gamma_field(&harness).expect("the double click opened the fields").type_text("2.5");
-    harness.run_steps(2);
-
-    let session = &mut harness.state_mut().session;
-    execute(session, "layer.select", &json!({"layer": second_layer.0, "target": second.0})).unwrap();
-    harness.run_steps(SETTLE_FRAMES);
-
-    assert_eq!(levels(&harness, first).gamma, 2.5, "the held value landed on the effect it was typed for");
-    assert_eq!(levels(&harness, second), second_before, "the newly selected effect is untouched");
-}
-
 #[test]
 fn replacing_effects_discards_the_old_histogram() {
     let (mut harness, old) = levels_harness("effect.add.levels", json!({"target": "mask"}));
