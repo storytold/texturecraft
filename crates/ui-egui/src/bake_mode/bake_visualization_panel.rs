@@ -5,9 +5,10 @@ use craft::color_ui::ui::{ColorPopover, ColorPopoverKind, PickedColor, ScreenPic
 use craft::theme::Srgba;
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, BodyCx, Entry, FieldLayout, Props as _, Show, ShowContainer, Sizing};
+use craft::ui::contract::{Bind, BodyCx, Entry, FieldLayout, LeastWidth, Props as _, Show, ShowContainer, Sizing};
 use craft::ui::form::{Field, FieldDecimals, Help, SliderField};
 use craft::ui::layout::Placed;
+use craft::ui::layout_components::Stack;
 use craft::ui::pickers::Select;
 use craft::ui::sections::{Panel, Section};
 use egui::Ui;
@@ -141,7 +142,9 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         model: app.picker_model,
     };
     let body = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
-        let arm = card_body(ui, &mut toggles, &mut sections, inputs);
+        // A column of settings as wide as a dock column, as the reference's card kept one width: its rows fill the
+        // width they are given, so without it the card would measure as the whole view and the corner would drop it
+        let arm = Stack::new().width(LeastWidth::DockColumn).show(ui, |ui, _| card_body(ui, &mut toggles, &mut sections, inputs)).inner.flatten();
         let edit = CardEdit {
             toggles: (toggles != app.ui.bake_visualization).then_some(toggles),
             sections: (sections != app.ui.bake_card).then(|| sections.clone()),
@@ -149,8 +152,8 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         };
         (edit.toggles.is_some() || edit.sections.is_some() || edit.arm.is_some()).then_some(edit)
     };
-    // As wide and tall as its content: a filling panel would measure as the whole view and the corner would drop it;
-    // where the view is shorter than the card, the furniture gives it the room left and it scrolls there
+    // As wide and tall as its content; where the view is shorter than the card, the furniture gives it the room left
+    // and it scrolls there
     let panel = Panel::new(tr("Baking Visualization")).framed().sizing(Sizing::Content);
     Some(Placed::container_with_output("bake_card", panel, body, out))
 }
