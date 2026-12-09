@@ -684,12 +684,8 @@ const SPHERE_SEGMENTS: usize = 28;
 /// Exposure applied to a drawn sphere's shading before tone mapping
 const SPHERE_EXPOSURE: f32 = 1.4;
 
-/// A small shaded sphere drawn with a vertex-colored mesh (layer thumbnails, previews)
-pub fn paint_sphere(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3]) {
-    paint_material_sphere(painter, center, radius, base, SPHERE_DEFAULT_METALLIC, SPHERE_DEFAULT_ROUGHNESS);
-}
-
-/// [`paint_sphere`] with the material's `metallic` and `roughness` (0..1)
+/// A small shaded sphere of `base` color with the material's `metallic` and `roughness` (0..1), drawn with a
+/// vertex-colored mesh
 pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3], metallic: f32, roughness: f32) {
     let color = |dx: f32, dy: f32| {
         let distance_squared = (dx * dx + dy * dy).min(1.0);

@@ -9,9 +9,8 @@
 use craft::behavior::Wheel;
 use craft::ui::canvas::{CanvasSpace, ToolContext, ToolPointer};
 use craft::ui::canvas_controls::CanvasControlWords;
-use craft::ui::canvas_controls::brush::{BrushDimensions, BrushLevel, BrushResizeOptions, ResizeAxes, ResizeChords, TipFalloff};
-use craft::ui::contract::Show as _;
-use egui::{Pos2, Rect, Ui};
+use craft::ui::canvas_controls::brush::{BrushDimensions, BrushLevel, BrushResizeOptions, ResizeAxes, ResizeChords};
+use egui::{Pos2, Rect};
 use texturecraft_engine::brush_ranges::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 use texturecraft_engine::geom::glam::Vec3;
 
@@ -109,17 +108,6 @@ pub(crate) fn readout(app: &TextureCraftApp, cx: &mut ToolContext<'_>) {
     let rows = app.viewport_tool.resize.readout_rows(&cx.units(), &cx.words::<CanvasControlWords>());
     if !rows.is_empty() {
         cx.hud(rows);
-    }
-}
-
-/// The 2D view's preview of a resize: the tip's falloff at the current diameter and hardness, centred on the press.
-/// The 3D view draws the outline on the model instead (`brush_cursor::paint`).
-// PLAN: view_2d (viewport-w10) calls this with its canvas space beside `brush_cursor::clone_marker`.
-pub(crate) fn preview(app: &TextureCraftApp, ui: &mut Ui, space: &CanvasSpace) {
-    let Some(dimensions) = app.viewport_tool.resize.dimensions() else { return };
-    let falloff = TipFalloff::from_hardness(dimensions.diameter / 2.0, f64::from(app.session.tool.brush.hardness));
-    if let Some(preview) = app.viewport_tool.resize.preview(&falloff) {
-        let _ = preview.show_at(ui, space.view.rect);
     }
 }
 

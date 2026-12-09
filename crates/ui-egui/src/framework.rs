@@ -8,8 +8,8 @@
 //! overrides and the command states, and takes the app-scope commands the runtime fired (keys, menu rows, the clipboard
 //! events of every window), which `menus::run_fired` runs in the same frame. The 3D and 2D views are framework canvases:
 //! with nothing or a view focused the window's shortcuts run ([`widget_has_keyboard`]), and a bare Tab toggles the
-//! window's panels where the Show or Hide Panels command keeps its Tab binding. The window's Escape is read with
-//! [`escape_pressed`] and taken with [`take_window_cancel`], its plain Enter taken with [`take_window_submit`].
+//! window's panels where the Show or Hide Panels command keeps its Tab binding. The window's Escape is taken with
+//! [`take_window_cancel`].
 
 use std::sync::Arc;
 
@@ -138,36 +138,14 @@ pub(crate) fn widget_has_keyboard(ctx: &egui::Context) -> bool {
     focused_widget(ctx).is_some()
 }
 
-/// Whether Escape was pressed in this pass: from egui while one of TextureCraft's own widgets or popups has the
-/// keyboard, otherwise the window's cancel, which the runtime routes to no component. Leaves it for later readers.
-pub(crate) fn escape_pressed(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.key_pressed(egui::Key::Escape)) || window_cancel(ctx, false)
-}
-
 /// Takes the window's cancel (an Escape while nothing has framework focus) when it is there: no later reader sees it.
 pub(crate) fn take_window_cancel(ctx: &egui::Context) -> bool {
-    window_cancel(ctx, true)
-}
-
-/// Takes the window's submit (a plain Enter while nothing has framework focus) when it is there: no later reader sees
-/// it.
-pub(crate) fn take_window_submit(ctx: &egui::Context) -> bool {
-    window_intent(ctx, Intent::Submit, true)
-}
-
-/// Whether the window's cancel is there and untaken; `take` takes it.
-fn window_cancel(ctx: &egui::Context, take: bool) -> bool {
-    window_intent(ctx, Intent::Cancel, take)
-}
-
-/// Whether the window's `intent` is there and untaken; `take` takes it.
-fn window_intent(ctx: &egui::Context, intent: Intent, take: bool) -> bool {
-    let mut pending = false;
+    let mut taken = false;
     with_window_intents(ctx, false, |intents| {
-        pending = if take { intents.take(intent.clone()) } else { intents.untaken(&intent) };
-        take && pending
+        taken = intents.take(Intent::Cancel);
+        taken
     });
-    pending
+    taken
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

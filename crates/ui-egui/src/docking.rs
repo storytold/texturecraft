@@ -373,9 +373,6 @@ fn with_missing_columns(workspace: Workspace) -> Workspace {
 // ---------------------------------------------------------------------------------------------
 // The live dock
 
-/// Height of a panel group's tab strip, in points
-pub(crate) const TAB_HEIGHT: f32 = 30.0;
-
 /// Width of the bake layout's texture set and mesh map bakers column in points: the reference's scaled to our larger font
 const BAKERS_COLUMN_WIDTH: f32 = 232.0;
 /// Width of the bake layout's common and mesh map settings column, in points: both tab names fit beside the ×
@@ -506,15 +503,6 @@ impl Dock {
             Ok(()) => log::warn!("panel {p:?} was not opened: it would break the viewport's rules"),
             Err(error) => log::warn!("panel {p:?} was not opened: {error}"),
         }
-    }
-
-    /// Open the closed `panel` as a floating window at `rect`
-    pub(crate) fn float_at(&mut self, panel: Panel, rect: Rect) {
-        let mut hidden = self.workspace.hidden().to_vec();
-        hidden.retain(|(hidden_panel, _)| *hidden_panel != panel);
-        hidden.push((panel, floating_location(rect)));
-        self.workspace = Workspace::from_parts(self.workspace.layout().clone(), hidden, self.workspace.floated().to_vec());
-        self.focus(panel);
     }
 
     /// One change from the dock area's gestures. A change that is rejected leaves the layout as
@@ -660,9 +648,6 @@ fn refresh_specs(app: &mut TextureCraftApp) {
 
 // ---------------------------------------------------------------------------------------------
 // Drawing
-
-/// From a panel's left edge to its contents' text (an empty panel's note)
-pub(crate) const HEADER_TITLE_LEFT: f32 = 12.0;
 
 /// Draw the dock (viewport and panels) into `ui`. While the shell hides its chrome (`chrome_hidden`) the dock shows the
 /// viewport alone: it stays the same view in the same dock, so it keeps its focus and state across Hide UI.

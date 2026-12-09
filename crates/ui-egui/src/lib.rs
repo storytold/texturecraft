@@ -573,20 +573,9 @@ pub(crate) fn start_ui(saved: Option<UiState>, session: &mut Session) -> UiState
     }
 }
 
-fn uses_wayland(ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<bool>(egui::Id::unique("wayland_window")).unwrap_or(false))
-}
-
 impl TextureCraftApp {
     /// The app around `session`, with the saved UI state (or defaults in the OS language) and the GPU viewport.
     pub fn new(cc: &eframe::CreationContext<'_>, mut session: Session) -> TextureCraftApp {
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            let uses_wayland = raw_window_handle::HasWindowHandle::window_handle(cc)
-                .is_ok_and(|window| matches!(window.as_raw(), raw_window_handle::RawWindowHandle::Wayland(_)));
-            cc.egui_ctx.data_mut(|data| data.insert_temp(egui::Id::unique("wayland_window"), uses_wayland));
-        }
-
         let installed_fonts = fonts::install_fonts(&cc.egui_ctx, i18n::current().code);
         // The rail's Export, Log and History icons draw from the app's own set, registered before the first pass
         craft::ui::primitives::register_app_icons(&app_icons::ICONS);

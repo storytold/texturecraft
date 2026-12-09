@@ -19,7 +19,6 @@ use craft::ui::contract::{Bind, BodyCx, Props as _, Show as _, ShowContainer as 
 use craft::ui::display::{Progress, Shade, Text};
 use craft::ui::form::Field;
 use craft::ui::layout::Placed;
-use craft::ui::primitives::{Draw, HAlign, PaintShape, TextRun};
 // PLAN: assumed `pass_elapsed(ctx: &egui::Context) -> f64` (seconds since the viewport's previous pass, 0 on a frame's later passes), from controls-w4's ui-contract runtime/frame.rs
 use craft::ui::runtime::frame::pass_elapsed;
 // PLAN: assumed path of `SurfaceKind`
@@ -27,7 +26,7 @@ use craft::ui::sections::GroupBox;
 use craft::ui::style::SurfaceKind;
 use craft::ui::text::NumberField;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
-use egui::{Color32, ColorImage, CornerRadius, Rect, TextureHandle, TextureOptions, Ui};
+use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui};
 use texturecraft_engine::compose::{Composite, ImageRes};
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::{Bvh, Mesh, OrbitCamera};
@@ -668,18 +667,6 @@ pub(crate) fn paint(frame: &RenderFrame, rect: Rect) -> Vec<egui::Shape> {
         shapes.push(egui_wgpu::Callback::new_paint_callback(rect, TraceCallback::clone(callback)).into());
     }
     shapes
-}
-
-/// Paints the "Starting render..." placeholder over `rect` while `frame` has no texture to show, and nothing
-/// otherwise. The 3D body calls it through the canvas's overlay painter.
-pub(crate) fn placeholder(frame: &RenderFrame, draw: &Draw<'_>, rect: Rect) {
-    let (RenderFrame::Gpu { texture, .. } | RenderFrame::Texture { texture }) = frame;
-    if texture.is_some() {
-        return;
-    }
-
-    draw.fill(&PaintShape::Rect(rect, CornerRadius::ZERO), draw.role(|colors| colors.surface.canvas));
-    draw.text(rect, &TextRun::new(tr("Starting render...")).align(HAlign::Center));
 }
 
 /// What a GPU pass shows: the texture, and the callback that traces when the pass adds samples.

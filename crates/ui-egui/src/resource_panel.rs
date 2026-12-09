@@ -1,20 +1,6 @@
-//! What the generator and pattern panels share: the resolution factor's label and the output size readout
+//! The output size readout of a resolution
 
 use texturecraft_engine::core::{OutputResolution, TextureSet};
-
-use crate::i18n::tr;
-
-/// The most powers of two a resolution factor scales by, either way
-const LARGEST_FACTOR_STEPS: u8 = OutputResolution::FACTORS.end().unsigned_abs();
-
-/// "Same as context", or the fraction or multiple a resolution factor stands for
-pub(crate) fn factor_label(factor: i8) -> String {
-    match factor {
-        0 => tr("Same as context").to_string(),
-        negative if negative < 0 => format!("1/{}", 1u32 << negative.unsigned_abs().min(LARGEST_FACTOR_STEPS)),
-        positive => format!("×{}", 1u32 << positive.unsigned_abs().min(LARGEST_FACTOR_STEPS)),
-    }
-}
 
 /// The output size `resolution` gives in `texture_set`: one size, or the smallest and largest when its UV tiles differ
 pub(crate) fn output_size_label(resolution: &OutputResolution, texture_set: &TextureSet) -> String {

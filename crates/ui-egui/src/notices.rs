@@ -42,14 +42,6 @@ impl ToastAction {
         }
     }
 
-    /// What the button acts on, in words (English): the translation sweep's key beside the label.
-    pub(crate) fn accessible_name(self) -> &'static str {
-        match self {
-            ToastAction::UpdateResources { .. } => "Update resources",
-            ToastAction::OpenLog => "Open Log",
-        }
-    }
-
     /// Does what the button says.
     pub(crate) fn run(self, app: &mut TextureCraftApp) {
         match self {
