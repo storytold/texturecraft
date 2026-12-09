@@ -1,7 +1,7 @@
 //! The History and Log lists fill their panel instead of stopping at a fixed height
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::{Dock, Panel};
@@ -12,9 +12,6 @@ const OLD_LOG_HEIGHT: f32 = 300.0;
 
 /// Leaves the left column (where the panel is docked) between 700 and 800 points tall
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 860.0);
-
-/// Right of the left column (11.5% of the window, about 184 points) and left of every other panel's scroll bar
-const LEFT_COLUMN_MAX_X: f32 = 300.0;
 
 /// Enough rows to overflow the tallest panel
 const ROWS: usize = 80;
@@ -35,9 +32,15 @@ fn dock_in_left_column(harness: &mut Harness<'_, TextureCraftApp>, panel: &str) 
     harness.state_mut().ui.dock = Dock::from_value(serde_json::from_str(&swapped).unwrap());
 }
 
-/// The height of the named list: the tallest node of that name in the left column (a panel tab of the same name is shorter)
+/// The height of the named list: the tallest node of that name in the left column, left of the canvas (a panel tab of
+/// the same name is shorter)
 fn list_height(harness: &Harness<'_, TextureCraftApp>, list: &str) -> f32 {
-    let height = harness.get_all_by_label(list).filter(|node| node.rect().right() < LEFT_COLUMN_MAX_X).map(|node| node.rect().height()).fold(0.0, f32::max);
+    let canvas = harness.state().viewport_rect;
+    let test = std::thread::current().name().and_then(|name| name.rsplit("::").next()).unwrap_or_default().to_owned();
+    for node in harness.get_all_by_label(list) {
+        eprintln!("DIAG {test}: {:?} {:?} canvas {canvas:?}", node.accesskit_node().role(), node.rect());
+    }
+    let height = harness.get_all_by_label(list).filter(|node| node.rect().right() <= canvas.left()).map(|node| node.rect().height()).fold(0.0, f32::max);
     assert!(height > 0.0, "the list must be in the left column");
 
     height

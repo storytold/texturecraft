@@ -15,8 +15,8 @@ fn history_harness(session: Session) -> Harness<'static, TextureCraftApp> {
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|context| TextureCraftApp::new(context, session));
-    harness.state_mut().ui.dock.focus(Panel::History);
     harness.run_steps(4);
+    crate::show_rail_panel(&mut harness, "ui.view.history", Panel::History);
     harness
 }
 

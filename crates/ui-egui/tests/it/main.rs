@@ -250,6 +250,21 @@ fn click_at(harness: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// Shows a panel of the dock's icon column (History, Log) in the column's flyout, as its Window ▸ Views item `view`
+/// does
+fn show_rail_panel(harness: &mut Harness<'_, TextureCraftApp>, view: &str, panel: texturecraft_ui_egui::docking::Panel) {
+    let ctx = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, view);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().ui.flyout, Some(panel), "{view} shows its panel in the flyout");
+}
+
+/// The Log's rows that show `line` ("[Source] message"): a row is named by its visible line, then the level the list adds
+fn log_rows<'h>(harness: &'h Harness<'_, TextureCraftApp>, line: &str) -> Vec<egui_kittest::Node<'h>> {
+    let named = format!("{line}, ");
+    harness.query_all(egui_kittest::kittest::by().predicate(move |node| node.label().is_some_and(|label| label.starts_with(&named)))).collect()
+}
+
 /// Clicks the middle of the widget with `role` and `label` through the pointer
 fn click_widget(harness: &mut Harness<'_, TextureCraftApp>, role: egui::Role, label: &str) {
     let at = harness.get_by_role_and_label(role, label).rect().center();

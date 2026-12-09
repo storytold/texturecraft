@@ -24,14 +24,13 @@ fn app() -> Harness<'static, TextureCraftApp> {
         log.error("Library agent", "asset one");
         log.warn("Library agent", "asset two");
     }
-    h.state_mut().ui.dock.focus(Panel::Log);
     h.run_steps(5);
+    crate::show_rail_panel(&mut h, "ui.view.log", Panel::Log);
     h
 }
 
 fn line<'h>(h: &'h Harness<'_, TextureCraftApp>, text: &'h str) -> egui_kittest::Node<'h> {
-    // The status bar repeats the last message; the panel's line is the topmost one
-    h.get_all_by_label(text).min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap_or_else(|| panic!("{text}"))
+    crate::log_rows(h, text).into_iter().min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap_or_else(|| panic!("{text}"))
 }
 
 fn key_click(h: &mut Harness<'_, TextureCraftApp>, text: &str, modifiers: Modifiers) {
@@ -47,9 +46,9 @@ fn key_click(h: &mut Harness<'_, TextureCraftApp>, text: &str, modifiers: Modifi
 #[test]
 fn lines_read_source_and_message_without_a_time_stamp() {
     let h = app();
-    assert!(h.query_all_by_label("[Exporter] first").next().is_some());
-    assert!(h.query_all_by_label("[Python] third").next().is_some());
-    assert!(h.query_all_by_label("[Library agent] asset one").next().is_none(), "asset lines wait under ASSETS");
+    assert!(!crate::log_rows(&h, "[Exporter] first").is_empty());
+    assert!(!crate::log_rows(&h, "[Python] third").is_empty());
+    assert!(crate::log_rows(&h, "[Library agent] asset one").is_empty(), "asset lines wait under ASSETS");
 }
 
 #[test]
@@ -108,7 +107,8 @@ fn renderer_settings_stays_open_when_opened_in_rendering_mode() {
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.renderer");
     h.run_steps(5);
     assert!(h.state().ui.dock.is_open(Panel::Renderer));
-    assert!(h.query_by_label("Tracer").is_some());
+    // The Tracer field: a group named for its label
+    assert!(h.query_by_role_and_label(Role::Group, "Tracer").is_some());
 }
 
 #[test]

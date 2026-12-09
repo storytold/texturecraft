@@ -177,10 +177,10 @@ fn a_shortcut_stored_in_the_settings_replaces_the_default() {
 fn copy_with_a_log_line_selected_puts_its_text_on_the_clipboard() {
     let mut h = harness();
     h.state_mut().session.log.push("a line to copy".into());
-    h.state_mut().ui.dock.focus(Panel::Log);
     h.run_steps(4);
-    let line = h.get_all_by_label("[TextureCraft] a line to copy").next().unwrap().rect();
-    h.get_all_by_label("[TextureCraft] a line to copy").next().unwrap().click();
+    crate::show_rail_panel(&mut h, "ui.view.log", Panel::Log);
+    let line = crate::log_rows(&h, "[TextureCraft] a line to copy")[0].rect();
+    crate::log_rows(&h, "[TextureCraft] a line to copy")[0].click();
     h.run_steps(2);
     h.hover_at(line.center());
     h.step();
