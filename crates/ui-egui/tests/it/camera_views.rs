@@ -266,21 +266,15 @@ fn the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_
     let mut h = harness();
     assert!(!h.state().session.camera.free);
 
+    // The top bar scrolls when its members are wider than the window: bring the button into view as a user would
+    h.get_by_label("Constrained rotation").scroll_to_me();
+    h.run_steps(2);
     let button = h.get_by_label("Constrained rotation").rect();
     h.get_by_label("Constrained rotation").click();
     h.run_steps(2);
     if h.query_by_label_contains("Free rotation").is_none() {
-        use egui_kittest::kittest::NodeT as _;
-        let items: Vec<_> = h
-            .query_all_by_role(egui::accesskit::Role::MenuItem)
-            .chain(h.query_all_by_role(egui::accesskit::Role::MenuItemCheckBox))
-            .chain(h.query_all_by_role(egui::accesskit::Role::MenuItemRadio))
-            .chain(h.query_all_by_role(egui::accesskit::Role::Menu))
-            .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.accesskit_node().bounding_box()))
-            .collect();
-        let rotation = h.query_all_by_label_contains("rotation").map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>();
         eprintln!(
-            "DIAG the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_over: button at {button:?} popup open {} items {items:?} rotation nodes {rotation:?}",
+            "DIAG the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_over: button at {button:?} popup open {}",
             egui::Popup::is_any_open(&h.ctx)
         );
     }
