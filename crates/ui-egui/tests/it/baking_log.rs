@@ -263,5 +263,7 @@ fn a_matching_name_cut_short_shows_in_full_on_hover() {
     harness.run_steps(TOOLTIP_FRAMES);
 
     assert_eq!(harness.query_all_by_label(label).count(), named_before + 1, "the tooltip carries the cut-short name in full");
-    assert_eq!(harness.query_all_by_label_contains("Strap_high").count(), partner_before + 1, "and the partner's name with it");
+    // The tooltip is the cut-short cell's own (L-156d); the partner's name stays in its own cell beside it
+    assert_eq!(harness.query_all_by_label_contains("Strap_high").count(), partner_before, "the partner keeps its own cell");
+    harness.get_by_role_and_label(egui::Role::Cell, "Strap_high");
 }
