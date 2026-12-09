@@ -93,14 +93,19 @@ mod key {
     pub(super) const CACHE_BUDGET: &str = "general.cacheBudget";
     pub(super) const PREVIEW_SHADER: &str = "general.previewShader";
     pub(super) const CACHE_DIRECTORY: &str = "general.cacheDirectory";
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const DATA_FOLDER: &str = "general.dataFolder";
     pub(super) const HARDWARE_ACCELERATION: &str = "general.hardwareAcceleration";
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const WORK_THREADS: &str = "general.workThreads";
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const RESERVED_CORES: &str = "general.reservedCores";
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const SAVE_RAM: &str = "general.saveRamPercent";
     pub(super) const PROJECT_OPEN_LIMIT: &str = "general.projectOpenLimit";
     pub(super) const UNDO_STEPS: &str = "general.undoHistorySteps";
     pub(super) const RECENT_PROJECTS: &str = "general.recentProjectsLimit";
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const AUTOSAVE: &str = "general.autosaveMinutes";
 }
 

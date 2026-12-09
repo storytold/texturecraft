@@ -148,7 +148,7 @@ mod memory_storage;
 
 use craft::theme::variant::Tone;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The notices the window shows now, oldest first: each message and whether it reports a failure. Read after a step,

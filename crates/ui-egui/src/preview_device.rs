@@ -73,7 +73,8 @@ pub(crate) fn show_error(message: impl AsRef<str>) {
 #[cfg(test)]
 pub(crate) static TEST_DEVICE_LOCK: Mutex<()> = Mutex::new(());
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use std::sync::{Arc, PoisonError};
 

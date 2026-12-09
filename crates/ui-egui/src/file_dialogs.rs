@@ -213,7 +213,8 @@ fn app_settings_is_current(app: &TextureCraftApp, id: u64) -> bool {
     app.ui.windows.settings && app.ui.windows.settings_draft.as_ref().is_some_and(|draft| draft.id == id)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;

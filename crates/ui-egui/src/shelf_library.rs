@@ -101,6 +101,7 @@ fn applied<K, E>(event: CollectionEvent<K, E>) -> Option<K> {
 }
 
 /// The asset a library file stands for
+#[cfg(not(target_arch = "wasm32"))]
 fn asset_of(path: &Path, masks: bool) -> Asset {
     let location = path.display().to_string();
     if masks { Asset::SavedMask(location) } else { Asset::Library(location) }
