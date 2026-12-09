@@ -693,7 +693,7 @@ fn the_row_menu_adds_a_bitmap_to_the_clicked_layers_mask() {
     h.state_mut().ui.prefs.language = "en".into();
     let row = super::layer_row(&h, "Masked fill").rect();
     right_click(&mut h, row.center());
-    crate::click_widget(&mut h, egui::Role::Button, "Add bitmap mask");
+    crate::click_widget(&mut h, egui::Role::MenuItem, "Add bitmap mask");
     let alpha = texturecraft_engine::paint::alphas::find("round_soft").unwrap();
     let tile = h.get_by_label(&alpha.label).rect();
     crate::click_at(&mut h, tile.center());
@@ -739,7 +739,7 @@ fn the_row_menu_flattens_all_instances_of_the_clicked_layer() {
     h.run_steps(4);
     let row = super::layer_row(&h, "Masked fill").rect();
     right_click(&mut h, row.center());
-    crate::click_widget(&mut h, egui::Role::Button, "Flatten all instances");
+    crate::click_widget(&mut h, egui::Role::MenuItem, "Flatten all instances");
 
     let project = &h.state().session.doc.project;
     assert!(matches!(project.layers[&instance].kind, LayerKind::Paint), "the instance is flattened");
@@ -754,7 +754,7 @@ fn the_row_menu_adds_a_height_combination_to_the_clicked_layers_mask() {
     let before = h.state().session.doc.project.layers[&layer].mask.as_ref().map_or(0, |mask| mask.effects.len());
     let row = super::layer_row(&h, "Masked fill").rect();
     right_click(&mut h, row.center());
-    crate::click_widget(&mut h, egui::Role::Button, "Add mask with height combination");
+    crate::click_widget(&mut h, egui::Role::MenuItem, "Add mask with height combination");
 
     let mask = h.state().session.doc.project.layers[&layer].mask.clone().unwrap();
     assert_eq!(mask.effects.len(), before + 1, "the height combination lands in the existing mask");
