@@ -163,10 +163,11 @@ fn an_open_properties_list_leaves_the_view_its_wheel_middle_drag_and_alt_orbit()
 #[test]
 fn the_colour_picker_window_and_the_symmetry_settings_leave_the_view_its_wheel_middle_drag_and_alt_orbit() {
     let (mut harness, _) = fill_app(json!({"color": [0.2, 0.2, 0.2]}), None, Some("Material"), PROPERTIES_WINDOW);
-    click_node(&mut harness, Role::Button, "Base color");
+    // The colour bar's well opens its picker
+    click_node(&mut harness, Role::ColorWell, "Base color");
     let start = gesture_start(&harness);
-    // The framework's picker is a dialog named for the colour field that opened it
-    let picker_open = |harness: &Harness<'_, TextureCraftApp>| harness.query_all_by_role_and_label(Role::Dialog, "Base color").next().is_some();
+    // The open picker shows its hex field, as fill_material_rows reads it
+    let picker_open = |harness: &Harness<'_, TextureCraftApp>| harness.query_by_role_and_label(Role::TextInput, "Hex color").is_some();
     assert!(picker_open(&harness), "the colour bar opens its picker");
     assert!(zooms(&mut harness, start), "the wheel over the view zooms with the picker open");
     assert!(pans(&mut harness, start), "a middle drag pans with the picker open");
