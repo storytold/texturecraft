@@ -19,6 +19,8 @@ use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{RootEnv, Scale};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::keys::{Intent, with_window_intents};
+#[cfg(not(target_arch = "wasm32"))]
+use craft::ui::runtime::pen::PenSource;
 use craft::ui::shell::embed::{self, CloseDecision};
 use craft::window::policy::Decision;
 use craft::window::system::WindowSystem;
@@ -52,10 +54,24 @@ pub(crate) fn windowing(ctx: &egui::Context) -> Windowing {
     ctx.data(|data| data.get_temp::<Windowing>(windowing_id())).unwrap_or(Windowing::None)
 }
 
+/// The context slot the installed [`PenSource`] is kept under, for [`feed_pen`].
+#[cfg(not(target_arch = "wasm32"))]
+fn pen_id() -> egui::Id {
+    egui::Id::unique("texturecraft.pen")
+}
+
 fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSystem>, windowing: Windowing, frame: Option<Decision>) -> Result<(), String> {
     let mut spec = craft::ui::InstallSpec::new(shell, windows).app_id(crate::os_window::app_id());
     if let Some(frame) = frame {
         spec = spec.frame(frame);
+    }
+
+    // The pen pressure craft-tablet's adapter reads reaches the canvases through the runtime's tablet feed
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let pen = PenSource::default();
+        ctx.data_mut(|data| data.insert_temp(pen_id(), pen.clone()));
+        spec = spec.pen(pen);
     }
 
     ctx.data_mut(|data| data.insert_temp(windowing_id(), windowing));
@@ -91,6 +107,9 @@ impl TextureCraftApp {
     /// The framework's part of `App::raw_input_hook`, once per frame before the first pass: takes what the runtime
     /// gathered since the last frame and gives the coming passes the root values and the commands.
     pub fn before_input(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        feed_pen(ctx);
+
         // TextureCraft applies the interface scale itself (`logic`), so the runtime keeps the zoom it applied last.
         let scale = ctx.zoom_factor();
         embed::before_input(ctx, |output| self.frame_input(ctx, output, scale));
@@ -127,6 +146,15 @@ impl TextureCraftApp {
     pub fn close_path(&mut self, ctx: &egui::Context) {
         embed::logic(ctx, || if crate::windows::close_requested(self) { CloseDecision::Hold } else { CloseDecision::Close });
     }
+}
+
+/// Hands the runtime's tablet feed the frame's pen force, which craft-tablet's adapter (started by the desktop app) sets
+/// before the app's input hook: X11, Wayland and macOS pens, and Windows Ink, whose own touch events the adapter removes.
+/// The pointer feed pairs the reading with the frame's moves, as the canvases' pointer samples; no force reads as no pen.
+#[cfg(not(target_arch = "wasm32"))]
+fn feed_pen(ctx: &egui::Context) {
+    let Some(pen) = ctx.data(|data| data.get_temp::<PenSource>(pen_id())) else { return };
+    pen.set(craft::tablet::egui::pen_force(ctx).map(craft::behavior::PointerSample::new));
 }
 
 /// The widget that has the keyboard, none while a document canvas (the 3D or 2D view) has it: a focused view leaves

@@ -26,15 +26,14 @@ image = { workspace = true }
 
 # The OS UI language for the first run (MIT OR Apache-2.0; the browser asks `navigator.language`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# The pen force craft-tablet's adapter hands each frame (`viewport.rs`); the desktop app starts the adapter.
-craft-tablet = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts"] }
 sys-locale = "0.3"
 # Help > Check for Updates and the check at start (updates_ui.rs: `update`); native file dialogs
 # (file_dialogs.rs: `dialogs`), the browser build has none. Agents in the open window: the agent link
 # (control server, token, connection file), the launcher's switch and the Agents page of Settings
-# (agents.rs: `automation-agents`, `control-agents`); the web build has no control server.
-craft = { workspace = true, features = ["automation-agents", "control-agents", "dialogs", "update"] }
+# (agents.rs: `automation-agents`, `control-agents`); the web build has no control server. The pen force
+# craft-tablet's adapter hands each frame (viewport.rs: `tablet-egui`); the desktop app starts the adapter.
+craft = { workspace = true, features = ["automation-agents", "control-agents", "dialogs", "tablet-egui", "update"] }
 tempfile = "3"
 # Whether the app runs in a real window (Wayland or not).
 raw-window-handle = "0.6"

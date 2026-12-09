@@ -20,14 +20,6 @@ pub(super) struct LinkImport {
     place: Place,
 }
 
-impl LinkImport {
-    /// Wait for the worker (the app stops cooks first, so it answers at once) and drop its result,
-    /// which owns the RAM allowance until then
-    pub(super) fn release_result(self) {
-        drop(self.result.recv());
-    }
-}
-
 impl TextureCraftApp {
     pub(super) fn start_link_import(&mut self, path: &str, params: &Value) -> Option<Value> {
         // At most one link job is live, so `link_jobs` holds no key but the import's while it cooks

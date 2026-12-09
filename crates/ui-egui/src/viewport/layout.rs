@@ -1,16 +1,18 @@
 //! The viewport dock tab: the paint bar over the 3D and 2D views in the chosen layout, the split between them, the
 //! notice of compiling shaders, and the one GPU scene update both views draw from.
 
-use craft::ui::canvas::{ActiveMark, Canvas, PanePress, SplitAt, SplitLayout, SplitViews};
+use craft::ui::canvas::{ActiveMark, Canvas, PanePress, SplitAt, SplitLayout, SplitViews, canvas_space};
 use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::layout::arrange;
 use craft::ui::runtime::env::in_room;
 use craft::ui::runtime::frame;
 use craft::ui::style::TypeRole;
+use eframe::egui_wgpu::Callback;
 use egui::{Rect, Ui, Vec2};
 use texturecraft_engine::core::{BakePaintTarget, CageType};
 
+use super::closed_viewport_callback::ClosedViewportCallback;
 use super::furniture::{self, Slot, SlotAlign, SlotEdge, ViewFurniture};
 use super::sync::PendingSync;
 use super::{paint_tool, view_2d, view_3d};
@@ -78,7 +80,16 @@ pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: boo
             if view == NavView::Scene {
                 app.viewport_rect = ui.max_rect();
             }
-            let _ = Canvas::new(tr(view_name(view))).show(ui, |ui, _| furniture::show(app, ui, view, None));
+            let _ = Canvas::new(tr(view_name(view))).show(ui, |ui, body| {
+                // A cache sample the GPU deferred still finishes with no scene to draw: the status bar's readout drops to empty
+                if view == NavView::Scene
+                    && app.gpu.is_some()
+                    && let Some(space) = canvas_space(&body.env)
+                {
+                    space.paint_picture(ui.ctx(), vec![Callback::new_paint_callback(space.view.rect, ClosedViewportCallback).into()]);
+                }
+                furniture::show(app, ui, view, None);
+            });
         });
         return;
     }

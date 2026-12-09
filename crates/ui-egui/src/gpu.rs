@@ -572,15 +572,6 @@ fn gpu_composite_refusal(backend: wgpu::Backend, device_type: wgpu::DeviceType, 
     }
 }
 
-<<<<<<< HEAD
-/// `jobs`: the app's job handle, on which bake mode's visualization works out the high poly's reach. `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
-pub(crate) fn init(
-    rs: &egui_wgpu::RenderState,
-    ctx: &egui::Context,
-    jobs: &AppJobs,
-    activity: Arc<crate::user_activity::UserActivity>,
-) -> Result<GpuLink, String> {
-=======
 /// What the viewport device runs when it is lost. Every later GPU call fails: keep the reason for
 /// the crash report, and on a driver reset raise `device_lost` and wake the window, so its next
 /// frame saves the project and restarts (`gpu_reset`) before anything draws
@@ -595,10 +586,11 @@ pub(crate) fn device_lost_callback(device_lost: Arc<AtomicBool>, wake: egui::Con
     }
 }
 
-/// `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
+/// `jobs`: the app's job handle, on which bake mode's visualization works out the high poly's reach. `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
 pub(crate) fn init(
     rs: &egui_wgpu::RenderState,
     ctx: &egui::Context,
+    jobs: &AppJobs,
     activity: Arc<crate::user_activity::UserActivity>,
     device_lost: Arc<AtomicBool>,
 ) -> Result<GpuLink, String> {
@@ -606,7 +598,6 @@ pub(crate) fn init(
     let info = rs.adapter.get_info();
     crate::gpu_incident::record_adapter(&info);
 
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
     // Only devices that can register a pipeline cache need the shared wgpu resource namespace
     #[cfg(not(target_arch = "wasm32"))]
     if rs.device.features().contains(wgpu::Features::PIPELINE_CACHE) && !texturecraft_render::headless::use_window_instance(&rs.instance) {
@@ -740,12 +731,8 @@ pub(crate) fn init(
         gpu_composite_in_flight: Arc::default(),
         cpu_composite_started: None,
         cpu_padding_pending: false,
-<<<<<<< HEAD
-        bake_scene: BakeSceneLink::new(jobs),
-=======
         seam_padding_pending: false,
-        bake_scene: BakeSceneLink::default(),
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+        bake_scene: BakeSceneLink::new(jobs),
     })
 }
 
@@ -2450,12 +2437,8 @@ pub(crate) mod tests {
             gpu_composite_in_flight: Arc::default(),
             cpu_composite_started: None,
             cpu_padding_pending: false,
-<<<<<<< HEAD
-            bake_scene: BakeSceneLink::new(&AppJobs::new(craft::host::default_jobs(), craft::host::Wake::none())),
-=======
             seam_padding_pending: false,
-            bake_scene: BakeSceneLink::default(),
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+            bake_scene: BakeSceneLink::new(&AppJobs::new(craft::host::default_jobs(), craft::host::Wake::none())),
         }
     }
 

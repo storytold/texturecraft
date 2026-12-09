@@ -28,6 +28,9 @@ const VIEW_MODE_AUX_TEXTURE: u32 = 2;
 const VIEW_MODE_UV_CHECKER: u32 = 3;
 const VIEW_MODE_NORMAL_HEIGHT_MESH: u32 = 4;
 
+/// How often the viewport checks whether the padding map across UV seams is ready: its worker does not request a frame
+const SEAM_PADDING_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Opacity of the wireframe polygon fill shows while the Show mesh wireframe switch is off
 const POLYGON_FILL_WIREFRAME_OPACITY: f32 = 0.4;
 
@@ -263,6 +266,9 @@ impl PendingSync {
         let composite_pending = gpu.gpu_composite_pending();
         if scene.compositor_changed || display_pending || composite_pending {
             frame::request_repaint(&self.ctx);
+        }
+        if gpu.seam_padding_pending() {
+            frame::request_repaint_after(&self.ctx, SEAM_PADDING_POLL.as_secs_f64());
         }
         #[cfg(not(target_arch = "wasm32"))]
         let cache_poll = gpu.material_cache_poll_after();

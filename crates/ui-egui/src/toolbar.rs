@@ -20,16 +20,12 @@ use texturecraft_engine::{FillMode, Tool};
 
 use crate::TextureCraftApp;
 use crate::frame_gizmo::warp_toolbar::{self, WarpTarget};
-<<<<<<< HEAD
-use crate::i18n::{n_, tr, trf};
-use crate::project_form::NOT_AVAILABLE;
-=======
 use crate::i18n::{n_, tr};
-use crate::keymap::{shortcut_of, tip};
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+use crate::project_form::NOT_AVAILABLE;
 use crate::state::{Mode, ViewLayout};
 
-<<<<<<< HEAD
+mod cache_status;
+
 /// The catalog icon of a tool, on its shelf button and at the start of its options
 pub(crate) fn tool_icon(tool: Tool) -> IconId {
     IconId::new(match tool {
@@ -43,32 +39,6 @@ pub(crate) fn tool_icon(tool: Tool) -> IconId {
         Tool::Path => "pen_nib_straight",
         Tool::GeometryMask => "selection_slash",
     })
-=======
-mod cache_status;
-
-const BAR_SPACING: f32 = 10.0;
-const COMPACT_BAR_SPACING: f32 = 4.0;
-const BAR_SEPARATOR_WIDTH: f32 = 6.0;
-
-/// Height of the top bar, in points
-const BAR_HEIGHT: f32 = 40.0;
-
-/// Padding inside the top bar card on its left and right, in points
-const BAR_PADDING: egui::Margin = egui::Margin::symmetric(8, 0);
-
-pub fn tool_icon(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Paint => ic::PAINT_BRUSH,
-        Tool::Eraser => ic::ERASER,
-        Tool::Projection => ic::CUBE_FOCUS,
-        Tool::PolygonFill => ic::POLYGON,
-        Tool::Smudge => ic::FINGERPRINT,
-        Tool::Clone => ic::STAMP,
-        Tool::ColorPicker => ic::EYEDROPPER,
-        Tool::Path => ic::PEN_NIB_STRAIGHT,
-        Tool::GeometryMask => ic::SELECTION_SLASH,
-    }
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 }
 
 /// The top bar: in Painting the selected tool's options (or the warp controls), a rule and the view buttons; the mode
@@ -488,16 +458,13 @@ fn resources_updater_button(ui: &mut Ui, _: bool, _: bool) -> bool {
 }
 
 /// The status bar, the shell's status slot: the compositor mode with its reason, the running task's progress or the
-/// last log line, and the version with the GPU at the end
+/// last log line, and the cache readout with the version and the GPU at the end
 pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraftApp) {
-    let gpu = app.gpu.as_ref().map_or_else(|| tr("no GPU").to_owned(), |gpu| gpu.adapter.clone());
-    let version = trf("Version: {version} ({gpu})", &[("version", &texturecraft_engine::VERSION), ("gpu", &gpu)]);
     let mut cancel_bake = false;
+    let readout_app: &TextureCraftApp = app;
 
     Bar::new(tr("Status"), BarKind::Status)
-        .trailing(move |ui: &mut Ui, _: &mut BodyCx<'_>| {
-            Text::new(version.clone()).shade(Shade::Faint).show(ui);
-        })
+        .trailing(|ui: &mut Ui, _: &mut BodyCx<'_>| cache_status::show(readout_app, ui))
         .show(ui, |ui, _| {
             if app.session.project_open {
                 let (label, reason) = app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
@@ -526,80 +493,7 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
             }
         });
 
-<<<<<<< HEAD
     if cancel_bake {
         app.cancel_bake();
     }
-=======
-pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
-    const PROGRESS_WIDTH_PT: f32 = 160.0;
-    const PROGRESS_HEIGHT_PT: f32 = 10.0;
-    const PROGRESS_TEXT_SIZE_PT: f32 = 10.0;
-
-    let tk = Tokens::get(ui.ctx());
-    egui::Panel::bottom("status_bar")
-        .exact_size(22.0)
-        .show_separator_line(false)
-        .frame(egui::Frame::NONE.fill(tk.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
-        .show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                if app.session.project_open {
-                    let (label, reason) = app.gpu.as_ref().map_or((n_("Layers: CPU"), n_("The GPU renderer is unavailable.")), |gpu| gpu.compositor_status());
-                    let reason = tr(reason);
-                    let status = ui.label(RichText::new(tr(label)).size(11.0)).on_hover_text(reason);
-                    ui.ctx().accesskit_node_builder(status.id, |node| {
-                        node.set_live(egui::accesskit::Live::Polite);
-                        node.set_description(reason);
-                    });
-                    ui.separator();
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(progress) = app.save_progress() {
-                    ui.add(
-                        egui::ProgressBar::new(progress)
-                            .desired_width(PROGRESS_WIDTH_PT)
-                            .desired_height(PROGRESS_HEIGHT_PT)
-                            .text(RichText::new(tr("Saving project")).size(PROGRESS_TEXT_SIZE_PT)),
-                    );
-                    ui.separator();
-                }
-                if let Some(progress) = app.bake_progress() {
-                    ui.add(
-                        egui::ProgressBar::new(progress)
-                            .desired_width(PROGRESS_WIDTH_PT)
-                            .desired_height(PROGRESS_HEIGHT_PT)
-                            .text(RichText::new(tr("Baking")).size(PROGRESS_TEXT_SIZE_PT)),
-                    );
-                    if ui.small_button(tr("Cancel")).clicked() {
-                        app.cancel_bake();
-                    }
-                } else if let Some(job) = &app.resize {
-                    let bar = egui::ProgressBar::new(job.progress.fraction()).desired_width(PROGRESS_WIDTH_PT).desired_height(PROGRESS_HEIGHT_PT);
-                    ui.add(bar.animate(true).text(RichText::new(tr("Resizing textures")).size(PROGRESS_TEXT_SIZE_PT)));
-                } else if app.gpu.as_ref().is_some_and(|gpu| gpu.cpu_padding_pending()) {
-                    ui.add(egui::Spinner::new().size(10.0));
-                    ui.label(RichText::new(tr("CPU preparing UV padding")).size(11.0));
-                } else if let Some(progress) = app.gpu.as_ref().and_then(|g| g.composite_progress(&app.session)) {
-                    ui.add(
-                        egui::ProgressBar::new(progress)
-                            .desired_width(PROGRESS_WIDTH_PT)
-                            .desired_height(PROGRESS_HEIGHT_PT)
-                            .text(RichText::new(tr("CPU compositing")).size(PROGRESS_TEXT_SIZE_PT)),
-                    );
-                    ui.ctx().request_repaint();
-                } else if app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()) {
-                    ui.add(egui::Spinner::new().size(10.0));
-                    ui.label(RichText::new(tr("GPU compositing")).size(11.0));
-                } else if let Some(msg) = app.session.log.last() {
-                    ui.label(RichText::new(&msg.message).size(11.0).color(tk.text_dim));
-                }
-
-                let id = ui.make_persistent_id("cache_status");
-                let layout = egui::Layout::right_to_left(egui::Align::Center);
-                ui.scope_builder(egui::UiBuilder::new().scope_id(id).layout(layout), |ui| {
-                    cache_status::show(app, ui, tk);
-                });
-            });
-        });
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 }

@@ -396,13 +396,8 @@ fn load_open_project(path: &std::path::Path, file: &shared_file::SharedFile) -> 
 pub fn load_smart_material_project(file: std::fs::File) -> Result<Option<ProjectFile>> {
     let file = shared_file::SharedFile::new(file)?;
     crate::guard(KIND, || {
-<<<<<<< HEAD
-        let archive = open_archive(std::io::BufReader::new(file), MAX_ZIP_METADATA_BYTES)?;
-        if archive.index_for_name(craft::mcmat::MANIFEST_ENTRY).is_some()
-=======
         let archive = open_archive(std::io::BufReader::new(file.clone()), MAX_ZIP_METADATA_BYTES)?;
-        if archive.index_for_name(craft_mcmat::MANIFEST_ENTRY).is_some()
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+        if archive.index_for_name(craft::mcmat::MANIFEST_ENTRY).is_some()
             || archive.index_for_name("package.json").is_some()
             || archive.file_names().any(|name| name.is_ok_and(|name| crate::mcmat::is_root_sbs(&name)))
         {
@@ -447,43 +442,23 @@ fn read_all(reader: &mut impl Read, cap: u64, budget: &LoadBudget, entry_name: &
     (bytes, Ok(out))
 }
 
-<<<<<<< HEAD
-/// Transfer the bytes charged by the shared codec to this project's one load budget.
-fn codec_result<T>(result: std::result::Result<T, craft::tcraft::Error>, shared: &craft::zip::Budget, budget: &mut LoadBudget, what: &str) -> Result<T> {
-    budget.take(shared.used()).map_err(FormatError::TooLarge)?;
-    result.map_err(|error| match error {
-        craft::tcraft::Error::Budget(_) => FormatError::TooLarge(budget.exceeded_message()),
-        craft::tcraft::Error::Limit(message) => FormatError::TooLarge(format!("{what}: {message}")),
-        craft::tcraft::Error::NewerVersion(found) => FormatError::NewerVersion { found, supported: craft::tcraft::VERSION },
-        other => malformed(KIND, format!("{what}: {other}")),
-    })
-}
-
-fn read_tiles(reader: &mut impl Read, size: (u32, u32), components: usize, budget: &mut LoadBudget, what: &str) -> Result<TileImage> {
-    let layout = craft::tcraft::Layout { width: size.0, height: size.1, components };
-    let mut shared = craft::zip::Budget::new("project", budget.remaining());
-    let mut image = None;
-    let result = craft::tcraft::read_tiles(reader, layout, u64::MAX, &mut shared, |x, y, values| {
-        image.get_or_insert_with(|| TileImage::new(size.0, size.1, components)).set_tile(x, y, Some(Arc::new(values)));
-=======
 /// The bytes charged by the shared codec, for this project's one load budget.
-fn codec_result<T>(result: std::result::Result<T, craft_tcraft::Error>, shared: &craft_zip::Budget, budget: &LoadBudget, entry_name: &str) -> Charged<T> {
+fn codec_result<T>(result: std::result::Result<T, craft::tcraft::Error>, shared: &craft::zip::Budget, budget: &LoadBudget, entry_name: &str) -> Charged<T> {
     let result = result.map_err(|error| match error {
-        craft_tcraft::Error::Budget(_) => FormatError::TooLarge(budget.exceeded_message()),
-        craft_tcraft::Error::Limit(message) => FormatError::TooLarge(format!("{entry_name}: {message}")),
-        craft_tcraft::Error::NewerVersion(found) => FormatError::NewerVersion { found, supported: craft_tcraft::VERSION },
+        craft::tcraft::Error::Budget(_) => FormatError::TooLarge(budget.exceeded_message()),
+        craft::tcraft::Error::Limit(message) => FormatError::TooLarge(format!("{entry_name}: {message}")),
+        craft::tcraft::Error::NewerVersion(found) => FormatError::NewerVersion { found, supported: craft::tcraft::VERSION },
         other => malformed(KIND, format!("{entry_name}: {other}")),
     });
     (shared.used(), result)
 }
 
 fn read_tiles(reader: &mut impl Read, (width, height): (u32, u32), components: usize, budget: &LoadBudget, entry_name: &str) -> Charged<TileImage> {
-    let layout = craft_tcraft::Layout { width, height, components };
-    let mut shared = craft_zip::Budget::new("project", budget.remaining());
+    let layout = craft::tcraft::Layout { width, height, components };
+    let mut shared = craft::zip::Budget::new("project", budget.remaining());
     let mut image = None;
-    let result = craft_tcraft::read_tiles(reader, layout, u64::MAX, &mut shared, |x, y, values| {
+    let result = craft::tcraft::read_tiles(reader, layout, u64::MAX, &mut shared, |x, y, values| {
         image.get_or_insert_with(|| TileImage::new(width, height, components)).set_tile(x, y, Some(Arc::new(values)));
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
         Ok(())
     });
     let (bytes, result) = codec_result(result, &shared, budget, entry_name);
@@ -491,17 +466,10 @@ fn read_tiles(reader: &mut impl Read, (width, height): (u32, u32), components: u
     (bytes, result.map(|()| image.unwrap_or_else(|| TileImage::new(width, height, components))))
 }
 
-<<<<<<< HEAD
-fn read_baked(reader: &mut impl Read, declared_bytes: u64, components: usize, budget: &mut LoadBudget, what: &str) -> Result<(u32, u32, Vec<f32>)> {
+fn read_baked(reader: &mut impl Read, declared_bytes: u64, components: usize, budget: &LoadBudget, entry_name: &str) -> Charged<(u32, u32, Vec<f32>)> {
     let mut shared = craft::zip::Budget::new("project", budget.remaining());
     let result = craft::tcraft::read_baked(reader, declared_bytes, components, u64::MAX, &mut shared);
-    let (layout, values) = codec_result(result, &shared, budget, what)?;
-=======
-fn read_baked(reader: &mut impl Read, declared_bytes: u64, components: usize, budget: &LoadBudget, entry_name: &str) -> Charged<(u32, u32, Vec<f32>)> {
-    let mut shared = craft_zip::Budget::new("project", budget.remaining());
-    let result = craft_tcraft::read_baked(reader, declared_bytes, components, u64::MAX, &mut shared);
     let (bytes, result) = codec_result(result, &shared, budget, entry_name);
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 
     (bytes, result.map(|(layout, values)| (layout.width, layout.height, values)))
 }
@@ -555,14 +523,9 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
 ) -> Result<ProjectFile> {
     check_archive(&mut zip, budget.remaining())?;
 
-<<<<<<< HEAD
-    let json = read_all(&mut zip.by_name("project.json").map_err(zip_err)?, u64::MAX, &mut budget, "project.json")?;
-    let version = craft::tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
-=======
     let json = read_all(&mut zip.by_name("project.json").map_err(zip_err)?, u64::MAX, &budget, "project.json");
     let json = charge(&mut budget, json)?;
-    let version = craft_tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+    let version = craft::tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
     if version > FORMAT_VERSION {
         return Err(FormatError::NewerVersion { found: version, supported: FORMAT_VERSION });
     }

@@ -62,16 +62,18 @@ impl TextureCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_save_before_restart(&mut self) -> Option<String> {
         let job = self.save_job.take()?;
-        let failure = match job.output.recv() {
-            Ok(Ok(output)) => {
+        // The restart cannot go on without the user's file: wait for the save however long it takes
+        self.save_jobs.finish(Duration::MAX);
+        let failure = match take(&self.save_jobs, &job.project_id) {
+            Taken::Done(Ok(output)) => {
                 output.apply(&mut self.session);
                 if job.remember {
                     crate::windows::remember(self, &output.path);
                 }
                 return None;
             }
-            Ok(Err(error)) => trf("Could not save project: {error}", &[("error", &error)]),
-            Err(_) => tr("The project save worker stopped").to_owned(),
+            Taken::Done(Err(error)) => trf("Could not save project: {error}", &[("error", &error)]),
+            Taken::Running | Taken::Lost => tr("The project save worker stopped").to_owned(),
         };
         self.session.log.warn("Project", failure.clone());
         Some(failure)

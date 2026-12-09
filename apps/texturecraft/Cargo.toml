@@ -15,8 +15,9 @@ workspace = true
 # the control server wakes and injects input through (`ui`), the window's icon decode (`image-codecs`), nightly
 # profile isolation, launch protocol and security fence (`nightly`), the ArtCraft Launcher's switch and the stale
 # connection file at start (`control-agents`), and the macOS app menu whose Quit (Cmd+Q) asks about unsaved
-# changes (`menu`; winit's own Quit does not).
-craft = { workspace = true, features = ["automation", "control-agents", "image-codecs", "menu", "nightly", "ui"] }
+# changes (`menu`; winit's own Quit does not), and pen pressure on every desktop: the shared adapter sets it as
+# each frame's pen force, not a touch (`tablet-egui`, `tablet-wayland`; src/main.rs).
+craft = { workspace = true, features = ["automation", "control-agents", "image-codecs", "menu", "nightly", "tablet-egui", "tablet-wayland", "ui"] }
 texturecraft-engine = { workspace = true }
 texturecraft-ui-egui = { workspace = true }
 # The `--control` token file `texturecraft-cli` reads (shared with `texturecraft-cli serve`).
@@ -28,17 +29,6 @@ serde_json = { workspace = true }
 log = { workspace = true }
 # The message box for errors that end the app (the Windows app has no console).
 rfd = { workspace = true }
-<<<<<<< HEAD
-=======
-# Pass the selected window backend to the title bar and UI runtime
-craft-host = { workspace = true }
-# Nightly profile isolation, launch protocol, and security fence.
-craft-nightly = { workspace = true }
-# Agents in the open window: the ArtCraft Launcher's switch and the stale connection file at start.
-craft-control = { workspace = true, features = ["agents"] }
-# Pen pressure on every desktop: the shared adapter sets it as each frame's pen force, not a touch (src/main.rs).
-craft-tablet = { workspace = true }
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 # Reads the saved System title bar setting before the window opens (eframe's settings format).
 ron = "0.12"
 

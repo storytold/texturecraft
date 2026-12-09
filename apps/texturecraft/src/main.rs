@@ -232,7 +232,7 @@ struct Shell {
     /// `eframe::run_native` returns, so the Nightly session record is finished here, not there.
     exit_hook: Option<Box<dyn FnOnce()>>,
     /// The pen reader for the main window (craft-tablet); `None` without a window.
-    tablet: Option<craft_tablet::egui::Tablet>,
+    tablet: Option<craft::tablet::egui::Tablet>,
     /// The options a restart after a driver reset starts with ([`launch_options`])
     restart_options: Vec<OsString>,
     restart_host: Box<dyn gpu_restart::RestartHost>,
@@ -270,21 +270,12 @@ impl eframe::App for Shell {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-<<<<<<< HEAD
-        // The app's own hook: input held back while a released stroke commits replays in order
-=======
         // The pen first: its pressure (the frame's pen force, not a touch) and, on native Wayland, its pointer input reach the app's hook
         if let Some(tablet) = self.tablet.as_mut() {
             tablet.raw_input_hook(ctx, raw);
         }
 
-        // Restore the frameless style after winit changes the window flags
-        if let Some(guard) = self.window_frame.as_mut() {
-            guard();
-        }
-
-        // The app's own hook: a drag holding the pointer reads its moves from it
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+        // The app's own hook: input held back while a released stroke commits replays in order
         self.app.raw_input_hook(ctx, raw);
 
         // The app's hook is the first to see a driver reset, before anything draws
@@ -345,7 +336,6 @@ fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<
     }
 }
 
-<<<<<<< HEAD
 /// The `--control <port>` server on `127.0.0.1:port`: one JSON request per line, after an `auth` request with the
 /// token from `TEXTURECRAFT_CONTROL_TOKEN` or the owner-only token file `texturecraft-cli` reads. The port is bound
 /// before the token is made, so an app that cannot listen never replaces a running server's token file. A failure is
@@ -384,18 +374,18 @@ fn start_control_server(
             None
         }
     }
-=======
+}
+
 /// The options a restart starts with: this launch's Nightly profile (with the terminator the
 /// profile pair needs before other options) and `--gpu` / `--power-pref`
 fn launch_options(profile: &Profile, restart_options: Vec<OsString>) -> Vec<OsString> {
     let mut options = Vec::new();
     if let Profile::NightlyV1(root) = profile {
-        options.extend([craft_nightly::LAUNCH_PROFILE_FLAG.into(), craft_nightly::NIGHTLY_V1_CONTRACT.into(), craft_nightly::PROFILE_ROOT_FLAG.into()]);
+        options.extend([craft::nightly::LAUNCH_PROFILE_FLAG.into(), craft::nightly::NIGHTLY_V1_CONTRACT.into(), craft::nightly::PROFILE_ROOT_FLAG.into()]);
         options.extend([root.as_os_str().to_owned(), "--".into()]);
     }
     options.extend(restart_options);
     options
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
 }
 
 /// A script driving the app gets no network check and no update prompt over its window.
@@ -655,19 +645,8 @@ fn main() {
                 app.banner = Some(if previous_nightly_unclean { Banner::NightlyUnclean } else { Banner::NightlyHealth });
                 notice_shown_in_window.store(previous_nightly_unclean, std::sync::atomic::Ordering::Relaxed);
             }
-<<<<<<< HEAD
-            Ok(Box::new(Shell { app, exit_hook: Some(Box::new(finish_at_exit)) }))
-=======
-            let tablet = craft_tablet::egui::Tablet::start(&cc.egui_ctx, cc.winit_window().cloned(), craft_tablet::egui::Options::new("texturecraft"));
-            Ok(Box::new(Shell {
-                app,
-                window_frame: frame_guard,
-                exit_hook: Some(Box::new(finish_at_exit)),
-                tablet: Some(tablet),
-                restart_options,
-                restart_host,
-            }))
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
+            let tablet = craft::tablet::egui::Tablet::start(&cc.egui_ctx, cc.winit_window().cloned(), craft::tablet::egui::Options::new("texturecraft"));
+            Ok(Box::new(Shell { app, exit_hook: Some(Box::new(finish_at_exit)), tablet: Some(tablet), restart_options, restart_host }))
         }),
     );
 
@@ -811,7 +790,7 @@ mod tests {
             for gpu in [Vec::new(), vec![OsString::from("--gpu"), OsString::from("nvidia")]] {
                 let arguments = gpu_restart::restart_arguments(&launch_options(&profile, gpu.clone()), Some(std::path::Path::new("--copy.tcraft")));
 
-                let launch = craft_nightly::parse_startup(flavor, &spec, arguments.clone(), &StartupOptions::new()).unwrap();
+                let launch = craft::nightly::parse_startup(flavor, &spec, arguments.clone(), &StartupOptions::new()).unwrap();
                 let args = parse_args_from(launch_arguments(launch.passthrough_args).unwrap()).unwrap().unwrap();
 
                 assert_eq!(launch.profile, profile, "{arguments:?}");
@@ -898,18 +877,13 @@ mod tests {
         let builder = egui_kittest::Harness::builder()
             .with_size(egui::vec2(DEFAULT_SIZE[0], DEFAULT_SIZE[1]))
             .with_context_setup(texturecraft_ui_egui::framework::install_headless);
-<<<<<<< HEAD
-        let mut harness = builder.build_eframe(|cc| Shell { app: TextureCraftApp::new(cc, session), exit_hook: None });
-=======
         let mut harness = builder.build_eframe(|cc| Shell {
             app: TextureCraftApp::new(cc, session),
-            window_frame: None,
             exit_hook: None,
             tablet: None,
             restart_options: Vec::new(),
             restart_host: Box::new(gpu_restart::SystemRestart { controlled: true }),
         });
->>>>>>> 1820b24b0a7bc239537ad5d8c0b934cca24c9691
         harness.run_steps(4);
         let layer = harness.state_mut().app.run("layer.add.fill", serde_json::json!({})).unwrap()["layer"].clone();
         harness.state_mut().app.run("layer.fill.projection", serde_json::json!({"layer": layer, "projection": "triplanar"})).unwrap();
