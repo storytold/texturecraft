@@ -194,6 +194,7 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     configure: impl FnOnce(PresetPicker<'_, RowKey<K>>) -> PresetPicker<'_, RowKey<K>>,
 ) -> PresetPickerOutput<K> {
     let label: Label = label.into();
+    let label_text = label.as_str().to_owned();
     let env = Env::of(ui);
     let ctx = ui.ctx().clone();
     let id = ui.make_persistent_id(("resource_picker", label.as_str()));
@@ -259,6 +260,20 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
         RowKey::Group(_) => None,
     });
 
+    let response = &out.edit.response;
+    if (label_text == "Roughness" || label_text == "ID Mask") && (response.hovered() || response.clicked() || out.open || memory.open) {
+        eprintln!(
+            "DIAG the_picker_opens_on_the_current_sources_tab_scrolled_to_it: {label_text} face {:?} hovered {} clicked {} was open {} open {} cleared {} reset {} pointer {:?}",
+            response.rect,
+            response.hovered(),
+            response.clicked(),
+            memory.open,
+            out.open,
+            out.cleared,
+            out.reset,
+            ctx.pointer_latest_pos()
+        );
+    }
     for event in out.edit.events.iter() {
         let _ = value.reborrow().apply(event);
     }

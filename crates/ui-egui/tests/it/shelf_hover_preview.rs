@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use craft::ui::contract::tooltip::DELAY;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
 use texturecraft_ui_egui::TextureCraftApp;
 
@@ -81,6 +81,24 @@ fn check_high_dpi_orb_hover(shelf_tab: usize, label: &str) {
     {
         harness.run_steps(1);
         std::thread::sleep(Duration::from_millis(20));
+    }
+    {
+        let textures = harness.ctx.tex_manager();
+        let textures = textures.read();
+        let drawn: Vec<_> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|clipped| clipped.shape.texture_id() != egui::TextureId::default())
+            .map(|clipped| (clipped.shape.visual_bounding_rect().size(), textures.meta(clipped.shape.texture_id()).map(|meta| (meta.name.clone(), meta.size))))
+            .filter(|(size, _)| size.min_elem() >= 64.0)
+            .collect();
+        let tile = harness.get_by_role_and_label(egui::Role::ListItem, label).accesskit_node().bounding_box();
+        eprintln!(
+            "DIAG high_dpi_smart_mask_hover_stays_within_the_renderer_limit: after {:?} tile {tile:?} pointer {:?} drawn {drawn:?}",
+            started.elapsed(),
+            harness.ctx.pointer_latest_pos()
+        );
     }
     let largest = largest_drawn_texture(&harness, BIG_PREVIEW_SIZE).expect("the tip draws a preview");
     assert!(largest[0].max(largest[1]) <= MAX_PREVIEW_SIZE_PX, "the tip uses a bounded big preview at 300% scale: {largest:?}");

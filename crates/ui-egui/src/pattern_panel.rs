@@ -504,13 +504,16 @@ fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: impl Into<Label>, c
         })
         .collect();
     let tabs = [PickerTab { icon: IconId::new("image"), name: tr("Images"), groups: vec![PickerGroup { header: None, items }] }];
-    let detail = current.map_or_else(|| tr("Empty").to_owned(), str::to_owned);
     let shown = current.map(str::to_owned);
     // The slot's salt keys the picker inside it, so each input of each pattern keeps its own picker state
     let slot = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(format!("pattern_input_{salt}")).show(ui, |ui, _| {
         crate::resource_picker::show(ui, label.clone(), Bind::given(shown.clone()), &tabs, &app.thumbs, |picker| {
-            let picker = picker.detail(detail.clone()).create_row(tr("Import..."));
-            if current.is_some() { picker.clear_part(tr("Empty this input")) } else { picker }
+            let picker = picker.create_row(tr("Import..."));
+            // An empty input says so in its name's place
+            match current {
+                Some(name) => picker.detail(name.to_owned()).clear_part(tr("Empty this input")),
+                None => picker.placeholder(tr("Empty").to_owned()),
+            }
         })
     });
     let dropped = slot.output.dropped.and_then(|drag| match drag.asset {

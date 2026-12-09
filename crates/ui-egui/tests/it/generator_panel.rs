@@ -170,7 +170,7 @@ fn diag_dropdowns(harness: &Harness<'_, TextureCraftApp>, test: &str) {
     let mentions = |text: Option<String>| text.is_some_and(|text| text.contains("Empty") || text.contains("Micro"));
     let found: Vec<_> = harness
         .query_all(egui_kittest::kittest::by().predicate(move |node| mentions(node.label()) || mentions(node.value()) || mentions(node.description())))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.rect()))
+        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value(), node.accesskit_node().description(), node.accesskit_node().bounding_box()))
         .collect();
     eprintln!("DIAG {test}: nodes naming Empty or Micro {found:?}");
 }
@@ -227,14 +227,6 @@ fn a_section_control_moves_an_earlier_generator_onto_the_section_controls() {
     assert_eq!(count(&harness, "Level"), 0, "the earlier rows are gone");
 }
 
-/// How a row of `rows_follow_their_switches` is switched
-enum Flip {
-    /// The switch, check box or segment named so
-    Toggle(&'static str),
-    /// The segment named so, in a row of segments
-    Segment(&'static str),
-}
-
 /// Turns the live toggle named `label`: the node that has an on or off state, not a caption of the same name
 fn toggle(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     let live = |harness: &Harness<'_, TextureCraftApp>| {
@@ -258,26 +250,28 @@ fn pick_segment(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     click_at(harness, at);
 }
 
+/// How many colour stops the gradient editor shows: each is named "Color stop i of n"
+fn color_stops(harness: &Harness<'_, TextureCraftApp>) -> usize {
+    harness
+        .query_all(egui_kittest::kittest::by().predicate(|node| {
+            node.label().and_then(|label| label.strip_prefix("Color stop ").map(str::to_owned)).is_some_and(|rest| {
+                rest.split_once(" of ").is_some_and(|(i, n)| i.parse::<usize>().is_ok() && n.parse::<usize>().is_ok())
+            })
+        }))
+        .count()
+}
+
 /// The rows a switch adds show once it is turned, the ones it takes away go, and rows of another kind or setting stay out
 #[test]
 fn rows_follow_their_switches() {
     // (generator, switch, rows that appear, rows shown after, rows that go, rows absent after)
-    let rows: [(serde_json::Value, Flip, &[&str], &[&str], &[&str], &[&str]); 4] = [
+    let rows: [(serde_json::Value, &str, &[&str], &[&str], &[&str], &[&str]); 3] = [
         // Ambient Occlusion's micro details have no curvature
-        (
-            json!({"generator": "ambientOcclusion"}),
-            Flip::Toggle("Use Micro Details"),
-            &["AO Radius", "AO Depth"],
-            &["Micro Height", "Micro Normal"],
-            &[],
-            &["Curvature Type"],
-        ),
+        (json!({"generator": "ambientOcclusion"}), "Use Micro Details", &["AO Radius", "AO Depth"], &["Micro Height", "Micro Normal"], &[], &["Curvature Type"]),
         // The texture's rows and its slot; Triplanar Contrast waits for Triplanar
-        (json!({"generator": "position"}), Flip::Toggle("Use Texture"), &["Texture Opacity", "Texture"], &["Triplanar", "Scale"], &[], &["Triplanar Contrast"]),
+        (json!({"generator": "position"}), "Use Texture", &["Texture Opacity", "Texture"], &["Triplanar", "Scale"], &[], &["Triplanar Contrast"]),
         // Random checker colours have no colour to pick; the borders keep theirs
-        (json!({"generator": "uvChecker"}), Flip::Toggle("Random"), &[], &["UV Borders Color"], &["Checker Color"], &[]),
-        // A custom gradient shows its stops
-        (json!({"generator": "uvRandomColor"}), Flip::Segment("Custom Gradient"), &["Color 1", "Color 2"], &[], &[], &[]),
+        (json!({"generator": "uvChecker"}), "Random", &[], &["UV Borders Color"], &["Checker Color"], &[]),
     ];
     for (added, flip, appear, shown, gone, absent) in rows {
         let (mut harness, _) = harness_with(added.clone());
@@ -288,10 +282,7 @@ fn rows_follow_their_switches() {
             assert!(count(&harness, label) > 0, "{added}: {label} shows before the switch");
         }
 
-        match flip {
-            Flip::Toggle(label) => toggle(&mut harness, label),
-            Flip::Segment(label) => pick_segment(&mut harness, label),
-        }
+        toggle(&mut harness, flip);
 
         for label in appear.iter().chain(shown) {
             assert!(count(&harness, label) > 0, "{added}: {label} shows once switched");
@@ -300,6 +291,12 @@ fn rows_follow_their_switches() {
             assert_eq!(count(&harness, label), 0, "{added}: {label} stays out");
         }
     }
+
+    // A custom gradient shows its colour stops, at least the two a gradient has
+    let (mut harness, _) = harness_with(json!({"generator": "uvRandomColor"}));
+    assert_eq!(color_stops(&harness), 0, "the stops wait for Custom Gradient");
+    pick_segment(&mut harness, "Custom Gradient");
+    assert!(color_stops(&harness) >= 2, "a custom gradient shows its stops");
 
     let (harness, _) = harness_with(json!({"generator": "dirt"}));
     assert_eq!(count(&harness, "Use Texture"), 0, "wear generators have no texture");
