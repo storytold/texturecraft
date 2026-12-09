@@ -42,9 +42,13 @@ fn export_log_writes_every_line_with_time_and_level() {
         }
         h.step();
     }
+    let inspected = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &json!({}));
+    eprintln!("DIAG export_log_writes_every_line_with_time_and_level: pick {}", inspected["result"]["pick"]);
     let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"save": file}));
+    eprintln!("DIAG export_log_writes_every_line_with_time_and_level: reply {reply}");
     assert_eq!(reply["ok"], true, "{reply}");
     h.run_steps(4);
+    eprintln!("DIAG export_log_writes_every_line_with_time_and_level: notices {:?}", crate::notices(&h));
 
     let text = std::fs::read_to_string(&file).expect("the log file was written");
     let lines: Vec<&str> = text.lines().collect();

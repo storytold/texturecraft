@@ -74,6 +74,10 @@ pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: boo
         }
         // The empty views split in the middle and have no divider to move
         show_views(app, ui, layout, false, |app, ui, view, _| {
+            // The empty 3D pane is still where the view is, for `ui.inspect` and the readers of the view's place
+            if view == NavView::Scene {
+                app.viewport_rect = ui.max_rect();
+            }
             let _ = Canvas::new(tr(view_name(view))).show(ui, |ui, _| furniture::show(app, ui, view, None));
         });
         return;

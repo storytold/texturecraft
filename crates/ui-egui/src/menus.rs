@@ -467,7 +467,12 @@ pub(crate) fn model(app: &TextureCraftApp) -> MenuBar {
                 }
                 members.extend(items.iter().filter(|member| member.sub == Some(group)).map(|member| entry(app, member)));
                 let submenu = Node::submenu(tr(group), members).english(group);
-                children.push(if group == "More Save Options" { submenu.enabled(app.session.project_open) } else { submenu });
+                children.push(match group {
+                    "More Save Options" => submenu.enabled(app.session.project_open),
+                    // With no recent project it still opens on its greyed Clear
+                    "Recent Projects" => submenu.open_with_disabled_children(true),
+                    _ => submenu,
+                });
             }
             Menu::new(tr(top), children).english(top)
         })
