@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -40,7 +40,7 @@ fn invoke(h: &mut Harness<'_, TextureCraftApp>) {
 }
 
 fn is_open(h: &Harness<'_, TextureCraftApp>) -> bool {
-    h.query_by_label(TITLE).is_some()
+    h.query_all_by_role_and_label(Role::Dialog, TITLE).next().is_some()
 }
 
 fn click(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
@@ -88,7 +88,27 @@ fn added_files_are_listed_and_import_keeps_their_names() {
     let (a, b) = (png(&dir, "bluenoise.png"), png(&dir, "scratch.png"));
     let mut h = app();
     invoke(&mut h);
+    let ctx = h.ctx.clone();
+    eprintln!(
+        "DIAG added_files_are_listed_and_import_keeps_their_names: open={} window={} add buttons={}",
+        is_open(&h),
+        h.state().ui.windows.import_resources.is_some(),
+        h.query_all_by_role_and_label(Role::Button, "Add resources").count()
+    );
+    h.get_by_role_and_label(Role::Button, "Add resources").click();
+    h.run_steps(3);
+    let inspect = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &serde_json::Value::Null);
+    eprintln!("DIAG added_files_are_listed_and_import_keeps_their_names: pick after Add={}", inspect["result"]["pick"]);
+    if !inspect["result"]["pick"].is_null() {
+        let _ = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({ "cancel": true }));
+        h.run_steps(3);
+    }
     add(&mut h, &[a.clone(), b]);
+    eprintln!(
+        "DIAG added_files_are_listed_and_import_keeps_their_names: rows={:?} combos={:?}",
+        h.state().ui.windows.import_resources.as_ref().map(|w| w.rows.len()),
+        h.query_all_by_role(Role::ComboBox).map(|n| format!("{:?}={:?}", n.accesskit_node().label(), n.value())).collect::<Vec<_>>()
+    );
 
     assert!(combos(&h, "All files (2)").next().is_some());
     assert!(h.query_by_label("bluenoise.png").is_some() && h.query_by_label("scratch.png").is_some());

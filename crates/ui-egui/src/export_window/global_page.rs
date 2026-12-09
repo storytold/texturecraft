@@ -70,7 +70,8 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut browse = false;
     Section::fixed(tr("General Export Parameters"))
         .controls(|ui, _| {
-            IconButton::command(IconId::new("reset"), "ui.export.resetParameters").tooltip(tr("Restore the default export parameters")).show(ui);
+            let reset = tr("Restore the default export parameters");
+            IconButton::command(IconId::new("reset"), "ui.export.resetParameters").label(reset).tooltip(reset).show(ui);
         })
         .show(ui, |ui, _| {
             FieldGroup::new(tr("Export parameters")).show(ui, |ui, _| {

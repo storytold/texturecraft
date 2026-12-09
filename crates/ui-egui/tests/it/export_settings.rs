@@ -79,10 +79,17 @@ fn closing_or_escape_is_cancel() {
     for escape in [false, true] {
         let mut h = harness();
         let folder = std::path::PathBuf::from(r"\\studio\projects\textures");
+        eprintln!(
+            "DIAG closing_or_escape_is_cancel: browse nodes={:?}",
+            h.query_all_by_label("Choose the output folder").map(|n| format!("{:?}", n.accesskit_node().role())).collect::<Vec<_>>()
+        );
         click(&mut h, "Choose the output folder");
         // The folder pick is answered through the control channel, as a script does
         let ctx = h.ctx.clone();
+        let inspect = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.inspect", &serde_json::Value::Null);
+        eprintln!("DIAG closing_or_escape_is_cancel: pick before answer={}", inspect["result"]["pick"]);
         let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &serde_json::json!({"folder": folder}));
+        eprintln!("DIAG closing_or_escape_is_cancel: reply={reply}");
         assert!(reply.get("error").is_none(), "{reply}");
         h.run_steps(4);
         assert_eq!(h.state().ui.export.dir, folder.to_string_lossy());
@@ -153,6 +160,12 @@ fn escape_in_an_open_list_closes_only_the_list() {
 
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
+    eprintln!(
+        "DIAG escape_in_an_open_list_closes_only_the_list: window={} png nodes={:?} focused={:?}",
+        h.state().ui.windows.export,
+        h.query_all_by_label("png").map(|n| format!("{:?}", n.accesskit_node().role())).collect::<Vec<_>>(),
+        h.ctx.memory(|m| m.focused())
+    );
 
     assert_eq!(shown(&h, "png"), closed, "the list closed");
     assert!(h.state().ui.windows.export, "the window stays open");
