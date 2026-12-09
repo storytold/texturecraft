@@ -23,8 +23,9 @@ fn app() -> Harness<'static, TextureCraftApp> {
     app_with(texturecraft_engine::sample_session(128, 64).unwrap())
 }
 
+/// Opens the menu bar's Window menu (the shell's window region has the same name)
 fn open_window_menu(h: &mut Harness<'_, TextureCraftApp>) {
-    h.get_by_label("Window").click();
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Window").click();
     h.run_steps(3);
 }
 

@@ -751,11 +751,11 @@ impl CanvasTool for ViewportTool<'_> {
 
         match gesture {
             Gesture::Navigate(_) => {}
-            // A cancelled stroke never becomes a line start. Escape and blur keep what it painted; a second finger
-            // landing is not a stroke, so it is dropped unrecorded.
+            // A cancelled stroke never becomes a line start. Escape takes the stroke back, and a second finger landing
+            // is not a stroke, so both drop it unrecorded; blur keeps what it painted.
             Gesture::Stroke { .. } => {
                 if app.session.stroke_active() {
-                    if matches!(reason, CancelReason::Dismissed) {
+                    if matches!(reason, CancelReason::Escape | CancelReason::Dismissed) {
                         app.session.cancel_stroke();
                     } else if let Err(error) = app.session.end_stroke() {
                         app.toast(error.to_string(), true);

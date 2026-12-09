@@ -57,15 +57,9 @@ fn the_properties_header_names_the_selected_effects_type() {
     tab_rect(&harness, "Properties - Levels");
 }
 
-/// Where the label on `name`'s row and to its right ends, for each label named `name`
-fn row_ends(harness: &Harness<'_, TextureCraftApp>, name: &str) -> Vec<f32> {
-    let names = harness.get_all_by_role_and_label(Role::Label, name).map(|node| node.rect());
-    names
-        .filter_map(|name| {
-            let on_row = harness.get_all_by_role(Role::Label).map(|node| node.rect());
-            on_row.filter(|rect| rect.left() > name.right() && (rect.center().y - name.center().y).abs() < 1.0).map(|rect| rect.right()).reduce(f32::max)
-        })
-        .collect()
+/// Where the format gear of `channel`'s row stands: the row's format ends at its gear, for each gear of that channel
+fn gear_columns(harness: &Harness<'_, TextureCraftApp>, channel: &str) -> Vec<(f32, f32)> {
+    harness.query_all_by_role_and_label(Role::Button, &format!("{channel} format")).map(|gear| (gear.rect().left(), gear.rect().right())).collect()
 }
 
 /// Texture Set Settings keeps Base color's remove room, so its format ends where the other channels' formats do (it ended 24 px right)
@@ -76,8 +70,8 @@ fn every_channels_format_ends_on_one_column() {
     click_at(&mut harness, settings.center());
     harness.run_steps(SETTLE_FRAMES);
 
-    let base_color = row_ends(&harness, "Base color");
-    let roughness = row_ends(&harness, "Roughness");
+    let base_color = gear_columns(&harness, "Base color");
+    let roughness = gear_columns(&harness, "Roughness");
 
-    assert!(base_color.len() == 1 && base_color == roughness, "Base color's format ends at {base_color:?}, Roughness's at {roughness:?}");
+    assert!(base_color.len() == 1 && base_color == roughness, "Base color's format gear stands at {base_color:?}, Roughness's at {roughness:?}");
 }

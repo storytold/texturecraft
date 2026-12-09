@@ -38,8 +38,9 @@ fn invoke(h: &mut Harness<'_, TextureCraftApp>, id: &str) {
     h.run_steps(SETTLE_FRAMES);
 }
 
+/// Opens the menu bar's menu `title` (the shell's window region is named "Window" too)
 fn open_menu(h: &mut Harness<'_, TextureCraftApp>, title: &str) {
-    h.get_by_label(title).click();
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, title).click();
     h.run_steps(SETTLE_FRAMES);
 }
 

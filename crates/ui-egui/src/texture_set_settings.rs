@@ -257,8 +257,11 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         let mut row = ListRow::new(name.clone()).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
             gear_sink.borrow_mut().push((channel, format, out.response.clone()));
         });
-        if channel != Channel::BaseColor {
-            let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));
+        let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));
+        if channel == Channel::BaseColor {
+            // Base color cannot be removed: its row keeps the remove button's room, so its format lines up with the others'
+            row = row.trailing_space(remove);
+        } else {
             row = row.trailing_field(remove, move |out| {
                 if out.clicks > 0 {
                     removal_sink.borrow_mut().push(channel);

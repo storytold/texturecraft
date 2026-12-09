@@ -146,7 +146,7 @@ fn a_reset_closes_the_manage_list_and_reopening_shows_one() {
 
     harness.state_mut().ui.adopt_layout(texturecraft_ui_egui::state::UiState::default());
     harness.run_steps(3);
-    assert_eq!(harness.get_all_by_role_and_label(Role::Button, "Delete").count(), 0, "the reset closed the list");
+    assert_eq!(harness.query_all_by_role_and_label(Role::Button, "Delete").count(), 0, "the reset closed the list");
 
     layouts_menu(&mut harness, "Manage layouts...");
     assert_eq!(harness.get_all_by_role_and_label(Role::Button, "Delete").count(), 1, "one list after reopening");

@@ -139,13 +139,10 @@ fn export_mesh_asks_the_options_then_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Whether the Log lists `line` (the status bar under it repeats the last message)
+/// Whether the Log lists `line` as one of its rows
 fn log_lists(harness: &Harness<'_, TextureCraftApp>, line: &str) -> bool {
-    harness.query_all_by_label(line).any(|node| node.rect().bottom() < STATUS_BAR_TOP)
+    !crate::log_rows(harness, line).is_empty()
 }
-
-/// The status bar is the window's bottom 22 points
-const STATUS_BAR_TOP: f32 = WINDOW_SIZE.y - 22.0;
 
 #[test]
 fn the_log_tabs_show_one_channel_each() {
