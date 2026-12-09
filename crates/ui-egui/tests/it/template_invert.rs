@@ -43,6 +43,15 @@ fn toggle_invert(h: &mut Harness<'_, TextureCraftApp>, swatch: &str) {
         h.query_all_by_label("Invert").map(|n| (n.accesskit_node().role(), n.rect())).collect::<Vec<_>>()
     );
     let invert = h.get_all_by_label("Invert").min_by(|a, b| a.rect().center().distance(at).total_cmp(&b.rect().center().distance(at))).unwrap();
+    let target = invert.rect().center();
+    let (x, y) = (f64::from(target.x), f64::from(target.y));
+    eprintln!(
+        "DIAG invert_toggle_changes_the_saved_template: nodes under the Invert click {target:?}: {:?} focused={:?}",
+        h.query_all_by(|node| node.bounding_box().is_some_and(|b| b.x0 <= x && x <= b.x1 && b.y0 <= y && y <= b.y1))
+            .map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
+            .collect::<Vec<_>>(),
+        h.query_all_by(|node| node.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
+    );
     invert.click();
     h.run_steps(4);
     eprintln!(
