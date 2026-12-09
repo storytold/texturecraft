@@ -340,6 +340,18 @@ fn pick_point_puts_the_planes_through_the_clicked_point_without_painting() {
 
     let (at, hit) = point_on_model(&harness);
     let popover_before = harness.query_by_label("Pick point").is_some();
+    {
+        use egui_kittest::kittest::NodeT as _;
+        let under: Vec<_> = harness
+            .query_all_by(|_| true)
+            .filter_map(|node| {
+                let bounds = node.accesskit_node().bounding_box()?;
+                let inside = (bounds.x0..=bounds.x1).contains(&f64::from(at.x)) && (bounds.y0..=bounds.y1).contains(&f64::from(at.y));
+                inside.then(|| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string()), bounds))
+            })
+            .collect();
+        eprintln!("DIAG pick_point_puts_the_planes_through_the_clicked_point_without_painting: under the click {under:?}");
+    }
     click_at(&mut harness, at);
 
     let center = model_center(&harness);

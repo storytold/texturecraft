@@ -39,7 +39,8 @@ fn paint_2d(input: impl FnOnce(&mut Harness<'_, TextureCraftApp>)) -> f64 {
     input(&mut harness);
     harness.run_steps(3);
     let state = harness.state();
-    let layer = state.session.selected_layer().and_then(|id| state.session.doc.project.layer(id)).map(|layer| format!("{:?}", std::mem::discriminant(&layer.kind)));
+    let layer =
+        state.session.selected_layer().and_then(|id| state.session.doc.project.layer(id)).map(|layer| format!("{:?}", std::mem::discriminant(&layer.kind)));
     let thread = std::thread::current();
     let test = thread.name().and_then(|name| name.rsplit("::").next()).unwrap_or("pen_pressure");
     eprintln!(

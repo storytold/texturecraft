@@ -828,13 +828,16 @@ pub(crate) mod tests {
         harness.run_steps(4);
         harness.get_by_label("Shortcuts").click();
         harness.run_steps(3);
-        for node in harness.query_all_by(|node| node.label().is_some_and(|label| label.contains("Shortcut"))) {
-            eprintln!(
-                "DIAG a_shortcut_blocked_by_key_capture_is_not_run_behind_the_release: {:?} {:?} at {:?}",
-                node.accesskit_node().role(),
-                node.accesskit_node().label(),
-                node.rect()
-            );
+        if harness.query_by_role_and_label(egui::Role::Button, "Edit Shortcuts...").is_none() {
+            for node in harness.query_all_by(|node| node.label().is_some_and(|label| label.contains("Shortcut"))) {
+                eprintln!(
+                    "DIAG a_shortcut_blocked_by_key_capture_is_not_run_behind_the_release: {:?} {:?} at {:?} held {}",
+                    node.accesskit_node().role(),
+                    node.accesskit_node().label(),
+                    node.rect(),
+                    harness.state().paint_release.job.is_some()
+                );
+            }
         }
         harness.get_by_role_and_label(egui::Role::Button, "Edit Shortcuts...").click();
         harness.run_steps(4);
@@ -859,9 +862,11 @@ pub(crate) mod tests {
             .build_eframe(|cc| TextureCraftApp::new(cc, session));
         harness.state_mut().run("layer.add.paint", json!({"name": "Kept paint"})).unwrap();
         harness.run_steps(2);
+        // The recorder captures before the commit holds input: the clicks that open it would otherwise wait behind
+        // the release too
+        start_shortcut_recording(&mut harness);
         let (release, _hold) = held(harness.state().session.project_id, 1);
         harness.state_mut().paint_release = release;
-        start_shortcut_recording(&mut harness);
         harness.input_mut().events.push(Event::Key {
             key: egui::Key::X,
             physical_key: Some(egui::Key::X),

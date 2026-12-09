@@ -576,6 +576,17 @@ impl CanvasTool for ViewportTool<'_> {
         if primary && plane_pick::armed(app) && (target == ViewTarget::Uv || plane_pick::press(app, pointer.pos, pointer.mods)) {
             return ToolAction::Done;
         }
+
+        // Ctrl+drag changes the brush before a symmetry handle or any camera chord takes the press (Ctrl with the
+        // secondary button also names an orbit); Ctrl+Shift with the primary button is left to the straight line
+        if let Some(axes) = brush_resize(app, pointer.button, pointer.mods)
+            && let Some(space) = space.as_ref()
+            && let Some(adjust) = super::brush_adjust::begin(app, target, space, pointer, axes)
+        {
+            app.viewport_tool.gesture = Some(Gesture::Resize(adjust));
+            return ToolAction::Claimed;
+        }
+
         if target == ViewTarget::Scene && plain && !app.session.stroke_active() && app.viewport_tool.symmetry.hovered(app, rect, pointer.pos) {
             let mut handles = std::mem::take(&mut app.viewport_tool.symmetry);
             let grabbed = handles.press(app, rect, pointer.pos);
@@ -584,16 +595,6 @@ impl CanvasTool for ViewportTool<'_> {
                 app.viewport_tool.gesture = Some(Gesture::Symmetry);
                 return ToolAction::Claimed;
             }
-        }
-
-        // Ctrl+drag changes the brush before any camera chord takes the press (Ctrl with the secondary button also
-        // names an orbit); Ctrl+Shift with the primary button is left to the straight line
-        if let Some(axes) = brush_resize(app, pointer.button, pointer.mods)
-            && let Some(space) = space.as_ref()
-            && let Some(adjust) = super::brush_adjust::begin(app, target, space, pointer, axes)
-        {
-            app.viewport_tool.gesture = Some(Gesture::Resize(adjust));
-            return ToolAction::Claimed;
         }
 
         if target == ViewTarget::Scene

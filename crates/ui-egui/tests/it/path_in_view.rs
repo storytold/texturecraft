@@ -87,6 +87,14 @@ fn placing_points_previews_the_path_and_enter_applies_it_as_one_step() {
     }
     assert_eq!(h.state().session.tool.path.points.len(), 3);
     let [(eid, 1)] = path_sublayers(&h)[..] else { panic!("the preview is a path in a path sublayer: {:?}", path_sublayers(&h)) };
+    if painted_channels(&h, eid) == 0 {
+        let state = h.state();
+        let painted: Vec<_> = state.session.doc.pixels.layers.keys().map(|(id, _)| *id).collect();
+        eprintln!(
+            "DIAG placing_points_previews_the_path_and_enter_applies_it_as_one_step: eid {eid:?} points {:?} uv {} painted layers {painted:?} uv_view {:?} viewport {:?} draft {:?}",
+            state.session.tool.path.points, state.session.tool.path.uv, state.ui.uv_view, state.viewport_rect, state.session.tool.path.editing,
+        );
+    }
     assert!(painted_channels(&h, eid) > 0, "the preview painted");
     assert_eq!(h.state().session.history_labels().len(), steps, "no undo step while placing");
     key(&mut h, Key::Enter);
