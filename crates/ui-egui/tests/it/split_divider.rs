@@ -298,7 +298,23 @@ fn f4_swaps_the_views_and_both_still_work_and_the_state_is_saved() {
 
     // The divider drags on the swapped sides and the 3D view's share follows
     let divider = divider_x(&harness);
+    let diag = |harness: &Harness<'_, TextureCraftApp>, when: &str| {
+        let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
+        let part = craft::ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0));
+        let canvases: Vec<_> = harness
+            .query_all_by(|node| node.role() == Role::Canvas)
+            .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), node.rect()))
+            .collect();
+        eprintln!(
+            "DIAG f4_swaps_the_views_and_both_still_work_and_the_state_is_saved: {when}: divider part {part:?} ratio {} 3D {:?} popup {} canvases {canvases:?}",
+            harness.state().ui.split_ratio,
+            harness.state().viewport_rect,
+            harness.state().properties_popup.open,
+        );
+    };
+    diag(&harness, "before the divider drag");
     drag(&mut harness, PointerButton::Primary, pos2(divider, y), pos2(divider + 100.0, y));
+    diag(&harness, "after the divider drag");
     assert!((divider_x(&harness) - (divider + 100.0)).abs() < 0.5, "the divider follows the pointer");
     assert!(harness.state().viewport_rect.left() > swapped_3d.left(), "the 3D view's edge moves with it");
     assert!(harness.state().ui.split_ratio < 0.5, "the 3D view got narrower");

@@ -269,9 +269,10 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
     if removed.is_some() || !renamed.is_empty() {
         eprintln!(
-            "DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: pass {} names {names:?} removed {removed:?} renamed {renamed:?} focused {:?}",
+            "DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: pass {} frame {} names {names:?} removed {removed:?} renamed {renamed:?} events {:?}",
             ui.ctx().cumulative_pass_nr(),
-            ui.ctx().memory(|memory| memory.focused())
+            ui.ctx().cumulative_frame_nr(),
+            ui.ctx().input(|input| input.events.clone())
         );
     }
     // A rename commits before a deletion in the same pass shifts the rows it names
