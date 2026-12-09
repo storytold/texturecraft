@@ -38,6 +38,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
 
     // What the body learns inside the canvas and the code after it reads
     let mut gesture_key_held = false;
+    let mut context = None;
     let mut row_shown = true;
     let shown = Canvas::new(tr("3D view")).show_at(ui, rect, |ui, body| {
         // A run that settled no space or tool pass (a measuring run) leaves the app alone
@@ -64,6 +65,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         // The held S, V and R keys of this pass, as the tool's press order read them
         // PLAN: assumed `ToolHostResponse::held(&self, key: Key) -> bool`, the keys down in the host's pass (L-146 #45, a viewport-w1 framework hunk)
         gesture_key_held = super::paint_tool::gesture_key_held(app, &|key| hosted.held(key));
+        context = hosted.context;
         super::path_overlay::show(app, ui, &PathView::view_3d(rect));
         crate::projection_gizmo::show(app, ui, pass.id, &|key| hosted.held(key));
         super::furniture::show(app, ui, NavView::Scene, None);
@@ -71,7 +73,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     let output = shown.output;
     let response = &output.response;
 
-    crate::properties_popup::open_on_right_click(app, ui, response, rect, gesture_key_held);
+    crate::properties_popup::open_on_right_click(app, context, rect, gesture_key_held);
     crate::decal_drop::show(app, ui, response);
 
     // Route shelf drops by asset type to a layer, decal, or brush

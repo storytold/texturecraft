@@ -52,6 +52,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     let (width, height) = (f64::from(atlas.0.max(1)), f64::from(atlas.1.max(1)));
     let mut tool_view = None;
     let mut v_held = false;
+    let mut context = None;
     let shown = with_env(
         ui,
         |overrides| {
@@ -106,6 +107,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                         // PLAN: assumed `ToolHostResponse::held(&self, key: Key) -> bool`, the keys down in the host's pass (L-146 #45, a viewport-w1 framework hunk)
                         v_held = clone_source_held(app, &|key| hosted.held(key));
                         tool_view = hosted.view;
+                        context = hosted.context;
                     }
                 },
             )
@@ -123,7 +125,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
 
-    crate::properties_popup::open_on_right_click(app, ui, response, rect, v_held);
+    crate::properties_popup::open_on_right_click(app, context, rect, v_held);
     if let Some(drop) = crate::shelf_drop::view_target(app, ui, ui.layer_id(), rect, crate::shelf_drop::AssetZone::View2d) {
         crate::shelf_drop::drop(app, drop, crate::shelf_drop::AssetZone::View2d);
     }

@@ -31,7 +31,9 @@ fn editor_open(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
 fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
     let current = name(h, layer);
     // A double click on the name starts the list's in-place rename
+    // Each press in its own frame, as a pointer's double click arrives
     super::layer_row(h, &current).click();
+    h.run_steps(1);
     super::layer_row(h, &current).click();
     h.run_steps(3);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);

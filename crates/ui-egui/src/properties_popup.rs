@@ -4,9 +4,10 @@ use craft::behavior::overlay::MinWidth;
 use craft::ui::contract::ShowContainer as _;
 use craft::ui::contract::overlay::{Dismiss, Outside, OverlayFit, ViewportShare};
 use craft::ui::contract::{Bind, PastEnd};
+use craft::ui::canvas::{ContextRequest, ContextSource};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
-use egui::{PointerButton, Pos2, Rect, Ui};
+use egui::{Pos2, Rect, Ui};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -26,40 +27,20 @@ pub struct PropertiesPopup {
     pub bounds: Rect,
 }
 
-/// Opens the popup on a plain right click in a view; right drags and modified clicks keep their gestures
-pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response, view: Rect, gesture_key_held: bool) {
+/// Opens the popup on a plain right click in a view: `context` is the view's canvas menu request of this pass, which
+/// the tool host raises for a secondary press its tool did not take. Right drags the tool takes and modified clicks
+/// keep their gestures.
+pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<ContextRequest>, view: Rect, gesture_key_held: bool) {
     let free = app.ui.mode == Mode::Painting
         && !app.properties_popup.open
         && !app.session.stroke_active()
         && app.moving_on_model.is_none()
         && !gesture_key_held
         && !app.picking_focus_distance
-        && app.generator_point_pick.is_none()
-        && ui.input(|input| input.modifiers.is_none());
-
-    if ui.input(|input| input.pointer.button_released(PointerButton::Secondary)) {
-        eprintln!(
-            "DIAG a_right_click_opens_the_popup_at_the_cursor_in_both_views: free {free} mode {:?} open {} stroke {} moving {} key {gesture_key_held} focus {} point {} mods {:?} clicked {} secondary {} sense {:?} hovered {} contains {}",
-            app.ui.mode,
-            app.properties_popup.open,
-            app.session.stroke_active(),
-            app.moving_on_model.is_some(),
-            app.picking_focus_distance,
-            app.generator_point_pick.is_some(),
-            ui.input(|input| input.modifiers),
-            response.clicked_by(PointerButton::Secondary),
-            response.secondary_clicked(),
-            response.sense,
-            response.hovered(),
-            response.contains_pointer(),
-        );
-    }
-    if !free || !response.clicked_by(PointerButton::Secondary) {
-        return;
-    }
-
-    if let Some(at) = response.interact_pointer_pos() {
-        app.properties_popup = PropertiesPopup { open: true, at, bounds: view };
+        && app.generator_point_pick.is_none();
+    let Some(request) = context.filter(|request| request.source == ContextSource::Pointer && request.mods == Default::default()) else { return };
+    if free {
+        app.properties_popup = PropertiesPopup { open: true, at: request.at, bounds: view };
     }
 }
 

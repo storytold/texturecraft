@@ -50,7 +50,10 @@ fn add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask()
     let (mut harness, layer) = app();
     let steps = harness.state().session.history_labels().len();
     for item in ["Compare mask", "Color selection", "Generator"] {
-        pick(&mut harness, "Add effect", item);
+        click_widget(&mut harness, Role::Button, "Add effect");
+        let items = harness.query_all_by_role(Role::MenuItem).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
+        eprintln!("DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: before {item}: {items:?}");
+        click_widget(&mut harness, Role::MenuItem, item);
 
         assert_eq!(harness.state().session.history_labels().len(), steps, "{item} is greyed on the layer content, not sent to the mask");
 
