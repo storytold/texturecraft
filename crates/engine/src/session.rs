@@ -1171,6 +1171,9 @@ impl Session {
             let ao_mixing = |document: &Document| document.project.texture_sets.get(texture_set_index).map(|set| set.ao_mixing);
             if ao_mixing(previous_document) != ao_mixing(&self.doc) {
                 cache.material_revision = cache.material_revision.wrapping_add(1);
+                if std::thread::current().name().is_some_and(|name| name.contains("split_view_uploads_the_second_views_brush")) {
+                    eprintln!("DIAG split_view_uploads_the_second_views_brush_before_either_draw: refill at ao mixing change");
+                }
                 cache.upload.extend(texturecraft_compose::all_tiles(cache.size.0, cache.size.1));
             }
 
@@ -1281,6 +1284,9 @@ impl Session {
 
                     let scales = set.block_scales();
                     if !cache.has_channels(set) || cache.composite.block_scales != scales {
+                        if std::thread::current().name().is_some_and(|name| name.contains("split_view_uploads_the_second_views_brush")) {
+                            eprintln!("DIAG split_view_uploads_the_second_views_brush_before_either_draw: refill at composite rebuild: channels {}", cache.has_channels(set));
+                        }
                         cache.composite = Composite { block_scales: scales, ..Composite::with_size(&set.channel_list(), cache.size.0, cache.size.1) };
                         cache.upload.extend(texturecraft_compose::all_tiles(cache.size.0, cache.size.1));
                         cache.invalidate_all();
