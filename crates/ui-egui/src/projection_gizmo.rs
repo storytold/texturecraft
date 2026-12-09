@@ -120,6 +120,9 @@ pub(crate) struct GizmoHandlesStyle {
 #[derive(Clone)]
 struct Held<G: Gizmo> {
     start: G,
+    /// The mesh the drag began on: a project opened or a mesh replaced under the drag ends it, as a layer there may
+    /// have the same id
+    mesh: u64,
     grab: G::Grab,
     from: Pos2,
     opened: Arc<AtomicBool>,
@@ -140,7 +143,7 @@ impl<G: Gizmo> Default for DragSlot<G> {
 /// lit under the pointer and while dragged.
 ///
 /// - Pointer: a primary drag on a handle reports `Begin`, `Update` and `Commit`; Escape or a window blur reports
-///   `Cancel` with its reason; a projection replaced under the drag (`Gizmo::same_projection` false) reports
+///   `Cancel` with its reason; a projection replaced under the drag (`Gizmo::same_projection` false, or another mesh) reports
 ///   `Cancel(HostChanged)`; Alt pressed mid-drag reports `HandOver`. A press that never passes slop reports nothing.
 /// - Withheld (Alt held, a Move on model hold, a press the tool's order takes first: a waiting pick, a held S, V or R,
 ///   the brush resize chord; or an open popup the app keeps): no handles, so neither a handle cursor nor a press.
@@ -151,6 +154,8 @@ pub(crate) struct GizmoHandles<'a, G: Gizmo + 'static> {
     #[common]
     common: Common,
     gizmo: &'a G,
+    /// The session's mesh, which a drag keeps only while it stays the one the drag began on
+    mesh: u64,
     /// No handles: Alt is held, the Move on model pad is held, the tool takes the press first, or an open popup owns
     /// the next press
     #[prop]
@@ -172,9 +177,9 @@ impl<G: Gizmo> Default for Report<G> {
 }
 
 impl<'a, G: Gizmo> GizmoHandles<'a, G> {
-    /// The handles of `gizmo`
-    pub(crate) fn new(gizmo: &'a G) -> Self {
-        GizmoHandles { common: Common::new(), gizmo, withheld: false, report: Report::default() }.label(tr("Projection gizmo").to_owned())
+    /// The handles of `gizmo` on the session's mesh `mesh` (`Session::mesh_id`)
+    pub(crate) fn new(gizmo: &'a G, mesh: u64) -> Self {
+        GizmoHandles { common: Common::new(), gizmo, mesh, withheld: false, report: Report::default() }.label(tr("Projection gizmo").to_owned())
     }
 }
 
@@ -219,8 +224,9 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
         let mut held = cx.press_slot::<DragSlot<G>>().as_ref().and_then(|slot| slot.0.clone());
         let opened_before = held.as_ref().map(|drag| Arc::clone(&drag.opened));
 
-        // The projection the drag began on is gone (another layer, another kind): the drag ends, its edits kept
-        if let Some(drag) = held.take_if(|drag| !self.gizmo.same_projection(&drag.start)) {
+        // The projection the drag began on is gone (another layer, another kind, another project or mesh): the drag
+        // ends, its edits kept
+        if let Some(drag) = held.take_if(|drag| drag.mesh != self.mesh || !self.gizmo.same_projection(&drag.start)) {
             self.report.gesture = Some(GizmoGesture::Cancel { grab: drag.grab, from: drag.from, reason: CancelReason::HostChanged });
             self.report.start = Some(drag.start);
         }
@@ -234,7 +240,7 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
             let mine = held.as_ref().is_some_and(|drag| drag.grab == grab);
             match result.press.phase {
                 PressPhase::DragStart { start, pos, .. } if start.button == PointerButton::Primary && held.is_none() => {
-                    let drag = Held { start: self.gizmo.clone(), grab, from: start.origin, opened: Arc::new(AtomicBool::new(false)) };
+                    let drag = Held { start: self.gizmo.clone(), mesh: self.mesh, grab, from: start.origin, opened: Arc::new(AtomicBool::new(false)) };
                     self.report.gesture = Some(GizmoGesture::Begin(GizmoMove { grab, from: drag.from, to: pos, mods }));
                     self.report.start = Some(drag.start.clone());
                     held = Some(drag);
@@ -291,7 +297,7 @@ fn show_handles<G: Gizmo>(app: &mut TextureCraftApp, ui: &mut Ui, canvas: egui::
         || app.properties_popup.open
         || app.layer_pick_list.is_some()
         || app.decal_drop.is_some();
-    let output = GizmoHandles::new(gizmo).withheld(withheld).id(handles_id()).show_at(ui, space.view.rect);
+    let output = GizmoHandles::new(gizmo, app.session.mesh_id).withheld(withheld).id(handles_id()).show_at(ui, space.view.rect);
     let (Some(gesture), Some(start), Some(opened)) = (output.gesture, output.start, output.opened) else { return };
 
     if let GizmoGesture::HandOver { at } = gesture {

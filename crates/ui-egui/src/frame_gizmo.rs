@@ -1017,7 +1017,17 @@ pub(crate) mod tests {
         let steps = harness.state().session.history_labels().len();
         let center = gizmo(&harness).center;
         let to = center + vec2(40.0, 0.0);
+        let before = projection(&harness, layer);
         press_and_move(&mut harness, center, to, Modifiers::NONE);
+        eprintln!(
+            "DIAG losing_the_window_focus_ends_a_frame_drag: moved {} history {} -> {} canvas {:?} grab at centre {:?} view {:?}",
+            projection(&harness, layer) != before,
+            steps,
+            harness.state().session.history_labels().len(),
+            harness.state().scene_canvas,
+            grab_at(&gizmo(&harness), center),
+            harness.state().viewport_rect,
+        );
 
         assert!(frame_dragging(&harness), "the centre square is held");
 
@@ -1218,7 +1228,10 @@ pub(crate) mod tests {
         };
         assert!(eye_on(&harness), "the eye is on while the gizmos show");
         let eye = harness.get_by_label("Show projection gizmos").rect();
-        let projection_row = harness.get_by_label("Planar projection").rect();
+        // The Projection row is its dropdown, which shows the planar kind as its value
+        let dropdown = harness.get_by_role_and_label(egui::Role::ComboBox, "Projection");
+        assert_eq!(egui_kittest::kittest::NodeT::accesskit_node(&dropdown).value().as_deref(), Some("Planar projection"));
+        let projection_row = dropdown.rect();
 
         assert!(eye.left() > projection_row.right() && (eye.center().y - projection_row.center().y).abs() < 0.5, "the eye ends the Projection row");
 
