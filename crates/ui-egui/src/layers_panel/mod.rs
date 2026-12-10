@@ -12,7 +12,7 @@ mod tree;
 use std::cell::RefCell;
 
 use craft::layers::ui::blend_pair::BlendPairOutput;
-use craft::layers::ui::panel::{EyeAlt, Groups, LayersFooter, LayersPanel, TrailingFit};
+use craft::layers::ui::panel::{EyeAlt, Groups, LayersFooter, LayersPanel, RenameOn, TrailingFit};
 use craft::layers::ui::rows::LayerPropertyEdit;
 use craft::layers::ui::tree::{LayerRowKey, SubRowGroup};
 use craft::ui::contract::{ShowContainer as _, Tracked};
@@ -137,6 +137,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 .deletable(false)
                 .footer(LayersFooter::Off)
                 .eye_alt(EyeAlt::Host)
+                // A double click anywhere on a row's name renames it; TextureCraft rows have no activation there
+                .rename_on(RenameOn::Column)
                 .label_colors(&TAG_LABELS)
                 .trailing_fit(TrailingFit::DropsFirst)
                 .document(app.session.project_id)

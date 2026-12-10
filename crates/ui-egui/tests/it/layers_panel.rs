@@ -990,6 +990,11 @@ const LONG_EFFECT_NAME: &str = "Edge wear from curvature with dirt accumulation"
 fn an_effect_name_cut_short_shows_in_full_on_hover() {
     let mut h = narrow_harness(Some(LONG_EFFECT_NAME), "Fill");
     click_selected_content_thumbnail(&mut h);
+    eprintln!(
+        "DIAG an_effect_name_cut_short_shows_in_full_on_hover: row {:?} texts {:?}",
+        super::query_layer_row(&h, LONG_EFFECT_NAME).map(|row| row.rect()),
+        painted_texts(&h).into_iter().filter(|(text, _)| text.starts_with('E') || text.contains('…')).collect::<Vec<_>>()
+    );
     let at = cut_short(&h, LONG_EFFECT_NAME).center();
     assert!(shows_in_full_on_hover(&mut h, at, LONG_EFFECT_NAME), "the tooltip carries the full effect name");
 }
