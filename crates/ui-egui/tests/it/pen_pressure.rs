@@ -21,24 +21,6 @@ fn frame(harness: &mut Harness<'_, TextureCraftApp>, pen: Option<(TouchPhase, Op
     }
 
     harness.step();
-
-    use egui_kittest::kittest::{NodeT as _, Queryable as _};
-    let canvases: Vec<_> = harness
-        .query_all_by_role(egui::accesskit::Role::Canvas)
-        .filter_map(|node| {
-            let bounds = node.accesskit_node().bounding_box()?;
-            let inside = (bounds.x0..=bounds.x1).contains(&f64::from(position.x)) && (bounds.y0..=bounds.y1).contains(&f64::from(position.y));
-            inside.then(|| node.accesskit_node().label())
-        })
-        .collect();
-    let thread = std::thread::current();
-    let test = thread.name().and_then(|name| name.rsplit("::").next()).unwrap_or("pen_pressure");
-    eprintln!(
-        "DIAG {test}: frame at {position:?} button {button:?} pen {} canvases under {canvases:?} stroke active {} layout {:?}",
-        pen.is_some(),
-        harness.state().session.stroke_active(),
-        harness.state().ui.layout
-    );
 }
 
 /// Paint in the 2D view with `input` and return the summed base color alpha it added.
@@ -52,25 +34,9 @@ fn paint_2d(input: impl FnOnce(&mut Harness<'_, TextureCraftApp>)) -> f64 {
     harness.state_mut().session.tool.brush.min_size = 0.0;
     harness.run_steps(4);
     let before = painted(&harness);
-    let steps = harness.state().session.history_labels().len();
 
     input(&mut harness);
     harness.run_steps(3);
-    let state = harness.state();
-    let layer = state
-        .session
-        .selected_layer()
-        .and_then(|id| state.session.doc.project.layer(id).ok())
-        .map(|layer| format!("{:?}", std::mem::discriminant(&layer.kind)));
-    let thread = std::thread::current();
-    let test = thread.name().and_then(|name| name.rsplit("::").next()).unwrap_or("pen_pressure");
-    eprintln!(
-        "DIAG {test}: tool {:?} layer kind {layer:?} history {steps} -> {:?} viewport {:?} painted {before} -> {}",
-        state.session.tool.tool,
-        state.session.history_labels().last(),
-        state.viewport_rect,
-        painted(&harness)
-    );
 
     painted(&harness) - before
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -128,17 +128,7 @@ fn remove_selected_drops_only_the_selected_rows() {
     invoke(&mut h);
     add(&mut h, &[png(&dir, "one.png"), png(&dir, "two.png")]);
 
-    eprintln!(
-        "DIAG remove_selected_drops_only_the_selected_rows: row {:?} name cell {:?}",
-        row(&h, "one.png").map(|node| node.rect()),
-        name_cell(&h, "one.png").rect()
-    );
     select_row(&mut h, "one.png");
-    eprintln!(
-        "DIAG remove_selected_drops_only_the_selected_rows: selected {:?} remove enabled {:?}",
-        h.state().ui.windows.import_resources.as_ref().map(|window| window.selection.items.len()),
-        h.query_by_role_and_label(Role::Button, "Remove selected resources").map(|node| !node.accesskit_node().is_disabled())
-    );
     click(&mut h, "Remove selected resources");
 
     assert!(row(&h, "one.png").is_none());

@@ -131,12 +131,6 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     menus::invoke(h.state_mut(), &ctx, "ui.view.display");
     h.run_steps(4);
 
-    eprintln!(
-        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: opened: tabs={:?} sections={:?}",
-        h.query_all_by_role(egui::Role::Tab).map(|node| (node.accesskit_node().label(), node.rect())).collect::<Vec<_>>(),
-        ["Environment settings", "Camera settings", "Post effects", "Render settings", "Visualization settings"]
-            .map(|label| (label, h.query_all_by_label(label).map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()))
-    );
     let by_width = |left: &egui_kittest::Node<'_>, right: &egui_kittest::Node<'_>| left.rect().width().total_cmp(&right.rect().width());
     h.get_all_by_label("Render settings").max_by(by_width).unwrap().scroll_to_me();
     h.run_steps(3);
@@ -144,26 +138,7 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(10);
 
     // The resolution changes in Display Settings first; Settings then opens and OK refreshes its draft over the prefs
-    let nodes = |h: &Harness<'_, TextureCraftApp>, label: &str| {
-        h.query_all_by_label(label)
-            .map(|node| {
-                let access = node.accesskit_node();
-                (access.role(), access.bounding_box(), access.data().is_expanded(), access.is_hidden())
-            })
-            .collect::<Vec<_>>()
-    };
-    eprintln!(
-        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: before Half: render={:?} half={:?} resolution={:?}",
-        nodes(&h, "Render settings"),
-        nodes(&h, "Half"),
-        nodes(&h, "Texture resolution")
-    );
     click(&mut h, "Half");
-    eprintln!(
-        "DIAG confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings: after Half: half={:?} texture={}",
-        nodes(&h, "Half"),
-        h.state().ui.prefs.viewport_texture
-    );
     assert_eq!(h.state().ui.prefs.viewport_texture, 1, "Display Settings applies the resolution immediately");
     open_settings(&mut h);
     click(&mut h, "OK");

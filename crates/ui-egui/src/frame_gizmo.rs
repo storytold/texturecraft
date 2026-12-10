@@ -1020,17 +1020,7 @@ pub(crate) mod tests {
         let steps = harness.state().session.history_labels().len();
         let center = gizmo(&harness).center;
         let to = center + vec2(40.0, 0.0);
-        let before = projection(&harness, layer);
         press_and_move(&mut harness, center, to, Modifiers::NONE);
-        eprintln!(
-            "DIAG losing_the_window_focus_ends_a_frame_drag: moved {} history {} -> {} canvas {:?} grab at centre {:?} view {:?}",
-            projection(&harness, layer) != before,
-            steps,
-            harness.state().session.history_labels().len(),
-            harness.state().scene_canvas,
-            grab_at(&gizmo(&harness), center),
-            harness.state().viewport_rect,
-        );
 
         assert!(frame_dragging(&harness), "the centre square is held");
 
@@ -1422,24 +1412,6 @@ pub(crate) mod tests {
         // The bottom edge dot and a corner inside the view (the frame starts bigger than the model). The top edge dot
         // lies under the view header's picker, which takes a press drawn over a handle.
         let side = gizmo(&harness);
-        {
-            use egui_kittest::kittest::{NodeT as _, Queryable as _};
-            let at = side.sides[2];
-            let under: Vec<_> = harness
-                .query_all_by(|_| true)
-                .filter_map(|node| {
-                    let bounds = node.accesskit_node().bounding_box()?;
-                    let inside = (bounds.x0..=bounds.x1).contains(&f64::from(at.x)) && (bounds.y0..=bounds.y1).contains(&f64::from(at.y));
-                    inside.then(|| (node.accesskit_node().role(), node.accesskit_node().label().map(|label| label.to_string())))
-                })
-                .collect();
-            eprintln!(
-                "DIAG the_panel_and_its_preview_follow_every_frame_of_a_frame_drag: side dot {at:?} center {:?} sides {:?} view {:?} under {under:?}",
-                side.center,
-                side.sides,
-                harness.state().viewport_rect
-            );
-        }
         drag_frames(&mut harness, layer, side.sides[2], side.center + (side.sides[2] - side.center) * 0.5, Modifiers::NONE, true, check(layer));
         let narrowed = placement(&projection(&harness, layer), harness.state().session.mesh.bounds()).unwrap();
 

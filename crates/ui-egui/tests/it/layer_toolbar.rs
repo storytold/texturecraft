@@ -3,7 +3,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{EffectKind, LayerId, Source};
 use texturecraft_engine::paint::alphas;
@@ -51,27 +51,12 @@ fn add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask()
     let steps = harness.state().session.history_labels().len();
     for item in ["Compare mask", "Color selection", "Generator"] {
         click_widget(&mut harness, Role::Button, "Add effect");
-        let items = harness.query_all_by_role(Role::MenuItem).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
-        eprintln!("DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: before {item}: {items:?}");
         click_widget(&mut harness, Role::MenuItem, item);
-        let focused = |harness: &Harness<'_, TextureCraftApp>| {
-            harness.query_all_by(|n| n.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
-        };
-        eprintln!(
-            "DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: after {item}: open {} focus {:?}",
-            harness.query_by_role_and_label(Role::MenuItem, item).is_some(),
-            focused(&harness)
-        );
 
         assert_eq!(harness.state().session.history_labels().len(), steps, "{item} is greyed on the layer content, not sent to the mask");
 
         harness.key_press(egui::Key::Escape);
         harness.run_steps(SETTLE_FRAMES);
-        eprintln!(
-            "DIAG add_effect_greys_mask_only_effects_on_the_content_and_adds_them_in_the_mask: after Escape: open {} focus {:?}",
-            harness.query_by_role_and_label(Role::MenuItem, item).is_some(),
-            focused(&harness)
-        );
     }
 
     assert!(harness.state().session.doc.project.layer(layer).unwrap().mask.is_none());

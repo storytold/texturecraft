@@ -635,11 +635,6 @@ mod tests {
         harness.state_mut().ui.texture_sets.focus_editor = true;
         harness.run_steps(3);
         let editor = crate::i18n::trf("Description of {name}", &[("name", &second)]);
-        eprintln!(
-            "DIAG a_description_held_in_the_editor_is_committed_to_its_own_set_when_another_row_is_picked: editing {:?}, editor shown {}",
-            harness.state().ui.texture_sets.editing,
-            harness.query_by_label(&editor).is_some()
-        );
         harness.get_by_label(&editor).focus();
         harness.run_steps(2);
         harness.event(egui::Event::Text("held".into()));

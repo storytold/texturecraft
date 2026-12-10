@@ -39,7 +39,6 @@ fn export_log_writes_every_line_with_time_and_level() {
     assert!(reply.get("error").is_none(), "{reply}");
     click_help_item(&mut h, "Export Log");
     h.run_steps(4);
-    eprintln!("DIAG export_log_writes_every_line_with_time_and_level: notices {:?}", crate::notices(&h));
 
     let text = std::fs::read_to_string(&file).expect("the log file was written");
     let lines: Vec<&str> = text.lines().collect();

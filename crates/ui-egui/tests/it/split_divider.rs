@@ -153,23 +153,8 @@ fn pressing_on_the_divider_neither_paints_nor_moves_the_camera() {
     harness.event(Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.event(Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(3);
-    let after_click = painted_tiles(&harness);
     drag(&mut harness, PointerButton::Primary, pos2(x, y), pos2(x, y + 120.0));
-    let after_drag = painted_tiles(&harness);
     drag(&mut harness, PointerButton::Secondary, pos2(x, y), pos2(x + 120.0, y));
-    {
-        let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
-        let divider = craft::ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0));
-        let canvases: Vec<_> = harness
-            .query_all_by(|node| node.role() == Role::Canvas)
-            .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), node.rect()))
-            .collect();
-        eprintln!(
-            "DIAG pressing_on_the_divider_neither_paints_nor_moves_the_camera: tiles {tiles} after click {after_click} after drag {after_drag} after right drag {} divider part {divider:?} canvases {canvases:?} 3D {:?}",
-            painted_tiles(&harness),
-            harness.state().viewport_rect,
-        );
-    }
     assert_eq!(painted_tiles(&harness), tiles, "nothing painted");
     assert_eq!(camera_angles(&harness), angles, "no orbit");
     assert_eq!(divider_x(&harness), x, "a click, a vertical drag or a right-button drag leaves the divider in place");
@@ -298,36 +283,18 @@ fn f4_swaps_the_views_and_both_still_work_and_the_state_is_saved() {
 
     // The divider drags on the swapped sides and the 3D view's share follows
     let divider = divider_x(&harness);
-    let diag = |harness: &Harness<'_, TextureCraftApp>, when: &str| {
-        let views = harness.get_by_role_and_label(Role::Group, VIEWS).accesskit_node().locate().0;
-        let part = craft::ui::testing::pointer::part_rect_of_node(&harness.ctx, views, DIVIDER.at(0));
-        let canvases: Vec<_> = harness
-            .query_all_by(|node| node.role() == Role::Canvas)
-            .map(|node| (node.accesskit_node().label().map(|label| label.to_string()), node.rect()))
-            .collect();
-        eprintln!(
-            "DIAG f4_swaps_the_views_and_both_still_work_and_the_state_is_saved: {when}: divider part {part:?} ratio {} 3D {:?} popup {} canvases {canvases:?}",
-            harness.state().ui.split_ratio,
-            harness.state().viewport_rect,
-            harness.state().properties_popup.open,
-        );
-    };
-    diag(&harness, "before the divider drag");
     // The steps of `drag`, with the divider read after each
     let (from, to) = (pos2(divider, y), pos2(divider + 100.0, y));
     harness.hover_at(from);
     harness.run_steps(1);
     harness.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.run_steps(2);
-    diag(&harness, &format!("pressed, captured {}", craft::ui::testing::pointer::press_captured(&harness.ctx)));
     for step in 1..=4 {
         harness.hover_at(from + (to - from) * (step as f32 / 4.0));
         harness.run_steps(1);
-        diag(&harness, &format!("move {step}, captured {}", craft::ui::testing::pointer::press_captured(&harness.ctx)));
     }
     harness.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(3);
-    diag(&harness, "after the divider drag");
     assert!((divider_x(&harness) - (divider + 100.0)).abs() < 0.5, "the divider follows the pointer");
     assert!(harness.state().viewport_rect.left() > swapped_3d.left(), "the 3D view's edge moves with it");
     assert!(harness.state().ui.split_ratio < 0.5, "the 3D view got narrower");

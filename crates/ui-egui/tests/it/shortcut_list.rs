@@ -88,11 +88,6 @@ fn the_settings_page_disables_editing_shortcuts_for_unavailable_actions() {
 
         // A fixed row is named "action: keys" and has no shortcut cell to record into
         let named = format!("{action}:");
-        let found: Vec<_> = h
-            .query_all_by(|node| node.label().is_some_and(|label| label.contains(action)))
-            .map(|node| (node.accesskit_node().role(), node.accesskit_node().label()))
-            .collect();
-        eprintln!("DIAG the_settings_page_disables_editing_shortcuts_for_unavailable_actions: {action} nodes {found:?}");
         assert!(h.query_by(move |node| node.label().is_some_and(|label| label.starts_with(named.as_str()))).is_some(), "{action} is listed");
         assert!(h.query_by_label(&format!("Add a shortcut to {action}")).is_none(), "{action} has no function yet, so it takes no shortcut");
     }
@@ -131,11 +126,6 @@ fn recording_shift_escape_warns_that_the_key_is_reserved() {
     open_shortcuts_dialog(&mut h);
     search(&mut h, "Save project");
 
-    let named: Vec<_> = h
-        .query_all_by(|node| node.label().is_some_and(|label| label.contains("Save project")))
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label()))
-        .collect();
-    eprintln!("DIAG recording_shift_escape_warns_that_the_key_is_reserved: nodes {named:?}");
     // Save project holds its one shortcut, so a click on its chip records over it
     h.get_by(|node| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with("Save project: "))).click();
     h.run_steps(3);

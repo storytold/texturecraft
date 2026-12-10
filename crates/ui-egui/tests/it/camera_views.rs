@@ -269,15 +269,8 @@ fn the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_
     // The top bar scrolls when its members are wider than the window: bring the button into view as a user would
     h.get_by_label("Constrained rotation").scroll_to_me();
     h.run_steps(2);
-    let button = h.get_by_label("Constrained rotation").rect();
     h.get_by_label("Constrained rotation").click();
     h.run_steps(2);
-    if h.query_by_label_contains("Free rotation").is_none() {
-        eprintln!(
-            "DIAG the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_over: button at {button:?} popup open {}",
-            egui::Popup::is_any_open(&h.ctx)
-        );
-    }
     h.get_by_label_contains("Free rotation").click();
     h.run_steps(2);
     assert!(h.state().session.camera.free, "the dropdown picks free rotation");

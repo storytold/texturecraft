@@ -1103,12 +1103,6 @@ impl TextureCraftApp {
             // Wait for the sender to close so the last map also gets a preview frame
             match running.maps.try_recv() {
                 Ok(map) => {
-                    eprintln!(
-                        "DIAG a_ready_result_waits_for_the_map_stream_to_close: map {:?} in pass {} of frame {}",
-                        map.map,
-                        ctx.current_pass_index(),
-                        ctx.cumulative_frame_nr()
-                    );
                     running.finished.resolution = map.resolution;
                     running.finished.maps.insert(map.map, map.data.clone());
                     self.session.bake_log.map_baked(set_index, map.map);

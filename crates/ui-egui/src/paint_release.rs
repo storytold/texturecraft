@@ -432,7 +432,6 @@ pub(crate) mod tests {
     use craft::keymap::CommandRef;
     use craft::ui::runtime::commands::{FirePhase, FireSource};
     use egui::{Modifiers, PointerButton, pos2};
-    use egui_kittest::kittest::NodeT as _;
 
     /// A Cut the runtime fired from its key.
     fn cut() -> Fired {
@@ -775,11 +774,6 @@ pub(crate) mod tests {
 
         // The runtime hands the replayed Delete's command to the next frame, which runs it before any project request
         harness.step();
-        eprintln!(
-            "DIAG a_root_delete_waiting_for_paint_release_cannot_delete_from_a_replacement_project: project changed {} layers {:?}",
-            harness.state().session.project_id != old_project,
-            harness.state().session.project().layers.values().map(|layer| layer.name.clone()).collect::<Vec<_>>()
-        );
         assert_eq!(harness.state().session.project_id, old_project);
         assert!(!harness.state().session.project().layers.values().any(|layer| layer.name == "Original paint"), "the queued Delete ran in its own project");
         harness.step();
@@ -827,17 +821,6 @@ pub(crate) mod tests {
         harness.run_steps(4);
         harness.get_by_label("Shortcuts").click();
         harness.run_steps(3);
-        if harness.query_by_role_and_label(egui::Role::Button, "Edit Shortcuts...").is_none() {
-            for node in harness.query_all_by(|node| node.label().is_some_and(|label| label.contains("Shortcut"))) {
-                eprintln!(
-                    "DIAG a_shortcut_blocked_by_key_capture_is_not_run_behind_the_release: {:?} {:?} at {:?} held {}",
-                    node.accesskit_node().role(),
-                    node.accesskit_node().label(),
-                    node.rect(),
-                    harness.state().paint_release.job.is_some()
-                );
-            }
-        }
         harness.get_by_role_and_label(egui::Role::Button, "Edit Shortcuts...").click();
         harness.run_steps(4);
         let records = |label: &str| label.starts_with("Add a shortcut to ") || label.starts_with("Replace ");

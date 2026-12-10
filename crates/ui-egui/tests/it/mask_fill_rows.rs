@@ -94,8 +94,6 @@ fn a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white(
     // focus, brings Clouds up
     harness.event(Event::Text("Clouds".into()));
     harness.run_steps(SETTLE_FRAMES);
-    let clouds = harness.query_all_by_label_contains("Clouds").map(|n| (n.accesskit_node().role(), n.accesskit_node().label(), n.rect())).collect::<Vec<_>>();
-    eprintln!("DIAG a_gray_pattern_spans_black_to_white_and_clear_returns_the_mask_fill_to_white: Clouds {clouds:?}");
     click(&mut harness, Role::ListItem, "Clouds");
 
     let (Source::Procedural { pattern, low, high, .. }, _) = mask_fill(&harness, effect) else { panic!("a procedural") };

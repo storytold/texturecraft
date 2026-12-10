@@ -533,10 +533,6 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
     click(&mut harness, "Custom File");
 
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.cage.kind, CageType::CustomFile);
-    let named: Vec<_> =
-        harness.query_all(by().label_contains("Cage")).map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect())).collect();
-    let lists: Vec<_> = harness.query_all_by_role(Role::List).map(|node| (node.accesskit_node().label(), node.rect())).collect();
-    eprintln!("DIAG cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason: Cage nodes {named:?} lists {lists:?}");
     // The field and its list both carry the name; the list is the cage file's row
     harness.get_by_role_and_label(Role::List, "Cage Scene");
     assert!(harness.query_by_label("Max Frontal Distance").is_none());
@@ -590,21 +586,8 @@ fn the_view_menu_picks_the_neutral_or_the_painted_material_in_bake_mode() {
 fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {
     let mut harness = harness(None);
     assert!(!control_disabled(&harness, "Mesh"), "the eye starts off");
-    let canvases: Vec<_> = harness.query_all_by_role(Role::Canvas).map(|node| (node.accesskit_node().label(), node.rect())).collect();
-    eprintln!(
-        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: eye at {:?} card {:?} canvases {canvases:?}",
-        harness.get_by_label("Hide Baking Meshes").rect(),
-        harness.query_all_by_label("Baking Visualization").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
-    );
     harness.get_by_label("Hide Baking Meshes").click();
     harness.run_steps(3);
-    let mesh: Vec<_> =
-        harness.query_all_by_label("Mesh").map(|node| (node.accesskit_node().role(), node.accesskit_node().is_disabled(), node.rect())).collect();
-    eprintln!(
-        "DIAG the_eye_greys_the_baking_meshes_and_holds_the_project_mesh: hide {} eye toggled {:?} Mesh nodes {mesh:?}",
-        harness.state().ui.bake_visualization.hide_baking_meshes,
-        harness.get_by_label("Hide Baking Meshes").accesskit_node().toggled()
-    );
 
     for greyed in ["Mesh", "Matching Error", "Cage Surface", "Cage Wireframe Opacity"] {
         assert!(control_disabled(&harness, greyed), "{greyed} is greyed");
