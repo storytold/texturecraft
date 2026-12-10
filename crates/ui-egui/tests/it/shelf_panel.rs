@@ -182,6 +182,8 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
     let plain = plain_materials();
     let (favorite, other) = (plain[1].label, plain[0].label);
     let mut harness = shelf(REFERENCE_WINDOW);
+    // A saved brush, so the My brushes list has a row: a list with none shows nothing
+    harness.state_mut().session.brush_presets.list.push(UserBrush { name: "Session brush".into(), brush: Default::default(), channels: None, file: None });
     harness.state_mut().ui.shelf_panes.saved_searches = true;
     harness.run_steps(3);
     crate::shelf_tile(&harness, favorite).click_secondary();
@@ -203,7 +205,6 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
 
     // The saved brushes list is under every type's tiles, in the grid's scroll: content out of view does not run, so the
     // user scrolls down to it
-    let before = harness.query_all_by_label("My brushes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
     let at = crate::shelf_tile(&harness, other).rect().center();
     harness.hover_at(at);
     harness.event(egui::Event::MouseWheel {
@@ -214,18 +215,6 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.run_steps(12);
-    let after = harness.query_all_by_label("My brushes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
-    eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: My brushes before the scroll {before:?} after {after:?}");
-    if let Some(&(_, section)) = after.first() {
-        let inside = harness
-            .query_all_by(|_| true)
-            .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
-            .filter(|(_, _, rect)| section.expand(1.0).intersects(*rect))
-            .collect::<Vec<_>>();
-        eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: nodes in the section {inside:?}");
-    }
-    let lists = harness.query_all_by(|node| node.role() == egui::Role::List).map(|node| (node.accesskit_node().label(), node.rect())).collect::<Vec<_>>();
-    eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: lists {lists:?}");
     assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some(), "All shows the saved brushes list again");
 }
 
