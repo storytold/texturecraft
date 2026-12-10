@@ -175,8 +175,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
             if ui.input(|input| input.viewport().close_requested()) {
                 open = false;
             }
-            // Esc is Cancel, unless an open popup or a shortcut being recorded takes it first
-            let escape_is_free = !egui::Popup::is_any_open(ui.ctx()) && !crate::keymap::capturing(ui.ctx());
+            // Esc is Cancel, unless an open popup, a shortcut being recorded or an armed eyedropper takes it first
+            let escape_is_free = !egui::Popup::is_any_open(ui.ctx()) && !crate::keymap::capturing(ui.ctx()) && !crate::screen_color_pick::picking(ui.ctx());
             let frame = egui::Frame::central_panel(ui.style()).fill(ui.visuals().window_fill);
             egui::CentralPanel::default().frame(frame).show(ui, &mut content);
             escape = escape_is_free

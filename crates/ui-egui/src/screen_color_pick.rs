@@ -1,4 +1,4 @@
-//! An eyedropper button: after it is pressed, the next click anywhere in the window picks the color shown there
+//! An eyedropper button: after it is pressed, the next click picks the color shown there, in its window or, from a modal window of its own, in a window the modal blocks
 
 use std::sync::{Arc, Mutex};
 
@@ -44,12 +44,16 @@ fn pick_with(ui: &mut Ui, id: Id, linear: &mut [f32; 3], button: impl FnOnce(&mu
         pick.target = if picking { None } else { Some(id) };
     } else if picking {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        // In a modal window of its own (Settings) the press that picks may land in another window, which the modal
+        // blocks: the runtime keeps it for the pick
+        craft_ui::runtime::sampler::arm_window_pick(ui.ctx());
         let (clicked, pointer) = ui.input(|input| (input.pointer.primary_clicked(), input.pointer.interact_pos()));
+        let here = (clicked.then_some(pointer).flatten()).map(|point| (ui.ctx().viewport_id(), point));
         let escaped = crate::framework::escape_pressed(ui.ctx());
         if escaped {
             pick.target = None;
-        } else if clicked && let Some(point) = pointer {
-            request_sample(ui.ctx(), id, point, pick.sampled.clone());
+        } else if let Some((viewport, point)) = here.or_else(|| craft_ui::runtime::sampler::take_window_pick(ui.ctx())) {
+            request_sample(ui.ctx(), viewport, id, point, pick.sampled.clone());
             pick.target = None;
         }
     }
@@ -62,9 +66,14 @@ fn pick_with(ui: &mut Ui, id: Id, linear: &mut [f32; 3], button: impl FnOnce(&mu
     ui.data_mut(|data| data.insert_temp(key, pick));
 }
 
-/// Screenshot the next frame and put the color at `point` (in points) into `sampled` for `target`
-fn request_sample(ctx: &egui::Context, target: Id, point: Pos2, sampled: SampledSlot) {
-    let pixels_per_point = ctx.pixels_per_point();
+/// Whether an eyedropper is armed and waiting for its click; its Escape cancels the pick, not the window around it
+pub(crate) fn picking(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<ScreenColorPick>(Id::unique(PICK_ID))).is_some_and(|pick| pick.target.is_some())
+}
+
+/// Screenshot the next frame of `viewport` and put the color at `point` (in its points) into `sampled` for `target`
+fn request_sample(ctx: &egui::Context, viewport: egui::ViewportId, target: Id, point: Pos2, sampled: SampledSlot) {
+    let pixels_per_point = ctx.input_for(viewport, |input| input.pixels_per_point());
     let repaint = ctx.clone();
     let callback = egui::ScreenshotCallback::new(move |image| {
         if let (Some(color), Ok(mut slot)) = (pixel_at(&image, point, pixels_per_point), sampled.lock()) {
@@ -72,8 +81,8 @@ fn request_sample(ctx: &egui::Context, target: Id, point: Pos2, sampled: Sampled
         }
         repaint.request_repaint();
     });
-    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
-    ctx.request_repaint();
+    ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Screenshot(callback));
+    ctx.request_repaint_of(viewport);
 }
 
 /// The sRGB color of `image` under `point` (in points at `pixels_per_point`); `None` outside it
