@@ -114,11 +114,6 @@ fn an_image_dropped_on_the_slot_becomes_the_environment() {
     let at = slot(&h).rect().center();
     crate::shelf_drop::drop_asset(&mut h, Asset::Texture(name.clone()), at);
     h.run_steps(SETTLE);
-    eprintln!(
-        "DIAG an_image_dropped_on_the_slot_becomes_the_environment: dropped at {at:?} environment {:?} slot {:?}",
-        display(&h).environment,
-        h.query_all_by_label("Environment Map").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>()
-    );
 
     assert_eq!(display(&h).environment, format!("resource:{name}"));
     assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Environment Map").value().as_deref(), Some(name.as_str()), "the slot names the image");

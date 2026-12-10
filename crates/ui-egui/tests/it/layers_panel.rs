@@ -514,12 +514,9 @@ fn r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_withou
     assert!(in_list(&h, "Empty on top").is_none(), "the empty top layer lays nothing down there");
     assert_eq!(h.state().session.selected_layer(), Some(empty), "opening the list selects nothing yet");
 
-    let focused = |h: &Harness<'_, TextureCraftApp>| h.query_all_by(|node| node.is_focused()).map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
-    eprintln!("DIAG r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_without_painting: open, focused {:?}", focused(&h));
     // Each key in its own frame, as a user's presses arrive
     h.key_press(egui::Key::ArrowDown);
     h.run_steps(1);
-    eprintln!("DIAG r_and_a_click_on_the_model_list_the_layers_there_and_a_row_selects_one_without_painting: after Down, focused {:?}", focused(&h));
     h.key_press(egui::Key::Enter);
     h.run_steps(SETTLE_FRAMES);
 
@@ -990,11 +987,6 @@ const LONG_EFFECT_NAME: &str = "Edge wear from curvature with dirt accumulation"
 fn an_effect_name_cut_short_shows_in_full_on_hover() {
     let mut h = narrow_harness(Some(LONG_EFFECT_NAME), "Fill");
     click_selected_content_thumbnail(&mut h);
-    eprintln!(
-        "DIAG an_effect_name_cut_short_shows_in_full_on_hover: row {:?} texts {:?}",
-        super::query_layer_row(&h, LONG_EFFECT_NAME).map(|row| row.rect()),
-        painted_texts(&h).into_iter().filter(|(text, _)| text.starts_with('E') || text.contains('…')).collect::<Vec<_>>()
-    );
     let at = cut_short(&h, LONG_EFFECT_NAME).center();
     assert!(shows_in_full_on_hover(&mut h, at, LONG_EFFECT_NAME), "the tooltip carries the full effect name");
 }

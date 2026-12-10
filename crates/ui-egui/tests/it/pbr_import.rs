@@ -4,7 +4,7 @@ use std::path::Path;
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::i18n::trf;
@@ -150,11 +150,6 @@ fn two_recognised_files_dropped_together_open_the_dialog_and_one_does_not() {
     assert!(h.query_by_label(&ignored(1)).is_none());
     assert!(!has_combo(&h, "m_albedo_4k.png"));
     // A map with one file shows it as its field's value
-    eprintln!(
-        "DIAG two_recognised_files_dropped_together_open_the_dialog_and_one_does_not: roughness nodes {:?} values {:?}",
-        h.query_all_by_label_contains("oughness").map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.value())).collect::<Vec<_>>(),
-        h.query_all_by_value("n_albedo.png").map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
-    );
     assert!(h.query_all_by_value("n_roughness.png").next().is_some(), "the new scan's roughness file is listed");
 
     command(&mut h, "project.new", json!({ "resolution": 128 }));

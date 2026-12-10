@@ -195,9 +195,6 @@ fn clicking_a_history_step_returns_to_it() {
     let done = session.history_labels().len();
     let mut h = history_harness(session);
     let name = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.layers[&layer].name.clone();
-    let lists: Vec<_> = h.query_all_by_label("History").map(|node| (node.accesskit_node().role(), node.rect())).collect();
-    let rows: Vec<_> = h.query_all_by_role(egui::accesskit::Role::ListItem).map(|node| (node.accesskit_node().label(), node.rect())).collect();
-    eprintln!("DIAG clicking_a_history_step_returns_to_it: History nodes {lists:?}, rows {rows:?}");
     // The first state: everything undone, and listed as undone.
     h.get_by_label("Project opened").click();
     h.run_steps(3);
@@ -257,17 +254,7 @@ fn the_newest_step_shows_past_the_history_cap() {
     let mut harness = history_harness(long_session(steps));
     let capped = harness.state().session.history_labels().len();
     assert!(capped < steps, "the history is full");
-    eprintln!(
-        "DIAG the_newest_step_shows_past_the_history_cap: before list {:?} current {:?}",
-        harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(),
-        current_rows(&harness)
-    );
     scroll_to_top(&mut harness);
-    eprintln!(
-        "DIAG the_newest_step_shows_past_the_history_cap: after list {:?} current {:?}",
-        harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(),
-        current_rows(&harness)
-    );
     assert!(!current_shown(&harness, "Rename layer"));
 
     execute(&mut harness.state_mut().session, "layer.add.paint", &json!({})).unwrap();
@@ -283,17 +270,7 @@ fn the_newest_step_shows_past_the_history_cap() {
 fn a_repeated_step_shows_past_the_history_cap() {
     let mut harness = history_harness(long_session(texturecraft_engine::history_limit::DEFAULT_HISTORY_STEPS as usize));
     let capped = harness.state().session.history_labels();
-    eprintln!(
-        "DIAG a_repeated_step_shows_past_the_history_cap: before list {:?} current {:?}",
-        harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(),
-        current_rows(&harness)
-    );
     scroll_to_top(&mut harness);
-    eprintln!(
-        "DIAG a_repeated_step_shows_past_the_history_cap: after list {:?} current {:?}",
-        harness.get_by_role_and_label(egui::accesskit::Role::List, "History").rect(),
-        current_rows(&harness)
-    );
     assert!(!current_shown(&harness, "Rename layer"));
 
     execute(&mut harness.state_mut().session, "layer.rename", &json!({"name": "Once more"})).unwrap();

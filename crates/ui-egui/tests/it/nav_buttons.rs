@@ -88,14 +88,6 @@ fn orbit_button_turns_the_camera_as_far_as_the_mouse_drag_does() {
     }
     harness.event(Event::PointerButton { pos: from + vec2(40.0, 0.0), button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(3);
-    eprintln!(
-        "DIAG orbit_button_turns_the_camera_as_far_as_the_mouse_drag_does: start {:?} turned {turned} now {:?} button at {from:?} view {:?} popup {} properties {}",
-        start,
-        harness.state().session.camera,
-        harness.state().viewport_rect,
-        egui::Popup::is_any_open(&harness.ctx),
-        harness.state().properties_popup.open,
-    );
     assert_eq!(harness.state().session.camera.yaw, turned, "a secondary drag on the button turns nothing");
 
     // The same drag with the right mouse button over the view

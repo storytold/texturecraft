@@ -90,11 +90,6 @@ fn closing_or_escape_is_cancel() {
         h.state_mut().ui.export.size = 2048;
         h.run_steps(3);
         if escape {
-            eprintln!(
-                "DIAG closing_or_escape_is_cancel: before Escape egui focus {:?} browse focused {:?}",
-                h.ctx.memory(|m| m.focused()),
-                h.query_all_by_label("Choose the output folder").map(|n| n.accesskit_node().is_focused()).collect::<Vec<_>>()
-            );
             h.key_press(egui::Key::Escape);
         } else {
             h.get_by_role_and_label(egui::Role::Button, "Close").click();
@@ -158,12 +153,6 @@ fn escape_in_an_open_list_closes_only_the_list() {
 
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
-    eprintln!(
-        "DIAG escape_in_an_open_list_closes_only_the_list: window={} png nodes={:?} focused={:?}",
-        h.state().ui.windows.export,
-        h.query_all_by_label("png").map(|n| format!("{:?}", n.accesskit_node().role())).collect::<Vec<_>>(),
-        h.ctx.memory(|m| m.focused())
-    );
 
     assert_eq!(shown(&h, "png"), closed, "the list closed");
     assert!(h.state().ui.windows.export, "the window stays open");

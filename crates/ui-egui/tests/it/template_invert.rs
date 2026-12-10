@@ -2,7 +2,7 @@
 //! right-click menu, and the inversion is saved in the template.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::formats::{Dest, ExportPreset, FileFormat, MapSpec, SourceRef};
@@ -37,29 +37,9 @@ fn toggle_invert(h: &mut Harness<'_, TextureCraftApp>, swatch: &str) {
     node.click_secondary();
     h.run_steps(4);
 
-    eprintln!(
-        "DIAG invert_toggle_changes_the_saved_template: swatch at {at:?} menu={:?} inverts={:?}",
-        h.query_all_by_label("Channel options").map(|n| (n.accesskit_node().role(), n.rect())).collect::<Vec<_>>(),
-        h.query_all_by_label("Invert").map(|n| (n.accesskit_node().role(), n.rect())).collect::<Vec<_>>()
-    );
     let invert = h.get_all_by_label("Invert").min_by(|a, b| a.rect().center().distance(at).total_cmp(&b.rect().center().distance(at))).unwrap();
-    let target = invert.rect().center();
-    let (x, y) = (f64::from(target.x), f64::from(target.y));
-    eprintln!(
-        "DIAG invert_toggle_changes_the_saved_template: nodes under the Invert click {target:?}: {:?} focused={:?}",
-        h.query_all_by(|node| node.bounding_box().is_some_and(|b| b.x0 <= x && x <= b.x1 && b.y0 <= y && y <= b.y1))
-            .map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
-            .collect::<Vec<_>>(),
-        h.query_all_by(|node| node.is_focused()).map(|n| (n.accesskit_node().role(), n.accesskit_node().label())).collect::<Vec<_>>()
-    );
     invert.click();
     h.run_steps(4);
-    eprintln!(
-        "DIAG invert_toggle_changes_the_saved_template: after click draft inverted={:?} menu open={} preset={}",
-        h.state().ui.export.draft.as_ref().map(|draft| draft.maps[0].inverted.clone()),
-        h.query_all_by_label("Channel options").next().is_some(),
-        h.state().ui.export.preset
-    );
 }
 
 fn template() -> ExportPreset {

@@ -243,7 +243,6 @@ fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
     }
 
     let (spp_once, spp_twice) = (once.render.gpu.as_ref().unwrap().spp, twice.render.gpu.as_ref().unwrap().spp);
-    eprintln!("DIAG a_second_pass_does_not_steer_the_samples_per_frame_again: spp once {spp_once} twice {spp_twice}");
     assert!(spp_once > 1, "quick frames grow the samples per frame");
     assert_eq!(spp_twice, spp_once, "the second passes did not steer them again");
 }

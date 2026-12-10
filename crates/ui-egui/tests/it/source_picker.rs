@@ -51,25 +51,6 @@ fn click_tile(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     click_widget(harness, Role::ListItem, label);
 }
 
-fn diag_slot(harness: &Harness<'_, TextureCraftApp>, test: &str, slot: &str) {
-    let faces: Vec<_> = harness
-        .query_all_by_label(slot)
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().data().is_expanded(), node.value(), node.rect()))
-        .collect();
-    let at = harness.get_by_role_and_label(Role::ComboBox, slot).rect().center();
-    let under: Vec<_> = harness
-        .query_all_by(|_| true)
-        .filter_map(|node| {
-            let bounds = node.accesskit_node().bounding_box()?;
-            let inside = (bounds.x0..=bounds.x1).contains(&f64::from(at.x)) && (bounds.y0..=bounds.y1).contains(&f64::from(at.y));
-            inside.then(|| (node.accesskit_node().role(), node.accesskit_node().label()))
-        })
-        .collect();
-    let picker_tiles = harness.query_all_by_role(Role::ListItem).filter(|node| node.rect().min.x > 300.0).count();
-    let popup = egui::Popup::is_any_open(&harness.ctx);
-    eprintln!("DIAG {test}: faces named {slot} {faces:?} under its centre {under:?} popup open {popup} picker tiles {picker_tiles}");
-}
-
 fn type_search(harness: &mut Harness<'_, TextureCraftApp>, text: &str) {
     harness.event(egui::Event::Text(text.into()));
     harness.run_steps(SETTLE_FRAMES);
@@ -113,13 +94,10 @@ fn the_picker_opens_on_the_current_sources_tab_scrolled_to_it() {
 
     assert!(matches!(source(&harness, layer, Channel::Roughness), Source::Image { .. }));
 
-    diag_slot(&harness, "the_picker_opens_on_the_current_sources_tab_scrolled_to_it", "Roughness");
     click_slot(&mut harness, "Roughness");
-    diag_slot(&harness, "the_picker_opens_on_the_current_sources_tab_scrolled_to_it", "Roughness");
     harness.run_steps(SCROLL_FRAMES);
 
     // The last alpha sits far below the picker's first rows; it shows, outlined as the current
-    diag_slot(&harness, "the_picker_opens_on_the_current_sources_tab_scrolled_to_it", "Roughness");
     let tile = harness.get_by_role_and_label(Role::ListItem, "Stencil Z");
     assert_eq!(tile.accesskit_node().is_selected(), Some(true), "the current tile is the picker's selection");
 

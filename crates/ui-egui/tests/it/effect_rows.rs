@@ -48,12 +48,6 @@ fn dragging_an_effect_row_reorders_its_stack() {
     let order =
         |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
     assert_eq!(order(&harness), [a, b, c]);
-    eprintln!(
-        "DIAG dragging_an_effect_row_reorders_its_stack: row {:?} mode {:?} opacity {:?}",
-        super::layer_row(&harness, "Effect A").rect(),
-        harness.query_all_by_label("Blend Mode of Effect A").map(|n| n.rect()).collect::<Vec<_>>(),
-        harness.query_all_by_label("Opacity of Effect A").map(|n| n.rect()).collect::<Vec<_>>()
-    );
 
     // Rows show C, B, A; dropping A above C moves it to the top
     drag(&mut harness, "Effect A", "Effect C", false);
@@ -271,24 +265,7 @@ fn alt_up_and_down_move_the_selected_effect() {
     super::layer_row(&harness, "Effect A").click();
     harness.run_steps(3);
 
-    eprintln!(
-        "DIAG alt_up_and_down_move_the_selected_effect: before target {:?}, focused {:?}",
-        harness.state().session.target,
-        harness
-            .query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused()))
-            .map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
-            .collect::<Vec<_>>()
-    );
     press(&mut harness, egui::Key::ArrowUp);
-    eprintln!(
-        "DIAG alt_up_and_down_move_the_selected_effect: after target {:?}, history {:?}, focused {:?}",
-        harness.state().session.target,
-        harness.state().session.history_labels().last(),
-        harness
-            .query_all(egui_kittest::kittest::by().predicate(|node| node.is_focused()))
-            .map(|n| (n.accesskit_node().role(), n.accesskit_node().label()))
-            .collect::<Vec<_>>()
-    );
     assert_eq!(order(&harness), [b, a, c], "Alt+Up moves the selected effect one place up");
     press(&mut harness, egui::Key::ArrowUp);
     assert_eq!(order(&harness), [b, c, a]);

@@ -159,28 +159,10 @@ fn restore_defaults_keeps_a_wear_generator_on_its_wear_controls() {
 
 /// The slot card that shows `value`: an image input's card, by its value or its detail line
 fn slot_reading<'a>(harness: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittest::Node<'a> {
-    diag_dropdowns(harness, "an_inherited_generators_micro_height_lists_only_anchors_below_its_owner");
     harness
         .get_all_by_role(Role::ComboBox)
         .find(|node| node.value().as_deref() == Some(value) || node.accesskit_node().description().as_deref() == Some(value))
         .expect("a slot reading it")
-}
-
-fn diag_dropdowns(harness: &Harness<'_, TextureCraftApp>, test: &str) {
-    let mentions = |text: Option<String>| text.is_some_and(|text| text.contains("Empty") || text.contains("Micro"));
-    let found: Vec<_> = harness
-        .query_all(egui_kittest::kittest::by().predicate(move |node| mentions(node.label()) || mentions(node.value()) || mentions(node.description())))
-        .map(|node| {
-            (
-                node.accesskit_node().role(),
-                node.accesskit_node().label(),
-                node.value(),
-                node.accesskit_node().description(),
-                node.accesskit_node().bounding_box(),
-            )
-        })
-        .collect();
-    eprintln!("DIAG {test}: nodes naming Empty or Micro {found:?}");
 }
 
 /// How many nodes carry `label`

@@ -102,8 +102,6 @@ fn mesh_export_options_close_on_project_replacement() {
     let context = harness.ctx.clone();
     texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
     harness.run_steps(SETTLE_FRAMES);
-    let named: Vec<_> = harness.query_all_by_label("Mesh Export Options").map(|node| node.accesskit_node().role()).collect();
-    eprintln!("DIAG mesh_export_options_close_on_project_replacement: nodes named Mesh Export Options {named:?}");
     assert!(mesh_options_open(&harness));
 
     harness.state_mut().run("project.sample", serde_json::json!({})).unwrap();
@@ -137,7 +135,6 @@ fn export_mesh_asks_the_options_then_the_file() {
     assert!(picked.get("error").is_none(), "{picked}");
     button_named(&harness, "Export").click();
     harness.run_steps(SETTLE_FRAMES * 3);
-    eprintln!("DIAG export_mesh_asks_the_options_then_the_file: notices {:?}", crate::notices(&harness));
 
     assert!(!mesh_options_open(&harness), "Export closes the options");
     assert!(file.exists(), "the mesh went to the picked file");
@@ -177,20 +174,8 @@ fn a_shader_edit_marks_the_project_modified() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(!harness.state().session.doc.project.display.parallax);
 
-    let boxes: Vec<_> =
-        harness.get_all_by_role(Role::CheckBox).map(|node| (node.accesskit_node().label(), node.rect(), node.accesskit_node().is_disabled())).collect();
-    let panels: Vec<_> = harness.get_all_by_role(Role::TabPanel).map(|node| (node.accesskit_node().label(), node.rect())).collect();
-    let tabs: Vec<_> =
-        harness.get_all_by_role(Role::Tab).map(|node| (node.accesskit_node().label(), node.rect(), node.accesskit_node().is_selected())).collect();
-    eprintln!("DIAG a_shader_edit_marks_the_project_modified: flyout {:?} boxes {boxes:?} panels {panels:?} tabs {tabs:?}", harness.state().ui.flyout);
     harness.get_by_role_and_label(Role::CheckBox, "Parallax occlusion (height channel)").click();
     harness.run_steps(SETTLE_FRAMES);
-    eprintln!(
-        "DIAG a_shader_edit_marks_the_project_modified: after click flyout {:?} parallax {} history {:?}",
-        harness.state().ui.flyout,
-        harness.state().session.doc.project.display.parallax,
-        harness.state().session.history_labels().last()
-    );
 
     assert!(harness.state().session.doc.project.display.parallax);
     assert!(is_on(&harness.get_by_role_and_label(Role::CheckBox, "Parallax occlusion (height channel)")));

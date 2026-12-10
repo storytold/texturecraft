@@ -1,7 +1,7 @@
 //! The History and Log lists fill their panel instead of stopping at a fixed height
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::{Dock, Panel};
@@ -36,10 +36,6 @@ fn dock_in_left_column(harness: &mut Harness<'_, TextureCraftApp>, panel: &str) 
 /// the same name is shorter)
 fn list_height(harness: &Harness<'_, TextureCraftApp>, list: &str) -> f32 {
     let canvas = harness.state().viewport_rect;
-    let test = std::thread::current().name().and_then(|name| name.rsplit("::").next()).unwrap_or_default().to_owned();
-    for node in harness.get_all_by_label(list) {
-        eprintln!("DIAG {test}: {:?} {:?} canvas {canvas:?}", node.accesskit_node().role(), node.rect());
-    }
     let height = harness.get_all_by_label(list).filter(|node| node.rect().right() <= canvas.left()).map(|node| node.rect().height()).fold(0.0, f32::max);
     assert!(height > 0.0, "the list must be in the left column");
 

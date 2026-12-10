@@ -267,14 +267,6 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
     if let Some(index) = viewed {
         app.run("camera.select", json!({"index": index}));
     }
-    if removed.is_some() || !renamed.is_empty() {
-        eprintln!(
-            "DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: pass {} frame {} names {names:?} removed {removed:?} renamed {renamed:?} events {:?}",
-            ui.ctx().cumulative_pass_nr(),
-            ui.ctx().cumulative_frame_nr(),
-            ui.ctx().input(|input| input.events.clone())
-        );
-    }
     // A rename commits before a deletion in the same pass shifts the rows it names
     for (index, to) in renamed {
         if !to.is_empty() && names.get(index).is_some_and(|name| *name != to) {
@@ -362,7 +354,6 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::NodeT as _;
     use egui_kittest::kittest::Queryable as _;
 
     use super::*;
@@ -420,20 +411,10 @@ mod tests {
         harness.run_steps(4);
 
         let second = harness.get_all_by_role(egui::Role::TextInput).find(|node| node.value().as_deref() == Some("Second")).unwrap();
-        eprintln!("DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: field at {:?}", second.rect());
         second.click();
         harness.run_steps(2);
         harness.event(egui::Event::Text("Edited".into()));
         harness.run_steps(2);
-        for node in harness.get_all_by_role(egui::Role::TextInput) {
-            eprintln!(
-                "DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: input {:?} = {:?} focused {} flyout {:?}",
-                node.accesskit_node().label(),
-                node.accesskit_node().value(),
-                node.accesskit_node().is_focused(),
-                harness.state().ui.flyout
-            );
-        }
         let edited = harness.get_all_by_role(egui::Role::TextInput).find_map(|node| node.value().filter(|text| text.contains("Edited"))).unwrap();
         // Delete the earlier row while the rename is in progress: the click takes the focus to the delete button, so
         // the field commits its rename in the same pass that the deletion shifts the rows. The harness runs a frame
@@ -443,14 +424,7 @@ mod tests {
             .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
             .unwrap()
             .click_accesskit();
-        for step in 0..4 {
-            let names: Vec<_> = harness.state().session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
-            let focused: Vec<_> = harness
-                .query_all_by(|_| true)
-                .filter(|node| node.accesskit_node().is_focused())
-                .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.accesskit_node().value()))
-                .collect();
-            eprintln!("DIAG feedback_deleting_an_earlier_camera_keeps_the_later_rename: step {step} names {names:?} focused {focused:?}");
+        for _ in 0..4 {
             harness.step();
         }
 

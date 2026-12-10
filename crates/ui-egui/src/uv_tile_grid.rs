@@ -342,13 +342,6 @@ mod tests {
                 egui::Shape::Text(text) => {
                     let vertices = text.galley.rows.iter().flat_map(|row| row.row.visuals.mesh.vertices.iter());
                     let alpha = vertices.map(|vertex| vertex.color.a()).max().unwrap_or(0);
-                    eprintln!(
-                        "DIAG each_tile_gets_its_number_and_an_empty_neighbour_a_dimmer_one: {:?} vertex alpha {alpha} fallback {:?} override {:?} opacity {}",
-                        text.galley.text(),
-                        text.fallback_color,
-                        text.override_text_color,
-                        text.opacity_factor
-                    );
                     Some((text.galley.text().to_owned(), f32::from(alpha) * text.opacity_factor))
                 }
                 _ => None,

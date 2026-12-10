@@ -1093,7 +1093,6 @@ impl GpuLink {
                     }
                     state.stroke = None;
                     if state.current.take().is_some() {
-                        diag_refill("compositor refused", format!("set {ts} reason {reason}"));
                         session.caches[ts].queue_ready_uploads();
                     }
                     reason
@@ -1164,7 +1163,6 @@ impl GpuLink {
 
                     if material.stroke.is_some() || session.stroke_texture_set() == Some(ts) || session.pending_display_stroke(ts).is_some() {
                         if material.current.take().is_some() {
-                            diag_refill("mask preview", format!("set {ts}"));
                             session.caches[ts].queue_ready_uploads();
                         }
                         material.stroke = None;
@@ -1291,15 +1289,6 @@ impl GpuLink {
                     let Some(cache) = session.caches.get_mut(ts) else { continue };
 
                     // Replaced textures can receive dirty tiles only after recomposition
-                    diag_refill(
-                        "set layout",
-                        format!(
-                            "set {ts} resend {resend} mesh {} shift {} -> {shift} layout changed {}",
-                            out.mesh.is_some(),
-                            self.shift,
-                            self.sets.get(ts) != Some(layout)
-                        ),
-                    );
                     cache.queue_ready_uploads();
                     self.pending_overviews.remove(&ts);
                     self.deferred_overview.take_if(|deferred| *deferred == ts);
@@ -1359,7 +1348,6 @@ impl GpuLink {
             for ts in std::mem::take(&mut self.active_overviews) {
                 if let Some(cache) = session.caches.get_mut(ts) {
                     out.cleared_overviews.push(ts);
-                    diag_refill("overview cleared", format!("set {ts}"));
                     cache.queue_ready_uploads();
                 }
             }
@@ -1535,17 +1523,6 @@ impl GpuLink {
         let order = boost.then_some((active, true)).into_iter().chain(rotation.map(|set| (set, false)));
         'uploads: for (texture_set, boosted) in order.filter(|(ts, _)| uses_cpu(*ts)) {
             let cache = &mut session.caches[texture_set];
-            if !cache.upload.is_empty() && std::thread::current().name().is_some_and(|name| name.contains("split_view_uploads_the_second_views_brush")) {
-                eprintln!(
-                    "DIAG split_view_uploads_the_second_views_brush_before_either_draw: set {texture_set} upload {} pending overview {} overview pending {} finishing {} active overview {} dirty {}",
-                    cache.upload.len(),
-                    self.pending_overviews.contains(&texture_set),
-                    self.overview_pending_for(texture_set),
-                    finish_overviews,
-                    self.active_overviews.contains(&texture_set),
-                    cache.dirty.len()
-                );
-            }
             if cache.upload.is_empty()
                 || self.pending_overviews.contains(&texture_set)
                 || self.overview_pending_for(texture_set)
@@ -1850,12 +1827,6 @@ impl GpuLink {
         }
 
         Some(texture_set)
-    }
-}
-
-fn diag_refill(site: &str, detail: String) {
-    if std::thread::current().name().is_some_and(|name| name.contains("split_view_uploads_the_second_views_brush")) {
-        eprintln!("DIAG split_view_uploads_the_second_views_brush_before_either_draw: refill at {site}: {detail}");
     }
 }
 

@@ -328,13 +328,7 @@ mod tests {
         // The harness has no renderer, so no frame's callback is prepared and every scene update would count as lost
         // (`GpuLink::lost`), sending everything again. A drawn step stands in for the renderer taking each update.
         let drawn_step = |harness: &mut Harness<'_, TextureCraftApp>| {
-            let passes = harness.ctx.cumulative_pass_nr();
             harness.step();
-            eprintln!(
-                "DIAG split_view_uploads_the_second_views_brush_before_either_draw: step ran {} passes, lost {}",
-                harness.ctx.cumulative_pass_nr() - passes,
-                harness.state().gpu.as_ref().is_some_and(|gpu| gpu.lost.load(std::sync::atomic::Ordering::Acquire)),
-            );
             if let Some(gpu) = &harness.state().gpu {
                 gpu.lost.store(false, std::sync::atomic::Ordering::Release);
             }
@@ -351,15 +345,6 @@ mod tests {
             }
             drawn_step(&mut harness);
         }
-        eprintln!(
-            "DIAG split_view_uploads_the_second_views_brush_before_either_draw: gpu {} project_open {} dirty {} upload {} layout {:?} viewport_rect {:?}",
-            harness.state().gpu.is_some(),
-            harness.state().session.project_open,
-            harness.state().session.caches[0].dirty.len(),
-            harness.state().session.caches[0].upload.len(),
-            harness.state().ui.layout,
-            harness.state().viewport_rect,
-        );
         assert!(settled(&harness), "the start-up upload finishes");
 
         // The 3D view is pane 0, so the 2D view's texture lies under the middle of the right half
@@ -414,14 +399,6 @@ mod tests {
             for clipped in &output.shapes {
                 callbacks(&clipped.shape, &mut positions);
             }
-            eprintln!(
-                "DIAG the_scene_update_precedes_the_second_views_draw: shapes {} callbacks {} project_open {} gpu {} caches_dirty {:?}",
-                output.shapes.len(),
-                positions.len(),
-                app.session.project_open,
-                app.gpu.is_some(),
-                app.session.caches.first().map(|cache| (cache.dirty.len(), cache.upload.len())),
-            );
             output.drop_without_applying_deltas();
         }
 
