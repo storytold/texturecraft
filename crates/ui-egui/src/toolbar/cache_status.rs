@@ -169,13 +169,7 @@ mod tests {
                     && rect.stroke.width > 0.0
                     && craft::theme::contrast_ratio(craft::theme::Rgba(rect.stroke.color.to_array()), chrome) >= MIN_FOCUS_CONTRAST)
         }));
-        assert!(
-            harness
-                .get_by_label_contains("Viewport GPU input cache:")
-                .accesskit_node()
-                .label()
-                .is_some_and(|text| text.contains("1.50 GiB / Auto"))
-        );
+        assert!(harness.get_by_label_contains("Viewport GPU input cache:").accesskit_node().label().is_some_and(|text| text.contains("1.50 GiB / Auto")));
 
         crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), false);
         harness.run_steps(2);
