@@ -10,7 +10,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-craft-usd = { version = "0.1.0", git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-usd = { version = "0.1.0", git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 # internal
 texturecraft-core = { path = "crates/core" }
 texturecraft-texel = { path = "crates/texel" }
@@ -45,7 +45,7 @@ skrifa = { version = "0.44", default-features = false, features = ["std"] }
 epaint_default_fonts = "0.37"
 log = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "tiff", "exr", "hdr", "bmp", "webp"] }
-craft-image-codecs = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-image-codecs = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 half = "2"
 exr = { version = "1.73", default-features = false }
 eframe = { version = "0.37", default-features = false }
@@ -67,28 +67,28 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 # Shared Craft egui components (widget palette, icon buttons, panel docking): storytold/craft-libs,
 # MIT OR Apache-2.0, pinned to one rev.
 # Shared catalog lookup, pinned with the other Craft libraries.
-craft-i18n = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
-craft-ui = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
-craft-behavior = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
-craft-materialx = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
-craft-tcraft = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
-craft-zip = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
-craft-mesh = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956", default-features = false, features = ["stl", "ply", "fbx", "obj", "gltf", "dae", "abc"] }
-craft-mcmat = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-i18n = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
+craft-ui = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
+craft-behavior = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
+craft-materialx = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
+craft-tcraft = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
+craft-zip = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
+craft-mesh = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972", default-features = false, features = ["stl", "ply", "fbx", "obj", "gltf", "dae", "abc"] }
+craft-mcmat = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 # Who draws the window frame, and the app-drawn strip as the title bar (crates/ui-egui/src/titlebar.rs).
-craft-window = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956", features = ["ui"] }
+craft-window = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972", features = ["ui"] }
 # Release checks, the update prompt and the update helper (crates/ui-egui/src/updates_ui.rs).
-craft-update = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956", features = ["ui"] }
+craft-update = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972", features = ["ui"] }
 # File dialogs that never block the frame (crates/ui-egui/src/file_dialogs.rs).
-craft-dialogs = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-dialogs = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 # Shortcut chords, lookup and dispatch (crates/ui-egui/src/keymap.rs).
-craft-keymap = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956", features = ["egui"] }
+craft-keymap = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972", features = ["egui"] }
 # The macOS app menu whose Quit asks about unsaved changes (apps/texturecraft/src/main.rs).
-craft-menu = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-menu = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 # The UI runtime's host: who the app is to the framework's dialogs (crates/ui-egui/src/framework.rs).
-craft-host = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-host = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 # The theme mode the app hands the runtime (crates/ui-egui/src/framework.rs).
-craft-theme = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "28bd4826587620410ecf7ae9b598417836572956" }
+craft-theme = { git = "https://github.com/mocenigo/craft-libs-mine", rev = "74100763d04db1b7ef987a8174b6637675c37972" }
 
 # egui 0.37 and winit: the suite's forks (storytold/egui, storytold/winit), as craft-libs pins them.
 [patch.crates-io]

@@ -42,6 +42,10 @@ fn pick_with(ui: &mut Ui, id: Id, linear: &mut [f32; 3], button: impl FnOnce(&mu
     let button = button(ui, picking);
     if button.clicked() {
         pick.target = if picking { None } else { Some(id) };
+        // A press an earlier pick left behind is not this pick's
+        let _ = craft_ui::runtime::sampler::take_window_pick(ui.ctx());
+    } else if picking && crate::framework::escape_pressed(ui.ctx()) {
+        pick.target = None;
     } else if picking {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         // In a modal window of its own (Settings) the press that picks may land in another window, which the modal
@@ -49,10 +53,7 @@ fn pick_with(ui: &mut Ui, id: Id, linear: &mut [f32; 3], button: impl FnOnce(&mu
         craft_ui::runtime::sampler::arm_window_pick(ui.ctx());
         let (clicked, pointer) = ui.input(|input| (input.pointer.primary_clicked(), input.pointer.interact_pos()));
         let here = (clicked.then_some(pointer).flatten()).map(|point| (ui.ctx().viewport_id(), point));
-        let escaped = crate::framework::escape_pressed(ui.ctx());
-        if escaped {
-            pick.target = None;
-        } else if let Some((viewport, point)) = here.or_else(|| craft_ui::runtime::sampler::take_window_pick(ui.ctx())) {
+        if let Some((viewport, point)) = here.or_else(|| craft_ui::runtime::sampler::take_window_pick(ui.ctx())) {
             request_sample(ui.ctx(), viewport, id, point, pick.sampled.clone());
             pick.target = None;
         }
@@ -69,6 +70,11 @@ fn pick_with(ui: &mut Ui, id: Id, linear: &mut [f32; 3], button: impl FnOnce(&mu
 /// Whether an eyedropper is armed and waiting for its click; its Escape cancels the pick, not the window around it
 pub(crate) fn picking(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp::<ScreenColorPick>(Id::unique(PICK_ID))).is_some_and(|pick| pick.target.is_some())
+}
+
+/// Ends the pick in progress, if any: its button is no longer shown (Settings changed page)
+pub(crate) fn cancel(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<ScreenColorPick>(Id::unique(PICK_ID)).target = None);
 }
 
 /// Screenshot the next frame of `viewport` and put the color at `point` (in its points) into `sampled` for `target`

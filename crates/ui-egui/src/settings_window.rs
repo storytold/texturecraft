@@ -107,6 +107,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
                             for page in SettingsPage::ALL {
                                 let warn = page == SettingsPage::Shortcuts && shortcut_conflict;
                                 if page_button(ui, page, draft.page == page, warn).clicked() {
+                                    // The page that is left takes its eyedropper with it
+                                    if draft.page != page {
+                                        crate::screen_color_pick::cancel(ui.ctx());
+                                    }
                                     draft.page = page;
                                 }
                                 ui.add_space(6.0);
