@@ -141,7 +141,7 @@ mod tests {
         crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), true);
         harness.run_steps(2);
 
-        assert!(harness.query_by_label("GPU compositing").is_some());
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "GPU compositing").is_some());
         assert!(harness.query_by_label_contains("Viewport GPU input cache:").is_none());
 
         // Every focus stop has a node, so walking that many stops back reaches the readout

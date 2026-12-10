@@ -73,8 +73,9 @@ fn a_light_pen_shows_the_smaller_footprint_it_paints() {
     harness.run_steps(3);
     let full = outline_radius(&harness).expect("an outline at full pressure");
 
+    // The pen's contact goes down: a touch move with no contact down is a hovering pen, whose force paints nothing
     let events = &mut harness.input_mut().events;
-    events.push(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase: TouchPhase::Move, pos: center, force: Some(0.5) });
+    events.push(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase: TouchPhase::Start, pos: center, force: Some(0.5) });
     events.push(Event::PointerMoved(center));
     harness.step();
     let light = outline_radius(&harness).expect("an outline under a light pen");
