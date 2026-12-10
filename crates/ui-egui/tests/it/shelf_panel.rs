@@ -224,10 +224,7 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
             .collect::<Vec<_>>();
         eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: nodes in the section {inside:?}");
     }
-    let lists = harness
-        .query_all_by(|node| node.role() == egui::Role::List)
-        .map(|node| (node.accesskit_node().label(), node.rect()))
-        .collect::<Vec<_>>();
+    let lists = harness.query_all_by(|node| node.role() == egui::Role::List).map(|node| (node.accesskit_node().label(), node.rect())).collect::<Vec<_>>();
     eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: lists {lists:?}");
     assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some(), "All shows the saved brushes list again");
 }
