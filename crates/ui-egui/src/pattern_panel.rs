@@ -415,7 +415,7 @@ fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: impl Into<Label>, c
     // The slot's salt keys the picker inside it, so each input of each pattern keeps its own picker state
     let slot = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(format!("pattern_input_{salt}")).show(ui, |ui, _| {
         crate::resource_picker::show(ui, label.clone(), Bind::given(shown.clone()), &tabs, &app.thumbs, |picker| {
-            let picker = picker.create_row(tr("Import..."));
+            let picker = picker.action_rows([Label::from(tr("Import..."))]);
             // An empty input says so in its name's place
             match current {
                 Some(name) => picker.detail(name.to_owned()).clear_part(tr("Empty this input")),
@@ -428,7 +428,8 @@ fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: impl Into<Label>, c
         _ => None,
     });
     let out = slot.inner;
-    if out.as_ref().is_some_and(|out| out.create) {
+    // The one action row is Import...
+    if out.as_ref().is_some_and(|out| out.action == Some(0)) {
         crate::menus::invoke(app, ui.ctx(), "resource.import");
     }
     match (dropped, out) {
