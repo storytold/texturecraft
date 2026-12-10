@@ -1,11 +1,13 @@
 //! The status bar's cache readout, in its trailing group: the viewport's GPU input cache against its budget beside the
-//! version and the GPU, with the exact sizes of the GPU, RAM and shader pipeline caches in its tooltip.
+//! version and the GPU, with the exact sizes of the GPU, RAM and shader pipeline caches in its tooltip. It is a Tab
+//! stop, so keyboard focus shows those details too, and they are its accessible description.
 
 use std::time::Duration;
 
-use craft::ui::contract::{Props as _, Show as _, TooltipSpec};
-use craft::ui::display::{Shade, Text};
+use craft::ui::contract::Show as _;
+use craft::ui::display::Shade;
 use craft::ui::runtime::frame;
+use craft::ui::text::DetailText;
 use egui::Ui;
 use texturecraft_engine::compose::cache_budget;
 use texturecraft_render::gpu_memory::GpuMemoryBudget;
@@ -27,7 +29,7 @@ pub(super) fn show(app: &TextureCraftApp, ui: &mut Ui) {
     let cache = trf("GPU cache: {usage}", &[("usage", &usage)]);
     let version = trf("Version: {version} ({gpu})", &[("version", &texturecraft_engine::VERSION), ("gpu", &adapter)]);
 
-    Text::new(format!("{cache} | {version}")).shade(Shade::Faint).tooltip(TooltipSpec::new(details(app, ui, gpu_bytes, gpu_cap))).show(ui);
+    DetailText::new(format!("{cache} | {version}"), details(app, ui, gpu_bytes, gpu_cap)).shade(Shade::Faint).show(ui);
 }
 
 /// The tooltip's lines: the viewport's GPU input cache, the RAM cache and, once written, the shader pipeline cache file.
@@ -96,11 +98,13 @@ mod tests {
 
     use super::*;
 
-    /// Steps past the framework's tooltip delay while the pointer rests on the readout
+    /// Steps past the framework's tooltip delay while the keyboard is on the readout
     const TOOLTIP_STEPS: usize = 6;
 
     #[test]
     fn the_status_uses_the_configured_gpu_cap_and_switches_to_size_on_auto() {
+        const MIN_FOCUS_CONTRAST: f64 = 3.0;
+
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         // Keep viewport work from competing with the GPU status driven by this fixture
@@ -122,32 +126,67 @@ mod tests {
         let status = harness.get_by_label_contains("GPU cache: 150% | Version:");
         assert_eq!(status.accesskit_node().role(), egui::accesskit::Role::Label);
         assert!(status.accesskit_node().label().is_some_and(|text| text.contains("Test adapter (Vulkan)")));
-        status.hover();
-        harness.run_steps(TOOLTIP_STEPS);
-
-        let details = harness.get_by_label_contains("Viewport GPU input cache:").accesskit_node().label().unwrap_or_default();
-        assert!(details.contains(&format!("Viewport GPU input cache: 1.50 GiB / 1.00 GiB ({used} B / {BYTES_PER_GIB} B)")));
-        assert!(details.contains("RAM cache:"));
+        let description = status.accesskit_node().description().unwrap_or_default();
+        assert!(description.contains(&format!("Viewport GPU input cache: 1.50 GiB / 1.00 GiB ({used} B / {BYTES_PER_GIB} B)")));
+        assert!(description.contains("RAM cache:"));
 
         harness.state_mut().ui.prefs.gpu_memory_budget_mb = 0;
-        harness.run_steps(TOOLTIP_STEPS);
+        harness.run_steps(2);
 
-        harness.get_by_label_contains("GPU cache: 1.5 GiB | Version:");
-        let details = harness.get_by_label_contains("Viewport GPU input cache:").accesskit_node().label().unwrap_or_default();
-        assert!(details.contains(&format!("1.50 GiB / Auto ({used} B)")));
+        let status = harness.get_by_label_contains("GPU cache: 1.5 GiB | Version:");
+        assert!(status.accesskit_node().description().is_some_and(|text| text.contains(&format!("1.50 GiB / Auto ({used} B)"))));
 
-        // A running task in the bar's body leaves the readout in place
+        // A running task in the bar's body leaves the readout in place; nothing shows its details unasked
         harness.state_mut().session.log.info("test", "Compositing finished");
         crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), true);
         harness.run_steps(2);
 
         assert!(harness.query_by_label("GPU compositing").is_some());
-        assert!(harness.query_by_label_contains("GPU cache: 1.5 GiB | Version:").is_some());
+        assert!(harness.query_by_label_contains("Viewport GPU input cache:").is_none());
+
+        // Every focus stop has a node, so walking that many stops back reaches the readout
+        let focus_stops = harness.query_all_by(|_| true).count();
+        for _ in 0..=focus_stops {
+            if harness.get_by_label_contains("GPU cache: 1.5 GiB | Version:").is_focused() {
+                break;
+            }
+
+            // Bare Tab with no widget focused can be the application's Hide UI shortcut
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+            harness.step();
+        }
+        harness.run_steps(TOOLTIP_STEPS);
+
+        let status = harness.get_by_label_contains("GPU cache: 1.5 GiB | Version:");
+        assert!(status.is_focused());
+        let center = status.rect().center();
+        let (theme, mode) = crate::theme::Brightness::MediumLight.theme();
+        let name = theme.as_str().trim_start_matches("craft.");
+        let chrome = craft::ui::testing::style::tokens_named(name, mode, craft::theme::Contrast::Standard).color.surface.chrome;
+        assert!(harness.output().shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect) if
+                rect.rect.center().distance(center) < 1.0
+                    && rect.stroke.width > 0.0
+                    && craft::theme::contrast_ratio(craft::theme::Rgba(rect.stroke.color.to_array()), chrome) >= MIN_FOCUS_CONTRAST)
+        }));
+        assert!(
+            harness
+                .get_by_label_contains("Viewport GPU input cache:")
+                .accesskit_node()
+                .label()
+                .is_some_and(|text| text.contains("1.50 GiB / Auto"))
+        );
 
         crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), false);
         harness.run_steps(2);
 
         assert!(harness.query_by_label("GPU compositing").is_none());
-        assert!(harness.query_by_label_contains("GPU cache: 1.5 GiB | Version:").is_some());
+        assert!(harness.get_by_label_contains("GPU cache: 1.5 GiB | Version:").is_focused());
+        assert!(harness.query_by_label_contains("Viewport GPU input cache:").is_some());
+
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+
+        assert!(!harness.get_by_label_contains("GPU cache: 1.5 GiB | Version:").is_focused());
     }
 }
