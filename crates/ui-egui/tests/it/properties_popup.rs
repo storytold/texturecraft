@@ -194,23 +194,7 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
 
     harness.run_steps(SCROLL_FRAMES);
     let button = harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().rect();
-    let under: Vec<_> = harness
-        .query_all_by(|node| node.bounding_box().is_some())
-        .filter(|node| node.rect().contains(button.center()) && node.rect().area() < 200_000.0)
-        .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
-        .collect();
-    eprintln!(
-        "DIAG an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour: popup {popup:?} now {:?} button {button:?} open {} under {under:?}",
-        harness.query_by_role_and_label(Role::Dialog, "Properties").map(|node| node.rect()),
-        is_open(&harness)
-    );
     click(&mut harness, PointerButton::Primary, button.center());
-    eprintln!(
-        "DIAG an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour: after the click open {} armed {:?} focus {:?}",
-        is_open(&harness),
-        harness.state().screen_pick.armed(),
-        harness.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())).collect::<Vec<_>>()
-    );
 
     assert!(harness.state().screen_pick.armed().is_some(), "the eyedropper waits for a click on the model");
 

@@ -4,7 +4,7 @@ use craft::behavior::overlay::MinWidth;
 use craft::ui::canvas::{ContextRequest, ContextSource};
 use craft::ui::contract::ShowContainer as _;
 use craft::ui::contract::overlay::{Dismiss, Outside, OverlayFit, ViewportShare};
-use craft::ui::contract::{Bind, PastEnd};
+use craft::ui::contract::{Bind, LeastWidth, PastEnd};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
 use egui::{Pos2, Rect, Ui};
@@ -38,13 +38,6 @@ pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<Con
         && !gesture_key_held
         && !app.picking_focus_distance
         && app.generator_point_pick.is_none();
-    if let Some(request) = &context {
-        let test = std::thread::current().name().and_then(|name| name.rsplit("::").next()).unwrap_or_default().to_owned();
-        eprintln!(
-            "DIAG {test}: context request source {:?} mods {:?} at {:?}; free {free} (mode {:?}, open {}, gesture key {gesture_key_held})",
-            request.source, request.mods, request.at, app.ui.mode, app.properties_popup.open
-        );
-    }
     let Some(request) = context.filter(|request| request.source == ContextSource::Pointer && request.mods == Default::default()) else { return };
     if free {
         app.properties_popup = PropertiesPopup { open: true, at: request.at, bounds: view };
@@ -70,11 +63,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let column = tokens.size.dock.column;
     let _ = Popover::new(tr("Properties"), Bind::bound(&mut open))
         .at_point(at)
+        // As wide as the docked column, so its rows lay out as the docked panel's do and a wide row elides
+        .max_width(LeastWidth::DockColumn)
         .overlay(|overlay| {
             overlay
                 .bounds(bounds.shrink(tokens.space.inset.screen))
-                // The overlay has no maximum width, so a row wider than the column can still widen the popup.
-                // The docked column's width lays the rows out as the docked panel does
                 .min_width(MinWidth::Points(column))
                 .fit(OverlayFit::ContentCapped(ViewportShare::new(1.0, PROPERTIES_POPUP_MAX_HEIGHT_SHARE)))
                 // The panel inside scrolls its own body, so its jump tabs stay put over it

@@ -111,20 +111,6 @@ pub(crate) fn color_bar(
                 let waiting = armed == Some(ScreenPick::key(bar.response.id));
                 let pick = tr("Pick color");
                 let dropper = IconButton::new(IconId::new("eyedropper")).label(pick).tooltip(pick).selected(waiting).show(ui);
-                if std::thread::current().name().is_some_and(|name| name.ends_with("an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour"))
-                    && ui.ctx().input(|input| input.pointer.any_pressed())
-                {
-                    eprintln!(
-                        "DIAG an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour: bar {} pass {} well {:?} dropper {:?} row max {:?} min {:?} clip {:?}",
-                        label.as_str(),
-                        ui.ctx().cumulative_pass_nr(),
-                        bar.response.rect,
-                        dropper.response.rect,
-                        ui.max_rect(),
-                        ui.min_rect(),
-                        ui.clip_rect()
-                    );
-                }
                 (bar, waiting, dropper.clicked())
             })
             .inner;
