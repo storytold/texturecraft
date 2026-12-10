@@ -216,6 +216,19 @@ fn the_favorites_search_shows_only_favorites_until_all_is_picked() {
     harness.run_steps(12);
     let after = harness.query_all_by_label("My brushes").map(|node| (node.accesskit_node().role(), node.rect())).collect::<Vec<_>>();
     eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: My brushes before the scroll {before:?} after {after:?}");
+    if let Some(&(_, section)) = after.first() {
+        let inside = harness
+            .query_all_by(|_| true)
+            .map(|node| (node.accesskit_node().role(), node.accesskit_node().label(), node.rect()))
+            .filter(|(_, _, rect)| section.expand(1.0).intersects(*rect))
+            .collect::<Vec<_>>();
+        eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: nodes in the section {inside:?}");
+    }
+    let lists = harness
+        .query_all_by(|node| node.role() == egui::Role::List)
+        .map(|node| (node.accesskit_node().label(), node.rect()))
+        .collect::<Vec<_>>();
+    eprintln!("DIAG the_favorites_search_shows_only_favorites_until_all_is_picked: lists {lists:?}");
     assert!(harness.query_by_role_and_label(egui::Role::List, "My brushes").is_some(), "All shows the saved brushes list again");
 }
 
