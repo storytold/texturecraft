@@ -190,6 +190,11 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
     click(&mut harness, PointerButton::Secondary, center);
     let popup = popup_rect(&harness);
     let in_popup = |rect: egui::Rect| popup.x_range().contains(rect.center().x);
+    // The colour bars are in MATERIAL, below the popup's view at the docked column's width; a section out of view
+    // does not run, so its rows have no nodes until the popup scrolls there, as a user does with the section's tab
+    let material = harness.get_all_by_role_and_label(Role::Tab, "Material").find(|tab| popup.contains_rect(tab.rect())).unwrap().rect().center();
+    click(&mut harness, PointerButton::Primary, material);
+    harness.run_steps(JUMP_FRAMES);
     harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().scroll_to_me();
 
     harness.run_steps(SCROLL_FRAMES);

@@ -216,6 +216,9 @@ fn the_2d_view_says_projection_paints_in_3d_and_paints_nothing() {
 #[test]
 fn picking_another_stencil_releases_the_last_ones_overlay_texture() {
     const OVERLAY_SIDE_PX: u32 = 1024;
+    // How long a pick's overlay may take to show, and the pause between the frames that wait for it
+    const OVERLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+    const OVERLAY_POLL: std::time::Duration = std::time::Duration::from_millis(5);
     let (mut harness, _) = tool_app(Tool::Paint);
     let stencil_textures = |harness: &Harness<'_, TextureCraftApp>| {
         harness
@@ -235,6 +238,17 @@ fn picking_another_stencil_releases_the_last_ones_overlay_texture() {
         let name = harness.state_mut().session.import_resource_bytes(&format!("stencil_{gray}.png"), png).unwrap();
         texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &json!({ "image": name })).unwrap();
         harness.run_steps(REDRAW_FRAMES);
+        // The stencil store makes the overlay on a background lane, so it lands some frames after the pick, later on
+        // a busy machine; each pick's overlay shows before the next pick, so the next one has a texture to release
+        let deadline = std::time::Instant::now() + OVERLAY_WAIT;
+        let mut extra_frames = 0;
+        while stencil_textures(&harness).0 == 0 {
+            assert!(std::time::Instant::now() < deadline, "the overlay of stencil {gray} never showed");
+            std::thread::sleep(OVERLAY_POLL);
+            harness.run_steps(1);
+            extra_frames += 1;
+        }
+        eprintln!("DIAG picking_another_stencil: overlay {gray} showed after {extra_frames} frame(s) past the redraw");
     }
 
     let (count, bytes) = stencil_textures(&harness);
