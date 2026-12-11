@@ -28,10 +28,11 @@ Clean-room mesh-map baking from low-poly UVs and optional high-poly meshes. Pers
 | Position | All axes or a selected axis; scene or material bounds; box, uniform sphere-style or raw coordinates |
 | Height | Signed high-poly displacement with low-mesh, min/max, ray-distance or manual normalization |
 | Opacity | High-poly hit coverage multiplied by source vertex/material/texture alpha |
+| Color Map | The source's vertex color times its material's base color (factor times texture at the hit UV, bilinear in linear light), sRGB-encoded like a base color texture; its alpha is the Opacity map, which checking Color Map checks too. Neutral gray where nothing is reached |
 
 ID Material Color reads the material factor independently of textures and vertex colors. A source without material colors uses neutral gray (0.6). Generated IDs are deterministic. Normal maps are stored in OpenGL convention; display/export apply the project's normal format.
 
-All dropdowns use enums. `BakedMap::id()` and `BakedMap::parse()` provide the shared MaterialCraft mesh-map identifiers. `bake.settings` accepts the complete nested model. No legacy Color or World Orientation map migration is provided.
+All dropdowns use enums. `BakedMap::id()` and `BakedMap::parse()` provide the shared MaterialCraft mesh-map identifiers. `bake.settings` accepts the complete nested model. No legacy World Orientation map migration is provided; the Color Map is back under its shared id `colorMap`.
 
 ## Validation and limits
 
