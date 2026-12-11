@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::curve_preset::CurvePreset;
 use crate::gradient_input::{GradientInput, ramp, shape_gray};
 use crate::{
-    AnisotropicKuwahara, Backface, BakedMap, Bevel, BevelSmooth, BlendMode, Channel, ChannelKind, ColorMatch, CompareSource, ContentsOffset, DepthCulling,
-    DirectionalDistance, DirectionalLight, GrayscaleConversion, HeightToNormal, HighpassSpace, MaskOutline, Mirror, PbrValidate, Projector, RandomizedSeed,
-    ShapeCrop, SourceSlopeBlur, SourceWarp, StylizedLighting, SunAndSky, ThresholdMode, TileTransform, finite_unit, lum,
+    AnisotropicKuwahara, Backface, BakedMap, Bevel, BevelSmooth, BlendMode, Blur3d, Channel, ChannelKind, ColorMatch, CompareSource, ContentsOffset,
+    DepthCulling, DirectionalDistance, DirectionalLight, GrayscaleConversion, HeightToNormal, HighpassSpace, MaskOutline, Mirror, PbrValidate, Projector,
+    RandomizedSeed, ShapeCrop, SourceSlopeBlur, SourceWarp, StylizedLighting, SunAndSky, ThresholdMode, TileTransform, finite_unit, lum,
 };
 
 mod anchored_micro_detail;
@@ -1406,6 +1406,8 @@ pub enum Filter {
         #[serde(default, skip_serializing_if = "is_false")]
         wrap: bool,
     },
+    /// World-space Gaussian blur over 3D surface neighbours, continuous across UV seams
+    Blur3d(Blur3d),
     Sharpen {
         amount: f32,
     },
@@ -1900,6 +1902,7 @@ impl Filter {
         matches!(
             self,
             Filter::Blur { .. }
+                | Filter::Blur3d(_)
                 | Filter::Sharpen { .. }
                 | Filter::Warp { .. }
                 | Filter::DirectionalBlur { .. }
@@ -2052,6 +2055,7 @@ impl Filter {
                 _ => v,
             },
             Filter::Blur { .. }
+            | Filter::Blur3d(_)
             | Filter::Sharpen { .. }
             | Filter::Warp { .. }
             | Filter::DirectionalBlur { .. }
@@ -2086,6 +2090,7 @@ impl Filter {
     pub fn label(&self) -> &'static str {
         match self {
             Filter::Blur { .. } => "Blur",
+            Filter::Blur3d(_) => "3D Blur",
             Filter::Sharpen { .. } => "Sharpen",
             Filter::Invert | Filter::InvertOff => "Invert",
             Filter::Threshold { .. } => "Threshold",
@@ -2829,6 +2834,7 @@ mod tests {
 
         for f in [
             Filter::Blur { radius: 1.0, wrap: false },
+            Filter::Blur3d(Blur3d::LIBRARY),
             Filter::Warp { intensity: 1.0, scale: 1.0, seed: 0, divider: 1 },
             Filter::DirectionalBlur { radius: 1.0, angle: 0.0 },
         ] {

@@ -77,10 +77,10 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   The eye of a row always acts on that layer only. Delete, the trash button, duplicate
   (Ctrl+D), group (Ctrl+G: the new folder takes the place and folder of the topmost selected layer; copies go in one block above it), the row menu and drag-and-drop then act on every selected layer, each
   as one undo step.
-- **Filters and content effects** on any layer or mask: **31 filters** (HSL, levels,
+- **Filters and content effects** on any layer or mask: **32 filters** (HSL, levels,
   contrast/luminosity, color balance, gradient map, posterize, clamp, histogram scan, range and
   shift, invert, threshold, grayscale, replace color, edge detect, normal invert, baked lighting,
-  blur, directional and slope blur, sharpen, high pass, bevel, glow, warp, directional warp,
+  blur, 3D blur, directional and slope blur, sharpen, high pass, bevel, glow, warp, directional warp,
   mosaic and four material finishes), fills and paint. **Levels** shows a histogram of what it
   reads (the mask below it, or a content channel you pick) with its input range marked.
   **Anchor points** record the stack at a layer (or, inside a mask, the mask value at that point)
