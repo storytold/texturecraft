@@ -165,6 +165,39 @@ fn brush_management_follows_the_shelf_type_folder_and_search() {
     assert!(harness.query_by_label("Save current brush").is_none());
 }
 
+/// The saved brush the My brushes list shows in the right-click test
+const SAVED_BRUSH: &str = "Half size brush";
+
+/// The My brushes row of `SAVED_BRUSH`
+fn saved_brush_row<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'a> {
+    let list = harness.get_by_role_and_label(egui::Role::List, "My brushes");
+    list.get_all_by_label(SAVED_BRUSH).next().unwrap_or_else(|| panic!("no {SAVED_BRUSH} row"))
+}
+
+/// A right-click on a My brushes row opens the brush's menu and leaves the current brush as it was: only a primary
+/// click loads a saved brush, as in production
+#[test]
+fn a_right_click_on_a_saved_brush_opens_its_menu_without_loading_it() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    let current = harness.state().session.tool.brush.clone();
+    let mut saved = current.clone();
+    saved.size = current.size * 0.5;
+    harness.state_mut().session.brush_presets.list.push(UserBrush { name: SAVED_BRUSH.into(), brush: saved, channels: None, file: None });
+    harness.state_mut().ui.shelf_tab = BRUSHES_TYPE;
+    harness.run_steps(3);
+
+    saved_brush_row(&harness).click_secondary();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Replace with the current brush").is_some(), "the right-click opens the brush's menu");
+    assert_eq!(harness.state().session.tool.brush, current, "the right-click loads no brush");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    saved_brush_row(&harness).click();
+    harness.run_steps(3);
+    assert_ne!(harness.state().session.tool.brush, current, "a primary click loads the brush");
+}
+
 #[test]
 fn saved_smart_materials_keep_their_type_pickable_in_your_assets() {
     let mut harness = shelf(REFERENCE_WINDOW);

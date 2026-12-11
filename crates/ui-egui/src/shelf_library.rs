@@ -129,9 +129,11 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                 Text::new(hint).shade(Shade::Muted).show(ui);
                 return;
             }
+            // Only a primary click applies a row, as in production: a right or middle press picks nothing
             let out = List::new(title)
                 .select(SelectMode::Single)
                 .allow_empty(true)
+                .primary_picks(true)
                 .selection(Bind::given(Selection::new(Vec::new(), None, None)))
                 .drag_payload(move |drag: &ListDrag<PathBuf>| {
                     Some(ShelfDrag { asset: asset_of(&drag.grabbed, masks), label: saved_material_name(&drag.grabbed).to_owned() })
@@ -198,10 +200,12 @@ pub(crate) fn my_brushes(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option
     let mut save = false;
 
     Section::new(tr("My brushes")).show(ui, |ui, _| {
+        // Only a primary click loads a brush: a right-click opens the row's menu and leaves the current brush
         let out = List::new(tr("My brushes"))
             .id(list_id)
             .select(SelectMode::Single)
             .allow_empty(true)
+            .primary_picks(true)
             .rename(true)
             .rename_column(NAME)
             .columns(vec![ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0))])

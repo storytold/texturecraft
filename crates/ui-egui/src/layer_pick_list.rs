@@ -99,6 +99,7 @@ fn pick_rows(app: &TextureCraftApp, ui: &mut Ui, rows: &[(LayerId, Vec<Channel>)
         .select(SelectMode::Single)
         .lead_on_open(LeadOnOpen::First)
         .arrows_select(false)
+        .primary_picks(true)
         .natural_height(true)
         .selection(Bind::given(selection))
         .show_items(ui, &keyed(rows, |(layer, _)| *layer), &mut |key, icx| {
