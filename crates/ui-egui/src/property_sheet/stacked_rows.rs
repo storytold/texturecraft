@@ -356,10 +356,20 @@ impl PropertySheet<'_> {
     pub(crate) fn check_noted(&mut self, label: &str, state: Option<bool>, note: Option<&str>) -> Response {
         let line = self.take(CHECK_LINE);
         let center_y = line.center().y;
-        let text = self.ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(TEXT_SIZE), self.tokens.text);
-        let hit = Rect::from_min_max(pos2(self.left, line.top()), pos2(self.left + CHECK_SIZE + CHECK_TO_LABEL + text.size().x, line.bottom()));
+        let note_galley = note.map(|note| self.ui.painter().layout_no_wrap(note.to_owned(), FontId::proportional(SMALL_TEXT_SIZE), self.tokens.text_dim));
+        let text_left = self.left + CHECK_SIZE + CHECK_TO_LABEL;
+        let text_right = match &note_galley {
+            Some(note_galley) => self.right - note_galley.size().x - CHECK_TO_LABEL,
+            None => self.right,
+        };
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), FontId::proportional(TEXT_SIZE), self.tokens.text);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((text_right - text_left).max(0.0));
+        let text = self.ui.painter().layout_job(job);
+        let elided = text.elided;
+        let hit = Rect::from_min_max(pos2(self.left, line.top()), pos2(text_left + text.size().x, line.bottom()));
         let id = self.next_id();
         let response = self.ui.interact(hit, id, Sense::click());
+        let response = if elided { response.on_hover_text(label) } else { response };
         let enabled = self.ui.is_enabled();
         response.widget_info(|| match state {
             Some(on) => WidgetInfo::selected(egui::Role::CheckBox, enabled, on, label),
@@ -369,9 +379,9 @@ impl PropertySheet<'_> {
         let check = Rect::from_min_size(pos2(self.left, center_y - CHECK_SIZE / 2.0), vec2(CHECK_SIZE, CHECK_SIZE));
         paint_check(self.ui.painter(), &self.tokens, check, state, response.hovered());
         self.ui.painter().galley(pos2(check.right() + CHECK_TO_LABEL, center_y - text.size().y / 2.0), text, self.tokens.text);
-        if let Some(note) = note {
+        if let (Some(note), Some(note_galley)) = (note, note_galley) {
             self.ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(note));
-            self.ui.painter().text(pos2(self.right, center_y), Align2::RIGHT_CENTER, note, FontId::proportional(SMALL_TEXT_SIZE), self.tokens.text_dim);
+            self.ui.painter().galley(pos2(self.right - note_galley.size().x, center_y - note_galley.size().y / 2.0), note_galley, self.tokens.text_dim);
         }
         self.paint_control_focus(&response);
         self.drawn(line.bottom());

@@ -30,6 +30,8 @@ mod brush_pictures;
 mod brush_sheet;
 mod brush_stroke_preview;
 mod channel_manager;
+mod channel_name_edit;
+mod channel_row_action;
 mod color_management;
 mod color_picker;
 mod color_selection_editor;

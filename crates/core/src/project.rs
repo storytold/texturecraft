@@ -92,6 +92,9 @@ pub struct TextureSet {
     pub resolution_height: Option<u32>,
     /// Channels and their storage formats; see [`TextureSet::formats`] for what they hold
     pub channels: Vec<(Channel, ChannelFormat)>,
+    /// Custom display names of user channels (`User0`..`User31`); omitted when none are renamed
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub channel_names: BTreeMap<Channel, String>,
     /// Whether channels hold their formats' precision; until a format is set every channel keeps 16 bits, what TextureCraft always stored
     #[serde(default)]
     pub format_precision: bool,
@@ -219,6 +222,7 @@ impl TextureSet {
             resolution,
             resolution_height: None,
             channels: Channel::DEFAULT_SET.iter().map(|c| (*c, ChannelFormat::default_for(*c))).collect(),
+            channel_names: BTreeMap::new(),
             format_precision: false,
             stack: Vec::new(),
             normal_mixing: NormalMixing::Combine,
@@ -404,6 +408,41 @@ impl TextureSet {
         let format = ChannelFormat::default_for(c);
         self.channels.push((c, if self.format_precision { format.at_least_16_bit() } else { format }));
         self.channels.sort_by_key(|(c, _)| c.index());
+        true
+    }
+
+    /// Remove channel `c` and any custom name it had (false when the set lacks it)
+    pub fn remove_channel(&mut self, c: Channel) -> bool {
+        let before = self.channels.len();
+        self.channels.retain(|(x, _)| *x != c);
+        self.channel_names.remove(&c);
+        self.channels.len() != before
+    }
+
+    /// Custom display name of user channel `channel`, if renamed
+    pub fn custom_channel_name(&self, channel: Channel) -> Option<&str> {
+        channel.is_user().then(|| self.channel_names.get(&channel).map(String::as_str).filter(|name| !name.is_empty())).flatten()
+    }
+
+    /// Display name of `channel`: its custom name when renamed, else its default label
+    pub fn channel_name(&self, channel: Channel) -> &str {
+        self.custom_channel_name(channel).unwrap_or_else(|| channel.label())
+    }
+
+    /// Set or clear (`None`) the custom display name of user channel `channel`; false for non-user or absent channels
+    pub fn set_channel_name(&mut self, channel: Channel, name: Option<String>) -> bool {
+        if !channel.is_user() || !self.has_channel(channel) {
+            return false;
+        }
+
+        match name.filter(|name| !name.is_empty() && name != channel.label()) {
+            Some(name) => {
+                self.channel_names.insert(channel, name);
+            }
+            None => {
+                self.channel_names.remove(&channel);
+            }
+        }
         true
     }
 
@@ -1429,6 +1468,37 @@ mod tests {
         // The same size both ways is stored as square
         p.texture_sets[0].set_size(512, 512);
         assert_eq!(p.texture_sets[0].resolution_height, None);
+    }
+
+    #[test]
+    fn user_channel_names_round_trip_omit_when_empty_and_drop_on_remove() {
+        let mut set = TextureSet::new("a", 0, 128);
+        assert!(serde_json::to_value(&set).unwrap().get("channel_names").is_none(), "unchanged sets omit channel_names");
+        assert!(!set.set_channel_name(Channel::BaseColor, Some("Albedo".into())), "non-user channels are refused");
+        assert!(!set.set_channel_name(Channel::User0, Some("Wear".into())), "absent user channels are refused");
+
+        assert!(set.add_channel(Channel::User0));
+        assert_eq!(set.channel_name(Channel::User0), "User0");
+        assert!(set.set_channel_name(Channel::User0, Some("Wear".into())));
+        assert_eq!(set.channel_name(Channel::User0), "Wear");
+
+        let json = serde_json::to_string(&set).unwrap();
+        let back: TextureSet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.channel_name(Channel::User0), "Wear");
+
+        // Setting back to the default label or removing drops the entry
+        assert!(set.set_channel_name(Channel::User0, Some("User0".into())));
+        assert!(set.channel_names.is_empty());
+        assert!(set.set_channel_name(Channel::User0, Some("Dirt".into())));
+        assert!(set.remove_channel(Channel::User0));
+        assert!(set.channel_names.is_empty());
+        assert_eq!(set.channel_name(Channel::User0), "User0");
+
+        // Old projects without channel_names deserialize cleanly
+        let mut old = serde_json::to_value(&back).unwrap();
+        old.as_object_mut().unwrap().remove("channel_names");
+        let loaded: TextureSet = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.channel_name(Channel::User0), "User0");
     }
 
     #[test]
