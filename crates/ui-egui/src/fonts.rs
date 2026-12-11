@@ -129,10 +129,13 @@ pub enum Script {
     Chinese,
     Korean,
     Arabic,
+    Thai,
 }
 
 impl Script {
     pub const ALL: [Script; 4] = [Script::Japanese, Script::Chinese, Script::Korean, Script::Arabic];
+    /// Scripts appended to every font family regardless of interface language.
+    pub const ALWAYS: [Script; 1] = [Script::Thai];
 
     /// The script a UI language needs beyond Latin.
     pub fn of_language(code: &str) -> Option<Script> {
@@ -152,6 +155,7 @@ impl Script {
             Script::Chinese => "Hans",
             Script::Korean => "Kore",
             Script::Arabic => "Arab",
+            Script::Thai => "Thai",
         }
     }
 
@@ -167,6 +171,7 @@ impl Script {
                 Script::Chinese => &["msyh.ttc", "simsun.ttc", "simhei.ttf"],
                 Script::Korean => &["malgun.ttf", "gulim.ttc"],
                 Script::Arabic => &["segoeui.ttf", "tahoma.ttf", "arial.ttf"],
+                Script::Thai => &["leelawui.ttf", "leelawad.ttf", "tahoma.ttf"],
             };
             v.extend(files.iter().map(|f| (fonts.join(f), 0)));
         } else if cfg!(target_os = "macos") {
@@ -177,6 +182,7 @@ impl Script {
                 }
                 Script::Korean => &["/System/Library/Fonts/AppleSDGothicNeo.ttc"],
                 Script::Arabic => &["/System/Library/Fonts/SFArabic.ttf", "/System/Library/Fonts/Supplemental/GeezaPro.ttc"],
+                Script::Thai => &["/System/Library/Fonts/Thonburi.ttc", "/System/Library/Fonts/Supplemental/Thonburi.ttf"],
             };
             v.extend(files.iter().map(|f| (PathBuf::from(f), 0)));
             v.push((PathBuf::from("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"), 0));
@@ -192,10 +198,21 @@ impl Script {
             ] {
                 v.push((PathBuf::from(f), 0));
             }
+        } else if self == Script::Thai {
+            for f in [
+                "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
+                "/usr/share/fonts/google-noto/NotoSansThai-Regular.ttf",
+                "/usr/local/share/fonts/noto/NotoSansThai-Regular.ttf",
+                "/usr/share/fonts/truetype/tlwg/Loma.ttf",
+                "/usr/share/fonts/tlwg/Loma.ttf",
+            ] {
+                v.push((PathBuf::from(f), 0));
+            }
         } else {
             // Noto Sans CJK collections hold JP, KR, SC, TC and HK faces, in that order.
             let face = match self {
-                Script::Japanese | Script::Arabic => 0,
+                Script::Japanese | Script::Arabic | Script::Thai => 0,
                 Script::Korean => 1,
                 Script::Chinese => 2,
             };
@@ -224,14 +241,18 @@ pub struct UiFonts {
     installed: Vec<Script>,
     /// Font data per script (`None`: nothing found), loaded once.
     loaded: Vec<(Script, Option<Arc<FontData>>)>,
+    /// Always-loaded fallback scripts appended in every interface language.
+    always: Vec<(Script, Option<Arc<FontData>>)>,
 }
 
 impl UiFonts {
     /// Install the fonts `language` needs, or every script's when `all` (the language picker is
     /// showing). Fonts stay once loaded; the language's script moves to the front.
     pub fn update(&mut self, ctx: &egui::Context, language: &str, all: bool) {
+        let always_added = self.load_always();
         let first = Script::of_language(language);
-        if first.is_none_or(|f| self.installed.first() == Some(&f)) && (!all || self.installed.len() == Script::ALL.len()) {
+        let unchanged = first.is_none_or(|f| self.installed.first() == Some(&f)) && (!all || self.installed.len() == Script::ALL.len());
+        if unchanged && !always_added {
             return;
         }
 
@@ -241,21 +262,40 @@ impl UiFonts {
                 want.push(s);
             }
         }
-        if want == self.installed {
+        if want == self.installed && !always_added {
             return;
         }
 
-        let mut defs = crate::theme::font_definitions();
-        for s in &want {
-            let Some(data) = self.data(*s) else { continue };
-            let name = format!("script-{}", s.iso());
-            defs.font_data.insert(name.clone(), data);
-            for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(crate::theme::SEMIBOLD.into())] {
-                defs.families.entry(family).or_default().push(name.clone());
-            }
-        }
+        let defs = self.definitions(&want);
         crate::theme::load_fonts(ctx, defs);
         self.installed = want;
+    }
+
+    fn definitions(&mut self, want: &[Script]) -> egui::FontDefinitions {
+        let mut defs = crate::theme::font_definitions();
+        for s in want {
+            let Some(data) = self.data(*s) else { continue };
+            append_script_font(&mut defs, *s, data);
+        }
+        for (s, data) in &self.always {
+            if let Some(data) = data {
+                append_script_font(&mut defs, *s, data.clone());
+            }
+        }
+        defs
+    }
+
+    fn load_always(&mut self) -> bool {
+        if self.always.len() == Script::ALWAYS.len() {
+            return false;
+        }
+        let mut added = false;
+        for script in Script::ALWAYS {
+            let data = load(script).map(Arc::new);
+            added |= data.is_some();
+            self.always.push((script, data));
+        }
+        added
     }
 
     /// Whether some installed font draws `script` (the picker falls back to English names).
@@ -298,6 +338,14 @@ fn load(script: Script) -> Option<FontData> {
         }
     }
     None
+}
+
+fn append_script_font(defs: &mut egui::FontDefinitions, script: Script, data: Arc<FontData>) {
+    let name = format!("script-{}", script.iso());
+    defs.font_data.insert(name.clone(), data);
+    for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(crate::theme::SEMIBOLD.into())] {
+        defs.families.entry(family).or_default().push(name.clone());
+    }
 }
 
 /// `data` shifted so its baseline meets the UI font's. egui centers a fallback face's line box
@@ -397,5 +445,33 @@ mod tests {
         f.update(&ctx, "ja", false);
         assert_eq!(f.installed.len(), Script::ALL.len());
         assert_eq!(f.loaded.len(), Script::ALL.len());
+    }
+
+    #[test]
+    fn thai_fallback_loads_once_and_appends_to_every_family() {
+        assert_eq!(Script::Thai.iso(), "Thai");
+        assert_eq!(Script::of_language("th"), None);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let files = Script::Thai.system_files();
+            assert!(!files.is_empty());
+        }
+
+        let ctx = egui::Context::default();
+        let mut f = UiFonts::default();
+        f.update(&ctx, "en", false);
+        assert_eq!(f.always.len(), 1);
+        f.update(&ctx, "ja", false);
+        assert_eq!(f.always.len(), 1);
+
+        let defs = f.definitions(&f.installed.clone());
+        let has_thai = f.always[0].1.is_some();
+        assert_eq!(defs.font_data.contains_key("script-Thai"), has_thai);
+        if has_thai {
+            for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(crate::theme::SEMIBOLD.into())] {
+                assert_eq!(defs.families.get(&family).and_then(|list| list.last()).map(String::as_str), Some("script-Thai"));
+            }
+        }
     }
 }
