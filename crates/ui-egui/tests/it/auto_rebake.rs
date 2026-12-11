@@ -165,6 +165,32 @@ fn the_rows_icon_turns_auto_rebake_on_for_its_map_and_off_again() {
 }
 
 #[test]
+fn a_scrolling_baker_list_keeps_its_row_icons_clear_of_the_scroll_bar() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    let mesh = primitives::builtin("plane").unwrap();
+    let mut session = Session::new_project("t", mesh, "builtin:plane", None, 128).unwrap();
+    execute(&mut session, "bake.run", &json!({ "resolution": 64, "maps": ["id"], "dilation": 0 })).unwrap();
+
+    // A window short enough that the baker list scrolls
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 600.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|context| TextureCraftApp::new(context, session));
+    harness.state_mut().ui.mode = Mode::Baking;
+    harness.run_steps(4);
+
+    let bars: Vec<_> =
+        harness.query_all_by(|node| node.role() == egui::accesskit::Role::ScrollBar).filter_map(|bar| bar.accesskit_node().raw_bounds()).collect();
+    assert!(!bars.is_empty(), "the list scrolls in a window this short");
+
+    // ID is the selected row (the checked map), which shows its icons; its Auto-rebake toggle is at the row's right edge
+    let icon = harness.get_by_label("Auto-rebake ID").accesskit_node().raw_bounds().unwrap();
+    let overlaps = |bar: &egui::accesskit::Rect| bar.x0 < icon.x1 && icon.x0 < bar.x1 && bar.y0 < icon.y1 && icon.y0 < bar.y1;
+    assert!(!bars.iter().any(overlaps), "a scroll bar lies over the Auto-rebake toggle: {bars:?} over {icon:?}");
+}
+
+#[test]
 fn no_rebake_starts_while_the_pointer_is_held_so_a_paused_drag_stays_one_undo_step() {
     let mut harness = harness(64);
     change_settings(&mut harness, json!({ "positionMode": "boundingBox" }));

@@ -14,10 +14,13 @@ pub enum BakedMap {
     BentNormal,
     /// High-poly coverage times vertex and material alpha
     Opacity,
+    /// The high poly's color where a ray reaches it (material color times its base color texture and the vertex color), sRGB
+    /// like a base color texture; where nothing is reached, [`BakedMap::Opacity`] holds 0
+    ColorMap,
 }
 
 impl BakedMap {
-    pub const ALL: [BakedMap; 10] = [
+    pub const ALL: [BakedMap; 11] = [
         BakedMap::Normal,
         BakedMap::WorldNormal,
         BakedMap::Id,
@@ -28,6 +31,7 @@ impl BakedMap {
         BakedMap::Height,
         BakedMap::BentNormal,
         BakedMap::Opacity,
+        BakedMap::ColorMap,
     ];
 
     /// Mesh-map identifier shared with MaterialCraft
@@ -43,13 +47,14 @@ impl BakedMap {
             BakedMap::Height => "height",
             BakedMap::BentNormal => "bentNormal",
             BakedMap::Opacity => "opacity",
+            BakedMap::ColorMap => "colorMap",
         }
     }
 
-    /// Components stored (3 for vector maps, 1 for scalar maps)
+    /// Components stored (3 for vector and color maps, 1 for scalar maps)
     pub fn components(self) -> usize {
         match self {
-            BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Id | BakedMap::Position | BakedMap::BentNormal => 3,
+            BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Id | BakedMap::Position | BakedMap::BentNormal | BakedMap::ColorMap => 3,
             _ => 1,
         }
     }
@@ -59,7 +64,7 @@ impl BakedMap {
         match self {
             BakedMap::Normal | BakedMap::WorldNormal | BakedMap::BentNormal => [0.5, 0.5, 1.0],
             BakedMap::AmbientOcclusion | BakedMap::Thickness => [1.0; 3],
-            BakedMap::Curvature | BakedMap::Height => [0.5; 3],
+            BakedMap::Curvature | BakedMap::Height | BakedMap::ColorMap => [0.5; 3],
             BakedMap::Id | BakedMap::Position | BakedMap::Opacity => [0.0; 3],
         }
     }
@@ -76,6 +81,7 @@ impl BakedMap {
             "height" => Some(BakedMap::Height),
             "bentNormal" => Some(BakedMap::BentNormal),
             "opacity" => Some(BakedMap::Opacity),
+            "colorMap" => Some(BakedMap::ColorMap),
             _ => None,
         }
     }

@@ -481,6 +481,50 @@ fn opacity_samples_a_textured_gltf_high_poly() {
     assert_eq!(reloaded.doc.bake_meshes.high[0].base_color, session.doc.bake_meshes.high[0].base_color);
 }
 
+#[test]
+fn the_color_map_of_a_textured_high_poly_becomes_a_see_through_layer() {
+    use texturecraft_engine::core::{Channel, LayerKind, Source};
+
+    let mut session = plane_session();
+    let low = session.mesh.as_ref().clone();
+    session.add_high_poly_bytes("painted.glb", textured_glb(&low, 0.002, &quadrants_png())).unwrap();
+
+    // Nothing to make a layer from before the bake, and the refusal says why
+    let refused = execute(&mut session, "layer.add.colorMap", &json!({})).unwrap_err().to_string();
+    assert!(refused.contains("bake the Color Map"), "{refused}");
+
+    execute(&mut session, "bake.run", &json!({ "resolution": 128, "maps": ["colorMap"], "dilation": 0 })).unwrap();
+    assert_opacity_quadrants(&session);
+    let color = &session.doc.baked[&0].maps[&BakedMap::ColorMap];
+    let rgb = |x: usize, y: usize| [0, 1, 2].map(|component| color[(y * 128 + x) * 3 + component]);
+    let (top_left, top_right) = (rgb(32, 32), rgb(96, 32));
+    assert!(top_left[0] > 0.9 && top_left[1] < 0.1 && top_left[2] < 0.1, "the red quadrant: {top_left:?}");
+    assert!(top_right[1] > 0.9 && top_right[0] < 0.1 && top_right[2] < 0.1, "the green quadrant: {top_right:?}");
+
+    let layers_before = session.doc.project.layers.len();
+    let result = execute(&mut session, "layer.add.colorMap", &json!({})).unwrap();
+    assert_eq!(result["opaque"], false);
+    let name = result["image"].as_str().unwrap().to_string();
+    let layer = session.doc.project.layer(texturecraft_engine::core::LayerId(result["layer"].as_u64().unwrap())).unwrap();
+    let LayerKind::Fill(fill) = &layer.kind else { panic!("a fill layer") };
+    assert!(matches!(&fill.sources[&Channel::BaseColor], Source::Image { name: source, .. } if *source == name));
+    assert!(fill.sampling.alpha_coverage, "the image's alpha is the layer's coverage");
+
+    // The image's alpha is the opacity map: as see-through as each quadrant's texture
+    let image = &session.images[&name];
+    let alpha = |x: u32, y: u32| image.rgba[(y * image.width + x) as usize][3];
+    assert!(
+        alpha(32, 32) > 0.99 && alpha(96, 96) < alpha(32, 96) && alpha(32, 96) < alpha(96, 32),
+        "{:?}",
+        [alpha(32, 32), alpha(96, 32), alpha(32, 96), alpha(96, 96)]
+    );
+
+    // One undo step takes the layer and its image away
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.doc.project.layers.len(), layers_before);
+    assert!(!session.doc.resources.contains_key(&name));
+}
+
 /// USDZ opacity uses the UsdPreviewSurface texture alpha
 #[test]
 fn opacity_samples_a_textured_usdz_high_poly() {
