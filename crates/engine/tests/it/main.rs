@@ -3,6 +3,7 @@
 
 mod add_mask_items;
 mod auto_rebake;
+mod autosaves;
 mod bake;
 mod bake_checks;
 mod bake_log;
