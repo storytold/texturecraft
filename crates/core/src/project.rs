@@ -644,6 +644,9 @@ pub struct Project {
     /// reads them again). Resources made in the app or imported without a file path have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resource_sources: BTreeMap<String, crate::ResourceSource>,
+    /// The active paint Base Color in linear RGB, saved for the tool state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_color: Option<[f32; 3]>,
 }
 
 impl Project {
@@ -663,6 +666,7 @@ impl Project {
             cameras: Vec::new(),
             swatches: Vec::new(),
             resource_sources: BTreeMap::new(),
+            paint_color: None,
         }
     }
 
