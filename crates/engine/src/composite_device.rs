@@ -172,6 +172,10 @@ mod tests {
         let mut orb = OrbPreview::new().unwrap();
         orb.set_composite_device(Some(Arc::new(device(Some(error.clone())))));
         assert_eq!(orb.material("steel", 8).unwrap_err(), error.to_string());
+        let mut source = crate::Session::new_project("Source", texturecraft_geom::primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap();
+        let group = crate::materials::apply(&mut source, "steel_painted_worn").unwrap();
+        let saved = source.smart_material_bytes(group, "My steel").unwrap();
+        assert_eq!(orb.material_from_bytes(&saved, 8).unwrap_err(), error.to_string());
 
         let refused = device(Some(GpuFailure::Refused("a test refusal".into())));
         assert_eq!(crate::preview::filter("levels", 8, Some(&refused)).unwrap(), crate::preview::filter("levels", 8, None).unwrap());
