@@ -401,7 +401,7 @@ fn texture_file_scene(relative: &'static str) -> Vec<N> {
     let objects = nodes.iter_mut().find(|n| n.name == "Objects").unwrap();
     objects.children.retain(|n| n.name != "Video");
     let tex = objects.children.iter_mut().find(|n| n.name == "Texture").unwrap();
-    tex.children.push(n("FileName", vec![P::S("C:/path/to/local")], vec![]));
+    tex.children.push(n("FileName", vec![P::S("C:/Users/artist/maps/wood.png")], vec![]));
     tex.children.push(n("RelativeFilename", vec![P::S(relative)], vec![]));
     nodes
 }
