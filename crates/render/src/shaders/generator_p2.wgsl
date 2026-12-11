@@ -106,10 +106,17 @@ fn p2_slot_color(record: u32, texel: LayerTexel, position: vec3<f32>, normal: ve
         return bitcast<vec3<f32>>(vec3(srgb[record + P2_SLOT_COLOR], srgb[record + P2_SLOT_COLOR + 1u], srgb[record + P2_SLOT_COLOR + 2u]));
     }
 
-    let image = srgb[image_word];
+    var image = srgb[image_word];
     if image == MISSING_IMAGE {
         *found = false;
         return vec3(0.0);
+    }
+    if (image & DECAL_ALPHA_LIST) != 0u {
+        image = uv_tile_image(image & ~DECAL_ALPHA_LIST, texel.uv);
+        if image == MISSING_IMAGE {
+            *found = false;
+            return vec3(0.0);
+        }
     }
 
     let scale = p2_float(record, P2_SLOT_SCALE);

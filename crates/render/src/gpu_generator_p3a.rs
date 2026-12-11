@@ -81,7 +81,7 @@ pub(super) fn generator_operation(generator: &Generator, inputs: &mut Procedural
             // An image reads its stored texels; any other slot reads like a source (an empty slot is black)
             match grayscale.source.as_ref() {
                 Some(Source::Image { name, .. }) => {
-                    op.procedural[1] = inputs.pack_image(name, ImageUse::Material)?.checked_add(1)?;
+                    op.procedural[1] = inputs.pack_uv_image(name, ImageUse::Material)?.checked_add(1)?;
                     None
                 }
                 other => Some(other.unwrap_or(&EMPTY_IMAGE_SLOT)),

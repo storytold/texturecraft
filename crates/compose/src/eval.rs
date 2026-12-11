@@ -3659,19 +3659,37 @@ impl<'a, 'b> Texel<'a, 'b> {
         }
     }
 
+    /// The UDIM tile whose atlas block holds this texel, on a UV-tiled set
+    fn tile_udim(&self) -> Option<u32> {
+        let grid = self.inp.tile_grid?;
+        let block_column = (self.x / (self.inp.gbuf.width / grid.cols).max(1)).min(grid.cols - 1);
+        let block_row = (self.y / (self.inp.gbuf.height / grid.rows).max(1)).min(grid.rows - 1);
+        Some(grid.udim(block_column, block_row))
+    }
+
     /// The image of `tiles` for the UV tile whose atlas block holds this texel (empty when that tile has none)
     fn tile_image<'s>(&self, tiles: &'s BTreeMap<u32, String>) -> &'s str {
-        let found = match self.inp.tile_grid {
-            Some(grid) => {
-                let block_column = (self.x / (self.inp.gbuf.width / grid.cols).max(1)).min(grid.cols - 1);
-                let block_row = (self.y / (self.inp.gbuf.height / grid.rows).max(1)).min(grid.rows - 1);
-                tiles.get(&grid.udim(block_column, block_row))
-            }
+        let found = match self.tile_udim() {
+            Some(udim) => tiles.get(&udim),
 
             // A set without UV tiles is the one tile 1001
             None => tiles.get(texturecraft_core::UDIM_RANGE.start()).or_else(|| tiles.values().next()),
         };
         found.map_or("", String::as_str)
+    }
+
+    /// The image for `name`, reading this texel's UDIM tile when `uv_space` holds and `name` carries per-tile images
+    fn resolve_image(&self, name: &str, uv_space: bool) -> Option<&'a ImageRes> {
+        let image = self.inp.images.get(name)?;
+        if uv_space
+            && !image.tiles.is_empty()
+            && let Some(udim) = self.tile_udim()
+            && let Some(tile) = image.tile(udim)
+        {
+            return Some(tile.as_ref());
+        }
+
+        Some(image.as_ref())
     }
 
     /// Sample the image through the projection and interpret its color for the requested channel.
@@ -3683,7 +3701,8 @@ impl<'a, 'b> Texel<'a, 'b> {
         sampling: Sampling,
         kind: ChannelKind,
     ) -> ([f32; 3], f32) {
-        let Some(image) = self.inp.images.get(name) else { return ([0.5; 3], 0.0) };
+        let uv_space = matches!(projection, Projection::Uv { .. } | Projection::UvTile);
+        let Some(image) = self.resolve_image(name, uv_space) else { return ([0.5; 3], 0.0) };
 
         let (coords, _) = self.projected(projection);
         let samples = self.image_uvs(projection, &coords);
@@ -3887,7 +3906,7 @@ impl<'a, 'b> Texel<'a, 'b> {
         let centred = self.coords().uv - Vec2::splat(0.5);
         let at = Vec2::new(centred.x * cos - centred.y * sin, centred.x * sin + centred.y * cos) * grayscale.tile + Vec2::splat(0.5);
         let rgb = match grayscale.source.as_ref().unwrap_or(&EMPTY_IMAGE_SLOT) {
-            Source::Image { name, .. } => self.inp.images.get(name).map_or([0.0; 3], |image| {
+            Source::Image { name, .. } => self.resolve_image(name, true).map_or([0.0; 3], |image| {
                 let [red, green, blue, _] = image.sample(at.x, at.y);
                 [red, green, blue]
             }),
@@ -3980,7 +3999,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     fn slot_color(&mut self, generator: &Generator, source: Option<&Source>, placement: &texture_layer::SlotPlacement) -> Option<[f32; 3]> {
         match source.unwrap_or(&EMPTY_IMAGE_SLOT) {
             Source::Image { name, .. } => {
-                let image = self.inp.images.get(name)?.clone();
+                let image = self.resolve_image(name, placement.triplanar_contrast.is_none())?;
                 let read = |coordinates: Vec2| {
                     let [red, green, blue, _] = image.sample(coordinates.x, coordinates.y);
                     Vec3::new(red, green, blue)

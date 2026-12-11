@@ -325,6 +325,7 @@ impl Session {
                 baked: project_file.baked,
                 resources,
                 painted_regions: Default::default(),
+                preserved_atlases: BTreeMap::new(),
             },
             mesh,
             project_file.mesh,

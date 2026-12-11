@@ -217,7 +217,13 @@ impl MicroGpu {
         for (index, request) in plan.requests.iter().enumerate() {
             // Images not resolved yet (`set_tile_images`) read as not loaded
             let images = plan.images.get(index).cloned().unwrap_or_default();
-            let slots = SlotData::new(device, request, &images, limits.max_storage_buffer_binding_size.min(limits.max_buffer_size))?;
+            let slot_limit = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
+            let tiled_grid = program
+                .udim_layout
+                .as_ref()
+                .map(|layout| layout.grid)
+                .filter(|_| images.iter().any(|image| image.as_ref().is_some_and(|image| !image.tiles.is_empty())));
+            let shared_slots = if tiled_grid.is_none() { Some(SlotData::new(device, request, &images, slot_limit)?) } else { None };
             let layers = [(request.curvature, curvature_rows, 0), (request.occlusion, occlusion_rows, 1)];
             for (built, rows, offset) in layers {
                 let layer = index as u32 * 2 + offset;
@@ -256,17 +262,29 @@ impl MicroGpu {
                     continue;
                 }
 
-                // An anchor's heights differ in every block: each is computed alone
+                // An anchor's heights or a multi-tile image differ in every block: each is computed alone
                 let capture = match request.height {
                     Some(MicroSlot::Anchor(anchor)) => captures.iter().find(|(captured, _)| *captured == anchor).map(|(_, heights)| heights),
                     _ => None,
                 };
                 let groups = block_groups([width, rows], grid);
-                let groups = if capture.is_some() { single_blocks(groups) } else { groups };
+                let groups = if capture.is_some() || tiled_grid.is_some() { single_blocks(groups) } else { groups };
                 for group in groups {
+                    let block_slots = match (&shared_slots, tiled_grid) {
+                        (None, Some(tile_grid)) => {
+                            let column = (group.origin[0] / group.step[0].max(1)).min(tile_grid.cols.saturating_sub(1));
+                            let row = (group.origin[1] / group.step[1].max(1)).min(tile_grid.rows.saturating_sub(1));
+                            let udim = tile_grid.udim(column, row);
+                            let block_images =
+                                images.each_ref().map(|image| image.as_ref().map(|image| image.tile(udim).cloned().unwrap_or_else(|| image.clone())));
+                            Some(SlotData::new(device, request, &block_images, slot_limit)?)
+                        }
+                        _ => None,
+                    };
+                    let Some(slots) = shared_slots.as_ref().or(block_slots.as_ref()) else { continue };
                     let capture = capture.map(|heights| (heights, &capture_layout, [width, rows]));
-                    let run = Run { gpu: self, device, slots: &slots, dummy: &dummy, target: &maps_view, group: &group, layer, capture, scratch: &scratch };
-                    run.fits(limits.max_storage_buffer_binding_size.min(limits.max_buffer_size))?;
+                    let run = Run { gpu: self, device, slots, dummy: &dummy, target: &maps_view, group: &group, layer, capture, scratch: &scratch };
+                    run.fits(slot_limit)?;
                     if offset == 0 {
                         run.curvature(&mut encoder, request);
                     } else {

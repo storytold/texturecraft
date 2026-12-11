@@ -9,7 +9,7 @@ use texturecraft_engine::core::{BakedMap, EffectKind, LayerId, SelectionBackgrou
 use texturecraft_engine::{StackTarget, ViewMode, execute};
 use texturecraft_ui_egui::TextureCraftApp;
 
-use crate::{BAKE_RESOLUTION, PROPERTIES_WINDOW, REDRAW_FRAMES, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
+use crate::{BAKE_RESOLUTION, PROPERTIES_WINDOW, REDRAW_FRAMES, SCROLL_FRAMES, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
 
 const FIRST: [f32; 3] = [200.0 / 255.0, 0.0, 0.0];
 const SECOND: [f32; 3] = [10.0 / 255.0, 1.0, 0.0];
@@ -409,6 +409,8 @@ fn the_id_mask_slot_picks_a_texture_and_its_x_goes_back_to_the_mesh_map() {
 
     harness.get_by_role_and_label(Role::ComboBox, "ID Mask").click();
     harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_role_and_label(Role::ListBoxOption, &texture).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
     harness.get_by_role_and_label(Role::ListBoxOption, &texture).click();
     harness.run_steps(REDRAW_FRAMES);
 
@@ -444,6 +446,8 @@ fn reading_the_mesh_map_shows_no_tile_as_the_current_id_mask() {
     assert!(!tile_is_current(&harness, "Import..."), "Import... is an action, not the map read");
     assert!(!tile_is_current(&harness, &texture));
 
+    harness.get_by_role_and_label(Role::ListBoxOption, &texture).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
     harness.get_by_role_and_label(Role::ListBoxOption, &texture).click();
     harness.run_steps(REDRAW_FRAMES);
     harness.get_by_role_and_label(Role::ComboBox, "ID Mask").click();

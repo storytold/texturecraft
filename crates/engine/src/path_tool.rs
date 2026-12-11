@@ -473,22 +473,37 @@ fn read_paint(shape: &PathShape) -> Result<PathPaint> {
     Ok(paint)
 }
 
-/// The image resources a path sublayer's paths paint their mask with (none for any other effect)
+/// The image resources a path sublayer's paths paint with (mask image and brush alpha; none for any other effect)
 pub(crate) fn path_images(kind: &EffectKind) -> Vec<String> {
     let EffectKind::Path(shapes) = kind else { return Vec::new() };
-    shapes.iter().filter_map(|shape| read_paint(shape).ok()?.mask_image).collect()
+    shapes.iter().filter_map(|shape| read_paint(shape).ok()).flat_map(|paint| paint.mask_image.into_iter().chain(paint.brush.alpha_image)).collect()
 }
 
-/// Points the stored paths of `kind` that paint with image resource `from` (as mask image or brush alpha) at `to`
-pub(crate) fn rename_path_images(kind: &mut EffectKind, from: &str, to: &str) {
+/// Points the stored paths of `kind` that paint with an image mapped by `remap` (as mask image or brush alpha) at its replacement
+pub(crate) fn rename_path_images<'a>(kind: &mut EffectKind, remap: &impl Fn(&str) -> Option<&'a str>) {
     let EffectKind::Path(shapes) = kind else { return };
 
     for shape in shapes {
         for pointer in ["/mask_image", "/brush/alpha_image"] {
             if let Some(image) = shape.paint.pointer_mut(pointer)
-                && image.as_str() == Some(from)
+                && let Some(next) = image.as_str().and_then(remap)
             {
-                *image = serde_json::Value::String(to.to_string());
+                *image = serde_json::Value::String(next.to_owned());
+            }
+        }
+    }
+}
+
+/// Clears every stored path's mask image or brush alpha matching `is_removed`
+pub(crate) fn clear_path_images(kind: &mut EffectKind, is_removed: &impl Fn(&str) -> bool) {
+    let EffectKind::Path(shapes) = kind else { return };
+
+    for shape in shapes {
+        for pointer in ["/mask_image", "/brush/alpha_image"] {
+            if let Some(image) = shape.paint.pointer_mut(pointer)
+                && image.as_str().is_some_and(is_removed)
+            {
+                *image = serde_json::Value::Null;
             }
         }
     }

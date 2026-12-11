@@ -168,7 +168,9 @@ fn an_input_can_read_a_uniform_value_and_the_mesh_map_again() {
     slot_reading(&harness, "Mesh map: Curvature").scroll_to_me();
     harness.run_steps(3);
     slot_reading(&harness, "Mesh map: Curvature").click();
-    harness.run_steps(2);
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::ListBoxOption, "Uniform value").scroll_to_me();
+    harness.run_steps(crate::SCROLL_FRAMES);
     harness.get_by_role_and_label(Role::ListBoxOption, "Uniform value").click();
     harness.run_steps(3);
     assert!(matches!(generator(&harness, effect).inputs.get(&BakedMap::Curvature), Some(Source::Uniform(_))));
@@ -448,7 +450,9 @@ fn the_texture_slot_takes_a_uniform_value_and_empties_again() {
     slot_reading(&harness, "Empty").scroll_to_me();
     harness.run_steps(3);
     slot_reading(&harness, "Empty").click();
-    harness.run_steps(2);
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::ListBoxOption, "Uniform value").scroll_to_me();
+    harness.run_steps(crate::SCROLL_FRAMES);
     harness.get_by_role_and_label(Role::ListBoxOption, "Uniform value").click();
     harness.run_steps(3);
     assert!(matches!(generator(&harness, effect).texture.unwrap().source, Some(Source::Uniform(_))));

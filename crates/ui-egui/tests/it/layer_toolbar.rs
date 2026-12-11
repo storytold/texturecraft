@@ -11,7 +11,7 @@ use texturecraft_engine::paint::alphas;
 use texturecraft_engine::{StackTarget, execute};
 use texturecraft_ui_egui::TextureCraftApp;
 
-use crate::{BAKE_RESOLUTION, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION, click_at, click_widget};
+use crate::{BAKE_RESOLUTION, SCROLL_FRAMES, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION, click_at, click_widget};
 
 /// Tall enough for the toolbar, the layer rows and their menus at once
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 1200.0);
@@ -103,7 +103,9 @@ fn bitmap_opens_the_texture_picker_and_adds_the_mask_only_once_one_is_picked() {
 
     let alpha = alphas::find("round_soft").unwrap();
     pick(&mut harness, "Add mask", "Bitmap");
-    let tile = harness.get_by_label(&alpha.label).rect();
+    harness.get_by_role_and_label(Role::ListBoxOption, &alpha.label).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    let tile = harness.get_by_role_and_label(Role::ListBoxOption, &alpha.label).rect();
     click_at(&mut harness, tile.center());
     let kinds = mask_kinds(&harness, layer);
     let name = texturecraft_engine::fill_alpha::resource_name(alpha);
@@ -119,7 +121,9 @@ fn the_bitmap_picker_closes_when_the_selection_moves_and_masks_no_other_layer() 
     harness.run_steps(SETTLE_FRAMES);
     pick(&mut harness, "Add mask", "Bitmap");
     let alpha = alphas::find("round_soft").unwrap();
-    let tile = harness.get_by_label(&alpha.label).rect();
+    harness.get_by_role_and_label(Role::ListBoxOption, &alpha.label).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    let tile = harness.get_by_role_and_label(Role::ListBoxOption, &alpha.label).rect();
 
     harness.state_mut().run("layer.select", json!({"layer": other.0}));
     harness.run_steps(SETTLE_FRAMES);

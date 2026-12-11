@@ -483,7 +483,7 @@ fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     if let Some(name) = strp(params, "image") {
-        if !session.doc.resources.contains_key(name) {
+        if !session.images.contains_key(name) {
             return Err(bad("tool.stencil", format!("no resource `{name}` (import it first)")));
         }
 

@@ -1,8 +1,8 @@
 //! Pixel data owned by a document: painted layer channels, painted mask effects and baked mesh
 //! maps. Everything is copy-on-write, so cloning the store for undo is cheap.
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock};
 
 use texturecraft_core::{Channel, ChannelKind, Filtering, LayerId, Sampling};
 use texturecraft_texel::{TileImage, from_u16, from_u16_signed, srgb_to_linear};
@@ -73,10 +73,12 @@ pub struct ImageRes {
     pub mips: OnceLock<Vec<MipLevel>>,
     /// Mip levels for sRGB color reads. RGB is linear, alpha is unchanged.
     linear_mips: OnceLock<Vec<MipLevel>>,
+    /// Per-UDIM tile images when one resource covers multiple UV tiles (multi-tile baked mesh maps)
+    pub tiles: BTreeMap<u32, Arc<ImageRes>>,
 }
 
 /// Image resources by name.
-pub type ImageStore = HashMap<String, std::sync::Arc<ImageRes>>;
+pub type ImageStore = HashMap<String, Arc<ImageRes>>;
 
 /// Image levels below the full image at most: a 64k image halves 16 times to 1 texel
 const MAX_MIP_LEVELS: usize = 16;
@@ -122,14 +124,26 @@ pub(crate) fn uses_mips(footprint: f32) -> bool {
 
 impl ImageRes {
     pub fn new(width: u32, height: u32, rgba: Vec<[f32; 4]>, srgb: bool) -> ImageRes {
-        ImageRes { width, height, rgba, srgb, mips: OnceLock::new(), linear_mips: OnceLock::new() }
+        ImageRes { width, height, rgba, srgb, mips: OnceLock::new(), linear_mips: OnceLock::new(), tiles: BTreeMap::new() }
+    }
+
+    /// Attach per-UDIM tile images so UV-space consumers on a multi-tile set read each tile's own image
+    pub fn with_tiles(mut self, tiles: BTreeMap<u32, Arc<ImageRes>>) -> ImageRes {
+        self.tiles = tiles;
+        self
+    }
+
+    /// Per-UDIM tile image for `udim`, if this resource carries individual UV tiles
+    pub fn tile(&self, udim: u32) -> Option<&Arc<ImageRes>> {
+        self.tiles.get(&udim)
     }
 
     /// Bytes held by the image's texel buffers, used to budget other image work.
     pub fn retained_texel_bytes(&self) -> u64 {
         let mip_levels = self.mips.get().into_iter().flatten().chain(self.linear_mips.get().into_iter().flatten());
         let capacity = mip_levels.fold(self.rgba.capacity() as u64, |texels, level| texels.saturating_add(level.rgba.capacity() as u64));
-        capacity.saturating_mul(std::mem::size_of::<[f32; 4]>() as u64)
+        let own = capacity.saturating_mul(std::mem::size_of::<[f32; 4]>() as u64);
+        self.tiles.values().fold(own, |total, tile| total.saturating_add(tile.retained_texel_bytes()))
     }
 
     fn texel(&self, x: i64, y: i64, repeat: (bool, bool)) -> [f32; 4] {

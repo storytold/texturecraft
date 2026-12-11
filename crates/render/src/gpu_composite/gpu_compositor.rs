@@ -14,12 +14,13 @@ use std::sync::{Mutex, PoisonError, mpsc};
 
 use super::{
     Arc, BTreeMap, BakeCache, BakedInputs, BandInputs, BandedInputs, COLOR_SELECTION_OPCODE, CompositePaintWindow, CompositePipelines, CompositeProgram,
-    CompositeRegion, Cow, CurvatureCache, CurvatureGpu, CurvatureInput, CurvatureLevels, CurvatureResources, DECAL_PROJECTION, DisplayKind, ENVIRONMENT_WORDS,
-    FIELD_WORDS, GPU_PIPELINES_PENDING, GpuStencil, IMAGE_SOURCE_OPCODE, INPUT2, IdBake, IdBakeCache, IntoParallelIterator, LOOKUP_WORDS, LateEnvironment,
-    MAX_TILE_WORK_PER_SUBMISSION, Mesh, NeighbourhoodFilter, NeighbourhoodGpu, NeighbourhoodRegion, Operation, ParallelIterator, ParallelSlice, ROWS,
-    SEPARATE_MAPS, SurfaceCache, TILE_GENERATOR_OPCODE, TileImageAtlas, UvGBuffer, Vec3, WORKGROUP, Weak, WholeSetPass, Zeroable, channel_slot,
-    check_texel_work, chunk_paint, composite_band_size, coverage_word, field_bounds, input_rows, input_texture, max_paint_words, packages, paint_windows,
-    pipelines, pre_pass_budget, pre_pass_paint_words, scratch_limit, udim, validate_triangle_grid, write_input, write_separate_bakes,
+    CompositeRegion, Cow, CurvatureCache, CurvatureGpu, CurvatureInput, CurvatureLevels, CurvatureResources, DECAL_ALPHA_LIST, DECAL_PROJECTION, DisplayKind,
+    ENVIRONMENT_WORDS, FIELD_WORDS, GPU_PIPELINES_PENDING, GpuStencil, IMAGE_SOURCE_OPCODE, INPUT2, IdBake, IdBakeCache, IntoParallelIterator, LOOKUP_WORDS,
+    LateEnvironment, MAX_TILE_WORK_PER_SUBMISSION, Mesh, NeighbourhoodFilter, NeighbourhoodGpu, NeighbourhoodRegion, Operation, ParallelIterator,
+    ParallelSlice, ROWS, SEPARATE_MAPS, SurfaceCache, TILE_GENERATOR_OPCODE, TileImageAtlas, UV_TILE_PROJECTION, UvGBuffer, Vec3, WORKGROUP, Weak,
+    WholeSetPass, Zeroable, channel_slot, check_texel_work, chunk_paint, composite_band_size, coverage_word, field_bounds, input_rows, input_texture,
+    max_paint_words, packages, paint_windows, pipelines, pre_pass_budget, pre_pass_paint_words, scratch_limit, udim, validate_triangle_grid, write_input,
+    write_separate_bakes,
 };
 
 /// Bytes per texel a flatten capture writes: four f32 ([`super::FlattenCapture`])
@@ -1978,12 +1979,17 @@ impl GpuCompositor {
                 let geometry_start = words.len();
                 words.extend(&program.geometry.words);
                 let offsets = program.tile_patterns.append_words(&mut words, atlas);
-                let (images, decals) = program.material_images.append_words(&mut words, atlas, program.surface.is_some());
+                let (images, decals, tile_tables) = program.material_images.append_words(&mut words, atlas, program.surface.is_some());
 
-                // Side-table words that name an image hold its record offset (`pack_image`)
-                for &(word, image) in &program.image_words {
+                // Side-table words that name an image hold its record offset (or a per-tile table tag when UV-tiled)
+                for &(word, image, uv_tiled) in &program.image_words {
                     let at = LOOKUP_WORDS as usize + word as usize;
-                    words[at] = images.get(image as usize).copied().unwrap_or(u32::MAX);
+                    let slot = image as usize;
+                    words[at] = if uv_tiled && let Some(&table) = tile_tables.get(slot).filter(|&&table| table != 0) {
+                        DECAL_ALPHA_LIST | table
+                    } else {
+                        images.get(slot).copied().unwrap_or(u32::MAX)
+                    };
                 }
 
                 // The environment's diffuse light, late-bound (`reserve_environment`)
@@ -2012,7 +2018,14 @@ impl GpuCompositor {
                 }
                 for op in &mut operations {
                     if op.ids[1] == IMAGE_SOURCE_OPCODE {
-                        op.ids[2] = *images.get(op.ids[2] as usize).ok_or("An image source has no binding.")?;
+                        let slot = op.ids[2] as usize;
+                        op.ids[2] = *images.get(slot).ok_or("An image source has no binding.")?;
+                        if op.ext[3] == 0
+                            && matches!(op.procedural[3], 0 | UV_TILE_PROJECTION)
+                            && let Some(&table) = tile_tables.get(slot).filter(|&&table| table != 0)
+                        {
+                            op.ext[3] = table;
+                        }
                     }
 
                     // Placed planars and warps (the first of P1's selectors) read their frame record
