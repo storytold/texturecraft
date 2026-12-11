@@ -294,7 +294,7 @@ impl PropertySheet<'_> {
                 crate::color_picker::closed_by_press(&ctx);
             }
         } else {
-            crate::color_picker::remember_window(&ctx, face);
+            crate::color_picker::remember_window(&ctx, face, id);
         }
         pick
     }

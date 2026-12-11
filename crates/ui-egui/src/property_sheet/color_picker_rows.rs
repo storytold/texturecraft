@@ -116,11 +116,20 @@ impl PropertySheet<'_> {
         id: egui::Id,
     ) -> ColorPick {
         let mut pick = ColorPick::none(id);
-        let mut edited: Option<bool> = None;
+        let forwarded = crate::color_picker::take_forwarded_paste(self.ui.ctx(), id);
+        let pasted = crate::color_picker::take_paste(self.ui.ctx()).or(forwarded);
+        let mut edited = pasted.and_then(|rgb| {
+            let linear = state.space.linear(rgb.map(|byte| f32::from(byte) / 255.0));
+            if state.linear == linear {
+                return None;
+            }
+            state.set_linear(linear);
+            Some(false)
+        });
 
         self.space_row(state);
         edited = edited.or(self.field_rows(state, field_height));
-        let (restored, eyedropper) = self.before_after_row(state, eyedropping);
+        let (restored, eyedropper) = self.before_after_row(state, eyedropping, pasted.is_some());
         edited = edited.or(restored);
         pick.eyedropper = eyedropper;
         self.model_row(state);
@@ -198,7 +207,7 @@ impl PropertySheet<'_> {
     }
 
     /// Before | after (a click on before restores it), the hex field and the eyedropper; Some(false) when restored or typed, and whether the eyedropper was clicked
-    fn before_after_row(&mut self, state: &mut PickerState, eyedropping: bool) -> (Option<bool>, bool) {
+    fn before_after_row(&mut self, state: &mut PickerState, eyedropping: bool, pasted: bool) -> (Option<bool>, bool) {
         let center_y = self.take(ROW_HEIGHT).center().y;
         let tokens = self.tokens;
         let mut edited = None;
@@ -221,7 +230,7 @@ impl PropertySheet<'_> {
             pos2(self.left + HEX_LEFT, center_y - CONTROL_HEIGHT / 2.0),
             pos2(self.right - HEX_RIGHT_INSET, center_y + CONTROL_HEIGHT / 2.0),
         );
-        if let Some(typed) = self.hex_field(field, state.shown()) {
+        if let Some(typed) = self.hex_field(field, state.shown(), pasted) {
             state.set_linear(state.space.linear(typed));
             edited = Some(false);
         }
@@ -251,7 +260,7 @@ impl PropertySheet<'_> {
     }
 
     /// The hex code of `shown` in a field; the values typed, once Enter or a click elsewhere ends an edit that changed the code
-    fn hex_field(&mut self, field: Rect, shown: [f32; 3]) -> Option<[f32; 3]> {
+    fn hex_field(&mut self, field: Rect, shown: [f32; 3], pasted: bool) -> Option<[f32; 3]> {
         let id = self.next_id();
         let tokens = self.tokens;
         let painter = self.ui.painter();
@@ -273,6 +282,10 @@ impl PropertySheet<'_> {
             return None;
         };
 
+        if pasted {
+            let code = hex(shown);
+            draft = ValueTextDraft { original: code.clone(), text: code, editor: TextEditState::default() };
+        }
         draft.editor.store(self.ui.ctx(), text_id);
         let edit = egui::TextEdit::singleline(&mut draft.text)
             .id(text_id)
