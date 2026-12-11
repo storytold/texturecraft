@@ -241,14 +241,11 @@ fn picking_another_stencil_releases_the_last_ones_overlay_texture() {
         // The stencil store makes the overlay on a background lane, so it lands some frames after the pick, later on
         // a busy machine; each pick's overlay shows before the next pick, so the next one has a texture to release
         let deadline = std::time::Instant::now() + OVERLAY_WAIT;
-        let mut extra_frames = 0;
         while stencil_textures(&harness).0 == 0 {
             assert!(std::time::Instant::now() < deadline, "the overlay of stencil {gray} never showed");
             std::thread::sleep(OVERLAY_POLL);
             harness.run_steps(1);
-            extra_frames += 1;
         }
-        eprintln!("DIAG picking_another_stencil: overlay {gray} showed after {extra_frames} frame(s) past the redraw");
     }
 
     let (count, bytes) = stencil_textures(&harness);

@@ -888,9 +888,11 @@ impl CanvasTool for ViewportTool<'_> {
 
     fn takes(&self, button: PointerButton, mods: Mods) -> bool {
         let Ok(app) = self.app.try_borrow() else { return false };
-        // A press outside a popup the app opened only closes it; the held Move on model pad owns the pointer, its right
-        // button and wheel included, until it is let go
-        if app.properties_popup.open || crate::move_on_model::holding(&app) {
+        // A press outside a popup the app opened only closes it, except the primary press a waiting pick takes, which
+        // the popup stays open for; the held Move on model pad owns the pointer, its right button and wheel included,
+        // until it is let go
+        let popup_blocks = app.properties_popup.open && !(button == PointerButton::Primary && waiting_pick(&app));
+        if popup_blocks || crate::move_on_model::holding(&app) {
             return false;
         }
 
