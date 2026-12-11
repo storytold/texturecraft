@@ -662,3 +662,64 @@ fn recent_project_limit_applies_on_ok_and_persists() {
     texturecraft_ui_egui::windows::remember(h.state_mut(), "/projects/another.tcraft");
     assert!(h.state().ui.recent.is_empty());
 }
+
+#[test]
+fn the_search_lists_the_settings_of_every_page_whose_names_resemble_it() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    open_settings(&mut h);
+
+    type_into(&mut h, "Search settings", "undo");
+    assert!(h.query_by_label("Undo history steps").is_some(), "a General setting matches");
+    assert!(h.query_by_label("Undo").is_some(), "a shortcut matches from another page");
+    assert!(h.query_by_label("Show world axes").is_none(), "settings that don't match are hidden");
+    assert!(h.query_by_label("INTERFACE OPTIONS").is_none(), "a section without matches is hidden");
+
+    h.state_mut().ui.windows.settings_draft.as_mut().unwrap().search = "langauge".into();
+    h.run_steps(4);
+    assert!(h.query_by_label("Language").is_some(), "a typo still finds the setting");
+    assert!(h.query_by_label("Show keyboard helper").is_none());
+
+    h.state_mut().ui.windows.settings_draft.as_mut().unwrap().search = "zzqx".into();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("No settings match").is_some(), "an empty result says so");
+
+    click(&mut h, "Libraries");
+    assert_eq!(page(&h), Some(SettingsPage::Libraries));
+    assert!(h.state().ui.windows.settings_draft.as_ref().unwrap().search.is_empty(), "choosing a page ends the search");
+    assert!(h.query_by_label("Show world axes").is_none());
+}
+
+#[test]
+fn typing_a_search_does_not_rebind_the_shortcut_the_page_waits_for() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    open_settings(&mut h);
+    click(&mut h, "Shortcuts");
+    click(&mut h, "Edit the shortcut of Undo");
+    assert!(texturecraft_ui_egui::keymap::capturing(&h.ctx), "the row waits for a key");
+
+    h.get_by_role_and_label(Role::TextInput, "Search settings").focus();
+    h.run_steps(2);
+    h.event(Event::Key { key: Key::X, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.get_by_role_and_label(Role::TextInput, "Search settings").type_text("x");
+    h.run_steps(3);
+
+    assert!(!texturecraft_ui_egui::keymap::capturing(&h.ctx), "focusing the search stops waiting for a key");
+    assert!(!draft_keymap(&h).contains_key("edit.undo"), "the typed key is no shortcut");
+}
+
+#[test]
+fn the_search_finds_the_agents_page_by_its_settings() {
+    use craft_automation::agents::{AgentSettings, AgentSwitch};
+    use texturecraft_ui_egui::agents::Agents;
+
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let agents = Agents::new(None, "TextureCraft test".into(), AgentSwitch::fixed(false, false), AgentSettings::default(), false, Box::new(|_, _| Ok(())))
+        .launched_with_control(7);
+    h.state_mut().agents = Some(agents);
+    open_settings(&mut h);
+
+    h.state_mut().ui.windows.settings_draft.as_mut().unwrap().search = "port".into();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("Control Port").is_some(), "a field of the shared page matches");
+    assert!(h.query_by_label("Show world axes").is_none());
+}
