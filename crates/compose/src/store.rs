@@ -138,11 +138,16 @@ impl ImageRes {
 
     /// Bilinear sample with wrap-around (texture coordinates, v down).
     pub fn sample(&self, u: f32, v: f32) -> [f32; 4] {
+        self.sample_with_wrap(u, v, (true, true))
+    }
+
+    /// Bilinear sample with explicit wrap-around per axis (texture coordinates, v down).
+    pub fn sample_with_wrap(&self, u: f32, v: f32, repeat: (bool, bool)) -> [f32; 4] {
         if !u.is_finite() || !v.is_finite() {
             return [0.0; 4];
         }
 
-        bilinear(&self.rgba, self.width, self.height, u, v, (true, true))
+        bilinear(&self.rgba, self.width, self.height, u, v, repeat)
     }
 
     /// The texel under (`u`, `v`) as stored, wrapping (an ID map's colors must not blend)

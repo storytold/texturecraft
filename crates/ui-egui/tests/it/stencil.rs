@@ -139,21 +139,31 @@ fn the_position_fields_move_the_stencil_and_the_section_reset_puts_it_back() {
     harness.run_steps(3);
     let reset = harness.state().session.tool.stencil.clone().unwrap();
     assert_eq!((reset.center, reset.scale, reset.rotation), ([0.0, 0.0], 0.8, 0.0));
-    assert_eq!((reset.image.as_str(), reset.opacity, reset.tile), (name.as_str(), 0.3, true), "image, opacity and tiling stay");
+    assert_eq!(
+        (reset.image.as_str(), reset.opacity, reset.tile),
+        (name.as_str(), 0.3, texturecraft_engine::StencilTile::Both),
+        "image, opacity and tiling stay",
+    );
 }
 
 #[test]
 fn the_tiling_mode_list_tiles_the_stencil() {
+    use texturecraft_engine::StencilTile;
     let (mut harness, name) = tool_app(Tool::Paint);
     texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &json!({"image": name})).unwrap();
     harness.run_steps(3);
 
-    harness.get_by_role_and_label(Role::ComboBox, "No Tiling").click();
-    harness.run_steps(3);
-    harness.get_by_label("H and V Tiling").click();
-    harness.run_steps(3);
-
-    assert!(harness.state().session.tool.stencil.as_ref().is_some_and(|stencil| stencil.tile));
+    for (current, next_label, expected) in [
+        ("No Tiling", "Horizontal Tiling", StencilTile::Horizontal),
+        ("Horizontal Tiling", "Vertical Tiling", StencilTile::Vertical),
+        ("Vertical Tiling", "H and V Tiling", StencilTile::Both),
+    ] {
+        harness.get_by_role_and_label(Role::ComboBox, current).click();
+        harness.run_steps(3);
+        harness.get_by_label(next_label).click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().session.tool.stencil.as_ref().map(|stencil| stencil.tile), Some(expected));
+    }
 }
 
 /// The Paint tool's stencil turns like the Projection tool's

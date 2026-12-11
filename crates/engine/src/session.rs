@@ -339,8 +339,9 @@ pub struct StencilState {
     pub scale: f32,
     /// Rotation in degrees.
     pub rotation: f32,
-    /// Repeat the image across the screen.
-    pub tile: bool,
+    /// Which screen axes repeat the image across the screen.
+    #[serde(with = "crate::stencil_look::tile_serde")]
+    pub tile: texturecraft_compose::StencilTile,
     /// Overlay opacity in the viewport (display only).
     pub opacity: f32,
 }
