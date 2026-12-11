@@ -79,7 +79,7 @@ mod tests {
     use texturecraft_geom::{Bvh, Mesh, primitives};
 
     use super::*;
-    use texturecraft_bake::tracing::{CpuTracer, Hemisphere, Query, RayKind, TraceMesh, Tracer};
+    use texturecraft_bake::tracing::{ANY, CpuTracer, Hemisphere, Query, RayKind, TraceMesh, Tracer};
     use texturecraft_core::AmbientOcclusionAttenuation;
 
     #[test]
@@ -96,6 +96,90 @@ mod tests {
         assert!(unsupported_adapter(wgpu::DeviceType::IntegratedGpu, compute, &no_compute).is_some());
         assert!(unsupported_adapter(wgpu::DeviceType::IntegratedGpu, compute, &three_buffers).is_some(), "the bind group requires four storage buffers");
         assert!(unsupported_adapter(wgpu::DeviceType::IntegratedGpu, compute, &no_shared_memory).is_some());
+    }
+
+    /// Probe passes for a bake whose texels split their rays into at most `subsamples` shares.
+    fn probe_passes(subsamples: u32) -> [Hemisphere; 2] {
+        let pass = |kind, rays| Hemisphere {
+            kind,
+            rays,
+            subsamples,
+            dmax: 0.5,
+            min_distance: 1e-5,
+            attenuation: AmbientOcclusionAttenuation::Linear,
+            ground_height: None,
+            eps: 1e-4,
+            cos_max: 0.0,
+            sin_max: 1.0,
+            uniform: false,
+            ignore_backface: BackfaceMode::Never,
+            same_key: false,
+        };
+        [pass(RayKind::Occlusion, 64), pass(RayKind::Thickness, 16)]
+    }
+
+    /// Every share of 1, 3, 4, 16 and 64 of the rays at some triangle centres of `mesh`; every other
+    /// centre leans its shading normal so that some shares lose every ray.
+    fn probe_queries(mesh: &Mesh) -> Vec<Query> {
+        (0..mesh.triangle_count())
+            .step_by(211)
+            .filter_map(|t| mesh.tri(t).map(|corners| corners.map(|v| mesh.positions.get(v).copied().unwrap_or_default())))
+            .enumerate()
+            .flat_map(|(i, [a, b, c])| {
+                let geo = (b - a).cross(c - a).normalize_or_zero();
+                let nrm = if i % 2 == 0 { geo } else { (geo + 1.5 * (b - a).normalize_or_zero()).normalize_or_zero() };
+                let rot = [(i as f32 * 0.618_034).fract(), (i as f32 * 0.414_214).fract()];
+                let query = |(subset, subsets)| Query { pos: (a + b + c) / 3.0, nrm, geo, rot, key: ANY, mesh: 0, subset, subsets };
+                [1u32, 3, 4, 16, 64].into_iter().flat_map(|subsets| (0..subsets).map(move |subset| (subset, subsets))).map(query).collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// Query by query, the GPU tracer returns what the CPU tracer does for every share of a texel's
+    /// rays (a query casts rays subset, subset + subsets, …), whole texels mixed into the same batch.
+    /// A bake-level comparison averages shares away; this catches a shader that walks the wrong rays.
+    #[test]
+    fn gpu_hemisphere_queries_match_the_cpu_share_by_share() {
+        let Some(baker) = gpu() else { return };
+        let ball = primitives::material_ball();
+        let bvh = Bvh::new(&ball);
+        let meshes = [TraceMesh { mesh: &ball, bvh: &bvh, keys: &[], backface_culling: &[] }];
+        let (passes, queries) = (probe_passes(64), probe_queries(&ball));
+        let cpu = CpuTracer.scene(&meshes).unwrap().hemispheres(&passes, &queries).unwrap();
+        let gpu = baker.scene(&meshes).unwrap().hemispheres(&passes, &queries).unwrap();
+        assert_eq!((cpu.len(), gpu.len()), (passes.len(), passes.len()));
+        let mut empty_shares = 0;
+        for ((pass, cpu), gpu) in passes.iter().zip(&cpu).zip(&gpu) {
+            assert_eq!((cpu.len(), gpu.len()), (queries.len(), queries.len()));
+            for ((query, cpu), gpu) in queries.iter().zip(cpu).zip(gpu) {
+                for (c, g) in cpu.iter().zip(gpu) {
+                    let agree = if c.is_nan() { g.is_nan() } else { (c - g).abs() <= 1e-4 * c.abs().max(1.0) };
+                    assert!(agree, "{:?} share {} of {}: CPU {cpu:?}, GPU {gpu:?}", pass.kind, query.subset, query.subsets);
+                }
+                empty_shares += usize::from(cpu[0].is_nan());
+            }
+        }
+        assert!(empty_shares > 0, "no share lost every ray: the test misses that case");
+    }
+
+    /// A query's GPU result does not depend on the batch it is traced in: a batch of only edge
+    /// texels' large shares (as a run of thin UV slivers gives) returns the same bytes as when those
+    /// queries share a batch with fully covered texels.
+    #[test]
+    fn gpu_hemisphere_results_do_not_depend_on_batching() {
+        let Some(baker) = gpu() else { return };
+        let ball = primitives::material_ball();
+        let bvh = Bvh::new(&ball);
+        let meshes = [TraceMesh { mesh: &ball, bvh: &bvh, keys: &[], backface_culling: &[] }];
+        let passes = probe_passes(64);
+        let (edge, full): (Vec<Query>, Vec<Query>) = probe_queries(&ball).into_iter().partition(|query| query.subsets <= 4);
+        let mixed: Vec<Query> = edge.iter().chain(&full).copied().collect();
+        let mut scene = baker.scene(&meshes).unwrap();
+        let (alone, together) = (scene.hemispheres(&passes, &edge).unwrap(), scene.hemispheres(&passes, &mixed).unwrap());
+        let bits = |results: &[[f32; 4]]| results.iter().map(|value| value.map(f32::to_bits)).collect::<Vec<_>>();
+        for ((pass, alone), together) in passes.iter().zip(&alone).zip(&together) {
+            assert!(bits(alone) == bits(together.get(..edge.len()).unwrap()), "{:?}: a batch of edge shares changed their results", pass.kind);
+        }
     }
 
     /// The GPU baker, or None (test skipped) without a hardware adapter.
@@ -140,6 +224,7 @@ mod tests {
         let occlusion = Hemisphere {
             kind: RayKind::Occlusion,
             rays: 1,
+            subsamples: 1,
             dmax: 1.0,
             min_distance: 0.0,
             attenuation: AmbientOcclusionAttenuation::None,
@@ -179,7 +264,7 @@ mod tests {
         let bvh = Bvh::new(&mesh);
         let meshes = [TraceMesh { mesh: &mesh, bvh: &bvh, keys: &[], backface_culling: &[] }];
         let passes = hemisphere_passes();
-        let surface = Query { pos: Vec3::new(0.25, 0.25, 0.0), nrm: Vec3::Y, geo: Vec3::Y, rot: [0.0; 2], key: 0, mesh: 0 };
+        let surface = Query { pos: Vec3::new(0.25, 0.25, 0.0), nrm: Vec3::Y, geo: Vec3::Y, rot: [0.0; 2], key: 0, mesh: 0, subset: 0, subsets: 1 };
         let mut queries = vec![surface; super::gpu_scene::MAX_BATCH_ITEMS];
         queries.push(Query { nrm: -Vec3::Y, geo: -Vec3::Y, ..surface });
 
