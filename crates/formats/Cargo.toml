@@ -11,7 +11,7 @@ workspace = true
 [dependencies]
 craft-usd.workspace = true
 # ICC v2 serialization prerequisite: craft-libs#1735; app colour policy stays local.
-craft-cms-icc-v2 = { package = "craft-cms", version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "dbf95f3b062593b973d3de724ef8d158e8ed0372" }
+craft-cms-icc-v2 = { package = "craft-cms", version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "eb82c44a04c729003f6acf81fae9e7daeb8d5a6b" }
 craft-materialx = { workspace = true }
 craft-mesh = { workspace = true }
 craft-mcmat = { workspace = true }
@@ -25,7 +25,7 @@ image = { workspace = true }
 png = "0.18"
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 craft-image-codecs = { workspace = true }
-craft-psd = { git = "https://github.com/storytold/craft-libs", rev = "dbf95f3b062593b973d3de724ef8d158e8ed0372" }
+craft-psd = { git = "https://github.com/storytold/craft-libs", rev = "eb82c44a04c729003f6acf81fae9e7daeb8d5a6b" }
 flate2 = { workspace = true }
 half = { workspace = true }
 icu_normalizer = { workspace = true }
