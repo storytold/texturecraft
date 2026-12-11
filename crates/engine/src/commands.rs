@@ -47,6 +47,7 @@ impl CommandSpec {
             "camera.set",
             "textureSet.settings",
             "resource.status",
+            "resource.normalMaps",
         ];
         const NOTHING_WITHOUT_PARAMS: [&str; 4] = ["layer.blend", "tool.stencil", "tool.fillSelection", "tool.path"];
         !(self.id.ends_with(".list") || NOT_FROM_A_KEY.contains(&self.id) || NOTHING_WITHOUT_PARAMS.contains(&self.id)) && params_all_optional(self.params)
@@ -154,6 +155,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::smart_masks::specs());
         v.extend(crate::filter_lib::specs());
         v.extend(crate::decal_cmds::specs());
+        v.extend(crate::normal_map_cmds::specs());
         v.extend(crate::warp_cmds::specs());
         v.extend(crate::text_cmds::specs());
         v

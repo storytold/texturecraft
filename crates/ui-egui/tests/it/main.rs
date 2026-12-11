@@ -69,6 +69,7 @@ mod layer_rename;
 mod layer_toolbar;
 mod layers_panel;
 mod levels_editor;
+mod library_normal_maps;
 mod library_theme;
 mod list_panels;
 mod log_panel_680;
