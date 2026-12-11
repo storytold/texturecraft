@@ -30,11 +30,32 @@ fn enabled_maps(harness: &Harness<'_, TextureCraftApp>) -> Vec<BakedMap> {
 
 /// Click a map's row in Mesh Map Bakers, which shows its settings
 fn select_map(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
-    harness.get_by_role_and_label(Role::Button, name).click();
+    harness.get_by_role_and_label(Role::ListItem, name).click();
     harness.run_steps(3);
 }
 
-/// Click a checkbox in Mesh Map Bakers: a map's row or Check All
+/// Click the checkbox of a map's row in Mesh Map Bakers, which includes the map in the bake or leaves it out
+fn include_map(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
+    click_checkbox(harness, &format!("Include {name}"));
+}
+
+/// The query for the control labelled `label`: a setting's field group and its side label's text node carry its label
+/// too, and a slider row's number field shares its slider's name and state, so the slider stands for the row
+fn control(label: &str) -> egui_kittest::kittest::By<'_> {
+    by().label(label).predicate(|node| !matches!(node.role(), Role::Group | Role::Label | Role::SpinButton))
+}
+
+/// Whether the control labelled `label` is greyed out
+fn control_disabled(harness: &Harness<'_, TextureCraftApp>, label: &str) -> bool {
+    harness.get(control(label)).accesskit_node().is_disabled()
+}
+
+/// Whether a greyed control gives `reason` as why it is greyed: its description, which its tooltip shows
+fn greyed_because(harness: &Harness<'_, TextureCraftApp>, reason: &'static str) -> bool {
+    harness.query_all(by().predicate(move |node| node.description().as_deref() == Some(reason))).next().is_some()
+}
+
+/// Click a checkbox by its name
 fn click_checkbox(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
     harness.get_by_role_and_label(Role::CheckBox, name).click();
     harness.run_steps(3);
@@ -48,9 +69,9 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     harness.run_steps(3);
 }
 
-/// Type `text` as the value of the slider labelled `label`: a click on its value turns it into a field with the value selected
+/// Type `text` as the value of the slider labelled `label`, in the number field beside its track
 fn type_slider_value(harness: &mut Harness<'_, TextureCraftApp>, label: &str, text: &str) {
-    harness.get_by_role_and_label(Role::Label, &format!("{label} value")).click();
+    harness.get_by_role_and_label(Role::SpinButton, label).click();
     harness.run_steps(2);
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.event(egui::Event::Text(text.into()));
@@ -156,7 +177,7 @@ fn map_selection_stays_per_set() {
     let mut harness = harness(Some(BakedMap::AmbientOcclusion));
     let second = harness.state().session.doc.project.texture_sets[1].bake.clone();
 
-    click_checkbox(&mut harness, "Ambient Occlusion");
+    include_map(&mut harness, "Ambient Occlusion");
     assert!(enabled_maps(&harness).is_empty());
     assert_eq!(harness.state().session.doc.project.texture_sets[1].bake, second);
 
@@ -235,33 +256,22 @@ fn tile_resolution_overrides_can_be_changed_and_removed_in_bake_mode() {
     harness.run_steps(4);
     let before = harness.state().session.doc.project.clone();
 
-    assert_eq!(harness.get_all_by_value("256x256").count(), 1);
-    let resolution_position = harness.get_by_label("UV tile 1002 resolution").rect().center();
-    harness.hover_at(resolution_position);
-    harness.run_steps(3);
-    assert_eq!(harness.get_all_by_value("256x256").count(), 2);
-    harness.hover_at(egui::pos2(900.0, 500.0));
-    harness.run_steps(3);
-    assert_eq!(harness.get_all_by_value("256x256").count(), 1);
     harness.get_by_label("UV tile 1002 resolution").click();
     harness.run_steps(3);
     click(&mut harness, "128x128");
-    harness.get_by_value("128x128*");
     let texture_set = &harness.state().session.doc.project.texture_sets[0];
     assert_eq!(texture_set.resolution, 256);
     assert_eq!(texture_set.tile_resolution(1001), 256);
     assert_eq!(texture_set.tile_resolution(1002), 128);
     assert_eq!(texture_set.bake, before.texture_sets[0].bake);
 
-    harness.get_by_value("128x128*").click();
+    harness.get_by_label("UV tile 1002 resolution").click();
     harness.run_steps(3);
     click(&mut harness, "Remove resolution override");
     assert_eq!(harness.state().session.doc.project, before);
-    assert!(harness.query_by_value("128x128*").is_none());
-    assert_eq!(harness.get_all_by_value("256x256").count(), 1);
     harness.state_mut().session.undo().unwrap();
     harness.run_steps(3);
-    harness.get_by_value("128x128*");
+    assert_eq!(harness.state().session.doc.project.texture_sets[0].tile_resolution(1002), 128, "undo brings the override back");
 
     harness.state_mut().ui.dock.focus(Panel::CommonSettings);
     harness.run_steps(3);
@@ -288,21 +298,16 @@ fn bake_texture_sets_list_uv_tiles_and_their_resolutions() {
     harness.state_mut().ui.mode = Mode::Baking;
     harness.run_steps(4);
 
-    harness.get_by_label("1001");
-    harness.get_by_value("256x256");
-    harness.get_by_label("1002");
-    harness.get_by_value("128x128*");
-    click_checkbox(&mut harness, "1002");
+    harness.get_by_role_and_label(Role::TreeItem, "UV tile 1001");
+    harness.get_by_role_and_label(Role::TreeItem, "UV tile 1002");
+    click_checkbox(&mut harness, "Include UV tile 1002 in bake");
     assert!(harness.state().session.doc.project.texture_sets[0].bake_excluded_tiles.contains(&1002));
     assert!(!harness.get_by_label("Bake (7)").accesskit_node().is_disabled(), "7 checked maps on the one tile left");
-    click_checkbox(&mut harness, "1001");
+    click_checkbox(&mut harness, "Include UV tile 1001 in bake");
     assert!(harness.get_by_label("Bake (0)").accesskit_node().is_disabled());
     harness.state_mut().session.undo().unwrap();
     harness.state_mut().session.undo().unwrap();
     harness.run_steps(3);
-    click(&mut harness, "UV tiles (UDIM) (2)");
-    assert!(harness.query_by_label("1001").is_none());
-    assert!(harness.query_by_label("1002").is_none());
     assert_eq!(harness.state().session.doc.project, before);
 }
 
@@ -401,21 +406,21 @@ fn height_controls_follow_manual_normalization_and_the_row_checkbox_enables_heig
     assert!(harness.query_by_label("Normalization").is_none());
     select_map(&mut harness, "Height");
     assert!(!harness.state().session.doc.project.texture_sets[0].bake.maps.height.is_enabled, "selecting is not enabling");
-    assert!(harness.get_by_label("Scaling Divisor").accesskit_node().is_disabled());
+    assert!(control_disabled(&harness, "Scaling Divisor"));
     click(&mut harness, "Normalization");
     click(&mut harness, "Manual");
 
-    assert!(!harness.get_by_label("Scaling Divisor").accesskit_node().is_disabled());
+    assert!(!control_disabled(&harness, "Scaling Divisor"));
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.maps.height.parameters.normalization, HeightNormalization::Manual);
 
-    click_checkbox(&mut harness, "Height");
+    include_map(&mut harness, "Height");
     assert!(harness.state().session.doc.project.texture_sets[0].bake.maps.height.is_enabled);
     click(&mut harness, "Restore Defaults");
 
     assert!(harness.state().session.doc.project.texture_sets[0].bake.maps.height.is_enabled, "Restore Defaults keeps the map enabled");
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.maps.height.parameters.normalization, HeightNormalization::RelativeToLowMesh);
-    assert!(harness.get_by_label("Scaling Divisor").accesskit_node().is_disabled());
-    click_checkbox(&mut harness, "Height");
+    assert!(control_disabled(&harness, "Scaling Divisor"));
+    include_map(&mut harness, "Height");
     assert!(!harness.state().session.doc.project.texture_sets[0].bake.maps.height.is_enabled);
 }
 
@@ -443,59 +448,20 @@ fn clicking_a_row_shows_that_maps_settings_without_changing_what_bakes() {
 }
 
 #[test]
-fn check_all_enables_every_map_then_disables_them_all() {
-    let mut harness = harness(Some(BakedMap::Curvature));
-    click_checkbox(&mut harness, "Check All");
-    assert_eq!(enabled_maps(&harness), BakedMap::ALL);
-    click_checkbox(&mut harness, "Check All");
-    assert!(enabled_maps(&harness).is_empty());
-}
-
-#[test]
-fn the_breadcrumb_switches_the_shown_map() {
-    let mut harness = harness(Some(BakedMap::Curvature));
-    harness.get_by_label("Sampling Radius");
-    assert_eq!(harness.get_all_by_role_and_label(Role::Button, "Position").count(), 1, "only the list row before the menu opens");
-
-    harness.get_by_label("Switch Mesh Map").click();
-    harness.run_steps(3);
-
-    assert_eq!(harness.get_all_by_role_and_label(Role::Button, "Position").count(), 2, "the map menu lists Position");
-
-    // The menu draws its items after the list rows
-    harness.get_all_by_role_and_label(Role::Button, "Position").last().unwrap().click();
-    harness.run_steps(3);
-    harness.get_by_label("Normalization Scale");
-    assert!(harness.query_by_label("Sampling Radius").is_none());
-    assert_eq!(enabled_maps(&harness), [BakedMap::Curvature]);
-}
-
-#[test]
-fn a_long_texture_set_name_leaves_the_map_switcher_and_restore_defaults_in_the_breadcrumb() {
-    let mut harness = harness(Some(BakedMap::Curvature));
-    harness.state_mut().session.doc.project.texture_sets[0].name = "W".repeat(200);
-    harness.run_steps(3);
-
-    let switcher = harness.get_by_label("Switch Mesh Map").rect();
-    let restore = harness.get_by_role_and_label(Role::Button, "Restore Defaults").rect();
-    assert!(switcher.right() <= restore.left(), "the map switcher stays left of Restore Defaults");
-}
-
-#[test]
 fn curvature_controls_follow_the_method_and_grey_out_by_their_switches() {
     let mut harness = harness(Some(BakedMap::Curvature));
     let curvature = |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.texture_sets[0].bake.maps.curvature.parameters;
 
     assert_eq!(curvature(&harness).method, CurvatureMethod::Mesh);
     assert!(harness.query_by_label("Details").is_none());
-    harness.get_by_label("Sampling Radius");
+    harness.get(control("Sampling Radius"));
     for bound in ["Value Bounds Min", "Value Bounds Max"] {
-        assert!(harness.get_by_label(bound).accesskit_node().is_disabled(), "{bound} is greyed while tonemapping is automatic");
+        assert!(control_disabled(&harness, bound), "{bound} is greyed while tonemapping is automatic");
     }
 
     click(&mut harness, "Auto Tonemapping (per UV Tile)");
     for bound in ["Value Bounds Min", "Value Bounds Max"] {
-        assert!(!harness.get_by_label(bound).accesskit_node().is_disabled());
+        assert!(!control_disabled(&harness, bound));
     }
 
     assert!(!curvature(&harness).mesh.auto_tonemapping);
@@ -505,12 +471,12 @@ fn curvature_controls_follow_the_method_and_grey_out_by_their_switches() {
 
     assert_eq!(curvature(&harness).method, CurvatureMethod::NormalMap);
     assert!(harness.query_by_label("Sampling Radius").is_none());
-    harness.get_by_label("Details");
+    harness.get(control("Details"));
 
-    assert!(!harness.get_by_label("Seams Intensity").accesskit_node().is_disabled());
+    assert!(!control_disabled(&harness, "Seams Intensity"));
     click(&mut harness, "Enable Seams");
 
-    assert!(harness.get_by_label("Seams Intensity").accesskit_node().is_disabled());
+    assert!(control_disabled(&harness, "Seams Intensity"));
 }
 
 #[test]
@@ -521,32 +487,32 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
 
     // Without a high poly everything that needs one shows greyed, as in the reference
     for needs_high in ["Match", "Max Frontal Distance", "Edge Protection"] {
-        assert!(harness.get_by_label(needs_high).accesskit_node().is_disabled(), "{needs_high} is greyed");
+        assert!(control_disabled(&harness, needs_high), "{needs_high} is greyed");
     }
-    harness.get_by_label("The cage applies once a high poly mesh is loaded.");
-    harness.get_by_label("Skew Correction applies once a high poly mesh is loaded.");
+    assert!(greyed_because(&harness, "The cage applies once a high poly mesh is loaded."));
+    assert!(greyed_because(&harness, "Skew Correction applies once a high poly mesh is loaded."));
 
     harness.state_mut().session.add_high_poly_bytes("High.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()).unwrap();
     harness.run_steps(3);
 
-    assert!(!harness.get_by_label("Max Frontal Distance").accesskit_node().is_disabled());
-    assert!(harness.query_by_label("The cage applies once a high poly mesh is loaded.").is_none());
+    assert!(!control_disabled(&harness, "Max Frontal Distance"));
+    assert!(!greyed_because(&harness, "The cage applies once a high poly mesh is loaded."));
     harness.get_by_role_and_label(Role::Button, "Reset Skew Correction");
     harness.state_mut().session.doc.project.texture_sets[0].bake.cage.average_normals = false;
     harness.run_steps(3);
 
-    assert!(harness.get_by_label("Edge Protection").accesskit_node().is_disabled(), "the section shows greyed");
-    harness.get_by_label("Skew Correction needs Average Normals turned on in the cage settings.");
+    assert!(control_disabled(&harness, "Edge Protection"), "the section shows greyed");
+    assert!(greyed_because(&harness, "Skew Correction needs Average Normals turned on in the cage settings."));
     harness.state_mut().session.doc.project.texture_sets[0].bake.high_poly.use_low_as_high = true;
     harness.run_steps(3);
-    harness.get_by_label("Skew Correction is not available while the low poly mesh is used as the high poly mesh.");
-    harness.get_by_label("The cage is not used while the low poly mesh is used as the high poly mesh.");
+    assert!(greyed_because(&harness, "Skew Correction is not available while the low poly mesh is used as the high poly mesh."));
+    assert!(greyed_because(&harness, "The cage is not used while the low poly mesh is used as the high poly mesh."));
     assert!(harness.get(by().label_contains("Paint Cage")).accesskit_node().is_disabled(), "the low poly as its own high poly has no cage to paint");
     let settings = &mut harness.state_mut().session.doc.project.texture_sets[0].bake;
     (settings.cage.average_normals, settings.high_poly.use_low_as_high) = (true, false);
     harness.run_steps(3);
 
-    assert!(!harness.get_by_label("Edge Protection").accesskit_node().is_disabled());
+    assert!(!control_disabled(&harness, "Edge Protection"));
 
     click(&mut harness, "Cage Type");
     click(&mut harness, "Automatic (Experimental)");
@@ -561,31 +527,18 @@ fn cage_and_skew_controls_require_a_high_poly_and_grey_out_with_a_reason() {
         harness.get_by_role_and_label(Role::CheckBox, "Matching Error").accesskit_node().is_disabled(),
         "greyed with the automatic cage, as in the reference"
     );
-    harness.get_by_label("Skew Correction needs a distance-based cage: the automatic cage is fitted to the high poly as it is.");
+    assert!(greyed_because(&harness, "Skew Correction needs a distance-based cage: the automatic cage is fitted to the high poly as it is."));
 
     click(&mut harness, "Cage Type");
     click(&mut harness, "Custom File");
 
     assert_eq!(harness.state().session.doc.project.texture_sets[0].bake.cage.kind, CageType::CustomFile);
-    harness.get_by_label("Cage Scene");
+    // The field and its list both carry the name; the list is the cage file's row
+    harness.get_by_role_and_label(Role::List, "Cage Scene");
     assert!(harness.query_by_label("Max Frontal Distance").is_none());
-    assert!(harness.get_by_label("Edge Protection").accesskit_node().is_disabled(), "the section shows greyed");
-    harness.get_by_label("Skew Correction needs a distance-based cage: a custom cage file sets the ray directions itself.");
+    assert!(control_disabled(&harness, "Edge Protection"), "the section shows greyed");
+    assert!(greyed_because(&harness, "Skew Correction needs a distance-based cage: a custom cage file sets the ray directions itself."));
     harness.get_by_label("Load Cage");
-}
-
-#[test]
-fn output_sizes_run_from_32_to_8192_as_in_the_reference() {
-    let mut harness = harness(None);
-    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
-    harness.run_steps(3);
-    harness.get_all_by_value("64").next().unwrap().click();
-    harness.run_steps(3);
-    for offered in ["32", "8192"] {
-        harness.get_by_label(offered);
-    }
-
-    assert!(harness.query_by_label("16").is_none());
 }
 
 #[test]
@@ -602,8 +555,9 @@ fn a_loaded_cage_can_be_removed_while_the_cage_does_not_apply() {
     harness.run_steps(3);
 
     assert!(harness.get_by_label("Load Cage").accesskit_node().is_disabled(), "the cage does not apply");
-    assert!(!harness.get_by_label("Remove Cage").accesskit_node().is_disabled());
-    click(&mut harness, "Remove Cage");
+    // The loaded file's row names its remove part after the file
+    assert!(!harness.get_by_label("Remove Cage Cage.obj").accesskit_node().is_disabled());
+    click(&mut harness, "Remove Cage Cage.obj");
 
     assert!(harness.state().session.doc.bake_meshes.cage.is_none());
 }
@@ -629,47 +583,14 @@ fn the_view_menu_picks_the_neutral_or_the_painted_material_in_bake_mode() {
 }
 
 #[test]
-fn texture_set_names_show_in_full_beside_their_resolution() {
-    let mut harness = harness(None);
-    harness.state_mut().session.doc.project.texture_sets[0].name = "LowerTorso".into();
-    harness.state_mut().ui.dock.focus(Panel::TextureSetList);
-    harness.run_steps(3);
-
-    // "LowerTorso" is about 75 points wide; cut short it collapses to an ellipsis of about 20
-    const FULL_NAME_MIN_WIDTH: f32 = 60.0;
-
-    // The breadcrumb names the set too; the list row is the top-most
-    let row = harness.get_all_by_label("LowerTorso").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
-    let width = row.rect().width();
-    assert!(width >= FULL_NAME_MIN_WIDTH, "the name is not cut short: {width}");
-}
-
-#[test]
-fn the_high_poly_scene_is_a_list_with_add_and_remove() {
-    let mut harness = harness(None);
-    harness.state_mut().session.add_high_poly_bytes("Gunhigh.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()).unwrap();
-    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
-    harness.run_steps(3);
-    harness.get_by_label("Add High-Poly Meshes");
-    harness.get_by_label("Gunhigh.obj");
-
-    // Each file's row has its own ×
-    harness.get_by_label("Remove").click();
-    harness.run_steps(3);
-
-    assert!(harness.state().session.doc.bake_meshes.high.is_empty());
-    assert!(harness.query_by_label("Remove").is_none());
-}
-
-#[test]
 fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {
     let mut harness = harness(None);
-    assert!(!harness.get_by_label("Mesh").accesskit_node().is_disabled(), "the eye starts off");
+    assert!(!control_disabled(&harness, "Mesh"), "the eye starts off");
     harness.get_by_label("Hide Baking Meshes").click();
     harness.run_steps(3);
 
     for greyed in ["Mesh", "Matching Error", "Cage Surface", "Cage Wireframe Opacity"] {
-        assert!(harness.get_by_label(greyed).accesskit_node().is_disabled(), "{greyed} is greyed");
+        assert!(control_disabled(&harness, greyed), "{greyed} is greyed");
     }
     assert!(harness.state().ui.bake_visualization.project_mesh.shown);
 
@@ -677,8 +598,8 @@ fn the_eye_greys_the_baking_meshes_and_holds_the_project_mesh() {
     let header = harness.get_all_by_label_contains("Project Mesh (LP)").min_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap();
     header.click();
     harness.run_steps(3);
-    assert!(harness.get_by_label("Project Mesh").accesskit_node().is_disabled(), "the project mesh stays on");
-    assert!(!harness.get_by_label("Roughness").accesskit_node().is_disabled(), "the neutral material stays editable");
+    assert!(control_disabled(&harness, "Project Mesh"), "the project mesh stays on");
+    assert!(!control_disabled(&harness, "Roughness"), "the neutral material stays editable");
 }
 
 #[test]

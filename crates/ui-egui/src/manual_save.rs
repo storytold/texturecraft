@@ -1,9 +1,15 @@
 //! Manual desktop saves share the atomic archive writer with autosave and headless saves.
 
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
 
+use craft::host::queue::Priority;
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
+use egui::ViewportId;
 use texturecraft_engine::formats::project_file::SaveProgress;
+
+// PLAN: assumed bk.A1's module path `crate::jobs::{Taken, take}`, the hub-lib `save_jobs` field and bake-w6's `SaveJob` without `output`; none is in this tree until those sets land
+use crate::jobs::{Taken, take};
 
 use crate::{
     TextureCraftApp,
@@ -43,8 +49,9 @@ impl TextureCraftApp {
         let task = self.session.save_task(path, adopt);
         let progress = Arc::new(SaveProgress::default());
         let worker_progress = progress.clone();
-        let output = crate::spawn_worker("texturecraft-save", move || task.run(Some(&worker_progress)));
-        self.save_job = Some(SaveJob { progress, output, project_id: self.session.project_id, for_prompt, remember, quit_requested_by: None });
+        let project_id = self.session.project_id;
+        self.save_jobs.submit(project_id, Priority::VISIBLE, move |_| task.run(Some(&worker_progress)));
+        self.save_job = Some(SaveJob { progress, project_id, for_prompt, remember, quit_requested_by: None });
         true
     }
 
@@ -55,16 +62,18 @@ impl TextureCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_save_before_restart(&mut self) -> Option<String> {
         let job = self.save_job.take()?;
-        let failure = match job.output.recv() {
-            Ok(Ok(output)) => {
+        // The restart cannot go on without the user's file: wait for the save however long it takes
+        self.save_jobs.finish(Duration::MAX);
+        let failure = match take(&self.save_jobs, &job.project_id) {
+            Taken::Done(Ok(output)) => {
                 output.apply(&mut self.session);
                 if job.remember {
                     crate::windows::remember(self, &output.path);
                 }
                 return None;
             }
-            Ok(Err(error)) => trf("Could not save project: {error}", &[("error", &error)]),
-            Err(_) => tr("The project save worker stopped").to_owned(),
+            Taken::Done(Err(error)) => trf("Could not save project: {error}", &[("error", &error)]),
+            Taken::Running | Taken::Lost => tr("The project save worker stopped").to_owned(),
         };
         self.session.log.warn("Project", failure.clone());
         Some(failure)
@@ -94,7 +103,7 @@ impl TextureCraftApp {
 
         self.quit_after_stroke = None;
         if project_id == self.session.project_id && !crate::windows::close_requested(self) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            let _ = WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Close);
         }
     }
 
@@ -105,13 +114,14 @@ impl TextureCraftApp {
     pub(crate) fn poll_save(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.save_job else { return };
 
-        let result = match job.output.try_recv() {
-            Ok(result) => result.map_err(|error| error.to_string()),
-            Err(mpsc::TryRecvError::Empty) => {
+        let result = match take(&self.save_jobs, &job.project_id) {
+            Taken::Done(result) => result.map_err(|error| error.to_string()),
+            // The progress bar follows the running save
+            Taken::Running => {
                 ctx.request_repaint_after(SAVE_POLL_INTERVAL);
                 return;
             }
-            Err(mpsc::TryRecvError::Disconnected) => Err(tr("The project save worker stopped").into()),
+            Taken::Lost => Err(tr("The project save worker stopped").into()),
         };
 
         let Some(job) = self.save_job.take() else { return };
@@ -149,23 +159,23 @@ impl TextureCraftApp {
             } else if !self.session.modified && (save_succeeded || !same_project) {
                 // A replacement project's own close only needs the previous writer to finish
                 self.ui.windows.unsaved = None;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                let _ = WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Close);
             } else {
                 crate::windows::ask_to_save(self, Unsaved::Quit);
             }
         }
-
-        self.announce_latest_toast();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use egui::{ViewportCommand, ViewportEvent, ViewportId};
+    use std::sync::mpsc;
+
+    use egui::{ViewportCommand, ViewportEvent};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use texturecraft_engine::{
-        Result,
+        EngineError, Result,
         file_cmds::{SaveOutput, SaveTask},
     };
 
@@ -195,10 +205,18 @@ mod tests {
     fn start_held_save(h: &mut Harness<'_, TextureCraftApp>, path: &std::path::Path, adopt: bool) -> (SaveTask, mpsc::Sender<Result<SaveOutput>>) {
         let app = h.state_mut();
         let task = app.session.save_task(&path.display().to_string(), adopt);
-        let (sender, output) = mpsc::channel();
-        app.save_job =
-            Some(SaveJob { progress: Arc::default(), output, project_id: app.session.project_id, for_prompt: false, remember: false, quit_requested_by: None });
+        let (sender, output) = mpsc::channel::<Result<SaveOutput>>();
+        let project_id = app.session.project_id;
+        // The job returns what the test sends; a test that drops its sender lets the job end as a failed save
+        app.save_jobs
+            .submit(project_id, Priority::VISIBLE, move |_| output.recv().unwrap_or_else(|_| Err(EngineError::Other("the test dropped its save".into()))));
+        app.save_job = Some(SaveJob { progress: Arc::default(), project_id, for_prompt: false, remember: false, quit_requested_by: None });
         (task, sender)
+    }
+
+    /// The text of a shown error notice
+    fn shown_error(h: &Harness<'_, TextureCraftApp>) -> Option<String> {
+        h.state().notices.shown().into_iter().find(|notice| notice.error).map(|notice| notice.text)
     }
 
     fn request_close(h: &mut Harness<'_, TextureCraftApp>) {
@@ -223,7 +241,7 @@ mod tests {
     }
 
     fn prompt_is_usable(h: &Harness<'_, TextureCraftApp>) -> bool {
-        ["Save", "Don't save", "Cancel"].iter().all(|label| !h.get_by_label(label).accesskit_node().is_disabled())
+        ["Save", "Don't Save", "Cancel"].iter().all(|label| !h.get_by_role_and_label(egui::Role::Button, label).accesskit_node().is_disabled())
     }
 
     #[test]
@@ -251,7 +269,7 @@ mod tests {
 
         request_close(&mut h);
         assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit), "the changes are not written yet");
-        assert!(h.get_by_label("Save").accesskit_node().is_disabled(), "the prompt waits for the running save");
+        assert!(h.get_by_role_and_label(egui::Role::Button, "Save").accesskit_node().is_disabled(), "the prompt waits for the running save");
         let closed = finish(&mut h, task, &sender);
 
         assert!(closed, "the close goes on after the save");
@@ -275,8 +293,9 @@ mod tests {
         assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit));
         assert!(prompt_is_usable(&h), "the prompt answers again after the failed write");
 
-        let message = &h.state().toasts.iter().find(|toast| toast.error).expect("the failed write shows an error").text;
-        let announced = h.get_all_by_label(message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
+        let message = shown_error(&h).expect("the failed write shows an error");
+        assert!(message.contains("Could not save project"), "{message}");
+        let announced = h.get_all_by_label(&message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
         assert!(announced, "the save error is announced away from focus");
     }
 
@@ -290,13 +309,16 @@ mod tests {
         h.state().autosave_notice.reporter(&context).report(path.clone(), Err("disk full".into()));
         h.run_steps(2);
 
-        let message = h.state().toasts.iter().find(|toast| toast.error).expect("the failed autosave shows an error").text.clone();
-        assert!(h.get_all_by_label(&message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+        let message = shown_error(&h).expect("the failed autosave shows an error");
+        assert!(
+            h.get_all_by_label(&message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite),
+            "the failure is announced away from focus"
+        );
 
         h.state().autosave_notice.reporter(&context).report(path, Ok(()));
         h.run_steps(2);
 
-        assert!(h.state().toasts.iter().all(|toast| toast.text != message));
+        assert!(h.state().notices.shown().iter().all(|notice| notice.text != message), "a successful save takes the failure back");
     }
 
     #[test]
@@ -518,7 +540,10 @@ mod tests {
         h.state_mut().session.path = Some(file.display().to_string());
         let (task, sender) = start_held_save(&mut h, &file, true);
         request_close(&mut h);
-        h.get_by_label("Close window").click();
+        assert!(h.get_by_role_and_label(egui::Role::Button, "Cancel").accesskit_node().is_disabled(), "the replies wait for the save");
+
+        // Escape answers as the dialog's close action does, which stays live while the replies wait
+        h.key_press(egui::Key::Escape);
         h.run_steps(2);
         assert!(h.state().ui.windows.unsaved.is_none(), "the prompt is dismissed while the save runs");
 

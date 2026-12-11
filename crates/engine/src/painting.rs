@@ -29,9 +29,6 @@ pub use released_paint::{PreparePaint, PreparedPaint};
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
 
-/// Brush size floor for the pattern scale
-const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
-
 /// Limit CPU-side storage for projected color to one readback batch.
 const PROJECTION_READBACK_BATCH: usize = 128;
 
@@ -174,7 +171,7 @@ impl Session {
         let set = self.doc.project.texture_sets.get(ts)?;
         let mut project = crate::material_lib::one_set_document(set, "Brush material").project;
         let layer_id = project.alloc_id();
-        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(MIN_PATTERN_BRUSH_SIZE);
+        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(crate::brush_ranges::MIN_BRUSH_SIZE);
         project.insert_layer(0, crate::materials::brush_fill(layer_id, sources, scale), None, false).ok()?;
         let snapshot = texturecraft_paint::pickup::PickupSnapshot {
             project,

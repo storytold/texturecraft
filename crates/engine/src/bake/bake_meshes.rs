@@ -1,6 +1,10 @@
 use super::{BakeMesh, MergedHigh};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use texturecraft_geom::{Bvh, Mesh};
+
+/// The last generation given to a merged high poly; process-wide so undo can never make a number repeat.
+static NEXT_HIGH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The high-definition meshes and the cage; undo and redo restore them with the document
 #[derive(Clone, Debug, Default)]
@@ -22,6 +26,11 @@ impl BakeMeshes {
     /// Every high poly appended into one mesh, as bakes see it
     pub fn merged_high(&self) -> Option<&MergedHigh> {
         self.merged.as_ref()
+    }
+
+    /// The generation of the merged high poly, 0 without one; it changes whenever the merged mesh is rebuilt.
+    pub fn high_generation(&self) -> u64 {
+        self.merged.as_ref().map_or(0, |high| high.generation)
     }
 
     /// Merge the high polys again; an error (and no merged mesh) when together they hold more
@@ -49,7 +58,8 @@ impl BakeMeshes {
             base_color.extend(source.base_color.iter().cloned().chain(std::iter::repeat(None)).take(source.mesh.materials.len()));
         }
         let bvh = Bvh::new(&mesh);
-        self.merged = Some(MergedHigh { file_ids: Arc::new(file_ids), mesh, bvh: Arc::new(bvh), base_color: Arc::new(base_color) });
+        let generation = NEXT_HIGH_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        self.merged = Some(MergedHigh { generation, file_ids: Arc::new(file_ids), mesh, bvh: Arc::new(bvh), base_color: Arc::new(base_color) });
         Ok(())
     }
 }

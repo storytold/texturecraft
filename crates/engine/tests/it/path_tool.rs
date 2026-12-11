@@ -917,3 +917,19 @@ fn a_filled_world_path_preview_still_follows_its_lasso_projection() {
     assert!(red_uv(&session, 0.25, 0.5));
     assert!(!red_uv(&session, 0.75, 0.5));
 }
+
+/// Guards the held path samples drifting from the document: a committed stored path's samples are the curve it
+/// paints, and undoing the commit takes them away with the path.
+#[test]
+fn a_stored_paths_held_samples_follow_its_commit_and_undo() {
+    let mut session = session(two_sheets(0.1));
+    execute(&mut session, "tool.path", &json!({})).unwrap();
+    session.tool.path.points = vec![Vec3::new(-0.3, 0.0, 0.05), Vec3::new(0.3, 0.0, 0.05)];
+    let result = execute(&mut session, "tool.path", &json!({"commit": true})).unwrap();
+    let effect = texturecraft_engine::core::LayerId(result["committed"]["effect"].as_u64().unwrap());
+
+    let held = session.stored_path_samples(effect, 0).expect("the commit holds the path's samples");
+    assert_eq!(*held, session.stored_path_surface(effect, 0).unwrap(), "the held samples are the stored curve");
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert!(session.stored_path_samples(effect, 0).is_none(), "undoing the commit drops the samples with the path");
+}

@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use texturecraft_engine::formats::RamReservation;
 
@@ -53,9 +54,9 @@ pub fn relaunch(arguments: &[std::ffi::OsString]) -> Result<(), String> {
         Some(image) => PathBuf::from(image),
         None => std::env::current_exe().map_err(|error| error.to_string())?,
     };
-    let mut command = craft_update::process::command(&program);
+    let mut command = craft::update::process::command(&program);
     command.args(arguments).env(RELAUNCHED_ENV, "1");
-    craft_update::process::spawn_detached(command)
+    craft::update::process::spawn_detached(command)
 }
 
 /// Save the project to its recovery folder once the viewport's device was reset. Whether the GPU is gone, so
@@ -122,15 +123,14 @@ fn recover_project(app: &mut TextureCraftApp, folder: &Path) -> GpuReset {
 
 /// Drop the results of finished MaterialCraft cooks and imports that nobody applied yet: each
 /// owns the RAM allowance until it is dropped, and a save cannot start while one does. The cooks
-/// are stopped by now, so every worker answers at once
+/// are stopped by now, so every job on the link queue ends at once
 fn release_cook_results(app: &mut TextureCraftApp) {
-    for cook in std::mem::take(&mut app.link_cooks) {
-        drop(cook.rx.recv());
-    }
-
-    for import in std::mem::take(&mut app.link_imports) {
-        import.release_result();
-    }
+    app.link_cooks.clear();
+    app.link_imports.clear();
+    // No waiting job starts; a running one is cancelled and its result never filed
+    app.link_jobs.reprioritize(|_, _| None);
+    app.link_jobs.finish(Duration::MAX);
+    while app.link_jobs.try_recv().is_some() {}
 }
 
 /// Write the project to its autosave copy in `folder`, as autosave does but at once
@@ -347,21 +347,21 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut app = app(Session::new_project("hero", primitives::cube(1.0), "builtin:cube", None, 128).unwrap());
         let interface = serde_json::from_value(serde_json::json!({"name": "cooked", "graph": "", "parameters": [], "inputs": [], "presets": []})).unwrap();
-        let (sender, rx) = std::sync::mpsc::channel();
+        let layer = texturecraft_engine::core::LayerId(0);
         app.link_cooks.push(crate::LinkCook {
-            layer: texturecraft_engine::core::LayerId(0),
+            layer,
             project: app.session.project_id,
             mesh: app.session.mesh_id,
             size: 128,
             baked_inputs: Vec::new(),
-            canceled: Default::default(),
             values: Default::default(),
-            rx,
         });
 
         // The result nobody applied yet owns the allowance
         let reservation = RamReservation::for_cook().unwrap();
-        sender.send(Ok(CookedMaterial::new(interface, Vec::new(), 128).with_reservation(reservation))).unwrap();
+        let cooked = CookedMaterial::new(interface, Vec::new(), 128).with_reservation(reservation);
+        app.link_jobs.submit(crate::LinkKey::Cook(layer), craft::host::queue::Priority::VISIBLE, move |_| crate::LinkResult::Cook(Ok(cooked)));
+        assert!(app.link_jobs.finish(Duration::from_secs(60)), "the cook job finished");
         assert!(RamReservation::for_save().is_err(), "the finished cook holds the allowance");
 
         let copy = save_copy_after(&mut app, &folder.path().join("autosave"), || {});

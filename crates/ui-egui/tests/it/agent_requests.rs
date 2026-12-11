@@ -47,6 +47,15 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     assert_eq!(agent(app, "ui.menu.invoke", json!({"id": "file.save"}))["ok"], false);
     let prefs = serde_json::to_value(&app.ui.prefs).unwrap();
     assert_eq!(agent(app, "ui.set", json!({"prefs": prefs}))["ok"], false);
+    // UI methods that name a file on this computer (a picker answer, a drop, a PBR source) are the person's too.
+    let photo = path_text(&outside.join("photo.png"));
+    for (method, params) in
+        [("ui.pick", json!({"files": [photo]})), ("ui.drop", json!({"paths": [photo]})), ("ui.pbr.open", json!({"path": path_text(&outside)}))]
+    {
+        let r = agent(app, method, params);
+        assert_eq!(r["ok"], false, "{method}: {r}");
+    }
+    assert!(agent(app, "ui.pick", json!({"cancel": true}))["error"].as_str().is_none_or(|e| !e.contains("this computer")), "cancelling a picker names no file");
     assert!(std::fs::read_dir(&*outside).unwrap().next().is_none(), "something was written outside the agent folder");
     // The person's libraries (brush presets, export presets, templates) are files outside the folders.
     for (id, params) in [
@@ -123,10 +132,10 @@ fn an_agent_cannot_turn_on_its_own_consent() {
     let scope = scope(&folder);
     let mut h = harness(false);
     let ctx = h.ctx.clone();
-    let saved = craft_control::agents::AgentSettings::default();
+    let saved = craft::control::agents::AgentSettings::default();
     write_settings(&settings_dir, &saved, false).unwrap();
     let save_dir = settings_dir.to_path_buf();
-    let switch = craft_control::agents::AgentSwitch::fixed(false, false);
+    let switch = craft::control::agents::AgentSwitch::fixed(false, false);
     let agents = texturecraft_ui_egui::agents::Agents::new(
         Some(settings_dir.to_path_buf()),
         "TextureCraft test".into(),

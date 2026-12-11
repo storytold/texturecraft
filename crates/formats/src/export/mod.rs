@@ -15,7 +15,7 @@
 use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 use std::io::Cursor;
 
-use craft_image_codecs::{ChannelLayout, EncodeOptions, Format as CodecFormat, Image as CodecImage, SampleType};
+use craft::image_codecs::{ChannelLayout, EncodeOptions, Format as CodecFormat, Image as CodecImage, SampleType};
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -1891,8 +1891,8 @@ fn check_psd_size(sizes: impl IntoIterator<Item = (u32, u32)>, folder_count: usi
 }
 
 /// A PSD of only an RGBA merged image with no pixels yet, to measure
-fn flat_psd((width, height): (u32, u32), depth: u8) -> craft_psd::PsdFile {
-    use craft_psd::{ColorMode, Compression, Header, ImageData, PsdFile, Version};
+fn flat_psd((width, height): (u32, u32), depth: u8) -> craft::psd::PsdFile {
+    use craft::psd::{ColorMode, Compression, Header, ImageData, PsdFile, Version};
 
     let header = Header::new(Version::Psd, width, height, PSD_RGBA_PLANES as u16, u16::from(depth), ColorMode::Rgb);
     PsdFile {
@@ -1964,11 +1964,11 @@ fn write_float_raster(
     layout: ChannelLayout,
     samples: Vec<f32>,
     profile: Option<Vec<u8>>,
-) -> std::result::Result<Vec<u8>, craft_image_codecs::CodecError> {
+) -> std::result::Result<Vec<u8>, craft::image_codecs::CodecError> {
     // The shared codec owns native-endian bytes and stages its own typed samples
     let source = bytemuck::cast_slice(&samples);
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(source.len()).map_err(|error| craft_image_codecs::CodecError::LimitExceeded(error.to_string()))?;
+    bytes.try_reserve_exact(source.len()).map_err(|error| craft::image_codecs::CodecError::LimitExceeded(error.to_string()))?;
     bytes.extend_from_slice(source);
     drop(samples);
 
@@ -1976,7 +1976,7 @@ fn write_float_raster(
     write_raster(&image, format)
 }
 
-fn write_raster(image: &CodecImage, format: CodecFormat) -> std::result::Result<Vec<u8>, craft_image_codecs::CodecError> {
+fn write_raster(image: &CodecImage, format: CodecFormat) -> std::result::Result<Vec<u8>, craft::image_codecs::CodecError> {
     let options = EncodeOptions {
         jpeg_quality: JPEG_QUALITY,
         jpeg_chroma_subsampling: false, // Keep the 4:4:4 sampling used before the cutover.
@@ -1985,7 +1985,7 @@ fn write_raster(image: &CodecImage, format: CodecFormat) -> std::result::Result<
         embed_metadata: false,
         ..EncodeOptions::default()
     };
-    craft_image_codecs::encode(image, format, &options)
+    craft::image_codecs::encode(image, format, &options)
 }
 
 /// OpenEXR with Y / YA / RGB / RGBA channels, half or full float, ZIP16 compression.
@@ -1995,25 +1995,25 @@ fn write_exr(
     data: &[f32],
     half: bool,
     space: Option<ColorSpace>,
-) -> std::result::Result<Vec<u8>, craft_image_codecs::CodecError> {
+) -> std::result::Result<Vec<u8>, craft::image_codecs::CodecError> {
     let layout = match n {
-        1 => craft_image_codecs::ChannelLayout::Gray,
-        2 => craft_image_codecs::ChannelLayout::GrayA,
-        3 => craft_image_codecs::ChannelLayout::Rgb,
-        _ => craft_image_codecs::ChannelLayout::Rgba,
+        1 => craft::image_codecs::ChannelLayout::Gray,
+        2 => craft::image_codecs::ChannelLayout::GrayA,
+        3 => craft::image_codecs::ChannelLayout::Rgb,
+        _ => craft::image_codecs::ChannelLayout::Rgba,
     };
     let img = if half {
         let samples: Vec<half::f16> = data.iter().map(|v| half::f16::from_f32(*v)).collect();
-        craft_image_codecs::Image::from_f16(w, h, layout, &samples)?
+        craft::image_codecs::Image::from_f16(w, h, layout, &samples)?
     } else {
-        craft_image_codecs::Image::from_f32(w, h, layout, data)?
+        craft::image_codecs::Image::from_f32(w, h, layout, data)?
     };
-    let opts = craft_image_codecs::EncodeOptions {
-        exr_compression: craft_image_codecs::ExrCompression::Zip16,
+    let opts = craft::image_codecs::EncodeOptions {
+        exr_compression: craft::image_codecs::ExrCompression::Zip16,
         exr_chromaticities: space.map(|s| s.chromaticities().map(|xy| [xy[0] as f32, xy[1] as f32])),
         ..Default::default()
     };
-    craft_image_codecs::encode(&img, craft_image_codecs::Format::OpenExr, &opts)
+    craft::image_codecs::encode(&img, craft::image_codecs::Format::OpenExr, &opts)
 }
 
 /// Leave out each file named like an earlier one of `files` (ignoring case, as Windows and macOS

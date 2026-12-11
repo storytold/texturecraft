@@ -29,7 +29,7 @@ fn harness() -> Harness<'static, TextureCraftApp> {
     harness.state_mut().ui.mode = Mode::Baking;
     harness.state_mut().ui.bake_visualization.map_preview_size = BakeResolution::R256;
     harness.run_steps(4);
-    harness.get(egui_kittest::kittest::by().role(Role::Button).label("Ambient Occlusion")).click();
+    harness.get(egui_kittest::kittest::by().role(Role::ListItem).label("Ambient Occlusion")).click();
     harness.state_mut().ui.dock.focus(Panel::MeshMapSettings);
     harness.run_steps(3);
     harness
