@@ -23,6 +23,7 @@ fn limits() -> craft_mesh::Limits {
         max_parts: super::MAX_VERTICES,
         max_materials: super::MAX_VERTICES,
         max_nodes: 1_000_000,
+        max_morph_targets: 256,
         max_depth: MAX_DEPTH,
         max_data_bytes: super::MAX_MESH_FILE_BYTES as usize,
         max_extras: 100_000,
