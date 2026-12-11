@@ -141,7 +141,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
     x += BUTTON_WIDTH + BUTTON_GAP;
     let remove = control((bar.right() - SIDE_PADDING - BUTTON_WIDTH).max(x), top, BUTTON_WIDTH);
-    if plain_button(ui, remove, ic::TRASH, &crate::keymap::tip(&app.ui.keymap, tr("Remove layer"), "layer.remove"), &tokens).clicked() {
+    if plain_button(ui, remove, ic::TRASH, &crate::keymap::tip(ui.ctx(), &app.ui.keymap, tr("Remove layer"), "layer.remove"), &tokens).clicked() {
         app.run("layer.remove", Value::Null);
     }
 
