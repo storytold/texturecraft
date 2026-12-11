@@ -44,14 +44,18 @@ fn write_no_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let staged = write_staged(&mut options, &temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
     if let Err(error) = staged {
-        let _ = std::fs::remove_file(&temporary);
+        if let Err(cleanup) = std::fs::remove_file(&temporary) {
+            log::warn!("cannot remove the staged Nightly record {}: {cleanup}", temporary.display());
+        }
         return Err(error);
     }
 
     // The rename is durable only once its folder is synced (no-op where the platform has no handle).
     #[cfg(unix)]
-    if let Ok(folder) = File::open(parent) {
-        let _ = folder.sync_all();
+    if let Ok(folder) = File::open(parent)
+        && let Err(error) = folder.sync_all()
+    {
+        log::warn!("cannot sync the Nightly record folder {}: {error}", parent.display());
     }
     Ok(())
 }
