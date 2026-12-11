@@ -205,7 +205,14 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
 
     // The model's middle, left of the popup
     let model = egui::pos2(popup.left() - MODEL_LEFT_OF_POPUP, center.y);
+    eprintln!(
+        "DIAG an_eyedropper_pick: popup {popup:?} now {:?} model {model:?} center {center:?} viewport {:?} armed {:?}",
+        popup_rect(&harness),
+        harness.state().viewport_rect,
+        harness.state().screen_pick.armed().is_some()
+    );
     click(&mut harness, PointerButton::Primary, model);
+    eprintln!("DIAG an_eyedropper_pick: after the model click armed {:?} open {}", harness.state().screen_pick.armed().is_some(), is_open(&harness));
 
     assert!(harness.state().screen_pick.armed().is_none(), "the click on the model picks");
     assert!(is_open(&harness), "and leaves the popup open for the picked colour");
