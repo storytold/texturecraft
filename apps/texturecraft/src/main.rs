@@ -921,3 +921,74 @@ mod refusal_dialog_tests {
         assert!(!refusal_dialog(BuildFlavor::Stable, true, false), "only a nightly refusal explains itself in a box");
     }
 }
+
+#[cfg(test)]
+mod control_server_tests {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    /// A token the app accepts that is not the framework's 64 hex digits: any 16 to 1024 printable characters
+    const TOKEN: &str = "Tc-control_Token.20!";
+
+    fn connect(addr: std::net::SocketAddr) -> (TcpStream, BufReader<TcpStream>) {
+        let stream = TcpStream::connect(addr).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let reader = BufReader::new(stream.try_clone().unwrap());
+        (stream, reader)
+    }
+
+    /// Sends `line` and reads one reply; `None` once the server has closed the connection
+    fn call(w: &mut TcpStream, r: &mut BufReader<TcpStream>, line: &str) -> Option<Value> {
+        writeln!(w, "{line}").ok()?;
+        let mut reply = String::new();
+        (r.read_line(&mut reply).ok()? > 0).then(|| serde_json::from_str(&reply).unwrap())
+    }
+
+    fn auth(id: u32, token: &str) -> String {
+        json!({"id": id, "method": "auth", "params": {"token": token}}).to_string()
+    }
+
+    /// Production's `requests_need_the_token` (`control_server.rs`), against the framework server the app now serves
+    /// its `--control` port with, guarded by a token the app accepts: nothing before `auth` is answered, a wrong token
+    /// or the token in another case gets no second try, and the token itself unlocks the connection.
+    #[test]
+    fn requests_need_the_token() {
+        let token = texturecraft_automation::security::client_token(0, Some(TOKEN.into())).expect("the app accepts the token");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = craft::ui::runtime::windows::WindowHost::of(&egui::Context::default());
+        let (requests, served) =
+            craft::automation::server::serve_with(listener, token.clone(), host, craft::automation::server::ServerLimits::default()).unwrap();
+        // The app side answers every request with its method name
+        std::thread::spawn(move || {
+            for request in requests {
+                let _ = request.reply.send(json!({"ok": true, "result": request.method}));
+            }
+        });
+
+        // Anything before `auth` is refused and the connection closed
+        let (mut w, mut r) = connect(served.addr);
+        let denied = call(&mut w, &mut r, r#"{"id":1,"method":"command.run","params":{"id":"file.open"}}"#).unwrap();
+        assert_eq!((denied["ok"].clone(), denied["id"].clone()), (json!(false), json!(1)));
+        assert!(call(&mut w, &mut r, r#"{"id":2,"method":"ping"}"#).is_none(), "closed after a refused request");
+
+        // A wrong token of the same length, or the token in another case, is refused and gets no second try
+        let wrong = format!("{}?", &token[..token.len() - 1]);
+        for refused in [wrong, token.to_ascii_lowercase(), token.to_ascii_uppercase()] {
+            assert_eq!(refused.len(), token.len());
+            assert_ne!(refused, token);
+            let (mut w, mut r) = connect(served.addr);
+            assert_eq!(call(&mut w, &mut r, &auth(1, &refused)).unwrap()["ok"], false, "{refused} is refused");
+            assert!(call(&mut w, &mut r, &auth(2, &token)).is_none(), "closed after {refused}");
+        }
+
+        // The token unlocks the connection
+        let (mut w, mut r) = connect(served.addr);
+        let ok = call(&mut w, &mut r, &auth(2, &token)).unwrap();
+        assert_eq!((ok["ok"].clone(), ok["id"].clone()), (json!(true), json!(2)));
+        let pong = call(&mut w, &mut r, r#"{"id":3,"method":"ping"}"#).unwrap();
+        assert_eq!((pong["result"].clone(), pong["id"].clone()), (json!("ping"), json!(3)));
+    }
+}
