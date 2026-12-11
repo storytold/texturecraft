@@ -127,6 +127,7 @@ pub(crate) fn select_set(s: &mut Session, ts: usize) -> Result<()> {
     }
 
     s.active_set = ts;
+    s.drop_missing_channel_view();
     s.target = StackTarget::Content;
     s.revision = s.revision.wrapping_add(1);
     Ok(())

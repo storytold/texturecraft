@@ -178,6 +178,8 @@ impl Session {
 
             // The image behind a deferred "Other..." view may have been removed during the bake
             self.drop_missing_image_view();
+            // So may the user channel a channel view showed
+            self.drop_missing_channel_view();
             self.revision = self.revision.wrapping_add(1);
         }
     }

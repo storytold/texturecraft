@@ -42,7 +42,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set view mode",
             [],
             None,
-            "{mode: material|uvChecker|normalHeightMesh (the normal the shading uses: mesh normal, Height channel slope and Normal channel; 2D view: the tangent-space normal)|image (an image resource shown as it is on the mesh and in the 2D view)|mask|<shaded channel id>|map:<mesh map id>, image? (the resource, for image), layer? (for mask)}",
+            "{mode: material|uvChecker|normalHeightMesh (the normal the shading uses: mesh normal, Height channel slope and Normal channel; 2D view: the tangent-space normal)|image (an image resource shown as it is on the mesh and in the 2D view)|mask|<channel id> (unshaded channels require the active set to have them)|map:<mesh map id>, image? (the resource, for image), layer? (for mask)}",
             always,
             view
         ),
@@ -219,8 +219,8 @@ fn view(s: &mut Session, p: &Value) -> Result<Value> {
             Some(id) => ViewMode::MeshMap(BakedMap::parse(id).ok_or_else(|| bad("viewport.view", format!("unknown mesh map `{id}`")))?),
             None => {
                 let channel = Channel::parse(m).ok_or_else(|| bad("viewport.view", format!("unknown view mode `{m}`")))?;
-                if !channel.is_shaded() {
-                    return Err(bad("viewport.view", format!("{} is stored for export and has no viewport view", channel.label())));
+                if !channel.is_shaded() && !s.doc.project.texture_sets.get(s.ts()).is_some_and(|set| set.has_channel(channel)) {
+                    return Err(bad("viewport.view", format!("the texture set has no {} channel", channel.label())));
                 }
 
                 ViewMode::Channel(channel)
@@ -530,15 +530,20 @@ mod tests {
     #[test]
     fn c_visits_the_channels_then_normal_height_mesh_and_wraps() {
         let mut s = sphere_session();
-        let channels: Vec<ViewMode> = s.doc.project.texture_set(s.ts()).unwrap().channel_list().into_iter().map(ViewMode::Channel).collect();
-        assert!(channels.len() > 2);
+        assert_eq!(s.view, ViewMode::Material);
+
+        let missing = execute(&mut s, "viewport.view", &json!({"mode": "user31"}));
+        assert!(missing.is_err(), "an unshaded channel absent from the active set is rejected");
         assert_eq!(s.view, ViewMode::Material);
 
         execute(&mut s, "textureSet.channel.add", &json!({"channel": "user31"})).unwrap();
+        let channels: Vec<ViewMode> = s.doc.project.texture_set(s.ts()).unwrap().viewport_channels().map(ViewMode::Channel).collect();
+        assert!(channels.len() > 2);
+        assert_eq!(channels.last(), Some(&ViewMode::Channel(Channel::User31)));
 
-        let result = execute(&mut s, "viewport.view", &json!({"mode": "user31"}));
-        assert!(result.is_err(), "the viewport cannot display an export-only channel");
-        assert_eq!(s.view, ViewMode::Material);
+        execute(&mut s, "viewport.view", &json!({"mode": "user31"})).unwrap();
+        assert_eq!(s.view, ViewMode::Channel(Channel::User31));
+        execute(&mut s, "viewport.displayMaterial", &json!({})).unwrap();
 
         // From the material C starts at the first channel
         let mut seen = Vec::new();
@@ -550,7 +555,7 @@ mod tests {
         expected.push(ViewMode::NormalHeightMesh);
         expected.push(channels[0]);
 
-        assert_eq!(seen, expected, "channels, then Normal+height+mesh, then round again");
+        assert_eq!(seen, expected, "channels (including user channels), then Normal+height+mesh, then round again");
 
         // Shift+C walks it backwards, and from the material starts at the last entry
         assert_eq!(pressed(&mut s, "viewport.previousChannel"), ViewMode::NormalHeightMesh);
