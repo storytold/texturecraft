@@ -481,6 +481,8 @@ pub struct TextureCraftApp {
     pub moving_on_model: Option<move_hold::MoveHold>,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: properties_popup::PropertiesPopup,
+    /// A view press answered or ended a waiting pick: the Properties popup stays open until that press's button is up.
+    pub(crate) pick_press_held: bool,
     /// The generator whose point the next click on the model places.
     pub(crate) generator_point_pick: Option<generator_point_pick::GeneratorPointPick>,
     /// The layers under an R + click in the 3D view to pick one from
@@ -715,6 +717,7 @@ impl TextureCraftApp {
             last_paint_uv: None,
             moving_on_model: None,
             properties_popup: properties_popup::PropertiesPopup { open: false, at: egui::Pos2::ZERO, bounds: egui::Rect::NOTHING },
+            pick_press_held: false,
             generator_point_pick: None,
             layer_pick_list: None,
             picking_id_color: None,

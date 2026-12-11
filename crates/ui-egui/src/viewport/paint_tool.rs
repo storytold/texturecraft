@@ -340,6 +340,8 @@ fn with_delegate<R>(app: &mut TextureCraftApp, target: ViewTarget, space: Option
 /// Answers a waiting colour pick with the base colour on the model under viewport pixel `pixel`; a click off the
 /// model ends the pick.
 fn eyedrop(app: &mut TextureCraftApp, pixel: Vec2) {
+    // The press is the pick's: a popup open over the view keeps open through it
+    app.pick_press_held = true;
     let picked = app.session.color_at(pixel, app.session.viewport).ok().and_then(|values| values.get(&Channel::BaseColor).copied());
     match picked {
         Some(linear) => {
