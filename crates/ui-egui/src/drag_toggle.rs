@@ -98,7 +98,8 @@ fn dragged(ui: &Ui, response: &Response, kind: DragToggleKind, on: bool, hit: Re
     {
         ui.data_mut(|data| data.insert_temp(gesture_id, drag));
     }
-    swept
+    // Stock checkboxes and some eyes have already painted this pass
+    swept.inspect(|_| ui.ctx().request_repaint())
 }
 
 impl DragToggle {
