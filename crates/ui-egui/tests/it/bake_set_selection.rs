@@ -64,7 +64,8 @@ fn shift_click_checks_a_mixed_map_and_check_all_changes_only_the_range() {
     select(&mut harness, 2, Modifiers::SHIFT);
 
     for index in 0..4 {
-        let row = harness.get_by_role_and_label(Role::Button, &name(&harness, index));
+        let label = name(&harness, index);
+        let row = harness.get_by_role_and_label(Role::Button, &label);
         assert_eq!(row.accesskit_node().is_selected(), Some(index < 3));
     }
     let map = harness.get_by_role_and_label(Role::CheckBox, "Ambient Occlusion");
