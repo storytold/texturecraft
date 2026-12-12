@@ -65,7 +65,7 @@ fn shift_click_checks_a_mixed_map_and_check_all_changes_only_the_range() {
 
     for index in 0..4 {
         let row = harness.get_by_role_and_label(Role::Button, &name(&harness, index));
-        assert_eq!(row.accesskit_node().selected(), Some(index < 3));
+        assert_eq!(row.accesskit_node().is_selected(), Some(index < 3));
     }
     let map = harness.get_by_role_and_label(Role::CheckBox, "Ambient Occlusion");
     assert_eq!(map.accesskit_node().toggled(), Some(egui::accesskit::Toggled::Mixed));
