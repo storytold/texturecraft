@@ -9,6 +9,7 @@ use texturecraft_engine::core::ToneMapping;
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::checkbox;
 use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
 use crate::theme::Tokens;
@@ -121,7 +122,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
 
         sub_heading(ui, tr("Cast shadows"));
         indented(ui, |ui| {
-            ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
+            checkbox(ui, &mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
 
             // The shadow settings work only while shadows are on
             ui.add_enabled_ui(display.shadows, |ui| {
@@ -167,7 +168,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings)
 
     slider(ui, tr("Field of view (deg)"), &mut display.fov, 5.0..=120.0, 0);
     let mut ortho = app.session.camera.ortho;
-    if ui.checkbox(&mut ortho, tr("Orthographic")).changed() {
+    if checkbox(ui, &mut ortho, tr("Orthographic")).changed() {
         app.run("camera.set", json!({"ortho": ortho}));
     }
     let tone_mapping_name = |tone_mapping: ToneMapping| match tone_mapping {
@@ -182,7 +183,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings)
     cameras(app, ui);
 
     sub_heading(ui, tr("Depth of field"));
-    ui.checkbox(&mut display.dof.enabled, tr("Depth of field (viewport and Rendering mode)"));
+    checkbox(ui, &mut display.dof.enabled, tr("Depth of field (viewport and Rendering mode)"));
     ui.add_enabled_ui(display.dof.enabled, |ui| {
         let far = (app.session.camera.distance * 4.0).max(display.dof.focus_distance);
         slider(ui, tr("Focus distance"), &mut display.dof.focus_distance, 0.0..=far, 2)
@@ -249,7 +250,7 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
     let post_effect_fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.vignette, d.sharpen, d.grain);
     let post_effect_defaults = post_effect_fields(&DisplaySettings::default());
     if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, post_effect_fields(display) == post_effect_defaults, |ui| {
-        ui.checkbox(&mut display.post_effects, tr("Post effects (viewport and Rendering mode)"));
+        checkbox(ui, &mut display.post_effects, tr("Post effects (viewport and Rendering mode)"));
         ui.add_enabled_ui(display.post_effects, |ui| {
             slider(ui, tr("Glow"), &mut display.bloom, 0.0..=1.0, 2).on_hover_text(tr("Bright areas bleed light into their surroundings"));
             slider(ui, tr("Vignette"), &mut display.vignette, 0.0..=1.0, 2).on_hover_text(tr("Darkens the corners of the view"));
@@ -263,7 +264,7 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
 
 /// Temporal anti-aliasing and the viewport texture resolution (an app setting, not the project's)
 fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) {
-    ui.checkbox(&mut display.taa, tr("Temporal anti-aliasing (refines the 3D view while it is still)"));
+    checkbox(ui, &mut display.taa, tr("Temporal anti-aliasing (refines the 3D view while it is still)"));
     ui.horizontal(|ui| {
         ui.label(tr("Texture resolution"));
         for (value, label) in [(0_u8, tr("Full")), (1, tr("Half")), (2, tr("Quarter"))] {
@@ -281,7 +282,7 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySe
     sub_heading(ui, tr("Mesh wireframe"));
     indented(ui, |ui| {
         // One switch for the mesh edges in the 3D view and the UV edges in the 2D view
-        ui.checkbox(&mut app.ui.mesh_wireframe, tr("Show mesh wireframe"));
+        checkbox(ui, &mut app.ui.mesh_wireframe, tr("Show mesh wireframe"));
         unavailable::greyed(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Wireframe color"));
@@ -291,7 +292,7 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySe
         });
         slider(ui, tr("Wireframe opacity"), &mut app.ui.wireframe_opacity, 0.0..=100.0, 0);
     });
-    ui.checkbox(&mut display.solo_unlit, tr("Display solo view without lighting (unlit)"));
+    checkbox(ui, &mut display.solo_unlit, tr("Display solo view without lighting (unlit)"));
 }
 
 #[cfg(test)]

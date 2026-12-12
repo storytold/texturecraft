@@ -11,6 +11,7 @@ use texturecraft_engine::core::NormalFormat;
 use texturecraft_engine::template_cmds::template_label;
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::checkbox;
 use crate::i18n::{tr, trf};
 use crate::project_form::{
     FIELD_WIDTH_POINTS, ROW_INDENT_POINTS, check_row, collapsible, color_management, note, physical_size, row, sub_title, tangent_space_row, unavailable,
@@ -264,7 +265,7 @@ fn advanced_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
         note(ui, tr("You can enable or disable UV tiles later in Texture Set Settings."));
         let new_project = &mut app.ui.new_project;
         let mut uv_tiles = new_project.uv_tiles == Some(true);
-        if check_row(ui, None, |ui| ui.checkbox(&mut uv_tiles, tr("Use UV Tile workflow")), |_| {}).changed() {
+        if check_row(ui, None, |ui| checkbox(ui, &mut uv_tiles, tr("Use UV Tile workflow")), |_| {}).changed() {
             new_project.uv_tiles = Some(uv_tiles);
         }
 
@@ -272,11 +273,11 @@ fn advanced_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
 
         ui.add_space(4.0);
         sub_title(ui, tr("Import settings"), None);
-        check_row(ui, Some(tr("Keep the cameras stored in the mesh file")), |ui| ui.checkbox(&mut new_project.import_cameras, tr("Import cameras")), |_| {});
+        check_row(ui, Some(tr("Keep the cameras stored in the mesh file")), |ui| checkbox(ui, &mut new_project.import_cameras, tr("Import cameras")), |_| {});
         check_row(
             ui,
             Some(tr("Generate a fresh UV layout even when the mesh already has UVs. Meshes without UVs are always unwrapped.")),
-            |ui| ui.checkbox(&mut new_project.rebuild_uvs, tr("Rebuild mesh UVs")),
+            |ui| checkbox(ui, &mut new_project.rebuild_uvs, tr("Rebuild mesh UVs")),
             |_| {},
         );
 

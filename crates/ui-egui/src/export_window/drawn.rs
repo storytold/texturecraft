@@ -5,6 +5,8 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Role
 use egui_phosphor::regular as ic;
 
 use super::export_look::{CONTROL_HEIGHT, CONTROL_RADIUS, ExportLook, TEXT_SIZE};
+use crate::drag_toggle;
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::theme::semibold;
 
 /// Side and corner radius of a check box
@@ -154,12 +156,12 @@ pub(crate) fn paint_check(ui: &Ui, left: f32, y: f32, on: bool) {
 pub(crate) fn check(ui: &mut Ui, id: Id, hit: Rect, at: Pos2, on: &mut bool, label: Option<&str>, name: &str) -> Response {
     let look = ExportLook::get(ui.ctx());
     let mut response = ui.interact(hit, id, Sense::click());
-    if response.clicked() {
-        *on = !*on;
+    if let Some(value) = drag_toggle::value(ui, &response, DragToggleKind::Checkbox, *on) {
+        *on = value;
         response.mark_changed();
     }
     let checked = *on;
-    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, name));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, response.enabled(), checked, name));
     paint_check(ui, at.x, at.y, checked);
     if let Some(label) = label {
         text_at(ui, at.x + CHECK_SIZE + CHECK_LABEL_GAP, at.y, label, look.text, false);

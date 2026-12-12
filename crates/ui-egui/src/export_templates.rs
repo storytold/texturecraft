@@ -1596,7 +1596,7 @@ fn channel_swatches(ui: &mut Ui, area: Rect, index: usize, map: &mut MapSpec, sp
                 // Collapsing would drop maps that R, G and B read differently
                 let mut checked = shows_split;
                 let can_toggle = !shows_split || rgb_one_map(map);
-                let item = ui.add_enabled(can_toggle, egui::Checkbox::new(&mut checked, tr("Separate R, G and B")));
+                let item = crate::drag_toggle::checkbox_enabled(ui, can_toggle, &mut checked, tr("Separate R, G and B"));
                 let item = item.on_disabled_hover_text(tr("R, G and B can only be joined when they read the same map and are inverted alike"));
                 if item.changed() {
                     changed |= split_or_collapse(map, split, shows_split);

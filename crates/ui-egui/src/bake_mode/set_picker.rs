@@ -196,9 +196,8 @@ impl SetPicker {
         sheet.indented(|sheet| {
             for row in rows {
                 let Some(chosen) = self.chosen.get_mut(row.index) else { continue };
-                if sheet.check_noted(&row.name, Some(*chosen), row.note.as_deref()).clicked() {
+                if sheet.check_noted(&row.name, chosen, row.note.as_deref()).changed() {
                     self.cached = None;
-                    *chosen = !*chosen;
                 }
             }
         });

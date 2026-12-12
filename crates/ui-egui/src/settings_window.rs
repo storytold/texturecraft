@@ -5,6 +5,7 @@ use egui::{Color32, Response, RichText, Ui, vec2};
 use egui_phosphor::regular as ic;
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::{checkbox, checkbox_enabled, checkbox_response};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::file_dialogs::{Bound, FileDialog};
 use crate::i18n::{LANGUAGES, SYSTEM_LANGUAGE, n_, tr, trf};
@@ -204,7 +205,7 @@ fn own_consent(ui: &mut Ui, draft: &mut craft_ui::patterns::preferences::Setting
     let key = format!("{AGENTS}.{}", texturecraft_automation::agents::CONNECT_AGENTS);
     let mut on = draft.get::<bool>(&key).unwrap_or(false);
     ui.add_space(6.0);
-    if ui.checkbox(&mut on, tr("Let AI agents use this window")).changed() {
+    if checkbox(ui, &mut on, tr("Let AI agents use this window")).changed() {
         draft.set(&key, &on);
     }
     ui.label(tr("AI apps on this computer then reach this window through texturecraft-cli mcp, which finds it by itself."));
@@ -358,14 +359,15 @@ fn section(ui: &mut Ui, title: &str) {
 
 /// A check box in the right column of a row labelled `label`.
 fn check(ui: &mut Ui, label: egui::Id, checked: &mut bool) {
-    ui.add(egui::Checkbox::without_text(checked)).labelled_by(label);
+    let response = ui.add(egui::Checkbox::without_text(checked)).labelled_by(label);
+    checkbox_response(ui, response, checked);
 }
 
 /// A check box with its text.
 fn text_check(ui: &mut Ui, text: &str, checked: &mut bool) {
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        ui.checkbox(checked, tr(text));
+        checkbox(ui, checked, tr(text));
     });
 }
 
@@ -500,7 +502,7 @@ fn general(
 
     row(ui, tr("GPU memory budget"), |ui, label| {
         let mut automatic = prefs.gpu_memory_budget_mb == 0;
-        let toggle = ui.checkbox(&mut automatic, tr("Auto"));
+        let toggle = checkbox(ui, &mut automatic, tr("Auto"));
         toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, toggle.enabled(), automatic, tr("Auto GPU memory budget")));
         toggle.on_hover_text(tr(
             "This session uses the graphics driver's allocation limits. Auto frees cached layer inputs and retries when a GPU allocation fails. The budget in megabytes applies only to cached layer inputs. When the cache exceeds the budget, TextureCraft frees inputs from other texture sets, least recently used first. The active texture set keeps its inputs even if they exceed the budget.",
@@ -516,7 +518,7 @@ fn general(
     });
 
     row(ui, tr("Low-resolution material preview"), |ui, label| {
-        ui.checkbox(&mut prefs.material_start_preview, "").labelled_by(label).on_hover_text(tr(
+        checkbox(ui, &mut prefs.material_start_preview, "").labelled_by(label).on_hover_text(tr(
             "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives.",
         ));
     });
@@ -546,7 +548,7 @@ fn general(
             ui.add_space(12.0);
             speed_slider(ui, label, speed, speed_width);
             ui.add_space(8.0);
-            ui.checkbox(inverse, tr("Inverse direction"));
+            checkbox(ui, inverse, tr("Inverse direction"));
         });
     }
 
@@ -562,8 +564,7 @@ fn general(
     let (gpu_raytracing_enabled, mut gpu_raytracing_ticked) = gpu_raytracing_check(gpu_bake_supported, prefs.gpu_raytracing);
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        let gpu_raytracing = ui
-            .add_enabled(gpu_raytracing_enabled, egui::Checkbox::new(&mut gpu_raytracing_ticked, tr("Enable GPU raytracing")))
+        let gpu_raytracing = checkbox_enabled(ui, gpu_raytracing_enabled, &mut gpu_raytracing_ticked, tr("Enable GPU raytracing"))
             .on_hover_text(tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU."));
         if gpu_raytracing.changed() {
             prefs.gpu_raytracing = gpu_raytracing_ticked;

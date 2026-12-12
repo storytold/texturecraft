@@ -9,6 +9,7 @@ use texturecraft_engine::core::{
 
 use crate::TextureCraftApp;
 use crate::dock::{image_drop, image_menu};
+use crate::drag_toggle::checkbox;
 use crate::i18n::{tr, trf};
 use crate::pattern_target::PatternTarget;
 use crate::resource_panel::{ATTRIBUTE_KEY_WIDTH, NOTE_FONT_SIZE, factor_label, output_size_label, random_seed};
@@ -159,7 +160,7 @@ fn seed_row(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, patt
 /// Scale, contrast and invert of a pattern other than the Tile Generator
 fn pattern_parameters(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural) {
     let mut edited = pattern.clone();
-    let invert_edit = ui.checkbox(&mut edited.invert, tr("Invert")).changed().then_some(false);
+    let invert_edit = checkbox(ui, &mut edited.invert, tr("Invert")).changed().then_some(false);
     let scale_edit = slider_edit(ui, tr("Pattern scale"), &mut edited.scale, SCALE_RANGE, 1);
     let contrast_edit = slider_edit(ui, tr("Contrast"), &mut edited.contrast, CONTRAST_RANGE, 2);
     if let Some(merge) = invert_edit.or(scale_edit).or(contrast_edit) {
@@ -188,7 +189,7 @@ fn restore_defaults(app: &mut TextureCraftApp, target: &PatternTarget, pattern: 
 fn tile_parameters(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural, tile: &TileGenerator) {
     let mut edits = TileEdits::default();
     let mut invert = pattern.invert;
-    if ui.checkbox(&mut invert, tr("Invert")).changed() {
+    if checkbox(ui, &mut invert, tr("Invert")).changed() {
         edits.merge = Some(false);
     }
     edits.slider(ui, tr("Position"), "position", tile.position, 0.0..=1.0);

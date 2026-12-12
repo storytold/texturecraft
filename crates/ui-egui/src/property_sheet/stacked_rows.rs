@@ -11,6 +11,8 @@ use super::slider::KNOB_RADIUS;
 use super::track::Track;
 use super::value_text::ValueText;
 use super::{CONTROL_HEIGHT, CONTROL_RADIUS, FoldSection, ICON_SIZE, PropertySheet, SMALL_TEXT_SIZE, TEXT_SIZE};
+use crate::drag_toggle;
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::theme::semibold;
 
 /// Height of a label's line above its control, and its text's centre in it
@@ -338,28 +340,36 @@ impl PropertySheet<'_> {
         Self::apply_typed(value, typed, dragged)
     }
 
-    /// A check with its label after it; returns whether it was clicked (`on` already flipped)
+    /// A check with its label after it, returning whether its value changed.
     pub(crate) fn check(&mut self, label: &str, on: &mut bool) -> bool {
-        let clicked = self.check_mixed(label, Some(*on)).clicked();
-        if clicked {
-            *on = !*on;
-        }
-        clicked
+        self.check_noted(label, on, None).changed()
     }
 
-    /// A check that may show mixed (`None`, a dash) for several states at once; the caller flips what it stands for on a click
+    /// An aggregate check that may show mixed (`None`, a dash). It is only activated by its own click.
     pub(crate) fn check_mixed(&mut self, label: &str, state: Option<bool>) -> Response {
-        self.check_noted(label, state, None)
+        self.check_row(label, state, None, false).0
     }
 
-    /// `check_mixed` with a dim `note` at the row's right end, such as the values a set would give up
-    pub(crate) fn check_noted(&mut self, label: &str, state: Option<bool>, note: Option<&str>) -> Response {
+    /// A check with an optional dim note at the row's right end.
+    pub(crate) fn check_noted(&mut self, label: &str, on: &mut bool, note: Option<&str>) -> Response {
+        let (response, state) = self.check_row(label, Some(*on), note, true);
+        if let Some(state) = state {
+            *on = state;
+        }
+        response
+    }
+
+    fn check_row(&mut self, label: &str, mut state: Option<bool>, note: Option<&str>, accepts_drag: bool) -> (Response, Option<bool>) {
         let line = self.take(CHECK_LINE);
         let center_y = line.center().y;
         let text = self.ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(TEXT_SIZE), self.tokens.text);
         let hit = Rect::from_min_max(pos2(self.left, line.top()), pos2(self.left + CHECK_SIZE + CHECK_TO_LABEL + text.size().x, line.bottom()));
         let id = self.next_id();
-        let response = self.ui.interact(hit, id, Sense::click());
+        let mut response = self.ui.interact(hit, id, Sense::click());
+        if accepts_drag && let Some(value) = state.and_then(|on| drag_toggle::value(self.ui, &response, DragToggleKind::Checkbox, on)) {
+            state = Some(value);
+            response.mark_changed();
+        }
         let enabled = self.ui.is_enabled();
         response.widget_info(|| match state {
             Some(on) => WidgetInfo::selected(egui::Role::CheckBox, enabled, on, label),
@@ -376,7 +386,7 @@ impl PropertySheet<'_> {
         self.paint_control_focus(&response);
         self.drawn(line.bottom());
         self.space(STACK_ROW_AIR);
-        response
+        (response, state)
     }
 
     /// A one-line text field under its label; returns whether `text` changed

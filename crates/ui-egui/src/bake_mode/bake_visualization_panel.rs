@@ -8,6 +8,8 @@ use super::BakeVisualizationToggles;
 use super::map_preview_fold::MapPreviewFold;
 use super::section_opening::SectionOpening;
 use crate::TextureCraftApp;
+use crate::drag_toggle::{self, checkbox};
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::i18n::{n_, tr, trf};
 use crate::screen_color_pick::eyedropper;
 use crate::theme::Tokens;
@@ -69,7 +71,7 @@ pub(crate) fn bake_visualization_panel(app: &mut TextureCraftApp, ui: &Ui, view:
 /// The panel's sections below its header; the Matching Error row greys unless `matching_error_applies`
 fn sections(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, matching_error_applies: bool, shown: Option<BakedMap>, selected: Option<BakedMap>) {
     ui.horizontal(|ui| {
-        ui.checkbox(&mut toggles.selected_set_only, tr("Show for Selected Texture Set Only"));
+        checkbox(ui, &mut toggles.selected_set_only, tr("Show for Selected Texture Set Only"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(egui::RichText::new(icon::INFO).color(Tokens::get(ui.ctx()).text_dim))
                 .on_hover_text(tr("Only the cage and the high poly meshes of the selected texture set show."));
@@ -125,7 +127,7 @@ fn map_preview_section(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, show
     let open_before = state.is_open();
 
     let reset = collapsible(ui, "map_preview", tr("Map Preview"), SectionOpening::Closed, true, true, |ui| {
-        ui.checkbox(&mut toggles.map_preview, tr("Preview the Selected Map"));
+        checkbox(ui, &mut toggles.map_preview, tr("Preview the Selected Map"));
         ui.add_enabled_ui(toggles.map_preview, |ui| {
             let size = &mut toggles.map_preview_size;
             let selected = PREVIEW_SIZES.iter().find(|(option, _)| option == size).map_or("", |(_, name)| *name);
@@ -159,7 +161,7 @@ fn neutral_material(ui: &mut Ui, toggles: &mut BakeVisualizationToggles) {
         slider(ui, tr("Roughness"), &mut neutral.roughness, 0.0..=1.0, 2);
         slider(ui, tr("Metallic"), &mut neutral.metallic, 0.0..=1.0, 2);
         slider(ui, tr("AO intensity"), &mut neutral.ao_intensity, 0.0..=1.0, 2);
-        ui.checkbox(&mut neutral.bent_normal, tr("Bent Normal"));
+        checkbox(ui, &mut neutral.bent_normal, tr("Bent Normal"));
         ui.add_enabled_ui(neutral.bent_normal, |ui| {
             slider(ui, tr("Bent Normal Diffuse Amount"), &mut neutral.bent_normal_diffuse, 0.0..=1.0, 2);
             slider(ui, tr("Bent Normal Specular Amount"), &mut neutral.bent_normal_specular, 0.0..=1.0, 2);
@@ -211,7 +213,7 @@ fn section_id(ui: &Ui, id: &str) -> egui::Id {
 /// A checkbox for whether `overlay` shows, with its color swatch and an eyedropper for it on the right
 fn overlay_row(ui: &mut Ui, id: &str, label: &str, overlay: &mut BakeOverlay) {
     ui.horizontal(|ui| {
-        ui.checkbox(&mut overlay.shown, label);
+        checkbox(ui, &mut overlay.shown, label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_enabled_ui(overlay.shown, |ui| {
                 eyedropper(
@@ -235,7 +237,9 @@ fn header(ui: &mut Ui, toggles: &mut BakeVisualizationToggles, open: bool) -> eg
         let text = egui::RichText::new(format!("{}  {}", section_chevron(ui, open).text(), tr("Baking Visualization"))).color(tokens.text_strong);
         let response = ui.add(egui::Label::new(text).selectable(false).sense(egui::Sense::click()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icon_button(ui, icon::EYE_SLASH, tr("Hide Baking Meshes"), toggles.hide_baking_meshes, EYE_BUTTON_SIZE).clicked() {
+            let label = tr("Hide Baking Meshes");
+            let eye = icon_button(ui, icon::EYE_SLASH, label, toggles.hide_baking_meshes, EYE_BUTTON_SIZE);
+            if drag_toggle::value(ui, &eye, DragToggleKind::Visibility, !toggles.hide_baking_meshes).is_some() {
                 toggles.toggle_hiding();
             }
         });

@@ -3,6 +3,7 @@
 use egui::Ui;
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::checkbox;
 use crate::i18n::tr;
 use crate::theme::Tokens;
 use crate::unavailable;
@@ -85,7 +86,7 @@ fn option(ui: &mut Ui, checked: &mut bool, enabled: bool, label: &str, info: &[&
     ui.horizontal(|ui| {
         ui.add_space(OPTION_INDENT);
         if enabled {
-            ui.checkbox(checked, label);
+            checkbox(ui, checked, label);
         } else {
             unavailable::checkbox(ui, *checked, label);
         }
