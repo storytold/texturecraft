@@ -34,6 +34,10 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = &mut app.ui.symmetry;
     let mut edited = app.session.tool.brush.symmetry;
     let symmetry = &mut edited;
+    // Keep the frame's rows in place until the sweep has visited the layout under the pointer
+    let show_plane_setting = symmetry.x || symmetry.y || symmetry.z;
+    let show_radial_settings = symmetry.radial > 1;
+    let show_cursor = display.show_cursor;
     section(ui, "symmetry_mirror", tr("Mirror symmetry"), true, |ui| {
         ui.horizontal(|ui| {
             let cell = vec2(ui.available_width() / AXIS_NAMES.len() as f32, ui.spacing().interact_size.y);
@@ -46,12 +50,9 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
     ui.add_space(SECTIONS_GAP);
 
-    let mut radial = symmetry.radial > 1;
-    if checkbox(ui, &mut radial, tr("Radial symmetry")).changed() {
-        symmetry.radial = if radial { DEFAULT_RADIAL_COUNT } else { 0 };
-    }
-
-    if radial {
+    let mut radial = show_radial_settings;
+    let radial_changed = checkbox(ui, &mut radial, tr("Radial symmetry")).changed();
+    if show_radial_settings {
         section(ui, "symmetry_radial", tr("Radial settings"), true, |ui| {
             labelled_row(ui, tr("Axis"), |ui| {
                 let cell = vec2(ui.available_width() / AXIS_NAMES.len() as f32, ui.spacing().interact_size.y);
@@ -104,21 +105,25 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             ui.label(tr("Symmetry color display"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| color_swatch(ui, "symmetry_color", &mut display.color, COLOR_SWATCH_WIDTH));
         });
-        if symmetry.x || symmetry.y || symmetry.z {
+        if show_plane_setting {
             checkbox(ui, &mut display.show_plane, tr("Show plane"));
         }
-        if radial {
+        if show_radial_settings {
             checkbox(ui, &mut display.show_axis, tr("Show axis"));
         }
         checkbox(ui, &mut display.show_intersection, tr("Show intersection"));
         checkbox(ui, &mut display.show_cursor, tr("Show cursor"));
         ui.indent("symmetry_hide_while_painting", |ui| {
-            checkbox_enabled(ui, display.show_cursor, &mut display.hide_while_painting, tr("Hide while painting"));
+            checkbox_enabled(ui, show_cursor, &mut display.hide_while_painting, tr("Hide while painting"));
         });
         checkbox(ui, &mut display.show_manipulator, tr("Show axis position manipulator"));
         ui.add_enabled_ui(display.show_manipulator, |ui| slider(ui, tr("Manipulator size"), &mut display.manipulator_size, MANIPULATOR_SIZES, 1));
     });
 
+    if radial_changed {
+        symmetry.radial = if radial { DEFAULT_RADIAL_COUNT } else { 0 };
+        ui.ctx().request_repaint();
+    }
     super::apply(app, edited);
 }
 

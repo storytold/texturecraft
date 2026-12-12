@@ -32,6 +32,18 @@ fn eyes(harness: &Harness<'_, TextureCraftApp>) -> [Pos2; 3] {
     positions.try_into().expect("one eye per texture set")
 }
 
+fn bake_checks(harness: &Harness<'_, TextureCraftApp>) -> [Pos2; 3] {
+    eyes(harness).map(|eye| {
+        harness
+            .get_all_by_role(Role::CheckBox)
+            .map(|node| node.rect())
+            .filter(|check| check.y_range().contains(eye.y) && check.left() > eye.x)
+            .min_by(|first, second| first.left().total_cmp(&second.left()))
+            .expect("an Include in Bake checkbox just right of the eye")
+            .center()
+    })
+}
+
 fn start(harness: &mut Harness<'_, TextureCraftApp>, at: Pos2) {
     harness.hover_at(at);
     harness.run_steps(1);
@@ -78,22 +90,25 @@ fn dragging_bake_eyes_hides_and_shows_crossed_sets_without_changing_bake_inclusi
 #[test]
 fn dragging_bake_inclusion_crosses_rows_on_the_release_frame() {
     let mut harness = bake_sets();
-    let checks = eyes(&harness).map(|eye| {
-        harness
-            .get_all_by_role(Role::CheckBox)
-            .map(|node| node.rect())
-            .filter(|check| check.y_range().contains(eye.y) && check.left() > eye.x)
-            .min_by(|first, second| first.left().total_cmp(&second.left()))
-            .expect("an Include in Bake checkbox just right of the eye")
-            .center()
-    });
-    let [first, _, last] = checks;
+    let [first, _, last] = bake_checks(&harness);
 
     start(&mut harness, last);
     harness.hover_at(first);
     release(&mut harness, first);
 
     assert_eq!(included(&harness), [false, false, false]);
+    assert_eq!(visibility(&harness), [true, false, true]);
+}
+
+#[test]
+fn a_bake_inclusion_click_still_changes_only_its_set() {
+    let mut harness = bake_sets();
+    let [_, middle, _] = bake_checks(&harness);
+
+    start(&mut harness, middle);
+    release(&mut harness, middle);
+
+    assert_eq!(included(&harness), [true, true, true]);
     assert_eq!(visibility(&harness), [true, false, true]);
 }
 
@@ -110,4 +125,23 @@ fn hover_after_release_does_not_extend_an_eye_drag() {
     harness.run_steps(2);
 
     assert_eq!(visibility(&harness), [false, false, true]);
+}
+
+#[test]
+fn a_press_in_the_same_frame_as_release_uses_the_completed_eye_state() {
+    let mut harness = bake_sets();
+    let [first, middle, last] = eyes(&harness);
+    harness.state_mut().session.doc.project.texture_sets[1].visible = true;
+
+    start(&mut harness, first);
+    harness.hover_at(middle);
+    harness.event(Event::PointerButton { pos: middle, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.event(Event::PointerButton { pos: middle, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    assert_eq!(visibility(&harness), [false, false, true], "the first sweep reached the new gesture's source");
+
+    harness.hover_at(last);
+    release(&mut harness, last);
+
+    assert_eq!(visibility(&harness), [false, true, true]);
 }

@@ -12,6 +12,7 @@ struct DragToggle {
     layer: LayerId,
     source: Id,
     value: bool,
+    origin: Pos2,
     last: Option<Pos2>,
     segments: Arc<[[Pos2; 2]]>,
     press_frame: u64,
@@ -55,81 +56,115 @@ fn dragged(ui: &Ui, response: &Response, kind: DragToggleKind, on: bool, hit: Re
         return None;
     }
 
-    let (pressed, held, released, can_click) = ui.input(|input| {
+    // Reserve the drag from scroll areas and draggable rows, while the caller keeps its original click response
+    let response = response.interact(egui::Sense::drag());
+    let (pressed, held, released) = ui.input(|input| {
         let pointer = &input.pointer;
-        input.focused.then(|| {
-            (
-                pointer.button_pressed(PointerButton::Primary),
-                pointer.primary_down(),
-                pointer.button_released(PointerButton::Primary),
-                pointer.could_any_button_be_click(),
-            )
-        })
+        input.focused.then(|| (pointer.button_pressed(PointerButton::Primary), pointer.primary_down(), pointer.button_released(PointerButton::Primary)))
     })?;
 
     let frame = ui.ctx().cumulative_frame_nr();
     let gesture_id = Id::new(("drag_toggle", ui.ctx().viewport_id()));
-    let current = ui.data(|data| data.get_temp::<DragToggle>(gesture_id));
-    let drag = match current {
-        Some(drag) if drag.frame == frame => drag,
-        Some(mut drag) if !pressed && frame == drag.frame + 1 && (held || released || drag.press_frame == drag.frame) => {
-            let mut segments = if drag.press_frame == drag.frame { drag.segments.to_vec() } else { Vec::new() };
-            if held || released {
-                ui.input(|input| trace(&input.raw.events, &mut drag.last, &mut segments));
+    let finished_id = gesture_id.with("finished");
+    let (mut current, mut finished) = ui.data(|data| (data.get_temp::<DragToggle>(gesture_id), data.get_temp::<DragToggle>(finished_id)));
+    if current.as_ref().is_some_and(|drag| drag.frame != frame)
+        && let Some(mut drag) = current.take()
+    {
+        if frame == drag.frame + 1 && (held || released || drag.press_frame == drag.frame) {
+            drag.advance(ui, frame, held || released);
+            if pressed || !held {
+                ui.data_mut(|data| data.insert_temp(finished_id, drag.clone()));
+                finished = Some(drag);
+            } else {
+                current = Some(drag);
             }
-            drag.dragging |= !can_click && segments.iter().any(|[start, end]| start != end);
-            drag.segments = segments.into();
-            drag.frame = frame;
-            ui.data_mut(|data| data.insert_temp(gesture_id, drag.clone()));
-            drag
         }
-        _ if pressed && ((held && response.is_pointer_button_down_on()) || (released && !can_click)) => {
-            let (origin, last, segments) = ui.input(|input| {
-                let events = &input.raw.events;
-                let (index, origin) = events.iter().enumerate().rev().find_map(|(index, event)| match event {
-                    Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some((index, *pos)),
-                    _ => None,
-                })?;
-                let mut last = Some(origin);
-                let mut segments = Vec::new();
-                trace(&events[index + 1..], &mut last, &mut segments);
-                Some((origin, last, segments))
-            })?;
-            if !response.is_pointer_button_down_on()
-                && !(global_rect(ui, response.layer_id, response.interact_rect).contains(origin) && ui.ctx().layer_id_at(origin) == Some(response.layer_id))
-            {
-                return None;
+        ui.data_mut(|data| {
+            if let Some(drag) = &current {
+                data.insert_temp(gesture_id, drag.clone());
+            } else {
+                data.remove_temp::<DragToggle>(gesture_id);
             }
-
-            // Earlier rows have already drawn on the press frame, so replay its movement on the next one
-            let drag = DragToggle {
-                kind,
-                layer: response.layer_id,
-                source: response.id,
-                value: !on,
-                last,
-                segments: segments.into(),
-                press_frame: frame,
-                frame,
-                dragging: false,
-            };
-            if !drag.segments.is_empty() {
-                ui.ctx().request_repaint();
-            }
-            ui.data_mut(|data| data.insert_temp(gesture_id, drag));
-            return None;
-        }
-        _ => return None,
-    };
-
-    if !drag.dragging || drag.kind != kind || drag.layer != response.layer_id || drag.value == on {
-        return None;
+        });
     }
 
-    let hit = global_rect(ui, drag.layer, hit.intersect(ui.clip_rect()));
-    let at_source = response.id == drag.source;
-    let crossed = hit.is_positive() && drag.segments.iter().any(|&[start, end]| crosses(hit, start, end));
-    (at_source || (crossed && ui.ctx().layer_id_at(hit.center()) == Some(drag.layer))).then_some(drag.value)
+    // The old release can share a frame with the next press. Apply the old sweep first,
+    // including to the new source, so the next gesture starts from its resulting state
+    let swept = finished.as_ref().filter(|drag| drag.frame == frame).or(current.as_ref()).and_then(|drag| drag.value_at(ui, &response, kind, on, hit));
+    if pressed
+        && current.is_none()
+        && (response.is_pointer_button_down_on() || released)
+        && let Some(drag) = DragToggle::start(ui, &response, frame, kind, swept.unwrap_or(on))
+    {
+        ui.data_mut(|data| data.insert_temp(gesture_id, drag));
+    }
+    swept
+}
+
+impl DragToggle {
+    fn start(ui: &Ui, response: &Response, frame: u64, kind: DragToggleKind, on: bool) -> Option<Self> {
+        let (origin, last, segments) = ui.input(|input| {
+            let events = &input.raw.events;
+            let (index, origin) = events.iter().enumerate().rev().find_map(|(index, event)| match event {
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some((index, *pos)),
+                _ => None,
+            })?;
+            let mut last = Some(origin);
+            let mut segments = Vec::new();
+            trace(&events[index + 1..], &mut last, &mut segments);
+            Some((origin, last, segments))
+        })?;
+        if !global_rect(ui, response.layer_id, response.interact_rect).contains(origin) || ui.ctx().layer_id_at(origin) != Some(response.layer_id) {
+            return None;
+        }
+
+        let dragging = moved_beyond_click(ui, origin, &segments);
+        if !response.is_pointer_button_down_on() && !dragging {
+            return None;
+        }
+
+        // Earlier rows have already drawn on the press frame, so replay its movement on the next one
+        if dragging {
+            ui.ctx().request_repaint();
+        }
+        Some(Self {
+            kind,
+            layer: response.layer_id,
+            source: response.id,
+            value: !on,
+            origin,
+            last,
+            segments: segments.into(),
+            press_frame: frame,
+            frame,
+            dragging,
+        })
+    }
+
+    fn advance(&mut self, ui: &Ui, frame: u64, has_motion: bool) {
+        let mut segments = if self.press_frame == self.frame { self.segments.to_vec() } else { Vec::new() };
+        if has_motion {
+            ui.input(|input| trace(&input.raw.events, &mut self.last, &mut segments));
+        }
+        self.dragging |= moved_beyond_click(ui, self.origin, &segments);
+        self.segments = segments.into();
+        self.frame = frame;
+    }
+
+    fn value_at(&self, ui: &Ui, response: &Response, kind: DragToggleKind, on: bool, hit: Rect) -> Option<bool> {
+        if !self.dragging || self.frame == self.press_frame || self.kind != kind || self.layer != response.layer_id || self.value == on {
+            return None;
+        }
+
+        let hit = global_rect(ui, self.layer, hit.intersect(ui.clip_rect()));
+        let crossed = hit.is_positive() && self.segments.iter().any(|&[start, end]| crosses(hit, start, end));
+        (response.id == self.source || (crossed && ui.ctx().layer_id_at(hit.center()) == Some(self.layer))).then_some(self.value)
+    }
+}
+
+fn moved_beyond_click(ui: &Ui, origin: Pos2, segments: &[[Pos2; 2]]) -> bool {
+    let distance = ui.ctx().options(|options| options.input_options.max_click_dist);
+    segments.iter().any(|&[_, end]| origin.distance(end) > distance)
 }
 
 fn global_rect(ui: &Ui, layer: LayerId, rect: Rect) -> Rect {
@@ -149,6 +184,7 @@ fn trace(events: &[Event], last: &mut Option<Pos2>, segments: &mut Vec<[Pos2; 2]
                 *last = None;
                 break;
             }
+            Event::PointerButton { button: PointerButton::Primary, pressed: true, .. } => break,
             Event::PointerGone => *last = None,
             _ => {}
         }

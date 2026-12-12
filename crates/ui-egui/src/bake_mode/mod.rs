@@ -67,7 +67,7 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
                 let row = ui.horizontal(|ui| {
                     let button_size = ui.spacing().interact_size.y;
                     let label = tr("Show or hide the texture set");
-                    let eye = icon_button(ui, if visible { icon::EYE } else { icon::EYE_SLASH }, label, false, button_size).interact(egui::Sense::drag());
+                    let eye = icon_button(ui, if visible { icon::EYE } else { icon::EYE_SLASH }, label, false, button_size);
                     eye.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, eye.enabled(), visible, label));
                     if let Some(visible) = drag_toggle::value(ui, &eye, DragToggleKind::Visibility, visible) {
                         app.run("textureSet.visible", json!({ "ts": set_index, "visible": visible }));

@@ -455,7 +455,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
 
     let content_left = rect.left() + ROW_LEFT_PADDING + indent;
     let eye = Rect::from_center_size(pos2(content_left + EYE_SIZE * 0.5, rect.center().y), vec2(LAYER_EYE_SIZE, LAYER_EYE_SIZE));
-    let eye_response = ui.interact(eye, ui.scope_id().with(("eye", layer.id.0)), Sense::click_and_drag()).on_hover_ui(|ui| {
+    let eye_response = ui.interact(eye, ui.scope_id().with(("eye", layer.id.0)), Sense::click()).on_hover_ui(|ui| {
         ui.label(tr("Show or hide the layer"));
         ui.label(tr("Alt+click: show only this layer. Alt+Shift+click: without its mask."));
     });
@@ -982,8 +982,7 @@ fn effect_row(
     // Hidden effects preview the result that bypasses them
     let content_left = rect.left() + ROW_LEFT_PADDING + indent;
     let eye = Rect::from_center_size(pos2(content_left + EYE_SIZE * 0.5, rect.center().y), vec2(EYE_SIZE, EYE_SIZE));
-    let eye_response =
-        ui.interact(eye, ui.scope_id().with(("eff_eye", effect_id.0)), Sense::click_and_drag()).on_hover_text(tr("Enable or disable the effect"));
+    let eye_response = ui.interact(eye, ui.scope_id().with(("eff_eye", effect_id.0)), Sense::click()).on_hover_text(tr("Enable or disable the effect"));
     let eye_glyph = if visible { ic::EYE } else { ic::EYE_SLASH };
     painter.text(eye.center(), egui::Align2::CENTER_CENTER, eye_glyph, egui::FontId::proportional(EYE_FONT_SIZE), tokens.text_dim);
     let thumbnail = Rect::from_min_size(pos2(content_left + EYE_COLUMN_WIDTH, rect.center().y - preview_size * 0.5), vec2(preview_size, preview_size));
