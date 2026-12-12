@@ -35,7 +35,7 @@ use std::ops::RangeInclusive;
 
 use bake_set_selection::BakeSetSelection;
 use bake_setting_edits::BakeSettingEdits;
-use egui::{Key, Modifiers, Ui, vec2};
+use egui::{Event, EventFilter, FocusDirection, Key, Modifiers, PointerButton, Ui, vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
@@ -107,7 +107,19 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
                     crate::property_sheet::paint_keyboard_focus(ui, &button, &tokens);
                     buttons.push(button.id);
                     if button.clicked() {
-                        chosen = Some((set_index, ui.input(|input| input.modifiers.shift)));
+                        let extend = ui.input(|input| {
+                            input
+                                .raw
+                                .events
+                                .iter()
+                                .rev()
+                                .find_map(|event| match event {
+                                    Event::PointerButton { button: PointerButton::Primary, pressed: false, modifiers, .. } => Some(modifiers.shift),
+                                    _ => None,
+                                })
+                                .unwrap_or(input.modifiers.shift)
+                        });
+                        chosen = Some((set_index, extend));
                     } else if button.has_focus()
                         && let Some(next) = texture_set_keyboard_target(ui, set_index, count)
                     {
@@ -157,7 +169,10 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
     if let Some((index, extend)) = chosen {
         BakeSetSelection::select(app, ui.ctx(), index, extend);
         if let Some(&id) = buttons.get(index) {
-            ui.memory_mut(|memory| memory.request_focus(id));
+            ui.memory_mut(|memory| {
+                memory.request_focus_with_filter(id, EventFilter { vertical_arrows: true, ..Default::default() });
+                memory.move_focus(FocusDirection::None);
+            });
             if let Some(response) = ui.ctx().read_response(id) {
                 response.scroll_to_me(None);
             }
@@ -168,15 +183,16 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Up and Down move within the list. Shift keeps the anchor while moving its active end
 fn texture_set_keyboard_target(ui: &Ui, index: usize, count: usize) -> Option<(usize, bool)> {
     ui.input_mut(|input| {
-        let extend = input.modifiers.shift;
-        let modifiers = if extend { Modifiers::SHIFT } else { Modifiers::NONE };
-        if input.consume_key(modifiers, Key::ArrowUp) {
-            index.checked_sub(1).map(|previous| (previous, extend))
-        } else if input.consume_key(modifiers, Key::ArrowDown) && index + 1 < count {
-            Some((index + 1, extend))
-        } else {
-            None
-        }
+        [Modifiers::SHIFT, Modifiers::NONE].into_iter().find_map(|modifiers| {
+            let extend = modifiers.shift;
+            if input.consume_key(modifiers, Key::ArrowUp) {
+                Some((index.saturating_sub(1), extend))
+            } else if input.consume_key(modifiers, Key::ArrowDown) {
+                Some(((index + 1).min(count.saturating_sub(1)), extend))
+            } else {
+                None
+            }
+        })
     })
 }
 

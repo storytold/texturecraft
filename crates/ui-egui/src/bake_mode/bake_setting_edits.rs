@@ -48,6 +48,10 @@ pub(super) struct BakeFields<'a> {
 }
 
 impl BakeFields<'_> {
+    pub(super) fn edits_range(&self) -> bool {
+        !self.edits.others.is_empty()
+    }
+
     fn path<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {
         self.prefix.split('.').filter(|part| !part.is_empty()).chain(field.split('.'))
     }

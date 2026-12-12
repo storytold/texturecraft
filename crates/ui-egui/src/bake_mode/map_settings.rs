@@ -102,6 +102,7 @@ fn rays(sheet: &mut PropertySheet<'_>, settings: &mut RaySettings, fields: &mut 
     );
     if fields.check(sheet, "rays.relative_to_bounding_box", tr("Relative to Bounding Box"), &mut settings.relative_to_bounding_box)
         && settings.relative_to_bounding_box
+        && !fields.edits_range()
     {
         settings.max_distance = settings.max_distance.min(1.0);
     }
@@ -180,6 +181,7 @@ fn curvature(sheet: &mut PropertySheet<'_>, settings: &mut CurvatureSettings, fi
             );
             if fields.check(sheet, "mesh.relative_to_bounding_box", tr("Relative to Bounding Box"), &mut mesh.relative_to_bounding_box)
                 && !mesh.relative_to_bounding_box
+                && !fields.edits_range()
             {
                 mesh.sampling_radius = mesh.sampling_radius.min(1.0);
             }

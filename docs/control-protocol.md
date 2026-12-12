@@ -219,8 +219,10 @@ values returned in the command's `model` result; omitted fields retain each set'
 before the edit is applied as one undo step. `model` still replaces the complete settings;
 when combined, `patch` follows `model`, then the flat command parameters apply. Omitting `ts`
 still targets the active set. Pass `exactTargets: true` to `bake.settings` to edit the named sets
-without updating their sync partners or changing group membership. Settings passed to `bake.run` follow the same sync rules, while only
-the requested texture sets bake. The settings and baked maps share one undo step.
+without updating their sync partners or changing group membership. When such a patch changes ray
+or curvature distance units, it clamps an omitted distance per set if it exceeds the new limit.
+Settings passed to `bake.run` follow the default sync rules, while only the requested texture
+sets bake. The settings and baked maps share one undo step.
 
 Bake presets are saved settings in the UI state (Mesh Map Bakers > Presets). Loading one is
 `bake.settings {ts: <index>, model: <the preset's settings>, preserveEnabled: true, preset: true}`; Apply to All

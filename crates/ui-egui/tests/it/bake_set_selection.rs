@@ -135,3 +135,48 @@ fn a_map_parameter_can_take_the_active_value_and_restore_defaults_only_in_the_ra
     }
     assert_eq!(settings(&harness), expected);
 }
+
+#[test]
+fn enabling_relative_ray_distance_preserves_the_distances_that_fit() {
+    let mut harness = four_sets();
+    for (set, (distance, relative)) in
+        harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([(3.0, false), (0.25, false), (0.5, true), (2.0, false)])
+    {
+        set.bake.maps.ao.parameters.rays.max_distance = distance;
+        set.bake.maps.ao.parameters.rays.relative_to_bounding_box = relative;
+    }
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    click(&mut harness, Role::Button, "Ambient Occlusion");
+    let mut expected = settings(&harness);
+
+    click(&mut harness, Role::CheckBox, "Relative to Bounding Box");
+
+    for set in &mut expected[..3] {
+        let rays = &mut set.maps.ao.parameters.rays;
+        rays.relative_to_bounding_box = true;
+        rays.max_distance = rays.max_distance.min(1.0);
+    }
+    assert_eq!(settings(&harness), expected);
+}
+
+#[test]
+fn disabling_relative_curvature_radius_preserves_the_radii_that_fit() {
+    let mut harness = four_sets();
+    for (set, radius) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([0.3, 5.0, 3.0, 2.0]) {
+        set.bake.maps.curvature.parameters.mesh.sampling_radius = radius;
+    }
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    click(&mut harness, Role::Button, "Curvature");
+    let mut expected = settings(&harness);
+
+    click(&mut harness, Role::CheckBox, "Relative to Bounding Box");
+
+    for set in &mut expected[..3] {
+        let mesh = &mut set.maps.curvature.parameters.mesh;
+        mesh.relative_to_bounding_box = false;
+        mesh.sampling_radius = mesh.sampling_radius.min(1.0);
+    }
+    assert_eq!(settings(&harness), expected);
+}
