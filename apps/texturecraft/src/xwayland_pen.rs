@@ -164,7 +164,8 @@ fn linker_cache() -> Option<String> {
 }
 
 /// Does an `ldconfig -p` listing have `soname` for this build's architecture? Lines look like
-/// `\tlibXi.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libXi.so.6`.
+/// `\tlibXi.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libXi.so.6`. Fedora and Nobara list
+/// native libraries with only `(libc6)`, without an arch tag, and some use a lowercase arch tag.
 fn ldconfig_has(cache: &str, soname: &str) -> bool {
     let architecture = if cfg!(target_arch = "x86_64") {
         Some("x86-64")
@@ -174,13 +175,24 @@ fn ldconfig_has(cache: &str, soname: &str) -> bool {
         None
     };
 
+    let architecture_underscore = architecture.map(|tag| tag.replace('-', "_"));
+
     cache.lines().any(|line| {
-        let Some((name, rest)) = line.trim_start().split_once(' ') else {
+        let trimmed = line.trim_start();
+        let Some(name_end) = trimmed.find(char::is_whitespace) else {
             return false;
         };
+        let (name, rest) = (&trimmed[..name_end], &trimmed[name_end..]);
 
         let flags = rest.split_once('(').and_then(|(_, after)| after.split_once(')')).map_or("", |(flags, _)| flags);
-        name == soname && architecture.is_none_or(|tag| flags.split(',').any(|flag| flag.trim() == tag))
+        let flags: Vec<&str> = flags.split(',').map(str::trim).filter(|flag| !flag.is_empty()).collect();
+        name == soname
+            && architecture.is_none_or(|tag| {
+                (flags.len() == 1 && flags.first().is_some_and(|flag| flag.eq_ignore_ascii_case("libc6")))
+                    || flags.iter().any(|flag| {
+                        flag.eq_ignore_ascii_case(tag) || architecture_underscore.as_deref().is_some_and(|underscore| flag.eq_ignore_ascii_case(underscore))
+                    })
+            })
     })
 }
 
@@ -261,5 +273,18 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn ldconfig_has_accepts_fedora_libc_only_lines() {
+        // Fedora and Nobara list native libraries with only `(libc6)`, without an arch tag
+        let cache = "\tlibX11.so.6 (libc6) => /lib64/libX11.so.6\n\tlibXi.so.6 (libc6) => /lib64/libXi.so.6\n";
+
+        assert!(ldconfig_has(cache, "libX11.so.6"), "a libX11 the cache lists with only libc6 is installed");
+        assert!(ldconfig_has(cache, "libXi.so.6"), "a libXi the cache lists with only libc6 is installed");
+        assert!(!ldconfig_has(cache, "libxcb.so.1"), "a library the cache does not list is missing");
+
+        #[cfg(target_arch = "aarch64")]
+        assert!(ldconfig_has("\tlibX11.so.6 (libc6,aarch64) => /lib64/libX11.so.6\n", "libX11.so.6"), "a lowercase aarch64 tag is this build's architecture");
     }
 }
