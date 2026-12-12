@@ -251,6 +251,7 @@ fn apply(app: &mut TextureCraftApp, draft: SettingsDraft) {
     apply_agent_settings(app, &draft);
 
     let libraries_changed = draft.prefs.libraries != app.ui.prefs.libraries;
+    let render_ram_changed = draft.prefs.render_ram_percent != app.ui.prefs.render_ram_percent;
     let previous_autosave_minutes = app.ui.prefs.autosave_minutes;
 
     // Display Settings can change the texture resolution while this draft is open
@@ -266,6 +267,9 @@ fn apply(app: &mut TextureCraftApp, draft: SettingsDraft) {
         };
     }
     app.ui.prefs.apply_resource_limits();
+    if render_ram_changed {
+        app.ui.prefs.apply_graph_budget();
+    }
 
     // The shelf reads the saved materials of the locations again
     if libraries_changed {
@@ -706,6 +710,13 @@ fn general(
                 .labelled_by(label)
                 .on_hover_text(tr("Share of free memory that saving and imports may use. 0 % uses at least 1 %"));
             let budget_bytes = texturecraft_engine::formats::save_ram_budget(available_ram_bytes, prefs.save_ram_percent);
+            ui.label(format!("≈ {:.2} GiB", budget_bytes as f64 / (1_u64 << 30) as f64));
+        });
+        row(ui, tr("Max RAM for graph renders"), |ui, label| {
+            ui.add(egui::DragValue::new(&mut prefs.render_ram_percent).range(1..=100).suffix(" %"))
+                .labelled_by(label)
+                .on_hover_text(tr("Graph renders running at once share this part of the RAM; a render waits until the others leave room for it."));
+            let budget_bytes = texturecraft_engine::compose::graphs::budget::limit_for_percent(prefs.render_ram_percent);
             ui.label(format!("≈ {:.2} GiB", budget_bytes as f64 / (1_u64 << 30) as f64));
         });
     }

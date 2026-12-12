@@ -11,7 +11,7 @@ use super::micro_request::MicroRequest;
 pub(super) struct MicroKey {
     pub(super) requests: Vec<MicroRequest>,
     pub(super) images: Vec<[Option<Weak<ImageRes>>; 2]>,
-    pub(super) maps: [Option<Weak<Vec<f32>>>; 2],
+    pub(super) maps: [Option<Weak<texturecraft_compose::Texels>>; 2],
     pub(super) size: [u32; 3],
     pub(super) grid: [u32; 2],
     pub(super) level_sets: BTreeSet<usize>,

@@ -276,7 +276,7 @@ mod tests {
         let Some(mut gpu) = headless() else { return };
         const BAKE: u32 = 64;
         let occlusion: Vec<f32> = (0..BAKE * BAKE).map(|texel| 0.3 + 0.6 * (((texel % BAKE) + texel / BAKE) as f32 / (2 * BAKE) as f32)).collect();
-        let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(occlusion))]) };
+        let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(occlusion.into()))]) };
         let (pixels, images) = (PixelStore::default(), ImageStore::default());
         let layouts =
             [("one resolution", Vec::new()), ("a tile at half its block", vec![(1002, 64)]), ("both tiles apart from the set", vec![(1001, 64), (1002, 64)])];
@@ -349,7 +349,7 @@ mod tests {
         // The plane's rows run along z: dark bands on the gentle side below the ridge and just past it on the steep side
         let dark = |row: u32| (BAKE * 2 / 5..BAKE * 12 / 25).contains(&row) || (BAKE / 2 + 1..BAKE * 14 / 25).contains(&row);
         let occlusion: Vec<f32> = (0..BAKE * BAKE).map(|texel| if dark(texel / BAKE) { 0.3 } else { 0.95 }).collect();
-        let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(occlusion))]) };
+        let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(occlusion.into()))]) };
         let rust = DrippingRustParameters {
             spreading: 0.6,
             contrast: 0.4,
@@ -453,6 +453,7 @@ mod bench {
                     block_scales: set.block_scales(),
                     preview: None,
                     images: &ImageStore::default(),
+                    graphs: texturecraft_compose::GraphStore::empty(),
                     bounds: mesh.bounds(),
                 };
                 let started = std::time::Instant::now();

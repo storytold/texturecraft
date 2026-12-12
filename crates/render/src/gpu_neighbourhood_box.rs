@@ -1297,6 +1297,7 @@ mod tests {
 
                 let channels: Vec<Channel> = project.texture_sets[0].channels.iter().map(|&(channel, _)| channel).collect();
                 let inputs = Inputs {
+                    graphs: texturecraft_compose::GraphStore::empty(),
                     project: &project,
                     ts: 0,
                     mesh: &mesh,

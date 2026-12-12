@@ -1,7 +1,13 @@
-use std::sync::Weak;
+use std::sync::{OnceLock, Weak};
 
-use crate::tile::TileData;
+use crate::tile::{ReadTiles, TileSlots};
 
-/// Identity of a sparse image's current tile table, without retaining its pixels.
+/// Identity of the current pixels without retaining the shared table or lazy source.
 #[derive(Clone, Debug)]
-pub struct TileIdentity(pub(crate) Weak<Vec<Option<TileData>>>);
+pub struct TileIdentity(pub(crate) TileOrigin);
+
+#[derive(Clone, Debug)]
+pub(crate) enum TileOrigin {
+    Table(Weak<OnceLock<TileSlots>>),
+    Source(Weak<ReadTiles>),
+}

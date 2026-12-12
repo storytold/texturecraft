@@ -120,12 +120,7 @@ impl ThumbSnapshot {
             && self.baked.maps.len() == baked.maps.len()
             && self.baked.maps.iter().all(|(map, pixels)| baked.maps.get(map).is_some_and(|current| Arc::ptr_eq(pixels, current)));
 
-        self.ts == texture_set
-            && self.mesh_id == session.mesh_id
-            && self.project == session.doc.project
-            && same_baked
-            && self.images.len() == session.images.len()
-            && self.images.iter().all(|(key, image)| session.images.get(key).is_some_and(|current| Arc::ptr_eq(current, image)))
+        self.ts == texture_set && self.mesh_id == session.mesh_id && self.project == session.doc.project && same_baked && self.images.same_as(&session.images)
     }
 
     /// Render `target`: the work of one job. On the device when the snapshot has one (a refusal
@@ -156,6 +151,9 @@ impl ThumbSnapshot {
             block_scales: self.project.texture_set(self.ts).map(|set| set.block_scales()).unwrap_or_default(),
             preview: None,
             images: &self.images,
+            // Graph sources read as unrendered here: cooking at thumbnail size would replace the cooks the document's
+            // composite reads (and saves)
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: self.bounds,
         };
         Ok(plan.render(&inp))
@@ -667,13 +665,13 @@ mod tests {
         let mut session = test_session().unwrap();
         let baked = session.doc.baked.entry(0).or_default();
         baked.resolution = 1;
-        baked.maps.insert(texturecraft_core::BakedMap::Height, Arc::new(vec![f32::NAN]));
+        baked.maps.insert(texturecraft_core::BakedMap::Height, Arc::new(vec![f32::NAN].into()));
         let snapshot = ThumbSnapshot::new(&session, 0, &mut GbufCache::default(), None).unwrap();
 
         assert!(snapshot.paint_changes(&session, 0).is_some_and(|changes| changes.is_empty()), "unchanged shared data must not invalidate every frame");
 
         let map = session.doc.baked.get_mut(&0).unwrap().maps.get_mut(&texturecraft_core::BakedMap::Height).unwrap();
-        Arc::make_mut(map)[0] = 0.5;
+        *Arc::make_mut(map) = vec![0.5].into();
 
         assert!(!snapshot.paint_changes(&session, 0).is_some_and(|changes| changes.is_empty()), "a copy-on-write edit must invalidate the snapshot");
     }
@@ -684,8 +682,8 @@ mod tests {
         let mut session = test_session().unwrap();
         let baked = session.doc.baked.entry(0).or_default();
         baked.resolution = 4096;
-        baked.maps.insert(texturecraft_core::BakedMap::Normal, Arc::new(vec![0.5; 4096 * 4096 * 3]));
-        baked.maps.insert(texturecraft_core::BakedMap::AmbientOcclusion, Arc::new(vec![0.5; 4096 * 4096]));
+        baked.maps.insert(texturecraft_core::BakedMap::Normal, Arc::new(vec![0.5; 4096 * 4096 * 3].into()));
+        baked.maps.insert(texturecraft_core::BakedMap::AmbientOcclusion, Arc::new(vec![0.5; 4096 * 4096].into()));
         let snapshot = ThumbSnapshot::new(&session, 0, &mut GbufCache::default(), None).unwrap();
         let start = std::time::Instant::now();
 

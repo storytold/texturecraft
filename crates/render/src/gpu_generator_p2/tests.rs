@@ -66,8 +66,13 @@ fn micro_details_match_the_cpu() {
     // A 512 bake: Smooth's sigmas reach the box blur, AO Radius 1 more than 16 steps
     const BAKE: u32 = 512;
     let mesh = Arc::new(primitives::plane(1.0, 1));
-    let map = |phase: f32| -> Arc<Vec<f32>> {
-        Arc::new((0..BAKE * BAKE).map(|texel| 0.5 + 0.2 * ((texel % BAKE) as f32 * 0.07 + phase).sin() * ((texel / BAKE) as f32 * 0.05).cos()).collect())
+    let map = |phase: f32| -> Arc<texturecraft_compose::Texels> {
+        Arc::new(
+            (0..BAKE * BAKE)
+                .map(|texel| 0.5 + 0.2 * ((texel % BAKE) as f32 * 0.07 + phase).sin() * ((texel / BAKE) as f32 * 0.05).cos())
+                .collect::<Vec<_>>()
+                .into(),
+        )
     };
     let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::Curvature, map(0.0)), (BakedMap::AmbientOcclusion, map(1.3))]) };
     let images = ImageStore::from([("height".to_string(), noise((101, 97), 1)), ("normal".to_string(), noise((89, 83), 2))]);
@@ -307,7 +312,7 @@ fn micro_map_size_includes_the_metadata_row() {
     // The default limits' largest side: the metadata row needs one more
     const BAKE_SIDE: u32 = 8192;
     let mut maps = std::array::from_fn(|_| None);
-    maps[2] = Some(Arc::new(vec![0.0]));
+    maps[2] = Some(Arc::new(texturecraft_compose::Texels::new(vec![0.0])));
     let mut heights = [0; super::super::SEPARATE_MAPS];
     heights[2] = BAKE_SIDE;
     program.baked = Some(super::super::BakedInputs { width: BAKE_SIDE, height: BAKE_SIDE, maps, rows: std::array::from_fn(|_| None), heights });
@@ -325,8 +330,8 @@ fn micro_map_size_includes_the_metadata_row() {
 fn a_micro_height_read_from_an_anchor_matches_the_cpu() {
     let Some(mut gpu) = headless() else { return };
     const BAKE: u32 = 256;
-    let curvature = (0..BAKE * BAKE).map(|texel| 0.5 + 0.2 * ((texel % BAKE) as f32 * 0.07).sin() * ((texel / BAKE) as f32 * 0.05).cos()).collect();
-    let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature))]) };
+    let curvature: Vec<f32> = (0..BAKE * BAKE).map(|texel| 0.5 + 0.2 * ((texel % BAKE) as f32 * 0.07).sin() * ((texel / BAKE) as f32 * 0.05).cos()).collect();
+    let baked = BakedMaps { resolution: BAKE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature.into()))]) };
     let images = ImageStore::from([("height".to_string(), noise((53, 47), 3))]);
     let mut project = Project::new("Micro anchor", "builtin:plane");
     project.texture_sets.push(TextureSet::new("Plane", 0, TILE));
@@ -480,8 +485,8 @@ fn warm_micro_anchor_readers_with_different_bake_inputs_finish_their_page() {
     let baked = BakedMaps {
         resolution: TILE,
         maps: BTreeMap::from([
-            (BakedMap::Id, Arc::new(vec![1.0; (TILE * TILE * 3) as usize])),
-            (BakedMap::Curvature, Arc::new(vec![0.5; (TILE * TILE) as usize])),
+            (BakedMap::Id, Arc::new(vec![1.0; (TILE * TILE * 3) as usize].into())),
+            (BakedMap::Curvature, Arc::new(vec![0.5; (TILE * TILE) as usize].into())),
         ]),
     };
     program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
@@ -532,7 +537,7 @@ fn a_micro_anchor_stack_keeps_stroke_tiles_and_resumes_its_warm_pre_pass() {
     pixels.layer_mut(active, color, (size, size)).set(10, 10, &[40_000, 0, 0, u16::MAX]);
     let mesh = Arc::new(primitives::plane(1.0, 1));
     let gbuf = Arc::new(texturecraft_geom::UvGBuffer::new(&mesh, 0, size, size));
-    let baked = BakedMaps { resolution: size, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(vec![0.5; (size * size) as usize]))]) };
+    let baked = BakedMaps { resolution: size, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(vec![0.5; (size * size) as usize].into()))]) };
     let images = ImageStore::from([("height".into(), noise((size, size), 3))]);
     let compile = |region| {
         WHOLE_SET_TEST_REACH.set(Some(1));
@@ -589,7 +594,10 @@ fn micro_anchor_readers_in_folders_and_instances() {
     let mesh = Arc::new(primitives::plane(1.0, 1));
     let baked = BakedMaps {
         resolution: 128,
-        maps: BTreeMap::from([(BakedMap::Curvature, Arc::new((0..128 * 128).map(|texel| 0.5 + 0.1 * ((texel % 128) as f32 * 0.09).sin()).collect()))]),
+        maps: BTreeMap::from([(
+            BakedMap::Curvature,
+            Arc::new((0..128 * 128).map(|texel| 0.5 + 0.1 * ((texel % 128) as f32 * 0.09).sin()).collect::<Vec<_>>().into()),
+        )]),
     };
     let images = ImageStore::from([("height".to_string(), noise((53, 47), 3))]);
     let project = || {

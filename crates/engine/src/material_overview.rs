@@ -12,6 +12,7 @@ use crate::composite_device::{CompositeDevice, CompositeJob};
 use crate::gpu_failure::GpuFailure;
 
 /// Packed display maps, sampled across the entire atlas before full-size tiles arrive.
+#[derive(Clone)]
 pub struct MaterialOverview {
     pub size: (u32, u32),
     pub maps: Vec<(DisplayKind, Vec<u8>)>,
@@ -21,6 +22,16 @@ mod histogram;
 pub use histogram::{HistogramInput, HistogramRequest, PanelHistogram};
 mod overview_snapshot;
 pub use overview_snapshot::OverviewSnapshot;
+
+impl MaterialOverview {
+    /// Saved material channels have already been evaluated by the source application.
+    pub(crate) fn from_stored(composite: &Composite) -> Self {
+        let size = (composite.resolution, composite.height);
+        let channels: Vec<_> = composite.channels.keys().copied().collect();
+        let maps = pack_overview(composite, &BakedMaps::default(), AoMixing::default(), &channels, &all_tiles(size.0, size.1));
+        Self { size, maps }
+    }
+}
 
 impl Session {
     /// Evaluate the ordinary material stack on a small UV grid, sharing its source pixels,
@@ -37,6 +48,10 @@ impl Session {
 
     fn overview_snapshot_with_project(&self, ts: usize, max_edge: u32, project: Project) -> Option<OverviewSnapshot> {
         let set = project.texture_sets.get(ts)?;
+        // A small overview must not replace the graph cooks used by the full-size composite
+        if project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| !layer.graphs().is_empty()) {
+            return None;
+        }
         let (w, h) = set.size();
         const MAX_OVERVIEW_EDGE: u32 = 256;
         let limit = max_edge.clamp(TILE, MAX_OVERVIEW_EDGE);

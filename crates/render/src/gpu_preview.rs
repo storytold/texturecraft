@@ -207,6 +207,7 @@ mod tests {
             preview: None,
             images: &images,
             bounds: mesh.bounds(),
+            graphs: texturecraft_compose::GraphStore::empty(),
         };
         let channels: Vec<Channel> = project.texture_sets[0].channels.iter().map(|&(channel, _)| channel).collect();
         let mut cpu = Composite::new(&channels, size);
@@ -288,6 +289,7 @@ mod tests {
             preview: None,
             images: &images,
             bounds: mesh.bounds(),
+            graphs: texturecraft_compose::GraphStore::empty(),
         };
 
         let mut compositor = PreviewCompositor::default();

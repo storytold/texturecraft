@@ -39,7 +39,7 @@ pub fn layers_at(inputs: &Inputs, projectors: &ProjectorDepthCache, (x, y): (u32
     let offset = ((y % TILE) * TILE + x % TILE) as usize;
     let mut texel = Texel::new(inputs, x, y, offset, 0.0);
 
-    let mut stack = Channel::ALL.map(Channel::default_value);
+    let mut stack = Acc::defaults();
     let mut found = Vec::new();
     texel.layers_laying_down(&nodes, &mut stack, [1.0; NCH], shown, &mut found);
 

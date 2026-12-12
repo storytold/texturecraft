@@ -11,7 +11,7 @@ pub struct StreamedBake {
     pub(super) texture_set: usize,
     pub resolution: u32,
     pub height: u32,
-    pub maps: BTreeMap<BakedMap, Arc<Vec<f32>>>,
+    pub maps: BTreeMap<BakedMap, Arc<texturecraft_compose::Texels>>,
     pub tracer: String,
     /// What the baked maps were baked from (the task's [`crate::BakeTask::sources`])
     pub sources: BTreeMap<BakedMap, BakeSource>,

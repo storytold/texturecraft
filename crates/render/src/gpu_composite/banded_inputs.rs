@@ -250,7 +250,7 @@ pub(super) fn pack_bake_rows(baked: &BakedInputs, block: u32, [top, end]: [u32; 
     let width = baked.width as usize;
     let indices = top as usize * width..end as usize * width;
     if block == 0 {
-        let value = |map: usize, i: usize, fallback: f32| baked.maps[map].as_ref().and_then(|data| data.get(i).copied()).unwrap_or(fallback);
+        let value = |map: usize, i: usize, fallback: f32| baked.maps[map].as_ref().and_then(|data| data.get(i)).unwrap_or(fallback);
         indices
             .into_par_iter()
             .map(|i| {
@@ -265,7 +265,7 @@ pub(super) fn pack_bake_rows(baked: &BakedInputs, block: u32, [top, end]: [u32; 
     // Height in x, the stored world normal in yzw; zeros where a map is not baked
     let row = |map: usize, i: usize, component: usize| {
         let components = BAKE_ROW_MAPS[map].components();
-        baked.rows[map].as_ref().and_then(|data| data.get(i * components + component).copied()).unwrap_or(0.0).to_bits()
+        baked.rows[map].as_ref().and_then(|data| data.get(i * components + component)).unwrap_or(0.0).to_bits()
     };
     indices.into_par_iter().map(|i| [row(0, i, 0), row(1, i, 0), row(1, i, 1), row(1, i, 2)]).collect_into_vec(texels);
 }

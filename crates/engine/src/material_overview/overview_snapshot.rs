@@ -119,6 +119,7 @@ impl OverviewSnapshot {
             block_scales: scales,
             preview: None,
             images: &self.images,
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: self.mesh.bounds(),
         };
         f(&inputs, &gbuf)

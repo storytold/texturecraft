@@ -217,6 +217,9 @@ pub struct Prefs {
     /// app's default cache directory. Large temporary files (cooked material maps, MaterialCraft
     /// hand-offs) go to its `work` folder.
     pub local_cache_directory: String,
+    /// Percent of the machine's RAM graph renders running at once may take (imports, composites, exports; 1 to
+    /// 100): a render waits while the others leave no room for its estimated peak.
+    pub render_ram_percent: u8,
 }
 
 /// The orbit speed the built-in navigation runs at.
@@ -259,6 +262,7 @@ impl Default for Prefs {
             save_preprocessed_scene_files: true,
             live_preview_baking: true,
             local_cache_directory: String::new(),
+            render_ram_percent: texturecraft_engine::compose::graphs::budget::DEFAULT_PERCENT,
         }
     }
 }
@@ -280,6 +284,13 @@ impl Prefs {
         texturecraft_engine::bake::set_gpu_raytracing(self.gpu_raytracing);
         texturecraft_engine::history_limit::set_history_steps(self.undo_history_steps);
         texturecraft_engine::compose::cache_budget::set_cache_limits(self.cache_budget_mib, self.save_ram_percent);
+    }
+
+    /// Set the graph memory budget at startup or when its preference changes.
+    pub fn apply_graph_budget(&self) {
+        use texturecraft_engine::compose::graphs::budget;
+
+        budget::set_limit(Some(budget::limit_for_percent(self.render_ram_percent)));
     }
 
     /// Size the shared worker pool to `work_threads` (0 keeps one thread per logical CPU). Only

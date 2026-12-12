@@ -71,14 +71,13 @@ pub(crate) fn use_images(session: &mut Session, command: &str, texture_set: usiz
 
     let entry = session.doc.baked.entry(texture_set).or_default();
     entry.resolution = width;
-    entry.maps.insert(map, Arc::new(data));
+    entry.maps.insert(map, Arc::new(data.into()));
 
     let set = session.doc.project.texture_set_mut(texture_set)?;
     set.baked.insert(map);
 
     // Imported pixels have no bake provenance
     set.bake_sources.remove(&map);
-
     Ok(width)
 }
 

@@ -123,6 +123,9 @@ pub enum ChannelKind {
     Scalar,
     /// A signed scalar (height).
     Signed,
+    /// Linear three-component data (user channels): composited, displayed and exported as stored,
+    /// with no color encoding.
+    Data,
 }
 
 impl Channel {
@@ -204,6 +207,20 @@ impl Channel {
     /// How many channels, from the start of [`Channel::ALL`], our shader reads
     pub const SHADED_COUNT: usize = 21;
 
+    /// The user channels, in order (`user0` … `user7`).
+    pub const USER: [Channel; 8] =
+        [Channel::User0, Channel::User1, Channel::User2, Channel::User3, Channel::User4, Channel::User5, Channel::User6, Channel::User7];
+
+    /// User channel `n` (0..8).
+    pub fn user(n: usize) -> Option<Channel> {
+        Channel::USER.get(n).copied()
+    }
+
+    /// The number of a user channel (`None` for the others).
+    pub fn user_index(self) -> Option<usize> {
+        Channel::USER.iter().position(|c| *c == self)
+    }
+
     /// The extra shading lobes (clear coat, sheen, anisotropy, subsurface scattering,
     /// transmission). Their defaults switch the lobes off, so a set without them shades exactly
     /// as before.
@@ -239,10 +256,10 @@ impl Channel {
         }
     }
 
-    /// Value components (without coverage): 3 for colors and normals, 1 for scalars.
+    /// Value components (without coverage): 3 for colors, normals and user data, 1 for scalars.
     pub fn components(self) -> usize {
         match self.kind() {
-            ChannelKind::Color | ChannelKind::NormalMap => 3,
+            ChannelKind::Color | ChannelKind::NormalMap | ChannelKind::Data => 3,
             ChannelKind::Scalar | ChannelKind::Signed => 1,
         }
     }
@@ -596,6 +613,7 @@ impl ChannelFormat {
             ChannelKind::NormalMap => ChannelFormat::Rgb16F,
             ChannelKind::Scalar => ChannelFormat::L8,
             ChannelKind::Signed => ChannelFormat::L16F,
+            ChannelKind::Data => ChannelFormat::Rgb8,
         }
     }
 
@@ -708,6 +726,24 @@ mod tests {
         assert!(Channel::LOBES.iter().chain(&Channel::DEFAULT_SET).all(|c| c.is_shaded()));
         assert_eq!(Channel::parse("User31"), Some(Channel::User31));
         assert_eq!(Channel::parse("thin-film weight"), Some(Channel::ThinFilmWeight));
+    }
+
+    #[test]
+    fn user_channels_are_grey_scalars_starting_at_zero() {
+        assert_eq!(Channel::USER.len(), 8);
+        for (n, c) in Channel::USER.into_iter().enumerate() {
+            assert_eq!((Channel::user(n), c.user_index()), (Some(c), Some(n)));
+            assert_eq!(c.id(), format!("user{n}"));
+            assert_eq!((c.kind(), c.components(), c.default_value()), (ChannelKind::Scalar, 1, [0.0; 3]));
+            assert!(Channel::ALL.contains(&c) && !c.is_shaded());
+        }
+        assert_eq!((Channel::user(8), Channel::BaseColor.user_index()), (None, None));
+        assert_eq!(Channel::parse("User 3"), Some(Channel::User3));
+        assert_eq!(ChannelFormat::default_for(Channel::User0), ChannelFormat::L8);
+        // old files never name them; new ones round-trip as plain strings (also as map keys)
+        let json = serde_json::to_string(&std::collections::BTreeMap::from([(Channel::User5, 1)])).unwrap();
+        assert_eq!(json, r#"{"User5":1}"#);
+        assert_eq!(serde_json::from_str::<Channel>(r#""User5""#).unwrap(), Channel::User5);
     }
 
     #[test]

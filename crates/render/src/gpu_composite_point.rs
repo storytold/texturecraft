@@ -281,7 +281,7 @@ mod tests {
         }
         project.texture_sets.push(set);
         let below = |channel: Channel| match channel.kind() {
-            ChannelKind::Color => [0.47, 0.3, 0.58],
+            ChannelKind::Color | ChannelKind::Data => [0.47, 0.3, 0.58],
             ChannelKind::Scalar => [0.41; 3],
             ChannelKind::Signed => [-0.34; 3],
             ChannelKind::NormalMap => [0.37, 0.68, 0.89],
@@ -317,7 +317,9 @@ mod tests {
                 let alpha = to_u16(coverage);
                 for &channel in channels {
                     let texel = match channel.kind() {
-                        ChannelKind::Color => vec![premultiplied(across), premultiplied(0.15 + 0.7 * down), premultiplied(0.9 - 0.6 * across), alpha],
+                        ChannelKind::Color | ChannelKind::Data => {
+                            vec![premultiplied(across), premultiplied(0.15 + 0.7 * down), premultiplied(0.9 - 0.6 * across), alpha]
+                        }
                         ChannelKind::Scalar => vec![premultiplied(0.05 + 0.6 * across + 0.3 * down), alpha],
                         ChannelKind::Signed => vec![to_u16_signed((-0.8 + 1.2 * across + 0.4 * down) * coverage), alpha],
                         ChannelKind::NormalMap => vec![premultiplied(0.35 + 0.3 * across), premultiplied(0.35 + 0.3 * down), premultiplied(0.92), alpha],

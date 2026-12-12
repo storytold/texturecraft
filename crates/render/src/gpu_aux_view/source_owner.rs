@@ -1,11 +1,11 @@
 use std::sync::Weak;
 
-use texturecraft_compose::ImageRes;
+use texturecraft_compose::{ImageRes, Texels};
 
 /// Who owns uploaded aux view texels: a weak reference keeps the address from being reused while
 /// the entry lives
 pub(super) enum SourceOwner {
-    Map(Weak<Vec<f32>>),
+    Map(Weak<Texels>),
     Image(Weak<ImageRes>),
 }
 

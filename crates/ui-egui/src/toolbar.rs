@@ -8,7 +8,7 @@ use texturecraft_engine::Tool;
 use crate::TextureCraftApp;
 use crate::drawn_icon::DrawnIcon;
 use crate::frame_gizmo::warp_toolbar::{self, WarpTarget};
-use crate::i18n::{n_, tr};
+use crate::i18n::{n_, tr, trf};
 use crate::keymap::{shortcut_of, tip};
 use crate::state::{Mode, ViewLayout};
 use crate::theme::{GUTTER, Tokens, card};
@@ -576,6 +576,8 @@ pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     const PROGRESS_WIDTH_PT: f32 = 160.0;
     const PROGRESS_HEIGHT_PT: f32 = 10.0;
     const PROGRESS_TEXT_SIZE_PT: f32 = 10.0;
+    // wide enough for the graph name and node count of a resize
+    const RESIZE_PROGRESS_WIDTH_PT: f32 = 185.0;
 
     let tk = Tokens::get(ui.ctx());
     egui::Panel::bottom("status_bar")
@@ -614,9 +616,28 @@ pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                     if ui.small_button(tr("Cancel")).clicked() {
                         app.cancel_bake();
                     }
-                } else if let Some(job) = &app.resize {
-                    let bar = egui::ProgressBar::new(job.progress.fraction()).desired_width(PROGRESS_WIDTH_PT).desired_height(PROGRESS_HEIGHT_PT);
-                    ui.add(bar.animate(true).text(RichText::new(tr("Resizing textures")).size(PROGRESS_TEXT_SIZE_PT)));
+                } else if let Some(job) = app.resize.as_ref().filter(|job| !job.progress.is_cancelled() || app.queued_resize.is_some()) {
+                    use texturecraft_engine::ResizeStage;
+                    let (fraction, stage) = job.progress.status();
+                    let waiting = job.progress.is_cancelled();
+                    let label = if waiting {
+                        tr("Waiting for the previous resize").to_owned()
+                    } else {
+                        match stage {
+                            ResizeStage::Paint => tr("Resizing textures").to_owned(),
+                            ResizeStage::Graphs(Some((graph, done, total))) => {
+                                trf("{graph} ({done}/{total} nodes)", &[("graph", &graph), ("done", &done), ("total", &total)])
+                            }
+                            ResizeStage::Graphs(None) => tr("Preparing material graphs").to_owned(),
+                            ResizeStage::Display | ResizeStage::Ready => tr("Computing the view").to_owned(),
+                        }
+                    };
+                    let bar =
+                        egui::ProgressBar::new(if waiting { 0.0 } else { fraction }).desired_width(RESIZE_PROGRESS_WIDTH_PT).desired_height(PROGRESS_HEIGHT_PT);
+                    ui.add(bar.animate(true).text(RichText::new(label).size(PROGRESS_TEXT_SIZE_PT)));
+                    if ui.small_button(tr("Cancel")).clicked() {
+                        app.cancel_resize();
+                    }
                 } else if app.gpu.as_ref().is_some_and(|gpu| gpu.cpu_padding_pending()) {
                     ui.add(egui::Spinner::new().size(10.0));
                     ui.label(RichText::new(tr("CPU preparing UV padding")).size(11.0));

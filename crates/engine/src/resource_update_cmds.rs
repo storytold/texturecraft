@@ -183,7 +183,7 @@ impl Session {
         let Some(current) = self.doc.baked.get(&texture_set).and_then(|baked| baked.maps.get(&map)) else { return false };
         let Some(images) = self.mesh_map_images(texture_set, map) else { return false };
 
-        crate::mesh_map_sampler::MeshMapSampler::new(self, "resource.update", texture_set, map, &images).is_ok_and(|sampler| sampler.matches(current))
+        crate::mesh_map_sampler::MeshMapSampler::new(self, "resource.update", texture_set, map, &images).is_ok_and(|sampler| sampler.matches(&current.to_f32()))
     }
 }
 

@@ -5,9 +5,11 @@ use super::{GpuBrushStroke, LiveBrush, LiveBrushTarget, PaintTarget};
 #[cfg(not(target_arch = "wasm32"))]
 use texturecraft_engine::compose::StackKey;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::GRAPH_OUTPUT_PENDING;
 use super::{
-    Arc, AtomicBool, CompositeKey, CompositeProgram, CompositeRegion, CompositeSubmission, GPU_COMPOSITE_REFUSED, LayerId, LitEnvironment, NO_COVERED_TEXELS,
-    Ordering, Session, n_, view_project,
+    Arc, AtomicBool, CompositeGraphs, CompositeKey, CompositeProgram, CompositeRegion, CompositeSubmission, GPU_COMPOSITE_REFUSED, LayerId, LitEnvironment,
+    NO_COVERED_TEXELS, Ordering, Session, n_, view_project,
 };
 
 mod composite_availability;
@@ -25,6 +27,59 @@ use gpu_below::GpuBelow;
 mod lower_boundary;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use lower_boundary::LowerBoundary;
+
+/// The graph inputs of an imported texture set, prepared on a worker before the GPU program can read them.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct GraphPreparation {
+    key: CompositeKey,
+    cancel: texturecraft_engine::compose::graphs::Cancel,
+    worker: std::thread::JoinHandle<texturecraft_engine::compose::GraphStore>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl GraphPreparation {
+    fn start(session: &Session, ts: usize, key: CompositeKey) -> Result<Self, &'static str> {
+        use texturecraft_engine::compose::{Inputs, graphs::Cancel};
+
+        let cancel = Cancel::new();
+        let graphs = session.doc.graphs.for_resize(cancel.clone(), ts);
+        let project = session.doc.project.clone();
+        let gbuf = Arc::clone(session.caches[ts].gbuf());
+        let mesh = session.mesh.clone();
+        let pixels = session.doc.pixels.clone();
+        let baked = session.doc.baked.get(&ts).cloned().unwrap_or_default();
+        let images = session.images.clone();
+        let warm_saved_uses = !session.modified;
+        let worker = std::thread::Builder::new()
+            .name("viewport graph preparation".to_owned())
+            .spawn(move || {
+                if let Some(set) = project.texture_sets.get(ts) {
+                    let inputs = Inputs {
+                        project: &project,
+                        ts,
+                        mesh: &mesh,
+                        gbuf: &gbuf,
+                        pixels: &pixels,
+                        baked: &baked,
+                        block_scales: set.block_scales(),
+                        preview: None,
+                        images: &images,
+                        graphs: &graphs,
+                        bounds: mesh.bounds(),
+                    };
+                    if warm_saved_uses {
+                        graphs.warm_saved_uses(ts);
+                    }
+                    if !warm_saved_uses || CompositeProgram::try_compile_saved_inputs(&inputs, None).is_err() {
+                        texturecraft_engine::compose::eval::prepare_texture_set_graphs(&inputs);
+                    }
+                }
+                graphs
+            })
+            .map_err(|_| n_("Could not start graph preparation."))?;
+        Ok(Self { key, cancel, worker })
+    }
+}
 
 #[derive(Default)]
 pub(super) struct SetCompositor {
@@ -54,6 +109,9 @@ pub(super) struct SetCompositor {
     pub(super) missed: Arc<AtomicBool>,
     /// Whether the renderer has drawn the current hybrid material.
     pub(super) underlay_drawn: Option<Arc<AtomicBool>>,
+    pub(super) graph_key: Option<CompositeKey>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) graph_job: Option<GraphPreparation>,
     /// The padding texels past UV seams the current program continues, None while it pads from island edges
     seam_crossings: Option<Weak<Vec<(u32, u32)>>>,
     /// The current program pads nothing because the set's padding map failed to build
@@ -103,7 +161,15 @@ impl SetCompositor {
     pub(super) fn reset_display(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         let below = self.gpu_below.take();
+        let graph_key = self.graph_key.take();
+        #[cfg(not(target_arch = "wasm32"))]
+        let graph_job = self.graph_job.take();
         *self = Self::default();
+        self.graph_key = graph_key;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.graph_job = graph_job;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.gpu_below = below;
@@ -125,6 +191,37 @@ impl SetCompositor {
 
     pub(super) fn uses_gpu(&self) -> bool {
         self.current.is_some() && !self.failed.load(Ordering::Acquire)
+    }
+
+    pub(super) fn graph_pending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.graph_job.is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_graphs(&mut self, session: &Session, ts: usize, key: CompositeKey) -> Result<bool, &'static str> {
+        let Some(job) = &self.graph_job else { return Ok(false) };
+        if job.key != key {
+            job.cancel.cancel();
+        }
+        if !job.worker.is_finished() {
+            return Ok(true);
+        }
+        let Some(job) = self.graph_job.take() else { return Ok(false) };
+        let result = job.worker.join().map_err(|_| n_("Graph preparation stopped unexpectedly."))?;
+        if job.key == key {
+            session.doc.graphs.accept_resize(&result, ts);
+            self.graph_key = Some(key);
+            // A recomputed graph may change even pixels far outside a brush dab.
+            self.stroke = None;
+        }
+        Ok(false)
     }
 
     /// Stop keeping material under the paint layer when GPU compositing is refused.
@@ -198,6 +295,7 @@ impl SetCompositor {
 
         let cache = session.caches.get(ts).ok_or(n_("The texture set is missing."))?;
         let key = CompositeKey { mesh: session.mesh_id, revision: cache.material_revision, size: cache.size, shift };
+        let graph_key = CompositeKey { shift: 0, ..key };
         #[cfg(not(target_arch = "wasm32"))]
         if self
             .gpu_below
@@ -212,6 +310,10 @@ impl SetCompositor {
             self.stroke = None;
         }
         if !availability.reason.is_empty() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(job) = self.graph_job.take() {
+                job.cancel.cancel();
+            }
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.underlay = None;
@@ -228,6 +330,11 @@ impl SetCompositor {
         if self.failed_key == Some(key) {
             self.drop_underlay();
             return Err(GPU_COMPOSITE_REFUSED);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.poll_graphs(session, ts, graph_key)? {
+            return Ok(None);
         }
 
         // Until the dense map is built the display pads from island edges, then draws again across seams
@@ -452,16 +559,31 @@ impl SetCompositor {
             stack.clear();
             stack.push(layer);
         }
+        let empty = Default::default();
+        let baked = session.doc.baked.get(&ts).unwrap_or(&empty);
+        let mut graphs = CompositeGraphs::new(&session.doc.graphs, baked, &session.images, cache.size).resident_only();
+        if self.graph_key.is_some_and(|previous| previous != graph_key && previous.mesh == graph_key.mesh && previous.size == graph_key.size) {
+            graphs = graphs.without_stack_results();
+        }
+        if !session.modified && self.graph_key.is_none_or(|previous| previous == graph_key) {
+            graphs = graphs.saved_snapshot();
+        }
+        let graphs = Some(graphs);
         let program = match mask {
-            Some(owner) => CompositeProgram::try_compile_mask_preview(&project, pixels, ts, owner, region, brush.clone()),
+            Some(owner) => CompositeProgram::try_compile_mask_preview_with_graphs(&project, pixels, ts, owner, region, brush.clone(), graphs),
             None => match rejected.filter(|_| stroke.is_none() || can_try_underlay) {
                 Some(reason) => Err(reason),
-                None => CompositeProgram::try_compile_with_brush(&project, pixels, ts, region, brush.clone()),
+                None => CompositeProgram::try_compile_with_graphs(&project, pixels, ts, region, brush.clone(), graphs),
             },
         };
         #[cfg(not(target_arch = "wasm32"))]
         let mut below_dirty = None;
         let mut program = match program {
+            #[cfg(not(target_arch = "wasm32"))]
+            Err(GRAPH_OUTPUT_PENDING) if self.graph_key != Some(graph_key) => {
+                self.graph_job = Some(GraphPreparation::start(session, ts, graph_key)?);
+                return Ok(None);
+            }
             Ok(program) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -483,7 +605,7 @@ impl SetCompositor {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some((layer, first)) = underlay_layer {
-                    let Ok(mut suffix) = CompositeProgram::try_compile_above(&project, pixels, ts, first, region, brush.clone()) else {
+                    let Ok(mut suffix) = CompositeProgram::try_compile_above_with_graphs(&project, pixels, ts, first, region, brush.clone(), graphs) else {
                         self.underlay = None;
                         return Err(reason);
                     };
@@ -507,7 +629,7 @@ impl SetCompositor {
         if let Some(padding) = &padding {
             program.set_coverage(padding.clone(), texturecraft_engine::session::DISPLAY_PADDING);
         }
-        if let Err(reason) = program.set_surface_inputs(&session.mesh, &cache.gbuf, session.doc.baked.get(&ts)) {
+        if let Err(reason) = program.set_surface_inputs(&session.mesh, cache.gbuf(), session.doc.baked.get(&ts)) {
             if stroke_id.is_none() {
                 self.rejected = Some((key, reason));
             }
@@ -522,7 +644,8 @@ impl SetCompositor {
         #[cfg(not(target_arch = "wasm32"))]
         if program.has_material_below()
             && let Some(cache_below) = &self.gpu_below
-            && let Ok(mut suffix) = CompositeProgram::try_compile_above(&project, pixels, ts, cache_below.boundary.first, below_dirty, brush)
+            && let Ok(mut suffix) =
+                CompositeProgram::try_compile_above_with_graphs(&project, pixels, ts, cache_below.boundary.first, below_dirty, brush, graphs)
         {
             if let Some(padding) = padding {
                 suffix.set_coverage(padding, texturecraft_engine::session::DISPLAY_PADDING);
@@ -560,11 +683,21 @@ impl SetCompositor {
             self.redraw = Some(FullRedraw { selection: session.selected_layer(), program: program.clone(), job: Arc::default() });
         }
         self.current = Some(key);
+        self.graph_key = Some(graph_key);
         self.stroke = stroke_id;
         self.seam_crossings = seam_crossings.as_ref().map(Arc::downgrade);
         self.unpadded = unpadded;
         self.pending = Arc::default();
         Ok(Some(program))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for SetCompositor {
+    fn drop(&mut self) {
+        if let Some(job) = &self.graph_job {
+            job.cancel.cancel();
+        }
     }
 }
 

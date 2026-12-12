@@ -49,6 +49,7 @@ impl Scene {
             block_scales: project.texture_sets[0].block_scales(),
             preview: None,
             images: &self.images,
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: self.mesh.bounds(),
         }
     }

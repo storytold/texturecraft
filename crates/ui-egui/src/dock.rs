@@ -817,7 +817,7 @@ fn content_glyph(p: &egui::Painter, tk: &Tokens, thumb: Rect, layer: &Layer) {
             let c = match f.source(Channel::BaseColor) {
                 Source::Uniform(v) => v,
                 Source::Procedural { low, high, .. } => [(low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5, (low[2] + high[2]) * 0.5],
-                Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } => [0.5; 3],
+                Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } | Source::Graph(_) => [0.5; 3],
             };
             crate::thumbs::paint_sphere(p, thumb.center(), thumb.width() * 0.34, c);
         }
@@ -1189,7 +1189,7 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let ts = app.session.doc.project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
     let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
     for part in &parts {
-        let on = layer.geometry_mask.as_ref().is_none_or(|m| m.contains(part));
+        let on = layer.geometry_mask.as_ref().is_none_or(|m| m.includes_part(part));
         ui.label(RichText::new(format!("{} {part}", if on { ic::EYE } else { ic::EYE_SLASH })).color(if on { tk.text } else { tk.text_dim }));
     }
     if ui.add_enabled(layer.geometry_mask.is_some(), egui::Button::new(tr("Show on all parts"))).clicked() {
@@ -1207,11 +1207,13 @@ fn geometry_mask_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer) {
     }
 
     let lid = layer.id.0;
-    let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
+    let shown = layer.geometry_mask.as_ref().and_then(|m| m.parts()).unwrap_or(parts.as_slice());
+    // The mask holds one restriction: editing parts would replace a UV-tile one
+    let tiles_restricted = matches!(layer.geometry_mask, Some(texturecraft_engine::core::GeometryMask::UvTiles(_)));
     ui.menu_button(tr("Geometry mask"), |ui| {
         for part in &parts {
             let mut on = shown.contains(part);
-            if ui.checkbox(&mut on, part.as_str()).changed() {
+            if ui.add_enabled(!tiles_restricted, egui::Checkbox::new(&mut on, part.as_str())).changed() {
                 let next: Vec<&String> = parts.iter().filter(|q| if *q == part { on } else { shown.contains(q) }).collect();
                 let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
                 app.run("layer.set", json!({"layer": lid, "geometryMask": value}));
@@ -2203,7 +2205,7 @@ fn material_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
 
         let mut value = app.session.tool.values.get(&channel).copied().unwrap_or(channel.default_value());
         match channel.kind() {
-            ChannelKind::Color => {
+            ChannelKind::Color | ChannelKind::Data => {
                 ui.horizontal(|ui| {
                     ui.label(tr(channel.label()));
                     if color_swatch(ui, &format!("tool_{}", channel.id()), &mut value, ui.available_width() - TOOL_SWATCH_RIGHT_MARGIN) {
@@ -2517,6 +2519,7 @@ fn projection_transform(ui: &mut Ui, projection: &Projection, salt: &str, edit: 
         | Projection::Cylindrical { uv, .. }
         | Projection::Warp { uv, .. } => (uv.tiling, uv.rotation, uv.offset, "uvOffset"),
         Projection::UvTile => return,
+        Projection::Placed(_) => return,
     };
 
     let lock_id = ui.make_persistent_id(("fill_tiling_lock", salt));
@@ -2546,7 +2549,7 @@ fn projection_transform(ui: &mut Ui, projection: &Projection, salt: &str, edit: 
             }
         }
         Projection::Spherical { scale, .. } | Projection::Cylindrical { scale, .. } => world_scale(ui, *scale, edit),
-        Projection::Uv { .. } | Projection::UvTile | Projection::Warp { .. } => {}
+        Projection::Uv { .. } | Projection::UvTile | Projection::Warp { .. } | Projection::Placed(_) => {}
     }
 }
 
@@ -2600,6 +2603,7 @@ fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effe
                 Source::Uniform(_) => tr("Uniform value").to_string(),
                 Source::Procedural { pattern, .. } => tr(pattern.kind.label()).to_string(),
                 Source::Image { name, .. } => trf("Image: {name}", &[("name", name)]),
+                Source::Graph(graph) => trf("Graph: {name}", &[("name", &graph.name)]),
                 Source::ImageTiles { tiles, .. } => {
                     let first = tiles.values().next().cloned().unwrap_or_default();
                     trf("Image: {name}", &[("name", &first)])
@@ -2619,9 +2623,9 @@ fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effe
             crate::placed_fill_slot::paint(ui, rect, (highlighted, source_response.has_focus()), (tr("Grayscale"), &name));
             let current = crate::fill_material_panel::source_choice(&app.session, source);
             let tabs = || crate::fill_material_panel::source_tabs(&app.session, &anchors, Color32::from_gray(204), false);
-            let picked = crate::resource_picker::show(&source_response, popup, &mut app.thumbs, Some(&current), current != SourceChoice::Uniform, tabs);
+            let picked = crate::resource_picker::show(&source_response, popup, &mut app.thumbs, current.as_ref(), current != Some(SourceChoice::Uniform), tabs);
             let anchor_channel = if let Source::Anchor { channel, .. } = source { *channel } else { Channel::Height };
-            let params = match picked.filter(|choice| crate::fill_material_panel::replaces_source(source, &current, choice)) {
+            let params = match picked.filter(|choice| crate::fill_material_panel::replaces_source(source, current.as_ref(), choice)) {
                 Some(SourceChoice::Procedural(kind)) => Some(json!({"effect": id, "procedural": kind.label()})),
                 Some(SourceChoice::Image(image)) => Some(json!({"effect": id, "image": image})),
                 Some(SourceChoice::Uniform) => Some(json!({"effect": id, "value": 1.0})),
@@ -2670,6 +2674,7 @@ fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effe
                     let target = crate::pattern_target::PatternTarget { command: "effect.set", base: json!({"effect": id}), salt: format!("mask_fill_{id}") };
                     crate::pattern_panel::pattern_properties(app, ui, &target, pattern);
                 }
+                Source::Graph(graph) => crate::graph_params::show(app, ui, &json!({"effect": id}), graph),
             }
             if anchors.is_empty() {
                 ui.label(RichText::new(tr("Add an anchor point to a layer below to use its stack as a mask.")).color(tokens.text_dim));
@@ -2735,6 +2740,10 @@ fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effe
                 hardness: *hardness,
             };
             crate::compare_properties::compare_properties(app, ui, layer, effect_id, settings);
+        }
+        EffectKind::Graph { graph, .. } => crate::graph_params::show(app, ui, &json!({"effect": id}), graph),
+        other => {
+            ui.label(RichText::new(tr(other.name())).color(tokens.text_dim));
         }
     }
 }

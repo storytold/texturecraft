@@ -1,9 +1,9 @@
-use super::{Arc, IdBake, ROWS, Weak, input_texture, write_input};
+use super::{Arc, IdBake, ROWS, Texels, Weak, input_texture, write_input};
 use crate::gpu_memory::upload_budget::{UploadBudget, begin_band};
 
 pub(super) struct IdBakeCache {
     pub(super) size: [u32; 2],
-    pub(super) data: Weak<Vec<f32>>,
+    pub(super) data: Weak<Texels>,
     pub(super) view: wgpu::TextureView,
     /// Bytes of its texture, counted against the memory budget
     pub(super) bytes: u64,
@@ -31,11 +31,16 @@ impl IdBakeCache {
         let word_count = width as usize * height as usize * 3;
         let mut tail_row = Vec::new();
         let mut pending = 0;
-        for (band, source) in id_bake.data[..word_count].chunks(row_words * ROWS as usize).enumerate() {
+        let mut remaining = word_count;
+        let mut band = 0;
+        id_bake.data.try_for_chunks(row_words * ROWS as usize, |source| {
+            let source = &source[..source.len().min(remaining)];
+            remaining -= source.len();
             let rows = source.len() / row_words;
             let bytes = source.len().div_ceil(row_words) * row_words * size_of::<f32>();
             begin_band(device, queue, budget, &mut pending, bytes as u64, preview)?;
-            let top = band as u32 * ROWS;
+            let top = band * ROWS;
+            band += 1;
             let (full, tail) = source.split_at(rows * row_words);
             if rows > 0 {
                 let full: &[[f32; 4]] = bytemuck::cast_slice(full);
@@ -47,7 +52,8 @@ impl IdBakeCache {
                 let padded: &[[f32; 4]] = bytemuck::cast_slice(&tail_row);
                 write_input(queue, &texture, (width, 1), (top + rows as u32, 0), padded);
             }
-        }
+            Ok::<_, String>(())
+        })?;
         let view = texture.create_view(&Default::default());
         Ok(Self { size: id_bake.size, data: Arc::downgrade(&id_bake.data), view, bytes })
     }

@@ -58,6 +58,8 @@ impl ReplayPainter {
                             backface_culling: paint.settings.backface_culling,
                             angle_fade: paint.settings.angle_fade,
                             shape,
+                            facing: texturecraft_paint::Facing::Front,
+                            reach: texturecraft_paint::Reach::Plane,
                         };
                         for dab in dabs {
                             if cancelled() {

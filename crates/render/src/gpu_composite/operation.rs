@@ -22,5 +22,6 @@ pub(super) struct Operation {
     // Geometry row and height operation precede the float-encoded mask contrast and offset
     pub(super) constraints: [u32; 4],
     // Package words encode the side-table offset and projection, filter and UV-tile flags
+    // A graph image uses x as its prefilter flag instead of an offset.
     pub(super) ext: [u32; 4],
 }

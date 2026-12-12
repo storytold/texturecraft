@@ -9,7 +9,7 @@ pub(in super::super) struct GroupPlan {
 }
 
 impl GroupPlan {
-    pub(in super::super) fn finish(&mut self, operations: &[Operation]) {
+    pub(in super::super) fn finish(&mut self, operations: &[Operation], measured_blend: bool) {
         if self.depth == 0 {
             return;
         }
@@ -22,12 +22,13 @@ impl GroupPlan {
             }
         }
 
-        // One word for the mask, then compact snapshots of the channels that can change
+        // One word for the mask, then compact snapshots of the channels that can change.
+        // Measured rules also preserve coverage for every saved channel.
         self.words_per_level = 1 + Channel::ALL
             .iter()
             .take(Channel::SHADED_COUNT)
             .filter(|&&channel| self.channels & (1 << channel_slot(channel)) != 0)
-            .map(|channel| channel.components() as u32)
+            .map(|channel| channel.components() as u32 + u32::from(measured_blend))
             .sum::<u32>();
     }
 

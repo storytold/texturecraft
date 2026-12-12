@@ -6,7 +6,8 @@ use texturecraft_geom::glam::{Mat3, Quat, Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, surface_at};
 use texturecraft_texel::noise::pcg3d;
 
-use crate::brush::{Alignment, BrushSettings};
+use crate::brush::{Alignment, BrushSettings, pressure_scale};
+use crate::jitter::{Jittered, SeededJitter, StrokeRandom};
 use crate::stamp_source::StampSource;
 
 /// Scene access for picking.
@@ -121,6 +122,10 @@ pub struct Stroke {
     lazy: Option<Vec2>,
     count: u32,
     last_direction: Option<Vec3>,
+    /// Jitter drawn from the stroke's seed ([`Stroke::seeded`]); `None`: each stamp hashes its index.
+    random: Option<StrokeRandom>,
+    /// Seeded jitter: the step after the last stamp, which follows the size that stamp got.
+    last_step: Option<f32>,
     /// Every stamp emitted so far (for replay, inspect and tests).
     pub stamps: Vec<Stamp>,
 }
@@ -128,8 +133,18 @@ pub struct Stroke {
 /// Distances along a segment of length `len` at which stamps sit: `first`, then every `step`, up to
 /// the end. Every stamp of a long segment is yielded; the walk only ends early where a step no
 /// longer moves the distance (far beyond any mesh) and could never reach the end.
-fn stamp_distances(first: f32, len: f32, step: f32) -> impl Iterator<Item = f32> {
-    std::iter::successors(Some(first), move |distance| Some(distance + step).filter(|next| next > distance)).take_while(move |distance| *distance <= len)
+fn walk_stamp_distances(first: f32, len: f32, step: f32, mut stamp: impl FnMut(f32) -> f32) -> f32 {
+    let mut last_stamp = first - step;
+    let mut distance = first;
+    while distance <= len {
+        last_stamp = distance;
+        let next = distance + stamp(distance);
+        if next <= distance {
+            break;
+        }
+        distance = next;
+    }
+    last_stamp
 }
 
 fn rand01(n: u32, k: u32) -> f32 {
@@ -150,8 +165,20 @@ impl Stroke {
             lazy: None,
             count: 0,
             last_direction: None,
+            random: None,
+            last_step: None,
             stamps: Vec::new(),
         }
+    }
+
+    /// This stroke with its jitter drawn from `jitter`'s seed: the same seed lays the same jitter, stamp for stamp
+    /// ([`crate::jitter`]). The ranges keep their meaning, with these differences from the default: flow falls by up
+    /// to `jitter_flow` evenly; position jitter moves the stamp across the stroke or along the view's axes on the
+    /// surface (not along the turned tip's), by `jitter_position` radii times an even or normal draw; and the step
+    /// to the next stamp follows the size the stamp got.
+    pub fn seeded(mut self, jitter: SeededJitter) -> Stroke {
+        self.random = Some(StrokeRandom::new(jitter));
+        self
     }
 
     /// Feed a pointer position (pixels) with pen pressure (1 for a mouse). Returns new stamps.
@@ -196,7 +223,7 @@ impl Stroke {
         let half_chord = self.last.map_or(0.0, |last| last.pos.distance(hit.pos) * 0.5);
         let snap_reach = (radius * 2.0).max(half_chord + radius);
         let mut stamps = Vec::new();
-        self.advance(ctx, hit, radius, &mut stamps, |point| nearest_surface_filtered(ctx.mesh, ctx.bvh, point, snap_reach, &|_| true), true);
+        self.advance(ctx, hit, (radius, pressure), &mut stamps, |point| nearest_surface_filtered(ctx.mesh, ctx.bvh, point, snap_reach, &|_| true), true);
         self.finish(stamps)
     }
 
@@ -261,7 +288,7 @@ impl Stroke {
         self.advance(
             ctx,
             hit,
-            radius,
+            (radius, pressure),
             stamps,
             |point| to_screen(ctx, point).and_then(|screen| pick(ctx, screen)).filter(|hit| hit.pos.distance(point) < radius * SNAP_RADIUS_MULTIPLIER),
             false,
@@ -270,12 +297,22 @@ impl Stroke {
 
     /// Stamp every spacing step from the last hit to `hit`, each snapped to the surface by
     /// `snap`. Hidden runs orient camera-aligned stamps toward the sampled surface.
-    fn advance(&mut self, ctx: &PickCtx, hit: SurfaceHit, radius: f32, out: &mut Vec<Stamp>, snap: impl Fn(Vec3) -> Option<SurfaceHit>, hidden: bool) {
+    fn advance(
+        &mut self,
+        ctx: &PickCtx,
+        hit: SurfaceHit,
+        (radius, pressure): (f32, f32),
+        out: &mut Vec<Stamp>,
+        snap: impl Fn(Vec3) -> Option<SurfaceHit>,
+        hidden: bool,
+    ) {
         const MIN_STEP_WORLD: f32 = 1e-6;
         const MIN_MOVEMENT_WORLD: f32 = 1e-9;
 
         let Some(last) = self.last else {
-            out.push(self.stamp(ctx, &hit, radius, hidden));
+            let stamp = self.stamp(ctx, &hit, radius, pressure, hidden);
+            self.after(&stamp);
+            out.push(stamp);
             self.last = Some(hit);
             self.distance_since_stamp = 0.0;
             return;
@@ -286,8 +323,7 @@ impl Stroke {
         if length < MIN_MOVEMENT_WORLD {
             return;
         }
-
-        let step = (self.settings.spacing * 2.0 * radius).max(MIN_STEP_WORLD);
+        let step = self.last_step.unwrap_or_else(|| (self.settings.spacing * 2.0 * radius).max(MIN_STEP_WORLD));
         self.last_direction = Some(segment / length);
 
         // A walk that ended early can carry more than one step of distance into the next segment
@@ -296,24 +332,43 @@ impl Stroke {
             first = first.rem_euclid(step);
         }
 
-        let mut last_stamp = first - step;
-        for offset in stamp_distances(first, length, step) {
+        let last_stamp = walk_stamp_distances(first, length, step, |offset| {
             let point = last.pos + segment * (offset / length);
             let surface = snap(point).unwrap_or(SurfaceHit { pos: point, ..hit });
-            out.push(self.stamp(ctx, &surface, radius, hidden));
-            last_stamp = offset;
-        }
+            let stamp = self.stamp(ctx, &surface, radius, pressure, hidden);
+            let next_step = self.after(&stamp).unwrap_or(step);
+            out.push(stamp);
+            next_step
+        });
 
         self.distance_since_stamp = length - last_stamp;
         self.last = Some(hit);
     }
 
+    /// Seeded jitter: the step to the next stamp follows the size `stamp` got (`None` without seeded jitter).
+    fn after(&mut self, stamp: &Stamp) -> Option<f32> {
+        self.random.as_ref()?;
+        let step = (self.settings.spacing * 2.0 * stamp.radius).max(1e-6);
+        self.last_step = Some(step);
+        Some(step)
+    }
+
     /// The next stamp at `hit`: oriented to the surface or the camera, then jittered
-    fn stamp(&mut self, ctx: &PickCtx, hit: &SurfaceHit, radius: f32, hidden: bool) -> Stamp {
+    fn stamp(&mut self, ctx: &PickCtx, hit: &SurfaceHit, radius: f32, pressure: f32, hidden: bool) -> Stamp {
         let settings = &self.settings;
         let seed = self.count;
         self.count = self.count.wrapping_add(1);
-        let jitter = |channel: u32, amount: f32| if amount > 0.0 { (rand01(seed, channel) * 2.0 - 1.0) * amount } else { 0.0 };
+        let jittered = Jittered {
+            size: settings.jitter_size > 0.0,
+            flow: settings.jitter_flow > 0.0,
+            rotation: settings.jitter_angle > 0.0,
+            position: settings.jitter_position > 0.0,
+        };
+        // Each jitter's number in 0..1: hashed from the stamp's index, or the stroke's seeded draw
+        let draw = self.random.as_mut().map(|r| (r.draw(jittered), r.jitter()));
+        let unit = |channel: u32, seeded: Option<f32>| seeded.unwrap_or_else(|| rand01(seed, channel));
+        let jitter = |channel: u32, amount: f32, seeded: Option<f32>| if amount > 0.0 { (unit(channel, seeded) * 2.0 - 1.0) * amount } else { 0.0 };
+        let (size_draw, angle_draw) = (draw.map(|(d, _)| d.size), draw.map(|(d, _)| d.rotation));
 
         // Frame: the normal, and an up direction from the camera or the stroke's path
         let forward = ctx.camera.forward();
@@ -332,13 +387,32 @@ impl Stroke {
         let unturned_tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
 
         // Jitter: angle, size, position and flow
-        let angle = (settings.angle + jitter(JITTER_ANGLE, settings.jitter_angle) * HALF_TURN_DEGREES).to_radians();
+        let angle = (settings.angle + jitter(JITTER_ANGLE, settings.jitter_angle, angle_draw) * HALF_TURN_DEGREES).to_radians();
         let turn = Quat::from_axis_angle(normal, angle);
         let tangent = turn * unturned_tangent;
         let bitangent = normal.cross(tangent);
-        let jittered_radius = radius * (1.0 + jitter(JITTER_SIZE, settings.jitter_size)).max(MIN_JITTERED_SIZE);
-        let offset = (tangent * jitter(JITTER_ACROSS, 1.0) + bitangent * jitter(JITTER_ALONG, 1.0)) * settings.jitter_position * radius;
-        let flow = (settings.flow * (1.0 - jitter(JITTER_FLOW, settings.jitter_flow).abs())).clamp(0.0, 1.0);
+        let jittered_radius = radius * (1.0 + jitter(JITTER_SIZE, settings.jitter_size, size_draw)).max(MIN_JITTERED_SIZE);
+        let (offset, flow_drop) = match draw {
+            None => (
+                (tangent * jitter(JITTER_ACROSS, 1.0, None) + bitangent * jitter(JITTER_ALONG, 1.0, None)) * settings.jitter_position * radius,
+                jitter(JITTER_FLOW, settings.jitter_flow, None).abs(),
+            ),
+            Some((d, how)) => {
+                // Across the stroke (up the view from its direction), or along the view's right and down at an angle drawn
+                // over half a turn, the distance's sign giving the rest
+                let view_right = ctx.camera.forward().cross(Vec3::Y);
+                let right = (view_right - normal * normal.dot(view_right)).try_normalize().unwrap_or(unturned_tangent);
+                let direction = if how.both_axes {
+                    let (sin, cos) = (std::f32::consts::PI * (d.direction - 0.5)).sin_cos();
+                    right * sin + right.cross(normal) * cos
+                } else {
+                    let along = self.last_direction.map(|dir| dir - normal * normal.dot(dir)).and_then(Vec3::try_normalize).unwrap_or(right);
+                    normal.cross(along)
+                };
+                (direction * d.distance * settings.jitter_position * jittered_radius, settings.jitter_flow * (1.0 - d.flow))
+            }
+        };
+        let flow = (settings.flow * pressure_scale(settings.min_flow, pressure) * (1.0 - flow_drop)).clamp(0.0, 1.0);
 
         Stamp {
             center: hit.pos + offset,
@@ -552,7 +626,11 @@ mod tests {
     fn a_long_segment_is_stamped_all_the_way_to_its_end() {
         let (len, step) = (10.0, 1e-4);
 
-        let distances: Vec<f32> = stamp_distances(step, len, step).collect();
+        let mut distances = Vec::new();
+        walk_stamp_distances(step, len, step, |distance| {
+            distances.push(distance);
+            step
+        });
 
         assert!(distances.len() > 20_000, "far more stamps than a per-segment bound would allow");
         assert!(len - distances.last().copied().unwrap_or(0.0) <= step * 2.0, "the last stamp sits at the end of the segment");
@@ -561,7 +639,12 @@ mod tests {
 
     #[test]
     fn a_step_too_small_to_move_the_distance_ends_the_walk() {
-        assert_eq!(stamp_distances(1e8, 1e9, 1e-6).count(), 1);
+        let mut count = 0;
+        walk_stamp_distances(1e8, 1e9, 1e-6, |_| {
+            count += 1;
+            1e-6
+        });
+        assert_eq!(count, 1);
     }
 
     #[test]
@@ -687,5 +770,40 @@ mod tests {
         st.symmetry = crate::brush::Symmetry { radial: 200, axis: 9, ..st.symmetry };
         let clean = st.sanitized().symmetry;
         assert_eq!((clean.radial, clean.axis), (32, 2));
+    }
+
+    #[test]
+    fn pen_pressure_lowers_the_flow_only_when_asked() {
+        let (m, b, c) = ctx_parts();
+        let ctx = PickCtx { mesh: &m, bvh: &b, camera: &c, viewport: Vec2::new(400.0, 400.0) };
+        let flow = |min_flow: f32, pressure: f32| {
+            let mut s = Stroke::new(&BrushSettings { min_flow, flow: 0.8, ..BrushSettings::default() }, &m);
+            s.add(&ctx, Vec2::new(200.0, 200.0), pressure)[0].flow
+        };
+        assert_eq!(flow(1.0, 0.0), 0.8, "by default pressure leaves the flow alone");
+        assert!((flow(0.25, 0.0) - 0.2).abs() < 1e-6);
+        assert!((flow(0.25, 0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(flow(0.25, 1.0), 0.8);
+    }
+
+    #[test]
+    fn seeded_jitter_repeats_per_seed_and_leaves_the_default_alone() {
+        let (m, b, c) = ctx_parts();
+        let ctx = PickCtx { mesh: &m, bvh: &b, camera: &c, viewport: Vec2::new(400.0, 400.0) };
+        let settings = BrushSettings { jitter_size: 0.5, jitter_angle: 0.3, jitter_flow: 0.4, jitter_position: 0.5, spacing: 0.2, ..BrushSettings::default() };
+        let run = |seed: Option<u32>| {
+            let mut s = Stroke::new(&settings, &m);
+            if let Some(seed) = seed {
+                s = s.seeded(SeededJitter { seed, both_axes: true, normal: false });
+            }
+            (0..=40).flat_map(|i| s.add(&ctx, Vec2::new(150.0 + i as f32 * 2.5, 200.0), 1.0)).collect::<Vec<Stamp>>()
+        };
+        assert_eq!(run(Some(3)), run(Some(3)));
+        assert_ne!(run(Some(3)), run(Some(4)));
+        assert_ne!(run(None), run(Some(3)));
+        for st in run(Some(9)) {
+            // flow falls by up to the jitter, never rises
+            assert!(st.flow <= 1.0 && st.flow >= 0.6 - 1e-6, "{}", st.flow);
+        }
     }
 }

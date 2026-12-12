@@ -171,6 +171,7 @@ mod tests {
             pixels: Default::default(),
             baked: Default::default(),
             images: Default::default(),
+            graphs: Default::default(),
         };
         let cpu_snapshot = snapshot(None);
         let inputs = Inputs {
@@ -184,6 +185,7 @@ mod tests {
             preview: None,
             images: &cpu_snapshot.images,
             bounds: mesh.bounds(),
+            graphs: texturecraft_compose::GraphStore::empty(),
         };
         let mut cpu = Composite::with_size(&channels, SIZE, SIZE);
         composite_tiles(&inputs, &mut cpu, &all_tiles(SIZE, SIZE));
@@ -258,7 +260,7 @@ mod tests {
         project.insert_layer(0, Layer::new(id, "clouds", LayerKind::Fill(fill), &[Channel::BaseColor]), None, false).unwrap();
         let mesh = Arc::new(primitives::plane(2.0, 4));
         let uv = Arc::new(UvGBuffer::new(&mesh, 0, SIZE, SIZE));
-        let occlusion = Arc::new(vec![0.5; (SIZE * SIZE) as usize]);
+        let occlusion = Arc::new(texturecraft_compose::Texels::new(vec![0.5; (SIZE * SIZE) as usize]));
         let document_baked = texturecraft_compose::BakedMaps {
             resolution: SIZE,
             maps: std::collections::BTreeMap::from([(texturecraft_core::BakedMap::AmbientOcclusion, occlusion.clone())]),
@@ -274,6 +276,7 @@ mod tests {
                 pixels: Default::default(),
                 baked,
                 images: Default::default(),
+                graphs: Default::default(),
             };
             let clone = texturecraft_paint::CloneSource {
                 offset: [0; 2],

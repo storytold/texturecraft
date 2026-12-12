@@ -80,13 +80,14 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
         pen_percent_slider(sheet, tr("Spacing"), &mut brush.spacing, SPACING_PERCENT_RANGE);
     }
 
-    let opacity_fields = |settings: &BrushSettings| (settings.flow, settings.opacity);
+    let opacity_fields = |settings: &BrushSettings| (settings.flow, settings.opacity, settings.min_flow);
     let band = sheet.band(tr("Opacity"), true, Some(opacity_fields(brush) != opacity_fields(&defaults)), None);
     if band.reset {
-        (brush.flow, brush.opacity) = opacity_fields(&defaults);
+        (brush.flow, brush.opacity, brush.min_flow) = opacity_fields(&defaults);
     }
     if band.open {
         percent_slider(sheet, tr("Flow"), &mut brush.flow, PERCENT_RANGE);
+        pen_percent_slider(sheet, tr("Minimum flow (%)"), &mut brush.min_flow, PERCENT_RANGE);
         percent_slider(sheet, tr("Stroke opacity"), &mut brush.opacity, PERCENT_RANGE);
     }
 

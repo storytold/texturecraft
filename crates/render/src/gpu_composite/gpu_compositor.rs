@@ -4,6 +4,7 @@ use super::below_cache::{BelowCache, CacheLayout, MATERIAL_CACHE_BATCH, MATERIAL
 use super::gathered_band::GatheredBand;
 use super::source_gather::SourceGather;
 use super::{FIRST_GENERATOR, MaterialCacheAccounting, MaterialCacheUse, MaterialUnderlay, generator_p2, generator_p3a, p3b};
+use super::{PLACED_TRIPLANAR_PROJECTION, PLACED_WARP_PROJECTION};
 use super::{SeamCrossingPass, SeamMap};
 use super::{paint_tile_cache::PaintTileCache, paint_tile_plan::PaintTilePlan};
 use crate::buffer_init::BufferInit as _;
@@ -209,7 +210,49 @@ pub(crate) struct GpuCompositor {
     seam_crossing: Option<super::SeamCrossingPass>,
 }
 
+/// Lets an import worker prepare material pipelines without borrowing the viewport renderer.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct CompositePipelineWarmup {
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    pipelines: Arc<std::sync::Mutex<CompositePipelines>>,
+    compiles: Arc<crate::PipelineCompiles>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CompositePipelineWarmup {
+    /// Compile the program's pipelines on worker threads and wait for them, locking the cache only to look
+    pub fn prepare(&self, program: &CompositeProgram) -> Result<(), String> {
+        if program.is_neutral() {
+            return Ok(());
+        }
+        loop {
+            let ready = self.pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(
+                &self.device,
+                &self.layout,
+                program,
+                Some(crate::compile_queue::Priority::Background),
+                &self.compiles,
+            )?;
+            if ready.is_some() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
 impl GpuCompositor {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn warmup(&self, device: &wgpu::Device) -> CompositePipelineWarmup {
+        CompositePipelineWarmup {
+            device: device.clone(),
+            layout: self.pipeline_layout.clone(),
+            pipelines: self.pipelines.clone(),
+            compiles: self.compiles.clone(),
+        }
+    }
+
     pub(crate) fn supports(device: &wgpu::Device) -> bool {
         let limits = device.limits();
         limits.max_storage_buffers_per_shader_stage >= 6
@@ -627,7 +670,7 @@ impl GpuCompositor {
 
     /// Tests: whether the baked inputs cached under `ts` include `map`
     #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn caches_baked_map(&self, ts: usize, map: &Arc<Vec<f32>>) -> bool {
+    pub(crate) fn caches_baked_map(&self, ts: usize, map: &Arc<super::Texels>) -> bool {
         self.baked.get(&ts).is_some_and(|cache| cache.maps.iter().flatten().any(|cached| cached.upgrade().is_some_and(|cached| Arc::ptr_eq(&cached, map))))
     }
 
@@ -1270,7 +1313,7 @@ impl GpuCompositor {
             #[cfg(not(target_arch = "wasm32"))]
             if is_warm_set(ts) {
                 let gray: Vec<_> = gray.into_iter().cloned().collect();
-                let color: Vec<_> = color.into_iter().map(|(image, mips)| (Arc::clone(image), mips)).collect();
+                let color: Vec<_> = color.into_iter().map(|(image, mips)| (image.retain(), mips)).collect();
                 let raw = raw.to_vec();
                 let mut depth = self.projector_depth.clone();
                 return self.start_warm_upload(queue, move |device, queue, budget| {
@@ -1279,7 +1322,7 @@ impl GpuCompositor {
                         depth = Some(crate::gpu_image_source::GpuProjectorDepth::new(device)?);
                     }
                     let gray: Vec<_> = gray.iter().collect();
-                    let color: Vec<_> = color.iter().map(|(image, mips)| (image, *mips)).collect();
+                    let color: Vec<_> = color.iter().map(|(image, mips)| (image.borrow(), *mips)).collect();
                     let atlas = TileImageAtlas::new((device, queue), &gray, &color, &raw, depth.as_ref(), Some(budget), preview)?;
                     Ok(UploadedInput::Atlas(ts, Box::new(atlas), depth))
                 });
@@ -1978,7 +2021,8 @@ impl GpuCompositor {
                 let geometry_start = words.len();
                 words.extend(&program.geometry.words);
                 let offsets = program.tile_patterns.append_words(&mut words, atlas);
-                let (images, decals) = program.material_images.append_words(&mut words, atlas, program.surface.is_some());
+                let mesh = program.surface.as_ref().map(|(mesh, _)| mesh.as_ref());
+                let (images, decals, volumes) = program.material_images.append_words(&mut words, atlas, mesh);
 
                 // Side-table words that name an image hold its record offset (`pack_image`)
                 for &(word, image) in &program.image_words {
@@ -1994,7 +2038,7 @@ impl GpuCompositor {
                 let limits = device.limits();
 
                 // The operation stores the offset as an exactly represented float
-                if ((!offsets.is_empty() || !decals.is_empty()) && words.len() >= 1 << 24)
+                if ((!offsets.is_empty() || !decals.is_empty() || !volumes.is_empty()) && words.len() >= 1 << 24)
                     || (words.len() * 4) as u64 > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size)
                 {
                     return Err("Procedural settings exceed the GPU parameter buffer limit.".into());
@@ -2013,11 +2057,17 @@ impl GpuCompositor {
                 for op in &mut operations {
                     if op.ids[1] == IMAGE_SOURCE_OPCODE {
                         op.ids[2] = *images.get(op.ids[2] as usize).ok_or("An image source has no binding.")?;
+                        if let Some(alpha) = op.procedural[1].checked_sub(1) {
+                            op.procedural[1] = images.get(alpha as usize).and_then(|offset| offset.checked_add(1)).unwrap_or(0);
+                        }
                     }
 
                     // Placed planars and warps (the first of P1's selectors) read their frame record
                     if op.procedural[3] == DECAL_PROJECTION || op.procedural[3] == packages::PROJECTION_SELECTORS.start {
                         op.uv[0] = *decals.get(op.uv[0] as usize).ok_or("A decal has no frame.")? as f32;
+                    }
+                    if matches!(op.procedural[3], PLACED_TRIPLANAR_PROJECTION | PLACED_WARP_PROJECTION) {
+                        op.uv[0] = *volumes.get(op.uv[0] as usize).ok_or("A placed volume projection has no frame.")? as f32;
                     }
                 }
                 let lookup = upload_composite_buffer(device, "tc_composite_tile_patterns", bytemuck::cast_slice(&words), wgpu::BufferUsages::STORAGE)?;
@@ -2115,7 +2165,8 @@ impl GpuCompositor {
                     0,
                     0,
                     0,
-                    0,
+                    // The unit channels' bit mask in `anchor_default.w` (composite_measured.wgsl)
+                    program.unit_channels,
                 ]);
 
                 // The prepare pass sets the third layout word to its input operation
@@ -3144,7 +3195,7 @@ mod tests {
 
         assert!(compositor.held_bytes() >= tiles);
         compositor.memory_budget = compositor.held_bytes();
-        let material = IdBake { size: [1, 1], data: Arc::new(vec![1.0; 3]) };
+        let material = IdBake { size: [1, 1], data: Arc::new(vec![1.0; 3].into()) };
         let waiting = compositor.start_warm_upload::<()>(queue, move |device, queue, budget| {
             Ok(super::UploadedInput::IdBake(0, IdBakeCache::upload(device, queue, &material, Some(budget), false)?))
         });
@@ -3208,7 +3259,7 @@ mod tests {
     fn a_background_upload_makes_room_for_retained_seam_working_buffers() {
         let Some(gpu) = Headless::for_required_tests() else { return };
         let mut compositor = GpuCompositor::new(&gpu.device);
-        let material = IdBake { size: [1, 1], data: Arc::new(vec![1.0; 3]) };
+        let material = IdBake { size: [1, 1], data: Arc::new(vec![1.0; 3].into()) };
         let input_bytes = size_of::<[u32; 4]>() as u64;
         let buffer = || {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -3238,7 +3289,7 @@ mod tests {
         let Some(gpu) = Headless::for_required_tests() else { return };
         let (device, queue) = (&gpu.device, &gpu.queue);
         let mut compositor = GpuCompositor::new(device);
-        let material = IdBake { size: [1, 1], data: Arc::new(vec![1.0; 3]) };
+        let material = IdBake { size: [1, 1], data: Arc::new(vec![1.0; 3].into()) };
         let input_bytes = size_of::<[u32; 4]>() as u64;
         compositor.make_room(0);
         compositor.memory_budget = input_bytes;
@@ -3606,7 +3657,7 @@ mod tests {
 
     /// Inputs of two texture sets on the GPU, set 0 composited before set 1, under `budget`
     fn two_cached_sets(gpu: &Headless, side: u32, budget: crate::gpu_memory::GpuMemoryBudget) -> GpuCompositor {
-        let baked = BakedMaps { resolution: side, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (side * side) as usize]))]) };
+        let baked = BakedMaps { resolution: side, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (side * side) as usize].into()))]) };
         let mut project = Project::new("Memory budget", "builtin:plane");
         project.texture_sets.push(TextureSet::new("Plane", 0, side));
         let mesh = Arc::new(primitives::plane(1.0, 1));
@@ -3649,7 +3700,7 @@ mod tests {
         project.texture_sets.push(TextureSet::new("Plane", 0, 64));
         let mesh = Arc::new(primitives::plane(1.0, 1));
         let grid = Arc::new(UvGBuffer::new(&mesh, 0, 64, 64));
-        let baked = BakedMaps { resolution: 64, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))]) };
+        let baked = BakedMaps { resolution: 64, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64].into()))]) };
         let mut program = CompositeProgram::try_compile_region(&project, &PixelStore::default(), 0, None).unwrap();
         program.needs_surface = true;
         program.curvature_sizes[0] = true;

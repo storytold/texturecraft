@@ -86,13 +86,25 @@ impl AuxViewGpu {
             AuxSource::Fill(_) => return None,
             AuxSource::MeshMap { data, components, width, .. } => {
                 let height = (data.len() / (*width as usize * components).max(1)) as u32;
-                let values = self.values(device, queue, SourceOwner::Map(Arc::downgrade(data)), &data[..(*width as usize) * (height as usize) * components]);
+                let count = *width as usize * height as usize * components;
+                let values = self.values(device, queue, SourceOwner::Map(Arc::downgrade(data)), count, |size, write| {
+                    let mut remaining = count;
+                    let _: Result<(), std::convert::Infallible> = data.try_for_chunks(size, |values| {
+                        let n = remaining.min(values.len());
+                        remaining -= n;
+                        write(&values[..n]);
+                        Ok(())
+                    });
+                });
                 (MESH_MAP, *components as u32, (*width, height), values)
             }
             AuxSource::Image(image) | AuxSource::IdMask(image) => {
                 let mode = if matches!(source, AuxSource::Image(_)) { IMAGE } else { ID_MASK };
                 let texels = &image.rgba[..(image.width as usize * image.height as usize).min(image.rgba.len())];
-                let values = self.values(device, queue, SourceOwner::Image(Arc::downgrade(image)), bytemuck::cast_slice(texels));
+                let texels: &[f32] = bytemuck::cast_slice(texels);
+                let values = self.values(device, queue, SourceOwner::Image(Arc::downgrade(image)), texels.len(), |size, write| {
+                    texels.chunks(size).for_each(write);
+                });
                 (mode, 4, (image.width, image.height), values)
             }
         };
@@ -138,13 +150,20 @@ impl AuxViewGpu {
 
     /// The texture holding `values` for `owner`, uploaded on first use: one float per texel,
     /// wrapped across the rows of the device's widest texture and, past its tallest, its layers.
-    fn values(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, owner: SourceOwner, values: &[f32]) -> wgpu::Texture {
+    fn values(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        owner: SourceOwner,
+        count: usize,
+        upload: impl FnOnce(usize, &mut dyn FnMut(&[f32])),
+    ) -> wgpu::Texture {
         if let Some((_, texture)) = self.sources.iter().find(|(entry, _)| entry.same(&owner)) {
             return texture.clone();
         }
 
         let side = device.limits().max_texture_dimension_2d.max(1) as usize;
-        let count = values.len().max(1);
+        let count = count.max(1);
         let width = count.min(side);
         let rows = count.div_ceil(width);
         let height = rows.min(side);
@@ -179,15 +198,20 @@ impl AuxViewGpu {
                 wgpu::Extent3d { width: texels.len().min(width) as u32, height: texels.len().div_ceil(width) as u32, depth_or_array_layers: 1 },
             );
         };
-        for (index, layer) in values.chunks(width * height).enumerate() {
-            let whole = layer.len() / width * width;
+        // Divide each layer into row bands so converting stored texels needs only a band of floats.
+        let band = width * height.min(64).next_power_of_two().min(height);
+        let band = if (width * height).is_multiple_of(band) { band } else { width };
+        let mut first = 0;
+        upload(band, &mut |values| {
+            let whole = values.len() / width * width;
             if whole > 0 {
-                write(index * width * height, &layer[..whole]);
+                write(first, &values[..whole]);
             }
-            if layer.len() > whole {
-                write(index * width * height + whole, &layer[whole..]);
+            if values.len() > whole {
+                write(first + whole, &values[whole..]);
             }
-        }
+            first += values.len();
+        });
         self.sources.push((owner, texture.clone()));
         texture
     }

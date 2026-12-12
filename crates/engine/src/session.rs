@@ -30,6 +30,10 @@ pub struct Document {
     pub bake_paint: BTreeMap<(usize, texturecraft_core::BakePaintTarget), Arc<texturecraft_bake::BakePaintMap>>,
     /// Imported image resources by name: original file bytes.
     pub resources: BTreeMap<String, Arc<Vec<u8>>>,
+    /// Texts of the graphs the layers run, and their cooked outputs (shared by every snapshot).
+    pub graphs: texturecraft_compose::GraphStore,
+    /// Stroke records behind imported pixels, by the id that keys the pixels (saved with the project).
+    pub strokes: BTreeMap<texturecraft_core::LayerId, texturecraft_core::StoredStrokes>,
     /// High-definition meshes and cage for baking (saved inside the project)
     pub bake_meshes: crate::BakeMeshes,
     /// Skew and cage paint bounds since each set's last Auto-rebake. Undo restores the bounds
@@ -190,6 +194,11 @@ impl SetCache {
             }
             None => queue.extend(covered.iter().copied()),
         }
+    }
+
+    /// The UV lookup: which triangle each texel shows, and where on it.
+    pub fn gbuf(&self) -> &Arc<UvGBuffer> {
+        &self.gbuf
     }
 
     fn has_channels(&self, set: &TextureSet) -> bool {
@@ -694,6 +703,8 @@ pub struct Session {
     /// Backing files in the native template library, keyed by ASCII case-insensitive name.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) template_files: BTreeMap<String, std::path::PathBuf>,
+    /// The texture set that composited last (another one starting is when cooks held beyond their budget go).
+    pub(crate) last_composited: Option<usize>,
 }
 
 impl Session {
@@ -782,6 +793,7 @@ impl Session {
             templates: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             template_files: Default::default(),
+            last_composited: None,
         })
     }
 
@@ -855,6 +867,8 @@ impl Session {
                 stroke_replays: Default::default(),
                 baked: BTreeMap::new(),
                 resources: BTreeMap::new(),
+                graphs: Default::default(),
+                strokes: BTreeMap::new(),
                 painted_regions: Default::default(),
             },
             mesh,
@@ -920,6 +934,10 @@ impl Session {
                 return Err(EngineError::Other(format!("instance layer {} would draw itself", id.0)));
             }
 
+            if changed && let Some(error) = crate::lock_cmds::locked_change(&before, &self.doc) {
+                return Err(error);
+            }
+
             Ok((value, changed))
         });
         match result {
@@ -969,9 +987,11 @@ impl Session {
         Ok(())
     }
 
-    /// [`Session::try_record`] for a finished change that is not made in an edit (a resized set)
-    pub(crate) fn try_push_history(&mut self, label: &str, before: Document) -> Result<()> {
-        self.try_record(label, before, false)
+    /// Record a resized set whose replacement cache was already computed by the worker
+    pub(crate) fn try_record_resize(&mut self, before: &Document, set: usize, mesh: Option<Arc<Mesh>>) -> Result<()> {
+        self.try_invalidate_changed_with_resize(before, Some((set, mesh)))?;
+        self.record_invalidated("Texture set size", before.clone(), false);
+        Ok(())
     }
 
     /// [`Session::record`] after the caches followed the change
@@ -1040,7 +1060,12 @@ impl Session {
 
     /// [`Session::invalidate_changed`] that returns the error when a rebuilt set's cache does not fit in memory
     pub(crate) fn try_invalidate_changed(&mut self, previous_document: &Document) -> Result<()> {
-        self.follow_uv_layouts(&previous_document.project)?;
+        self.try_invalidate_changed_with_resize(previous_document, None)
+    }
+
+    fn try_invalidate_changed_with_resize(&mut self, previous_document: &Document, prepared: Option<(usize, Option<Arc<Mesh>>)>) -> Result<()> {
+        let prepared_set = prepared.as_ref().map(|(set, _)| *set);
+        self.follow_uv_layouts(&previous_document.project, prepared)?;
         self.sync_caches()?;
 
         // Removed path effects must release their cached painted tiles
@@ -1061,8 +1086,11 @@ impl Session {
         let removed_or_replaced_resource =
             previous_document.resources.iter().any(|(name, previous)| !self.doc.resources.get(name).is_some_and(|current| Arc::ptr_eq(previous, current)));
         if removed_or_replaced_resource {
-            for cache in &mut self.caches {
-                cache.invalidate_all();
+            // a set whose new caches were prepared from this document is already right
+            for (texture_set_index, cache) in self.caches.iter_mut().enumerate() {
+                if Some(texture_set_index) != prepared_set {
+                    cache.invalidate_all();
+                }
             }
 
             return Ok(());
@@ -1073,7 +1101,7 @@ impl Session {
         let is_added = |name: &str| added_resource_names.contains(name);
         let added_environment = self.doc.project.display.environment_resource().is_some_and(is_added);
         let uses_added_resource = |texture_set_index: usize| {
-            use texturecraft_core::{EffectKind, Fill, Filter};
+            use texturecraft_core::{EffectKind, Fill, Filter, GraphInput};
 
             let uses_link = |fill: &Fill| fill.link.as_ref().is_some_and(|link| is_added(&link.package));
             let uses_fill = |fill: &Fill| fill.sources.values().any(|source| source.images().into_iter().any(is_added)) || uses_link(fill);
@@ -1082,6 +1110,12 @@ impl Session {
                 && project.texture_sets.get(texture_set_index).is_some_and(|set| {
                     project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| {
                         matches!(&layer.kind, LayerKind::Fill(fill) if uses_fill(fill))
+                            || layer
+                                .graphs()
+                                .into_iter()
+                                .flat_map(|graph| graph.graphs())
+                                .flat_map(|graph| graph.inputs.values())
+                                .any(|input| matches!(input, GraphInput::Image(name) if is_added(name)))
                             || layer.mask.iter().flat_map(|mask| &mask.effects).chain(&layer.content_effects).any(|effect| {
                                 effect.images_read().any(is_added)
                                     || matches!(&effect.kind, EffectKind::Material(fill) if uses_link(fill))
@@ -1103,6 +1137,10 @@ impl Session {
             )
         };
         for (texture_set_index, cache) in self.caches.iter_mut().enumerate() {
+            if Some(texture_set_index) == prepared_set {
+                continue;
+            }
+
             // AO mixing changes the packed display tiles and the GPU program
             let ao_mixing = |document: &Document| document.project.texture_sets.get(texture_set_index).map(|set| set.ao_mixing);
             if ao_mixing(previous_document) != ao_mixing(&self.doc) {
@@ -1140,16 +1178,18 @@ impl Session {
     /// After the UV tile layout of a texture set changed (UV tiles on or off, tile
     /// resolutions) between `before` and the current project, map the mesh's UVs into the new
     /// atlas and rebuild those sets' caches.
-    fn follow_uv_layouts(&mut self, before: &Project) -> Result<()> {
+    fn follow_uv_layouts(&mut self, before: &Project, prepared: Option<(usize, Option<Arc<Mesh>>)>) -> Result<()> {
         let layout = |p: &Project, ts: usize| p.texture_sets.get(ts).map(uv_layout);
         let changed: Vec<usize> = (0..self.doc.project.texture_sets.len()).filter(|ts| layout(before, *ts) != layout(&self.doc.project, *ts)).collect();
         let new_layout = !changed.is_empty() || before.texture_sets.len() != self.doc.project.texture_sets.len();
-        let mesh = if new_layout { tiled_mesh(&self.source, &self.doc.project) } else { self.mesh.clone() };
+        let prepared_set = prepared.as_ref().map(|(set, _)| *set);
+        let mesh =
+            if new_layout { prepared.and_then(|(_, mesh)| mesh).unwrap_or_else(|| tiled_mesh(&self.source, &self.doc.project)) } else { self.mesh.clone() };
 
         // Keep every previous cache until the entire restored layout fits
         let mut rebuilt = Vec::new();
         for (index, set) in self.doc.project.texture_sets.iter().enumerate() {
-            if changed.binary_search(&index).is_ok() || self.caches.get(index).is_none_or(|cache| cache.size != set.size()) {
+            if prepared_set != Some(index) && (changed.binary_search(&index).is_ok() || self.caches.get(index).is_none_or(|cache| cache.size != set.size())) {
                 rebuilt.push((index, SetCache::new(&mesh, set)?));
             }
         }
@@ -1496,7 +1536,8 @@ impl Session {
             }
             self.cache_active = active;
         }
-        let changed = self.update_tiles(budget_ms, clock, active, demand, include);
+        let order = std::iter::once(active).chain((0..self.caches.len()).filter(|&ts| ts != active)).filter(|&ts| include(ts));
+        let changed = self.update_tiles(budget_ms, clock, active, demand, order);
 
         // Parked bands still count toward the ledger and can be evicted under pressure
         let fixed_budget = self.caches.get(active).is_some_and(|c| c.below.budget.is_some());
@@ -1520,7 +1561,56 @@ impl Session {
         changed
     }
 
-    fn update_tiles(&mut self, budget_ms: f64, clock: impl Fn() -> f64, active: usize, demand: crate::TileDemand, include: impl Fn(usize) -> bool) -> bool {
+    /// [`Session::update`] for the texture sets `sets` only, in that order (the others keep their dirty tiles): an
+    /// export or a windowless render works through a project one set at a time.
+    pub fn update_only(&mut self, sets: &[usize]) -> bool {
+        self.update_tiles(f64::INFINITY, || 0.0, self.ts(), crate::TileDemand::default(), sets.iter().copied())
+    }
+
+    /// Keeps the layer pixels and baked maps held of a project opened from its file within [`SET_DATA_BUDGET`]: beyond
+    /// it, those of the sets that are neither active nor `working` and unchanged since the file was opened let go of
+    /// what they read (read again, the same, when next needed).
+    fn trim_set_data(&mut self, working: usize) {
+        let active = self.ts();
+        let pixels = &mut self.doc.pixels;
+        let held = pixels.layers.values().chain(pixels.masks.values()).map(|i| i.bytes()).sum::<usize>()
+            + self.doc.baked.values().flat_map(|b| b.maps.values()).map(|m| m.bytes()).sum::<usize>();
+        if held <= SET_DATA_BUDGET {
+            return;
+        }
+        let project = &self.doc.project;
+        let other = |id: LayerId| {
+            let owner = project.effect(id).map_or(id, |(owner, _)| owner);
+            project.locate(owner).is_some_and(|(ts, _, _)| ts != working && ts != active)
+        };
+        for ((id, _), img) in pixels.layers.iter_mut() {
+            if other(*id) {
+                img.release();
+            }
+        }
+        for (id, img) in pixels.masks.iter_mut() {
+            if other(*id) {
+                img.release();
+            }
+        }
+        for (_, maps) in self.doc.baked.iter_mut().filter(|(ts, _)| **ts != working && **ts != active) {
+            for map in maps.maps.values_mut() {
+                if matches!(map.as_ref(), texturecraft_compose::Texels::Lazy(_)) && map.bytes() != 0 && Arc::strong_count(map) == 1 {
+                    // The graph fingerprint can hold a weak reference to the map.
+                    Arc::make_mut(map).release();
+                }
+            }
+        }
+    }
+
+    fn update_tiles(
+        &mut self,
+        budget_ms: f64,
+        clock: impl Fn() -> f64,
+        active: usize,
+        demand: crate::TileDemand,
+        order: impl Iterator<Item = usize> + Clone,
+    ) -> bool {
         let start = clock();
         let initial_chunk_size = if budget_ms.is_finite() { rayon::current_num_threads().clamp(1, CHUNK) } else { CHUNK };
 
@@ -1547,23 +1637,27 @@ impl Session {
             self.set_solo(None);
         }
         let solo_view = if self.pending_tiles() > 0 { self.solo_view() } else { None };
-        let order = std::iter::once(active).chain((0..self.caches.len()).filter(|ts| *ts != active));
-
         // Include one committed tile in a finite frame even while new edits keep the dirty queue busy
-        let mut settle_due = if budget_ms.is_finite() {
-            order.clone().find(|&ts| include(ts) && self.caches.get(ts).is_some_and(|cache| !cache.settle.is_empty()))
-        } else {
-            None
-        };
+        let mut settle_due =
+            if budget_ms.is_finite() { order.clone().find(|&ts| self.caches.get(ts).is_some_and(|cache| !cache.settle.is_empty())) } else { None };
         let mut out_of_time = false;
         let mut mesh_bounds = None;
         let mut changed = false;
         let mut settle_start = None;
-        for ts in order.filter(|&ts| include(ts)) {
+        for ts in order {
             if out_of_time && settle_due != Some(ts) {
                 continue;
             }
 
+            if self.caches.get(ts).is_some_and(|cache| !cache.dirty.is_empty() || !cache.settle.is_empty()) {
+                // Release reloadable caches when rendering moves to another set
+                if self.last_composited.is_some_and(|last| last != ts) {
+                    self.doc.graphs.release_reloadable(COOK_BUDGET);
+                    self.images.release(IMAGE_BUDGET);
+                    self.trim_set_data(ts);
+                }
+                self.last_composited = Some(ts);
+            }
             let Some(cache) = self.caches.get_mut(ts) else { continue };
             if ts == active
                 && budget_ms.is_finite()
@@ -1628,16 +1722,18 @@ impl Session {
                 }
 
                 let empty = BakedMaps::default();
+                let gbuf = cache.gbuf().clone();
                 let inputs = texturecraft_compose::Inputs {
                     project: solo_view.as_ref().unwrap_or(&self.doc.project),
                     ts,
                     mesh: &self.mesh,
-                    gbuf: &cache.gbuf,
+                    gbuf: &gbuf,
                     pixels: &self.doc.pixels,
                     baked: self.doc.baked.get(&ts).unwrap_or(&empty),
                     block_scales: cache.composite.block_scales.clone(),
                     preview,
                     images: &self.images,
+                    graphs: &self.doc.graphs,
                     bounds: *mesh_bounds.get_or_insert_with(|| self.mesh.bounds()),
                 };
 
@@ -1765,12 +1861,13 @@ impl Session {
             project: &self.doc.project,
             ts,
             mesh: &self.mesh,
-            gbuf: &cache.gbuf,
+            gbuf: cache.gbuf(),
             pixels: &self.doc.pixels,
             baked: self.doc.baked.get(&ts).unwrap_or(&empty),
             block_scales: cache.composite.block_scales.clone(),
             preview: None,
             images: &self.images,
+            graphs: &self.doc.graphs,
             bounds: self.mesh.bounds(),
         })
     }
@@ -1857,11 +1954,11 @@ impl Session {
         let geometry = self
             .caches
             .iter()
-            .map(|c| {
-                c.gbuf.tri.capacity() * size_of::<u32>()
-                    + c.gbuf.bary.capacity() * size_of::<[f32; 2]>()
-                    + c.covered_tiles.capacity() * size_of::<(u32, u32)>()
-                    + c.dilation.bytes()
+            .map(|cache| {
+                cache.gbuf.tri.capacity() * size_of::<u32>()
+                    + cache.gbuf.bary.capacity() * size_of::<[f32; 2]>()
+                    + cache.covered_tiles.capacity() * size_of::<(u32, u32)>()
+                    + cache.dilation.bytes()
             })
             .sum();
         Memory { pixels: self.doc.pixels.bytes(), composites, cache: self.caches.iter().map(|c| c.below.bytes()).sum(), geometry }
@@ -1885,6 +1982,15 @@ impl Memory {
 
 /// Most tiles per composite chunk (a 1024² region).
 const CHUNK: usize = 256;
+/// Bytes of layer pixels and baked maps read from a project's file that a document holds before those of sets not
+/// compositing are let go when another set starts compositing (`Session::trim_set_data`).
+pub const SET_DATA_BUDGET: usize = 1 << 30;
+/// Bytes of decoded images a document holds before those that can be decoded again are let go when another texture
+/// set starts compositing (`ImageStore::release`).
+pub const IMAGE_BUDGET: usize = 512 << 20;
+/// Bytes of graph cooks a document holds before those that can be read again are let go when another texture set
+/// starts compositing (`GraphStore::release_reloadable`).
+pub const COOK_BUDGET: usize = 512 << 20;
 /// The most a budgeted update spends on settling tiles (what they show is already right).
 pub const SETTLE_BUDGET_MS: f64 = 6.0;
 
@@ -2012,7 +2118,7 @@ pub(crate) fn next_mesh_id() -> u64 {
 
 /// `source` with the UVs of each UV-tiled set's material mapped into its atlas (shared when no
 /// set is UV-tiled).
-fn tiled_mesh(source: &Arc<Mesh>, project: &Project) -> Arc<Mesh> {
+pub(crate) fn tiled_mesh(source: &Arc<Mesh>, project: &Project) -> Arc<Mesh> {
     let tiled: Vec<_> = project.texture_sets.iter().filter_map(|ts| Some((ts, ts.tile_grid()?))).collect();
     if tiled.is_empty() {
         return source.clone();
@@ -2026,6 +2132,22 @@ fn tiled_mesh(source: &Arc<Mesh>, project: &Project) -> Arc<Mesh> {
         }
     }
     Arc::new(mesh)
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+
+    #[test]
+    fn updates_reuse_the_validated_raster() {
+        let mut session = Session::new_project("lookup", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let built = session.caches[0].gbuf().clone();
+        assert!(!session.caches[0].covered_tiles.is_empty());
+
+        session.update();
+
+        assert!(Arc::ptr_eq(&built, session.caches[0].gbuf()), "updates reuse the UV raster");
+    }
 }
 
 /// Tests make set caches fail from a chosen build on, as when memory runs out
@@ -2096,7 +2218,7 @@ mod uv_layout_tests {
         }
 
         failing_caches::fail_after(1);
-        let result = session.follow_uv_layouts(&before);
+        let result = session.follow_uv_layouts(&before, None);
         failing_caches::fail_after(usize::MAX);
 
         assert!(result.is_err());

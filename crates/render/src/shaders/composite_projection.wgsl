@@ -1019,7 +1019,7 @@ fn p1_copied(surface: Surface, copy: P1Copy) -> Surface {
     }
 
     // The CPU's copy turns the point and the normals, not the tangent (Texel::surface)
-    return Surface(copy.pivot + copy.turn * (surface.position - copy.pivot), copy.turn * surface.normal, true, surface.tangent);
+    return Surface(copy.pivot + copy.turn * (surface.position - copy.pivot), copy.turn * surface.normal, true, surface.tangent, surface.triangle);
 }
 
 // The fill sampled once through `copy`: its value and its coverage (compose Texel::fill_texel)
@@ -1044,7 +1044,7 @@ fn p1_fill_once(op: Operation, uv: vec2<f32>, surface: Surface, neighbours: P1Ne
         if kind != 0u && kind != P1_ANCHOR_SOURCE {
             source = p1_procedural_planes(op, p1_pattern_points(op, projected.coords));
         }
-        rgb = value(source, uv, surface);
+        rgb = value(source, uv, surface, false).rgb;
     }
     return vec4(rgb, p1_cover(op, coords, projected, uv, copied, neighbours, copy));
 }

@@ -60,6 +60,7 @@ mod high_poly_loading;
 mod history_panel;
 mod i18n_build;
 mod import_resources;
+mod import_windows;
 mod inactive_set_hint;
 mod instance_properties;
 mod layer_blending_options;

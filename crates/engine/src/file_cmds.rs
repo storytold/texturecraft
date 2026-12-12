@@ -324,6 +324,8 @@ impl Session {
                 stroke_replays: Default::default(),
                 baked: project_file.baked,
                 resources,
+                graphs: project_file.graphs,
+                strokes: project_file.strokes,
                 painted_regions: Default::default(),
             },
             mesh,
@@ -369,6 +371,8 @@ impl Session {
             bake_paint: BTreeMap::new(),
             thumbnail: None,
             resources,
+            graphs: self.doc.graphs.clone(),
+            strokes: self.doc.strokes.clone(),
             warnings: Vec::new(),
         }
     }
@@ -507,11 +511,11 @@ impl Session {
             texturecraft_formats::export::check_psd_batch(set, options, plans, &mut psd_bytes).map_err(fe)?;
         }
 
-        if self.solo.is_none() {
-            self.update();
-        }
-
         for (set_index, options, plans) in pending {
+            if self.solo.is_none() {
+                self.update_only(&[set_index]);
+            }
+
             self.with_export_input(
                 set_index,
                 &mesh_name,

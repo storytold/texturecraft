@@ -73,7 +73,7 @@ fn a_job_on_the_current_mesh_keeps_running() {
 #[test]
 fn a_cancel_keeps_the_maps_the_worker_sent_before_any_frame_took_them() {
     let (mut harness, _progress, (result_sender, map_sender)) = running_job(|current| current);
-    let data = Arc::new(vec![0.5; 64 * 64]);
+    let data = Arc::new(texturecraft_engine::compose::Texels::from(vec![0.5; 64 * 64]));
     let normal_before = harness.state().session.baked(0).and_then(|baked| baked.maps.get(&BakedMap::Normal).cloned());
     assert!(normal_before.is_some(), "the sample's Normal map is baked before the job");
     for (index, map) in [BakedMap::Curvature, BakedMap::AmbientOcclusion].into_iter().enumerate() {
@@ -95,7 +95,7 @@ fn a_cancel_does_not_keep_maps_from_a_worker_that_already_failed() {
     let (mut harness, _progress, (result_sender, map_sender)) = running_job(|current| current);
     let map = BakedMap::Normal;
     let before = harness.state().session.baked(0).unwrap().maps[&map].clone();
-    let data = Arc::new(vec![0.5; 64 * 64 * map.components()]);
+    let data = Arc::new(texturecraft_engine::compose::Texels::from(vec![0.5; 64 * 64 * map.components()]));
     map_sender.send(StreamedMap { map, index: 0, total: 2, resolution: 64, height: 64, data }).unwrap();
     result_sender.send(Err(texturecraft_engine::EngineError::Other("the second map failed".into()))).unwrap();
 
