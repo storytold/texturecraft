@@ -64,7 +64,7 @@ fn dragged(ui: &Ui, response: &Response, kind: DragToggleKind, on: bool, hit: Re
     })?;
 
     let frame = ui.ctx().cumulative_frame_nr();
-    let gesture_id = Id::new(("drag_toggle", ui.ctx().viewport_id()));
+    let gesture_id = Id::unique(("drag_toggle", ui.ctx().viewport_id()));
     let finished_id = gesture_id.with("finished");
     let (mut current, mut finished) = ui.data(|data| (data.get_temp::<DragToggle>(gesture_id), data.get_temp::<DragToggle>(finished_id)));
     if current.as_ref().is_some_and(|drag| drag.frame != frame)
@@ -83,7 +83,7 @@ fn dragged(ui: &Ui, response: &Response, kind: DragToggleKind, on: bool, hit: Re
             if let Some(drag) = &current {
                 data.insert_temp(gesture_id, drag.clone());
             } else {
-                data.remove_temp::<DragToggle>(gesture_id);
+                data.remove::<DragToggle>(gesture_id);
             }
         });
     }
