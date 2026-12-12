@@ -24,6 +24,8 @@ fn four_sets() -> Harness<'static, TextureCraftApp> {
         .with_size(egui::vec2(1600.0, 1500.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|context| TextureCraftApp::new(context, session));
+    // Exercise settings without starting a background viewport preview
+    harness.state_mut().ui.prefs.live_preview_baking = false;
     harness.state_mut().ui.mode = Mode::Baking;
     harness.run_steps(4);
     harness.state_mut().ui.dock.focus(Panel::MeshMapBakers);
