@@ -82,7 +82,7 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
 
             // The selection status can appear above the rows without changing their focus IDs
             let row_id = ui.make_persistent_id(set_index);
-            ui.scope_builder(egui::UiBuilder::new().id(row_id), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
                 let row = ui.horizontal(|ui| {
                     let button_size = ui.spacing().interact_size.y;
                     if icon_button(ui, if visible { icon::EYE } else { icon::EYE_SLASH }, tr("Show or hide the texture set"), false, button_size).clicked() {
