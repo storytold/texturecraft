@@ -165,19 +165,19 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
                 }
             });
         }
-    });
-    if let Some((index, extend)) = chosen {
-        BakeSetSelection::select(app, ui.ctx(), index, extend);
-        if let Some(&id) = buttons.get(index) {
-            ui.memory_mut(|memory| {
-                memory.request_focus_with_filter(id, EventFilter { vertical_arrows: true, ..Default::default() });
-                memory.move_focus(FocusDirection::None);
-            });
-            if let Some(response) = ui.ctx().read_response(id) {
-                response.scroll_to_me(None);
+        if let Some((index, extend)) = chosen {
+            BakeSetSelection::select(app, ui.ctx(), index, extend);
+            if let Some(&id) = buttons.get(index) {
+                ui.memory_mut(|memory| {
+                    memory.request_focus_with_filter(id, EventFilter { vertical_arrows: true, ..Default::default() });
+                    memory.move_focus(FocusDirection::None);
+                });
+                if let Some(response) = ui.ctx().read_response(id) {
+                    response.scroll_to_me(None);
+                }
             }
         }
-    }
+    });
 }
 
 /// Up and Down move within the list. Shift keeps the anchor while moving its active end
