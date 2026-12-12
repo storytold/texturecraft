@@ -25,31 +25,39 @@ pub(super) fn section(sheet: &mut PropertySheet<'_>, title: &str, reset_menu: &[
 }
 
 /// A dropdown of `options`, each with its shown name
-pub(super) fn choice<T: Copy + PartialEq>(sheet: &mut PropertySheet<'_>, label: &str, value: &mut T, options: &[(T, &str)]) {
+pub(super) fn choice<T: Copy + PartialEq>(sheet: &mut PropertySheet<'_>, label: &str, value: &mut T, options: &[(T, &str)], accept_current: bool) -> bool {
     let values: Vec<T> = options.iter().map(|(option, _)| *option).collect();
     let name = |option: T| options.iter().find(|(candidate, _)| *candidate == option).map_or("", |(_, name)| *name).to_owned();
-    if let Some(picked) = sheet.dropdown_above(label, *value, &values, name) {
+    if let Some(picked) = sheet.dropdown_above(label, *value, &values, name, accept_current) {
         *value = picked;
+        return true;
     }
+    false
 }
 
 /// A slider whose dragged values keep `decimals` places
-pub(super) fn number(sheet: &mut PropertySheet<'_>, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, decimals: usize) {
-    if sheet.slider_above(label, value, range.clone(), decimals).is_some() {
+pub(super) fn number(
+    sheet: &mut PropertySheet<'_>,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    decimals: usize,
+    accept_current: bool,
+) -> bool {
+    if sheet.slider_above(label, value, range.clone(), decimals, accept_current).is_some() {
         let scale = 10_f32.powi(decimals as i32);
         *value = ((*value * scale).round() / scale).clamp(*range.start(), *range.end());
+        return true;
     }
+    false
 }
 
 /// A slider of whole numbers
-pub(super) fn integer(sheet: &mut PropertySheet<'_>, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>) {
+pub(super) fn integer(sheet: &mut PropertySheet<'_>, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>, accept_current: bool) -> bool {
     let mut number_value = *value as f32;
-    if sheet.slider_above(label, &mut number_value, *range.start() as f32..=*range.end() as f32, 0).is_some() {
+    if sheet.slider_above(label, &mut number_value, *range.start() as f32..=*range.end() as f32, 0, accept_current).is_some() {
         *value = (number_value.round() as u32).clamp(*range.start(), *range.end());
+        return true;
     }
-}
-
-/// A one-line text field
-pub(super) fn text_input(sheet: &mut PropertySheet<'_>, label: &str, value: &mut String) {
-    sheet.text_field_above(label, value);
+    false
 }

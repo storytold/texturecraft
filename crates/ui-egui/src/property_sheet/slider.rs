@@ -290,7 +290,7 @@ impl PropertySheet<'_> {
     ) -> Option<f32> {
         self.measure_value(shown);
         let width = self.used.value_width.max(super::VALUE_MIN_WIDTH);
-        self.value_text_field(id, ValueText { label, right: self.right, width, center_y, shown, suffix }, value, range, decimals)
+        self.value_text_field(id, ValueText { label, right: self.right, width, center_y, shown, suffix }, value, range, decimals, false)
     }
 
     /// [`Self::value_field`] ending at `right`, `width` wide, outside the panel's value column
@@ -308,11 +308,19 @@ impl PropertySheet<'_> {
         suffix: &str,
     ) -> Option<f32> {
         let shown = shown_value(value, decimals, suffix);
-        self.value_text_field(id, ValueText { label: &label, right, width, center_y, shown: &shown, suffix }, value, range, decimals)
+        self.value_text_field(id, ValueText { label: &label, right, width, center_y, shown: &shown, suffix }, value, range, decimals, false)
     }
 
     /// A value drawn as `text.shown` that turns into a field when clicked; returns the typed value (its `text.suffix` and a leading "×" or "x" allowed), kept in `range`
-    pub(super) fn value_text_field(&mut self, id: Id, value_text: ValueText<'_>, value: f32, range: &RangeInclusive<f32>, decimals: usize) -> Option<f32> {
+    pub(super) fn value_text_field(
+        &mut self,
+        id: Id,
+        value_text: ValueText<'_>,
+        value: f32,
+        range: &RangeInclusive<f32>,
+        decimals: usize,
+        accept_current: bool,
+    ) -> Option<f32> {
         let ValueText { label, right, width, center_y, shown, suffix } = value_text;
         let rect = Rect::from_min_max(pos2(right - width, center_y - ROW_HIT_HALF_HEIGHT), pos2(right, center_y + ROW_HIT_HALF_HEIGHT));
         let field_id = id.with((self.id, "typed"));
@@ -351,15 +359,16 @@ impl PropertySheet<'_> {
             return None;
         }
 
-        // An unchanged draft must preserve full precision and any intervening edit
-        if untouched || typed_text == seeded() {
+        // Confirming a mixed value with Enter applies it to the other selected items
+        let confirmed = accept_current
+            && self.ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, .. })));
+        if !confirmed && (untouched || typed_text == seeded()) {
             return None;
         }
 
         let typed: f32 = typed_text.trim_end_matches(suffix).trim_start_matches(['×', 'x']).trim().parse().ok()?;
 
-        // A typed value that lands on the current one (a clamp, "0.750" for 0.75) is no edit either
-        typed.is_finite().then(|| kept_in(typed, range)).filter(|kept| *kept != value)
+        typed.is_finite().then(|| kept_in(typed, range)).filter(|kept| accept_current || *kept != value)
     }
 }
 

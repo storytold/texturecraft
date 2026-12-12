@@ -1,4 +1,5 @@
-use super::controls::{choice, integer, number};
+use super::bake_setting_edits::{BakeFields, BakeSettingEdits};
+use super::controls::choice;
 use crate::i18n::tr;
 use crate::property_sheet::PropertySheet;
 use serde::Serialize;
@@ -21,19 +22,19 @@ pub(super) fn has_parameters(map: BakedMap) -> bool {
 }
 
 /// Draw `map`'s parameters; `restore` sets them back to the defaults. Maps without parameters say so
-pub(super) fn show(sheet: &mut PropertySheet<'_>, map: BakedMap, settings: &mut MeshMapSettings, restore: bool) -> Option<Value> {
+pub(super) fn show(sheet: &mut PropertySheet<'_>, map: BakedMap, settings: &mut MeshMapSettings, restore: bool, edits: &mut BakeSettingEdits) -> Option<Value> {
     match map {
         BakedMap::Normal | BakedMap::WorldNormal | BakedMap::Opacity => {
             sheet.dim_line(tr("No Parameters"));
             None
         }
-        BakedMap::Id => parameters(sheet, "id", &mut settings.id.parameters, restore, id),
-        BakedMap::AmbientOcclusion => parameters(sheet, "ao", &mut settings.ao.parameters, restore, ambient_occlusion),
-        BakedMap::Curvature => parameters(sheet, "curvature", &mut settings.curvature.parameters, restore, curvature),
-        BakedMap::Position => parameters(sheet, "position", &mut settings.position.parameters, restore, position),
-        BakedMap::Thickness => parameters(sheet, "thickness", &mut settings.thickness.parameters, restore, thickness),
-        BakedMap::Height => parameters(sheet, "height", &mut settings.height.parameters, restore, height),
-        BakedMap::BentNormal => parameters(sheet, "bent_normal", &mut settings.bent_normal.parameters, restore, bent_normal),
+        BakedMap::Id => parameters(sheet, "id", &mut settings.id.parameters, restore, edits, id),
+        BakedMap::AmbientOcclusion => parameters(sheet, "ao", &mut settings.ao.parameters, restore, edits, ambient_occlusion),
+        BakedMap::Curvature => parameters(sheet, "curvature", &mut settings.curvature.parameters, restore, edits, curvature),
+        BakedMap::Position => parameters(sheet, "position", &mut settings.position.parameters, restore, edits, position),
+        BakedMap::Thickness => parameters(sheet, "thickness", &mut settings.thickness.parameters, restore, edits, thickness),
+        BakedMap::Height => parameters(sheet, "height", &mut settings.height.parameters, restore, edits, height),
+        BakedMap::BentNormal => parameters(sheet, "bent_normal", &mut settings.bent_normal.parameters, restore, edits, bent_normal),
     }
 }
 
@@ -43,9 +44,10 @@ fn parameters<T: Default + Serialize>(
     map_key: &str,
     parameters: &mut T,
     restore: bool,
-    controls: impl FnOnce(&mut PropertySheet<'_>, &mut T),
+    edits: &mut BakeSettingEdits,
+    controls: impl FnOnce(&mut PropertySheet<'_>, &mut T, &mut BakeFields<'_>),
 ) -> Option<Value> {
-    controls(sheet, parameters);
+    controls(sheet, parameters, &mut edits.fields(format!("maps.{map_key}.parameters")));
     if restore {
         *parameters = T::default();
         return Some(json!({"maps": {map_key: {"parameters": parameters}}}));
@@ -59,9 +61,10 @@ fn dependent(sheet: &mut PropertySheet<'_>, applies: bool, body: impl FnOnce(&mu
     sheet.greyed(applies, None, |sheet| sheet.indented(body));
 }
 
-fn id(sheet: &mut PropertySheet<'_>, settings: &mut IdSettings) {
-    choice(
+fn id(sheet: &mut PropertySheet<'_>, settings: &mut IdSettings, fields: &mut BakeFields<'_>) {
+    fields.choice(
         sheet,
+        "source",
         tr("Color Source"),
         &mut settings.source,
         &[
@@ -76,8 +79,9 @@ fn id(sheet: &mut PropertySheet<'_>, settings: &mut IdSettings) {
     // Keep dependent controls visible when disabled
     let generates_colors = matches!(settings.source, IdColorSource::FileId | IdColorSource::MeshId | IdColorSource::Submesh);
     dependent(sheet, generates_colors, |sheet| {
-        choice(
+        fields.choice(
             sheet,
+            "generator",
             tr("Color Generator"),
             &mut settings.generator,
             &[(IdColorGenerator::Random, tr("Random")), (IdColorGenerator::HueShift, tr("Hue Shift")), (IdColorGenerator::Grayscale, tr("Grayscale"))],
@@ -85,36 +89,54 @@ fn id(sheet: &mut PropertySheet<'_>, settings: &mut IdSettings) {
     });
 }
 
-fn rays(sheet: &mut PropertySheet<'_>, settings: &mut RaySettings) {
-    integer(sheet, tr("Secondary Rays"), &mut settings.rays, 1..=MAX_SECONDARY_RAYS);
-    number(sheet, tr("Min Occluder Distance"), &mut settings.min_distance, SHORTEST_DISTANCE..=1.0, 5);
-    number(sheet, tr("Max Occluder Distance"), &mut settings.max_distance, SHORTEST_DISTANCE..=if settings.relative_to_bounding_box { 1.0 } else { 10.0 }, 5);
-    if sheet.check(tr("Relative to Bounding Box"), &mut settings.relative_to_bounding_box) && settings.relative_to_bounding_box {
+fn rays(sheet: &mut PropertySheet<'_>, settings: &mut RaySettings, fields: &mut BakeFields<'_>) {
+    fields.integer(sheet, "rays.rays", tr("Secondary Rays"), &mut settings.rays, 1..=MAX_SECONDARY_RAYS);
+    fields.number(sheet, "rays.min_distance", tr("Min Occluder Distance"), &mut settings.min_distance, SHORTEST_DISTANCE..=1.0, 5);
+    fields.number(
+        sheet,
+        "rays.max_distance",
+        tr("Max Occluder Distance"),
+        &mut settings.max_distance,
+        SHORTEST_DISTANCE..=if settings.relative_to_bounding_box { 1.0 } else { 10.0 },
+        5,
+    );
+    if fields.check(sheet, "rays.relative_to_bounding_box", tr("Relative to Bounding Box"), &mut settings.relative_to_bounding_box)
+        && settings.relative_to_bounding_box
+        && !fields.edits_range()
+    {
         settings.max_distance = settings.max_distance.min(1.0);
     }
-    number(sheet, tr("Spread Angle"), &mut settings.spread, 0.0..=180.0, 0);
-    choice(sheet, tr("Distribution"), &mut settings.distribution, &[(RayDistribution::Uniform, tr("Uniform")), (RayDistribution::Cosine, tr("Cosine"))]);
+    fields.number(sheet, "rays.spread", tr("Spread Angle"), &mut settings.spread, 0.0..=180.0, 0);
+    fields.choice(
+        sheet,
+        "rays.distribution",
+        tr("Distribution"),
+        &mut settings.distribution,
+        &[(RayDistribution::Uniform, tr("Uniform")), (RayDistribution::Cosine, tr("Cosine"))],
+    );
 }
 
-fn backface(sheet: &mut PropertySheet<'_>, settings: &mut BackfaceMode) {
-    choice(
+fn backface(sheet: &mut PropertySheet<'_>, settings: &mut BackfaceMode, fields: &mut BakeFields<'_>) {
+    fields.choice(
         sheet,
+        "ignore_backface",
         tr("Ignore Backface"),
         settings,
         &[(BackfaceMode::Never, tr("Never")), (BackfaceMode::Always, tr("Always")), (BackfaceMode::ByMeshName, tr("By Mesh Name"))],
     );
 }
 
-fn occlusion(sheet: &mut PropertySheet<'_>, label: &str, settings: &mut SelfOcclusion) {
-    choice(sheet, label, settings, &[(SelfOcclusion::Always, tr("Always")), (SelfOcclusion::SameMeshName, tr("Only Same Mesh Name"))]);
+fn occlusion(sheet: &mut PropertySheet<'_>, label: &str, settings: &mut SelfOcclusion, fields: &mut BakeFields<'_>, field: &str) {
+    fields.choice(sheet, field, label, settings, &[(SelfOcclusion::Always, tr("Always")), (SelfOcclusion::SameMeshName, tr("Only Same Mesh Name"))]);
 }
 
-fn ambient_occlusion(sheet: &mut PropertySheet<'_>, settings: &mut AmbientOcclusionSettings) {
-    rays(sheet, &mut settings.rays);
-    backface(sheet, &mut settings.ignore_backface);
-    occlusion(sheet, tr("Self Occlusion"), &mut settings.self_occlusion);
-    choice(
+fn ambient_occlusion(sheet: &mut PropertySheet<'_>, settings: &mut AmbientOcclusionSettings, fields: &mut BakeFields<'_>) {
+    rays(sheet, &mut settings.rays, fields);
+    backface(sheet, &mut settings.ignore_backface, fields);
+    occlusion(sheet, tr("Self Occlusion"), &mut settings.self_occlusion, fields, "self_occlusion");
+    fields.choice(
         sheet,
+        "attenuation",
         tr("Attenuation"),
         &mut settings.attenuation,
         &[
@@ -123,76 +145,101 @@ fn ambient_occlusion(sheet: &mut PropertySheet<'_>, settings: &mut AmbientOcclus
             (AmbientOcclusionAttenuation::Linear, tr("Linear")),
         ],
     );
-    sheet.check(tr("Ground Plane"), &mut settings.ground_plane.enabled);
-    dependent(sheet, settings.ground_plane.enabled, |sheet| number(sheet, tr("Ground Plane Offset"), &mut settings.ground_plane.offset, 0.0..=100.0, 2));
+    fields.check(sheet, "ground_plane.enabled", tr("Ground Plane"), &mut settings.ground_plane.enabled);
+    dependent(sheet, settings.ground_plane.enabled, |sheet| {
+        fields.number(sheet, "ground_plane.offset", tr("Ground Plane Offset"), &mut settings.ground_plane.offset, 0.0..=100.0, 2);
+    });
 }
 
-fn curvature(sheet: &mut PropertySheet<'_>, settings: &mut CurvatureSettings) {
-    choice(
+fn curvature(sheet: &mut PropertySheet<'_>, settings: &mut CurvatureSettings, fields: &mut BakeFields<'_>) {
+    fields.choice(
         sheet,
+        "method",
         tr("Method"),
         &mut settings.method,
         &[(CurvatureMethod::Mesh, tr("Generate from Mesh")), (CurvatureMethod::NormalMap, tr("Generate from Normal Map"))],
     );
     match settings.method {
         CurvatureMethod::NormalMap => {
-            number(sheet, tr("Details"), &mut settings.normal_map.details, 0.0..=1.0, 2);
-            sheet.check(tr("Enable Seams"), &mut settings.normal_map.enable_seams);
+            fields.number(sheet, "normal_map.details", tr("Details"), &mut settings.normal_map.details, 0.0..=1.0, 2);
+            fields.check(sheet, "normal_map.enable_seams", tr("Enable Seams"), &mut settings.normal_map.enable_seams);
             let seams = settings.normal_map.enable_seams;
-            dependent(sheet, seams, |sheet| number(sheet, tr("Seams Intensity"), &mut settings.normal_map.seams_intensity, 0.0..=1.0, 2));
+            dependent(sheet, seams, |sheet| {
+                fields.number(sheet, "normal_map.seams_intensity", tr("Seams Intensity"), &mut settings.normal_map.seams_intensity, 0.0..=1.0, 2)
+            });
         }
         CurvatureMethod::Mesh => {
             let mesh = &mut settings.mesh;
-            integer(sheet, tr("Secondary Rays"), &mut mesh.rays, 1..=MAX_SECONDARY_RAYS);
-            number(sheet, tr("Sampling Radius"), &mut mesh.sampling_radius, SHORTEST_DISTANCE..=if mesh.relative_to_bounding_box { 10.0 } else { 1.0 }, 5);
-            if sheet.check(tr("Relative to Bounding Box"), &mut mesh.relative_to_bounding_box) && !mesh.relative_to_bounding_box {
+            fields.integer(sheet, "mesh.rays", tr("Secondary Rays"), &mut mesh.rays, 1..=MAX_SECONDARY_RAYS);
+            fields.number(
+                sheet,
+                "mesh.sampling_radius",
+                tr("Sampling Radius"),
+                &mut mesh.sampling_radius,
+                SHORTEST_DISTANCE..=if mesh.relative_to_bounding_box { 10.0 } else { 1.0 },
+                5,
+            );
+            if fields.check(sheet, "mesh.relative_to_bounding_box", tr("Relative to Bounding Box"), &mut mesh.relative_to_bounding_box)
+                && !mesh.relative_to_bounding_box
+                && !fields.edits_range()
+            {
                 mesh.sampling_radius = mesh.sampling_radius.min(1.0);
             }
-            occlusion(sheet, tr("Self Intersection"), &mut mesh.self_intersection);
-            sheet.check(tr("Auto Tonemapping (per UV Tile)"), &mut mesh.auto_tonemapping);
+            occlusion(sheet, tr("Self Intersection"), &mut mesh.self_intersection, fields, "mesh.self_intersection");
+            fields.check(sheet, "mesh.auto_tonemapping", tr("Auto Tonemapping (per UV Tile)"), &mut mesh.auto_tonemapping);
             dependent(sheet, !mesh.auto_tonemapping, |sheet| {
-                number(sheet, tr("Value Bounds Min"), &mut mesh.value_min, -10.0..=10.0, 2);
-                number(sheet, tr("Value Bounds Max"), &mut mesh.value_max, -10.0..=10.0, 2);
+                fields.number(sheet, "mesh.value_min", tr("Value Bounds Min"), &mut mesh.value_min, -10.0..=10.0, 2);
+                fields.number(sheet, "mesh.value_max", tr("Value Bounds Max"), &mut mesh.value_max, -10.0..=10.0, 2);
             });
         }
     }
 }
 
-fn position(sheet: &mut PropertySheet<'_>, settings: &mut PositionSettings) {
+fn position(sheet: &mut PropertySheet<'_>, settings: &mut PositionSettings, fields: &mut BakeFields<'_>) {
     // Axis selection applies only in One Axis mode
     let mut one_axis = settings.axis != PositionAxis::All;
-    choice(sheet, tr("Mode"), &mut one_axis, &[(false, tr("All Axis")), (true, tr("One Axis"))]);
+    let mixed = fields.is_mixed("axis", settings.axis);
+    let picked_mode = choice(sheet, tr("Mode"), &mut one_axis, &[(false, tr("All Axis")), (true, tr("One Axis"))], mixed);
     if one_axis && settings.axis == PositionAxis::All {
         settings.axis = PositionAxis::X;
     } else if !one_axis {
         settings.axis = PositionAxis::All;
     }
+    if picked_mode {
+        fields.set("axis", settings.axis);
+    }
     dependent(sheet, one_axis, |sheet| {
         let mut axis = if one_axis { settings.axis } else { PositionAxis::X };
-        choice(sheet, tr("Axis"), &mut axis, &[(PositionAxis::X, "X"), (PositionAxis::Y, "Y"), (PositionAxis::Z, "Z")]);
+        let picked_axis = choice(sheet, tr("Axis"), &mut axis, &[(PositionAxis::X, "X"), (PositionAxis::Y, "Y"), (PositionAxis::Z, "Z")], mixed);
         if one_axis {
             settings.axis = axis;
+            if picked_axis {
+                fields.set("axis", axis);
+            }
         }
     });
-    choice(
+    fields.choice(
         sheet,
+        "normalization",
         tr("Normalization Type"),
         &mut settings.normalization,
         &[(PositionMode::BoundingBox, tr("BBox")), (PositionMode::BoundingSphere, tr("BSphere")), (PositionMode::None, tr("None"))],
     );
-    choice(
+    fields.choice(
         sheet,
+        "scale",
         tr("Normalization Scale"),
         &mut settings.scale,
         &[(PositionNormalizationScale::PerMaterial, tr("Per Material")), (PositionNormalizationScale::FullScene, tr("Full Scene"))],
     );
 }
 
-fn thickness(sheet: &mut PropertySheet<'_>, settings: &mut ThicknessSettings) {
-    rays(sheet, &mut settings.rays);
-    occlusion(sheet, tr("Self Occlusion"), &mut settings.self_occlusion);
-    choice(
+fn thickness(sheet: &mut PropertySheet<'_>, settings: &mut ThicknessSettings, fields: &mut BakeFields<'_>) {
+    rays(sheet, &mut settings.rays, fields);
+    occlusion(sheet, tr("Self Occlusion"), &mut settings.self_occlusion, fields, "self_occlusion");
+    fields.choice(
         sheet,
+        "normalization",
         tr("Normalization"),
         &mut settings.normalization,
         &[
@@ -203,9 +250,10 @@ fn thickness(sheet: &mut PropertySheet<'_>, settings: &mut ThicknessSettings) {
     );
 }
 
-fn height(sheet: &mut PropertySheet<'_>, settings: &mut HeightSettings) {
-    choice(
+fn height(sheet: &mut PropertySheet<'_>, settings: &mut HeightSettings, fields: &mut BakeFields<'_>) {
+    fields.choice(
         sheet,
+        "normalization",
         tr("Normalization"),
         &mut settings.normalization,
         &[
@@ -216,11 +264,13 @@ fn height(sheet: &mut PropertySheet<'_>, settings: &mut HeightSettings) {
         ],
     );
     let manual = settings.normalization == HeightNormalization::Manual;
-    dependent(sheet, manual, |sheet| number(sheet, tr("Scaling Divisor"), &mut settings.scaling_divisor, SHORTEST_DISTANCE..=100.0, 5));
+    dependent(sheet, manual, |sheet| {
+        fields.number(sheet, "scaling_divisor", tr("Scaling Divisor"), &mut settings.scaling_divisor, SHORTEST_DISTANCE..=100.0, 5)
+    });
 }
 
-fn bent_normal(sheet: &mut PropertySheet<'_>, settings: &mut BentNormalSettings) {
-    rays(sheet, &mut settings.rays);
-    backface(sheet, &mut settings.ignore_backface);
-    occlusion(sheet, tr("Self Occlusion"), &mut settings.self_occlusion);
+fn bent_normal(sheet: &mut PropertySheet<'_>, settings: &mut BentNormalSettings, fields: &mut BakeFields<'_>) {
+    rays(sheet, &mut settings.rays, fields);
+    backface(sheet, &mut settings.ignore_backface, fields);
+    occlusion(sheet, tr("Self Occlusion"), &mut settings.self_occlusion, fields, "self_occlusion");
 }

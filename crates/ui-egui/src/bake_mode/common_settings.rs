@@ -1,4 +1,5 @@
-use super::controls::{choice, integer, number, section, text_input};
+use super::bake_setting_edits::{BakeFields, BakeSettingEdits};
+use super::controls::{number, section};
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::property_sheet::{FileListAdd, FileRow, PropertySheet};
@@ -34,33 +35,35 @@ const BRUSH_RADIUS: std::ops::RangeInclusive<f32> = 0.002..=0.2;
 const MAX_DILATION_WIDTH: u32 = 128;
 
 /// The Common Settings, Cage and Skew Correction sections, cage and skew greyed with the reason when they can't apply
-pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, settings: &mut BakeSettings) -> Option<Value> {
+pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, settings: &mut BakeSettings, edits: &mut BakeSettingEdits) -> Option<Value> {
+    let mut fields = edits.fields(String::new());
     let mut reset = Map::new();
     let has_high = !app.session.doc.bake_meshes.high.is_empty();
     let common_reset = section(sheet, tr("Common Settings"), &[], |sheet| {
         sheet.sub_header(tr("Output Settings"), |sheet| {
-            output_size(sheet, &mut settings.common);
+            output_size(sheet, &mut settings.common, &mut fields);
             let antialiasing = BakeAntialiasing::ALL.map(|option| (option, antialiasing_label(option)));
-            choice(sheet, tr("Antialiasing"), &mut settings.common.antialiasing, &antialiasing);
-            integer(sheet, tr("Dilation Width"), &mut settings.common.dilation, 0..=MAX_DILATION_WIDTH);
-            sheet.check(tr("Apply Diffusion"), &mut settings.common.apply_diffusion);
+            fields.choice(sheet, "common.antialiasing", tr("Antialiasing"), &mut settings.common.antialiasing, &antialiasing);
+            fields.integer(sheet, "common.dilation", tr("Dilation Width"), &mut settings.common.dilation, 0..=MAX_DILATION_WIDTH);
+            fields.check(sheet, "common.apply_diffusion", tr("Apply Diffusion"), &mut settings.common.apply_diffusion);
         });
         sheet.sub_header(tr("High-Poly Parameters"), |sheet| {
-            sheet.check(tr("Use Low Poly Mesh as High Poly Mesh"), &mut settings.high_poly.use_low_as_high);
+            fields.check(sheet, "high_poly.use_low_as_high", tr("Use Low Poly Mesh as High Poly Mesh"), &mut settings.high_poly.use_low_as_high);
             high_poly_scene(app, sheet);
 
             // Keep high-poly controls visible when their input is missing
             sheet.greyed(has_high, Some(tr("These settings apply once a high poly mesh is loaded.")), |sheet| {
-                sheet.check(tr("Ignore Backface"), &mut settings.high_poly.ignore_backface);
-                choice(
+                fields.check(sheet, "high_poly.ignore_backface", tr("Ignore Backface"), &mut settings.high_poly.ignore_backface);
+                fields.choice(
                     sheet,
+                    "high_poly.match_mode",
                     tr("Match"),
                     &mut settings.high_poly.match_mode,
                     &[(MeshMatchMode::Always, tr("Always")), (MeshMatchMode::ByMeshName, tr("By Mesh Name"))],
                 );
-                text_input(sheet, tr("Low Poly Mesh Suffix"), &mut settings.high_poly.low_suffix);
-                text_input(sheet, tr("High Poly Mesh Suffix"), &mut settings.high_poly.high_suffix);
-                text_input(sheet, tr("Ignore Backface Suffix"), &mut settings.high_poly.ignore_backface_suffix);
+                fields.text_input(sheet, "high_poly.low_suffix", tr("Low Poly Mesh Suffix"), &mut settings.high_poly.low_suffix);
+                fields.text_input(sheet, "high_poly.high_suffix", tr("High Poly Mesh Suffix"), &mut settings.high_poly.high_suffix);
+                fields.text_input(sheet, "high_poly.ignore_backface_suffix", tr("Ignore Backface Suffix"), &mut settings.high_poly.ignore_backface_suffix);
             });
         });
     });
@@ -88,8 +91,9 @@ pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, set
             tr("The cage applies once a high poly mesh is loaded.")
         };
         sheet.greyed(cage_applies, Some(reason), |sheet| {
-            choice(
+            fields.choice(
                 sheet,
+                "cage.kind",
                 tr("Cage Type"),
                 &mut settings.cage.kind,
                 &[
@@ -101,10 +105,24 @@ pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, set
             if settings.cage.kind == CageType::DistanceBased {
                 paint_button(app, sheet, BakePaintTarget::Cage);
                 sheet.indented(|sheet| {
-                    number(sheet, tr("Max Frontal Distance"), &mut settings.cage.max_frontal, 0.0..=MAX_CAGE_DISTANCE, CAGE_DISTANCE_DECIMALS);
-                    number(sheet, tr("Max Rear Distance"), &mut settings.cage.max_rear, 0.0..=MAX_CAGE_DISTANCE, CAGE_DISTANCE_DECIMALS);
-                    sheet.check(tr("Relative to Bounding Box"), &mut settings.cage.relative_to_bounding_box);
-                    sheet.check(tr("Average Normals"), &mut settings.cage.average_normals);
+                    fields.number(
+                        sheet,
+                        "cage.max_frontal",
+                        tr("Max Frontal Distance"),
+                        &mut settings.cage.max_frontal,
+                        0.0..=MAX_CAGE_DISTANCE,
+                        CAGE_DISTANCE_DECIMALS,
+                    );
+                    fields.number(
+                        sheet,
+                        "cage.max_rear",
+                        tr("Max Rear Distance"),
+                        &mut settings.cage.max_rear,
+                        0.0..=MAX_CAGE_DISTANCE,
+                        CAGE_DISTANCE_DECIMALS,
+                    );
+                    fields.check(sheet, "cage.relative_to_bounding_box", tr("Relative to Bounding Box"), &mut settings.cage.relative_to_bounding_box);
+                    fields.check(sheet, "cage.average_normals", tr("Average Normals"), &mut settings.cage.average_normals);
                 });
             }
         });
@@ -132,15 +150,16 @@ pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, set
     let skew_reset = section(sheet, tr("Skew Correction"), &menu, |sheet| {
         sheet.greyed(skew_applies, Some(skew_unavailable_reason(settings, has_high)), |sheet| {
             paint_button(app, sheet, BakePaintTarget::Skew);
-            sheet.check(tr("Edge Protection"), &mut settings.skew.edge_protection);
+            fields.check(sheet, "skew.edge_protection", tr("Edge Protection"), &mut settings.skew.edge_protection);
             sheet.greyed(settings.skew.edge_protection, None, |sheet| {
                 sheet.indented(|sheet| {
-                    number(sheet, tr("Edge Distance"), &mut settings.skew.edge_distance, 0.0..=1.0, 2);
-                    number(sheet, tr("Edge Contrast"), &mut settings.skew.edge_contrast, 0.0..=1.0, 2);
+                    fields.number(sheet, "skew.edge_distance", tr("Edge Distance"), &mut settings.skew.edge_distance, 0.0..=1.0, 2);
+                    fields.number(sheet, "skew.edge_contrast", tr("Edge Contrast"), &mut settings.skew.edge_contrast, 0.0..=1.0, 2);
                 });
             });
-            choice(
+            fields.choice(
                 sheet,
+                "skew.method",
                 tr("Skew Correction Method"),
                 &mut settings.skew.method,
                 &[(SkewCorrectionMethod::MeshNormalsBased, tr("Mesh Normals Based")), (SkewCorrectionMethod::FaceNormalsBased, tr("Face Normals Based"))],
@@ -189,20 +208,27 @@ pub(super) fn antialiasing_label(antialiasing: BakeAntialiasing) -> &'static str
 const SMALLEST_OUTPUT_SIZE: u32 = 32;
 
 /// Width, the link, then the height it ties to the width, as in the reference
-fn output_size(sheet: &mut PropertySheet<'_>, settings: &mut CommonBakeSettings) {
+fn output_size(sheet: &mut PropertySheet<'_>, settings: &mut CommonBakeSettings, fields: &mut BakeFields<'_>) {
     let sizes: Vec<BakeResolution> = BakeResolution::ALL.into_iter().filter(|resolution| resolution.pixels() >= SMALLEST_OUTPUT_SIZE).collect();
-    let mut linked = settings.resolution_height.is_none();
+    let was_linked = settings.resolution_height.is_none();
+    let mut linked = was_linked;
     let height = settings.resolution_height.unwrap_or(settings.resolution);
     let picked = sheet.dropdown_pair_above(
         tr("Output Size"),
-        [settings.resolution, height],
+        [
+            (settings.resolution, fields.is_mixed("common.resolution", settings.resolution)),
+            (height, fields.is_mixed("common.resolution_height", settings.resolution_height)),
+        ],
         &sizes,
         |size| size.pixels().to_string(),
         &mut linked,
         tr("Lock Output Size"),
     );
     match picked {
-        Some((0, size)) => settings.resolution = size,
+        Some((0, size)) => {
+            settings.resolution = size;
+            fields.set("common.resolution", size);
+        }
         Some((_, size)) => settings.resolution_height = Some(size),
         None => {}
     }
@@ -210,6 +236,9 @@ fn output_size(sheet: &mut PropertySheet<'_>, settings: &mut CommonBakeSettings)
         settings.resolution_height = None;
     } else if settings.resolution_height.is_none() {
         settings.resolution_height = Some(settings.resolution);
+    }
+    if linked != was_linked || matches!(picked, Some((1, _))) {
+        fields.set("common.resolution_height", settings.resolution_height);
     }
 }
 
@@ -282,9 +311,9 @@ fn paint_button(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, target
     }
     if brush.on && brush.target == target {
         sheet.indented(|sheet| {
-            number(sheet, tr("Radius"), &mut brush.radius, BRUSH_RADIUS, 3);
-            number(sheet, tr("Value"), &mut brush.value, 0.0..=1.0, 2);
-            number(sheet, tr("Hardness"), &mut brush.hardness, 0.0..=1.0, 2);
+            number(sheet, tr("Radius"), &mut brush.radius, BRUSH_RADIUS, 3, false);
+            number(sheet, tr("Value"), &mut brush.value, 0.0..=1.0, 2, false);
+            number(sheet, tr("Hardness"), &mut brush.hardness, 0.0..=1.0, 2, false);
         });
         if app.ui.layout == crate::state::ViewLayout::Only3D {
             app.ui.layout = crate::state::ViewLayout::Split;

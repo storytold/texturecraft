@@ -13,6 +13,7 @@ mod bake_mode;
 mod bake_presets;
 mod bake_preview;
 mod bake_reset_menus;
+mod bake_set_selection;
 mod bake_sync;
 mod baking_log;
 mod brush_cursor_2d;

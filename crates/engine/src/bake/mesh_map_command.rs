@@ -45,7 +45,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Bake settings",
             [],
             None,
-            "{ts?: index|[indices]|\"all\"|\"selected\" (default: the active set), model?: complete nested BakeSettings (named enum values), preserveEnabled?: keep each texture set enabled flag when replacing the model, preset?: allow legacy flat-parameter ranges for the model, patch?: nested BakeSettings fields to update after model (omitted fields stay unchanged, null clears optional fields), resolution?, antialiasing?: 1|2|4|8, dilation?, ao?: {rays?, maxDistance?, spread?: degrees (180 = hemisphere), distribution?: cosine|uniform, ignoreBackface?: never|always|byMeshName, selfOcclusion?: always|sameMeshName}, thickness?: {rays?, maxDistance?, spread?, distribution?}, bentNormal?: {rays?, maxDistance?, spread?, distribution?}, rays?, maxDistance? (all three ray maps), curvatureMethod?: normalMap|mesh, positionMode?: boundingBox|boundingSphere|none, maps?: [ids], enabled?, useLowAsHigh?, maxFrontal?, maxRear?, averageNormals?, lowSuffix?, highSuffix?}",
+            "{ts?: index|[indices]|\"all\"|\"selected\" (default: the active set), exactTargets?: true (edit only the named sets without propagating to sync partners), model?: complete nested BakeSettings (named enum values), preserveEnabled?: keep each texture set enabled flag when replacing the model, preset?: allow legacy flat-parameter ranges for the model, patch?: nested BakeSettings fields to update after model (omitted fields stay unchanged, null clears optional fields), resolution?, antialiasing?: 1|2|4|8, dilation?, ao?: {rays?, maxDistance?, spread?: degrees (180 = hemisphere), distribution?: cosine|uniform, ignoreBackface?: never|always|byMeshName, selfOcclusion?: always|sameMeshName}, thickness?: {rays?, maxDistance?, spread?, distribution?}, bentNormal?: {rays?, maxDistance?, spread?, distribution?}, rays?, maxDistance? (all three ray maps), curvatureMethod?: normalMap|mesh, positionMode?: boundingBox|boundingSphere|none, maps?: [ids], enabled?, useLowAsHigh?, maxFrontal?, maxRear?, averageNormals?, lowSuffix?, highSuffix?}",
             always,
             settings
         ),
@@ -548,7 +548,7 @@ pub fn settings_params(settings: &BakeSettings) -> Value {
 }
 
 /// Apply only the bake parameters supplied by the caller
-fn apply_settings(settings: &mut BakeSettings, params: &Value, command: &str) -> Result<()> {
+fn apply_settings(settings: &mut BakeSettings, params: &Value, command: &str, exact_targets: bool) -> Result<()> {
     const MAX_SUFFIX_CHARS: usize = 64;
 
     if let Some(model) = params.get("model") {
@@ -570,7 +570,10 @@ fn apply_settings(settings: &mut BakeSettings, params: &Value, command: &str) ->
 
         let mut model = json!(settings);
         model_patch::apply_patch(&mut model, patch, command)?;
-        let updated: BakeSettings = serde_json::from_value(model).map_err(|error| bad(command, error.to_string()))?;
+        let mut updated: BakeSettings = serde_json::from_value(model).map_err(|error| bad(command, error.to_string()))?;
+        if exact_targets {
+            constrain_distances_after_mode_change(settings, &mut updated, patch);
+        }
         validate_model_settings(&updated, command, false, Some(settings))?;
         *settings = updated;
     }
@@ -689,6 +692,27 @@ const MAX_MODEL_RELATIVE_RAY_DISTANCE: f32 = 1.0;
 const MAX_FLAT_CAGE_DISTANCE: f32 = 1.0;
 const MAX_FLAT_RAY_DISTANCE: f32 = 10.0;
 
+/// A batch mode change retains each set's distance wherever it fits the newly selected units
+fn constrain_distances_after_mode_change(before: &BakeSettings, after: &mut BakeSettings, patch: &Value) {
+    for (name, previous, rays) in [
+        ("ao", before.maps.ao.parameters.rays, &mut after.maps.ao.parameters.rays),
+        ("thickness", before.maps.thickness.parameters.rays, &mut after.maps.thickness.parameters.rays),
+        ("bent_normal", before.maps.bent_normal.parameters.rays, &mut after.maps.bent_normal.parameters.rays),
+    ] {
+        if rays.relative_to_bounding_box && !previous.relative_to_bounding_box && patch["maps"][name]["parameters"]["rays"].get("max_distance").is_none() {
+            rays.max_distance = rays.max_distance.min(MAX_MODEL_RELATIVE_RAY_DISTANCE);
+        }
+    }
+
+    let mesh = &mut after.maps.curvature.parameters.mesh;
+    if !mesh.relative_to_bounding_box
+        && before.maps.curvature.parameters.mesh.relative_to_bounding_box
+        && patch["maps"]["curvature"]["parameters"]["mesh"].get("sampling_radius").is_none()
+    {
+        mesh.sampling_radius = mesh.sampling_radius.min(1.0);
+    }
+}
+
 fn validate_model_settings(settings: &BakeSettings, command: &str, from_preset: bool, previous: Option<&BakeSettings>) -> Result<()> {
     let range = |name: &str, value: f32, minimum: f32, maximum: f32| {
         if value.is_finite() && (minimum..=maximum).contains(&value) { Ok(()) } else { Err(bad(command, format!("{name} must be in {minimum}..={maximum}"))) }
@@ -791,21 +815,22 @@ fn apply_rays(settings: &mut RaySettings, params: &Value, command: &str) -> Resu
     Ok(())
 }
 
-fn updated_settings(session: &Session, params: &Value, command: &str) -> Result<Vec<(usize, BakeSettings)>> {
+fn updated_settings(session: &Session, params: &Value, command: &str, exact_targets: bool) -> Result<Vec<(usize, BakeSettings)>> {
     sets_param(session, command, params)?
         .into_iter()
         .map(|index| {
             let mut settings = session.doc.project.texture_set(index)?.bake.clone();
-            apply_settings(&mut settings, params, command)?;
+            apply_settings(&mut settings, params, command, exact_targets)?;
             Ok((index, settings))
         })
         .collect()
 }
 
 fn set_settings(session: &mut Session, params: &Value, command: &str) -> Result<Vec<usize>> {
-    let targets = updated_settings(session, params, command)?;
+    let exact_targets = boolp(params, "exactTargets") == Some(true);
+    let targets = updated_settings(session, params, command, exact_targets)?;
     let sets = targets.iter().map(|(index, _)| *index).collect();
-    let next = with_sync_partners(&session.doc.project, targets, command)?;
+    let next = if exact_targets { targets } else { with_sync_partners(&session.doc.project, targets, command)? };
 
     super::sync_command::store(session, "Bake Settings", next)?;
     Ok(sets)
@@ -877,7 +902,7 @@ fn bake_run(session: &mut Session, params: &Value) -> Result<Value> {
 }
 
 fn bake_sets(session: &mut Session, params: &Value) -> Result<Value> {
-    let next: Vec<_> = updated_settings(session, params, "bake.run")?
+    let next: Vec<_> = updated_settings(session, params, "bake.run", false)?
         .into_iter()
         .filter(|(index, _)| session.doc.project.texture_sets.get(*index).is_some_and(|texture_set| texture_set.has_enabled_bake_tiles()))
         .collect();
