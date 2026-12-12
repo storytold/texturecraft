@@ -404,6 +404,7 @@ fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
             ui.add_space(6.0);
             ui.label(RichText::new(tr("Made by the ArtCraft team and community.")).color(tk.text_dim));
         });
+        ui.collapsing(tr("Contributors"), |ui| crate::contributors::show(ui, tr("Contributor credits unavailable")));
     });
     app.ui.windows.about = open;
 }
