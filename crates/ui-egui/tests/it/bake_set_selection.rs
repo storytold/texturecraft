@@ -11,7 +11,7 @@ const OBJS: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n\
 usemtl Leather\nf 1/1 2/2 3/3\nusemtl Metal\nf 1/1 2/2 3/3\nusemtl Glass\nf 1/1 2/2 3/3\nusemtl Rubber\nf 1/1 2/2 3/3\n";
 
 fn four_sets() -> Harness<'static, TextureCraftApp> {
-    let mut session = Session::from_mesh_bytes("bake-sets.obj", OBJS.as_bytes(), 64, "Bake sets").unwrap();
+    let mut session = Session::from_mesh_bytes("bake-sets.obj", OBJS.as_bytes(), 128, "Bake sets").unwrap();
     assert_eq!(session.set_count(), 4);
     for (index, set) in session.doc.project.texture_sets.iter_mut().enumerate() {
         set.bake.common.is_enabled = index % 2 == 0;
