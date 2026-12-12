@@ -90,10 +90,15 @@ fn shift_click_checks_a_mixed_map_and_check_all_changes_only_the_range() {
 fn the_keyboard_range_assigns_mixed_common_settings_in_one_undo_step() {
     let mut harness = four_sets();
     select(&mut harness, 0, Modifiers::NONE);
+    assert!(harness.get_by_role_and_label(Role::Button, &name(&harness, 0)).is_focused());
     for index in 1..=2 {
         harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
         harness.run_steps(3);
-        assert!(harness.get_by_role_and_label(Role::Button, &name(&harness, index)).is_focused());
+        assert!(
+            harness.get_by_role_and_label(Role::Button, &name(&harness, index)).is_focused(),
+            "texture set {index}, active set {}",
+            harness.state().session.ts()
+        );
     }
 
     harness.state_mut().ui.dock.focus(Panel::CommonSettings);
