@@ -5,6 +5,8 @@ use egui_phosphor::regular as ic;
 
 use super::choice::ChoicePicture;
 use super::{CONTROL_HEIGHT, CONTROL_RADIUS, PropertySheet};
+use crate::drag_toggle;
+use crate::drag_toggle_kind::DragToggleKind;
 
 /// Air between the dropdown and its eye
 const EYE_GAP: f32 = 6.0;
@@ -32,11 +34,13 @@ impl PropertySheet<'_> {
         let rect = Rect::from_center_size(pos2(right - CONTROL_HEIGHT / 2.0, center_y), vec2(CONTROL_HEIGHT, CONTROL_HEIGHT));
         let id = self.next_id();
         let response = self.ui.interact(rect, id, Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, shown, tip));
+        let changed = drag_toggle::value(self.ui, &response, DragToggleKind::Visibility, shown);
+        let shown = changed.unwrap_or(shown);
+        response.widget_info(|| WidgetInfo::selected(Role::CheckBox, response.enabled(), shown, tip));
         let response = self.tip(response, tip);
         paint_eye(self.ui.painter(), rect, shown, response.hovered(), &self.tokens);
         self.paint_control_focus(&response);
-        (picked, response.clicked())
+        (picked, changed.is_some())
     }
 }
 

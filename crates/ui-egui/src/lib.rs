@@ -40,6 +40,8 @@ mod decal_drop;
 mod display_settings;
 pub mod dock;
 pub mod docking;
+mod drag_toggle;
+mod drag_toggle_kind;
 mod drawn_icon;
 mod environment_picker;
 mod exact_entry_open;

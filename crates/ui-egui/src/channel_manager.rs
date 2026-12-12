@@ -9,6 +9,8 @@ use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
 
 use self::footer_layout::FooterLayout;
 use crate::TextureCraftApp;
+use crate::drag_toggle;
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::i18n::tr;
 use crate::property_sheet::{CHECK_SIZE, PropertySheet, paint_check, paint_keyboard_focus};
 use crate::theme::{Tokens, semibold};
@@ -189,7 +191,7 @@ impl ChannelManager {
     }
 
     fn check(&mut self, sheet: &mut PropertySheet<'_>, channel: Channel) -> egui::Response {
-        let Some(on) = self.ticked.get(channel.index()).copied() else {
+        let Some(on) = self.ticked.get_mut(channel.index()) else {
             return sheet.ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
         };
 
@@ -199,14 +201,9 @@ impl ChannelManager {
 
         // Base color stays: every set has it
         let fixed = channel == Channel::BaseColor;
-        let response = sheet.greyed(!fixed, fixed.then(|| tr("Base color can't be removed")), |sheet| sheet.check_noted(tr(channel.label()), Some(on), note));
+        let response = sheet.greyed(!fixed, fixed.then(|| tr("Base color can't be removed")), |sheet| sheet.check_noted(tr(channel.label()), on, note));
         if note.is_some() {
             sheet.ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(tr("Not used by the shader")));
-        }
-        if response.clicked()
-            && let Some(tick) = self.ticked.get_mut(channel.index())
-        {
-            *tick = !on;
         }
         response
     }
@@ -217,10 +214,10 @@ impl ChannelManager {
         ui.painter().hline(row.x_range(), row.top() - FOOTER_AIR / 2.0, Stroke::new(1.0, tokens.separator));
         let (check, hit) = layout.checkbox_rects(row);
         let response = ui.interact(hit, ui.scope_id().with("all_sets"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, self.all_sets, layout.checkbox_label));
-        if response.clicked() {
-            self.all_sets = !self.all_sets;
+        if let Some(value) = drag_toggle::value(ui, &response, DragToggleKind::Checkbox, self.all_sets) {
+            self.all_sets = value;
         }
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, response.enabled(), self.all_sets, layout.checkbox_label));
         paint_check(ui.painter(), tokens, check, Some(self.all_sets), response.hovered());
         paint_keyboard_focus(ui, &response, tokens);
 

@@ -5,6 +5,7 @@ use texturecraft_engine::paint::{FULL_TURN_DEGREES, MAX_RADIAL_COPIES, Symmetry}
 
 use super::{DEFAULT_RADIAL_COUNT, movable_axes};
 use crate::TextureCraftApp;
+use crate::drag_toggle::{checkbox, checkbox_enabled};
 use crate::i18n::tr;
 use crate::theme::AXIS_NAMES;
 use crate::widgets::{color_swatch, section, slider};
@@ -38,7 +39,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             let cell = vec2(ui.available_width() / AXIS_NAMES.len() as f32, ui.spacing().interact_size.y);
             for (name, enabled) in AXIS_NAMES.into_iter().zip([&mut symmetry.x, &mut symmetry.y, &mut symmetry.z]) {
                 ui.allocate_ui_with_layout(cell, Layout::left_to_right(Align::Center), |ui| {
-                    ui.checkbox(enabled, name);
+                    checkbox(ui, enabled, name);
                 });
             }
         });
@@ -46,7 +47,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     ui.add_space(SECTIONS_GAP);
 
     let mut radial = symmetry.radial > 1;
-    if ui.checkbox(&mut radial, tr("Radial symmetry")).changed() {
+    if checkbox(ui, &mut radial, tr("Radial symmetry")).changed() {
         symmetry.radial = if radial { DEFAULT_RADIAL_COUNT } else { 0 };
     }
 
@@ -104,17 +105,17 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| color_swatch(ui, "symmetry_color", &mut display.color, COLOR_SWATCH_WIDTH));
         });
         if symmetry.x || symmetry.y || symmetry.z {
-            ui.checkbox(&mut display.show_plane, tr("Show plane"));
+            checkbox(ui, &mut display.show_plane, tr("Show plane"));
         }
         if radial {
-            ui.checkbox(&mut display.show_axis, tr("Show axis"));
+            checkbox(ui, &mut display.show_axis, tr("Show axis"));
         }
-        ui.checkbox(&mut display.show_intersection, tr("Show intersection"));
-        ui.checkbox(&mut display.show_cursor, tr("Show cursor"));
+        checkbox(ui, &mut display.show_intersection, tr("Show intersection"));
+        checkbox(ui, &mut display.show_cursor, tr("Show cursor"));
         ui.indent("symmetry_hide_while_painting", |ui| {
-            ui.add_enabled(display.show_cursor, egui::Checkbox::new(&mut display.hide_while_painting, tr("Hide while painting")));
+            checkbox_enabled(ui, display.show_cursor, &mut display.hide_while_painting, tr("Hide while painting"));
         });
-        ui.checkbox(&mut display.show_manipulator, tr("Show axis position manipulator"));
+        checkbox(ui, &mut display.show_manipulator, tr("Show axis position manipulator"));
         ui.add_enabled_ui(display.show_manipulator, |ui| slider(ui, tr("Manipulator size"), &mut display.manipulator_size, MANIPULATOR_SIZES, 1));
     });
 

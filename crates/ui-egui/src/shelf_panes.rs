@@ -153,8 +153,9 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, paths: &[Vec<String>],
     let size = ui.spacing().interact_size.y;
     header(ui, tr("Filter by path"), |ui| {
         let hiding = app.ui.shelf_panes.hide_non_applicable;
-        if icon_button(ui, ic::EYE_SLASH, tr("Hide non-applicable folders"), hiding, size).clicked() {
-            app.ui.shelf_panes.hide_non_applicable = !hiding;
+        let eye = icon_button(ui, ic::EYE_SLASH, tr("Hide non-applicable folders"), hiding, size);
+        if let Some(shown) = crate::drag_toggle::value(ui, &eye, crate::drag_toggle_kind::DragToggleKind::Visibility, !hiding) {
+            app.ui.shelf_panes.hide_non_applicable = !shown;
         }
     });
 

@@ -11,6 +11,7 @@ use egui::RichText;
 use serde_json::{Value, json};
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::checkbox;
 use crate::i18n::{n_, tr, trf};
 use crate::widgets::{combo, primary_button};
 
@@ -161,7 +162,7 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
             ui.selectable_value(&mut dialog_state.triplanar, true, tr("Triplanar"));
         });
         #[cfg(not(target_arch = "wasm32"))]
-        ui.checkbox(&mut dialog_state.library, tr("Add to the material library"));
+        checkbox(ui, &mut dialog_state.library, tr("Add to the material library"));
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_enabled_ui(maps.is_some_and(|maps| !maps.is_empty()), |ui| import_clicked = ui.add(primary_button(ui, tr("Import"))).clicked());

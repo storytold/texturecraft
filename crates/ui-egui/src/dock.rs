@@ -13,6 +13,8 @@ use texturecraft_engine::{CloneFrom, StackTarget, Tool};
 
 use crate::TextureCraftApp;
 use crate::brush_stroke_preview::BrushStrokePreview;
+use crate::drag_toggle::{self, checkbox};
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::i18n::{n_, tr, trf};
 use crate::layer_panel::{effect_preview_size, effect_row_height, layer_preview_size, layer_row_height};
 use crate::paint_section::PaintSection;
@@ -453,7 +455,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
 
     let content_left = rect.left() + ROW_LEFT_PADDING + indent;
     let eye = Rect::from_center_size(pos2(content_left + EYE_SIZE * 0.5, rect.center().y), vec2(LAYER_EYE_SIZE, LAYER_EYE_SIZE));
-    let eye_response = ui.interact(eye, ui.scope_id().with(("eye", layer.id.0)), Sense::click()).on_hover_ui(|ui| {
+    let eye_response = ui.interact(eye, ui.scope_id().with(("eye", layer.id.0)), Sense::click_and_drag()).on_hover_ui(|ui| {
         ui.label(tr("Show or hide the layer"));
         ui.label(tr("Alt+click: show only this layer. Alt+Shift+click: without its mask."));
     });
@@ -469,15 +471,15 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         if solo.is_some() { tokens.warning } else { eye_color },
     );
 
-    // The eye shows or hides its own layer only, even on one of several selected rows
-    if eye_response.clicked() {
-        let modifiers = ui.input(|input| input.modifiers);
-        if modifiers.alt {
+    let modifiers = ui.input(|input| input.modifiers);
+    if modifiers.alt {
+        if eye_response.clicked() {
             toggle_solo(app, layer.id, modifiers.shift);
-        } else {
-            app.run("layer.visible", json!({"layer": layer.id.0}));
         }
+    } else if let Some(visible) = drag_toggle::value(ui, &eye_response, DragToggleKind::Visibility, layer.visible) {
+        app.run("layer.visible", json!({"layer": layer.id.0, "visible": visible}));
     }
+    eye_response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, eye_response.enabled(), layer.visible, tr("Show or hide the layer")));
 
     // A folder's caret
     let mut x = content_left + LAYER_EYE_COLUMN_WIDTH;
@@ -980,7 +982,8 @@ fn effect_row(
     // Hidden effects preview the result that bypasses them
     let content_left = rect.left() + ROW_LEFT_PADDING + indent;
     let eye = Rect::from_center_size(pos2(content_left + EYE_SIZE * 0.5, rect.center().y), vec2(EYE_SIZE, EYE_SIZE));
-    let eye_response = ui.interact(eye, ui.scope_id().with(("eff_eye", effect_id.0)), Sense::click()).on_hover_text(tr("Enable or disable the effect"));
+    let eye_response =
+        ui.interact(eye, ui.scope_id().with(("eff_eye", effect_id.0)), Sense::click_and_drag()).on_hover_text(tr("Enable or disable the effect"));
     let eye_glyph = if visible { ic::EYE } else { ic::EYE_SLASH };
     painter.text(eye.center(), egui::Align2::CENTER_CENTER, eye_glyph, egui::FontId::proportional(EYE_FONT_SIZE), tokens.text_dim);
     let thumbnail = Rect::from_min_size(pos2(content_left + EYE_COLUMN_WIDTH, rect.center().y - preview_size * 0.5), vec2(preview_size, preview_size));
@@ -1043,8 +1046,9 @@ fn effect_row(
         }
     }
 
-    if eye_response.clicked() {
-        app.run("effect.set", json!({"effect": effect_id.0, "visible": !visible}));
+    eye_response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, eye_response.enabled(), visible, tr("Enable or disable the effect")));
+    if let Some(visible) = drag_toggle::value(ui, &eye_response, DragToggleKind::Visibility, visible) {
+        app.run("effect.set", json!({"effect": effect_id.0, "visible": visible}));
     } else if remove_response.clicked() {
         app.run("effect.remove", json!({"effect": effect_id.0}));
         return;
@@ -1207,15 +1211,20 @@ fn geometry_mask_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer) {
     }
 
     let lid = layer.id.0;
-    let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
+    let shown = layer.geometry_mask.as_deref();
     ui.menu_button(tr("Geometry mask"), |ui| {
+        let mut next = Vec::new();
+        let mut changed = false;
         for part in &parts {
-            let mut on = shown.contains(part);
-            if ui.checkbox(&mut on, part.as_str()).changed() {
-                let next: Vec<&String> = parts.iter().filter(|q| if *q == part { on } else { shown.contains(q) }).collect();
-                let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
-                app.run("layer.set", json!({"layer": lid, "geometryMask": value}));
+            let mut on = shown.is_none_or(|shown| shown.contains(part));
+            changed |= checkbox(ui, &mut on, part.as_str()).changed();
+            if on {
+                next.push(part);
             }
+        }
+        if changed {
+            let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
+            app.run("layer.set", json!({"layer": lid, "geometryMask": value}));
         }
         ui.separator();
         if ui.add_enabled(layer.geometry_mask.is_some(), egui::Button::new(tr("Show on all parts"))).clicked() {
@@ -1867,8 +1876,7 @@ fn height_mask_section(app: &mut TextureCraftApp, ui: &mut Ui, layer: LayerId) {
 
     section(ui, "sec_height_mask", tr("Mask with height"), true, |ui| {
         let mut on = height_mask.enabled;
-        if ui
-            .checkbox(&mut on, tr("Combine with the layer's height"))
+        if checkbox(ui, &mut on, tr("Combine with the layer's height"))
             .on_hover_text(tr("Partial mask values follow the layer's height: high parts show first"))
             .changed()
         {
@@ -2004,8 +2012,7 @@ fn clone_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
 
     let mut aligned = app.session.tool.clone_aligned;
-    if ui
-        .checkbox(&mut aligned, tr("Aligned"))
+    if checkbox(ui, &mut aligned, tr("Aligned"))
         .on_hover_text(tr("On: the offset from the first stroke is kept. Off: every stroke starts at the source point."))
         .changed()
     {
@@ -2095,7 +2102,7 @@ fn polygon_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     });
     ui.horizontal(|ui| {
-        ui.checkbox(&mut app.session.tool.fill_visible_only, tr("Visible polygons only"));
+        checkbox(ui, &mut app.session.tool.fill_visible_only, tr("Visible polygons only"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| info_icon(ui, tr("Fill only polygons the camera sees (3D view)")));
     });
     section(ui, "sec_polygon_fill_blending", tr("Blending"), false, |ui| {
