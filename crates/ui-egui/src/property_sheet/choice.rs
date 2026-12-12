@@ -143,7 +143,7 @@ impl PropertySheet<'_> {
         picture: Option<ChoicePicture<'_, T>>,
     ) -> (Option<T>, Option<T>) {
         let response = self.dropdown_row(RowLead::label(label), current, &name, picture);
-        self.hanging_groups(&response, current, || [(None, options())], &name, picture)
+        self.hanging_groups(&response, current, || [(None, options())], &name, picture, false)
     }
 
     /// A dropdown's row led by `lead`, its button showing `current` and described by the row's name; returns the button's response
@@ -169,7 +169,7 @@ impl PropertySheet<'_> {
     ) -> Option<T> {
         let response = self.dropdown_row(RowLead::label(label), current, &name, Some(picture));
         let captioned = || groups().into_iter().map(|(caption, options)| (Some(caption), options));
-        self.hanging_groups(&response, current, captioned, &name, Some(picture)).0
+        self.hanging_groups(&response, current, captioned, &name, Some(picture), false).0
     }
 
     /// Paints a dropdown's button in `rect` and returns its response
@@ -212,7 +212,19 @@ impl PropertySheet<'_> {
         name: &impl Fn(T) -> String,
         picture: Option<ChoicePicture<'_, T>>,
     ) -> (Option<T>, Option<T>) {
-        self.hanging_groups(button, current, || [(None, options.iter().copied())], name, picture)
+        self.hanging_groups(button, current, || [(None, options.iter().copied())], name, picture, false)
+    }
+
+    /// A choice shown as one item's value may still need to accept that value for other items
+    pub(super) fn hanging_list_with_current<T: Copy + PartialEq>(
+        &mut self,
+        button: &Response,
+        current: T,
+        options: &[T],
+        name: &impl Fn(T) -> String,
+        accept_current: bool,
+    ) -> Option<T> {
+        self.hanging_groups(button, current, || [(None, options.iter().copied())], name, None::<ChoicePicture<'_, T>>, accept_current).0
     }
 
     /// [`Self::hanging_list`] of options in groups, each under its caption (a dim line that can't be picked) when it has one; `groups` runs only while the list is open
@@ -223,6 +235,7 @@ impl PropertySheet<'_> {
         groups: impl FnOnce() -> Groups,
         name: &impl Fn(T) -> String,
         picture: Option<ChoicePicture<'_, T>>,
+        accept_current: bool,
     ) -> (Option<T>, Option<T>) {
         let tokens = self.tokens;
         let width = button.rect.width() - 2.0 * LIST_BORDER;
@@ -276,7 +289,7 @@ impl PropertySheet<'_> {
                         painter.text(pos2(rect.right() - EYE_INSET, center_y), Align2::CENTER_CENTER, ic::EYE, FontId::proportional(EYE_SIZE), tokens.accent);
                     }
                     if response.clicked() {
-                        if !chosen {
+                        if !chosen || accept_current {
                             picked = Some(option);
                         }
 

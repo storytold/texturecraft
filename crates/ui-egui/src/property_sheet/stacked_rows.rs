@@ -5,7 +5,6 @@ use std::ops::RangeInclusive;
 use egui::{Align2, CornerRadius, FontId, Rect, Response, Sense, Stroke, StrokeKind, UiBuilder, WidgetInfo, pos2, vec2};
 use egui_phosphor::regular as ic;
 
-use super::choice::ChoicePicture;
 use super::number_field::shown_number;
 use super::slider::KNOB_RADIUS;
 use super::track::Track;
@@ -229,19 +228,26 @@ impl PropertySheet<'_> {
     }
 
     /// A dropdown under its label; returns the picked option
-    pub(crate) fn dropdown_above<T: Copy + PartialEq>(&mut self, label: &str, current: T, options: &[T], name: impl Fn(T) -> String) -> Option<T> {
+    pub(crate) fn dropdown_above<T: Copy + PartialEq>(
+        &mut self,
+        label: &str,
+        current: T,
+        options: &[T],
+        name: impl Fn(T) -> String,
+        accept_current: bool,
+    ) -> Option<T> {
         self.label_line(label);
         let button = self.control_line();
         let response = self.dropdown_button(button, &name(current), None::<fn(&egui::Painter, Rect)>);
         named_choice(self.ui, &response, label, &name(current));
-        self.hanging_list(&response, current, options, &name, None::<ChoicePicture<'_, T>>).0
+        self.hanging_list_with_current(&response, current, options, &name, accept_current)
     }
 
     /// Two dropdowns under one label with a link between them; while `linked` the second follows the first and shows greyed. Returns which one picked what
     pub(crate) fn dropdown_pair_above<T: Copy + PartialEq>(
         &mut self,
         label: &str,
-        values: [T; 2],
+        values: [(T, bool); 2],
         options: &[T],
         name: impl Fn(T) -> String,
         linked: &mut bool,
@@ -254,9 +260,10 @@ impl PropertySheet<'_> {
         let link = Rect::from_min_size(pos2(first.right() + PAIR_LINK_AIR, line.top()), vec2(PAIR_LINK_WIDTH, CONTROL_HEIGHT));
         let second = Rect::from_min_max(pos2(link.right() + PAIR_LINK_AIR, line.top()), line.max);
 
-        let first_response = self.dropdown_button(first, &name(values[0]), None::<fn(&egui::Painter, Rect)>);
-        named_choice(self.ui, &first_response, label, &name(values[0]));
-        let mut picked = self.hanging_list(&first_response, values[0], options, &name, None::<ChoicePicture<'_, T>>).0.map(|value| (0, value));
+        let [(first_value, first_mixed), (other_value, second_mixed)] = values;
+        let first_response = self.dropdown_button(first, &name(first_value), None::<fn(&egui::Painter, Rect)>);
+        named_choice(self.ui, &first_response, label, &name(first_value));
+        let mut picked = self.hanging_list_with_current(&first_response, first_value, options, &name, first_mixed).map(|value| (0, value));
 
         let link_id = self.next_id();
         let link_response = self.ui.interact(link, link_id, Sense::click());
@@ -283,7 +290,7 @@ impl PropertySheet<'_> {
         self.paint_control_focus(&link_response);
 
         let follows = *linked;
-        let second_value = if follows { values[0] } else { values[1] };
+        let second_value = if follows { first_value } else { other_value };
         let mut second_ui = self.ui.new_child(UiBuilder::new().max_rect(second));
         if follows {
             second_ui.disable();
@@ -311,14 +318,14 @@ impl PropertySheet<'_> {
         };
         let second_response = second_sheet.dropdown_button(second, &name(second_value), None::<fn(&egui::Painter, Rect)>);
         named_choice(second_sheet.ui, &second_response, label, &name(second_value));
-        if let Some(value) = second_sheet.hanging_list(&second_response, second_value, options, &name, None::<ChoicePicture<'_, T>>).0 {
+        if let Some(value) = second_sheet.hanging_list_with_current(&second_response, second_value, options, &name, second_mixed) {
             picked = Some((1, value));
         }
         picked
     }
 
     /// A slider under its label, its value at the label line's right end; `Some(merge)` when `value` changed, `merge` true for a drag's later steps
-    pub(crate) fn slider_above(&mut self, label: &str, value: &mut f32, range: RangeInclusive<f32>, decimals: usize) -> Option<bool> {
+    pub(crate) fn slider_above(&mut self, label: &str, value: &mut f32, range: RangeInclusive<f32>, decimals: usize, accept_current: bool) -> Option<bool> {
         let line = self.label_line(label);
         let id = self.named_id("slider_above", label);
         let shown = shown_number(*value, decimals);
@@ -327,7 +334,7 @@ impl PropertySheet<'_> {
         let shown = if decimals > SHORT_DECIMALS && shown.contains('.') { shown.trim_end_matches('0').trim_end_matches('.').to_owned() } else { shown };
         let width = self.text_width(&shown, semibold(TEXT_SIZE)).max(super::VALUE_MIN_WIDTH);
         let value_text = ValueText { label: &label, right: self.right, width, center_y: line.top() + LABEL_CENTER, shown: &shown, suffix: "" };
-        let typed = self.value_text_field(id, value_text, *value, &range, decimals);
+        let typed = self.value_text_field(id, value_text, *value, &range, decimals, accept_current);
 
         let track_line = self.take(TRACK_LINE);
         let center_y = track_line.top() + TRACK_CENTER;

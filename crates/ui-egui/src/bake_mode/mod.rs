@@ -1,7 +1,10 @@
 //! Bake Mode presentation; persisted settings live in core and edits use engine commands
 
 mod bake_checks;
+mod bake_map_checks;
 mod bake_paint_brush;
+mod bake_set_selection;
+mod bake_setting_edits;
 mod bake_visualization_panel;
 mod bake_visualization_toggles;
 mod breadcrumb;
@@ -28,7 +31,11 @@ mod set_picker;
 mod set_picker_purpose;
 mod set_picker_row;
 
-use egui::{Ui, vec2};
+use std::ops::RangeInclusive;
+
+use bake_set_selection::BakeSetSelection;
+use bake_setting_edits::BakeSettingEdits;
+use egui::{Key, Modifiers, Ui, vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
@@ -47,8 +54,20 @@ pub(crate) fn matching_error_applies(session: &Session) -> bool {
 }
 
 pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
+    let active = app.session.ts();
+    let count = app.session.set_count();
+    let selection = BakeSetSelection::range(ui.ctx(), &app.session);
+    let mut chosen = None;
+    let mut buttons = Vec::with_capacity(count);
     egui::ScrollArea::vertical().id_salt("bake_texture_sets").auto_shrink([false; 2]).show(ui, |ui| {
-        for set_index in 0..app.session.set_count() {
+        if let Some(range) = &selection
+            && let Some(set) = app.session.doc.project.texture_sets.get(active)
+        {
+            let count = range.clone().count().to_string();
+            let status = ui.small(trf("Editing {count} texture sets. Showing settings for {set}.", &[("count", &count), ("set", &set.name)]));
+            ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+        for set_index in 0..count {
             let Some(texture_set) = app.session.doc.project.texture_sets.get(set_index) else { continue };
 
             let name = texture_set.name.clone();
@@ -75,12 +94,24 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
                     let resolution_text = format!("{resolution}x{height}");
                     let name_width = (ui.available_width() - resolution_menu_width(ui, &resolution_text) - ui.spacing().item_spacing.x).max(0.0);
                     let name_size = egui::vec2(name_width, ui.spacing().interact_size.y);
-                    let name_button = ui.allocate_ui_with_layout(name_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_min_width(name_width);
-                        ui.add(egui::Button::selectable(set_index == app.session.ts(), &name).truncate())
-                    });
-                    if name_button.inner.on_hover_text(&name).clicked() {
-                        app.run("textureSet.select", json!({ "ts": set_index }));
+                    let selected = selection.as_ref().map_or(set_index == active, |range| range.contains(&set_index));
+                    let button = ui
+                        .allocate_ui_with_layout(name_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(name_width);
+                            ui.add(egui::Button::selectable(selected, &name).truncate())
+                        })
+                        .inner
+                        .on_hover_text(&name);
+                    ui.ctx().accesskit_node_builder(button.id, |node| node.set_selected(selected));
+                    let tokens = crate::theme::Tokens::get(ui.ctx());
+                    crate::property_sheet::paint_keyboard_focus(ui, &button, &tokens);
+                    buttons.push(button.id);
+                    if button.clicked() {
+                        chosen = Some((set_index, ui.input(|input| input.modifiers.shift)));
+                    } else if button.has_focus()
+                        && let Some(next) = texture_set_keyboard_target(ui, set_index, count)
+                    {
+                        chosen = Some(next);
                     }
                     if let Some(selected) = resolution_menu(ui, tr("Texture set resolution"), resolution_text, resolution, None)
                         && selected != resolution
@@ -123,6 +154,30 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
             });
         }
     });
+    if let Some((index, extend)) = chosen {
+        BakeSetSelection::select(app, ui.ctx(), index, extend);
+        if let Some(&id) = buttons.get(index) {
+            ui.memory_mut(|memory| memory.request_focus(id));
+            if let Some(response) = ui.ctx().read_response(id) {
+                response.scroll_to_me(None);
+            }
+        }
+    }
+}
+
+/// Up and Down move within the list. Shift keeps the anchor while moving its active end
+fn texture_set_keyboard_target(ui: &Ui, index: usize, count: usize) -> Option<(usize, bool)> {
+    ui.input_mut(|input| {
+        let extend = input.modifiers.shift;
+        let modifiers = if extend { Modifiers::SHIFT } else { Modifiers::NONE };
+        if input.consume_key(modifiers, Key::ArrowUp) {
+            index.checked_sub(1).map(|previous| (previous, extend))
+        } else if input.consume_key(modifiers, Key::ArrowDown) && index + 1 < count {
+            Some((index + 1, extend))
+        } else {
+            None
+        }
+    })
 }
 
 /// How wide [`resolution_menu`] draws `text`, with a button's padding on both sides
@@ -169,10 +224,7 @@ fn resolution_menu(ui: &mut Ui, label: &str, text: String, resolution: u32, inhe
 /// The Mesh Map Bakers panel: which maps bake and which one Mesh Map Settings shows
 pub fn mesh_map_bakers_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     let texture_set = json!(app.session.ts());
-    edit_settings(app, ui, "mesh_map_bakers", texture_set, |app, ui, settings| {
-        mesh_map_bakers::show(app, ui, settings);
-        None
-    });
+    edit_settings(app, ui, "mesh_map_bakers", texture_set, |app, ui, settings, range, _| mesh_map_bakers::show(app, ui, settings, range));
 }
 
 /// The Mesh Map Settings panel: the breadcrumb, then the selected map's parameters
@@ -189,8 +241,8 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
         .inner
     });
     let texture_sets = json!(app.session.doc.project.bake_synced_sets(app.session.ts(), BakeSyncGroup::Map(selected)));
-    let changed = edit_settings(app, ui, "mesh_map_settings", texture_sets, |_, ui, settings| {
-        PropertySheet::show(ui, ("mesh_map_settings_sheet", selected), |sheet| map_settings::show(sheet, selected, &mut settings.maps, restore.inner))
+    let changed = edit_settings(app, ui, "mesh_map_settings", texture_sets, |_, ui, settings, _, edits| {
+        PropertySheet::show(ui, ("mesh_map_settings_sheet", selected), |sheet| map_settings::show(sheet, selected, &mut settings.maps, restore.inner, edits))
     });
 
     // Other changes reach the preview through its check of what its picture was made from
@@ -208,8 +260,8 @@ pub(crate) fn poll_live_preview(app: &mut TextureCraftApp, ctx: &egui::Context) 
 /// The Common Settings panel: output, high poly, cage and skew settings
 pub fn common_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     let texture_sets = json!(app.session.doc.project.bake_synced_sets(app.session.ts(), BakeSyncGroup::Common));
-    edit_settings(app, ui, "bake_common_settings", texture_sets, |app, ui, settings| {
-        PropertySheet::show(ui, "bake_common_sheet", |sheet| common_settings::show(app, sheet, settings))
+    edit_settings(app, ui, "bake_common_settings", texture_sets, |app, ui, settings, _, edits| {
+        PropertySheet::show(ui, "bake_common_sheet", |sheet| common_settings::show(app, sheet, settings, edits))
     });
 }
 
@@ -224,24 +276,33 @@ fn edit_settings(
     ui: &mut Ui,
     scroll_id: &str,
     texture_sets: Value,
-    contents: impl FnOnce(&mut TextureCraftApp, &mut Ui, &mut BakeSettings) -> Option<Value>,
+    contents: impl FnOnce(&mut TextureCraftApp, &mut Ui, &mut BakeSettings, Option<&RangeInclusive<usize>>, &mut BakeSettingEdits) -> Option<Value>,
 ) -> bool {
     let set_index = app.session.ts();
     let Some(before) = app.session.doc.project.texture_sets.get(set_index).map(|texture_set| texture_set.bake.clone()) else { return false };
 
+    let range = BakeSetSelection::range(ui.ctx(), &app.session);
+    let mut edits = BakeSettingEdits::new(&app.session, range.as_ref());
     let mut settings = before.clone();
-    let reset = egui::ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false; 2]).show(ui, |ui| contents(app, ui, &mut settings)).inner;
+    let explicit = egui::ScrollArea::vertical()
+        .id_salt(scroll_id)
+        .auto_shrink([false; 2])
+        .show(ui, |ui| contents(app, ui, &mut settings, range.as_ref(), &mut edits))
+        .inner;
 
     // One drag is one undo step: a press's later changes continue its first one
-    let Some(merge) = crate::widgets::press_edit(ui, ui.make_persistent_id((scroll_id, "press")), settings != before || reset.is_some()) else { return false };
+    let changed = settings != before || explicit.is_some() || edits.has_edits();
+    let Some(merge) = crate::widgets::press_edit(ui, ui.make_persistent_id((scroll_id, "press")), changed) else { return false };
 
     let mut patch = settings_patch(&before, &settings);
-    if let (Some(fields), Some(Value::Object(reset))) = (patch.as_object_mut(), reset) {
-        fields.extend(reset);
+    edits.apply(&mut patch);
+    if let (Some(fields), Some(Value::Object(explicit))) = (patch.as_object_mut(), explicit) {
+        fields.extend(explicit);
     }
 
-    app.run("bake.settings", json!({ "ts": texture_sets, "patch": patch, "merge": merge }));
-    true
+    let exact = range.is_some();
+    let targets = range.map_or(texture_sets, |range| json!(range.collect::<Vec<_>>()));
+    app.run("bake.settings", json!({ "ts": targets, "exactTargets": exact, "patch": patch, "merge": merge })).is_some()
 }
 
 /// What the 3D view shows while a bake runs: the newest finished map, one finished map or the material

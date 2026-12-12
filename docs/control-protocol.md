@@ -218,7 +218,8 @@ values returned in the command's `model` result; omitted fields retain each set'
 `null` clears optional fields such as `common.resolution_height`. All targeted sets are validated
 before the edit is applied as one undo step. `model` still replaces the complete settings;
 when combined, `patch` follows `model`, then the flat command parameters apply. Omitting `ts`
-still targets the active set. Settings passed to `bake.run` follow the same sync rules, while only
+still targets the active set. Pass `exactTargets: true` to `bake.settings` to edit the named sets
+without updating their sync partners or changing group membership. Settings passed to `bake.run` follow the same sync rules, while only
 the requested texture sets bake. The settings and baked maps share one undo step.
 
 Bake presets are saved settings in the UI state (Mesh Map Bakers > Presets). Loading one is

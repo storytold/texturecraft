@@ -81,13 +81,13 @@ fn general(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, ts: usize, 
     let size_name = |size: u32| size.to_string();
     if let Some(udim) = tile {
         let label = trf("Size of UV tile {udim}", &[("udim", &udim)]);
-        if let Some(size) = sheet.dropdown_above(&label, set.tile_resolution(udim), &sizes, size_name) {
+        if let Some(size) = sheet.dropdown_above(&label, set.tile_resolution(udim), &sizes, size_name, false) {
             app.run("textureSet.tile.resolution", json!({"ts": ts, "tile": udim, "resolution": size}));
         }
     } else {
         let lock_id = sheet.ui.scope_id().with(("tss_size_lock", ts));
         let mut locked = sheet.ui.data(|data| data.get_temp::<bool>(lock_id)).unwrap_or(set.resolution == set.height());
-        let picked = sheet.dropdown_pair_above(tr("Size"), [set.resolution, set.height()], &sizes, size_name, &mut locked, tr("Lock Size"));
+        let picked = sheet.dropdown_pair_above(tr("Size"), [(set.resolution, false), (set.height(), false)], &sizes, size_name, &mut locked, tr("Lock Size"));
         sheet.ui.data_mut(|data| data.insert_temp(lock_id, locked));
         let resize = match picked {
             Some((0, width)) if locked => Some((width, width)),
