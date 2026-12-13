@@ -28,6 +28,7 @@ mod curvature_generator;
 mod display_environment;
 mod display_panel;
 mod display_post_effects;
+mod drag_toggle;
 mod effect_rows;
 mod effect_sliders;
 mod empty_menus;

@@ -25,6 +25,7 @@ use texturecraft_render::trace::{TraceDisplay, TraceScene, TraceSet, TraceSettin
 use texturecraft_render::{Renderer, wgpu};
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::checkbox;
 use crate::i18n::{n_, tr, trf};
 use crate::theme::Tokens;
 
@@ -1011,9 +1012,10 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
             ui.label(tr("Bounces"));
             ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=texturecraft_render::trace::MAX_BOUNCES));
         });
-        ui.checkbox(&mut app.ui.render.denoise, tr("Denoise")).on_hover_text(tr("Filter the remaining noise while keeping edges and texture detail"));
+        checkbox(ui, &mut app.ui.render.denoise, tr("Denoise")).on_hover_text(tr("Filter the remaining noise while keeping edges and texture detail"));
         if app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device)) {
-            ui.checkbox(&mut app.ui.render.cpu, tr("Render on the CPU")).on_hover_text(tr("Path trace on the processor instead of the graphics card (slower)"));
+            checkbox(ui, &mut app.ui.render.cpu, tr("Render on the CPU"))
+                .on_hover_text(tr("Path trace on the processor instead of the graphics card (slower)"));
         }
         ui.horizontal(|ui| {
             let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));

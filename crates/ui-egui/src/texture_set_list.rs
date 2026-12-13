@@ -6,6 +6,8 @@ use serde_json::json;
 use texturecraft_engine::core::project::{MAX_RESOLUTION, MIN_RESOLUTION};
 
 use crate::TextureCraftApp;
+use crate::drag_toggle;
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::i18n::{tr, trf};
 use crate::layer_toolbar::{AddItem, ItemIcon, MENU_PADDING, MenuIcon, Pick, menu_button, menu_frame, menu_row, menu_width};
 use crate::property_sheet::option_row;
@@ -135,8 +137,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                     app.run("textureSet.select", json!({"ts": index}));
                     state.tile = None;
                 }
-                Some(RowAction::ToggleVisible) => {
-                    app.run("textureSet.visible", json!({"ts": index}));
+                Some(RowAction::SetVisible(visible)) => {
+                    app.run("textureSet.visible", json!({"ts": index, "visible": visible}));
                 }
                 Some(RowAction::Resize(width)) => {
                     app.start_resize(index, width);
@@ -260,9 +262,10 @@ fn set_row(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, index:
     let eye = Rect::from_center_size(pos2(rect.left() + ROW_INSET + GLYPH_SIZE * 0.5, rect.center().y), vec2(GLYPH_SIZE, GLYPH_SIZE));
     let eye_label = if row.visible { tr("Hide texture set") } else { tr("Show texture set") };
     let eye_response = glyph_button(ui, ("ts_eye", index), eye, if row.visible { ic::EYE } else { ic::EYE_SLASH }, eye_label, false, tokens);
-    if eye_response.clicked() {
-        action = Some(RowAction::ToggleVisible);
+    if let Some(visible) = drag_toggle::value(ui, &eye_response, DragToggleKind::Visibility, row.visible) {
+        action = Some(RowAction::SetVisible(visible));
     }
+    eye_response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, eye_response.enabled(), row.visible, eye_label));
     if ui.is_enabled() && (response.contains_pointer() || eye_response.contains_pointer()) {
         app.next_hovered_texture_set = Some((app.session.project_id, index));
     }
@@ -359,7 +362,7 @@ fn set_row(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, index:
 fn context_menu(ui: &Ui, response: &Response, row: &SetRow, menu_key: bool, tokens: &Tokens) -> Option<RowAction> {
     let visibility = if row.visible { (ic::EYE_SLASH, "Hide Texture Set") } else { (ic::EYE, "Show Texture Set") };
     let entries = [
-        (visibility.0, visibility.1, true, RowAction::ToggleVisible),
+        (visibility.0, visibility.1, true, RowAction::SetVisible(!row.visible)),
         (ic::PENCIL_SIMPLE, "Edit Name", true, RowAction::Edit(RowEdit::Name)),
         (ic::ARROW_COUNTER_CLOCKWISE, "Reset Name to Original", row.renamed, RowAction::ResetName),
         (ic::NOTE_PENCIL, "Edit Description", true, RowAction::Edit(RowEdit::Description)),

@@ -4,6 +4,7 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::angle_dial::angle_dial;
+use crate::drag_toggle::checkbox;
 use crate::gray_slider::gray_slider;
 use crate::i18n::tr;
 use crate::widgets::{combo, slider_edit};
@@ -46,7 +47,7 @@ impl TileEdits {
     }
 
     pub(crate) fn check(&mut self, ui: &mut Ui, label: &str, key: &str, mut value: bool) {
-        if ui.checkbox(&mut value, label).changed() {
+        if checkbox(ui, &mut value, label).changed() {
             self.set(key, json!(value), false);
         }
     }

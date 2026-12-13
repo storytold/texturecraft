@@ -13,6 +13,7 @@ use texturecraft_engine::project_cmds::{MAX_PROJECT_NAME_CHARS, validate_project
 
 use crate::TextureCraftApp;
 use crate::dock::info_icon;
+use crate::drag_toggle::checkbox_enabled;
 use crate::file_dialogs::{Bound, FileDialog};
 use crate::i18n::{tr, trf};
 use crate::project_form::{
@@ -211,7 +212,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
                     let reimport_checkbox = check_row(
                         ui,
                         Some(tr("Read the mesh file again, keeping the layers and painted strokes")),
-                        |ui| ui.add_enabled(can_reimport_source, egui::Checkbox::new(&mut reimport, tr("Reimport mesh"))),
+                        |ui| checkbox_enabled(ui, can_reimport_source, &mut reimport, tr("Reimport mesh")),
                         |_| {},
                     );
 
@@ -302,7 +303,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
                     check_row(
                         ui,
                         Some(tr("Painted strokes follow the surface when the new mesh's UVs differ")),
-                        |ui| ui.add_enabled(importing, egui::Checkbox::new(&mut config.preserve, tr("Preserve stroke positions on mesh"))),
+                        |ui| checkbox_enabled(ui, importing, &mut config.preserve, tr("Preserve stroke positions on mesh")),
                         |_| {},
                     );
                     auto_unwrap_row(ui);

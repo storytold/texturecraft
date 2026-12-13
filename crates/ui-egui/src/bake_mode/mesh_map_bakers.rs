@@ -1,4 +1,4 @@
-use egui::{Align, Align2, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
@@ -10,6 +10,8 @@ use super::set_picker::SetPicker;
 use super::set_picker_purpose::SetPickerPurpose;
 use crate::TextureCraftApp;
 use crate::docking::Panel;
+use crate::drag_toggle;
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::i18n::{bake_change_reason, baked_map_label, tr, trf};
 use crate::property_sheet::{CHECK_SIZE, paint_check};
 use crate::theme::{Tokens, semibold};
@@ -89,16 +91,12 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSe
     ui.add_space(RULE_AIR);
 
     let selected = super::selected_map(app.ui.selected_baked_map, settings);
-    let check_drag_id = ui.scope_id().with("check_drag");
-    let drag_from_id = ui.scope_id().with("check_drag_from");
-    let mut check_drag: Option<bool> = ui.data(|data| data.get_temp(check_drag_id));
-    let drag_from: Option<Pos2> = ui.data(|data| data.get_temp(drag_from_id));
     let texture_set = app.session.ts();
     let out_of_date = app.session.out_of_date_maps(texture_set);
 
     for map in BakedMap::ALL {
         let changes = out_of_date.get(&map).map_or(&[][..], Vec::as_slice);
-        match ui.push_id(map, |ui| row(app, ui, (map, changes), settings, map == selected, &mut check_drag, drag_from)).inner {
+        match ui.push_id(map, |ui| row(app, ui, (map, changes), settings, map == selected)).inner {
             Some(RowClick::Row) => {
                 app.ui.selected_baked_map = Some(map);
                 app.ui.dock.focus(Panel::MeshMapSettings);
@@ -110,25 +108,6 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSe
             None => {}
         }
     }
-
-    // Keep the drag state until the release click has been handled
-    let is_held = ui.input(|input| input.pointer.primary_down());
-    let pointer = ui.input(|input| input.pointer.latest_pos());
-    ui.data_mut(|data| {
-        if let (Some(value), true) = (check_drag, is_held) {
-            data.insert_temp(check_drag_id, value);
-
-            // Break the drag line when the pointer leaves the window
-            if let Some(pointer) = pointer {
-                data.insert_temp(drag_from_id, pointer);
-            } else {
-                data.remove_temp::<Pos2>(drag_from_id);
-            }
-        } else {
-            data.remove_temp::<bool>(check_drag_id);
-            data.remove_temp::<Pos2>(drag_from_id);
-        }
-    });
 }
 
 /// The Presets menu: save the active set's settings under a name, load or delete a saved one, copy to all sets
@@ -258,16 +237,8 @@ fn copy_items(app: &mut TextureCraftApp, ui: &mut Ui, opener: &egui::Response, w
     }
 }
 
-/// One baker row: its hover icons end in the Auto-rebake toggle, which stays while on, and an out-of-date map's thumbnail carries a clock naming its `changes` (`check_drag`: the state a pressed check gives those the pointer then crosses; `drag_from`: where that drag's pointer was last frame); returns what was clicked, if not the check
-fn row(
-    app: &mut TextureCraftApp,
-    ui: &mut Ui,
-    (map, changes): (BakedMap, &[BakeChange]),
-    settings: &mut BakeSettings,
-    is_selected: bool,
-    check_drag: &mut Option<bool>,
-    drag_from: Option<Pos2>,
-) -> Option<RowClick> {
+/// One baker row, with its checkbox, thumbnail, and hover actions.
+fn row(app: &mut TextureCraftApp, ui: &mut Ui, (map, changes): (BakedMap, &[BakeChange]), settings: &mut BakeSettings, is_selected: bool) -> Option<RowClick> {
     let several_sets = app.session.doc.project.texture_sets.len() > 1;
     let tokens = Tokens::get(ui.ctx());
     let name = tr(baked_map_label(map));
@@ -284,13 +255,11 @@ fn row(
     // Register the checkbox after the row so it gets first chance at clicks
     let check = Rect::from_center_size(pos2(rect.left() + ROW_INSET + CHECK_SIZE / 2.0, rect.center().y), vec2(CHECK_SIZE, CHECK_SIZE));
     let checkbox = ui.interact(check.expand(CHECK_HIT_AIR), ui.scope_id().with("include"), Sense::click()).on_hover_text(tr("Include in Bake"));
-    checkbox.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, settings.maps.is_enabled(map), name));
-    let is_dragged_over = drag_check(ui, &checkbox, rect, settings.maps.is_enabled(map), check_drag, drag_from);
-    if let Some(value) = check_drag.filter(|_| is_dragged_over) {
+    let column = Rect::from_x_y_ranges(checkbox.rect.x_range(), rect.y_range());
+    if let Some(value) = drag_toggle::value_in(ui, &checkbox, DragToggleKind::Checkbox, settings.maps.is_enabled(map), column) {
         settings.maps.set_enabled(map, value);
-    } else if checkbox.clicked() && check_drag.is_none() {
-        settings.maps.set_enabled(map, !settings.maps.is_enabled(map));
     }
+    checkbox.widget_info(|| WidgetInfo::selected(Role::CheckBox, checkbox.enabled(), settings.maps.is_enabled(map), name));
 
     paint_check(ui.painter(), &tokens, check, Some(settings.maps.is_enabled(map)), checkbox.hovered());
     crate::property_sheet::paint_keyboard_focus(ui, &checkbox, &tokens);
@@ -420,31 +389,6 @@ fn auto_rebake_toggle(ui: &mut Ui, rect: Rect, name: &str, is_on: bool) -> egui:
     response.on_hover_ui(|ui| {
         ui.label(RichText::new(title).font(semibold(TOOLTIP_TEXT_SIZE)).color(tokens.text));
     })
-}
-
-/// Start a checkbox drag at a primary press on `checkbox`; returns whether the drag's pointer crossed this row's checkbox column (the whole row height counts) since `drag_from`
-fn drag_check(ui: &Ui, checkbox: &egui::Response, row: Rect, is_enabled: bool, check_drag: &mut Option<bool>, drag_from: Option<Pos2>) -> bool {
-    let is_primary = ui.input(|input| input.pointer.primary_down());
-    if check_drag.is_none() && is_primary && checkbox.is_pointer_button_down_on() {
-        *check_drag = Some(!is_enabled);
-    }
-    let Some(pointer) = ui.input(|input| input.pointer.latest_pos()).filter(|_| check_drag.is_some()) else {
-        return false;
-    };
-
-    let column = Rect::from_x_y_ranges(checkbox.rect.x_range(), row.y_range());
-    ui.rect_contains_pointer(column) || crosses(column, drag_from.unwrap_or(pointer), pointer)
-}
-
-/// Whether the straight line from `from` to `to` passes through `rect`, so a row skipped between two frames still counts
-fn crosses(rect: Rect, from: Pos2, to: Pos2) -> bool {
-    if !rect.intersects(Rect::from_two_pos(from, to)) {
-        return false;
-    }
-
-    // Test the last separating axis, perpendicular to the drag
-    let normal = (to - from).rot90();
-    (rect.center() - from).dot(normal).abs() <= (rect.size() * 0.5).dot(normal.abs())
 }
 
 /// The baked map's thumbnail in `rect`; before it is baked, an empty square crossed by a diagonal

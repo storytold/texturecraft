@@ -5,6 +5,7 @@ use egui_phosphor::regular as ic;
 use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::checkbox;
 use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
 use crate::theme::Tokens;
@@ -161,7 +162,7 @@ fn shader_parameters(ui: &mut Ui, display: &mut DisplaySettings, ior_specular: &
             widgets.hovered.bg_stroke.color = tokens.text;
             widgets.active.bg_stroke.color = tokens.text_strong;
 
-            ui.checkbox(ior_specular, tr("Use IOR for specular reflection"))
+            checkbox(ui, ior_specular, tr("Use IOR for specular reflection"))
                 .on_hover_text(tr(
                     "Uses the index of refraction for dielectric reflectance at normal incidence. Specular level adjusts the surface reflection.",
                 ))
@@ -219,10 +220,10 @@ fn shader_model(ui: &mut Ui, display: &mut DisplaySettings) {
 
 /// The displacement switch, parallax, the displacement source and the tessellation, with Restore defaults
 fn displacement(ui: &mut Ui, display: &mut DisplaySettings) {
-    ui.checkbox(&mut display.displacement, tr("Enable")).on_hover_text(tr(
+    checkbox(ui, &mut display.displacement, tr("Enable")).on_hover_text(tr(
         "Moves the surface by the height channel on a finer copy of the mesh, at the height to normal strength (viewport only: painting follows the base surface)",
     ));
-    ui.checkbox(&mut display.parallax, tr("Parallax occlusion (height channel)"))
+    checkbox(ui, &mut display.parallax, tr("Parallax occlusion (height channel)"))
         .on_hover_text(tr("Offsets the textures by the height channel, at the height to normal strength"));
 
     section(ui, "shader_displacement", tr("Displacement"), true, |ui| {

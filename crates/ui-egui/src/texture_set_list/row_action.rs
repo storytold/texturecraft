@@ -4,7 +4,7 @@ use super::RowEdit;
 #[derive(Clone, Copy)]
 pub(super) enum RowAction {
     Select,
-    ToggleVisible,
+    SetVisible(bool),
     Resize(u32),
     Edit(RowEdit),
     ResetName,

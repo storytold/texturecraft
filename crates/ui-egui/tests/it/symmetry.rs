@@ -2,7 +2,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable, by};
+use egui_kittest::kittest::{NodeT, Queryable, by};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
 use texturecraft_engine::geom::glam::Vec3;
@@ -145,6 +145,119 @@ fn the_toolbar_popup_and_manipulator_change_the_brush_symmetry() {
     let settings = brush(&mut harness);
     assert_eq!(settings["symmetryOn"], json!(false), "the toggle turns it off");
     assert_eq!(settings["symmetry"], json!([false, true, false]), "and keeps the settings");
+}
+
+#[test]
+fn hiding_the_plane_during_a_sweep_keeps_the_intersection_checkbox() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.tool.tool = Tool::Paint;
+    session.tool.brush.symmetry.x = true;
+    let mut harness = Harness::builder()
+        .with_size(WINDOW_SIZE)
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    harness.get_by_label("Symmetry settings").click();
+    harness.run_steps(2);
+    harness.state_mut().ui.symmetry.show_plane = true;
+    harness.state_mut().ui.symmetry.show_intersection = true;
+    harness.run_steps(1);
+    let plane = harness.get_by_label("Show plane").rect().center();
+    let x = harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "X").rect().center();
+    let intersection_id = harness.get_by_label("Show intersection").accesskit_node().id();
+
+    hold_drag(&mut harness, plane, x);
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("Show plane").is_none());
+    assert!(harness.state().ui.symmetry.show_intersection);
+    assert_eq!(harness.get_by_label("Show intersection").accesskit_node().id(), intersection_id);
+}
+
+#[test]
+fn releasing_a_sweep_as_the_radial_section_disappears_reaches_the_intersection_checkbox() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.tool.tool = Tool::Paint;
+    session.tool.brush.symmetry.radial = 6;
+    let mut harness = Harness::builder()
+        .with_size(WINDOW_SIZE)
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    harness.get_by_label("Symmetry settings").click();
+    harness.run_steps(2);
+    harness.state_mut().ui.symmetry.show_intersection = true;
+    harness.run_steps(1);
+    let radial = harness.get_by_label("Radial symmetry").rect().center();
+    let intersection = harness.get_by_label("Show intersection").rect().center();
+
+    harness.hover_at(radial);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: radial, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(radial + egui::vec2(16.0, 0.0));
+    harness.run_steps(1);
+    assert_eq!(harness.state().session.tool.brush.symmetry.radial, 0);
+    assert!(harness.state().ui.symmetry.show_intersection);
+
+    // The release arrives against the previous frame, which still shows the radial controls
+    release(&mut harness, intersection);
+    assert!(harness.query_by_label("Radial settings").is_none());
+    assert!(!harness.state().ui.symmetry.show_intersection);
+}
+
+#[test]
+fn releasing_a_sweep_on_the_disappearing_show_axis_checkbox_changes_its_value() {
+    sweep_onto_disappearing_checkbox("Radial symmetry", "Show axis");
+}
+
+#[test]
+fn releasing_a_sweep_on_the_disappearing_show_plane_checkbox_changes_its_value() {
+    sweep_onto_disappearing_checkbox("X", "Show plane");
+}
+
+fn sweep_onto_disappearing_checkbox(source: &str, target: &str) {
+    use egui::accesskit::{Role, Toggled};
+
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.tool.tool = Tool::Paint;
+    session.tool.brush.symmetry.x = true;
+    session.tool.brush.symmetry.radial = 6;
+    let mut harness = Harness::builder()
+        .with_size(WINDOW_SIZE)
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    harness.get_by_label("Symmetry settings").click();
+    harness.run_steps(2);
+    harness.state_mut().ui.symmetry.show_axis = true;
+    harness.state_mut().ui.symmetry.show_plane = true;
+    harness.run_steps(1);
+
+    // Hiding the row with an ordinary click preserves the preference.
+    harness.get_by_role_and_label(Role::CheckBox, source).click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label(target).is_none());
+    harness.get_by_role_and_label(Role::CheckBox, source).click();
+    harness.run_steps(2);
+    assert_eq!(harness.get_by_label(target).accesskit_node().toggled(), Some(Toggled::True));
+
+    let from = harness.get_by_role_and_label(Role::CheckBox, source).rect().center();
+    let to = harness.get_by_label(target).rect().center();
+    harness.hover_at(from);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(from + egui::vec2(16.0, 0.0));
+    harness.run_steps(1);
+    assert_eq!(harness.get_by_role_and_label(Role::CheckBox, source).accesskit_node().toggled(), Some(Toggled::False));
+
+    // Release on the checkbox's position in the frame that still drew it.
+    release(&mut harness, to);
+    assert!(harness.query_by_label(target).is_none());
+    harness.get_by_role_and_label(Role::CheckBox, source).click();
+    harness.run_steps(2);
+    assert_eq!(harness.get_by_label(target).accesskit_node().toggled(), Some(Toggled::False));
 }
 
 #[test]

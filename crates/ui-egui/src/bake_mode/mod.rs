@@ -36,6 +36,8 @@ use texturecraft_engine::bake::settings_patch;
 use texturecraft_engine::core::{BakeSettings, BakeSyncGroup, BakedMap, CageType};
 
 use crate::TextureCraftApp;
+use crate::drag_toggle::{self, checkbox};
+use crate::drag_toggle_kind::DragToggleKind;
 use crate::i18n::{tr, trf};
 use crate::property_sheet::PropertySheet;
 use crate::state::Mode;
@@ -64,10 +66,16 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
             ui.push_id(set_index, |ui| {
                 let row = ui.horizontal(|ui| {
                     let button_size = ui.spacing().interact_size.y;
-                    if icon_button(ui, if visible { icon::EYE } else { icon::EYE_SLASH }, tr("Show or hide the texture set"), false, button_size).clicked() {
-                        app.run("textureSet.visible", json!({ "ts": set_index }));
+                    let label = tr("Show or hide the texture set");
+                    let eye = icon_button(ui, if visible { icon::EYE } else { icon::EYE_SLASH }, label, false, button_size);
+                    eye.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, eye.enabled(), visible, label));
+                    if let Some(visible) = drag_toggle::value(ui, &eye, DragToggleKind::Visibility, visible) {
+                        app.run("textureSet.visible", json!({ "ts": set_index, "visible": visible }));
                     }
-                    if ui.checkbox(&mut is_enabled, "").on_hover_text(tr("Include in Bake")).changed() {
+                    let label = tr("Include in Bake");
+                    let include = checkbox(ui, &mut is_enabled, "").on_hover_text(label);
+                    include.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, include.enabled(), is_enabled, label));
+                    if include.changed() {
                         app.run("bake.settings", json!({ "ts": set_index, "enabled": is_enabled }));
                     }
 
@@ -99,7 +107,7 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
                             let mut enabled = *enabled;
                             ui.push_id(tile, |ui| {
                                 ui.horizontal(|ui| {
-                                    if ui.checkbox(&mut enabled, tile.to_string()).on_hover_text(tr("Include in Bake")).changed() {
+                                    if checkbox(ui, &mut enabled, tile.to_string()).on_hover_text(tr("Include in Bake")).changed() {
                                         app.run("bake.tile.set", json!({"ts": set_index, "tile": tile, "enabled": enabled}));
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
