@@ -94,6 +94,7 @@ pub(crate) fn baked_map_label(map: texturecraft_engine::core::BakedMap) -> &'sta
         BakedMap::Height => n_("Height"),
         BakedMap::BentNormal => n_("Bent Normals"),
         BakedMap::Opacity => n_("Opacity"),
+        BakedMap::ColorMap => n_("Color Map"),
     }
 }
 

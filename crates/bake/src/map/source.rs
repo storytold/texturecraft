@@ -113,6 +113,8 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// The surface's color at the hit: the vertex color times its material's base color (factor and texture), linear RGBA;
+    /// white where the mesh has neither
     pub(super) fn color(&self, surface: &Surface, barycentric: [f32; 2]) -> Vec4 {
         let vertex = interpolate(self.mesh, &self.mesh.colors, surface.tri, barycentric).unwrap_or(Vec4::ONE);
         let material = self.part.get(surface.tri as usize).and_then(|part_index| self.mesh.submeshes.get(*part_index as usize)).map(|submesh| submesh.material);
@@ -121,9 +123,15 @@ impl<'a> Source<'a> {
             None => vertex,
         }
     }
+
+    /// [`Source::color`] as the Color Map stores it: sRGB, without alpha
+    pub(super) fn srgb_color(&self, surface: &Surface, barycentric: [f32; 2]) -> [f32; 3] {
+        let color = self.color(surface, barycentric);
+        [color.x, color.y, color.z].map(|component| linear_to_srgb(component.clamp(0.0, 1.0)))
+    }
 }
 
-/// The material's base colour at `uv` (bilinear, wrapping), sRGB RGBA times its factor; white
+/// The material's base colour at `uv` (bilinear, wrapping), linear RGBA times its factor; white
 /// where there is no texture or the UV is not finite.
 fn base_color(material: &BaseColor, uv: Vec2) -> Vec4 {
     let sampled_color = if material.texels.is_empty() || !uv.is_finite() {
@@ -146,8 +154,7 @@ fn base_color(material: &BaseColor, uv: Vec2) -> Vec4 {
             Vec4::ONE
         }
     };
-    let color = sampled_color * material.factor;
-    Vec4::new(linear_to_srgb(color.x), linear_to_srgb(color.y), linear_to_srgb(color.z), color.w)
+    sampled_color * material.factor
 }
 
 #[cfg(test)]

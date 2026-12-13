@@ -46,6 +46,7 @@ pub(crate) fn map_label(map: BakedMap) -> &'static str {
         BakedMap::Height => n_("Height"),
         BakedMap::BentNormal => n_("Bent normals"),
         BakedMap::Opacity => n_("Opacity"),
+        BakedMap::ColorMap => n_("Color map"),
     }
 }
 

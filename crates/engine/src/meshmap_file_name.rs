@@ -33,6 +33,7 @@ const ONE_WORD_NAMES: &[(&str, BakedMap)] = &[
     ("displacement", BakedMap::Height),
     ("opacity", BakedMap::Opacity),
     ("alpha", BakedMap::Opacity),
+    ("colormap", BakedMap::ColorMap),
 ];
 
 fn is_separator(c: char) -> bool {

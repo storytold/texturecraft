@@ -274,6 +274,14 @@ fn mesh_maps(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, ts: usize
             }
             None => {}
         }
+
+        // A baked Color Map becomes a fill layer on Base color, see-through where the bake missed
+        if map == BakedMap::ColorMap && present && sheet.button(ic::PAINT_BUCKET, tr("Create Layer from Color Map")).clicked() {
+            if app.session.ts() != ts {
+                app.run("textureSet.select", json!({"ts": ts}));
+            }
+            app.run("layer.add.colorMap", json!({}));
+        }
     }
 }
 

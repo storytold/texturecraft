@@ -168,6 +168,9 @@ fn resolution_menu(ui: &mut Ui, label: &str, text: String, resolution: u32, inhe
 
 /// The Mesh Map Bakers panel: which maps bake and which one Mesh Map Settings shows
 pub fn mesh_map_bakers_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
+    // The rows' icons sit at their right edge: when the list scrolls, its bar takes room of its own rather than float over them
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+
     let texture_set = json!(app.session.ts());
     edit_settings(app, ui, "mesh_map_bakers", texture_set, |app, ui, settings| {
         mesh_map_bakers::show(app, ui, settings);
