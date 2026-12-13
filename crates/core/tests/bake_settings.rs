@@ -17,7 +17,7 @@ fn reference_defaults_cover_common_and_per_map_settings() {
         "high_poly": {"match_mode": "Always", "use_low_as_high": false, "ignore_backface": true, "low_suffix": "_low", "high_suffix": "_high", "ignore_backface_suffix": "_ignorebf"},
         "cage": {"kind": "DistanceBased", "max_frontal": 0.01, "max_rear": 0.01, "relative_to_bounding_box": true, "average_normals": true},
         "skew": {"method": "MeshNormalsBased", "edge_protection": false, "edge_distance": 0.15, "edge_contrast": 0.5},
-        "sync": {"common": true, "maps": ["Normal", "WorldNormal", "Id", "AmbientOcclusion", "Curvature", "Position", "Thickness", "Height", "BentNormal", "Opacity"]},
+        "sync": {"common": true, "maps": ["Normal", "WorldNormal", "Id", "AmbientOcclusion", "Curvature", "Position", "Thickness", "Height", "BentNormal", "Opacity", "ColorMap"]},
         "id": {"source": "MaterialColor", "generator": "HueShift"},
         "ao": {"rays": rays, "ignore_backface": "Never", "self_occlusion": "Always", "attenuation": "Linear", "ground_plane": {"enabled": false, "offset": 0.0}},
         "curvature": {
@@ -36,8 +36,8 @@ fn reference_defaults_cover_common_and_per_map_settings() {
         let parameters = expected.as_object_mut().unwrap().remove(key).unwrap();
         maps.insert(key.into(), json!({"is_enabled": !["height", "bent_normal"].contains(&key), "parameters": parameters}));
     }
-    for key in ["normal", "world_normal", "opacity"] {
-        maps.insert(key.into(), json!({"is_enabled": key != "opacity", "parameters": null}));
+    for key in ["normal", "world_normal", "opacity", "color_map"] {
+        maps.insert(key.into(), json!({"is_enabled": !["opacity", "color_map"].contains(&key), "parameters": null}));
     }
     expected["maps"] = Value::Object(maps);
 
@@ -58,10 +58,21 @@ fn reference_defaults_cover_common_and_per_map_settings() {
 
     assert_shape(&serde_json::to_value(decoded).unwrap(), &expected);
 
-    assert_eq!(BakedMap::ALL.len(), 10);
+    assert_eq!(BakedMap::ALL.len(), 11);
     for name in ["color_map", "Color map", "WorldDirection", "world_space_direction"] {
         assert_eq!(BakedMap::parse(name), None);
     }
+}
+
+#[test]
+fn checking_the_color_map_checks_its_coverage() {
+    let mut maps = bake::MeshMapSettings::default();
+    maps.select([BakedMap::ColorMap]);
+    assert!(maps.is_enabled(BakedMap::Opacity), "the color map's alpha is the opacity map");
+
+    // Opacity can still be unchecked on its own
+    maps.set_enabled(BakedMap::Opacity, false);
+    assert!(maps.is_enabled(BakedMap::ColorMap) && !maps.is_enabled(BakedMap::Opacity));
 }
 
 fn assert_choices<T: Copy + std::fmt::Debug + PartialEq + Serialize + DeserializeOwned>(choices: &[T]) {
