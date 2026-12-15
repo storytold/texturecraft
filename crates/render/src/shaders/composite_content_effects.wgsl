@@ -1,17 +1,3 @@
-// Apply the selected mode in straight colour before mixing by filter opacity.
-fn filter_mix(effect: Operation, channel: u32, before: vec3<f32>, filtered: vec3<f32>) -> vec3<f32> {
-    let mode = u32(effect.balance.z);
-    var result = filtered;
-    if mode > 2u {
-        if channel == 0u || (channel >= 7u && channel <= 11u) {
-            result = blend_rgb(mode, before, filtered);
-        } else {
-            result = vec3(blend_scalar(mode, before.x, filtered.x));
-        }
-    }
-    return before + (result - before) * effect.low.w;
-}
-
 fn content_over(content: vec4<f32>, source: vec4<f32>, effect: Operation, channel: u32) -> vec4<f32> {
     let alpha = source.a * effect.low.w;
     if alpha <= 0.0 {

@@ -219,7 +219,12 @@ fn invert(s: &mut Session, p: &Value) -> Result<Value> {
         let eid = s.doc.project.alloc_id();
         let m = mask_of(s, id)?;
         // Inverting twice cancels out.
-        if m.effects.last().is_some_and(|e| matches!(e.kind, EffectKind::Filter(Filter::Invert))) {
+        if m.effects.last().is_some_and(|e| {
+            matches!(e.kind, EffectKind::Filter(Filter::Invert))
+                && e.visible
+                && e.opacity >= 1.0
+                && matches!(e.blend, BlendMode::Replace | BlendMode::Normal | BlendMode::Passthrough)
+        }) {
             m.effects.pop();
         } else {
             m.effects.push(Effect::new(eid, EffectKind::Filter(Filter::Invert)));

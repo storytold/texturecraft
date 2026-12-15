@@ -34,7 +34,14 @@ impl NeighbourhoodGpu {
 
     /// The neighbourhood shader with the packages' files.
     pub(crate) fn source() -> String {
-        [include_str!("../shaders/noise.wgsl"), include_str!("../shaders/blend.wgsl"), include_str!("../shaders/neighbourhood.wgsl"), box_family::WGSL, gather::WGSL].join("\n")
+        [
+            include_str!("../shaders/noise.wgsl"),
+            include_str!("../shaders/blend.wgsl"),
+            include_str!("../shaders/neighbourhood.wgsl"),
+            box_family::WGSL,
+            gather::WGSL,
+        ]
+        .join("\n")
     }
 
     /// The entry points of the built-in passes (the packages add theirs in their `Pipelines`).

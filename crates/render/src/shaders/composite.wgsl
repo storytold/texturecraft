@@ -707,6 +707,20 @@ fn effect_color(op: Operation, c: vec3<f32>, channel: u32, surface: Surface, bak
 
 override enable_extended_blend_modes: bool = false;
 
+// Apply the selected mode in straight colour before mixing by filter opacity.
+fn filter_mix(effect: Operation, channel: u32, before: vec3<f32>, filtered: vec3<f32>) -> vec3<f32> {
+    let mode = u32(effect.balance.z);
+    var result = filtered;
+    if mode > 2u {
+        if channel == 0u || (channel >= 7u && channel <= 11u) {
+            result = blend_rgb(mode, before, filtered);
+        } else {
+            result = vec3(blend_scalar(mode, before.x, filtered.x));
+        }
+    }
+    return before + (result - before) * effect.low.w;
+}
+
 struct LayerTexel {
     pixel: vec2<u32>,
     uv: vec2<f32>,

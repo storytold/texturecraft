@@ -2132,7 +2132,9 @@ mod procedural_tests {
 
         // Disable bypasses filters in both places. Levels ignores the mode.
         let cases = kinds.flat_map(|kind| [(kind.clone(), BlendMode::Replace, BlendMode::Multiply), (kind, BlendMode::Disable, BlendMode::Disable)]);
-        for (filter, content_mode, mask_mode) in cases.chain([BlendMode::Multiply, BlendMode::Screen].map(|mode| (EffectKind::Filter(Filter::Invert), mode, mode))) {
+        for (filter, content_mode, mask_mode) in
+            cases.chain([BlendMode::Multiply, BlendMode::Screen].map(|mode| (EffectKind::Filter(Filter::Invert), mode, mode)))
+        {
             let mut project = Project::new("Point filters", "builtin:plane");
             project.texture_sets.push(TextureSet::new("Plane", 0, SIZE));
             let owner = project.alloc_id();

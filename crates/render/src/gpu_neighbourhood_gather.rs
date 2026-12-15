@@ -1334,6 +1334,7 @@ mod tests {
                 true,
             ),
             ("without a Height".to_string(), vec![(laid_over, 1.0, normal, None)], false),
+            ("Multiply without a Height".to_string(), vec![(library.clone(), 1.0, BlendMode::Multiply, None)], false),
             ("without a Height, overwriting".to_string(), vec![(library, 1.0, normal, None)], false),
         ]);
         for (label, stack, with_height) in &cases {

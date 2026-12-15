@@ -490,7 +490,7 @@ enum Op {
 
 /// The last neighbourhood filter of an effect stack (see [`neighbourhood_filters`])
 fn neighbourhood(effects: &[Effect], res: u32) -> Option<(usize, f32, Op)> {
-    neighbourhood_filters(effects, res, None).last()
+    neighbourhood_stages(effects, res, None, true).last()
 }
 
 /// Below this squared length an unpacked baked normal is no direction (an unbaked texel)
@@ -506,12 +506,17 @@ const MIN_SHARPEN_RADIUS: f32 = 0.75;
 
 /// The neighbourhood filters of an effect stack, bottom → top: index among the visible effects, radius in texels (`res` texels per UV tile across) and what it does.
 fn neighbourhood_filters(effects: &[Effect], res: u32, channel: Option<Channel>) -> impl Iterator<Item = (usize, f32, Op)> + '_ {
+    neighbourhood_stages(effects, res, channel, false)
+}
+
+/// A reach probe must include per-channel overrides even when the shared mode is Disable.
+fn neighbourhood_stages(effects: &[Effect], res: u32, channel: Option<Channel>, probe: bool) -> impl Iterator<Item = (usize, f32, Op)> + '_ {
     let texels = move |size: f32| (size * res as f32 / FILTER_SIZE_RESOLUTION).max(MIN_FILTER_RADIUS);
     effects
         .iter()
         .filter(|effect| effect.visible)
         .enumerate()
-        .filter(move |(_, effect)| !matches!(effect.kind, EffectKind::Filter(_)) || effect.blend_of(channel).mode != BlendMode::Disable)
+        .filter(move |(_, effect)| probe || !matches!(effect.kind, EffectKind::Filter(_)) || effect.blend_of(channel).mode != BlendMode::Disable)
         .filter_map(move |(index, effect)| match &effect.kind {
             EffectKind::Filter(Filter::Blur { radius, .. }) if *radius > 0.0 => Some((index, texels(*radius), Op::Blur(None))),
             EffectKind::Filter(Filter::Sharpen { amount }) => {
@@ -636,11 +641,11 @@ pub fn painted_tile_margin(project: &Project, ts: usize, target: PaintTarget) ->
             };
 
             // A local halo cannot include the opposite edge read by a wrapping filter
-            if neighbourhood_filters(effects, resolution, None).any(|(index, _, _)| wraps(effects, index)) {
+            if neighbourhood_stages(effects, resolution, None, true).any(|(index, _, _)| wraps(effects, index)) {
                 return None;
             }
 
-            max_reach = neighbourhood_filters(effects, resolution, None)
+            max_reach = neighbourhood_stages(effects, resolution, None, true)
                 .map(|(_, radius, op)| filter_reach(radius, op, width.max(height), width.max(height)).1)
                 .fold(0u32, u32::saturating_add);
         }
@@ -1872,7 +1877,9 @@ fn filter_region(
     }
 
     // Modes other than Replace need the unfiltered stack and the full-strength result.
-    let blend = filter_effect.filter(|_| filter.is_some() && opacity > 0.0).map(|effect| effect.applied_blend(channel).mode)
+    let blend = filter_effect
+        .filter(|_| filter.is_some() && opacity > 0.0)
+        .map(|effect| effect.applied_blend(channel).mode)
         .filter(|mode| !matches!(mode, BlendMode::Normal | BlendMode::Replace | BlendMode::Passthrough));
     let weight = opacity;
     let opacity = if blend.is_some() { 1.0 } else { opacity };
@@ -2893,7 +2900,7 @@ fn mask_plan<'a>(inp: &EvaluationInputs<'a>, id: LayerId, mask: &'a Mask, tx: u3
         effect.filtered_mask = filtered.and_then(|field| field.anchor_stages.iter().find(|(stage, _)| *stage == index).map(|(_, field)| field));
     }
 
-    let start = filtered.and_then(|field| neighbourhood(&mask.effects, inp.gbuf.width).map(|(index, _, _)| (index, field)));
+    let start = filtered.and_then(|field| neighbourhood_filters(&mask.effects, inp.gbuf.width, None).last().map(|(index, _, _)| (index, field)));
     let compared = compared_channels(mask.effects.iter().filter(|effect| effect.visible && effect.kind.reads_stack()), Vec::new());
 
     // A folder's own content is its children: its compare sides read the stack below it

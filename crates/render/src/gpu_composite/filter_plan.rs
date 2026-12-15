@@ -396,7 +396,7 @@ impl FilterPlan {
         self.bind_stack_reads(layers, effects, index, run, false, (stages, done));
         let [_, _, content, content_count] = layers[index].effects;
         let first = self.stages.len();
-        self.add_stack(effects, (content, content_count), (index as u32, height.map(|height| height as u32)), Some(slot_kind(layers[index].ids[0])), inputs);
+        self.add_stack(effects, (content, content_count), (index as u32, height.map(|height| height as u32)), Some(layers[index].ids[0]), inputs);
         layers[index].spatial[..2].copy_from_slice(&[first as u32, u32::from(first != self.stages.len())]);
     }
 
@@ -437,9 +437,10 @@ impl FilterPlan {
         effects: &mut [Operation],
         (start, count): (u32, u32),
         (layer, height): (u32, Option<u32>),
-        channel: Option<ChannelKind>,
+        slot: Option<u32>,
         inputs: &ProceduralInputs,
     ) {
+        let channel = slot.map(slot_kind);
         let mask = channel.is_none();
         let first = self.stages.len();
         let mut reach: u32 = 0;
@@ -537,7 +538,7 @@ impl FilterPlan {
             let input2 = effect.effects[2];
             let applies = match effect_filter {
                 Filter::ColorMatch(_) => channel == Some(ChannelKind::Color),
-                Filter::HeightToNormal(_) => height.is_some() && channel == Some(ChannelKind::NormalMap),
+                Filter::HeightToNormal(_) => slot == Some(channel_slot(Channel::Normal)),
                 _ => true,
             };
             for (level, mut filter) in std::iter::once(filter).chain(level_filters).enumerate() {
