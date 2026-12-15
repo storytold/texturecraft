@@ -61,16 +61,20 @@ impl Work {
         Ok(Frame { width: self.tracer.width, height: self.tracer.height, rgba, samples: self.tracer.samples })
     }
 
-    /// One more sample per pixel, or None when done.
+    /// Let a superseded full-resolution render stop between parallel row batches.
     #[cfg(not(target_arch = "wasm32"))]
-    fn step(&mut self) -> Option<FrameResult> {
+    fn step(&mut self, stop: &AtomicBool) -> Option<FrameResult> {
+        const ROWS_PER_BATCH: u32 = 64;
         if self.tracer.samples >= self.max_samples {
             return None;
         }
 
-        self.tracer.pass(&self.scene, &self.camera, &self.settings);
-
-        Some(self.frame())
+        while !stop.load(Ordering::Acquire) {
+            if self.tracer.pass_rows(&self.scene, &self.camera, &self.settings, ROWS_PER_BATCH) {
+                return (!stop.load(Ordering::Acquire)).then(|| self.frame());
+            }
+        }
+        None
     }
 
     /// Trace for about `budget_ms` of this frame (the web has one thread: the UI must keep
@@ -162,7 +166,7 @@ struct GpuView {
     /// The egui texture of the last image traced at the smaller moving size, shown instead of
     /// `texture` while the full-size render is too grainy (see [`holds_previous`]).
     held: Option<egui::TextureId>,
-    /// The texture behind `held` (the previous smaller `out`), which a save copies while `held` is shown.
+    /// The texture behind `held` (the previous smaller `out`), kept for saving on GPU failure.
     held_out: Option<wgpu::Texture>,
     /// When `held` started being shown (egui time, seconds): a restart while it is up (a display
     /// slider dragged) resets `started`, so the hold is timed from this instead.
@@ -170,7 +174,7 @@ struct GpuView {
 }
 
 impl GpuView {
-    /// The texture the view displays, which "Save render..." copies: the retained image while `held` is up, else `out`.
+    /// The displayed texture, also used to save a retained image after a GPU failure.
     fn shown_texture(&self) -> &wgpu::Texture {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
@@ -445,8 +449,7 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
         std::thread::Builder::new()
             .name("texturecraft-render".into())
             .spawn(move || {
-                while !stop.load(Ordering::Acquire) {
-                    let Some(frame) = w.step() else { break };
+                while let Some(frame) = w.step(&stop) {
                     if stop.load(Ordering::Acquire) {
                         break;
                     }
@@ -987,16 +990,17 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         let running = app.render.samples < max;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(tr("RENDERING")).size(STATUS_FONT_PT).strong());
-            // During settling, Save still reads the smaller image displayed over the new render.
+            // Save reads the active render even while a smaller preview covers it. Only a
+            // failed GPU render falls back to copying the retained image.
             let size = if on_gpu {
                 app.render.gpu.as_ref().map(|view| {
-                    let texture = view.shown_texture();
+                    let texture = if app.render.gpu_failure.is_some() { view.shown_texture() } else { &view.out };
                     (texture.width(), texture.height())
                 })
             } else {
-                app.render.shown.as_ref().map(|(width,height,_)| (*width,*height))
+                app.render.shown.as_ref().map(|(width, height, _)| (*width, *height))
             };
-            if let Some((width,height)) = size {
+            if let Some((width, height)) = size {
                 ui.label(RichText::new(format!("{width} × {height} px")).size(STATUS_FONT_PT));
             }
         });
@@ -1020,10 +1024,10 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
 
         ui.add(egui::ProgressBar::new(app.render.samples as f32 / max as f32).desired_height(PROGRESS_HEIGHT_PT));
         ui.horizontal(|ui| {
-            ui.label(tr("Samples"));
-            ui.add(egui::DragValue::new(&mut app.ui.render.max_samples).range(1..=texturecraft_render::trace::MAX_TRACE_SAMPLES));
-            ui.label(tr("Bounces"));
-            ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=texturecraft_render::trace::MAX_BOUNCES));
+            let samples = ui.label(tr("Samples"));
+            ui.add(egui::DragValue::new(&mut app.ui.render.max_samples).range(1..=texturecraft_render::trace::MAX_TRACE_SAMPLES)).labelled_by(samples.id);
+            let bounces = ui.label(tr("Bounces"));
+            ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=texturecraft_render::trace::MAX_BOUNCES)).labelled_by(bounces.id);
         });
         ui.checkbox(&mut app.ui.render.denoise, tr("Denoise")).on_hover_text(tr("Filter the remaining noise while keeping edges and texture detail"));
         if app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device)) {
