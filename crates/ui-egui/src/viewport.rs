@@ -2566,6 +2566,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !app.picking_symmetry_plane
         && app.picking_color.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
+    let paints_in_2d = painting && (brush_tool(app.session.tool.tool) || app.session.tool.tool == Tool::PolygonFill);
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, true), |_, pointer| Some(to_uv(pointer).extend(0.0)), show);
@@ -2579,7 +2580,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         );
     } else if painting {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
-    } else if response.double_clicked() && !bake_paint_on && !clone_held && !picking_id_color {
+    }
+    if response.double_clicked() && !paints_in_2d && !bake_paint_on && !clone_held && !picking_id_color {
         app.ui.uv_zoom = 1.0;
         app.ui.uv_pan = [0.0, 0.0];
         app.ui.uv_rotation = 0.0;

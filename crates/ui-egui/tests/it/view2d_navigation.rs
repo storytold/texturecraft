@@ -291,7 +291,7 @@ fn double_click_paints_two_dabs_without_moving_the_view() {
 
 #[test]
 fn double_click_keeps_the_view_for_other_2d_tools() {
-    for tool in [Tool::PolygonFill, Tool::Eraser, Tool::Smudge, Tool::Clone, Tool::Path, Tool::ColorPicker, Tool::GeometryMask] {
+    for tool in [Tool::PolygonFill, Tool::Eraser, Tool::Smudge, Tool::Clone, Tool::Path] {
         let (mut harness, view) = app();
         harness.state_mut().session.tool.tool = tool;
 
@@ -312,25 +312,29 @@ fn double_click_paints_bake_maps_without_moving_the_view() {
         app.ui.bake_paint_brush.on = true;
         app.ui.bake_paint_brush.target = target;
         app.ui.bake_paint_brush.value = 0.5;
+        let before = app.session.iter_history_labels().len();
 
         // Clear of both settings columns in Baking mode
         double_click(&mut harness, egui::pos2(800.0, 450.0));
 
         let ui = &harness.state().ui;
         assert!(harness.state().session.doc.bake_paint.contains_key(&(0, target)), "{target:?}");
+        assert_eq!(harness.state().session.iter_history_labels().len(), before + 2, "{target:?}");
         assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (3.0, [0.2, 0.1], 0.8), "{target:?}");
     }
 }
 
 #[test]
-fn double_click_still_resets_the_view_when_projection_only_paints_in_3d() {
-    let (mut harness, view) = app();
-    harness.state_mut().session.tool.tool = Tool::Projection;
+fn double_click_still_resets_the_view_for_3d_only_tools() {
+    for tool in [Tool::Projection, Tool::ColorPicker, Tool::GeometryMask] {
+        let (mut harness, view) = app();
+        harness.state_mut().session.tool.tool = tool;
 
-    double_click(&mut harness, start(view));
+        double_click(&mut harness, start(view));
 
-    let ui = &harness.state().ui;
-    assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (1.0, [0.0, 0.0], 0.0));
+        let ui = &harness.state().ui;
+        assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (1.0, [0.0, 0.0], 0.0), "{tool:?}");
+    }
 }
 
 #[test]
