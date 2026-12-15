@@ -846,6 +846,7 @@ fn fill_copies_one_channels_source_settings_to_another() {
     assert!(copy(&mut s, json!({"to": "roughness"})).is_err(), "`from` is required");
     assert!(copy(&mut s, json!({"from": "baseColor"})).is_err(), "`to` is required");
     assert!(copy(&mut s, json!({"from": "sparkle", "to": "roughness"})).is_err(), "unknown channels are rejected");
+    execute(&mut s, "layer.fill.set", &json!({"layer": layer.0, "channel": "height", "enabled": true})).unwrap();
     copy(&mut s, json!({"from": "height", "to": "roughness"})).unwrap();
     assert_eq!(
         fill_of(&s).sources[&Channel::Roughness],

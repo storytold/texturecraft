@@ -170,9 +170,9 @@ pub(crate) fn new_layer(id: LayerId, name: impl Into<String>, kind: LayerKind, c
 
 /// Choose a starting blend only when enabling a missing channel. Existing overrides survive.
 pub(crate) fn enable_channel(layer: &mut Layer, channel: Channel) {
-    let mode = match (&layer.kind,channel) {
-        (LayerKind::Group { .. },_) => BlendMode::Passthrough,
-        (LayerKind::Instance { .. },_) => BlendMode::Normal,
+    let mode = match (&layer.kind, channel) {
+        (LayerKind::Group { .. }, _) => BlendMode::Passthrough,
+        (LayerKind::Instance { .. }, _) => BlendMode::Normal,
         (_, Channel::Height) => BlendMode::LinearDodge,
         (_, Channel::Normal) => BlendMode::NormalMapDetail,
         (_, Channel::AmbientOcclusion) => BlendMode::Multiply,

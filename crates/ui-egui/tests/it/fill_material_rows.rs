@@ -77,6 +77,9 @@ fn click_in_slot(harness: &mut Harness<'_, TextureCraftApp>, slot: &str, role: R
 #[test]
 fn the_channel_strip_turns_a_channel_and_its_card_off_and_on() {
     let (mut harness, layer) = app_with_fill(json!({}));
+    assert_eq!(harness.state().session.doc.project.layers[&layer].channels.keys().copied().collect::<Vec<_>>(), [Channel::BaseColor]);
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Metallic").is_none());
+    click(&mut harness, Role::CheckBox, "Metal");
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Metallic").is_some(), "Metallic is on: its card shows");
 
     click(&mut harness, Role::CheckBox, "Metal");
@@ -93,7 +96,7 @@ fn the_channel_strip_turns_a_channel_and_its_card_off_and_on() {
 
 #[test]
 fn a_slot_lists_its_sources_restores_a_procedural_and_clears_back_to_uniform() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     click(&mut harness, Role::ComboBox, "Metallic");
     click(&mut harness, Role::ListBoxOption, ProceduralKind::Clouds.label());
     let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("a procedural") };
@@ -119,7 +122,7 @@ fn a_slot_lists_its_sources_restores_a_procedural_and_clears_back_to_uniform() {
 /// A pattern's thumbnail is made only once its tile is drawn: a search renders the patterns it shows, not every pattern
 #[test]
 fn searching_the_source_picker_renders_only_the_shown_pattern_thumbnails() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     let pattern_thumbnails = |harness: &Harness<'_, TextureCraftApp>| {
         harness.ctx.tex_manager().read().allocated().filter(|(_, texture)| texture.name.starts_with("thumb_proc:")).count()
     };
@@ -145,7 +148,7 @@ fn searching_the_source_picker_renders_only_the_shown_pattern_thumbnails() {
 
 #[test]
 fn searching_the_source_picker_does_not_render_hidden_alpha_thumbnails() {
-    let (mut harness, _) = app_with_fill(json!({}));
+    let (mut harness, _) = app_with_fill(json!({"metallic": 0.0}));
     let alpha_thumbnails = |harness: &Harness<'_, TextureCraftApp>| {
         let texture_manager = harness.ctx.tex_manager();
         let textures = texture_manager.read();
@@ -193,7 +196,7 @@ fn closing_the_project_stops_its_eyedropper() {
 fn source_picker_images_render_on_scroll_and_release_on_removal() {
     const IMAGE_COUNT: usize = 128;
     const IMAGE_SIDE: u32 = 64;
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     let session = &mut harness.state_mut().session;
     for index in 0..IMAGE_COUNT {
         let name = format!("picker-image-{index:03}.png");
@@ -266,7 +269,7 @@ fn a_uniform_gray_ramp_inverts_its_value() {
 
 #[test]
 fn a_linked_material_shows_its_inputs_and_the_switch_shows_its_channels() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     assert!(harness.query_by_role_and_label(Role::RadioButton, "Material").is_some(), "every fill has the switch");
 
     let wear = float_param("wear", "Wear", 0.5);
@@ -753,7 +756,7 @@ fn whole_material(harness: &Harness<'_, TextureCraftApp>, layer: LayerId) -> Opt
 
 #[test]
 fn a_plain_fill_switches_to_one_whole_material_picks_it_from_its_card_and_clears_it() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Metallic").is_some(), "a plain fill opens on Channels: a card per channel");
 
     click_node(&mut harness, Role::RadioButton, "Material");

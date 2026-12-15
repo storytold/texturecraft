@@ -469,7 +469,9 @@ fn channel_format(s: &mut Session, p: &Value) -> Result<Value> {
 /// Add channel `c` to texture set `ts` (no-op when present) and enable it on the set's layers.
 /// Call inside [`Session::edit`].
 pub(crate) fn add_channel(s: &mut Session, ts: usize, c: Channel) -> Result<()> {
-    s.doc.project.texture_set_mut(ts)?.add_channel(c);
+    if !s.doc.project.texture_set_mut(ts)?.add_channel(c) {
+        return Ok(());
+    }
 
     let ids: Vec<_> = s.doc.project.walk(ts).into_iter().map(|(id, _)| id).collect();
     for id in ids {

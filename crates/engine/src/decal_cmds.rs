@@ -5,9 +5,7 @@
 use serde_json::{Value, json};
 use texturecraft_compose::axis_frame::{placed_from_axis, placing_moves_pattern};
 use texturecraft_compose::frame_placement::{MIN_FRAME_SIDE, culling_folds, folded, longer_side, placed, placement as frame_placement};
-use texturecraft_core::{
-    Channel, Decal, DecalFlip, DecalSymmetry, Effect, EffectKind, Fill, LayerId, LayerKind, Mask, MaskBackground, Projection, Source,
-};
+use texturecraft_core::{Channel, Decal, DecalFlip, DecalSymmetry, Effect, EffectKind, Fill, LayerId, LayerKind, Mask, MaskBackground, Projection, Source};
 use texturecraft_geom::glam::{Quat, Vec2, Vec3};
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, f32p, layer_param, strp, u64p, vec3};
@@ -207,7 +205,8 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
         let id = session.doc.project.alloc_id();
         let Some(channel) = target else {
             let effect_id = session.doc.project.alloc_id();
-            let mut layer = crate::layer_cmds::new_layer(id, name, LayerKind::Fill(Fill::default()), &set_channels[..set_channels.len().min(1)]);
+            let first = set_channels.first().copied();
+            let mut layer = crate::layer_cmds::new_layer(id, name, LayerKind::Fill(Fill::default()), first.as_slice());
             let mut mask = Mask::new(MaskBackground::Black);
             mask.effects.push(Effect::new(
                 effect_id,
