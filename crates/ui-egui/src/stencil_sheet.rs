@@ -183,7 +183,7 @@ pub(crate) fn paint_stencil(
 ) -> [Pos2; 4] {
     let aspect = rect.width() / rect.height().max(1.0);
     let (center, half_size, rotation) = stencil.placement(image_aspect, aspect);
-    let to_screen = |x: f32, y: f32| pos2(rect.left() + (x * 0.5 + 0.5) * rect.width(), rect.top() + (0.5 - y * 0.5) * rect.height());
+    let to_screen = |x: f32, y: f32| rect.center() + vec2(x, -y) * (rect.height() * 0.5);
     let (sine, cosine) = rotation.sin_cos();
 
     let square = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
@@ -196,6 +196,7 @@ pub(crate) fn paint_stencil(
     for ((x, y), corner) in square.into_iter().zip(corners) {
         let (position, local_x, local_y) = if tiled {
             // Map view corners back into stencil space so the sampler repeats at any scale
+            let x = x * aspect;
             let (dx, dy) = (x - center[0], y - center[1]);
             (to_screen(x, y), (dx * cosine + dy * sine) / half_size[0].max(f32::EPSILON), (dy * cosine - dx * sine) / half_size[1].max(f32::EPSILON))
         } else {
@@ -228,6 +229,23 @@ fn paint_tiling(painter: &Painter, rect: Rect, tile: bool, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotating_a_square_stencil_preserves_its_edges_in_tall_and_wide_views() {
+        let ctx = egui::Context::default();
+        let stencil = StencilState { center: [0.25, -0.25], scale: 0.3, rotation: 45.0, ..StencilState::new("square") };
+        for size in [vec2(200.0, 400.0), vec2(400.0, 200.0)] {
+            let view = Rect::from_min_size(pos2(10.0, 20.0), size);
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let [a, b, c, d] = paint_stencil(ui.painter(), view, egui::TextureId::default(), &stencil, 1.0, Color32::WHITE, false);
+                let side = size.y * stencil.scale;
+                assert!(((b - a).length() - side).abs() < 0.001);
+                assert!(((d - a).length() - side).abs() < 0.001);
+                assert!((b - a).normalized().dot((d - a).normalized()).abs() < 0.001);
+                assert!(a.lerp(c, 0.5).distance(view.center() + size * 0.125) < 0.001);
+            });
+        }
+    }
 
     #[test]
     fn a_tiny_offset_tiled_stencil_repeats_across_the_placement_picture() {

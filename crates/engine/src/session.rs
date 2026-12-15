@@ -367,11 +367,12 @@ impl StencilState {
         self.rotation = start.rotation;
     }
 
-    /// Placement for a viewport aspect (width / height): center, half extents in NDC, radians.
+    /// Center and half extents in units of half the view height, then rotation in radians.
+    /// Both axes need the same unit while rotating, including for a non-square viewport.
     pub fn placement(&self, image_aspect: f32, viewport_aspect: f32) -> ([f32; 2], [f32; 2], f32) {
         let hy = self.scale.max(0.01);
-        let hx = hy * image_aspect / viewport_aspect.max(1e-3);
-        (self.center, [hx, hy], self.rotation.to_radians())
+        let center = [self.center[0] * viewport_aspect, self.center[1]];
+        (center, [hy * image_aspect, hy], self.rotation.to_radians())
     }
 }
 
