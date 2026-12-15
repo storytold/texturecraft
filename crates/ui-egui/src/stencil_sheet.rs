@@ -236,7 +236,7 @@ mod tests {
         let stencil = StencilState { center: [0.25, -0.25], scale: 0.3, rotation: 45.0, ..StencilState::new("square") };
         for size in [vec2(200.0, 400.0), vec2(400.0, 200.0)] {
             let view = Rect::from_min_size(pos2(10.0, 20.0), size);
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let [a, b, c, d] = paint_stencil(ui.painter(), view, egui::TextureId::default(), &stencil, 1.0, Color32::WHITE, false);
                 let side = size.y * stencil.scale;
                 assert!(((b - a).length() - side).abs() < 0.001);
@@ -244,6 +244,7 @@ mod tests {
                 assert!((b - a).normalized().dot((d - a).normalized()).abs() < 0.001);
                 assert!(a.lerp(c, 0.5).distance(view.center() + size * 0.125) < 0.001);
             });
+            frame.textures_delta.clear();
         }
     }
 
