@@ -837,6 +837,18 @@ fn fill_directions_reject_single_numbers_without_changing_the_layer() {
     }
 }
 
+#[test]
+fn copying_a_color_to_a_normal_requires_a_nonzero_direction() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let copy = json!({"layer": layer.0, "from": "baseColor", "to": "normal"});
+    let set = |color| json!({"layer": layer.0, "channel": "baseColor", "color": color});
+    execute(&mut s, "layer.fill.set", &set([0.5; 3])).unwrap();
+    assert!(execute(&mut s, "layer.fill.copyChannel", &copy).is_err());
+    execute(&mut s, "layer.fill.set", &set([0.5, 0.5, 1.0])).unwrap();
+    execute(&mut s, "layer.fill.copyChannel", &copy).unwrap();
+}
+
 /// Copying one fill channel's source onto another reuses its pattern, values or image.
 #[test]
 fn fill_copies_one_channels_source_settings_to_another() {

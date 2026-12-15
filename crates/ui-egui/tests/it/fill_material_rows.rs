@@ -257,12 +257,9 @@ fn dragging_a_pattern_slider_changes_only_its_own_parameter() {
 #[test]
 fn fill_directions_show_the_default_and_restore_old_gray_values_without_a_slider() {
     let (mut harness, layer) = app_with_fill(json!({}));
-    for (channel, expected) in [
-        (Channel::Normal, "Flat"),
-        (Channel::CoatNormal, "Flat"),
-        (Channel::Tangent, "1, 0.5, 0.5"),
-        (Channel::CoatTangent, "1, 0.5, 0.5"),
-    ] {
+    for (channel, expected) in
+        [(Channel::Normal, "Flat"), (Channel::CoatNormal, "Flat"), (Channel::Tangent, "1, 0.5, 0.5"), (Channel::CoatTangent, "1, 0.5, 0.5")]
+    {
         let label = channel.label();
         harness.state_mut().run("textureSet.channel.add", json!({"channel": channel.id()})).unwrap();
         harness.state_mut().run("layer.fill.set", json!({"layer": layer.0, "channel": channel.id(), "solo": true})).unwrap();

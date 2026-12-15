@@ -1216,8 +1216,11 @@ fn floats<const N: usize>(p: &Value, key: &str, lo: f32, hi: f32) -> Option<[f32
 /// The copied source stands in for the channel's current one, so the stops it carries are the
 /// ones a colour destination keeps.
 fn copied_source(from: Channel, to: Channel, source: Source) -> Result<Source> {
-    if to.kind() == ChannelKind::NormalMap && from.components() == 1 && matches!(source, Source::Uniform(_)) {
-        return Err(bad("layer.fill.copyChannel", "a single gray value cannot describe a normal or tangent direction"));
+    if to.kind() == ChannelKind::NormalMap
+        && let Source::Uniform(value) = &source
+        && (from.components() == 1 || *value == [0.5; 3])
+    {
+        return Err(bad("layer.fill.copyChannel", "a normal or tangent needs three components that describe a nonzero direction"));
     }
 
     let carried = source.clone();
