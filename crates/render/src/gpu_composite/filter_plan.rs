@@ -437,10 +437,10 @@ impl FilterPlan {
         effects: &mut [Operation],
         (start, count): (u32, u32),
         (layer, height): (u32, Option<u32>),
-        slot: Option<u32>,
+        channel_slot_id: Option<u32>,
         inputs: &ProceduralInputs,
     ) {
-        let channel = slot.map(slot_kind);
+        let channel = channel_slot_id.map(slot_kind);
         let mask = channel.is_none();
         let first = self.stages.len();
         let mut reach: u32 = 0;
@@ -538,7 +538,7 @@ impl FilterPlan {
             let input2 = effect.effects[2];
             let applies = match effect_filter {
                 Filter::ColorMatch(_) => channel == Some(ChannelKind::Color),
-                Filter::HeightToNormal(_) => slot == Some(channel_slot(Channel::Normal)),
+                Filter::HeightToNormal(_) => channel_slot_id == Some(channel_slot(Channel::Normal)),
                 _ => true,
             };
             for (level, mut filter) in std::iter::once(filter).chain(level_filters).enumerate() {
