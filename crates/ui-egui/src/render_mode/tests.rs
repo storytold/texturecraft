@@ -30,6 +30,45 @@ fn height_strength_changes_restart_the_gpu_scene_without_displacement() {
     assert_ne!(gpu_scene_key(&session), before, "the GPU shader must receive the new bump strength");
 }
 
+/// At 150%, round the edges separately. The left edge starts at 0.6 px, the right at 193.2 px.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scaled_cpu_render_saves_the_covered_pixels() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
+    app.ui.render.max_samples = 1;
+    let rect = egui::Rect::from_min_size(egui::pos2(0.4,0.0),egui::vec2(128.4,96.0));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.render.shown.is_none() {
+        let mut input = egui::RawInput::default();
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
+        context.run_ui(input, |ui| super::show_cpu(&mut app,ui,rect)).drop_without_applying_deltas();
+        assert!(app.render.cpu_error.is_none(), "{:?}",app.render.cpu_error);
+        assert!(std::time::Instant::now() < deadline, "CPU render did not finish");
+        std::thread::yield_now();
+    }
+    let png = app.render.encode_shown_png().unwrap();
+    assert_eq!(craft_image_codecs::decode(&png).unwrap().dimensions(), (192,144));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn render_status_labels_the_saved_frame_dimensions() {
+    use egui_kittest::kittest::Queryable;
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+    let mut app = crate::TextureCraftApp::new(&context, session());
+    app.render.shown = Some((192,144,vec![0;192*144*4]));
+    let harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless)
+        .build_ui_state(|ui,app| super::overlay(app,ui,ui.max_rect(),false),app);
+    assert!(harness.query_by_label("192 × 144 px").is_some());
+}
+
 /// A refused CPU resize releases the previous export pixels but keeps the displayed texture.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -190,6 +229,20 @@ fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64
     context.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
         assert!(super::show_gpu(app, ui, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0))));
     })
+}
+
+/// The GPU preview halves the physical size and the settled texture used for saving matches the view.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scaled_gpu_render_restores_full_pixels_after_motion() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    context.set_zoom_factor(1.5);
+    draw_gpu(&mut app,&context,0.0).drop_without_applying_deltas();
+    assert_eq!(app.render.gpu.as_ref().unwrap().size,(96,72));
+    draw_gpu(&mut app,&context,MOTION_SETTLE_S+0.1).drop_without_applying_deltas();
+    let texture = app.render.gpu.as_ref().unwrap().shown_texture();
+    assert_eq!((texture.width(),texture.height()),(192,144));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

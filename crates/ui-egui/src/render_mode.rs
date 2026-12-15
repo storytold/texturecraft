@@ -273,10 +273,10 @@ pub struct RenderView {
 /// The environment name and allocation identity of its imported image.
 type EnvKey = (String, Option<Weak<ImageRes>>);
 
-/// Viewport resolution of a CPU render (the web renders at half size: it has one thread).
-fn render_size(rect: Rect) -> (u32, u32) {
-    let scale = if cfg!(target_arch = "wasm32") { 0.5 } else { 1.0 };
-    ((rect.width() * scale).max(16.0) as u32, (rect.height() * scale).max(16.0) as u32)
+/// Match the pixel edges of the painted viewport, keeping the tracer's minimum size.
+fn render_size(ui: &Ui, rect: Rect) -> (u32, u32) {
+    let [width, height] = crate::viewport::frame_size_in_pixels(ui, rect);
+    (width.max(16), height.max(16))
 }
 
 /// Advance only the CPU composites needed by the selected tracer. The viewport may own
@@ -491,7 +491,7 @@ fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
         return;
     }
 
-    let size = render_size(rect);
+    let size = render_size(ui, rect);
 
     // The CPU tracer reads the composites themselves: every change restarts it
     let render_key = key(app, &scene_key(&app.session, true), size);
@@ -633,7 +633,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
-    let full = (rect.width().max(16.0) as u32, rect.height().max(16.0) as u32);
+    let full = render_size(ui, rect);
     let loading = app.gpu.as_ref().map_or_else(|| textures_loading(&app.session), |gpu| gpu.display_pending(&app.session));
     let moving = app.render.motion.moving(&app.session.camera, now, loading);
     if moving {
@@ -985,7 +985,21 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
 
         let max = app.ui.render.max_samples.max(1);
         let running = app.render.samples < max;
-        ui.label(RichText::new(tr("RENDERING")).size(STATUS_FONT_PT).strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr("RENDERING")).size(STATUS_FONT_PT).strong());
+            // During settling, Save still reads the smaller image displayed over the new render.
+            let size = if on_gpu {
+                app.render.gpu.as_ref().map(|view| {
+                    let texture = view.shown_texture();
+                    (texture.width(), texture.height())
+                })
+            } else {
+                app.render.shown.as_ref().map(|(width,height,_)| (*width,*height))
+            };
+            if let Some((width,height)) = size {
+                ui.label(RichText::new(format!("{width} × {height} px")).size(STATUS_FONT_PT));
+            }
+        });
         let template = match (running, on_gpu) {
             (true, true) => n_("Rendering on GPU: {n} / {max} samples, {s} s"),
             (true, false) => n_("Rendering on CPU: {n} / {max} samples, {s} s"),
