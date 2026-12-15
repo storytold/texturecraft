@@ -364,7 +364,7 @@ const SQUARE_REACH: f32 = 80.0;
 
 #[test]
 fn a_linked_material_maps_its_channels_and_picks_its_resolution() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"roughness":0.5}));
     link_fill(&mut harness, layer, Vec::new(), &[("baseColor", "steel_base.png"), ("roughness", "steel_rough.png")]);
     let link = |harness: &Harness<'_, TextureCraftApp>| *fill_of(harness, layer).link.unwrap();
 

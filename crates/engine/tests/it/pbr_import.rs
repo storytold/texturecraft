@@ -127,6 +127,8 @@ fn a_directx_normal_map_is_flipped_to_opengl_where_it_is_sampled() {
         }
         let mut session = new_session();
         import(&mut session, &directory, extra).unwrap();
+        // Inspect the file's green value independently of detail blending.
+        execute(&mut session, "layer.blend", &json!({"channel":"normal","mode":"Normal"})).unwrap();
         session.update();
         let v = session.caches[0].composite.value(Channel::Normal, 64, 64);
         v[1]

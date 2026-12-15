@@ -36,6 +36,8 @@ fn a_fill_channel_takes_an_image_from_its_source_picker() {
     harness.run_steps(4);
 
     open_roughness_source_menu(&mut harness, "rough");
+    harness.get_by_role_and_label(egui::Role::ListBoxOption, &name).scroll_to_me();
+    harness.run_steps(25);
     click_node(&mut harness, egui::Role::ListBoxOption, &name);
     harness.run_steps(3);
 

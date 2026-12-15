@@ -38,7 +38,10 @@ fn paint_defaults_include_channels_added_later_and_folders_stay_passthrough() {
 #[test]
 fn plain_color_leaves_other_channels_alone_and_explicit_height_adds() {
     let mut s = session();
+    execute(&mut s, "textureSet.channel.add", &json!({"channel":"ambientOcclusion"})).unwrap();
     let lower = add(&mut s, "layer.add.fill", json!({"roughness":0.2,"height":0.25}));
+    execute(&mut s, "layer.fill.set", &json!({"channel":"normal","value":[0.8,0.5,0.9]})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"channel":"ambientOcclusion","value":0.5})).unwrap();
     assert_eq!(mode(&s, lower, Channel::Roughness), Some(BlendMode::Normal));
     let upper = add(&mut s, "layer.add.fill", json!({"color":"#ff0000"}));
     assert_eq!(s.doc.project.layers[&upper].channels.len(), 1);
@@ -50,15 +53,19 @@ fn plain_color_leaves_other_channels_alone_and_explicit_height_adds() {
     assert!((s.caches[0].composite.value(Channel::Height, 64, 64)[0] - 0.375).abs() < 0.002);
     execute(&mut s, "layer.blend", &json!({"channel":"normal","enabled":true})).unwrap();
     assert_eq!(mode(&s, upper, Channel::Normal), Some(BlendMode::NormalMapDetail));
+    execute(&mut s, "layer.fill.set", &json!({"channel":"ambientOcclusion","value":0.8})).unwrap();
+    s.update();
+    let composite = &s.caches[0].composite;
+    assert!((composite.value(Channel::Normal, 64, 64)[0] - 0.8).abs() < 0.002, "a flat detail keeps the underlying tilt");
+    assert!((composite.value(Channel::AmbientOcclusion, 64, 64)[0] - 0.4).abs() < 0.002);
 }
 
 #[test]
 fn image_and_material_drops_use_the_supplied_channels() {
     let mut s = session();
-    let path = tempfile::tempdir().unwrap();
-    let file = path.path().join("detail.png");
-    image::RgbaImage::from_pixel(2, 2, image::Rgba([128, 128, 255, 255])).save(&file).unwrap();
-    let image = s.import_resource_bytes("detail.png", std::fs::read(file).unwrap()).unwrap();
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([128, 128, 255, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let image = s.import_resource_bytes("detail.png", png).unwrap();
     let normal = add(&mut s, "layer.add.image", json!({"name":image,"channel":"normal"}));
     assert_eq!(s.doc.project.layers[&normal].channels.len(), 1);
     assert_eq!(mode(&s, normal, Channel::Normal), Some(BlendMode::NormalMapDetail));
