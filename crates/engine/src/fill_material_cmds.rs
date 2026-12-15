@@ -64,7 +64,7 @@ fn set_material(session: &mut Session, params: &Value) -> Result<Value> {
             let layer = session.doc.project.layer_mut(id)?;
             layer.channels.retain(|channel, _| written.contains(channel));
             for channel in written {
-                layer.channels.entry(channel).or_default();
+                crate::layer_cmds::enable_channel(layer, channel);
             }
         }
         Ok(())

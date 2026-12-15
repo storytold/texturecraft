@@ -25,6 +25,10 @@ index}` reorders an effect within its stack (0 = bottom) and `effect.duplicate {
 one just above itself. `effect.moveUp {effect?}` / `effect.moveDown {effect?}` move the named (or
 selected) effect one place and reply `{moved}` (false at that end). `effect.copy {effect?}` and `effect.cut {effect?}` put an effect on the
 layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's content or mask.
+`layer.add.fill` enables the first texture set channel and the channels supplied through
+`color`, `roughness`, `metallic`, `height` or `opacity`. New paint and fill layers start height on
+Linear dodge (Add), normals on Normal map detail, and ambient occlusion on Multiply. Enabling
+a channel later uses the same defaults and keeps any blend already set.
 `layer.select {layers: [id], layer?}` selects several layers of one texture set at once (`layer`
 is the active one), and `{layer, range: true}` / `{layer, toggle: true}` do what Shift+click and
 Ctrl+click do in the Layers panel. `layer.select {layer, target}` takes `content`, `mask`, or

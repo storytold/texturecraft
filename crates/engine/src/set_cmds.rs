@@ -1,7 +1,7 @@
 //! Texture set commands (Texture Set List / Texture Set Settings).
 
 use serde_json::{Value, json};
-use texturecraft_core::{AoMixing, Channel, ChannelBlend, ChannelFormat, HeightToNormalMethod, NormalMixing, UvPaddingMode};
+use texturecraft_core::{AoMixing, Channel, ChannelFormat, HeightToNormalMethod, NormalMixing, UvPaddingMode};
 
 use std::sync::Arc;
 
@@ -474,8 +474,7 @@ pub(crate) fn add_channel(s: &mut Session, ts: usize, c: Channel) -> Result<()> 
     let ids: Vec<_> = s.doc.project.walk(ts).into_iter().map(|(id, _)| id).collect();
     for id in ids {
         if let Ok(l) = s.doc.project.layer_mut(id) {
-            let mode = if l.is_group() { texturecraft_core::BlendMode::Passthrough } else { texturecraft_core::BlendMode::Normal };
-            l.channels.entry(c).or_insert(ChannelBlend { mode, opacity: 1.0 });
+            crate::layer_cmds::enable_channel(l, c);
         }
     }
     Ok(())

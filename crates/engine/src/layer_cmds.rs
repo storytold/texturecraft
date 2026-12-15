@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add fill layer",
             ["Layers"],
             None,
-            "{name?, color?: [r,g,b] linear or \"#rrggbb\" sRGB, roughness?, metallic?}",
+            "{name?, color?: [r,g,b] linear or \"#rrggbb\" sRGB, roughness?, metallic?, height?, opacity?} — enable the first channel and any supplied values",
             always,
             add_fill
         ),
@@ -158,6 +158,29 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+/// New paint and fill layers contribute detail to the existing stack. Keep the low-level
+/// constructor neutral for flattened results, previews and imported project data.
+pub(crate) fn new_layer(id: LayerId, name: impl Into<String>, kind: LayerKind, channels: &[Channel]) -> Layer {
+    let mut layer = Layer::new(id, name, kind, &[]);
+    for &channel in channels {
+        enable_channel(&mut layer, channel);
+    }
+    layer
+}
+
+/// Choose a starting blend only when enabling a missing channel. Existing overrides survive.
+pub(crate) fn enable_channel(layer: &mut Layer, channel: Channel) {
+    let mode = match (&layer.kind,channel) {
+        (LayerKind::Group { .. },_) => BlendMode::Passthrough,
+        (LayerKind::Instance { .. },_) => BlendMode::Normal,
+        (_, Channel::Height) => BlendMode::LinearDodge,
+        (_, Channel::Normal) => BlendMode::NormalMapDetail,
+        (_, Channel::AmbientOcclusion) => BlendMode::Multiply,
+        _ => BlendMode::Normal,
+    };
+    layer.channels.entry(channel).or_insert(ChannelBlend { mode, opacity: 1.0 });
+}
+
 /// Insert a layer above the selection (inside it when it is a group) and select it.
 pub(crate) fn insert_selected(s: &mut Session, layer: Layer) -> Result<LayerId> {
     let ts = s.ts();
@@ -178,7 +201,7 @@ fn add_paint(s: &mut Session, p: &Value) -> Result<Value> {
     let name = strp(p, "name").map(str::to_string).unwrap_or_else(|| s.doc.project.next_layer_name(ts, "Layer"));
     let id = s.edit("Add paint layer", |s| {
         let id = s.doc.project.alloc_id();
-        insert_selected(s, Layer::new(id, name, LayerKind::Paint, &channels_of(s)))
+        insert_selected(s, new_layer(id, name, LayerKind::Paint, &channels_of(s)))
     })?;
     Ok(json!({ "layer": id.0 }))
 }
@@ -203,7 +226,10 @@ fn add_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let fill = fill_from("layer.add.fill", p)?;
     let id = s.edit("Add fill layer", |s| {
         let id = s.doc.project.alloc_id();
-        insert_selected(s, Layer::new(id, name, LayerKind::Fill(fill), &channels_of(s)))
+        let mut channels = channels_of(s);
+        let first = channels.first().copied();
+        channels.retain(|channel| Some(*channel) == first || fill.sources.contains_key(channel));
+        insert_selected(s, new_layer(id, name, LayerKind::Fill(fill), &channels))
     })?;
     Ok(json!({ "layer": id.0 }))
 }
@@ -527,10 +553,7 @@ fn blend(s: &mut Session, p: &Value) -> Result<Value> {
                     l.channels.remove(&c);
                     continue;
                 }
-                Some(true) => {
-                    let mode = if l.is_group() { BlendMode::Passthrough } else { BlendMode::Normal };
-                    l.channels.entry(c).or_insert(ChannelBlend { mode, opacity: 1.0 });
-                }
+                Some(true) => enable_channel(l, c),
                 None => {}
             }
             if let Some(b) = l.channels.get_mut(&c) {
@@ -716,7 +739,7 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
                 if enabled == Some(false) {
                     layer.channels.remove(&channel);
                 } else if touches_channel {
-                    layer.channels.entry(channel).or_default();
+                    enable_channel(layer, channel);
                 }
                 if solo {
                     layer.channels.retain(|kept, _| *kept == channel);
@@ -1265,7 +1288,7 @@ fn fill_copy_channel(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                     _ => return Err(EngineError::Other("not a fill layer".into())),
                 };
-                layer.channels.entry(to).or_default();
+                enable_channel(layer, to);
                 Ok(())
             }
         }

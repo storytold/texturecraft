@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
-use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
+use texturecraft_core::{Channel, ChannelFormat, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
@@ -848,7 +848,7 @@ impl Session {
             ts.uv_tiles = detect_uv_tiles(&mesh, i, uv_tiles, &mut log).map_err(|e| EngineError::Other(format!("texture set \"{m}\": {e}")))?;
             check_size(&ts)?;
             let id = project.alloc_id();
-            let layer = Layer::new(id, "Layer 1", LayerKind::Paint, &ts.channel_list());
+            let layer = crate::layer_cmds::new_layer(id, "Layer 1", LayerKind::Paint, &ts.channel_list());
             project.layers.insert(id, layer);
             ts.stack.push(id);
             project.texture_sets.push(ts);
