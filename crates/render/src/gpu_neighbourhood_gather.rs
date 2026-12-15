@@ -901,8 +901,8 @@ mod tests {
     }
 
     /// FXAA matches the CPU in Base Color, Roughness, Height and the mask: the library's (alpha
-    /// kept), smoothing the alpha too, below full opacity under a Multiply layer, set to Disable
-    /// (the mask applies it anyway), after a blur and before one, and in a partial update.
+    /// kept), smoothing the alpha too, below full opacity under a Multiply layer, set to Disable,
+    /// after a blur and before one, and in a partial update.
     #[test]
     fn fxaa_matches_the_cpu() {
         let Some(mut gpu) = headless() else { return };

@@ -570,7 +570,7 @@ mod tests {
 
     /// Box and distance stages run at each tile's scale and each texel takes its own tile's: a
     /// Blur, the library's Bevel and a Drop Shadow, alone, below full opacity under Multiply, set
-    /// to Disable (the mask applies it anyway) and chained.
+    /// to Disable and chained.
     #[test]
     fn box_and_distance_stages_run_per_tile_scale() {
         let Some(mut gpu) = headless() else { return };

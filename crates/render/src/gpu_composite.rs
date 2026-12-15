@@ -578,6 +578,7 @@ fn compile_mask(
     let Some(mask) = mask else { return Ok(1.0) };
     for effect in mask.effects.iter().filter(|e| e.visible) {
         let mut op = match &effect.kind {
+            EffectKind::Filter(_) if effect.blend == BlendMode::Disable => continue,
             EffectKind::Fill { source, projection, sampling } => {
                 let mut operation = fill_source_operation(Some(source), &placed(around, projection), *sampling, [0.0; 3], ChannelKind::Scalar, procedural)
                     .ok_or("A mask fill source or projection uses CPU compositing.")?;
@@ -1071,6 +1072,9 @@ fn point_effect(effect: &Effect, inputs: &mut ProceduralInputs) -> Option<Operat
         _ => return None,
     };
     op.ids[1] = kind;
+    if matches!(effect.kind, EffectKind::Filter(_)) && kind != NOOP_EFFECT_OPCODE {
+        op.balance[2] = blend_code(effect.blend) as f32;
+    }
     op.low = [params[0], params[1], params[2], effect.opacity.clamp(0.0, 1.0)];
     op.low.iter().chain(&op.high).chain(&op.projection).all(|x| x.is_finite()).then_some(op)
 }
@@ -1862,10 +1866,12 @@ mod procedural_tests {
             Filter::Mosaic { size: 64.0, alpha: true },
         ];
 
-        // A filter set to Disable leaves content alone; a mask filter applies whatever its blend
+        // A disabled filter contributes no stage on either stack
         let cases = filters.into_iter().map(|filter| (filter, BlendMode::Normal, BlendMode::Normal)).chain([
             (Filter::Blur { radius: 64.0, wrap: false }, BlendMode::Replace, BlendMode::Normal),
             (Filter::Blur { radius: 64.0, wrap: false }, BlendMode::Normal, BlendMode::Disable),
+            (Filter::Blur { radius: 64.0, wrap: false }, BlendMode::Normal, BlendMode::Multiply),
+            (Filter::Blur { radius: 64.0, wrap: false }, BlendMode::Normal, BlendMode::Screen),
         ]);
         for (filter, blend, effect_blend) in cases {
             let mut project = Project::new("Neighbourhood filters", "builtin:plane");
@@ -1915,8 +1921,7 @@ mod procedural_tests {
             let mut program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
             program.set_surface_inputs(&mesh, &gbuf, None).unwrap();
 
-            // A disabled content filter is no stage
-            assert_eq!(program.filters.stages.len(), if effect_blend == BlendMode::Disable { 3 } else { 4 });
+            assert_eq!(program.filters.stages.len(), if effect_blend == BlendMode::Disable { 2 } else { 4 });
             gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
             let texture = gpu.renderer.display_textures()[0][DisplayKind::BaseColor as usize];
             let (_, _, full) = Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
@@ -2125,8 +2130,9 @@ mod procedural_tests {
         let kinds = filters.into_iter().map(EffectKind::Filter).chain([EffectKind::Levels(levels(true)), EffectKind::Levels(levels(false))]);
         gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((SIZE, SIZE), 0)], 1);
 
-        // Each once more set to Disable: content filters then change nothing, mask filters apply anyway
-        for (filter, disabled) in kinds.flat_map(|kind| [(kind.clone(), false), (kind, true)]) {
+        // Disable bypasses filters in both places. Levels ignores the mode.
+        let cases = kinds.flat_map(|kind| [(kind.clone(), BlendMode::Replace, BlendMode::Multiply), (kind, BlendMode::Disable, BlendMode::Disable)]);
+        for (filter, content_mode, mask_mode) in cases.chain([BlendMode::Multiply, BlendMode::Screen].map(|mode| (EffectKind::Filter(Filter::Invert), mode, mode))) {
             let mut project = Project::new("Point filters", "builtin:plane");
             project.texture_sets.push(TextureSet::new("Plane", 0, SIZE));
             let owner = project.alloc_id();
@@ -2134,9 +2140,7 @@ mod procedural_tests {
             let mut layer = Layer::new(owner, "Surface", LayerKind::Fill(fill), &channels);
             let mut effect = Effect::new(project.alloc_id(), filter.clone());
             effect.opacity = 0.77;
-            if disabled {
-                effect.blend = BlendMode::Disable;
-            }
+            effect.blend = content_mode;
             layer.content_effects.push(effect);
             let mut mask = Mask::new(MaskBackground::Black);
             mask.effects.push(Effect::new(
@@ -2145,7 +2149,7 @@ mod procedural_tests {
             ));
             let mut effect = Effect::new(project.alloc_id(), filter.clone());
             effect.opacity = 0.63;
-            effect.blend = if disabled { BlendMode::Disable } else { BlendMode::Multiply };
+            effect.blend = mask_mode;
             mask.effects.push(effect);
             layer.mask = Some(mask);
             project.insert_layer(0, layer, None, false).unwrap();
@@ -2176,10 +2180,10 @@ mod procedural_tests {
                     for (actual, expected) in actual.as_chunks::<2>().0.iter().zip(expected.as_chunks::<2>().0) {
                         let actual = half::f16::from_le_bytes(*actual).to_f32();
                         let expected = half::f16::from_le_bytes(*expected).to_f32();
-                        assert!((actual - expected).abs() <= 0.001, "{filter:?} disabled {disabled} {kind:?}: GPU {actual} vs CPU {expected}");
+                        assert!((actual - expected).abs() <= 0.001, "{filter:?} {content_mode:?} {kind:?}: GPU {actual} vs CPU {expected}");
                     }
                 } else {
-                    assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "{filter:?} disabled {disabled} {kind:?}");
+                    assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "{filter:?} {content_mode:?} {kind:?}");
                 }
             }
 
@@ -2191,7 +2195,7 @@ mod procedural_tests {
             let (_, _, rgba) = Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
             assert_eq!(rgba.len(), expected.len() * 4);
             for (&expected, &[r, g, b, a]) in expected.iter().zip(rgba.as_chunks::<4>().0) {
-                assert!(r.abs_diff(expected) <= 1 && r == g && r == b && a == 255, "{filter:?} disabled {disabled} mask: GPU {r} vs CPU {expected}");
+                assert!(r.abs_diff(expected) <= 1 && r == g && r == b && a == 255, "{filter:?} {mask_mode:?} mask: GPU {r} vs CPU {expected}");
             }
         }
     }

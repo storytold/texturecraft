@@ -535,11 +535,19 @@ impl FilterPlan {
             // P4: Blur and Bevel with Wrap read the set periodically past its edges
             let wrap = gpu_neighbourhood::box_family::wraps(filter);
             let input2 = effect.effects[2];
-            for (level, filter) in std::iter::once(filter).chain(level_filters).map(Some).enumerate() {
+            let applies = match effect_filter {
+                Filter::ColorMatch(_) => channel == Some(ChannelKind::Color),
+                Filter::HeightToNormal(_) => height.is_some() && channel == Some(ChannelKind::NormalMap),
+                _ => true,
+            };
+            for (level, mut filter) in std::iter::once(filter).chain(level_filters).enumerate() {
+                if applies {
+                    filter.blend = effect.balance[2] as u32;
+                }
                 self.stages.push(FilterStage {
                     layer,
                     preceding,
-                    filter,
+                    filter: Some(filter),
                     cell: 1,
                     anchor: None,
                     input,

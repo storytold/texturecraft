@@ -941,7 +941,8 @@ fn add_filter(s: &mut Session, p: &Value) -> Result<Value> {
     {
         o.insert("name".into(), json!(d.label));
     }
-    push_effect(s, &p, kind, BlendMode::Normal)
+    let mode = if matches!(kind, EffectKind::Filter(_)) { BlendMode::Replace } else { BlendMode::Normal };
+    push_effect(s, &p, kind, mode)
 }
 
 fn add_compare(s: &mut Session, p: &Value) -> Result<Value> {
