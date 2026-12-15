@@ -635,6 +635,9 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     let channel = channel_param(FILL_SET, params, "channel")?.ok_or_else(|| bad(FILL_SET, "`channel` is required"))?;
+    if channel.kind() == ChannelKind::NormalMap && (params["value"].is_number() || params["color"].is_number()) {
+        return Err(bad(FILL_SET, format!("{} needs three components [r, g, b] to describe a direction", channel.label())));
+    }
 
     // `solo`: this channel on, every other one off
     let solo = boolp(params, "solo") == Some(true);
@@ -1212,7 +1215,11 @@ fn floats<const N: usize>(p: &Value, key: &str, lo: f32, hi: f32) -> Option<[f32
 /// other channel drops them, the normalization [`with_ramp`] gives a source set on one channel.
 /// The copied source stands in for the channel's current one, so the stops it carries are the
 /// ones a colour destination keeps.
-fn copied_source(to: Channel, source: Source) -> Result<Source> {
+fn copied_source(from: Channel, to: Channel, source: Source) -> Result<Source> {
+    if to.kind() == ChannelKind::NormalMap && from.components() == 1 && matches!(source, Source::Uniform(_)) {
+        return Err(bad("layer.fill.copyChannel", "a single gray value cannot describe a normal or tangent direction"));
+    }
+
     let carried = source.clone();
     with_ramp(to, Some(&carried), Some(source), None)?.ok_or_else(|| EngineError::Other("a copied source".into()))
 }
@@ -1241,7 +1248,7 @@ fn fill_copy_channel(s: &mut Session, p: &Value) -> Result<Value> {
                 let fill = fill_mut(s, target)?;
                 let source = fill.sources.get(&from).cloned().ok_or_else(|| bad("layer.fill.copyChannel", "the channel has no source to copy"))?;
 
-                fill.sources.insert(to, copied_source(to, source)?);
+                fill.sources.insert(to, copied_source(from, to, source)?);
                 fill.material = None;
                 Ok(())
             }
@@ -1260,7 +1267,7 @@ fn fill_copy_channel(s: &mut Session, p: &Value) -> Result<Value> {
                 let layer = s.doc.project.layer_mut(id)?;
                 match &mut layer.kind {
                     LayerKind::Fill(fill) => {
-                        fill.sources.insert(to, copied_source(to, source)?);
+                        fill.sources.insert(to, copied_source(from, to, source)?);
                         fill.material = None;
                     }
                     _ => return Err(EngineError::Other("not a fill layer".into())),

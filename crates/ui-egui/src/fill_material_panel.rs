@@ -191,14 +191,26 @@ pub(crate) fn source_card(
     let set = |extra: Value| with(base, with(&slot_of.fields(), extra));
     let tokens = Tokens::get(sheet.ui.ctx());
     let picture = thumbnail(app, &sheet.ui.ctx().clone(), &source);
-    let line = source_line(app, &source);
+    let (line, restore_direction) = match source {
+        Source::Uniform(value) if slot_of.kind() == ChannelKind::NormalMap => {
+            let changed = value != slot_of.default_value();
+            let line = if !changed && matches!(slot_of, SourceSlot::Channel(Channel::Normal | Channel::CoatNormal)) {
+                tr("Flat").to_owned()
+            } else {
+                let [r, g, b] = value;
+                format!("{r}, {g}, {b}")
+            };
+            (line, changed)
+        }
+        _ => (source_line(app, &source), false),
+    };
     let uniform = matches!(source, Source::Uniform(_));
     let procedural = matches!(source, Source::Procedural { .. });
     let thumb = |painter: &egui::Painter, rect: egui::Rect| paint_thumbnail(painter, rect, &picture, &tokens);
     let slot = if in_card {
         sheet.slot_in_card(&thumb, slot_of.name(), &line, !uniform)
     } else {
-        sheet.slot(&thumb, slot_of.name(), &line, None, !uniform, procedural)
+        sheet.slot(&thumb, slot_of.name(), &line, None, !uniform, procedural || restore_direction)
     };
 
     if let SourceSlot::Channel(channel) = slot_of {
@@ -238,10 +250,10 @@ pub(crate) fn source_card(
         source_tabs(&app.session, &anchors, shown_color(uniform), true)
     };
     let picked = resource_picker::show(&slot.pick, popup, &mut app.thumbs, Some(&current), reveal, tabs);
-    if let Some(choice) = picked.filter(|choice| replaces_source(&source, &current, choice)) {
+    if let Some(choice) = picked.filter(|choice| restore_direction || replaces_source(&source, &current, choice)) {
         pick_source(app, sheet.ui.ctx(), slot_of, choice, &set);
     }
-    if slot.clear {
+    if slot.clear || (restore_direction && slot.reset) {
         app.run("layer.fill.set", set(json!({"value": slot_of.default_value()})));
     }
     if let Some(name) = crate::dock::image_drop(sheet.ui, &slot.pick) {
@@ -365,6 +377,10 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 
 /// A uniform source: the colour bar (a click opens the picker) or the gray ramp with its invert glyph
 fn uniform_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
+    if slot_of.kind() == ChannelKind::NormalMap {
+        return;
+    }
+
     let label = slot_of.name();
     if slot_of.kind() == ChannelKind::Color {
         let pick = sheet.color_bar(label, value, app.picking_color, &app.session.doc.project.swatches);

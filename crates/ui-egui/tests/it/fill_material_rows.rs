@@ -255,6 +255,32 @@ fn dragging_a_pattern_slider_changes_only_its_own_parameter() {
 }
 
 #[test]
+fn fill_directions_show_the_default_and_restore_old_gray_values_without_a_slider() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    for (channel, expected) in [
+        (Channel::Normal, "Flat"),
+        (Channel::CoatNormal, "Flat"),
+        (Channel::Tangent, "1, 0.5, 0.5"),
+        (Channel::CoatTangent, "1, 0.5, 0.5"),
+    ] {
+        let label = channel.label();
+        harness.state_mut().run("textureSet.channel.add", json!({"channel": channel.id()})).unwrap();
+        harness.state_mut().run("layer.fill.set", json!({"layer": layer.0, "channel": channel.id(), "solo": true})).unwrap();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_role_and_label(Role::Slider, label).is_none(), "{label}");
+        assert_eq!(harness.get_by_role_and_label(Role::ComboBox, label).value().as_deref(), Some(expected));
+
+        let old = json!({"layer": layer.0, "channel": channel.id(), "value": [0.25, 0.25, 0.25]});
+        harness.state_mut().run("layer.fill.set", old).unwrap();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(source(&harness, layer, channel), Source::Uniform([0.25; 3]));
+        assert!(harness.query_by_role_and_label(Role::Button, "Invert").is_none());
+        click_in_slot(&mut harness, label, Role::Button, "Restore defaults");
+        assert_eq!(source(&harness, layer, channel), Source::Uniform(channel.default_value()));
+    }
+}
+
+#[test]
 fn a_uniform_gray_ramp_inverts_its_value() {
     let (mut harness, layer) = app_with_fill(json!({"roughness": 0.3}));
     texturecraft_engine::execute(&mut harness.state_mut().session, "layer.fill.set", &json!({"layer": layer.0, "channel": "roughness", "solo": true})).unwrap();
