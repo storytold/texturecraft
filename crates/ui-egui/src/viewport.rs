@@ -2579,8 +2579,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         );
     } else if painting {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
-    }
-    if response.double_clicked() && !(painting && path_tool) {
+    } else if response.double_clicked() && !bake_paint_on && !clone_held && !picking_id_color {
         app.ui.uv_zoom = 1.0;
         app.ui.uv_pan = [0.0, 0.0];
         app.ui.uv_rotation = 0.0;

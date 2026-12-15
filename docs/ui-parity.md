@@ -252,7 +252,7 @@ bindings: Alt+left drag turns the view about its centre and the U/V gizmo turns 
 steps, Alt+right drag zooms (100 points right: 760 to 860 px, 100 points up: 760 to 704 px), Alt+middle and
 Ctrl+Alt+left drag pan 1:1, and the wheel zooms toward the cursor. F ("Show entire mesh") resets pan, zoom and rotation
 of the 2D view, and frames tile 1001 in a UV tile set. The zoom reaches about ×220 and about 2 px per tile. Our plain
-middle drag and the double-click reset stay (the double click also clears the rotation). Ctrl+Alt+left no longer adjusts
+middle drag stays. A double click resets the view, including rotation, only when no tool uses the click. Ctrl+Alt+left no longer adjusts
 the brush (Ctrl+left still does), so it can pan.
 
 Not measured in the reference, so chosen here: the turn speed (the 3D orbit's, from a horizontal drag), the snap step

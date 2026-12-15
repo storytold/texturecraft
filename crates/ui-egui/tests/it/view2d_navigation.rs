@@ -5,8 +5,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::Harness;
-use texturecraft_engine::Session;
+use texturecraft_engine::core::BakePaintTarget;
 use texturecraft_engine::geom::primitives;
+use texturecraft_engine::{Session, Tool};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::ViewLayout;
 
@@ -258,24 +259,76 @@ fn f_frames_tile_1001_in_a_uv_tile_project() {
     assert!(ui.uv_pan[1].abs() < 1e-4, "no vertical move: {:?}", ui.uv_pan);
 }
 
-#[test]
-fn double_click_still_resets_the_view_and_the_rotation() {
-    let (mut harness, view) = app();
+fn double_click(harness: &mut Harness<'_, TextureCraftApp>, at: Pos2) {
     {
         let ui = &mut harness.state_mut().ui;
         (ui.uv_zoom, ui.uv_pan, ui.uv_rotation) = (3.0, [0.2, 0.1], 0.8);
     }
     harness.run_steps(2);
-    let at = start(view);
     harness.hover_at(at);
     harness.run_steps(2);
 
-    // Both clicks in one frame, inside egui's double-click time
+    // Separate frames let both dabs reach the tool within the double-click interval
     for _ in 0..2 {
         harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        harness.step();
         harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(2);
     }
-    harness.run_steps(2);
+}
+
+#[test]
+fn double_click_paints_two_dabs_without_moving_the_view() {
+    let (mut harness, view) = app();
+    let before = harness.state().session.iter_history_labels().len();
+
+    double_click(&mut harness, start(view));
+
+    let ui = &harness.state().ui;
+    assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (3.0, [0.2, 0.1], 0.8));
+    assert_eq!(harness.state().session.iter_history_labels().len(), before + 2);
+}
+
+#[test]
+fn double_click_keeps_the_view_for_other_2d_tools() {
+    for tool in [Tool::PolygonFill, Tool::Eraser, Tool::Smudge, Tool::Clone, Tool::Path, Tool::ColorPicker, Tool::GeometryMask] {
+        let (mut harness, view) = app();
+        harness.state_mut().session.tool.tool = tool;
+
+        double_click(&mut harness, start(view));
+
+        let ui = &harness.state().ui;
+        assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (3.0, [0.2, 0.1], 0.8), "{tool:?}");
+    }
+}
+
+#[test]
+fn double_click_paints_bake_maps_without_moving_the_view() {
+    for target in [BakePaintTarget::Cage, BakePaintTarget::Skew] {
+        let (mut harness, _) = app();
+        let app = harness.state_mut();
+        app.session.add_high_poly_bytes("High.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()).unwrap();
+        app.ui.mode = texturecraft_ui_egui::state::Mode::Baking;
+        app.ui.bake_paint_brush.on = true;
+        app.ui.bake_paint_brush.target = target;
+        app.ui.bake_paint_brush.value = 0.5;
+
+        // Clear of both settings columns in Baking mode
+        double_click(&mut harness, egui::pos2(800.0, 450.0));
+
+        let ui = &harness.state().ui;
+        assert!(harness.state().session.doc.bake_paint.contains_key(&(0, target)), "{target:?}");
+        assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (3.0, [0.2, 0.1], 0.8), "{target:?}");
+    }
+}
+
+#[test]
+fn double_click_still_resets_the_view_when_projection_only_paints_in_3d() {
+    let (mut harness, view) = app();
+    harness.state_mut().session.tool.tool = Tool::Projection;
+
+    double_click(&mut harness, start(view));
+
     let ui = &harness.state().ui;
     assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (1.0, [0.0, 0.0], 0.0));
 }
