@@ -13,7 +13,7 @@ use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
 use crate::theme::Tokens;
 use crate::unavailable;
-use crate::widgets::{combo, icon_button, section_with_reset, slider};
+use crate::widgets::{quality_slider, combo, icon_button, section_with_reset, slider};
 
 /// The page's sections, in the reference's tab order
 pub(crate) const SECTIONS: [PageSection; 5] = [
@@ -47,6 +47,22 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         _ => visualization(app, ui, &mut display),
     });
 
+    let before = &app.session.doc.project.display;
+    let mut changes = json!({});
+    if display.glow != before.glow {
+        changes["glow"] = json!(display.glow);
+    }
+    if display.bloom != before.bloom {
+        changes["bloom"] = json!(display.bloom);
+    }
+    if display.color_correction != before.color_correction {
+        changes["colorCorrection"] = json!(display.color_correction);
+    }
+    if changes.as_object().is_some_and(|fields| !fields.is_empty()) {
+        app.run("display.set", changes);
+        let saved = &app.session.doc.project.display;
+        (display.glow, display.bloom, display.color_correction) = (saved.glow, saved.bloom, saved.color_correction);
+    }
     if display != app.session.doc.project.display {
         apply_display(app, display);
     }
@@ -243,21 +259,48 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The post effects switch and amounts, with a reset on their header
+/// Each switch retains the effect's values while it is off
 fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
-    // The switch gates all four amounts (the engine has one switch for the group); each amount 0 leaves that effect out
-    let post_effect_fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.vignette, d.sharpen, d.grain);
-    let post_effect_defaults = post_effect_fields(&DisplaySettings::default());
-    if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, post_effect_fields(display) == post_effect_defaults, |ui| {
+    let defaults = DisplaySettings::default();
+    let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.glow, d.color_correction, d.vignette, d.sharpen, d.grain);
+    if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, fields(display) == fields(&defaults), |ui| {
         ui.checkbox(&mut display.post_effects, tr("Post effects (viewport and Rendering mode)"));
         ui.add_enabled_ui(display.post_effects, |ui| {
-            slider(ui, tr("Glow"), &mut display.bloom, 0.0..=1.0, 2).on_hover_text(tr("Bright areas bleed light into their surroundings"));
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut display.glow.enabled, tr("Enable glow"));
+                if ui.small_button(tr("Reset glow")).clicked() {
+                    display.glow = defaults.glow;
+                    display.bloom = defaults.bloom;
+                }
+            });
+            ui.add_enabled_ui(display.glow.enabled, |ui| {
+                slider(ui, tr("Glow"), &mut display.bloom, 0.0..=1.0, 2).on_hover_text(tr("Bright areas bleed light into their surroundings"));
+                quality_slider(ui, tr("Glow threshold"), &mut display.glow.threshold, 0.0..=16.0, 2)
+                    .on_hover_text(tr("Minimum brightness after exposure"));
+                quality_slider(ui, tr("Glow falloff"), &mut display.glow.falloff, 0.0..=1.0, 2)
+                    .on_hover_text(tr("Higher values keep the glow closer to bright areas"));
+            });
             slider(ui, tr("Vignette"), &mut display.vignette, 0.0..=1.0, 2).on_hover_text(tr("Darkens the corners of the view"));
             slider(ui, tr("Sharpen"), &mut display.sharpen, 0.0..=1.0, 2).on_hover_text(tr("Brings out fine detail"));
             slider(ui, tr("Film grain"), &mut display.grain, 0.0..=1.0, 2).on_hover_text(tr("Adds fine noise over the view"));
+            let color = &mut display.color_correction;
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut color.enabled, tr("Color correction"));
+                if ui.small_button(tr("Reset color correction")).clicked() {
+                    *color = defaults.color_correction;
+                }
+            });
+            ui.add_enabled_ui(color.enabled, |ui| {
+                quality_slider(ui, tr("Contrast"), &mut color.contrast, 0.0..=2.0, 2);
+                quality_slider(ui, tr("Brightness"), &mut color.brightness, -1.0..=1.0, 2);
+                quality_slider(ui, tr("Saturation"), &mut color.saturation, 0.0..=2.0, 2);
+                quality_slider(ui, tr("Temperature"), &mut color.temperature, -1.0..=1.0, 2);
+                quality_slider(ui, tr("Tint"), &mut color.tint, -1.0..=1.0, 2);
+                quality_slider(ui, tr("Gamma"), &mut color.gamma, 0.1..=4.0, 2);
+            });
         });
     }) {
-        (display.post_effects, display.bloom, display.vignette, display.sharpen, display.grain) = post_effect_defaults;
+        (display.post_effects, display.bloom, display.glow, display.color_correction, display.vignette, display.sharpen, display.grain) = fields(&defaults);
     }
 }
 

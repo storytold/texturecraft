@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom? (Glow amount), glow?: {enabled?, threshold? (0..16), falloff? (0..1)}, colorCorrection?: {enabled?, contrast? (0..2), brightness? (-1..1), saturation? (0..2), temperature? (-1..1), tint? (-1..1), gamma? (0.1..4)}, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -290,6 +290,20 @@ fn orbit(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(camera_json(s))
 }
 
+/// Apply a partial edit without discarding the values behind a disabled switch
+fn post_patch<T: serde::Serialize + serde::de::DeserializeOwned>(current: T, params: &Value, key: &str) -> Result<T> {
+    let Some(patch) = params.get(key) else { return Ok(current) };
+    let changes = patch.as_object().ok_or_else(|| bad("display.set", format!("expected an object for {key}")))?;
+    let mut value = json!(current);
+    for (name, change) in changes {
+        let Some(slot) = value.get_mut(name) else {
+            return Err(bad("display.set", format!("unknown {key} setting: {name}")));
+        };
+        *slot = change.clone();
+    }
+    serde_json::from_value(value).map_err(|error| bad("display.set", format!("{key}: {error}")))
+}
+
 fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let tone_mapping = match strp(p, "toneMapping") {
         Some("linear") => Some(ToneMapping::Linear),
@@ -321,6 +335,11 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let scatter_color = color_param("display.set", p, "scatterColor")?;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
+    let post_before = (settings.post_effects, settings.bloom, settings.glow, settings.color_correction);
+    let glow = post_patch(settings.glow, p, "glow")?.bounded();
+    let correction = post_patch(settings.color_correction, p, "colorCorrection")?.bounded();
+    settings.glow = glow;
+    settings.color_correction = correction;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
     if let Some(picked) = environment {
@@ -386,8 +405,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    let saved_settings_changed = post_before != (settings.post_effects, settings.bloom, settings.glow, settings.color_correction)
+        || settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
@@ -595,6 +614,31 @@ mod tests {
         assert_eq!(&atlas[..4], &rgba[..4]);
         assert_eq!(&atlas[atlas.len() - 4..], &rgba[rgba.len() - 4..]);
         assert!(session.image_view_rgba((u32::MAX, 1)).is_none(), "reject an oversized raster before allocating it");
+    }
+
+    #[test]
+    fn post_controls_keep_disabled_values_and_apply_a_patch_together() {
+        let mut s = sphere_session();
+        let initial = s.caches[0].material_revision;
+        let old: texturecraft_core::DisplaySettings = serde_json::from_value(json!({"post_effects":true,"bloom":0.4})).unwrap();
+        assert!(old.glow.enabled && old.glow.threshold == 1.0 && old.glow.falloff == 0.0 && !old.color_correction.enabled);
+        let color = json!({"enabled":true, "contrast":1.5, "brightness":0.25, "saturation":0.5, "temperature":-0.25, "tint":0.5, "gamma":2.0});
+        let glow = json!({"enabled":true, "threshold":2.0, "falloff":0.75});
+        let shown = execute(&mut s, "display.set", &json!({"glow":glow,"colorCorrection":color})).unwrap();
+        assert_eq!(shown["color_correction"], color);
+        assert_eq!(shown["glow"], glow);
+        let off = json!({"enabled":false});
+        execute(&mut s, "display.set", &json!({"glow":off, "colorCorrection":off})).unwrap();
+        let saved = s.doc.project.display.clone();
+        assert!(!saved.glow.enabled && !saved.color_correction.enabled);
+        assert_eq!(saved.glow.falloff, 0.75);
+        assert_eq!(saved.color_correction.gamma, 2.0);
+        assert!(execute(&mut s, "display.set", &json!({"glow":{"threshold":1}, "colorCorrection":{"tint":"blue"}})).is_err());
+        assert_eq!(s.doc.project.display, saved);
+        execute(&mut s, "display.set", &json!({"glow":{"falloff":2}, "colorCorrection":{"gamma":0}})).unwrap();
+        assert_eq!(s.doc.project.display.glow.falloff, 1.0);
+        assert_eq!(s.doc.project.display.color_correction.gamma, 0.1);
+        assert_eq!(s.caches[0].material_revision, initial);
     }
 
     #[test]

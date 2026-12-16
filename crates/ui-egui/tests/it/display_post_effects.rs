@@ -162,3 +162,36 @@ fn reset_puts_back_only_the_post_effects() {
     assert_eq!(DisplaySettings { env_opacity: 0.5, ..DisplaySettings::default() }, d, "post effects are back to the defaults, the rest is untouched");
     assert!(reset_icon(&harness).accesskit_node().is_disabled());
 }
+
+#[test]
+fn post_controls_switch_and_reset_independently() {
+    let mut h = app();
+    set_switch(&mut h, true);
+    h.state_mut().run("display.set", json!({"bloom":0.5, "glow":{"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    for label in ["Glow threshold", "Glow falloff", "Contrast", "Brightness", "Saturation", "Temperature", "Tint", "Gamma"] {
+        h.get_by_role_and_label(Role::Slider, label);
+        h.get_by_role_and_label(Role::TextInput, label);
+    }
+    let activate = |h: &mut Harness<'_, TextureCraftApp>, label: &str| {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(SETTLE_FRAMES);
+        h.get_by_label(label).focus();
+        h.run_steps(SETTLE_FRAMES);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(SETTLE_FRAMES);
+    };
+    activate(&mut h, "Enable glow");
+    assert!(!display(&h).glow.enabled);
+    assert_eq!(display(&h).bloom, 0.5);
+    activate(&mut h, "Color correction");
+    assert!(!display(&h).color_correction.enabled);
+    assert_eq!(display(&h).color_correction.tint, 0.25);
+    activate(&mut h, "Reset glow");
+    assert_eq!(display(&h).glow, Default::default());
+    assert_eq!(display(&h).bloom, 0.0);
+    assert_eq!(display(&h).color_correction.tint, 0.25);
+    activate(&mut h, "Reset color correction");
+    assert_eq!(display(&h).color_correction, Default::default());
+    assert!(display(&h).post_effects);
+}

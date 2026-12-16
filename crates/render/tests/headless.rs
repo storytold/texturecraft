@@ -336,6 +336,59 @@ fn the_height_y_factor_steepens_slopes_down_the_texture_only() {
 }
 
 #[test]
+fn post_controls_change_the_material_but_leave_uv_and_solo_views_alone() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.post_effects = true;
+    frame.shade.background = [[0.35, 0.25, 0.10]; 2];
+    let base = render(&mut h, &frame, "color_off");
+    let sample = |image: &Img| image.at(10,10);
+    let [red, green, blue] = sample(&base);
+    let mut correct = |change: fn(&mut texturecraft_core::ColorCorrection)| {
+        let mut edited = frame.clone();
+        edited.shade.color_correction.enabled = true;
+        change(&mut edited.shade.color_correction);
+        sample(&render(&mut h, &edited, "corrected"))
+    };
+    assert!(correct(|c| c.contrast = 2.0)[0] > red);
+    assert!(correct(|c| c.brightness = -0.1)[1] < green);
+    let gray = correct(|c| c.saturation = 0.0);
+    assert!(gray[0] == gray[1] && gray[1] == gray[2]);
+    let warm = correct(|c| c.temperature = 0.5);
+    assert!(warm[0] > red && warm[2] < blue);
+    assert!(correct(|c| c.tint = 0.5)[1] < green);
+    assert!(correct(|c| c.gamma = 2.0)[2] > blue);
+    for (mode, lit, kind) in [(0,false, ViewKind::Uv {ts:0, zoom:1.0, pan:[0.0;2],rotation:0.0}), (1,false,ViewKind::Scene), (1,true,ViewKind::Scene)] {
+        frame.kind = kind;
+        frame.shade.view_mode = mode;
+        frame.shade.solo_lit = lit;
+        let plain = render(&mut h, &frame, "uncorrected");
+        let applied = shaded(&frame, |s| {
+            s.color_correction.enabled = true;
+            s.color_correction.brightness = 0.5;
+            s.bloom = 1.0;
+            s.glow.threshold = 0.0;
+        });
+        assert_same(&plain, &render(&mut h, &applied, "bypassed"), "only material views get post effects");
+    }
+}
+
+#[test]
+fn post_controls_change_glow_threshold_and_spread_without_losing_intensity() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.post_effects = true;
+    frame.shade.bloom = 1.0;
+    frame.shade.glow.threshold = 0.0;
+    let wide = render(&mut h, &frame, "wide");
+    let tight = render(&mut h, &shaded(&frame, |s| s.glow.falloff = 1.0), "tight");
+    let high = render(&mut h, &shaded(&frame, |s| s.glow.threshold = 16.0), "high");
+    assert!(total_luma(&wide) > total_luma(&tight));
+    assert!(total_luma(&wide) > total_luma(&high));
+    let off = render(&mut h, &shaded(&frame, |s| s.glow.enabled = false), "off");
+    let zero = render(&mut h, &shaded(&frame, |s| s.bloom = 0.0), "zero");
+    assert_same(&off, &zero, "the glow switch alone gates the effect");
+}
+
+#[test]
 fn post_effects() {
     let Some((mut h, frame)) = setup() else { return };
     let base = render(&mut h, &frame, "post_off");

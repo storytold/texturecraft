@@ -82,8 +82,7 @@ const SOLO_LIT_LAST_CHANNEL: u32 = 4;
 
 /// Bloom pyramid levels (1/2 .. 1/32 resolution).
 const BLOOM_LEVELS: u32 = 5;
-/// Bright-pass threshold on the exposed scene value, and the glow gain at strength 1.
-const BLOOM_THRESHOLD: f32 = 1.0;
+/// Glow gain at strength 1
 const BLOOM_GAIN: f32 = 0.15;
 /// Frames averaged by idle accumulation (temporal anti-aliasing).
 pub const TAA_SAMPLES: u32 = 16;
@@ -138,6 +137,8 @@ struct PostRaw {
     c: [f32; 4],
     d: [f32; 4],
     e: [f32; 4],
+    correction: [f32; 4],
+    balance: [f32; 4],
     back_top: [f32; 4],
     back_bottom: [f32; 4],
 }
@@ -212,6 +213,8 @@ pub struct Shade {
     pub post_effects: bool,
     /// Effect strengths, 0..1.
     pub bloom: f32,
+    pub glow: texturecraft_core::GlowSettings,
+    pub color_correction: texturecraft_core::ColorCorrection,
     pub vignette: f32,
     pub sharpen: f32,
     pub grain: f32,
@@ -282,6 +285,8 @@ impl Shade {
             env_camera: d.env_alignment == EnvAlignment::Camera,
             post_effects: d.post_effects,
             bloom: d.bloom,
+            glow: d.glow,
+            color_correction: d.color_correction,
             vignette: d.vignette,
             sharpen: d.sharpen,
             grain: d.grain,
@@ -338,6 +343,8 @@ impl Default for Shade {
             env_camera: false,
             post_effects: false,
             bloom: 0.0,
+            glow: Default::default(),
+            color_correction: Default::default(),
             vignette: 0.0,
             sharpen: 0.0,
             grain: 0.0,
@@ -3893,8 +3900,13 @@ impl Renderer {
         // A lit single-channel view is shaded like the material; the other data views bypass exposure, tone mapping, effects and shadows
         let solo_lit = s.solo_lit && s.view_mode == 1 && s.channel <= SOLO_LIT_LAST_CHANNEL && uv_view < 0.5;
         let data = uv_view > 0.5 || (s.view_mode != 0 && !solo_lit);
-        let fx = |v: f32| if s.post_effects && !data { v.clamp(0.0, 1.0) } else { 0.0 };
-        let bloom = fx(s.bloom) > 0.0;
+        // Lighting a solo channel does not opt it into material post processing
+        let post_enabled = s.post_effects && s.view_mode == 0 && uv_view < 0.5;
+        let fx = |v: f32| if post_enabled { v.clamp(0.0, 1.0) } else { 0.0 };
+        let glow = s.glow.bounded();
+        let gain = if glow.enabled { fx(s.bloom) * BLOOM_GAIN } else { 0.0 };
+        let bloom = gain > 0.0;
+        let color = s.color_correction.bounded();
 
         // Turn the key light with the environment, which follows the camera's turn about the vertical axis when aligned to it
         let env_radians = s.env_rotation_deg.to_radians() + if s.env_camera { camera_yaw(&frame.camera) } else { 0.0 };
@@ -3976,8 +3988,10 @@ impl Renderer {
         };
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         let post = PostRaw {
-            a: [2f32.powf(s.exposure_ev), flag(s.aces), flag(data), fx(s.bloom) * BLOOM_GAIN],
-            b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), BLOOM_THRESHOLD],
+            a: [2f32.powf(s.exposure_ev), flag(s.aces), flag(data), gain],
+            b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), glow.threshold],
+            correction: [color.contrast, color.brightness, color.saturation, color.gamma.recip()],
+            balance: [color.temperature, color.tint, flag(post_enabled && color.enabled), 1.0 - glow.falloff],
             c: dof_c,
             d: sss_d,
             e: [flag(cam.ortho), sample as f32, raw.set_hover[3], 0.0],

@@ -22,6 +22,14 @@ pub fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeI
     slider_inner(ui, label, value, range, decimals).0
 }
 
+/// Name both the track and its editable value after the visible viewport setting
+pub(crate) fn quality_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, decimals: usize) -> Response {
+    let (track, _, field) = slider_inner(ui, label, value, range, decimals);
+    ui.ctx().accesskit_node_builder(field, |node| node.set_label(label));
+    track.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(*value), label));
+    track
+}
+
 /// For an editor `id` drawn every frame: `Some(merge)` when it `changed`, merge true for a press's later changes (one undo step per drag; typing never merges)
 pub(crate) fn press_edit(ui: &Ui, id: egui::Id, changed: bool) -> Option<bool> {
     let (press, release_only) = ui.input(|input| {
@@ -134,7 +142,7 @@ pub(crate) fn value_header(ui: &mut Ui, label: &str, value: &mut f32, range: std
     (field, edit)
 }
 
-fn slider_inner(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, decimals: usize) -> (Response, Option<bool>) {
+fn slider_inner(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, decimals: usize) -> (Response, Option<bool>, egui::Id) {
     let (minimum, maximum) = (*range.start(), *range.end());
     let width = ui.available_width();
     let (field, mut edit) = value_header(ui, label, value, range, decimals);
@@ -166,7 +174,7 @@ fn slider_inner(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::Rang
     let fraction = if maximum > minimum { ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0) } else { 0.0 };
     let track_ends = rect.left() + SLIDER_TRACK_INSET..=rect.right() - SLIDER_TRACK_INSET;
     track(ui, &response, track_ends, rect.center().y, fraction, SLIDER_RAIL_WIDTH, SLIDER_KNOB_RADIUS);
-    (response, edit)
+    (response, edit, field)
 }
 
 /// A small inline slider for the top tool bar: "Label value" above a short track.
