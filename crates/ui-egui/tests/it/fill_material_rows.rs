@@ -642,6 +642,7 @@ fn linear_sliders_keep_hex_display_input_and_swatch_tips_in_srgb() {
     click(&mut harness, Role::ListBoxOption, "Linear");
     assert!(crate::levels_editor::painted_text(&harness, "FF8000"));
     click(&mut harness, Role::Button, "Add swatch");
+    harness.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
     harness.get_by_role_and_label(Role::Button, "#FF8000").hover();
     harness.run_steps(SETTLE_FRAMES);
     assert!(crate::levels_editor::painted_text(&harness, "#FF8000"));

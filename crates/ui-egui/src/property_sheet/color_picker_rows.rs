@@ -404,7 +404,13 @@ impl PropertySheet<'_> {
         self.ui.painter().hline((self.left - SIDE_PADDING_POINTS)..=(self.right + SIDE_PADDING_POINTS), rule_y, Stroke::new(1.0, tokens.separator));
         self.space(SWATCHES_RULE_AIR);
         let caption = self.take(SWATCHES_CAPTION);
-        self.ui.painter().text(pos2(self.left, caption.center().y), Align2::LEFT_CENTER, if shared { tr("Shared swatches") } else { tr("Swatches") }, semibold(SMALL_TEXT_SIZE), tokens.text);
+        self.ui.painter().text(
+            pos2(self.left, caption.center().y),
+            Align2::LEFT_CENTER,
+            if shared { tr("Shared swatches") } else { tr("Swatches") },
+            semibold(SMALL_TEXT_SIZE),
+            tokens.text,
+        );
         self.space(SWATCHES_CAPTION_AIR);
 
         let count = swatches.len();
@@ -428,7 +434,7 @@ impl PropertySheet<'_> {
             let code = format!("#{}", hex(ColorSpace::Srgb.shown(color)));
             let response = self.tip(self.ui.interact(chip, chip_id, Sense::click()), &code);
             let name = if shared { crate::i18n::trf("Shared swatch {code}", &[("code", &code)]) } else { code };
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             let border = if response.hovered() { tokens.accent } else { Color32::TRANSPARENT };
             self.ui.painter().rect(chip, CornerRadius::same(SWATCH_CHIP_RADIUS), screen_color(color), Stroke::new(1.0, border), StrokeKind::Inside);
             if response.clicked() {

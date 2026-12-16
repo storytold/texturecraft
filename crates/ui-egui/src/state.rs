@@ -743,7 +743,7 @@ pub struct UiState {
     /// The brush, symmetry and other tool settings of the last session, which the next one starts with
     #[serde(default)]
     pub tool_settings: texturecraft_engine::ToolSettings,
-    /// Linear RGB swatches kept with this installation, independent of any project.
+    /// Linear RGB swatches kept with this installation, independent of any project
     #[serde(default)]
     pub shared_swatches: Vec<[f32; 3]>,
     /// The Baking Visualization panel's settings, under a key of their own since the reference defaults: older saved ones start over

@@ -175,7 +175,15 @@ impl PropertySheet<'_> {
     }
 
     /// The open picker: a window the panel's width until resized (its edges and corners drag its size, kept for every picker), its rows at its edges (project and shared `swatches` last), titled `label`, standing beside the panel level with `bar` (its title bar drags it, × or Escape closes it, and so does a press off it, the bar and the bar's `eyedropper` unless an eyedropper pick waits); a space or model the user picks becomes the next picker's
-    fn picker_popup(&mut self, bar: &Response, eyedropper: Rect, label: &str, state: &mut PickerState, waiting: bool, swatches: crate::color_picker::Swatches<'_>) -> ColorPick {
+    fn picker_popup(
+        &mut self,
+        bar: &Response,
+        eyedropper: Rect,
+        label: &str,
+        state: &mut PickerState,
+        waiting: bool,
+        swatches: crate::color_picker::Swatches<'_>,
+    ) -> ColorPick {
         let id = bar.id;
         let ctx = self.ui.ctx().clone();
         let size_id = Id::unique(SIZE_KEY);
@@ -227,7 +235,8 @@ impl PropertySheet<'_> {
             painter.hline(title_bar.x_range(), title_bar.bottom(), Stroke::new(1.0, tokens.separator));
 
             let top = title_bar.bottom();
-            // Long palettes must leave the last chip and both add buttons within reach.
+
+            // Keep both add buttons within reach on long palettes
             let room = (screen.height() - TITLE_HEIGHT - PICKER_TOP - PICKER_BOTTOM).max(FIELD_MIN_HEIGHT);
             let rows = Rect::from_min_size(pos2(corner.x, top + PICKER_TOP), vec2(width, room));
             let scrolled = ui
@@ -243,7 +252,7 @@ impl PropertySheet<'_> {
                 })
                 .inner;
             let pick = scrolled.inner;
-            let face = Rect::from_min_max(corner, pos2(corner.x + width, scrolled.inner_rect.bottom() + PICKER_BOTTOM));
+            let face = Rect::from_min_max(corner, pos2(corner.x + width, rows.top() + scrolled.content_size.y.min(room) + PICKER_BOTTOM));
             let shadow = PICKER_SHADOW.as_shape(face, CornerRadius::same(PICKER_RADIUS));
             let frame =
                 egui::epaint::RectShape::new(face, CornerRadius::same(PICKER_RADIUS), tokens.chrome, Stroke::new(1.0, tokens.field_border), StrokeKind::Inside);
