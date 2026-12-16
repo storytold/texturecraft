@@ -122,8 +122,8 @@ pub(crate) fn tile_label(set: &TextureSet, udim: u32) -> String {
 }
 
 fn tile_size_label(set: &TextureSet, udim: u32) -> String {
-    let size = set.tile_resolution(udim);
-    format!("{udim} ({size} × {size})")
+    let (width, height) = set.tile_resolutions.get(&udim).map_or((set.resolution, set.height()), |&size| (size, size));
+    format!("{udim} ({width} × {height})")
 }
 
 /// A tile label inset from the tile's lower-left corner

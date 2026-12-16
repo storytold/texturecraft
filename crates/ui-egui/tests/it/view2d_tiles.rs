@@ -32,6 +32,16 @@ fn tiled_app() -> Harness<'static, TextureCraftApp> {
 }
 
 #[test]
+fn accessible_tile_labels_inherit_the_rectangular_set_size() {
+    let mut h = tiled_app();
+    texturecraft_engine::execute(&mut h.state_mut().session, "textureSet.resolution", &serde_json::json!({"resolution": 256, "height": 128})).unwrap();
+    h.event(egui::Event::PointerGone);
+    h.run_steps(SETTLE_FRAMES);
+
+    assert!(h.query_by_role_and_label(Role::Label, "1001 (256 × 128)").is_some());
+}
+
+#[test]
 fn the_tile_label_includes_only_an_explicit_resolution_and_hides_with_tile_info() {
     let mut h = tiled_app();
     let session = &mut h.state_mut().session;
