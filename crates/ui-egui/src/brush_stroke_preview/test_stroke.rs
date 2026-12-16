@@ -34,7 +34,9 @@ impl TestStroke {
                     stroke.sample(response.rect, origin, pressure.unwrap_or(1.0));
                 }
             }
-            if (gesture.started || gesture.held || gesture.finished) && let Some(pointer) = pointer {
+            if (gesture.started || gesture.held || gesture.finished)
+                && let Some(pointer) = pointer
+            {
                 let pressure = pressure.or_else(|| stroke.points.last().map(|(_, pressure)| *pressure)).unwrap_or(1.0);
                 stroke.sample(response.rect, pointer, pressure);
             }

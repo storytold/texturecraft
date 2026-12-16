@@ -588,15 +588,7 @@ pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base:
 }
 
 /// Draw the same sphere with the Paint preview's light direction.
-pub(crate) fn paint_material_sphere_with_light(
-    painter: &Painter,
-    center: Pos2,
-    radius: f32,
-    base: [f32; 3],
-    metallic: f32,
-    roughness: f32,
-    light: [f32; 3],
-) {
+pub(crate) fn paint_material_sphere_with_light(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3], metallic: f32, roughness: f32, light: [f32; 3]) {
     let color = |dx: f32, dy: f32| {
         let distance_squared = (dx * dx + dy * dy).min(1.0);
         let normal = [dx, dy, (1.0 - distance_squared).sqrt()];

@@ -97,11 +97,9 @@ impl BrushStrokePreview {
         stroke: Option<(&TestStroke, Id)>,
     ) {
         let identity = stroke.map(|(stroke, id)| (id, stroke.revision()));
-        let render = |brush: &BrushSettings, image: Option<&ImageRes>, size, scale, tints: &[[u8; 3]]| {
-            match stroke {
-                Some((stroke, _)) if !stroke.is_empty() => stroke.render(brush, image, size, scale, tints),
-                _ => stroke_image(brush, image, size, scale, tints),
-            }
+        let render = |brush: &BrushSettings, image: Option<&ImageRes>, size, scale, tints: &[[u8; 3]]| match stroke {
+            Some((stroke, _)) if !stroke.is_empty() => stroke.render(brush, image, size, scale, tints),
+            _ => stroke_image(brush, image, size, scale, tints),
         };
         Self::paint_cached(ctx, painter, rect, ("brush_stroke_preview", identity), (brush, image), tint, render);
     }
