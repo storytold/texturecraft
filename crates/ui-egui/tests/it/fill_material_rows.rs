@@ -660,6 +660,8 @@ fn the_eyedropper_samples_a_panel_without_activating_the_control_underneath() {
     let layer = LayerId(added["layer"].as_u64().unwrap());
     let mut harness = Harness::builder()
         .with_size(WINDOW_SIZE)
+        // The test renderer otherwise paints its own cursor over the sampled pixel
+        .with_render_cursor(false)
         .wgpu()
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));

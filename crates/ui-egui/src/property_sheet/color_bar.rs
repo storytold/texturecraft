@@ -246,13 +246,13 @@ impl PropertySheet<'_> {
                             let pick = sheet.color_picker_rows(state, waiting, swatches, field_height, id);
                             (pick, sheet.drawn_bottom)
                         });
-                        ui.set_min_height(bottom - ui.max_rect().top());
-                        pick
+                        (pick, bottom)
                     })
                 })
                 .inner;
-            let pick = scrolled.inner;
-            let face = Rect::from_min_max(corner, pos2(corner.x + width, rows.top() + scrolled.content_size.y.min(room) + PICKER_BOTTOM));
+            let (pick, bottom) = scrolled.inner;
+            let bottom = (bottom + scrolled.state.offset.y).min(rows.bottom());
+            let face = Rect::from_min_max(corner, pos2(corner.x + width, bottom + PICKER_BOTTOM));
             let shadow = PICKER_SHADOW.as_shape(face, CornerRadius::same(PICKER_RADIUS));
             let frame =
                 egui::epaint::RectShape::new(face, CornerRadius::same(PICKER_RADIUS), tokens.chrome, Stroke::new(1.0, tokens.field_border), StrokeKind::Inside);
