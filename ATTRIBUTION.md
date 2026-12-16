@@ -62,6 +62,10 @@ time (nothing is bundled); see [docs/localization-parity.md](docs/localization-p
 | Crate | Use | Upstream | License |
 |---|---|---|---|
 | `ocio` | Single RGB values in the built-in ACES 2.0 CG configuration | https://github.com/doubleailes/ocio-rs | BSD-3-Clause |
+| `arraydeque` | Built-in color conversion through `ocio` | https://github.com/andylokandy/arraydeque | MIT OR Apache-2.0 |
+| `hashlink` | Built-in color conversion through `ocio` | https://github.com/kyren/hashlink | MIT OR Apache-2.0 |
+| `md5` | Built-in color conversion through `ocio` | https://github.com/stainless-steel/md5 | MIT OR Apache-2.0 |
+| `yaml-rust2` | Built-in color conversion through `ocio` | https://github.com/Ethiraric/yaml-rust2 | MIT OR Apache-2.0 |
 
 ## Native eyedropper dependencies
 

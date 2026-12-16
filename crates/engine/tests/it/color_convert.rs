@@ -53,3 +53,10 @@ fn ocio_refuses_unknown_spaces_and_invalid_triplets() {
         assert!(execute(&mut s, "color.convert", &args).is_err());
     }
 }
+
+#[test]
+fn ocio_conversion_works_without_an_open_project() {
+    let mut s = Session::closed().unwrap();
+    close(convert(&mut s, [0.18; 3], "ACEScg", "ACEScct"), [0.4135884; 3]);
+    assert!(!s.project_open);
+}
