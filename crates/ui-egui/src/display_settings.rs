@@ -352,8 +352,8 @@ fn inspection_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops:
 fn inspection_color(ui: &mut Ui, label: &str, color: &mut [u8; 3]) {
     ui.horizontal(|ui| {
         ui.label(label);
-        let button = ui.color_edit_button_srgb(color);
-        ui.ctx().accesskit_node_builder(button.id, |node| node.set_label(label));
+        let button = crate::widgets::srgb_swatch(ui, label, color, 48.0);
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, ui.is_enabled(), label));
     });
 }
 

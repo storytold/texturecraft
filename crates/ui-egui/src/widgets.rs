@@ -548,26 +548,33 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
 /// A color swatch button for a linear RGB value; opens a picker on click. Returns true when
 /// the color changed.
 pub fn color_swatch(ui: &mut Ui, id: &str, linear: &mut [f32; 3], width: f32) -> bool {
+    let mut srgb = linear.map(|v| (texturecraft_engine::texel::linear_to_srgb(v) * 255.0 + 0.5) as u8);
+    if srgb_swatch(ui, id, &mut srgb, width).changed() {
+        *linear = srgb.map(|v| texturecraft_engine::texel::srgb_to_linear(v as f32 / 255.0));
+        return true;
+    }
+    false
+}
+
+/// The same picker for settings stored as sRGB bytes
+pub(crate) fn srgb_swatch(ui: &mut Ui, id: &str, srgb: &mut [u8; 3], width: f32) -> Response {
     let tk = Tokens::get(ui.ctx());
-    let srgb = linear.map(|v| (texturecraft_engine::texel::linear_to_srgb(v) * 255.0 + 0.5) as u8);
     let mut c = Color32::from_rgb(srgb[0], srgb[1], srgb[2]);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 18.0), Sense::click());
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 18.0), Sense::click());
     ui.painter().rect(rect, 4.0, c, Stroke::new(1.0, tk.field_border), egui::StrokeKind::Inside);
     let popup = ui.make_persistent_id(id);
     if resp.clicked() {
         egui::Popup::toggle_id(ui.ctx(), popup);
     }
-    let mut changed = false;
     // Open state lives in memory (`toggle_id` above); `from_response` alone shows it always.
     egui::Popup::from_response(&resp).id(popup).open_memory(None).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Wider than the R, G, B row at any value, so the popup keeps one size and place.
         if color_picker(ui, popup.with("picker"), &mut c, 275.0) {
-            let lin = [c.r(), c.g(), c.b()].map(|v| texturecraft_engine::texel::srgb_to_linear(v as f32 / 255.0));
-            *linear = lin;
-            changed = true;
+            *srgb = [c.r(), c.g(), c.b()];
+            resp.mark_changed();
         }
     });
-    changed
+    resp
 }
 
 /// A color picker `width` wide: R, G, B (sRGB 0–255) with a copy button, a saturation/value

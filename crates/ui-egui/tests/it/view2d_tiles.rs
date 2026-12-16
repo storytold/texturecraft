@@ -116,11 +116,11 @@ fn the_wireframe_opacity_slider_starts_at_40_and_the_color_is_editable() {
     harness.get_by_label("Wireframe opacity").scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(harness.state().ui.wireframe_opacity, 40.0);
-    let button = harness.get_all_by_label("Wireframe color").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    let button = harness.get_all_by_label("Wireframe color").find(|node| node.accesskit_node().role() == Role::ColorWell).unwrap();
     assert!(!button.accesskit_node().is_disabled());
     button.click();
     harness.run_steps(4);
-    assert!(harness.query_by_label("Not available yet").is_none());
+    assert!(harness.query_by_label("Copy RGB values").is_some());
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn inspection_follows_the_channel_and_grid_in_the_view() {
     h.get_by_label("Show grid").click();
     h.run_steps(SETTLE_FRAMES);
     assert!(h.state().session.doc.project.display.inspection.grid);
-    assert!(h.get_all_by_role(Role::Label).any(|node| node.accesskit_node().label().is_some_and(|text| text.starts_with("Grid step:"))));
+    assert!(h.query_by_label_contains("Grid step:").is_some());
     assert!(h.get_by_label("Color by sign").accesskit_node().is_disabled());
     h.state_mut().session.view = ViewMode::Channel(Channel::Height);
     h.run_steps(SETTLE_FRAMES);
