@@ -815,7 +815,12 @@ impl TextureCraftApp {
 
                 match glide_from {
                     Some(from) if from != self.session.camera => {
-                        self.camera_glide = Some(CameraGlide { from, to: self.session.camera, start: self.last_time });
+                        let imported = value.get("cameraIndex").and_then(Value::as_u64).and_then(|index| {
+                            let index = usize::try_from(index).ok()?;
+                            let camera = self.session.doc.project.cameras.get(index)?;
+                            camera.from_mesh.then(|| (index, camera.clone()))
+                        });
+                        self.camera_glide = Some(CameraGlide { from, to: self.session.camera, start: self.last_time, imported });
                         self.session.camera = from;
                     }
 
@@ -853,9 +858,18 @@ impl TextureCraftApp {
                 glide.from.ortho = self.session.camera.ortho;
                 glide.to.ortho = self.session.camera.ortho;
             }
-        } else if self.session.camera != before || sets_camera(id) {
+        } else if self.session.camera != before || sets_camera(id) || self.replaced_glide_target(id) {
             self.camera_glide = None;
         }
+    }
+
+    // Reload can replace a bookmark before the first glide frame moves the live camera
+    fn replaced_glide_target(&self, id: &str) -> bool {
+        matches!(id, "file.reimportMesh" | "file.changeMesh")
+            && self.session.doc.project.mesh_import_cameras
+            && self.camera_glide.as_ref().and_then(|glide| glide.imported.as_ref()).is_some_and(|(index, previous)| {
+                self.session.doc.project.cameras.get(*index) != Some(previous)
+            })
     }
 
     fn report_ui_storage_warning(&mut self) {
@@ -1466,6 +1480,7 @@ struct CameraGlide {
     from: texturecraft_engine::geom::OrbitCamera,
     to: texturecraft_engine::geom::OrbitCamera,
     start: f64,
+    imported: Option<(usize, texturecraft_engine::core::Camera)>,
 }
 
 const GLIDE_SECONDS: f64 = 0.35;

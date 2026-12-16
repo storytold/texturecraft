@@ -118,6 +118,88 @@ fn reload_cameras_uses_only_the_embedded_copy_or_an_agent_path() {
     assert_eq!(app.session.doc.project.mesh_file, "new.obj");
 }
 
+/// Two identically named views start at the same pose. Only the second lens changes on reload
+fn reload_during_imported_glide(method: &str, changed: bool) {
+    let folder = TempDir::new("agent-reload-bookmark");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let camera = |fov| json!({"name":"Shot","type":"perspective","perspective":{"yfov":fov,"znear":0.1}});
+    let mesh = serde_json::to_vec(&json!({
+        "asset":{"version":"2.0"},
+        "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+        "bufferViews":[{"buffer":0, "byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "cameras":[camera(0.8), camera(0.5)],
+        "nodes":[{"mesh":0},{"camera":0,"translation":[0.5,0.5,4.0]},{"camera":1,"translation":[0.5,0.5,4.0]}],
+        "scenes":[{"nodes":[0,1,2]}],"scene":0
+    })).unwrap();
+    let mut session = texturecraft_engine::Session::from_mesh_bytes("shot.gltf", &mesh, 128, "scene").unwrap();
+    let views = &mut session.doc.project.cameras;
+    let refreshed = views[1].clone();
+    assert_ne!(views[0].fov, refreshed.fov);
+    views[1] = views[0].clone();
+    session.doc.project.mesh_import_cameras = true;
+    h.state_mut().session = session;
+    h.run_steps(3);
+
+    let app = h.state_mut();
+    let start = app.session.camera;
+    if changed {
+        app.run("camera.bookmark2", json!({})).unwrap();
+    } else {
+        app.run("camera.select", json!({"index":0})).unwrap();
+    }
+    let params = json!({"importCameras": true});
+    match method {
+        "file.changeMesh" => {
+            let path = folder.join("updated.gltf");
+            std::fs::write(&path, mesh).unwrap();
+            app.run(method, json!({"path": path, "importCameras": true})).unwrap();
+        }
+        "file.reimportMesh" => {
+            app.run(method, params).unwrap();
+        }
+        "command.run" => {
+            let request = json!({"id":"file.reimportMesh","params":params});
+            assert_eq!(handle(app, &ctx, method, &request)["ok"], true);
+        }
+        "bridge" => assert_eq!(handle(app, &ctx, "mesh.reimportWithCameras", &params)["ok"], true),
+        "mesh.reimport" => assert_eq!(handle_agent(app, &ctx, method, &json!({}), &scope)["ok"], true),
+        _ => assert_eq!(handle_agent(app, &ctx, method, &params, &scope)["ok"], true),
+    }
+    assert_eq!(app.session.doc.project.cameras[1], refreshed);
+    assert_eq!(app.session.camera, start, "{method} changed the live frame");
+    h.run_steps(60);
+    let session = &h.state().session;
+    if changed {
+        assert_eq!(session.camera, start, "{method} resumed the old bookmark");
+    } else {
+        assert_ne!(session.camera, start);
+        assert_eq!(texturecraft_engine::camera_cmds::current(session), Some(0));
+    }
+}
+
+#[test]
+fn desktop_reload_cancels_the_glide_to_a_replaced_bookmark() {
+    reload_during_imported_glide("file.reimportMesh", true);
+    reload_during_imported_glide("file.changeMesh", true);
+    reload_during_imported_glide("command.run", true);
+    reload_during_imported_glide("bridge", true);
+}
+
+#[test]
+fn agent_reload_cancels_the_glide_to_a_replaced_bookmark() {
+    reload_during_imported_glide("mesh.reimport", true);
+    reload_during_imported_glide("mesh.reimportWithCameras", true);
+}
+
+#[test]
+fn agent_reload_keeps_a_glide_to_an_unchanged_bookmark() {
+    reload_during_imported_glide("mesh.reimportWithCameras", false);
+}
+
 #[test]
 fn agent_reload_only_interrupts_a_camera_glide_when_it_reframes_the_mesh() {
     let folder = TempDir::new("agent-reload-glide");

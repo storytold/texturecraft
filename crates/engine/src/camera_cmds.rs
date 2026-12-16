@@ -250,7 +250,11 @@ fn select(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     session.revision = session.revision.wrapping_add(1);
-    Ok(crate::view_cmds::camera_json(session))
+
+    // Distinct bookmarks can share both the same name and the same pose
+    let mut reply = crate::view_cmds::camera_json(session);
+    reply["cameraIndex"] = json!(camera_index);
+    Ok(reply)
 }
 
 /// The fixed views: name, yaw and pitch in degrees. Yaw 0 puts the eye on +Z (the front), yaw 90
