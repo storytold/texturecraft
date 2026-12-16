@@ -170,8 +170,11 @@ fn post_controls_switch_and_reset_independently() {
     h.state_mut().run("display.set", json!({"bloom":0.5, "glow":{"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}})).unwrap();
     h.run_steps(SETTLE_FRAMES);
     for label in ["Glow threshold", "Glow falloff", "Contrast", "Brightness", "Saturation", "Temperature", "Tint", "Gamma"] {
-        h.get_by_role_and_label(Role::Slider, label);
-        h.get_by_role_and_label(Role::TextInput, label);
+        // The brush settings can have a Contrast slider open alongside the display panel
+        for role in [Role::Slider, Role::TextInput] {
+            let column = h.get_by_role_and_label(role, "Glow threshold").rect().center().x;
+            assert!(h.get_all_by_role_and_label(role, label).any(|node| node.rect().x_range().contains(column)), "{label} {role:?}");
+        }
     }
     let activate = |h: &mut Harness<'_, TextureCraftApp>, label: &str| {
         h.get_by_label(label).scroll_to_me();
