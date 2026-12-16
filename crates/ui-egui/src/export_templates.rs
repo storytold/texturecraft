@@ -11,6 +11,9 @@ use texturecraft_engine::core::{BakedMap, Channel};
 use texturecraft_engine::formats::export::{FILE_TOKENS, MAX_PRESET_NAME, sanitize_file_stem};
 use texturecraft_engine::formats::{Dest, ExportPreset, FileFormat, MapSpec, SourceRef, VirtualMap};
 
+#[cfg(any(test, target_arch = "wasm32"))]
+use texturecraft_engine::preset_cmds::UserPresets;
+
 use crate::TextureCraftApp;
 use crate::export_window::{ExportLook, GUTTER, TAB_ROW_HEIGHT, drawn, template_label};
 use crate::i18n::{n_, tr, trf};
@@ -901,12 +904,14 @@ fn browser_tiles(storage: &dyn eframe::Storage, legacy: &[ExportPreset]) -> Opti
     if stored.starts_with('{') {
         let transfer: browser_preset_transfer::BrowserPresetTransfer<Vec<ExportPreset>> = serde_json::from_str(&stored).ok()?;
         let mut named = transfer.named;
-        let destinations: std::collections::HashSet<_> = transfer.destinations.into_iter().collect();
-        let delivered = !destinations.is_empty() && legacy.iter().any(|preset| {
-            browser_preset_transfer::fingerprint(std::slice::from_ref(preset)).is_some_and(|id| destinations.contains(&id))
-        });
-        if !delivered && transfer.legacy != browser_preset_transfer::fingerprint(legacy)? {
-            named.extend(transfer.outgoing);
+        if transfer.legacy != browser_preset_transfer::fingerprint(legacy)? {
+            let saved: std::collections::HashSet<_> = legacy.iter().filter_map(UserPresets::browser_id).collect();
+            for source in transfer.outgoing {
+                let delivered = UserPresets::browser_id(&source).and_then(|id| transfer.destinations.get(&id)).is_some_and(|id| saved.contains(id));
+                if !delivered {
+                    named.push(source);
+                }
+            }
         }
 
         return Some((named, true));
@@ -916,17 +921,17 @@ fn browser_tiles(storage: &dyn eframe::Storage, legacy: &[ExportPreset]) -> Opti
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-fn save_browser_library(storage: &mut dyn eframe::Storage, library: &mut texturecraft_engine::preset_cmds::UserPresets) -> bool {
+fn save_browser_library(storage: &mut dyn eframe::Storage, library: &mut UserPresets) -> bool {
     if !write_browser_presets(storage, library) {
         return false;
     }
 
-    library.remember_browser_sources();
+    library.remember_browser_sources(false);
     true
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-fn write_browser_presets(storage: &mut dyn eframe::Storage, library: &texturecraft_engine::preset_cmds::UserPresets) -> bool {
+fn write_browser_presets(storage: &mut dyn eframe::Storage, library: &mut UserPresets) -> bool {
     fn write(storage: &mut dyn eframe::Storage, key: &str, presets: &[&ExportPreset]) -> bool {
         eframe::set_value(storage, key, &presets);
         eframe::get_value::<Vec<ExportPreset>>(storage, key).is_some_and(|saved| saved.iter().eq(presets.iter().copied()))
@@ -946,8 +951,7 @@ fn write_browser_presets(storage: &mut dyn eframe::Storage, library: &texturecra
 
     // A rename can reuse both the old tile name and an existing destination before one autosave
     let previous_by_name: std::collections::HashMap<_, _> = previous.iter().map(|preset| (preset.name.as_str(), preset)).collect();
-    let mut moved = std::collections::HashSet::new();
-    let mut destinations = Vec::new();
+    let mut destinations = std::collections::HashMap::new();
     let mut new_destination = false;
     for &preset in &legacy {
         let previous = previous_by_name.get(preset.name.as_str()).copied();
@@ -955,24 +959,29 @@ fn write_browser_presets(storage: &mut dyn eframe::Storage, library: &texturecra
             continue;
         }
 
+        let Some(id) = UserPresets::browser_id(preset) else { return false };
         if let Some(source) = library.browser_source(&preset.name) {
-            moved.insert(source);
+            destinations.insert(source, id);
         } else if previous.is_none() {
             new_destination = true;
-        } else {
+        }
+    }
+
+    let names: std::collections::HashMap<_, _> = named.iter().map(|&preset| (preset.name.as_str(), preset)).collect();
+    let mut outgoing = Vec::new();
+    for preset in &old {
+        let current = names.get(preset.name.as_str()).copied();
+        if current == Some(preset) {
             continue;
         }
 
-        let Some(id) = browser_preset_transfer::fingerprint(std::slice::from_ref(preset)) else { return false };
-        destinations.push(id);
+        let Some(source) = UserPresets::browser_id(preset) else { return false };
+        let untracked = new_destination && library.browser_source(&preset.name).is_none();
+        if current.is_none() || untracked || destinations.contains_key(&source) {
+            outgoing.push(preset);
+        }
     }
 
-    // A previous failed save can leave sources on disk that the current library never loaded
-    let names: std::collections::HashMap<_, _> = named.iter().map(|&preset| (preset.name.as_str(), preset)).collect();
-    let outgoing: Vec<_> = old.iter().filter(|preset| {
-        let untracked = new_destination && library.browser_source(&preset.name).is_none();
-        names.get(preset.name.as_str()).is_none_or(|current| current != preset && (untracked || moved.contains(preset.name.as_str())))
-    }).collect();
     if outgoing.is_empty() {
         if !unchanged && !write(storage, TILE_STORAGE_KEY, &named) {
             return false;
@@ -988,10 +997,17 @@ fn write_browser_presets(storage: &mut dyn eframe::Storage, library: &texturecra
     }
 
     if !write(storage, STORAGE_KEY, &legacy) {
+        // The tile key landed, but the outgoing copies still have no verified destination
+        library.remember_browser_sources(true);
         return false;
     }
 
-    outgoing.is_empty() || write(storage, TILE_STORAGE_KEY, &named)
+    let cleaned = outgoing.is_empty() || write(storage, TILE_STORAGE_KEY, &named);
+    if !cleaned {
+        library.remember_browser_sources(false);
+    }
+
+    cleaned
 }
 
 /// Keep the user's templates in the app storage (the web has no library folder).
@@ -2053,10 +2069,13 @@ mod tests {
         let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
         let original = browser_preset("Sleeves", "$uvTileName_color");
         let other = browser_preset("Body", "normal");
-        assert!(save_browser_presets(&mut storage, &[original, other.clone()]));
+        assert!(save_browser_presets(&mut storage, &[original, other]));
         let moved = browser_preset("Sleeves", "color");
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        assert!(session.export_presets.restore_all(browser_presets(&storage)).is_empty());
+        texturecraft_engine::execute(&mut session, "export.preset.save", &json!({"preset": moved})).unwrap();
         storage.writes_left = Some(2);
-        assert!(!save_browser_presets(&mut storage, &[moved.clone(), other]));
+        assert!(!save_browser_library(&mut storage, &mut session.export_presets));
 
         storage.writes_left = None;
         let edited = browser_preset("Body", "roughness");
@@ -2066,6 +2085,55 @@ mod tests {
         assert_eq!(library.list, [moved, edited]);
         assert!(save_browser_library(&mut storage, &mut library));
         assert_eq!(browser_presets(&storage), library.list);
+    }
+
+    #[test]
+    fn browser_preset_migration_does_not_accept_another_presets_receipt() {
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let tile = browser_preset("Sleeves", "$uvTileName_color");
+        assert!(save_browser_presets(&mut storage, std::slice::from_ref(&tile)));
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        assert!(session.export_presets.restore_all(browser_presets(&storage)).is_empty());
+        let moved = browser_preset("Body", "color");
+        let other = browser_preset("Buttons", "normal");
+        texturecraft_engine::execute(&mut session, "export.preset.save", &json!({"preset": moved, "rename": tile.name})).unwrap();
+        texturecraft_engine::execute(&mut session, "export.preset.save", &json!({"preset": other})).unwrap();
+        storage.rejected_key = Some(STORAGE_KEY);
+        assert!(!save_browser_library(&mut storage, &mut session.export_presets));
+
+        storage.rejected_key = None;
+        eframe::set_value(&mut storage, STORAGE_KEY, &[&other]);
+        assert_eq!(browser_presets(&storage), [tile, other]);
+        eframe::set_value(&mut storage, STORAGE_KEY, &[&moved]);
+        assert_eq!(browser_presets(&storage), [moved]);
+    }
+
+    #[test]
+    fn browser_preset_migration_tracks_a_tile_saved_in_a_partial_write() {
+        use texturecraft_engine::execute;
+
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let body = browser_preset("Body", "normal");
+        let other = browser_preset("Buttons", "color");
+        assert!(save_browser_presets(&mut storage, &[body, other]));
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        assert!(session.export_presets.restore_all(browser_presets(&storage)).is_empty());
+
+        let tile = browser_preset("Sleeves", "$uvTileName_color");
+        let edited = browser_preset("Buttons", "roughness");
+        execute(&mut session, "export.preset.save", &json!({"preset": tile})).unwrap();
+        execute(&mut session, "export.preset.save", &json!({"preset": edited})).unwrap();
+        storage.rejected_key = Some(STORAGE_KEY);
+        assert!(!save_browser_library(&mut storage, &mut session.export_presets));
+        assert!(browser_presets(&storage).contains(&tile));
+
+        execute(&mut session, "export.preset.remove", &json!({"name": "Body"})).unwrap();
+        let moved = browser_preset("Body", "color");
+        execute(&mut session, "export.preset.save", &json!({"preset": moved, "rename": tile.name})).unwrap();
+        let replacement = browser_preset("Sleeves", "$uvTileName_normal");
+        execute(&mut session, "export.preset.save", &json!({"preset": replacement})).unwrap();
+        assert!(!save_browser_library(&mut storage, &mut session.export_presets));
+        assert!(browser_presets(&storage).contains(&tile));
     }
 
     #[test]

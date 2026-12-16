@@ -1113,20 +1113,33 @@ use usd_asset_export::UsdAssetExport;
 /// What `usdAsset` asks for: the texture sets, options and `reservedNames` of each export whose
 /// textures the USD asset refers to. `true` is this command's own; a list gives every entry's.
 #[cfg(not(target_arch = "wasm32"))]
-fn usd_asset_param(session: &Session, params: &Value, current_options: &ExportOptions, current_sets: &[usize], current_names: &HashMap<String, Option<usize>>) -> Result<Option<Vec<UsdAssetExport>>> {
+fn usd_asset_param(
+    session: &Session,
+    params: &Value,
+    current_options: &ExportOptions,
+    current_sets: &[usize],
+    current_names: &HashMap<String, Option<usize>>,
+) -> Result<Option<Vec<UsdAssetExport>>> {
     match params.get("usdAsset") {
         None | Some(Value::Null | Value::Bool(false)) => Ok(None),
-        Some(Value::Bool(true)) => Ok(Some(vec![UsdAssetExport { sets: current_sets.to_vec(), options: current_options.clone(), reserved: current_names.clone(), expected_plan: None }])),
-        Some(Value::Array(exports)) if !exports.is_empty() && exports.iter().all(Value::is_object) => {
-            exports.iter().map(|export| {
+        Some(Value::Bool(true)) => Ok(Some(vec![UsdAssetExport {
+            sets: current_sets.to_vec(),
+            options: current_options.clone(),
+            reserved: current_names.clone(),
+            expected_plan: None,
+        }])),
+        Some(Value::Array(exports)) if !exports.is_empty() && exports.iter().all(Value::is_object) => exports
+            .iter()
+            .map(|export| {
                 let sets = sets_param(session, export, "file.exportTextures")?;
                 let options = export_options(session, export, "file.exportTextures")?;
                 let reserved = reserved_names(export)?;
                 let earlier = sets != current_sets || &options != current_options || &reserved != current_names;
                 let expected_plan = earlier.then(|| export.get("usdTilePlan").and_then(Value::as_str).unwrap_or_default().to_owned());
                 Ok(UsdAssetExport { sets, options, reserved, expected_plan })
-            }).collect::<Result<Vec<_>>>().map(Some)
-        },
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some),
         Some(_) => Err(bad("file.exportTextures", "`usdAsset` must be true, false or a non-empty list of export param objects")),
     }
 }

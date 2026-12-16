@@ -20,8 +20,8 @@ pub struct UserPresets {
     pub list: Vec<ExportPreset>,
     /// Folder mirroring `list` as `<name>.json` files (desktop); None keeps them in memory.
     pub dir: Option<std::path::PathBuf>,
-    /// Current name to last saved name while a browser library awaits its next storage write
-    browser_sources: std::collections::HashMap<String, String>,
+    /// Current name to last saved preset fingerprint while a browser library awaits its next storage write
+    browser_sources: std::collections::HashMap<String, u64>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -73,15 +73,26 @@ fn file_key(name: &str) -> String {
 
 impl UserPresets {
     /// Remember the tile presets whose storage key can change before the next browser save
-    pub fn remember_browser_sources(&mut self) {
-        self.browser_sources = self.list.iter()
-            .filter(|preset| preset.maps.iter().any(|map| map.file.contains("$uvTileName")))
-            .map(|preset| (preset.name.clone(), preset.name.clone()))
-            .collect();
+    pub fn remember_browser_sources(&mut self, pending: bool) {
+        if !pending {
+            self.browser_sources.clear();
+        }
+
+        for preset in &self.list {
+            if preset.maps.iter().any(|map| map.file.contains("$uvTileName"))
+                && let Some(id) = Self::browser_id(preset)
+            {
+                self.browser_sources.insert(preset.name.clone(), id);
+            }
+        }
     }
 
-    pub fn browser_source(&self, name: &str) -> Option<&str> {
-        self.browser_sources.get(name).map(String::as_str)
+    pub fn browser_id(preset: &ExportPreset) -> Option<u64> {
+        serde_json::to_vec(preset).ok().map(|bytes| texturecraft_core::fingerprint(&bytes))
+    }
+
+    pub fn browser_source(&self, name: &str) -> Option<u64> {
+        self.browser_sources.get(name).copied()
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -144,7 +155,7 @@ impl UserPresets {
             }
         }
 
-        self.remember_browser_sources();
+        self.remember_browser_sources(false);
         skipped
     }
 

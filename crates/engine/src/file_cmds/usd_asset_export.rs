@@ -28,7 +28,12 @@ pub(super) fn tile_plan(dir: &Path, options: &ExportOptions, reserved: &HashMap<
 pub(super) fn record_outputs(plan: &mut Option<u64>, set: usize, files: &[PlannedFile]) {
     let Some(state) = plan else { return };
     let entries = files.iter().flat_map(|file| {
-        [file.map as u64, u64::from(file.tile.unwrap_or_default()), fingerprint(file.name.as_bytes()), file.udim_name.as_ref().map_or(0, |name| fingerprint(name.as_bytes()))]
+        [
+            file.map as u64,
+            u64::from(file.tile.unwrap_or_default()),
+            fingerprint(file.name.as_bytes()),
+            file.udim_name.as_ref().map_or(0, |name| fingerprint(name.as_bytes())),
+        ]
     });
 
     *state = fingerprint_words([*state, set as u64].into_iter().chain(entries));
