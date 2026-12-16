@@ -12,7 +12,7 @@ use texturecraft_engine::texel::linear_to_srgb;
 use texturecraft_engine::{CloneFrom, StackTarget, Tool};
 
 use crate::TextureCraftApp;
-use crate::brush_stroke_preview::BrushStrokePreview;
+use crate::brush_stroke_preview::{BrushStrokePreview, TestStroke, preview_light};
 use crate::i18n::{n_, tr, trf};
 use crate::layer_panel::{effect_preview_size, effect_row_height, layer_preview_size, layer_row_height};
 use crate::paint_section::PaintSection;
@@ -1909,23 +1909,41 @@ fn brush_preview(app: &TextureCraftApp, ui: &mut Ui) {
     let content = targets_content(app);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), BRUSH_PREVIEW_HEIGHT), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, tr("Brush preview")));
-    let painter = ui.painter();
-    painter.rect_filled(rect, BRUSH_PREVIEW_CORNER_RADIUS, tokens.viewport);
     let half_width = rect.width() * 0.5;
     let stroke_rect = Rect::from_min_size(rect.min, vec2(half_width, rect.height()));
     let tool = &app.session.tool;
     let brush = &tool.brush;
     let image = brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name));
+    let interactive = tool.tool == Tool::Paint;
+    let stroke_input = interactive.then(|| ui.interact(stroke_rect, response.id.with("test_stroke"), Sense::click_and_drag()));
+    let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
+    let sphere_area = Rect::from_min_max(stroke_rect.right_top(), rect.max);
+    let light_rect = Rect::from_center_size(center, vec2(PREVIEW_SPHERE_RADIUS * 2.0, PREVIEW_SPHERE_RADIUS * 2.0)).intersect(sphere_area);
+    let light_input = (interactive && content && !app.session.quick_mask.editing)
+        .then(|| ui.interact(light_rect, response.id.with("preview_light"), Sense::click_and_drag()));
+    let reset = interactive && ui.button(tr("Reset brush preview")).clicked();
+    let stroke = stroke_input.as_ref().map(|input| {
+        if reset {
+            ui.data_mut(|data| data.get_temp_mut_or_default::<TestStroke>(input.id).clear());
+        }
+        let stroke = TestStroke::update(ui, input);
+        input.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, tr("Test stroke")));
+        input.clone().on_hover_text(tr("Draw a temporary test stroke here."));
+        (stroke, input.id)
+    });
+    let stroke = stroke.as_ref().map(|(stroke, id)| (stroke, *id));
+    let painter = ui.painter();
+    painter.rect_filled(rect, BRUSH_PREVIEW_CORNER_RADIUS, tokens.viewport);
 
     let channel_value = |channel| if tool.enabled.contains(&channel) { tool.values.get(&channel).copied() } else { None };
     let base_color = content.then(|| channel_value(Channel::BaseColor).unwrap_or(PREVIEW_FALLBACK_BASE_COLOR));
 
     if app.session.quick_mask.editing {
         // The quick mask stores coverage independently of the tool's material and mask gray
-        BrushStrokePreview::paint(ui.ctx(), painter, stroke_rect, brush, image, |_| [u8::MAX; 3]);
+        BrushStrokePreview::paint_stroke(ui.ctx(), painter, stroke_rect, (brush, image), |_| [u8::MAX; 3], stroke);
     } else if let Some(base_color) = base_color {
         let srgb = base_color.map(|linear| (linear_to_srgb(linear) * 255.0 + 0.5) as u8);
-        BrushStrokePreview::paint(ui.ctx(), painter, stroke_rect, brush, image, |_| srgb);
+        BrushStrokePreview::paint_stroke(ui.ctx(), painter, stroke_rect, (brush, image), |_| srgb, stroke);
     } else {
         // A mask paints gray: an image-backed one is read across the stroke
         let gray = app.session.mask_gray();
@@ -1933,15 +1951,22 @@ fn brush_preview(app: &TextureCraftApp, ui: &mut Ui) {
             let gray = (gray.at((across * STROKE_GRAY_SAMPLES as f32) as u32, 0, (STROKE_GRAY_SAMPLES, 1)) * 255.0).round() as u8;
             [gray; 3]
         };
-        BrushStrokePreview::paint(ui.ctx(), painter, stroke_rect, brush, image, mask_tint);
+        BrushStrokePreview::paint_stroke(ui.ctx(), painter, stroke_rect, (brush, image), mask_tint, stroke);
+    }
+    if stroke_input.is_some_and(|input| input.has_focus()) {
+        painter.rect_stroke(stroke_rect, BRUSH_PREVIEW_CORNER_RADIUS, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
     }
 
     if let Some(base_color) = base_color {
         // The sphere sits in the middle of the preview's right half
         let metallic = channel_value(Channel::Metallic).map_or(crate::thumbs::SPHERE_DEFAULT_METALLIC, |metallic| metallic[0]);
         let roughness = channel_value(Channel::Roughness).map_or(crate::thumbs::SPHERE_DEFAULT_ROUGHNESS, |roughness| roughness[0]);
-        let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
-        crate::thumbs::paint_material_sphere(painter, center, PREVIEW_SPHERE_RADIUS, base_color, metallic, roughness);
+        if let Some(input) = light_input {
+            let light = preview_light::update(ui, &input, reset);
+            crate::thumbs::paint_material_sphere_with_light(painter, center, PREVIEW_SPHERE_RADIUS, base_color, metallic, roughness, light);
+        } else {
+            crate::thumbs::paint_material_sphere(painter, center, PREVIEW_SPHERE_RADIUS, base_color, metallic, roughness);
+        }
     }
 
     ui.add_space(BRUSH_PREVIEW_GAP);

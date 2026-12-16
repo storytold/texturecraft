@@ -14,7 +14,7 @@ use texturecraft_engine::paint::presets::BrushPreset;
 use texturecraft_engine::paint::{BrushAlpha, BrushSettings, alphas};
 use texturecraft_engine::texel::linear_to_srgb;
 
-use crate::preview_image::{aces, image_preview, library_alpha_image, shade};
+use crate::preview_image::{DEFAULT_PREVIEW_LIGHT, aces, image_preview, library_alpha_image, shade_with_light};
 use crate::preview_request::PreviewRequest;
 use crate::preview_worker::PreviewWorker;
 use crate::shelf_preview::ShelfPreview;
@@ -584,10 +584,23 @@ pub fn paint_sphere(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3]
 
 /// [`paint_sphere`] with the material's `metallic` and `roughness` (0..1)
 pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3], metallic: f32, roughness: f32) {
+    paint_material_sphere_with_light(painter, center, radius, base, metallic, roughness, DEFAULT_PREVIEW_LIGHT);
+}
+
+/// Draw the same sphere with the Paint preview's light direction.
+pub(crate) fn paint_material_sphere_with_light(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    base: [f32; 3],
+    metallic: f32,
+    roughness: f32,
+    light: [f32; 3],
+) {
     let color = |dx: f32, dy: f32| {
         let distance_squared = (dx * dx + dy * dy).min(1.0);
         let normal = [dx, dy, (1.0 - distance_squared).sqrt()];
-        let srgb = shade(normal, base, metallic, roughness).map(|linear| (linear_to_srgb(aces(linear * SPHERE_EXPOSURE)) * 255.0) as u8);
+        let srgb = shade_with_light(normal, base, metallic, roughness, light).map(|linear| (linear_to_srgb(aces(linear * SPHERE_EXPOSURE)) * 255.0) as u8);
         Color32::from_rgb(srgb[0], srgb[1], srgb[2])
     };
 

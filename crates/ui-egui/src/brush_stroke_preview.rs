@@ -8,6 +8,10 @@ use texturecraft_engine::paint::BrushSettings;
 
 use crate::preview_image::stroke_strip;
 
+pub(crate) mod preview_light;
+mod test_stroke;
+pub(crate) use test_stroke::TestStroke;
+
 /// The stroke's margin from the edges of its half of the preview, in points
 const STROKE_MARGIN: f32 = 6.0;
 
@@ -27,6 +31,7 @@ const STROKE_WIDTH: std::ops::RangeInclusive<f32> = 2.0..=32.0;
 /// The rendered stroke and what it was rendered from, kept in egui's memory behind an `Arc` so a frame with the same brush reuses it without copying it
 pub(crate) struct BrushStrokePreview {
     brush: BrushSettings,
+    stroke_revision: Option<u64>,
     // A hidden picture keeps its texture without owning the decoded alpha
     image: Option<Weak<ImageRes>>,
     tints: Vec<[u8; 3]>,
@@ -37,8 +42,28 @@ pub(crate) struct BrushStrokePreview {
 
 impl BrushStrokePreview {
     /// Paint the brush's stroke across `rect`, each pixel column coloured by `tint` of its position 0..1; it renders again only on a new brush, alpha image, colour or size
+    #[cfg(test)]
     pub(crate) fn paint(ctx: &Context, painter: &Painter, rect: Rect, brush: &BrushSettings, image: Option<&Arc<ImageRes>>, tint: impl Fn(f32) -> [u8; 3]) {
-        Self::paint_picture(ctx, painter, rect, "brush_stroke_preview", (brush, image), tint, stroke_image);
+        Self::paint_stroke(ctx, painter, rect, (brush, image), tint, None);
+    }
+
+    /// Draw the example gesture or the temporary test stroke owned by this preview.
+    pub(crate) fn paint_stroke(
+        ctx: &Context,
+        painter: &Painter,
+        rect: Rect,
+        (brush, image): (&BrushSettings, Option<&Arc<ImageRes>>),
+        tint: impl Fn(f32) -> [u8; 3],
+        stroke: Option<(&TestStroke, Id)>,
+    ) {
+        let identity = stroke.map(|(stroke, id)| (id, stroke.revision()));
+        let render = |brush: &BrushSettings, image: Option<&ImageRes>, size, scale, tints: &[[u8; 3]]| {
+            match stroke {
+                Some((stroke, _)) if !stroke.is_empty() => stroke.render(brush, image, size, scale, tints),
+                _ => stroke_image(brush, image, size, scale, tints),
+            }
+        };
+        Self::paint_cached(ctx, painter, rect, ("brush_stroke_preview", identity), (brush, image), tint, render);
     }
 
     /// Paint `render`'s picture of the brush across `rect`, kept under `key` until the brush, alpha image, colour or size change
@@ -51,14 +76,28 @@ impl BrushStrokePreview {
         tint: impl Fn(f32) -> [u8; 3],
         render: impl FnOnce(&BrushSettings, Option<&ImageRes>, [usize; 2], f32, &[[u8; 3]]) -> ColorImage,
     ) {
+        Self::paint_cached(ctx, painter, rect, (key, None), (brush, image), tint, render);
+    }
+
+    fn paint_cached(
+        ctx: &Context,
+        painter: &Painter,
+        rect: Rect,
+        (key, stroke): (&'static str, Option<(Id, u64)>),
+        (brush, image): (&BrushSettings, Option<&Arc<ImageRes>>),
+        tint: impl Fn(f32) -> [u8; 3],
+        render: impl FnOnce(&BrushSettings, Option<&ImageRes>, [usize; 2], f32, &[[u8; 3]]) -> ColorImage,
+    ) {
         let pixels_per_point = ctx.pixels_per_point();
         let size = [(rect.width() * pixels_per_point).round().max(1.0) as usize, (rect.height() * pixels_per_point).round().max(1.0) as usize];
         let column_tint = |x: usize| tint((x as f32 + 0.5) / size[0] as f32);
 
         // The docked panel and the right-click popup draw the same picture at their own widths: one cache each
-        let id = Id::unique(key).with(painter.layer_id());
+        let id = Id::unique(key).with(painter.layer_id()).with(stroke.map(|(id, _)| id));
+        let stroke_revision = stroke.map(|(_, revision)| revision);
         let cached = ctx.data(|data| data.get_temp::<Arc<BrushStrokePreview>>(id)).filter(|preview| {
             preview.brush == *brush
+                && preview.stroke_revision == stroke_revision
                 && preview.size == size
                 && preview.pixels_per_point == pixels_per_point
                 && preview.image.as_ref().map(Weak::as_ptr) == image.map(Arc::as_ptr)
@@ -72,7 +111,8 @@ impl BrushStrokePreview {
                 let picture = render(brush, image.map(|image| &**image), size, pixels_per_point, &tints);
                 let texture = ctx.load_texture(key, picture, TextureOptions::LINEAR);
                 let texture_id = texture.id();
-                let preview = BrushStrokePreview { brush: brush.clone(), image: image.map(Arc::downgrade), tints, size, pixels_per_point, texture };
+                let preview =
+                    BrushStrokePreview { brush: brush.clone(), stroke_revision, image: image.map(Arc::downgrade), tints, size, pixels_per_point, texture };
                 ctx.data_mut(|data| data.insert_temp(id, Arc::new(preview)));
                 texture_id
             }
@@ -84,7 +124,7 @@ impl BrushStrokePreview {
 /// The brush's stroke as a `size` image at `pixels_per_point`: a hand-drawn gesture as wide as the brush size, narrowed towards Minimum Size at its light start; column `x` in `tints[x]`
 pub(crate) fn stroke_image(brush: &BrushSettings, image: Option<&ImageRes>, size: [usize; 2], pixels_per_point: f32, tints: &[[u8; 3]]) -> ColorImage {
     let (width, height) = (size[0] as f32 / pixels_per_point, size[1] as f32 / pixels_per_point);
-    let stroke_width = (brush.size.max(0.0).sqrt() * STROKE_WIDTH_PER_ROOT_SIZE).clamp(*STROKE_WIDTH.start(), *STROKE_WIDTH.end());
+    let stroke_width = preview_width(brush);
     let inset = STROKE_MARGIN + stroke_width * 0.5;
     let span_y = (height - 2.0 * inset).max(0.0);
     let span = vec2((width - 2.0 * inset).clamp(0.0, span_y * STROKE_ASPECT), span_y);
@@ -99,6 +139,10 @@ pub(crate) fn stroke_image(brush: &BrushSettings, image: Option<&ImageRes>, size
     };
     let tint = |x: usize| tints.get(x).copied().unwrap_or([u8::MAX; 3]);
     stroke_strip(brush, image, size, radius, curve, tint)
+}
+
+fn preview_width(brush: &BrushSettings) -> f32 {
+    (brush.size.max(0.0).sqrt() * STROKE_WIDTH_PER_ROOT_SIZE).clamp(*STROKE_WIDTH.start(), *STROKE_WIDTH.end())
 }
 
 /// The point at `t` (0..1) along [`STROKE_PATH`], a Catmull-Rom spline through its points

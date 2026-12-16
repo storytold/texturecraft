@@ -1,0 +1,116 @@
+//! Paint Properties previews consume their gestures without editing the project.
+
+use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Role, Shape, TextureId, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::json;
+use texturecraft_engine::execute;
+use texturecraft_ui_egui::TextureCraftApp;
+
+use crate::{BAKE_RESOLUTION, SETTLE_FRAMES, STARTUP_FRAMES, TEXTURE_RESOLUTION};
+
+fn harness() -> Harness<'static, TextureCraftApp> {
+    let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
+    execute(&mut session, "tool.select", &json!({"tool": "paint"})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(STARTUP_FRAMES);
+    harness
+}
+
+fn button(harness: &mut Harness<'_, TextureCraftApp>, pos: Pos2, button: PointerButton, pressed: bool) {
+    harness.hover_at(pos);
+    harness.event(Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE });
+    harness.step();
+}
+
+fn drag(harness: &mut Harness<'_, TextureCraftApp>, points: &[Pos2]) {
+    let first = points[0];
+    let last = *points.last().unwrap();
+    button(harness, first, PointerButton::Primary, true);
+    for point in &points[1..] {
+        harness.hover_at(*point);
+        harness.step();
+    }
+    button(harness, last, PointerButton::Primary, false);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn stroke_texture(harness: &Harness<'_, TextureCraftApp>, rect: Rect) -> TextureId {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Mesh(mesh) if rect.expand(0.01).contains_rect(mesh.calc_bounds()) && mesh.texture_id != TextureId::default() => Some(mesh.texture_id),
+            _ => None,
+        })
+        .expect("the stroke canvas draws a picture")
+}
+
+fn sphere(harness: &Harness<'_, TextureCraftApp>, rect: Rect) -> Vec<(Pos2, Color32)> {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Mesh(mesh) if rect.expand(0.01).contains_rect(mesh.calc_bounds()) => {
+                Some(mesh.vertices.iter().map(|vertex| (vertex.pos, vertex.color)).collect())
+            }
+            _ => None,
+        })
+        .expect("the preview draws a sphere mesh")
+}
+
+#[test]
+fn a_popup_test_stroke_does_not_change_the_docked_preview_or_paint_the_model() {
+    let mut h = harness();
+    let dock = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
+    let dock_texture = stroke_texture(&h, dock);
+    let at = h.state().viewport_rect.center();
+    button(&mut h, at, PointerButton::Secondary, true);
+    button(&mut h, at, PointerButton::Secondary, false);
+    h.run_steps(SETTLE_FRAMES);
+    let popup = h.get_all_by_label("Test stroke").map(|node| node.rect()).find(|rect| rect.center().distance(dock.center()) > dock.width()).unwrap();
+    let popup_texture = stroke_texture(&h, popup);
+
+    let project = h.state().session.doc.project.clone();
+    let material = h.state().session.tool.clone();
+    let history = h.state().session.history_labels();
+    let endpoint = h.state().last_paint_point.and_then(|point| point.position_for(&h.state().session));
+    drag(&mut h, &[popup.center(), popup.center_top() + vec2(20.0, 10.0), popup.left_bottom() + vec2(-20.0, 0.0)]);
+
+    assert_ne!(stroke_texture(&h, popup), popup_texture, "the popup draws the test stroke");
+    assert_eq!(stroke_texture(&h, dock), dock_texture, "the dock retains its own example stroke");
+    assert_eq!(h.state().session.doc.project, project);
+    assert_eq!(h.state().session.tool, material);
+    assert_eq!(h.state().session.history_labels(), history);
+    assert_eq!(h.state().last_paint_point.and_then(|point| point.position_for(&h.state().session)), endpoint);
+    assert!(!h.state().session.stroke_active(), "releasing outside the popup cannot start a viewport stroke");
+}
+
+#[test]
+fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_light() {
+    let mut h = harness();
+    let control = h.get_by_role_and_label(Role::Button, "Preview light").rect();
+    let initial = sphere(&h, control);
+    let project = h.state().session.doc.project.clone();
+    let material = h.state().session.tool.clone();
+    drag(&mut h, &[control.center(), control.center() + vec2(24.0, 10.0)]);
+    let turned = sphere(&h, control);
+
+    assert!(turned.iter().map(|(pos, _)| pos).eq(initial.iter().map(|(pos, _)| pos)), "the sphere itself does not turn or move");
+    assert_ne!(turned, initial, "dragging changes the light");
+    assert!(h.get_by_role_and_label(Role::Button, "Preview light").is_focused(), "the drag focuses the light control");
+    h.key_press(Key::ArrowUp);
+    h.step();
+    assert_ne!(sphere(&h, control), turned, "the focused light moves with the arrow keys");
+    h.key_press(Key::Enter);
+    h.step();
+    assert_eq!(sphere(&h, control), initial, "the keyboard can reset the light");
+    assert_eq!(h.state().session.doc.project, project);
+    assert_eq!(h.state().session.tool, material);
+}

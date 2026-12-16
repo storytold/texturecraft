@@ -22,16 +22,24 @@ const SHAPE_MARGIN_PX: f32 = 1.0;
 /// Guards the normal division against a zero vector
 const MIN_NORMAL_LENGTH: f32 = 1e-6;
 
+/// Fixed studio light for previews without a light control.
+pub(crate) const DEFAULT_PREVIEW_LIGHT: [f32; 3] = [0.45, 0.7, 0.55];
+
 /// Linear shading for view-space normal `n`, viewed along +Z
 pub fn shade(n: [f32; 3], base: [f32; 3], metal: f32, rough: f32) -> [f32; 3] {
-    let l = [0.45f32, 0.7, 0.55];
-    let len = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
-    let l = l.map(|v| v / len);
+    shade_with_light(n, base, metal, rough, DEFAULT_PREVIEW_LIGHT)
+}
+
+/// The same shading, with a movable key light for the brush preview.
+pub(crate) fn shade_with_light(n: [f32; 3], base: [f32; 3], metal: f32, rough: f32, light: [f32; 3]) -> [f32; 3] {
+    let [x, y, z] = light;
+    let len = (x * x + y * y + z * z).sqrt().max(MIN_NORMAL_LENGTH);
+    let l = light.map(|value| value / len);
     let ndl = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
     let ndv = n[2].max(0.0);
     // The view direction is +Z
     let h = [l[0], l[1], l[2] + 1.0];
-    let hl = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+    let hl = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt().max(MIN_NORMAL_LENGTH);
     let ndh = ((n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / hl).max(0.0);
     let shin = 2.0 / (rough * rough * rough * rough).max(1e-3) - 2.0;
     let spec_amt = ndh.powf(shin.clamp(1.0, 4096.0)) * (shin + 2.0) / 8.0;
