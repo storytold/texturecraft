@@ -522,10 +522,24 @@ fn a_new_display_background_restarts_the_render() {
 /// Create one harness device, skipping unavailable or non-compute backends.
 #[cfg(not(target_arch = "wasm32"))]
 fn gpu_app() -> Option<crate::TextureCraftApp> {
-    use eframe::egui_wgpu::{RenderState, RendererOptions, WgpuConfiguration};
+    gpu_app_with_timestamps(false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn gpu_app_with_timestamps(timestamps: bool) -> Option<crate::TextureCraftApp> {
+    use eframe::egui_wgpu::{RenderState, RendererOptions, WgpuConfiguration, WgpuSetup};
     use egui_kittest::wgpu::{WgpuTestRenderer, default_wgpu_setup};
 
-    let setup = default_wgpu_setup();
+    let mut setup = default_wgpu_setup();
+    if let WgpuSetup::CreateNew(create) = &mut setup {
+        let base_descriptor = create.device_descriptor.clone();
+        create.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = base_descriptor(adapter);
+            let feature = texturecraft_render::wgpu::Features::TIMESTAMP_QUERY;
+            descriptor.required_features.set(feature, timestamps && adapter.features().contains(feature));
+            descriptor
+        });
+    }
     let instance = pollster::block_on(setup.new_instance());
     let configuration = WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
     let render_state = match pollster::block_on(RenderState::create(&configuration, &instance, None, RendererOptions::PREDICTABLE)) {
@@ -569,14 +583,24 @@ fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn submit_gpu_frame(render: &eframe::egui_wgpu::RenderState, context: &egui::Context, mut output: egui::FullOutput) {
+fn submit_gpu_frame(render: &eframe::egui_wgpu::RenderState, context: &egui::Context, output: egui::FullOutput) {
+    let (commands, encoder) = prepare_gpu_frame(render, context, output);
+    render.queue.submit(commands.into_iter().chain([encoder.finish()]));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_gpu_frame(
+    render: &eframe::egui_wgpu::RenderState,
+    context: &egui::Context,
+    mut output: egui::FullOutput,
+) -> (Vec<texturecraft_render::wgpu::CommandBuffer>, texturecraft_render::wgpu::CommandEncoder) {
     // These frames execute callback buffers without painting egui's textured meshes
     output.textures_delta.clear();
     let screen = super::ScreenDescriptor { size_in_pixels: [128, 96], pixels_per_point: output.pixels_per_point };
     let jobs = context.tessellate(output.shapes, output.pixels_per_point);
     let mut encoder = render.device.create_command_encoder(&Default::default());
     let commands = render.renderer.write().update_buffers(&render.device, &render.queue, &mut encoder, &jobs, &screen);
-    render.queue.submit(commands.into_iter().chain([encoder.finish()]));
+    (commands, encoder)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -996,15 +1020,26 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     draw(&mut app, 0.32);
     assert_eq!(traced(), (resets, raised_passes, (2, super::output(&app))));
 
-    app.ui.render.max_samples = 128;
-    app.ui.render.max_seconds = 10.0;
-    draw(&mut app, 0.33);
-    draw(&mut app, 10.34);
     let stopped = traced();
     let (stopped_resets, stopped_passes, (stopped_samples, _)) = stopped;
-    assert!(stopped_samples >= 4 && stopped_samples < app.ui.render.max_samples);
-    draw(&mut app, 10.35);
-    assert_eq!(traced(), stopped, "the time limit stops further passes after the minimum");
+    app.ui.render.max_samples = 128;
+    let queued = draw_gpu(&mut app, &context, 0.33);
+    app.ui.render.max_seconds = 10.0;
+    super::refresh_gpu_time_limit(&app);
+    submit_gpu_frame(&render, &context, queued);
+    draw(&mut app, 10.34);
+    assert!(super::gpu_time_blocked(&app));
+    assert!(!app.ui.render.cpu && app.render.job.is_none(), "the limit must preserve the selected GPU");
+    assert_eq!(traced(), stopped, "an unavailable limit holds even an already queued GPU pass");
+    let view = app.render.gpu.as_ref().unwrap();
+    let saved = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
+    view.request_save(&render);
+    let super::Read::Copied(readback) = std::mem::take(&mut *view.read.lock().unwrap()) else {
+        panic!("a Save during the time limit hold must immediately copy the shown frame");
+    };
+    readback.map();
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    assert_eq!(readback.take().flatten().unwrap(), saved);
 
     app.ui.render.max_seconds = 0.0;
     app.ui.render.max_samples = stopped_samples + 1;
@@ -1040,6 +1075,41 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     super::set_paused(&mut app, &context, false);
     draw(&mut app, 13.01);
     assert_eq!(traced().0, stopped_resets + 1, "the changed bounces cause one reset on resume");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
+    use texturecraft_render::wgpu::PollType;
+
+    let Some(mut app) = gpu_app_with_timestamps(true) else { return };
+    let render = app.render_state.clone().unwrap();
+    if !super::GpuTime::supported(&render.device, &render.queue) {
+        let info = render.adapter.get_info();
+        eprintln!("skipping: no timestamp queries for {} ({:?})", info.name, info.backend);
+        return;
+    }
+
+    let context = egui::Context::default();
+    app.ui.render.max_samples = 1;
+    app.ui.render.max_seconds = 10.0;
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    // A hidden or reconfigured surface can discard the painter's frame after the callbacks
+    drop(prepare_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.3)));
+    let status = app.render.gpu.as_ref().unwrap().status.clone();
+    assert!(status.lock().unwrap().time.pending(), "the trace and resolve submit a timestamp copy");
+
+    super::set_paused(&mut app, &context, true);
+    render.device.poll(PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    draw_gpu(&mut app, &context, 1000.0).drop_without_applying_deltas();
+    let elapsed = app.render.elapsed;
+    assert!(status.lock().unwrap().time.available(), "the supported timestamp copy maps successfully");
+    assert!(!status.lock().unwrap().time.pending(), "the paused view drains its submitted query");
+    assert_eq!(app.render.samples, 1);
+    assert!((0.0..1000.0).contains(&elapsed), "the synthetic idle time must never enter the GPU budget");
+
+    draw_gpu(&mut app, &context, 2000.0).drop_without_applying_deltas();
+    assert_eq!(app.render.elapsed, elapsed, "the paused readback contributes only once");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

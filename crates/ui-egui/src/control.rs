@@ -402,7 +402,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "baking": app.bake_progress(),
                 "bakeStatus": app.bake_status(),
                 "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
-                "renderStatus": app.render.status(&app.session),
+                "renderStatus": app.render.status(app),
                 "toasts": app.toasts.iter().map(|toast| json!({"text": toast.text, "error": toast.error})).collect::<Vec<_>>(),
                 "agents": agents_state(app),
                 "shaderCompile": crate::shader_compile_notice::current(app),
@@ -521,6 +521,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
 
                     ui.trim_recent();
                     app.ui = ui;
+                    crate::render_mode::refresh_gpu_time_limit(app);
                     if let Some(paused) = render_paused {
                         crate::render_mode::set_paused(app, ctx, paused);
                     }

@@ -153,8 +153,8 @@ pub fn configure(options: &mut NativeOptions, cli_gpu: Option<String>, cli_power
             // Request adapter limits so compositor bands fit the same budget as headless renders
             descriptor.required_limits = adapter.limits();
 
-            // Ask for app-managed pipeline caching only on adapters that expose it
-            descriptor.required_features |= adapter.features() & wgpu::Features::PIPELINE_CACHE;
+            // Pipeline caching and render timing are optional adapter capabilities
+            descriptor.required_features |= adapter.features() & (wgpu::Features::PIPELINE_CACHE | wgpu::Features::TIMESTAMP_QUERY);
 
             descriptor
         });
