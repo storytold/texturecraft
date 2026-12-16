@@ -292,7 +292,10 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         }
         "ui.mode.bake" => app.ui.mode = Mode::Baking,
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
-        "ui.mode.render" => app.ui.mode = Mode::Rendering,
+        "ui.mode.render" => {
+            app.ui.mode = Mode::Rendering;
+            app.ui.dock.focus(crate::docking::Panel::Renderer);
+        }
         "ui.hideUi" => app.ui.hide_ui = !app.ui.hide_ui,
         "ui.wireframe" => app.ui.mesh_wireframe = !app.ui.mesh_wireframe,
         "ui.navButtons" => app.ui.nav_buttons = !app.ui.nav_buttons,

@@ -98,6 +98,7 @@ mod properties_popup;
 mod properties_scroll;
 mod rail;
 mod reference_order;
+mod renderer_panel;
 mod rename_anchor;
 mod reset_ui;
 mod resources_updater;

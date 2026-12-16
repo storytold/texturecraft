@@ -249,6 +249,8 @@ type Geometry = (String, Arc<Mesh>, Arc<Bvh>);
 /// Rendering mode state kept by the app.
 #[derive(Default)]
 pub struct RenderView {
+    // Presentation only, kept out of the render key so hiding the card preserves samples
+    card_hidden: bool,
     job: Option<Job>,
     gpu: Option<GpuView>,
     /// Why the GPU tracer cannot take the scene of this key (a limit: the CPU renders it instead).
@@ -969,23 +971,33 @@ fn drop_gpu(app: &mut TextureCraftApp) {
     }
 }
 
-/// The render status and settings card in the top-left corner.
+/// The hideable status card leaves the controls in Renderer Settings
 fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
+    if app.render.card_hidden {
+        return;
+    }
     const INSET_PT: f32 = 12.0;
     const PANEL_WIDTH_PT: f32 = 250.0;
-    const PANEL_HEIGHT_PT: f32 = 200.0;
-    const STATUS_FONT_PT: f32 = 11.0;
-    const PROGRESS_HEIGHT_PT: f32 = 4.0;
-
-    let tokens = Tokens::get(ui.ctx());
-    let card = Rect::from_min_size(rect.min + vec2(INSET_PT, INSET_PT), vec2(PANEL_WIDTH_PT, PANEL_HEIGHT_PT));
+    let card = Rect::from_min_size(rect.min + vec2(INSET_PT, INSET_PT), vec2(PANEL_WIDTH_PT, rect.height()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(egui::Layout::top_down(egui::Align::Min)));
     egui::Frame::popup(child.style()).show(&mut child, |ui| {
         ui.set_width(PANEL_WIDTH_PT - 2.0 * INSET_PT);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(tr("RENDERING"));
+            if ui.small_button(tr("Hide render card")).on_hover_text(tr("Show it again in Renderer Settings")).clicked() {
+                app.render.card_hidden = true;
+            }
+        });
+        render_progress(app, ui, on_gpu);
+    });
+}
 
+fn render_progress(app: &TextureCraftApp, ui: &mut Ui, on_gpu: bool) {
+    const STATUS_FONT_PT: f32 = 11.0;
+    const PROGRESS_HEIGHT_PT: f32 = 4.0;
+    let tokens = Tokens::get(ui.ctx());
         let max = app.ui.render.max_samples.max(1);
         let running = app.render.samples < max;
-        ui.label(RichText::new(tr("RENDERING")).size(STATUS_FONT_PT).strong());
         let template = match (running, on_gpu) {
             (true, true) => n_("Rendering on GPU: {n} / {max} samples, {s} s"),
             (true, false) => n_("Rendering on CPU: {n} / {max} samples, {s} s"),
@@ -1005,17 +1017,24 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         }
 
         ui.add(egui::ProgressBar::new(app.render.samples as f32 / max as f32).desired_height(PROGRESS_HEIGHT_PT));
+}
+
+fn render_controls(app: &mut TextureCraftApp, ui: &mut Ui, on_gpu: bool) {
+    for (label, setting, limit) in [
+        (tr("Samples"), &mut app.ui.render.max_samples, texturecraft_render::trace::MAX_TRACE_SAMPLES),
+        (tr("Bounces"), &mut app.ui.render.bounces, texturecraft_render::trace::MAX_BOUNCES),
+    ] {
         ui.horizontal(|ui| {
-            ui.label(tr("Samples"));
-            ui.add(egui::DragValue::new(&mut app.ui.render.max_samples).range(1..=texturecraft_render::trace::MAX_TRACE_SAMPLES));
-            ui.label(tr("Bounces"));
-            ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=texturecraft_render::trace::MAX_BOUNCES));
+            ui.label(label);
+            let input = ui.add(egui::DragValue::new(setting).range(1..=limit));
+            ui.ctx().accesskit_node_builder(input.id, |node| node.set_label(label));
         });
+    }
         ui.checkbox(&mut app.ui.render.denoise, tr("Denoise")).on_hover_text(tr("Filter the remaining noise while keeping edges and texture detail"));
         if app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device)) {
             ui.checkbox(&mut app.ui.render.cpu, tr("Render on the CPU")).on_hover_text(tr("Path trace on the processor instead of the graphics card (slower)"));
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
             let ready = if on_gpu { app.render.samples > 0 && !saving } else { app.render.cpu_error.is_none() && app.render.shown.is_some() };
             if ui.add_enabled(ready, egui::Button::new(tr("Save render..."))).clicked() {
@@ -1031,7 +1050,6 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
                 app.ui.mode = crate::state::Mode::Painting;
             }
         });
-    });
 }
 
 /// Save the shown render as PNG.
@@ -1077,24 +1095,28 @@ impl RenderView {
     }
 }
 
-/// Window > Views > Renderer Settings: what the path tracer is doing. It sets its samples per
-/// frame by itself and uses the camera and environment from Display Settings.
+/// Window > Views > Renderer Settings. The controls remain available with the card hidden
 pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tokens = Tokens::get(ui.ctx());
-    let tracer = if app.render.gpu.is_some() { tr("GPU") } else { tr("CPU") };
-    ui.horizontal(|ui| {
-        ui.label(tr("Tracer"));
-        ui.label(RichText::new(tracer).color(tokens.text_dim));
+    let on_gpu = app.render.gpu.is_some();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tr("Tracer"));
+            ui.label(RichText::new(if on_gpu { tr("GPU") } else { tr("CPU") }).color(tokens.text_dim));
+        });
+        render_progress(app, ui, on_gpu);
+        let mut show = !app.render.card_hidden;
+        if ui.checkbox(&mut show, tr("Show render card")).changed() {
+            app.render.card_hidden = !show;
+        }
+        ui.separator();
+        render_controls(app, ui, on_gpu);
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings."))
+                .color(tokens.text_dim),
+        );
     });
-    ui.horizontal(|ui| {
-        ui.label(tr("Samples"));
-        ui.label(RichText::new(app.render.samples.to_string()).color(tokens.text_dim));
-    });
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings."))
-            .color(tokens.text_dim),
-    );
 }
 
 /// Stop rendering (leaving Rendering mode frees the worker, the GPU memory and the image).
