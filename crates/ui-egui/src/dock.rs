@@ -2092,7 +2092,12 @@ fn polygon_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui) {
     property_row(ui, tr("Hit-test"), tr("How the drag selects polygons"), |ui| {
         for (hit_test, name, icon, tooltip) in [
             (FillHitTest::Intersection, "intersection", ic::INTERSECT_SQUARE, tr("Intersection: include polygons the drag touches")),
-            (FillHitTest::ContainedCenter, "containedCenter", ic::SELECTION_FOREGROUND, tr("Contained center: include polygons whose center lies in the selection")),
+            (
+                FillHitTest::ContainedCenter,
+                "containedCenter",
+                ic::SELECTION_FOREGROUND,
+                tr("Contained center: include polygons whose center lies in the selection"),
+            ),
         ] {
             if icon_button(ui, icon, tooltip, app.session.tool.polygon_fill.hit_test == hit_test, button_size).clicked() {
                 app.run("tool.fillSelection", json!({"hitTest": name}));

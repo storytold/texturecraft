@@ -210,12 +210,7 @@ impl Session {
             }
             PaintTarget::Mask(_) => BTreeSet::new(),
         };
-        self.tool
-            .values
-            .iter()
-            .filter(|(c, _)| enabled.contains(c) && set.has_channel(**c) && layer_channels.contains(c))
-            .map(|(c, v)| (*c, *v))
-            .collect()
+        self.tool.values.iter().filter(|(c, _)| enabled.contains(c) && set.has_channel(**c) && layer_channels.contains(c)).map(|(c, v)| (*c, *v)).collect()
     }
 
     /// Set up a stroke and use `first_uv` as the Clone tool's destination anchor.

@@ -119,13 +119,11 @@ fn blend_tile(
 
         let gray = gray_source.map(|gray| gray.at(x, y, (source.alpha.width(), source.alpha.height())));
         let coverage = from_u16(*coverage_slot);
-        let target = |component| {
-            match (carried, stencil) {
-                (Some(carried_tile), _) => dec(blend.kind, carried_tile.get(texel_index * value_count + component).copied().unwrap_or(0)),
-                (None, _) if let Some(gray) = gray => gray,
-                (None, Some(color)) if blend.stencil_color => color.get(component).copied().unwrap_or(0.0),
-                _ => blend.value.get(component).copied().unwrap_or(0.0),
-            }
+        let target = |component| match (carried, stencil) {
+            (Some(carried_tile), _) => dec(blend.kind, carried_tile.get(texel_index * value_count + component).copied().unwrap_or(0)),
+            (None, _) if let Some(gray) = gray => gray,
+            (None, Some(color)) if blend.stencil_color => color.get(component).copied().unwrap_or(0.0),
+            _ => blend.value.get(component).copied().unwrap_or(0.0),
         };
         if !source.erase && coverage > 0.0 && !matches!(blend.mode, BlendMode::Normal | BlendMode::Replace) {
             // Stored values are premultiplied. Blend straight values only where the destination exists,
@@ -466,7 +464,12 @@ pub fn commit_mask_blended(
 
 /// Commit a stroke into a coverage-only image (1 component), e.g. the quick mask
 pub fn commit_coverage(img: &mut TileImage, src: CommitSource) {
-    over(img, &Blend { kind: ChannelKind::Scalar, mode: BlendMode::Normal, value: &[], stencil_color: false, carried: None, alpha: None, gray: None }, &src, None);
+    over(
+        img,
+        &Blend { kind: ChannelKind::Scalar, mode: BlendMode::Normal, value: &[], stencil_color: false, carried: None, alpha: None, gray: None },
+        &src,
+        None,
+    );
 }
 
 #[cfg(test)]

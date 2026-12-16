@@ -168,7 +168,9 @@ pub(crate) fn scene_loop_input(app: &mut TextureCraftApp, ui: &Ui, response: &Re
         if let Err(error) = app.session.polygon_fill_loop(point, point, viewport, gesture.shape) {
             app.toast(error.to_string(), true);
         }
-    } else if (dragging || released) && let Some(point) = pointer {
+    } else if (dragging || released)
+        && let Some(point) = pointer
+    {
         match app.session.drag_polygon_fill_loop(local(gesture.origin), local(point), viewport, gesture.shape) {
             Ok((_, polygons)) if dragging && gesture.shape == FillSelection::PartialLoop => {
                 preview = Some(LoopPreview { start: gesture.origin, end: point, polygons });

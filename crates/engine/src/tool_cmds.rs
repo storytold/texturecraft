@@ -10,8 +10,8 @@ use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, StampBlending
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
 use crate::fill_hit_test::FillHitTest;
 use crate::fill_mode::FillMode;
-use crate::{FillSelection, PolygonFillSettings};
 use crate::session::{CloneFrom, CloneSource, StackTarget, Tool};
+use crate::{FillSelection, PolygonFillSettings};
 use crate::{Result, Session, cmd};
 
 /// Brush size the UI's full size slider stands for
@@ -107,7 +107,15 @@ pub fn specs() -> Vec<CommandSpec> {
             fill_selection
         ),
         cmd!("tool.fillBlending", "Polygon fill blending", [], None, "{mode?: blend mode, opacity?: 0..1}", always, fill_blending),
-        cmd!("tool.fillColorPick", "Sample polygon fill color", [], None, "{x, y, viewport?: [w,h]} — sample the base color or selected mask", always, fill_color_pick),
+        cmd!(
+            "tool.fillColorPick",
+            "Sample polygon fill color",
+            [],
+            None,
+            "{x, y, viewport?: [w,h]} — sample the base color or selected mask",
+            always,
+            fill_color_pick
+        ),
         cmd!("tool.stroke", "Paint stroke", [], None, "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool", always, stroke),
         cmd!(
             "tool.strokeUv",

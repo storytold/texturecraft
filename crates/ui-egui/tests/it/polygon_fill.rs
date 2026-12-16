@@ -4,9 +4,9 @@ use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
-use texturecraft_engine::{FillSelection, Session, Tool};
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::glam::Vec3;
+use texturecraft_engine::{FillSelection, Session, Tool};
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The sample project in the default split layout at 1600 x 960 with the polygon fill tool

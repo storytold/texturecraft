@@ -12,8 +12,8 @@ use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
 
-pub use crate::display_padding::DisplayPadding;
 use crate::PolygonFillSettings;
+pub use crate::display_padding::DisplayPadding;
 pub use crate::stencil_look::StencilLook;
 use crate::{EngineError, Result};
 

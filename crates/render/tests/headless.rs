@@ -474,10 +474,7 @@ fn wireframe_3d_can_show_one_set_without_hiding_other_surfaces() {
 
     assert!(first.iter().zip(&second).any(|(&a, &b)| a && !b), "the first set has its own visible wire");
     assert!(first.iter().zip(&second).any(|(&a, &b)| b && !a), "the second set has its own visible wire");
-    assert!(
-        first.iter().zip(&second).zip(all).all(|((&a, &b), all)| !(a || b) || all),
-        "limiting the wire leaves both shaded surfaces in place"
-    );
+    assert!(first.iter().zip(&second).zip(all).all(|((&a, &b), all)| !(a || b) || all), "limiting the wire leaves both shaded surfaces in place");
 }
 
 /// `overlay` shown
