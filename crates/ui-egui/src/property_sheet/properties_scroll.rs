@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
 use egui::{Id, ScrollArea};
-use texturecraft_engine::core::LayerId;
 use texturecraft_engine::{Session, StackTarget};
 
-pub(crate) type PropertiesSelection = Option<(LayerId, StackTarget)>;
+use super::PropertiesSelection;
 
 /// Docked Properties offsets belong to the active document and its live selections
 #[derive(Default)]
@@ -28,7 +27,7 @@ impl PropertiesScroll {
         self.revision = session.revision;
         let project = session.project();
         self.offsets.retain(|selection, _| {
-            let Some((layer_id, target)) = selection else { return true };
+            let PropertiesSelection::Layer(layer_id, target) = selection else { return true };
             let Some(layer) = project.layers.get(layer_id) else { return false };
 
             match target {
@@ -72,6 +71,7 @@ impl PropertiesScroll {
 mod tests {
     use super::*;
     use serde_json::json;
+    use texturecraft_engine::core::LayerId;
     use texturecraft_engine::{execute, sample_session};
 
     #[test]
@@ -81,9 +81,9 @@ mod tests {
         execute(&mut session, "layer.instance", &json!({})).unwrap();
         let instance = session.selected_layer().unwrap();
         execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "mask"})).unwrap();
-        let mask = Some((instance, session.target));
+        let mask = PropertiesSelection::Layer(instance, session.target);
         execute(&mut session, "effect.add.levels", &json!({"target": "mask"})).unwrap();
-        let effect = Some((instance, session.target));
+        let effect = PropertiesSelection::Layer(instance, session.target);
         let mut scroll = PropertiesScroll::default();
         scroll.sync(&session);
         scroll.remember(mask, 24.0);
@@ -108,8 +108,8 @@ mod tests {
         let effect_id =
             LayerId(execute(&mut session, "effect.add.levels", &json!({"layer": layer_id.0, "target": "content"})).unwrap()["effect"].as_u64().unwrap());
         let mut scroll = PropertiesScroll::default();
-        let content = Some((layer_id, StackTarget::Content));
-        let effect = Some((layer_id, StackTarget::Effect(effect_id)));
+        let content = PropertiesSelection::Layer(layer_id, StackTarget::Content);
+        let effect = PropertiesSelection::Layer(layer_id, StackTarget::Effect(effect_id));
         scroll.sync(&session);
         scroll.remember(content, 42.0);
         scroll.remember(effect, 68.0);

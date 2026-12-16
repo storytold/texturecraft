@@ -35,6 +35,7 @@ mod preview_edit;
 mod preview_lower;
 mod preview_size;
 mod properties_scroll;
+mod properties_selection;
 mod ramp_edit;
 mod reference_row;
 mod row;
@@ -75,7 +76,8 @@ pub(crate) use id_color_row_response::IdColorRowResponse;
 pub(crate) use number_field::NumberField;
 pub(crate) use preview_lower::PreviewLower;
 pub(crate) use preview_size::PreviewSize;
-pub(crate) use properties_scroll::{PropertiesScroll, PropertiesSelection};
+pub(crate) use properties_scroll::PropertiesScroll;
+pub(crate) use properties_selection::PropertiesSelection;
 pub(crate) use row_lead::RowLead;
 pub(crate) use section_tabs::{
     SectionScope, TAB_GAP, TAB_ICON_CENTER, TAB_ICON_SIZE, TAB_NAME_LEFT, TAB_PADDING, TAB_ROUNDING, TAB_TEXT_SIZE, TAB_TOP, forget_sections, in_scope,

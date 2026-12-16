@@ -1220,7 +1220,7 @@ fn geometry_mask_controls(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer,
 fn geometry_mask_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer) {
     let ts = app.session.doc.project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
     let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
-    if parts.len() < 2 {
+    if parts.is_empty() {
         return;
     }
     ui.menu_button(tr("Geometry mask"), |ui| {
@@ -1727,14 +1727,16 @@ pub(crate) fn properties(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
 }
 
-/// The layer and target whose scroll offset is shown, or the polygon fill tool's own offset
+/// Tools that replace a layer's properties keep their own scroll positions
 fn properties_selection(app: &TextureCraftApp) -> crate::property_sheet::PropertiesSelection {
-    // Disabled polygon fill shows the selected layer's settings
-    if app.session.tool.tool == Tool::PolygonFill && app.session.tool_usable(Tool::PolygonFill) {
-        return None;
-    }
+    use crate::property_sheet::PropertiesSelection;
 
-    app.session.selected_layer().map(|layer| (layer, app.session.target))
+    let tool = app.session.tool.tool;
+    match tool {
+        Tool::GeometryMask if app.session.tool_usable(tool) => PropertiesSelection::GeometryMask,
+        Tool::PolygonFill if app.session.tool_usable(tool) => PropertiesSelection::PolygonFill,
+        _ => app.session.selected_layer().map_or(PropertiesSelection::Empty, |layer| PropertiesSelection::Layer(layer, app.session.target)),
+    }
 }
 
 /// Draw the sections, reserve room for the scrollbar and return the clamped vertical offset
