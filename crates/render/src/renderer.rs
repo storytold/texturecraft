@@ -4309,9 +4309,7 @@ impl Renderer {
                 // The instance index carries surface shader flags or offsets the highlight lines
                 let mut first_instance = u32::from(hover_set == Some(texture_set));
                 if pass_index == 0
-                    && frame.geometry_mask.as_ref().is_some_and(|mask| {
-                        mask.texture_set == texture_set && mask.excluded_parts.binary_search(&draw).is_ok()
-                    })
+                    && frame.geometry_mask.as_ref().is_some_and(|mask| mask.texture_set == texture_set && mask.excluded_parts.binary_search(&draw).is_ok())
                 {
                     first_instance |= GEOMETRY_MASK_STRIPE_INSTANCE;
                 }

@@ -168,9 +168,7 @@ pub(crate) fn toggle_parts_in_box(s: &mut Session, corner: Vec2, opposite: Vec2,
     let size = (viewport.x as u32, viewport.y as u32);
     let include = |triangle| s.triangle_in_visible_set(triangle);
     let depth = crate::depth_device::eye_depth(s.depth_device.as_deref(), &s.mesh, &s.camera, size, true, &include).map_err(EngineError::Other)?;
-    let triangles: BTreeSet<_> = crate::polygon_fill::visible_triangles(&depth, viewport, corner.min(opposite), corner.max(opposite))
-        .into_iter()
-        .collect();
+    let triangles: BTreeSet<_> = crate::polygon_fill::visible_triangles(&depth, viewport, corner.min(opposite), corner.max(opposite)).into_iter().collect();
     let names: BTreeSet<_> = s
         .mesh
         .submeshes
@@ -215,11 +213,7 @@ fn toggle_parts(s: &mut Session, layer: LayerId, toggled: &[String]) -> Result<O
 
     let parts = crate::set_cmds::parts(s, s.ts());
     // In mesh order; showing every part again clears the mask.
-    let ordered: Vec<_> = parts
-        .iter()
-        .filter(|part| previous.is_none_or(|names| names.contains(*part)) != toggled.contains(*part))
-        .cloned()
-        .collect();
+    let ordered: Vec<_> = parts.iter().filter(|part| previous.is_none_or(|names| names.contains(*part)) != toggled.contains(*part)).cloned().collect();
     let mask = (ordered.len() != parts.len()).then_some(ordered);
     let label = match toggled {
         [part] if mask.as_ref().is_none_or(|names| names.contains(part)) => "Show layer on part",

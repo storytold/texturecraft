@@ -666,7 +666,11 @@ fn geometry_mask_box_toggles_each_visible_part_once() {
         indices: (0..12).collect(),
         normals: vec![Vec3::Z; 12],
         tangents: vec![Vec4::X; 12],
-        submeshes: triangles.iter().enumerate().map(|(index, &(name, _))| SubMesh { name: name.into(), material: 0, start: index as u32 * 3, count: 3 }).collect(),
+        submeshes: triangles
+            .iter()
+            .enumerate()
+            .map(|(index, &(name, _))| SubMesh { name: name.into(), material: 0, start: index as u32 * 3, count: 3 })
+            .collect(),
         materials: vec!["Default".into()],
         ..Mesh::default()
     };
@@ -703,7 +707,10 @@ fn geometry_mask_uv_click_follows_the_full_mixed_resolution_grid() {
         indices: (0..6).collect(),
         normals: vec![Vec3::Z; 6],
         tangents: vec![Vec4::X; 6],
-        submeshes: vec![SubMesh { name: "Crossing".into(), material: 0, start: 0, count: 3 }, SubMesh { name: "Neighbor".into(), material: 0, start: 3, count: 3 }],
+        submeshes: vec![
+            SubMesh { name: "Crossing".into(), material: 0, start: 0, count: 3 },
+            SubMesh { name: "Neighbor".into(), material: 0, start: 3, count: 3 },
+        ],
         materials: vec!["Default".into()],
         ..Mesh::default()
     };
