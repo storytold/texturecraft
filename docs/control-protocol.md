@@ -857,17 +857,27 @@ With no preset selected, the lens belongs to the default camera. The list includ
 (24 mm unless provided by the file), `frameAspect`, saved `fov` and optional `editedFov`.
 The frame, lock and working lens are stored per camera. Selecting the default camera clears the frame.
 
+`camera.set {fov}` changes only the live view. `display.set {fov}` changes the live view
+and the project's default field of view. Both leave the selected preset's working lens
+unchanged. Use `camera.options` for lens edits that should survive selecting another preset
+and coming back. All three commands reject field of view changes while the preset is locked.
+
 Undo and Redo keep the working field of view when the saved lens changes. A step that would
 replace a locked preset's saved pose or lens waits until the camera is unlocked. Unrelated
 edits remain available. Older builds can silently drop lock, working lens, frame and sensor
 settings when saving a project. Use a separate copy when editing in an older build.
 
-To update or restore a particular selection in a shared session, read `selectionToken` from
-`camera.select` or `camera.list` and pass it as `expectedSelection` to `camera.update` or
-`camera.restore`. A stale token rejects the command before changing the camera. The token
+To guard changes in a shared session, read `selectionToken` from `camera.select` or
+`camera.list` and pass it as `expectedSelection` to `camera.update`, `camera.restore`,
+`camera.options`, `camera.set` or `display.set`. A stale token rejects the whole command. The token
 tracks the current selection across renames and list shifts, and expires when the selection
 or open document changes. Fetch it again after reconnecting. Stop if the engine omits the
-token or returns null. Omitting `expectedSelection` targets the current selection as before.
+token or returns null. Older builds can ignore the guard. Check the command's parameter
+list before relying on it. Omitting `expectedSelection` skips the selection check.
+
+The desktop may still be moving to a selected camera when its token becomes available.
+During that glide, `camera.update` fails even with a matching token. Wait for the view to
+settle, check the intended pose and lens with `camera.get`, then retry with the same token.
 
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and

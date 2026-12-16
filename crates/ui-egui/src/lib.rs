@@ -762,6 +762,15 @@ impl TextureCraftApp {
         app
     }
 
+    /// The desktop publishes the selection before its animated view reaches that camera.
+    /// Neither a panel nor a control client may write the in-flight view into the preset.
+    fn execute_command(&mut self, id: &str, params: &Value) -> texturecraft_engine::Result<Value> {
+        if id == "camera.update" && self.camera_glide.is_some() {
+            return Err(texturecraft_engine::EngineError::Other(i18n::tr("Wait for the camera to stop moving before updating the saved view").into()));
+        }
+        texturecraft_engine::execute(&mut self.session, id, params)
+    }
+
     /// Run an engine command, reporting errors as toasts. Returns the result on success.
     pub fn run(&mut self, id: &str, params: Value) -> Option<Value> {
         self.ui.prefs.apply_resource_limits();
@@ -786,7 +795,7 @@ impl TextureCraftApp {
             self.session.camera = destination;
         }
 
-        match texturecraft_engine::execute(&mut self.session, id, &params) {
+        match self.execute_command(id, &params) {
             Ok(value) => {
                 if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.forget_saved_files();

@@ -425,6 +425,38 @@ fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
 }
 
 #[test]
+fn a_guarded_update_waits_for_the_selected_camera_glide_to_end() {
+    let mut h = preset_panel();
+    let saved = h.state().session.camera;
+    let app = h.state_mut();
+    app.run("camera.select", json!({})).unwrap();
+    app.run("camera.set", json!({"fov": 60, "yaw": 10})).unwrap();
+    let selected = app.run("camera.select", json!({"index": 0})).unwrap();
+    let params = json!({"expectedSelection": selected["selectionToken"]});
+    let request = json!({"id": "camera.update", "params": params});
+    h.run_steps(3);
+
+    assert_ne!(h.state().session.camera.yaw, saved.yaw);
+    assert!(h.get_by_role_and_label(egui::Role::Button, "Update camera").accesskit_node().is_disabled());
+    let context = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(h.state_mut().run("camera.update", params).is_none());
+    let preset = &h.state().session.doc.project.cameras[0];
+    assert_eq!(preset.yaw, saved.yaw);
+    assert_eq!(preset.fov, saved.fov);
+
+    h.run_steps(60);
+    assert_eq!(h.state().session.camera.fov, saved.fov);
+    h.state_mut().run("camera.options", json!({"fov": 42})).unwrap();
+    h.run_steps(3);
+    assert!(!h.get_by_role_and_label(egui::Role::Button, "Update camera").accesskit_node().is_disabled());
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(h.state().session.doc.project.cameras[0].fov, 42.0);
+}
+
+#[test]
 fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
     for (command, control) in [("display.set", true), ("camera.options", false), ("camera.options", true)] {
         let mut h = slow_glide_harness();

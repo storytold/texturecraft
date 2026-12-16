@@ -27,13 +27,55 @@ fn restore_uses_the_chosen_camera_even_after_moving_to_another_pose() {
 }
 
 #[test]
+fn live_and_display_fov_changes_leave_the_selected_presets_working_lens_alone() {
+    let mut s = session();
+    let default = s.doc.project.display.fov;
+    execute(&mut s, "camera.add", &json!({"name": "Shot"})).unwrap();
+    let selected = execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    execute(&mut s, "camera.options", &json!({"fov": 30, "expectedSelection": selected["selectionToken"]})).unwrap();
+
+    execute(&mut s, "camera.set", &json!({"fov": 40})).unwrap();
+    assert_eq!(s.camera.fov, 40.0);
+    assert_eq!(s.doc.project.display.fov, default);
+    assert_eq!(s.doc.project.cameras[0].edited_fov, Some(30.0));
+
+    execute(&mut s, "display.set", &json!({"fov": 60})).unwrap();
+    assert_eq!(s.camera.fov, 60.0);
+    assert_eq!(s.doc.project.display.fov, 60.0);
+    assert_eq!(s.doc.project.cameras[0].edited_fov, Some(30.0));
+    execute(&mut s, "camera.select", &json!({})).unwrap();
+    assert_eq!(s.camera.fov, 60.0);
+    execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    assert_eq!(s.camera.fov, 30.0);
+}
+
+#[test]
+fn a_stale_lens_edit_never_reaches_a_different_selection() {
+    let mut s = session();
+    for name in ["First", "Second"] {
+        execute(&mut s, "camera.add", &json!({"name": name})).unwrap();
+    }
+    let first = execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    execute(&mut s, "camera.select", &json!({"index": 1})).unwrap();
+    let view = s.camera;
+    let default = s.doc.project.display.fov;
+    for id in ["camera.options", "camera.set", "display.set"] {
+        let params = json!({"expectedSelection": first["selectionToken"], "fov": 70, "yaw": 80, "frameOpacity": 0.25});
+        assert!(execute(&mut s, id, &params).is_err(), "{id}");
+        assert_eq!(s.camera, view);
+        assert_eq!(s.doc.project.display.fov, default);
+        assert_eq!(s.doc.project.cameras[1].edited_fov, None);
+    }
+}
+
+#[test]
 fn changes_belong_to_one_camera_and_the_lock_protects_its_lens_and_pose() {
     let mut s = session();
     let default = s.doc.project.display.fov;
     execute(&mut s, "camera.set", &json!({"fov": 20})).unwrap();
     execute(&mut s, "camera.add", &json!({"name": "Shot"})).unwrap();
     execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
-    execute(&mut s, "display.set", &json!({"fov": 60})).unwrap();
+    execute(&mut s, "camera.options", &json!({"fov": 60})).unwrap();
     assert_eq!(s.doc.project.display.fov, default);
     execute(&mut s, "camera.select", &json!({})).unwrap();
     assert_eq!(s.camera.fov, default);

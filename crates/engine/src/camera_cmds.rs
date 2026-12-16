@@ -32,7 +32,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("camera.restore", "Restore camera", [], None, "{expectedSelection?: selectionToken from camera.list}", always, restore),
         cmd!("camera.update", "Update camera", [], None, "{expectedSelection?: selectionToken from camera.list}", has_cameras, update),
-        cmd!("camera.options", "Camera settings", [], None, "{fov? | focalLength? (mm), locked?, frameOpacity? (0..1)}", always, options),
+        cmd!(
+            "camera.options",
+            "Camera settings",
+            [],
+            None,
+            "{fov? | focalLength? (mm), locked?, frameOpacity? (0..1), expectedSelection?: selectionToken from camera.list}",
+            always,
+            options
+        ),
         cmd!("camera.remove", "Remove camera", [], None, "{index? | name?}", has_cameras, remove),
         cmd!("camera.rename", "Rename camera", [], None, "{index? | name?, to}", has_cameras, rename),
         cmd!("camera.bookmark1", "Go to camera 1", ["Viewport"], None, "{}", always, |s, _| bookmark(s, 0)),
@@ -228,7 +236,7 @@ pub(crate) fn lens_locked(s: &Session) -> bool {
 }
 
 /// Update just the selected camera's working lens. Leave the default camera alone.
-pub(crate) fn edit_lens(s: &mut Session, fov: f32) {
+fn edit_lens(s: &mut Session, fov: f32) {
     if let Some(i) = selected(s) {
         let c = &mut s.doc.project.cameras[i];
         let edited = (c.fov != fov).then_some(fov);
@@ -241,6 +249,7 @@ pub(crate) fn edit_lens(s: &mut Session, fov: f32) {
 
 fn options(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "camera.options";
+    check_selection(s, cmd, params)?;
     let number = |key| params.get(key).map(|_| f32p(params, key).ok_or_else(|| bad(cmd, format!("invalid {key}")))).transpose();
     let fov = number("fov")?;
     let focal = number("focalLength")?;
@@ -281,7 +290,7 @@ pub(crate) fn selection_token(s: &Session) -> Option<u64> {
     selected(s).map(|_| s.camera_selection_token)
 }
 
-fn check_selection(s: &Session, cmd: &str, params: &Value) -> Result<()> {
+pub(crate) fn check_selection(s: &Session, cmd: &str, params: &Value) -> Result<()> {
     if let Some(expected) = params.get("expectedSelection")
         && !expected.as_u64().is_some_and(|token| Some(token) == selection_token(s))
     {
