@@ -840,13 +840,16 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
         let mut galley = painter.layout_job(job);
 
         // A tooltip on the corner itself would lose the tile as the pointer left it
-        if uv && id == "set" && galley.elided
+        if uv
+            && id == "set"
+            && galley.elided
             && let Some(set) = app.session.doc.project.texture_sets.get(app.session.ts())
             && let Some(tile) = label.strip_prefix(set.name.as_str()).and_then(|suffix| suffix.strip_prefix(" - "))
             && let Some((_, resolution)) = tile.split_once(' ')
         {
             let reserve_hint = hint.as_ref().map_or(0.0, |hint| hint.size().y + gap);
-            let reserve_preview = if preview.is_some() { ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(MASK_BADGE_TEXT_SIZE))) + gap } else { 0.0 };
+            let reserve_preview =
+                if preview.is_some() { ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(MASK_BADGE_TEXT_SIZE))) + gap } else { 0.0 };
             let room = bottom - area.top() - reserve_hint - reserve_preview;
             let rows = (room / galley.size().y).floor().clamp(1.0, 3.0) as usize;
             let wrap = |text: &str| {
@@ -855,6 +858,7 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
                 job.wrap.max_rows = rows;
                 painter.layout_job(job)
             };
+
             // Keep the size even when only one short row fits
             galley = [label, tile].into_iter().map(wrap).find(|text| !text.elided).unwrap_or_else(|| wrap(resolution));
         }

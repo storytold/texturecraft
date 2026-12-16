@@ -111,7 +111,7 @@ pub(crate) fn draw(ui: &egui::Ui, map: UvViewMap, set: &TextureSet, grid: TileGr
             if view.contains(corner) {
                 let bounds = number_box(&painter, corner, set, udim, painted, block_on_screen * scale, text).intersect(painter.clip_rect());
                 if bounds.is_positive() {
-                    let notice = ui.interact(bounds, ui.id().with(("uv_tile_number", udim)), egui::Sense::empty());
+                    let notice = ui.interact(bounds, ui.scope_id().with(("uv_tile_number", udim)), egui::Sense::empty());
                     notice.widget_info(|| {
                         let label = if painted { tile_size_label(set, udim) } else { udim.to_string() };
                         egui::WidgetInfo::labeled(egui::Role::Label, true, label)

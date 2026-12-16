@@ -76,6 +76,7 @@ fn compact_tile_sizes_are_readable_without_a_pointer_and_allow_panning() {
     let at = h.get_by_role_and_label(Role::Label, label).rect().center();
     assert!(h.query_by_role_and_label(Role::Label, "1001 (128 × 128)").is_some());
     let before = h.state().ui.uv_pan;
+
     h.hover_at(at);
     h.run_steps(2);
     let middle = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: egui::Modifiers::NONE };
@@ -86,6 +87,7 @@ fn compact_tile_sizes_are_readable_without_a_pointer_and_allow_panning() {
     h.run_steps(2);
     h.event(middle(end, false));
     h.run_steps(2);
+
     assert_ne!(h.state().ui.uv_pan, before, "the number leaves the view's drag alone");
     h.state_mut().ui.uv_tile_info = false;
     h.run_steps(SETTLE_FRAMES);
@@ -100,14 +102,18 @@ fn compact_tile_hover_keeps_the_resolution_visible_after_a_long_name() {
         h.state_mut().session.doc.project.texture_sets[0].name = name.clone();
         h.hover_at(rect.center() + egui::vec2(30.0, 0.0));
         h.run_steps(SETTLE_FRAMES);
+
         let full = format!("{name} - 1002 (256 × 256)");
         let bounds = h.get_by_role_and_label(Role::Label, &full).rect();
         assert!(rect.contains_rect(bounds));
-        assert!(h.output().shapes.iter().any(|s| {
-            let egui::Shape::Text(t) = &s.shape else { return false };
-            let shown: String = t.galley.rows.iter().map(|row| row.text()).collect();
-            shown.ends_with("1002 (256 × 256)") && !t.galley.elided && s.clip_rect.contains_rect(egui::Rect::from_min_size(t.pos, t.galley.size()))
-        }), "the final glyphs fit in the viewport label");
+        assert!(
+            h.output().shapes.iter().any(|s| {
+                let egui::Shape::Text(t) = &s.shape else { return false };
+                let shown: String = t.galley.rows.iter().map(|row| row.text()).collect();
+                shown.ends_with("1002 (256 × 256)") && !t.galley.elided && s.clip_rect.contains_rect(egui::Rect::from_min_size(t.pos, t.galley.size()))
+            }),
+            "the final glyphs fit in the viewport label"
+        );
     }
 }
 
