@@ -958,8 +958,10 @@ fn show_still_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect, render: &egui_
     }
     paint(ui, rect, view.has_image.then_some(view.held.unwrap_or(view.texture)));
 
-    view.copy_requested_image(render);
-    if poll_read(app, &render.device, &view) {
+    if view.has_image || !app.render.is_paused() {
+        view.copy_requested_image(render);
+    }
+    if poll_read(app, &render.device, &view) && !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Wanted) {
         ui.ctx().request_repaint();
     }
     app.render.gpu = Some(view);
@@ -1191,9 +1193,16 @@ pub(crate) fn set_paused(app: &mut TextureCraftApp, ctx: &egui::Context, paused:
             job.notify(request(app));
         }
         if let Some(view) = &app.render.gpu {
-            let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
-            status.paused = true;
-            status.settle(now);
+            let has_image = {
+                let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
+                status.paused = true;
+                status.settle(now);
+                show_image(view.has_image, status.samples)
+            };
+            // The paused callback will skip the queued save along with the trace work
+            if has_image && let Some(render) = &app.render_state {
+                view.copy_requested_image(render);
+            }
         }
     } else if let Some(paused_at) = app.render.paused_at.take() {
         let duration = (now - paused_at).max(0.0);
