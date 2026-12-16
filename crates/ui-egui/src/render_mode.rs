@@ -1090,6 +1090,20 @@ pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
         ui.label(tr("Samples"));
         ui.label(RichText::new(app.render.samples.to_string()).color(tokens.text_dim));
     });
+    if app.session.project_open {
+        let (low, high) = app.viewport_mesh_bounds.get(&app.session.mesh);
+        let size = high - low;
+        ui.add_space(6.0);
+        ui.label(tr("Model size (world units)"));
+        for (label, value) in [(n_("Width (X) {size}"), size.x), (n_("Height (Y) {size}"), size.y), (n_("Depth (Z) {size}"), size.z)] {
+            let shown = if value != 0.0 && !(0.001..1e6).contains(&value) {
+                format!("{value:.3e}")
+            } else {
+                format!("{value:.3}")
+            };
+            ui.label(RichText::new(trf(label, &[("size", &shown)])).color(tokens.text_dim));
+        }
+    }
     ui.add_space(6.0);
     ui.label(
         RichText::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings."))

@@ -142,11 +142,16 @@ pub(crate) fn show(app: &mut TextureCraftApp, child: &mut Ui, id_salt: &str, wid
         .inner;
 
     // The box shows only the mode's name: it is named for what it picks
+    let enabled = project_open && child.is_enabled();
     combo.response.widget_info(|| egui::WidgetInfo {
         current_text_value: Some(label.clone()),
-        ..egui::WidgetInfo::labeled(egui::Role::ComboBox, project_open, tr("View mode"))
+        ..egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, tr("View mode"))
     });
-    image_picker(app, &combo.response, popup_id);
+    if enabled {
+        image_picker(app, &combo.response, popup_id);
+    } else {
+        child.data_mut(|data| data.remove::<bool>(popup_id));
+    }
 }
 
 /// The popup under the combo that picks a project image to show: a query field and the images as tiles

@@ -11,6 +11,7 @@ use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMo
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
+use crate::state::Mode;
 use crate::theme::Tokens;
 use crate::unavailable;
 use crate::widgets::{combo, icon_button, section_with_reset, slider};
@@ -32,9 +33,12 @@ const ROW_INDENT: f32 = 12.0;
 
 /// The Display Settings panel body (a dock tab or rail popup)
 pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(tr("View mode"));
-        crate::viewport::view_mode_picker(app, ui, "display_view_mode", ui.available_width());
+    let rendering = app.ui.mode == Mode::Rendering;
+    viewport_only(ui, rendering, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tr("View mode"));
+            crate::viewport::view_mode_picker(app, ui, "display_view_mode", ui.available_width());
+        });
     });
 
     let mut display = app.session.doc.project.display.clone();
@@ -44,7 +48,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         1 => camera(app, ui, &mut display),
         2 => post_effects(ui, &mut display),
         3 => render_settings(app, ui, &mut display),
-        _ => visualization(app, ui, &mut display),
+        _ => viewport_only(ui, rendering, |ui| visualization(app, ui, &mut display)),
     });
 
     if display != app.session.doc.project.display {
@@ -54,6 +58,15 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     if import_hdr {
         let ctx = ui.ctx().clone();
         crate::web_files::import_environment(app, &ctx);
+    }
+}
+
+/// Keep painting preferences visible without offering edits the path tracer cannot show
+fn viewport_only(ui: &mut Ui, rendering: bool, show: impl FnOnce(&mut Ui)) {
+    if rendering {
+        ui.add_enabled_ui(false, show).response.on_disabled_hover_text(tr("The path tracer does not use this viewport setting"));
+    } else {
+        show(ui);
     }
 }
 
@@ -98,7 +111,8 @@ fn percent_slider(ui: &mut Ui, label: &str, fraction: &mut f32) {
 
 /// Environment and Shadows, greyed while a mesh map shows (it ignores lighting); true when Import HDR was picked
 fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) -> bool {
-    let mesh_map_shown = matches!(app.session.view, ViewMode::MeshMap(_));
+    let rendering = app.ui.mode == Mode::Rendering;
+    let mesh_map_shown = !rendering && matches!(app.session.view, ViewMode::MeshMap(_));
     ui.add_enabled_ui(!mesh_map_shown, |ui| {
         let mut import_hdr = false;
         sub_heading(ui, tr("Environment"));
@@ -110,7 +124,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
             });
             percent_slider(ui, tr("Environment Opacity"), &mut display.env_opacity);
             slider(ui, tr("Environment Exposure (EV)"), &mut display.env_exposure, -10.0..=10.0, 2);
-            percent_slider(ui, tr("Environment Blur"), &mut display.env_blur);
+            viewport_only(ui, rendering, |ui| percent_slider(ui, tr("Environment Blur"), &mut display.env_blur));
             slider(ui, tr("Environment Rotation"), &mut display.env_rotation, 0.0..=360.0, 0);
             combo(ui, tr("Environment Alignment"), tr(display.env_alignment.label()), |ui| {
                 for alignment in EnvAlignment::ALL {
@@ -119,6 +133,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
             });
         });
 
+        viewport_only(ui, rendering, |ui| {
         sub_heading(ui, tr("Cast shadows"));
         indented(ui, |ui| {
             ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
@@ -132,6 +147,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
                 });
                 percent_slider(ui, tr("Shadows opacity"), &mut display.shadow_opacity);
             });
+        });
         });
         import_hdr
     })
@@ -263,7 +279,9 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
 
 /// Temporal anti-aliasing and the viewport texture resolution (an app setting, not the project's)
 fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) {
-    ui.checkbox(&mut display.taa, tr("Temporal anti-aliasing (refines the 3D view while it is still)"));
+    viewport_only(ui, app.ui.mode == Mode::Rendering, |ui| {
+        ui.checkbox(&mut display.taa, tr("Temporal anti-aliasing (refines the 3D view while it is still)"));
+    });
     ui.horizontal(|ui| {
         ui.label(tr("Texture resolution"));
         for (value, label) in [(0_u8, tr("Full")), (1, tr("Half")), (2, tr("Quarter"))] {
@@ -293,6 +311,9 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySe
     });
     ui.checkbox(&mut display.solo_unlit, tr("Display solo view without lighting (unlit)"));
 }
+
+#[cfg(test)]
+mod rendering_tests;
 
 #[cfg(test)]
 mod tests {
