@@ -166,6 +166,15 @@ fn mesh_export_options_close_on_project_replacement() {
     texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
     harness.run_steps(SETTLE_FRAMES);
     assert!(!is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
+
+    harness.get_by_role_and_label(Role::CheckBox, overwrite_label).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
+    // Both actions can be drained before the windows discard the old dialog.
+    harness.state_mut().run("project.sample", serde_json::json!({})).unwrap();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
 }
 
 #[test]

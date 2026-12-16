@@ -26,7 +26,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         let pill = ui.spacing().interact_size.y + 2.0 * EXPORT_BUTTON_PADDING.y;
         let outlined = egui::Button::new(tr("Export Mesh...")).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0, tokens.button_border));
         if ui.add_enabled(project_open, outlined.corner_radius(pill / 2.0)).clicked() {
-            app.ui.windows.mesh_export_options = Some(app.session.project_id);
+            crate::mesh_export_options::open(app);
             app.ui.rail_panel = None;
         }
         if ui.add_enabled(project_open, primary_button(ui, tr("Export Textures...")).corner_radius(pill / 2.0)).clicked() {

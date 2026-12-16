@@ -258,7 +258,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.export" => app.ui.windows.export = true,
 
         // The mesh export options come first; their Export leads to the file choice
-        "file.exportMesh" => app.ui.windows.mesh_export_options = Some(app.session.project_id),
+        "file.exportMesh" => crate::mesh_export_options::open(app),
         "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         #[cfg(not(target_arch = "wasm32"))]
         "ui.projectConfig" => crate::project_config::open(app),

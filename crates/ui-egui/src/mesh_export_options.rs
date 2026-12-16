@@ -39,6 +39,16 @@ pub(crate) fn native_mesh_format(selected: Option<&str>) -> (&'static str, &'sta
     FORMATS.iter().copied().find(|(extension, _)| Some(*extension) == selected).unwrap_or(FORMATS[0])
 }
 
+/// Open options for the current project. A new dialog needs its own overwrite consent.
+pub(crate) fn open(app: &mut TextureCraftApp) {
+    let project = Some(app.session.project_id);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.ui.mesh_export_overwrite &= app.ui.windows.mesh_export_options == project;
+    }
+    app.ui.windows.mesh_export_options = project;
+}
+
 /// The prompt, while File > Export Mesh waits on it
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if app.ui.windows.mesh_export_options != Some(app.session.project_id) {
