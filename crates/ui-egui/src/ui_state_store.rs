@@ -74,7 +74,7 @@ impl UiStateStore {
             ui.get_or_insert_with(UiState::default).shared_swatches = colors;
         } else {
             self.frozen = true;
-            self.warn(crate::i18n::tr("Shared swatches could not be read. Saving is disabled for this session. Back up the palette and check access before restarting."));
+            self.warn_swatches(crate::i18n::tr("Shared swatches could not be read. Saving is disabled for this session. Back up the palette and check access before restarting."));
         }
 
         ui
@@ -158,7 +158,7 @@ impl UiStateStore {
         }
 
         if !self.save_swatches(&ui.shared_swatches, storage) {
-            self.warn(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. Settings will be retried."));
+            self.warn_swatches(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. Settings will be retried."));
             return;
         }
 
@@ -203,6 +203,15 @@ impl UiStateStore {
 
     fn warn(&mut self, detail: &str) {
         let location = self.file.as_ref().map_or_else(|| "browser/app storage".to_owned(), |file| file.display().to_string());
+        self.warn_at(&location, detail);
+    }
+
+    fn warn_swatches(&mut self, detail: &str) {
+        let location = self.file.as_ref().map_or_else(|| SWATCHES_KEY.to_owned(), |file| file.with_extension("swatches.json").display().to_string());
+        self.warn_at(&location, detail);
+    }
+
+    fn warn_at(&mut self, location: &str, detail: &str) {
         let warning = format!("UI settings ({location}): {detail}");
         if self.last_warning.as_ref() != Some(&warning) {
             log::warn!("{warning}");
@@ -270,7 +279,7 @@ fn ron_has_shelf_path(text: &str) -> bool {
 
 /// The UI state saved in `file`, if it reads
 pub fn read(file: &Path) -> Option<UiState> {
-    UiStateStore::new(Some(file.to_owned())).load(None)
+    decode_json_ui(&read_bytes(file).ok()?)
 }
 
 /// eframe's browser storage reports write failures only through logging, so verify before discarding old settings

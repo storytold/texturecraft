@@ -70,6 +70,20 @@ fn shared_swatches_survive_an_older_build_saving_the_ui_again() {
 }
 
 #[test]
+fn shared_swatches_alone_do_not_override_startup_preferences() {
+    use texturecraft_ui_egui::ui_state_store::{UiStateStore, read};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ui.json");
+    std::fs::write(file.with_extension("swatches.json"), "[[0.1,0.2,0.3]]").unwrap();
+
+    // The launcher needs to try legacy settings, while the app can still restore the palette
+    assert!(read(&file).is_none());
+    let restored = UiStateStore::new(Some(file)).load(None).unwrap();
+    assert_eq!(restored.shared_swatches, [[0.1, 0.2, 0.3]]);
+}
+
+#[test]
 fn unreadable_shared_swatches_are_preserved_and_announced() {
     use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -78,6 +92,7 @@ fn unreadable_shared_swatches_are_preserved_and_announced() {
     let mut h = app(&storage, false);
     h.run_steps(4);
     let warning = h.state().toasts.iter().find(|notice| notice.error).expect("a persistent storage warning");
+    assert!(warning.text.contains("ui.swatches.json"));
     assert_eq!(h.get_by_label(&warning.text).accesskit_node().live(), egui::accesskit::Live::Polite);
     h.state_mut().save(&mut storage);
     assert_eq!(storage.values["ui.swatches.json"], "interrupted");
