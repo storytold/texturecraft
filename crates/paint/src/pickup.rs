@@ -119,7 +119,7 @@ impl Pickup {
         }
     }
 
-    /// Convert composite clone samples into the target layer's paint values before preview and commit.
+    /// Convert composite clone samples into the target layer's paint values before preview and commit
     pub fn clone_over(&mut self, snapshot: PickupSnapshot, target: texturecraft_core::LayerId) {
         self.clone_base = CloneBase::below(snapshot, target, self).map(Box::new);
     }

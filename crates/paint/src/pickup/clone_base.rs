@@ -7,7 +7,7 @@ use texturecraft_texel::TILE;
 
 use super::{Pickup, PickupSnapshot};
 
-/// The frozen stack under a composite clone's destination, evaluated once per touched tile.
+/// The frozen stack under a composite clone's destination, evaluated once per touched tile
 #[derive(Clone, Debug)]
 pub(super) struct CloneBase {
     snapshot: PickupSnapshot,
@@ -19,6 +19,7 @@ pub(super) struct CloneBase {
 impl CloneBase {
     pub(super) fn below(mut snapshot: PickupSnapshot, target: LayerId, pickup: &Pickup) -> Option<Self> {
         let project = &mut snapshot.project;
+
         // An instance draws its source's blends at the selected row's position
         let layer = project.content_layer(target)?;
         let mut modes = BTreeMap::new();
@@ -92,6 +93,7 @@ impl CloneBase {
             BlendMode::LinearDodge => [(sample[0] - under[0]).clamp(-1.0, 1.0); 3],
             BlendMode::Multiply if under[0] > 0.0 => [(sample[0] / under[0]).min(1.0); 3],
             BlendMode::Multiply => [1.0; 3],
+
             // Undo the base normal's rotation by reversing its tangent components
             BlendMode::NormalMapDetail => rnm([1.0 - under[0], 1.0 - under[1], under[2]], sample),
             _ => sample,
