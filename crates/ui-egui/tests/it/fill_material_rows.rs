@@ -605,6 +605,21 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
 }
 
 #[test]
+fn a_moved_picker_can_scroll_to_the_end_of_a_long_palette() {
+    let (mut harness, _) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    let count = 512;
+    harness.state_mut().ui.shared_swatches = vec![[0.0; 3]; count];
+    click(&mut harness, Role::Button, "Base color");
+    let title = harness.get_by_role_and_label(Role::TitleBar, "Base color").rect();
+    let screen = harness.ctx.content_rect();
+    drag(&mut harness, title.center(), egui::pos2(title.center().x, screen.center().y));
+
+    click_below(&mut harness, Role::Button, "Add shared swatch");
+
+    assert_eq!(harness.state().ui.shared_swatches.len(), count + 1);
+}
+
+#[test]
 fn shared_swatches_follow_the_user_into_a_new_project_and_leave_the_project_palette_alone() {
     let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
     click(&mut harness, Role::Button, "Base color");

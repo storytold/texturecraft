@@ -45,7 +45,8 @@ impl PanelPick {
             }
 
             let layer = ctx.layer_id_at(*pos);
-            if ctx.read_response(crate::viewport::view_3d_id()).is_some_and(|view| view.interact_rect.contains(*pos) && layer == Some(view.layer_id)) {
+            let views = [crate::viewport::view_3d_id(), crate::viewport::view_2d_id()];
+            if views.into_iter().any(|id| ctx.read_response(id).is_some_and(|view| view.interact_rect.contains(*pos) && layer == Some(view.layer_id))) {
                 return true;
             }
 

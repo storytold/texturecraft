@@ -870,6 +870,7 @@ impl UiState {
         self.last_template = keep.last_template;
         self.shader_compile_hint_shown = keep.shader_compile_hint_shown;
         self.prefs = keep.prefs;
+        self.shared_swatches = keep.shared_swatches;
         self.nav_buttons = keep.nav_buttons;
         self.keymap = keep.keymap;
         self.tool_settings = keep.tool_settings;
@@ -1037,6 +1038,14 @@ mod tests {
         assert_eq!(ui.keymap.get("file.save").map(String::as_str), Some("F5"));
         assert!(!ui.mesh_recompute_normals, "a layout does not change the user's export setting");
         assert_eq!(ui.warp_toolbar, warp_toolbar, "loading a layout keeps the user's warp settings");
+    }
+
+    #[test]
+    fn resetting_the_ui_keeps_the_users_shared_swatches() {
+        let colors = vec![[0.2, 0.4, 0.6], [1.0, 0.5, 0.0]];
+        let mut ui = UiState { shared_swatches: colors.clone(), ..UiState::default() };
+        ui.reset_ui();
+        assert_eq!(ui.shared_swatches, colors);
     }
 
     #[test]

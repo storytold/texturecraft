@@ -42,6 +42,9 @@ const PICKER_TOP: f32 = 8.0;
 /// Air under the picker's last line, as under a card's last control
 const PICKER_BOTTOM: f32 = 10.0;
 
+/// Height outside the scrolling rows
+const PICKER_FRAME: f32 = TITLE_HEIGHT + PICKER_TOP + PICKER_BOTTOM;
+
 /// The picker's height before it was first measured, so it stays on screen beside a bar near the window's bottom
 const PICKER_HEIGHT_GUESS: f32 = 400.0;
 
@@ -199,10 +202,10 @@ impl PropertySheet<'_> {
         let panel = Rect::from_x_y_ranges(self.ui.clip_rect().left().min(self.left - SIDE_PADDING_POINTS)..=self.right + SIDE_PADDING_POINTS, screen.y_range());
         let corner = state.moved_to.unwrap_or_else(|| beside(panel, bar.rect.top(), vec2(width, height), screen));
 
-        // The title bar stays on screen, so a drag can always bring the window back
+        // Keep enough of the picker on screen to scroll the rows after a drag
         let corner = pos2(
             corner.x.clamp(screen.left(), (screen.right() - width).max(screen.left())),
-            corner.y.clamp(screen.top(), (screen.bottom() - TITLE_HEIGHT).max(screen.top())),
+            corner.y.clamp(screen.top(), (screen.bottom() - PICKER_FRAME - FIELD_MIN_HEIGHT).max(screen.top())),
         );
 
         // A press that picks from one of the picker's own lists must not close it
@@ -237,8 +240,9 @@ impl PropertySheet<'_> {
             let top = title_bar.bottom();
 
             // Keep both add buttons within reach on long palettes
-            let room = (screen.height() - TITLE_HEIGHT - PICKER_TOP - PICKER_BOTTOM).max(FIELD_MIN_HEIGHT);
-            let rows = Rect::from_min_size(pos2(corner.x, top + PICKER_TOP), vec2(width, room));
+            let rows_top = top + PICKER_TOP;
+            let room = (screen.bottom() - rows_top - PICKER_BOTTOM).max(0.0);
+            let rows = Rect::from_min_size(pos2(corner.x, rows_top), vec2(width, room));
             let scrolled = ui
                 .scope_builder(UiBuilder::new().max_rect(rows), |ui| {
                     egui::ScrollArea::vertical().id_salt(id.with("picker_scroll")).show(ui, |ui| {
@@ -268,10 +272,12 @@ impl PropertySheet<'_> {
                     resize = Some((sides, response.drag_delta()));
                 }
             }
-            (pick, face, drag.dragged().then(|| drag.drag_delta()), closed.clicked(), resize)
+            (pick, face, drawn_height, drag.dragged().then(|| drag.drag_delta()), closed.clicked(), resize)
         });
-        let (pick, face, dragged, closed, resize) = shown.inner;
-        let measured_fixed_height = face.height() - field_height;
+        let (pick, face, drawn_height, dragged, closed, resize) = shown.inner;
+
+        // Scrolling clips the window without changing the height of its controls
+        let measured_fixed_height = PICKER_FRAME + drawn_height - field_height;
         if (measured_fixed_height - fixed_height).abs() > 1.0 {
             ctx.request_repaint();
         }
@@ -284,8 +290,7 @@ impl PropertySheet<'_> {
         }
         if let Some((sides, delta)) = resize {
             // Only the field grows taller: the other rows keep their pitch
-            let rows = face.height() - field_height;
-            let most = vec2(screen.width().max(PICKER_MIN_WIDTH), (screen.height() - rows).max(FIELD_MIN_HEIGHT));
+            let most = vec2(screen.width().max(PICKER_MIN_WIDTH), (screen.height() - measured_fixed_height).max(FIELD_MIN_HEIGHT));
             let (moved, size) = resized(corner, vec2(width, field_height), sides, delta, most);
 
             // A resized window stays where it was put instead of following the panel
