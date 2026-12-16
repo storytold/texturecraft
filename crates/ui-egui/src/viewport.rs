@@ -321,7 +321,7 @@ const UV_TILE_OUTLINE_ALPHA: u8 = 40;
 /// Width of the UV tile outlines, in points
 const UV_TILE_OUTLINE_WIDTH: f32 = 1.0;
 
-/// The texture set label in the 2D view's bottom-left corner: its inset from the corner and its text size, in points
+/// Insets and text size for the view's lower-left labels, in points
 const SET_NAME_INSET: egui::Vec2 = vec2(10.0, 10.0);
 const SET_NAME_TEXT_SIZE: f32 = 11.0;
 
@@ -787,6 +787,56 @@ fn mask_view_badge(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
         egui::FontId::proportional(MASK_BADGE_TEXT_SIZE),
         tk.viewport_accent,
     );
+}
+
+/// Identify the destination independently of the view mode. A mask-only preview already
+/// names its layer, and the quick mask temporarily replaces the selected target.
+fn edit_label(app: &TextureCraftApp) -> Option<String> {
+    let session = &app.session;
+    if app.ui.mode != crate::state::Mode::Painting || session.quick_mask.editing {
+        return None;
+    }
+
+    let id = session.selected_layer()?;
+    let layer = session.doc.project.layers.get(&id)?;
+    if session.tool.tool == Tool::GeometryMask {
+        return Some(trf("Geometry mask: {layer}", &[("layer", &layer.name)]));
+    }
+    if !session.paints_mask() || mask_view_layer(app) == Some(id) {
+        return None;
+    }
+
+    Some(trf("Mask: {layer}", &[("layer", &layer.name)]))
+}
+
+/// Draw after the renderer, leaving the axis corner free even on a narrow split view.
+fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: Option<&str>, uv: bool) {
+    let mut area = response.rect.shrink2(SET_NAME_INSET);
+    if uv {
+        area.max.x = response.rect.right() - 2.0 * UV_GIZMO_INSET;
+    } else if app.ui.prefs.show_world_axes {
+        area.min.x = response.rect.left() + MASK_BADGE_RAISE;
+    }
+    if !area.is_positive() {
+        return;
+    }
+
+    let tokens = Tokens::get(ui.ctx());
+    let painter = ui.painter_at(area);
+    let edit = edit_label(app);
+    let mut bottom = area.bottom();
+    for (id, label, color) in [("target", edit.as_deref(), tokens.viewport_accent), ("set", set, tokens.viewport_text)] {
+        let Some(label) = label else { continue };
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(SET_NAME_TEXT_SIZE), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
+        let galley = painter.layout_job(job);
+        let at = pos2(area.left(), bottom - galley.size().y);
+        let bounds = Rect::from_min_size(at, galley.size());
+        painter.galley(at, galley, color);
+        let notice = ui.interact(bounds, response.id.with(id), Sense::empty());
+        notice.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+        bottom = at.y - ui.spacing().item_spacing.y;
+    }
 }
 
 /// The screen directions of the U axis (right) and the V axis (up) in a 2D view turned `rotation` radians counter-clockwise
@@ -1379,6 +1429,13 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         axis_gizmo(ui, rect, app, None);
     }
 
+    if app.ui.mode == crate::state::Mode::Painting {
+        let hovered = response.hover_pos()
+            .and_then(|pos| app.session.texture_set_at(local(pos), app.session.viewport))
+            .and_then(|index| app.session.doc.project.texture_sets.get(index))
+            .map(|set| set.name.as_str());
+        view_labels(app, ui, &response, hovered, false);
+    }
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Scene);
 }
 
@@ -2700,10 +2757,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     mask_view_badge(app, ui, rect);
     axis_gizmo(ui, rect, app, Some(app.ui.uv_rotation));
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Uv);
-    if let Some(label) = hover_label(&app.session, app.ui.uv_tile_info, view_map, response.hover_pos()) {
-        let label_position = rect.left_bottom() + vec2(SET_NAME_INSET.x, -SET_NAME_INSET.y);
-        ui.painter().text(label_position, egui::Align2::LEFT_BOTTOM, label, egui::FontId::proportional(SET_NAME_TEXT_SIZE), tokens.viewport_text);
-    }
+    let label = hover_label(&app.session, app.ui.uv_tile_info, view_map, response.hover_pos());
+    view_labels(app, ui, &response, label.as_deref(), true);
 }
 
 /// The label in the 2D view's bottom-left corner: the texture set and, in a UV tile set with tile info on, the tile under the cursor ("<set> - <tile>").
@@ -2711,6 +2766,9 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 fn hover_label(session: &Session, tile_info: bool, view_map: crate::uv_view_map::UvViewMap, hover: Option<Pos2>) -> Option<String> {
     let set = session.doc.project.texture_sets.get(session.ts())?;
     let tile = set.tile_grid().and_then(|grid| crate::uv_tile_grid::tile_under(view_map, set, grid, hover?));
+    if tile_info && let Some(tile) = tile.filter(|t| set.tile_resolutions.contains_key(t)) {
+        return Some(format!("{} - {}", set.name, crate::uv_tile_grid::tile_label(set, tile)));
+    }
     hover_label_text(&set.name, set.tile_grid().is_some(), tile_info, tile)
 }
 

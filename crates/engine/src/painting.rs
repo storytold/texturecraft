@@ -112,7 +112,7 @@ impl Session {
 
     /// Whether the stroke the selection starts paints a mask (the layer's mask, or a paint or
     /// filter sublayer inside it).
-    fn paints_mask(&self) -> bool {
+    pub fn paints_mask(&self) -> bool {
         match self.target {
             StackTarget::Content => false,
             StackTarget::Mask => true,

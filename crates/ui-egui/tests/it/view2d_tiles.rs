@@ -32,6 +32,26 @@ fn tiled_app() -> Harness<'static, TextureCraftApp> {
 }
 
 #[test]
+fn the_tile_label_includes_only_an_explicit_resolution_and_hides_with_tile_info() {
+    let mut h = tiled_app();
+    let session = &mut h.state_mut().session;
+    texturecraft_engine::execute(session, "textureSet.tile.resolution", &serde_json::json!({"tile": 1002, "resolution": 256})).unwrap();
+    let name = session.doc.project.texture_sets[0].name.clone();
+    let rect = h.ctx.read_response(texturecraft_ui_egui::viewport::view_2d_id()).unwrap().rect;
+    let label = format!("{name} - 1002 (256 × 256)");
+    h.hover_at(rect.center() + egui::vec2(rect.height() * 0.1, 0.0));
+    h.run_steps(2);
+    assert!(h.query_by_label(&label).is_some());
+    assert!(h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "1002 (256 × 256)")));
+    h.hover_at(rect.center() - egui::vec2(rect.height() * 0.1, 0.0));
+    h.run_steps(2);
+    assert!(h.query_by_label(&format!("{name} - 1001")).is_some());
+    h.state_mut().ui.uv_tile_info = false;
+    h.run_steps(2);
+    assert!(h.query_by_label(&format!("{name} - 1001")).is_none());
+}
+
+#[test]
 fn the_tile_info_button_exists_only_in_uv_tile_projects_and_toggles_the_numbers() {
     let plain = app_with(texturecraft_engine::sample_session(256, 64).unwrap());
     assert!(plain.query_by_label(BUTTON).is_none(), "no UV tiles, no button");

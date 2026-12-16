@@ -108,16 +108,24 @@ pub(crate) fn draw(painter: &Painter, map: UvViewMap, set: &TextureSet, grid: Ti
             let scale = if painted { set.tile_scale(udim) } else { 1.0 };
             let corner = map.to_screen(block_x as f32 / columns, (block_y as f32 + scale) / rows);
             if view.contains(corner) {
-                number_box(painter, corner, udim, painted, text);
+                number_box(painter, corner, tile_label(set, udim), painted, text);
             }
         }
     }
 }
 
-/// `udim` in a small box whose lower-left corner is `inset` from the tile's lower-left corner at `corner`
-fn number_box(painter: &Painter, corner: egui::Pos2, udim: u32, painted: bool, text: Color32) {
+/// Only tiles with their own resolution need a size beside the number.
+pub(crate) fn tile_label(set: &TextureSet, udim: u32) -> String {
+    match set.tile_resolutions.get(&udim) {
+        Some(size) => format!("{udim} ({size} × {size})"),
+        None => udim.to_string(),
+    }
+}
+
+/// A tile label inset from the tile's lower-left corner
+fn number_box(painter: &Painter, corner: egui::Pos2, label: String, painted: bool, text: Color32) {
     let color = if painted { text } else { text.gamma_multiply(EMPTY_NUMBER_STRENGTH) };
-    let galley = painter.layout_no_wrap(udim.to_string(), egui::FontId::proportional(NUMBER_TEXT_SIZE), color);
+    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(NUMBER_TEXT_SIZE), color);
     let box_size = galley.size() + NUMBER_PADDING * 2.0;
     let rect = Rect::from_min_size(pos2(corner.x + NUMBER_INSET, corner.y - NUMBER_INSET - box_size.y), box_size);
     painter.rect_filled(rect, 2.0, Color32::from_black_alpha(if painted { NUMBER_BOX_ALPHA } else { EMPTY_NUMBER_BOX_ALPHA }));

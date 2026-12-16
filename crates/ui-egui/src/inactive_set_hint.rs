@@ -24,6 +24,14 @@ pub fn inactive_set_under(session: &Session, screen: Vec2) -> Option<String> {
 /// Show the toast for a stroke that starts at viewport pixel `screen` (call once, when the stroke begins). Returns whether it did.
 pub fn hint_on_stroke_start(app: &mut TextureCraftApp, screen: Vec2) -> bool {
     let Some(name) = inactive_set_under(&app.session, screen) else { return false };
-    app.toast(trf("Texture set '{name}' is not active for painting. Select it in the Texture Sets list.", &[("name", &name)]), false);
+    let message = match app.bindings.mouse_hint(crate::keymap::Mouse::TextureSet) {
+        Some(shortcut) => trf(
+            "Texture set '{name}' is not active for painting. Use {shortcut} over the model or select it in the Texture Sets list.",
+            &[("name", &name), ("shortcut", &shortcut)],
+        ),
+        None => trf("Texture set '{name}' is not active for painting. Select it in the Texture Sets list.", &[("name", &name)]),
+    };
+    app.toast(message, false);
+    app.announce_latest_toast();
     true
 }

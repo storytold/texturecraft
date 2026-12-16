@@ -58,7 +58,9 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: Pos2, by: egui::Vec2) 
 /// The text of the toast that says the sample project's second set is not active
 fn hint_text(harness: &Harness<'_, TextureCraftApp>) -> String {
     let name = &harness.state().session.doc.project.texture_sets[1].name;
-    format!("Texture set '{name}' is not active for painting. Select it in the Texture Sets list.")
+    let (shortcut, _) = texturecraft_ui_egui::keymap::fixed_gestures().into_iter()
+        .find(|(_, action)| action == "Select the texture set under the cursor").unwrap();
+    format!("Texture set '{name}' is not active for painting. Use {shortcut} over the model or select it in the Texture Sets list.")
 }
 
 /// How many toasts say that the sample project's second set is not active
@@ -111,4 +113,72 @@ fn the_color_picker_shows_no_hint_on_another_set() {
     drag(&mut harness, base, vec2(24.0, 0.0));
 
     assert_eq!(hint_count(&harness), 0, "the color picker reads any set, so it needs no hint");
+}
+
+#[test]
+fn the_inactive_set_hint_tracks_the_configured_gesture_and_an_unbound_action() {
+    let mut h = sample_app();
+    let base = point_over(&h, 1);
+    let name = h.state().session.doc.project.texture_sets[1].name.clone();
+    for (binding, instruction) in [("F8+RMB", "Use F8 + RMB over the model or select"), ("", "Select")] {
+        h.state_mut().ui.keymap.insert("mouse.textureSet".into(), binding.into());
+        h.run_steps(2);
+        drag(&mut h, base, vec2(16.0, 0.0));
+        let expected = format!("Texture set '{name}' is not active for painting. {instruction} it in the Texture Sets list.");
+        assert_eq!(h.state().toasts.last().unwrap().text, expected);
+    }
+}
+
+fn label_in(h: &Harness<'_, TextureCraftApp>, rect: egui::Rect, label: &str) -> Option<egui::Rect> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    h.get_all_by_label(label).map(|node| node.rect()).find(|bounds| rect.contains(bounds.center()))
+}
+
+#[test]
+fn both_views_identify_the_mask_target_without_covering_the_axes() {
+    use texturecraft_engine::{StackTarget, execute};
+    use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
+    let mut h = sample_app();
+    h.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Split;
+    h.state_mut().ui.prefs.show_world_axes = true;
+    let session = &mut h.state_mut().session;
+    execute(session, "mask.add.black", &serde_json::Value::Null).unwrap();
+    let id = session.selected_layer().unwrap();
+    let name = session.doc.project.layers[&id].name.clone();
+    session.target = StackTarget::Mask;
+    h.run_steps(3);
+
+    let scene = h.ctx.read_response(view_3d_id()).unwrap().rect;
+    let uv = h.ctx.read_response(view_2d_id()).unwrap().rect;
+    for (tool, target) in [(Tool::Paint, "Mask"), (Tool::GeometryMask, "Geometry mask")] {
+        h.state_mut().session.tool.tool = tool;
+        h.run_steps(1);
+        let label = format!("{target}: {name}");
+        let left = label_in(&h, scene, &label).expect("3D target");
+        let right = label_in(&h, uv, &label).expect("2D target");
+        assert!(left.left() > scene.left() + 55.0);
+        assert!(right.right() < uv.right() - 55.0);
+    }
+    h.state_mut().session.tool.tool = Tool::Paint;
+    h.state_mut().session.target = StackTarget::Content;
+    h.run_steps(1);
+    for rect in [scene, uv] {
+        assert!(label_in(&h, rect, &format!("Mask: {name}")).is_none());
+        assert!(label_in(&h, rect, &format!("Geometry mask: {name}")).is_none());
+    }
+}
+
+#[test]
+fn the_scene_label_follows_the_pointer_without_switching_the_active_set() {
+    let mut h = sample_app();
+    for set in [1, 0] {
+        let point = point_over(&h, set);
+        h.hover_at(point);
+        h.run_steps(1);
+        let scene = h.state().viewport_rect;
+        let sets = &h.state().session.doc.project.texture_sets;
+        assert!(label_in(&h, scene, &sets[set].name).is_some());
+        assert!(label_in(&h, scene, &sets[1 - set].name).is_none());
+        assert_eq!(h.state().session.ts(), 0);
+    }
 }
