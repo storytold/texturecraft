@@ -86,11 +86,7 @@ impl UserPresets {
     }
 
     fn browser_tile_id(preset: &ExportPreset) -> Option<u64> {
-        if preset.maps.iter().any(|map| map.file.contains("$uvTileName")) {
-            Self::browser_id(preset)
-        } else {
-            None
-        }
+        if preset.maps.iter().any(|map| map.file.contains("$uvTileName")) { Self::browser_id(preset) } else { None }
     }
 
     pub fn browser_id(preset: &ExportPreset) -> Option<u64> {
