@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{ExportedFile, check_export_file_name, claim_path, create_export_folders};
+use super::{ExportedFile, check_export_file_name, claim_path, create_export_folders, is_direction_control, is_windows_device_name};
 use crate::content_print::ContentPrint;
 use crate::{BATCH_LOCK, BatchRoot, FormatError, Result, StagedFile, create_temp_with_mode, publish_staged};
 
@@ -25,6 +25,11 @@ impl StagedExport {
     /// Stage into `dir`, which is created if missing
     pub fn new(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
+        Self::existing(dir)
+    }
+
+    /// Stage into a directory the caller selected, without creating it.
+    pub fn existing(dir: &Path) -> Result<Self> {
         let root = cap_std::fs::Dir::open_ambient_dir(dir, cap_std::ambient_authority())?;
 
         Ok(Self::in_dir(root, dir))
@@ -39,9 +44,26 @@ impl StagedExport {
     /// no other staged file uses as a folder (or the other way round)
     pub fn stage(&mut self, file: &ExportedFile) -> Result<()> {
         check_export_file_name(&file.name)?;
-        claim_path(&mut self.files, &mut self.folders, &file.name)?;
+        self.stage_bytes(&file.name, &file.bytes)
+    }
 
-        let target = PathBuf::from(&file.name);
+    /// Stage a user's chosen file name in this directory, with no folder components.
+    pub fn stage_file(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        let invalid_windows_name = cfg!(windows)
+            && (name.contains(['<', '>', ':', '"', '|', '?', '*']) || name.ends_with(['.', ' ']) || is_windows_device_name(name));
+        if invalid_windows_name
+            || name.chars().any(|c| c.is_control() || is_direction_control(c))
+            || Path::new(name).file_name().and_then(|name| name.to_str()) != Some(name)
+        {
+            return Err(FormatError::Invalid(format!("\"{name}\" is not a file name")));
+        }
+
+        self.stage_bytes(name, bytes)
+    }
+
+    fn stage_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        claim_path(&mut self.files, &mut self.folders, name)?;
+        let target = PathBuf::from(name);
         let root = BatchRoot::Dir(&self.root);
         if root.is_dir(&target) {
             return Err(FormatError::Io(std::io::Error::other(format!("{} is a directory", target.display()))));
@@ -50,14 +72,14 @@ impl StagedExport {
         self.reserved.insert(target.clone());
         let (temporary_path, mut handle) = create_temp_with_mode(root, &target, &self.reserved, None)?;
         self.reserved.insert(temporary_path.clone());
-        let write_result = handle.write_and_sync(&file.bytes);
+        let write_result = handle.write_and_sync(bytes);
         drop(handle);
         if let Err(error) = write_result {
             let _ = root.remove_file(&temporary_path);
             return Err(error.into());
         }
 
-        self.staged.push((temporary_path, target, ContentPrint::of(&file.bytes)));
+        self.staged.push((temporary_path, target, ContentPrint::of(bytes)));
 
         Ok(())
     }
@@ -86,5 +108,32 @@ impl Drop for StagedExport {
         for (temporary_path, _, _) in &self.staged {
             let _ = root.remove_file(temporary_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StagedExport;
+
+    #[test]
+    fn a_user_named_file_stays_at_the_selected_directory_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let mut export = StagedExport::existing(dir.path()).unwrap();
+
+        for invalid in ["nested/mask.tif", "hidden\nname.tif", ".", ".."] {
+            assert!(export.stage_file(invalid, b"rejected").is_err(), "{invalid:?}");
+        }
+        #[cfg(windows)]
+        for invalid in ["NUL.tif", "CONOUT$.tif", "mask:stream.tif", "nested\\mask.tif"] {
+            assert!(export.stage_file(invalid, b"rejected").is_err(), "{invalid:?}");
+        }
+        export.stage_file("chosen mask.tif", b"chosen").unwrap();
+
+        assert_eq!(export.publish().unwrap(), [dir.path().join("chosen mask.tif")]);
+        assert_eq!(std::fs::read(dir.path().join("chosen mask.tif")).unwrap(), b"chosen");
+        assert_eq!(std::fs::read_dir(&nested).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

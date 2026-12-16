@@ -724,7 +724,16 @@ fn sanitize_stem(s: &str, limit: usize, keep: impl Fn(char) -> bool) -> String {
         out = "texture".into();
     }
 
-    let device = out.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    if is_windows_device_name(&out) {
+        out.insert(0, '_');
+    }
+
+    cut_to(&mut out, limit);
+    out
+}
+
+fn is_windows_device_name(name: &str) -> bool {
+    let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let port = device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"));
 
     // Windows also reserves the ports numbered with superscript digits
@@ -732,12 +741,7 @@ fn sanitize_stem(s: &str, limit: usize, keep: impl Fn(char) -> bool) -> String {
         let mut digits = number.chars();
         digits.next().is_some_and(|digit| digit.is_ascii_digit() || matches!(digit, '¹' | '²' | '³')) && digits.next().is_none()
     });
-    if matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered_port {
-        out.insert(0, '_');
-    }
-
-    cut_to(&mut out, limit);
-    out
+    matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered_port
 }
 
 /// Leave room for the set's name, a set index if shortened, and the eventual tile suffix.
@@ -1707,6 +1711,23 @@ fn rec709_luminance(red: f32, green: f32, blue: f32) -> f32 {
     const WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
     let [red_weight, green_weight, blue_weight] = WEIGHTS;
     red_weight * red + green_weight * green + blue_weight * blue
+}
+
+/// Write linear mask samples at the bitmap's size, with no colour transfer or padding.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn encode_mask(size: (u32, u32), values: Vec<f32>, format: FileFormat) -> Result<Vec<u8>> {
+    if values.is_empty() || usize::try_from(u64::from(size.0) * u64::from(size.1)).ok() != Some(values.len()) {
+        return Err(FormatError::Invalid("mask sample count does not match its dimensions".into()));
+    }
+
+    match format {
+        FileFormat::Png => crate::gray16_png(size.0, size.1, values.into_iter()),
+        FileFormat::Psd => layered_psd::write_mask(size, values),
+        _ => {
+            let encoding = Encoding { format, depth: format.depth(16), dither: false };
+            encode(encoding, size, 1, values, &[false], None, &mut Vec::new())
+        }
+    }
 }
 
 /// Encode a linear image as L, LA, RGB or RGBA at the requested width and height.

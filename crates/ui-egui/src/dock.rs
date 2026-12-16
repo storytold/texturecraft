@@ -8,6 +8,8 @@ use texturecraft_engine::compose::ThumbTarget;
 use texturecraft_engine::core::{
     BakedMap, BlendMode, Channel, ChannelBlend, Effect, EffectKind, Layer, LayerId, LayerKind, LinkParam, Project, Projection, Sampling, Source,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use texturecraft_engine::formats::FileFormat;
 use texturecraft_engine::texel::linear_to_srgb;
 use texturecraft_engine::{CloneFrom, StackTarget, Tool};
 
@@ -1228,16 +1230,17 @@ fn geometry_mask_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer) {
     });
 }
 
-/// Ask for a file and write `layer`'s evaluated mask there as a 16-bit grayscale PNG (one file per
-/// UV tile for a tiled set).
+/// Ask for a file and write `layer`'s evaluated mask there, one file per tile for a tiled set.
 #[cfg(not(target_arch = "wasm32"))]
-fn export_mask_file(app: &mut TextureCraftApp, layer: &Layer) {
+fn export_mask_file(app: &mut TextureCraftApp, layer: &Layer, format: FileFormat) {
     use crate::file_dialogs::{Bound, FileDialog};
     let lid = layer.id.0;
-    let name = format!("{}_mask.png", texturecraft_engine::formats::export::sanitize_file_stem(&layer.name));
-    app.ask_file(FileDialog::save().filter(tr("PNG image"), &["png"]).file_name(name), Bound::Project, move |app, paths| {
+    let extension = format.extension();
+    let name = format!("{}_mask.{extension}", texturecraft_engine::formats::export::sanitize_file_stem(&layer.name));
+    let dialog = FileDialog::save().filter(format.name().to_ascii_uppercase(), &[extension]).file_name(name);
+    app.ask_file(dialog, Bound::Project, move |app, paths| {
         let Some(path) = paths.first() else { return };
-        let Some(done) = app.run("mask.export", json!({"layer": lid, "path": path.display().to_string()})) else { return };
+        let Some(done) = app.run("mask.export", json!({"layer": lid, "path": path.display().to_string(), "format": extension})) else { return };
         let files = done.get("files").and_then(Value::as_array).map(|files| files.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
         app.toast(trf("Saved {path}", &[("path", &files.unwrap_or_default())]), false);
     });
@@ -1474,8 +1477,17 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
         ui.close();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if ui.add_enabled(mask_on, egui::Button::new(tr("Export mask to file..."))).clicked() {
-        export_mask_file(app, layer);
+    if let Some(format) = ui
+        .add_enabled_ui(mask_on, |ui| {
+            ui.menu_button(tr("Export mask to file..."), |ui| {
+                FileFormat::ALL.into_iter().find(|format| ui.button(format.name().to_ascii_uppercase()).clicked())
+            })
+            .inner
+            .flatten()
+        })
+        .inner
+    {
+        export_mask_file(app, layer, format);
         ui.close();
     }
 

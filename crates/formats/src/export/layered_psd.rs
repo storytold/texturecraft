@@ -96,14 +96,28 @@ pub(super) fn render_psd(renderer: &MapRenderer, planned: PlannedFile, size: (u3
         warnings.push(format!("PSD export does not embed a colour space; the colours are in {}", space.name()));
     }
 
-    let composite = merged_image(size, bit_depth, &pixels)?;
+    let bytes = encode_layers(&name, size, bit_depth, pixels)?;
+    Ok(ExportedFile { name, bytes, width: size.0, height: size.1, warnings })
+}
 
+/// Store the mask and its merged preview as the same opaque gray image.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn write_mask(size: (u32, u32), values: Vec<f32>) -> Result<Vec<u8>> {
+    let depth = 16;
+    check_psd_size([size], 0, depth)?;
+    let encoding = Encoding { format: FileFormat::Psd, depth, dither: false };
+    let pixels = rgba_pixel_data(values, 1, &[false], size.0, encoding)?;
+    encode_layers("mask", size, depth, vec![("Mask", size, pixels)])
+}
+
+fn encode_layers(name: &str, size: (u32, u32), bit_depth: u8, pixels: Vec<(&str, (u32, u32), PixelData)>) -> Result<Vec<u8>> {
+    let composite = merged_image(size, bit_depth, &pixels)?;
     let bytes = write_layers(size, bit_depth, pixels, composite).map_err(|error| FormatError::Invalid(format!("psd encoding failed: {error}")))?;
     if bytes.len() as u64 >= PSD_MAX_FILE_BYTES {
         return Err(FormatError::Invalid(format!("\"{name}\" would reach the 2 GiB PSD file limit; use a smaller export size or fewer PSD maps")));
     }
 
-    Ok(ExportedFile { name, bytes, width: size.0, height: size.1, warnings })
+    Ok(bytes)
 }
 
 /// The merged image of `layers` (bottom first, as the file stores them), one row at a time
