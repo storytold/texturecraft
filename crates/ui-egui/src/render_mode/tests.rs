@@ -443,6 +443,84 @@ fn a_scaled_gpu_resize_keeps_the_accepted_save_at_its_original_size() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn replacing_a_project_cancels_the_old_render_before_a_resize() {
+    let Some(mut app) = gpu_app() else { return };
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let context = egui::Context::default();
+    crate::framework::install_headless(&context);
+    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+    let draw = |app: &mut crate::TextureCraftApp, time| {
+        context
+            .run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                super::show(app, ui, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0)));
+            })
+            .drop_without_applying_deltas();
+    };
+    draw(&mut app, 0.0);
+    context.set_zoom_factor(2.0);
+    for time in [0.01, 0.02] {
+        let view = app.render.gpu.as_ref().unwrap();
+        view.status.lock().unwrap().samples = 1;
+        *view.read.lock().unwrap() = super::Read::Wanted;
+        let mut next = session();
+        next.doc.project.name = format!("New {time}");
+        app.session.switch_to(next);
+        draw(&mut app, time);
+        assert!(matches!(*app.render.gpu.as_ref().unwrap().read.lock().unwrap(), super::Read::Idle));
+        let message = super::tr("Saving the render was cancelled. Retry when the new render is ready.");
+        assert!(app.toasts.iter().any(|toast| toast.error && toast.text == message));
+        app.toasts.clear();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_oversized_cpu_fallback_keeps_one_save_when_the_gpu_resumes() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    let Some(mut app) = gpu_app() else { return };
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let render = app.render_state.clone().unwrap();
+    let context = egui::Context::default();
+    crate::framework::install_headless(&context);
+    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let view = app.render.gpu.as_ref().unwrap();
+    view.status.lock().unwrap().samples = 1;
+    let original = view.size;
+    let slot = view.read.clone();
+    *slot.lock().unwrap() = super::Read::Wanted;
+
+    // A thin frame exceeds only the side limit
+    let width = render.device.limits().max_texture_dimension_2d + 1;
+    context
+        .run_ui(egui::RawInput { time: Some(0.5), ..Default::default() }, |ui| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, 16.0));
+            super::show(&mut app, ui, rect);
+        })
+        .drop_without_applying_deltas();
+    assert!(app.render.gpu.is_none());
+    assert_eq!(app.render.job.as_ref().unwrap().key, super::key(&app, &scene_key(&app.session, true), (width, 16)));
+    assert!(matches!(*slot.lock().unwrap(), super::Read::Mapping(_)));
+
+    // Resume GPU sampling without polling the detached copy into a file dialog
+    draw_gpu(&mut app, &context, 0.6).drop_without_applying_deltas();
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples = 1;
+    draw_gpu(&mut app, &context, 0.7).drop_without_applying_deltas();
+    assert!(app.render.samples > 0 && app.render.job.is_none());
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_ui_state(|ui, app| super::overlay(app, ui, ui.max_rect(), true), app);
+    assert!(harness.get_by_label("Save render...").accesskit_node().is_disabled());
+
+    let super::Read::Mapping(copy) = std::mem::take(&mut *slot.lock().unwrap()) else { panic!("lost the pending save") };
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    let (width, height, _) = copy.take().flatten().unwrap();
+    assert_eq!((width, height), original);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn a_gpu_fallback_reports_a_cancelled_save() {
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 

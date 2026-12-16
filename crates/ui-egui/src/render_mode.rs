@@ -323,6 +323,9 @@ type Geometry = (String, Arc<Mesh>, Arc<Bvh>);
 /// Rendering mode state kept by the app.
 #[derive(Default)]
 pub struct RenderView {
+    project_id: Option<u64>,
+    /// An accepted GPU save can outlive its view while an oversized frame renders on the CPU.
+    finishing: Option<Arc<Mutex<Read>>>,
     job: Option<Job>,
     gpu: Option<GpuView>,
     /// A refusal with no scene key applies only to the current size. Recheck it on each frame.
@@ -604,10 +607,26 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
 
 /// Draw Rendering mode over the 3D view in `rect` (navigation is handled by the 3D view).
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
+    // A replacement session can keep Rendering open, but its name and pixels belong together
+    if app.render.project_id.is_some_and(|id| id != app.session.project_id) {
+        stop(app);
+    }
+    app.render.project_id = Some(app.session.project_id);
+
     let on_gpu = !app.ui.render.cpu && show_gpu(app, ui, rect);
     if !on_gpu {
         drop_gpu(app);
         show_cpu(app, ui, rect);
+    }
+    if let Some(read) = app.render.finishing.take() {
+        if let Some(render) = app.render_state.clone() {
+            if poll_read(app, &render.device, &read) {
+                app.render.finishing = Some(read);
+                ui.ctx().request_repaint();
+            }
+        } else {
+            cancelled_save(app);
+        }
     }
     overlay(app, ui, rect, on_gpu);
 }
@@ -798,7 +817,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         // No more samples are traced, but "Save render..." still reads the retained image back
         if let Some(view) = app.render.gpu.take() {
             view.copy_requested(&render_state, view.shown_texture());
-            if poll_read(app, &render_state.device, &view) {
+            if poll_read(app, &render_state.device, &view.read) {
                 ui.ctx().request_repaint();
             }
             app.render.gpu = Some(view);
@@ -827,6 +846,13 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     // A scaled viewport can exceed the device limit even for a supported scene.
     // Keep an existing CPU job until the requested size fits again.
     if let Err(error) = GpuTracer::check_render_size(&render_state.device.limits(), size.0, size.1) {
+        // Submit once before freeing the GPU output, then poll even if the next frame fits again
+        if let Some(view) = app.render.gpu.as_mut() {
+            view.copy_requested(&render_state, &view.out);
+            if !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle) {
+                app.render.finishing = Some(std::mem::take(&mut view.read));
+            }
+        }
         app.render.gpu_error = Some((None, error));
         return false;
     }
@@ -966,7 +992,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     }
 
     app.render.samples = samples;
-    if poll_read(app, &render_state.device, &view) {
+    if poll_read(app, &render_state.device, &view.read) {
         ctx.request_repaint();
     }
 
@@ -1006,8 +1032,8 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
 /// Advance "Save render..." on the GPU: map the copy once its frame was submitted, then save.
 /// True while it is pending.
-fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, g: &GpuView) -> bool {
-    let mut read = g.read.lock().unwrap_or_else(PoisonError::into_inner);
+fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, slot: &Mutex<Read>) -> bool {
+    let mut read = slot.lock().unwrap_or_else(PoisonError::into_inner);
     let pixels = match std::mem::take(&mut *read) {
         Read::Copied(r) => {
             r.map();
@@ -1176,12 +1202,16 @@ impl CallbackTrait for TraceCallback {
     fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &CallbackResources) {}
 }
 
+fn cancelled_save(app: &mut TextureCraftApp) {
+    app.toast(tr("Saving the render was cancelled. Retry when the new render is ready."), true);
+    app.announce_latest_toast();
+}
+
 /// Free the GPU render (its texture and the tracer's scene memory; the pipelines stay).
 fn drop_gpu(app: &mut TextureCraftApp) {
     let Some(view) = app.render.gpu.take() else { return };
     if !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle) {
-        app.toast(tr("Saving the render was cancelled. Retry when the new render is ready."), true);
-        app.announce_latest_toast();
+        cancelled_save(app);
     }
     if let Some(render_state) = &app.render_state {
         let mut renderer = render_state.renderer.write();
@@ -1277,7 +1307,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         let cpu_ready = cpu_error.is_none() && app.render.shown.is_some() && app.render.shown_effects == Some(effects);
         ui.horizontal(|ui| {
             let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
-            let ready = if on_gpu { app.render.samples > 0 && !saving } else { cpu_ready };
+            let ready = app.render.finishing.is_none() && if on_gpu { app.render.samples > 0 && !saving } else { cpu_ready };
             if ui.add_enabled(ready, egui::Button::new(tr("Save render..."))).clicked() {
                 match app.render.gpu.as_ref().filter(|_| on_gpu) {
                     Some(g) => *g.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted,
@@ -1337,7 +1367,7 @@ impl RenderView {
     }
 
     pub fn is_active(&self) -> bool {
-        self.job.is_some() || self.gpu.is_some() || self.texture.is_some() || self.cpu_error.is_some()
+        self.job.is_some() || self.gpu.is_some() || self.finishing.is_some() || self.texture.is_some() || self.cpu_error.is_some()
     }
 }
 
@@ -1364,5 +1394,8 @@ pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Stop rendering (leaving Rendering mode frees the worker, the GPU memory and the image).
 pub fn stop(app: &mut TextureCraftApp) {
     drop_gpu(app);
+    if app.render.finishing.is_some() {
+        cancelled_save(app);
+    }
     app.render = RenderView::default();
 }
