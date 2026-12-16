@@ -312,6 +312,56 @@ fn composite_clone_holds_the_destination_blend_until_release() {
 }
 
 #[test]
+fn composite_clone_uses_the_inner_folder_background_before_applying_opacity() {
+    for linked in [false, true] {
+        let mut s = clone_session(0.0);
+        add(&mut s, "layer.add.group", Value::Null);
+        execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();
+        add(&mut s, "layer.add.fill", json!({"color":[0.2,0.2,0.2]}));
+        let paint = add(&mut s, "layer.add.paint", Value::Null);
+        execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+        if linked {
+            add(&mut s, "layer.instance", json!({"layer":paint.0}));
+        }
+
+        s.tool.enabled = [Channel::BaseColor].into_iter().collect();
+        s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+        paint_and_prepare_clone(&mut s, 0.0);
+        assert_clone_sample(&mut s, Channel::BaseColor);
+    }
+}
+
+#[test]
+fn composite_clone_uses_passthrough_height_for_the_color_mask() {
+    let mut s = clone_session(0.25);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"height","mode":"Normal"})).unwrap();
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"target":"mask","value":0.5})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    execute(&mut s, "layer.set", &json!({"heightMask":{"enabled":true}})).unwrap();
+    s.tool.enabled.insert(Channel::BaseColor);
+    s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+
+    paint_and_prepare_clone(&mut s, 0.25);
+    assert_clone_sample(&mut s, Channel::BaseColor);
+}
+
+#[test]
+fn composite_clone_limits_the_paint_after_reversing_an_add_effect() {
+    let mut s = clone_session(0.0);
+    add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"height","opacity":0.5})).unwrap();
+    s.tool.values.insert(Channel::Height, [0.75; 3]);
+    execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5],[0.75,0.5]]})).unwrap();
+    let effect = execute(&mut s, "effect.add.paint", &json!({"target":"content"})).unwrap()["effect"].clone();
+    execute(&mut s, "effect.set", &json!({"effect":effect,"channel":"height","blend":"Add"})).unwrap();
+
+    paint_and_prepare_clone(&mut s, 0.5);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
+#[test]
 fn composite_clone_bounds_nested_instances_before_painting() {
     use texturecraft_engine::core::{Layer, LayerKind};
 
@@ -325,7 +375,7 @@ fn composite_clone_bounds_nested_instances_before_painting() {
     for source in folders {
         for _ in 0..2 {
             let id = s.doc.project.alloc_id();
-            let layer = Layer::new(id, "linked".into(), LayerKind::Instance { source }, &[]);
+            let layer = Layer::new(id, "linked", LayerKind::Instance { source }, &[]);
             s.doc.project.insert_layer(0, layer, Some(source), false).unwrap();
             instances.push(id);
         }

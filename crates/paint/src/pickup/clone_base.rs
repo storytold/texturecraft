@@ -25,6 +25,7 @@ pub(super) struct CloneBase {
     masks: BTreeMap<LayerId, TileImage>,
     loaded: BTreeSet<(u32, u32)>,
     output: Composite,
+    inner: Option<Box<(Project, Composite)>>,
 }
 
 impl CloneBase {
@@ -60,11 +61,15 @@ impl CloneBase {
 
         // Keep only lower siblings and the path through the containing folders
         let mut current = target;
+        let mut parents = Vec::new();
+        let mut has_inner_background = false;
         loop {
             let (ts, parent, index) = project.locate(current)?;
             let end = index + usize::from(current != target);
             if let Some(parent) = parent {
                 let LayerKind::Group { children, .. } = &mut project.layers.get_mut(&parent)?.kind else { return None };
+                parents.push(parent);
+                has_inner_background |= index > 0;
                 children.truncate(end);
                 current = parent;
             } else {
@@ -104,9 +109,24 @@ impl CloneBase {
         }
 
         let channels = modes.keys().copied().collect::<Vec<_>>();
+        // A lower sibling inside a faded folder blends with paint before the folder fades
+        let mut inner = None;
+        if has_inner_background && draws.iter().any(|draw| draw.children > 0 && (draw.masked || draw.opacity.values().any(|&value| value < 1.0))) {
+            let mut opaque = project.clone();
+            for id in parents {
+                let folder = opaque.layers.get_mut(&id)?;
+                folder.mask = None;
+                for blend in folder.channels.values_mut() {
+                    blend.opacity = 1.0;
+                }
+            }
+
+            inner = Some(Box::new((opaque, Composite::with_size(&channels, width, height))));
+        }
+
         let output = Composite::with_size(&channels, width, height);
         Some(Self {
-            snapshot, mask_project, modes, draws, masks, output, loaded: BTreeSet::new(),
+            snapshot, mask_project, modes, draws, masks, output, inner, loaded: BTreeSet::new(),
             source, effect, effect_blends, content_project, content: BTreeMap::new(), height_adjusted, height: 0.0,
         })
     }
@@ -123,6 +143,10 @@ impl CloneBase {
             && let Some(mut inputs) = self.snapshot.inputs(gbuf)
         {
             texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
+            if let Some(inner) = &mut self.inner {
+                inputs.project = &inner.0;
+                texturecraft_compose::composite_tiles(&inputs, &mut inner.1, &missing);
+            }
             if let Some(project) = &self.content_project {
                 inputs.project = project;
                 if let Some(tiles) = texturecraft_compose::eval::flatten_layer(&inputs, self.source, &missing) {
@@ -181,8 +205,18 @@ impl CloneBase {
     }
 
     pub(super) fn paint(&mut self, channel: Channel, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
-        let Some(&mode) = self.modes.get(&channel) else { return sample };
-        let under = self.output.value(channel, x, y);
+        let Some(&mode) = self.modes.get(&channel) else {
+            if channel == Channel::Height {
+                self.height = sample[0];
+            }
+
+            return sample;
+        };
+
+        // Solve the change in the inner stack, relative to the background actually displayed
+        let outside = self.output.value(channel, x, y);
+        let under = self.inner.as_ref().map_or(outside, |inner| inner.1.value(channel, x, y));
+        let sample: [f32; 3] = std::array::from_fn(|i| sample[i] + (under[i] - outside[i]));
         let effect = self.effect_blends.get(&channel).copied();
         let (input, alpha) = self.content(channel, x, y);
         let opacity = effect.map_or(1.0, |blend| blend.opacity.clamp(0.0, 1.0));
@@ -228,7 +262,7 @@ impl CloneBase {
                     let coverage = Draw::apply(draws, 0.0, height, &|_| 1.0, &mix);
                     base + (sample[i] - base) / coverage.max(f32::EPSILON)
                 }
-            }.clamp(min, 1.0)
+            }
         };
         let value = if mode == BlendMode::NormalMapDetail {
             let mut goal = std::array::from_fn(|i| under[i] + (sample[i] - under[i]) / weight);
@@ -253,7 +287,14 @@ impl CloneBase {
         }
 
         // Undo the effect's premultiplied over after solving for the row's straight content
-        let Some(effect) = effect.filter(|_| alpha > 0.0) else { return value };
+        let Some(effect) = effect.filter(|_| alpha > 0.0) else {
+            let paint = value.map(|component| component.clamp(min, 1.0));
+            if channel == Channel::Height {
+                self.height = paint[0];
+            }
+
+            return paint;
+        };
         let goal = std::array::from_fn(|i| input[i] + (value[i] - input[i]) * coverage / opacity);
         if effect.mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap {
             return detail(input, goal);
