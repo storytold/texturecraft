@@ -138,13 +138,19 @@ fn a_tool_that_cant_act_ignores_the_view() {
 
     assert!(harness.state().session.history_labels().len() > steps_before, "the drag reaches the mesh and paints a paint layer");
 
-    for tool in [Tool::Paint, Tool::PolygonFill, Tool::Path] {
+    for tool in [Tool::PolygonFill, Tool::Path, Tool::Paint] {
         select_fill_content(&mut harness, tool);
         let steps_before = harness.state().session.history_labels().len();
         drag_across_the_view(&mut harness);
 
         let state = harness.state();
-        assert!(state.toasts.is_empty(), "{tool:?} on a fill layer: no error toast, got {:?}", state.toasts.first().map(|toast| &toast.text));
+        if tool == Tool::Paint {
+            let [toast] = state.toasts.as_slice() else { panic!("Paint on a fill layer should show one prompt") };
+            assert_eq!(toast.text, "Paint strokes need a paint layer.");
+            assert_eq!(toast.action.map(|action| action.accessible_name()), Some("Add paint layer above the selected fill"));
+        } else {
+            assert!(state.toasts.is_empty(), "{tool:?} on a fill layer: no toast, got {:?}", state.toasts.first().map(|toast| &toast.text));
+        }
         assert_eq!(state.session.history_labels().len(), steps_before, "{tool:?} on a fill layer changes nothing");
         assert!(state.session.tool.path.points.is_empty(), "{tool:?} places no path points");
     }

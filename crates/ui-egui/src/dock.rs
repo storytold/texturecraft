@@ -476,7 +476,6 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         let status = ui.interact(status_rect, row.id.with("missing_anchor"), Sense::hover()).on_hover_text(&warning);
         status.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &warning));
         ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
-        ui.ctx().accesskit_node_builder(row.id, |node| node.set_description(tr("An anchor point used by this layer is missing.")));
         painter.text(status_rect.center(), egui::Align2::CENTER_CENTER, ic::WARNING, egui::FontId::proportional(LAYER_EYE_FONT_SIZE), tokens.warning);
     }
 
@@ -727,6 +726,14 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
             row.clone().on_hover_text(format!("{}\n{}", layer.name, subtitle.text()));
         }
         painter.galley(pos2(name_rect.left(), rect.center().y + NAME_LINE_GAP), subtitle, tokens.text_dim);
+    }
+
+    if missing_anchor {
+        let warning = tr("An anchor point used by this layer is missing.");
+        ui.ctx().accesskit_node_builder(row.id, |node| {
+            let description = node.description().map_or_else(|| warning.to_owned(), |description| format!("{description}\n{warning}"));
+            node.set_description(description);
+        });
     }
 
     // Blend mode and opacity of the displayed channel, stacked at the right

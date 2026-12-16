@@ -339,6 +339,8 @@ fn a_fill_on_a_higher_layer_reads_a_mask_anchor_added_in_the_interface() {
 
 #[test]
 fn deleted_anchor_warns_on_each_reader_row_until_restored() {
+    const WARNING: &str = "An anchor point used by this layer is missing.";
+
     let mut session = sphere_session();
     let provider = low_layer(&mut session);
     let anchor = id(&execute(&mut session, "effect.add.anchor", &json!({"layer": provider, "target": "mask"})).unwrap(), "effect");
@@ -363,55 +365,73 @@ fn deleted_anchor_warns_on_each_reader_row_until_restored() {
     execute(&mut session, "layer.rename", &json!({"layer": overridden, "name": "Own mask"})).unwrap();
     execute(&mut session, "mask.add.white", &json!({"layer": overridden})).unwrap();
 
-    let readers = ["Fill reader", "Content effect reader", "Mask fill reader", "Generator reader", "Filter input reader", "Inherited mask reader"];
-    let check_rows = |h: &Harness<'_, TextureCraftApp>, expected: Option<&str>| {
-        for name in readers {
+    let rows = [
+        ("Fill reader", true),
+        ("Content effect reader", true),
+        ("Mask fill reader", true),
+        ("Generator reader", true),
+        ("Filter input reader", true),
+        ("Inherited mask reader", true),
+        ("Own mask", false),
+        ("Low", false),
+    ];
+    let check_rows = |h: &Harness<'_, TextureCraftApp>, missing: bool| {
+        for (name, reads_anchor) in rows {
+            let warned = missing && reads_anchor;
             let row = h.get_by_role_and_label(Role::ListItem, name);
-            assert_eq!(row.accesskit_node().description().as_deref(), expected, "{name}");
-            if expected.is_some() {
-                let warning_label = format!("Missing anchor point in {name}");
-                let status = h.get_by_label(&warning_label);
+            let description = row.accesskit_node().description();
+            assert_eq!(description.is_some_and(|text| text.lines().any(|line| line == WARNING)), warned, "{name}");
+            let warning_label = format!("Missing anchor point in {name}");
+            let status = h.query_by_label(&warning_label);
+            assert_eq!(status.is_some(), warned, "{name}");
+            if let Some(status) = status {
                 assert_eq!(status.accesskit_node().live(), egui::accesskit::Live::Polite);
                 assert!(row.rect().contains_rect(status.rect()), "the warning is on the reader row");
             }
         }
-        assert_eq!(h.get_by_role_and_label(Role::ListItem, "Own mask").accesskit_node().description(), None);
-        assert_eq!(h.get_by_role_and_label(Role::ListItem, "Low").accesskit_node().description(), None);
+    };
+    let inherited_description = |h: &Harness<'_, TextureCraftApp>| {
+        let row = h.get_by_role_and_label(Role::ListItem, "Inherited mask reader");
+        row.accesskit_node().description()
     };
     let mut h = harness_for(session);
-    let warning = Some("An anchor point used by this layer is missing.");
-    check_rows(&h, None);
+    check_rows(&h, false);
+    let instance_description = inherited_description(&h).expect("the instance row exposes its full subtitle");
+    assert!(instance_description.contains("Mask fill reader"));
 
     h.state_mut().run("mask.toggle", json!({"layer": provider, "enabled": false})).unwrap();
     h.run_steps(3);
-    check_rows(&h, None);
+    check_rows(&h, false);
     h.state_mut().run("mask.toggle", json!({"layer": provider, "enabled": true})).unwrap();
     h.state_mut().run("layer.move", json!({"layer": provider, "above": overridden})).unwrap();
     h.run_steps(3);
-    check_rows(&h, None);
+    check_rows(&h, false);
 
     let history = h.state().session.history_labels().len();
     h.state_mut().run("effect.remove", json!({"effect": anchor})).unwrap();
     h.run_steps(3);
-    check_rows(&h, warning);
+    check_rows(&h, true);
+    let warned_description = format!("{instance_description}\n{WARNING}");
+    assert_eq!(inherited_description(&h).as_deref(), Some(warned_description.as_str()));
     assert_eq!(h.state().session.history_labels().len(), history + 1);
 
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
-    check_rows(&h, None);
+    check_rows(&h, false);
+    assert_eq!(inherited_description(&h).as_deref(), Some(instance_description.as_str()));
     assert_eq!(h.state().session.history_labels().len(), history);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
     h.run_steps(3);
-    check_rows(&h, warning);
+    check_rows(&h, true);
 
     let file = temp_file("deleted-anchor");
     save_to(&mut h, &file);
     h.state_mut().run("edit.undo", Value::Null).unwrap();
     h.state_mut().session.modified = false;
     h.run_steps(3);
-    check_rows(&h, None);
+    check_rows(&h, false);
     reopen(&mut h, &file);
-    check_rows(&h, warning);
+    check_rows(&h, true);
     assert_eq!(reader_source(&h, mask).anchor(), Some(LayerId(anchor)), "the missing reference stays available for repair");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }

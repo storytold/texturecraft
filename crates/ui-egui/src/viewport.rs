@@ -1280,7 +1280,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             remember_line_anchor(app, local(pointer));
         }
     } else if view_paint_input {
-        fill_paint_hint(app, &response, false);
+        fill_paint_hint(app, &response);
     }
 
     // Finish a stroke even if a later keypress blocks painting
@@ -2054,12 +2054,9 @@ fn tool_acts(app: &TextureCraftApp) -> bool {
 }
 
 /// A fill cannot receive paint on its content, but a deliberate paint gesture can offer a new layer.
-fn fill_paint_hint(app: &mut TextureCraftApp, response: &egui::Response, uv_view: bool) {
-    let tool = app.session.tool.tool;
-    if !(response.clicked_by(PointerButton::Primary) || response.drag_started_by(PointerButton::Primary))
-        || matches!(tool, Tool::ColorPicker | Tool::GeometryMask)
-        || (uv_view && tool == Tool::Projection)
-    {
+fn fill_paint_hint(app: &mut TextureCraftApp, response: &egui::Response) {
+    let paint_pressed = response.clicked_by(PointerButton::Primary) || response.drag_started_by(PointerButton::Primary);
+    if app.session.tool.tool != Tool::Paint || !paint_pressed {
         return;
     }
     let Some(action) = crate::toast_action::ToastAction::for_fill_paint(app) else { return };
@@ -2610,7 +2607,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if painting {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
     } else if view_paint_input {
-        fill_paint_hint(app, &response, true);
+        fill_paint_hint(app, &response);
     }
     if response.double_clicked() && !(painting && path_tool) {
         app.ui.uv_zoom = 1.0;
