@@ -8,7 +8,7 @@ use texturecraft_engine::core::project::DisplaySettings;
 use texturecraft_ui_egui::TextureCraftApp;
 
 const SECTION: &str = "Post effects";
-const SWITCH: &str = "Post effects (viewport and Rendering mode)";
+const SWITCH: &str = "Post effects (3D material view)";
 const SLIDERS: [&str; 4] = ["Glow", "Vignette", "Sharpen", "Film grain"];
 const SETTLE_FRAMES: usize = 3;
 

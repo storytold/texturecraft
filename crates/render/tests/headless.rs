@@ -341,7 +341,13 @@ fn post_controls_change_the_material_but_leave_uv_and_solo_views_alone() {
     frame.shade.post_effects = true;
     frame.shade.background = [[0.35, 0.25, 0.10]; 2];
     let base = render(&mut h, &frame, "color_off");
-    let sample = |image: &Img| image.at(10,10);
+    let bright = shaded(&frame, |s| {
+        s.color_correction.enabled = true;
+        s.color_correction.brightness = 0.35;
+    });
+    let corrected = render(&mut h, &bright, "material_bright");
+    assert!(corrected.mean(210, 150, 270, 210) > base.mean(210, 150, 270, 210) + 10.0, "the model itself brightens");
+    let sample = |image: &Img| image.at(10, 10);
     let [red, green, blue] = sample(&base);
     let mut correct = |change: fn(&mut texturecraft_core::ColorCorrection)| {
         let mut edited = frame.clone();
@@ -357,7 +363,9 @@ fn post_controls_change_the_material_but_leave_uv_and_solo_views_alone() {
     assert!(warm[0] > red && warm[2] < blue);
     assert!(correct(|c| c.tint = 0.5)[1] < green);
     assert!(correct(|c| c.gamma = 2.0)[2] > blue);
-    for (mode, lit, kind) in [(0,false, ViewKind::Uv {ts:0, zoom:1.0, pan:[0.0;2],rotation:0.0}), (1,false,ViewKind::Scene), (1,true,ViewKind::Scene)] {
+    for (mode, lit, kind) in
+        [(0, false, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }), (1, false, ViewKind::Scene), (1, true, ViewKind::Scene)]
+    {
         frame.kind = kind;
         frame.shade.view_mode = mode;
         frame.shade.solo_lit = lit;

@@ -13,7 +13,7 @@ use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
 use crate::theme::Tokens;
 use crate::unavailable;
-use crate::widgets::{quality_slider, combo, icon_button, section_with_reset, slider};
+use crate::widgets::{combo, icon_button, quality_slider, section_with_reset, slider};
 
 /// The page's sections, in the reference's tab order
 pub(crate) const SECTIONS: [PageSection; 5] = [
@@ -264,7 +264,7 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
     let defaults = DisplaySettings::default();
     let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.glow, d.color_correction, d.vignette, d.sharpen, d.grain);
     if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, fields(display) == fields(&defaults), |ui| {
-        ui.checkbox(&mut display.post_effects, tr("Post effects (viewport and Rendering mode)"));
+        ui.checkbox(&mut display.post_effects, tr("Post effects (3D material view)"));
         ui.add_enabled_ui(display.post_effects, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut display.glow.enabled, tr("Enable glow"));
@@ -275,8 +275,7 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
             });
             ui.add_enabled_ui(display.glow.enabled, |ui| {
                 slider(ui, tr("Glow"), &mut display.bloom, 0.0..=1.0, 2).on_hover_text(tr("Bright areas bleed light into their surroundings"));
-                quality_slider(ui, tr("Glow threshold"), &mut display.glow.threshold, 0.0..=16.0, 2)
-                    .on_hover_text(tr("Minimum brightness after exposure"));
+                quality_slider(ui, tr("Glow threshold"), &mut display.glow.threshold, 0.0..=16.0, 2).on_hover_text(tr("Minimum brightness after exposure"));
                 quality_slider(ui, tr("Glow falloff"), &mut display.glow.falloff, 0.0..=1.0, 2)
                     .on_hover_text(tr("Higher values keep the glow closer to bright areas"));
             });
