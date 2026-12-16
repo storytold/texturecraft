@@ -524,6 +524,51 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn saving_a_paused_gpu_frame_keeps_its_pixels_across_resume() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    let draw = |app, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
+    app.ui.render.max_samples = 1;
+    app.ui.render.denoise = false;
+    app.session.doc.project.display.env_opacity = 0.0;
+    app.ui.prefs.background = [[0.0; 3]; 2];
+
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let settled = MOTION_SETTLE_S + 0.1;
+    draw(&mut app, settled);
+    super::set_paused(&mut app, &context, true);
+    draw_gpu(&mut app, &context, settled + 0.01).drop_without_applying_deltas();
+
+    let view = app.render.gpu.as_ref().unwrap();
+    assert!(view.held.is_none(), "the visible source is the regular output that resume will rewrite");
+    let (width, height, original) = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
+    view.request_save(&render);
+
+    // Resume before another paused draw can service a queued save
+    app.ui.prefs.background = [[1.0, 0.0, 0.0]; 2];
+    super::set_paused(&mut app, &context, false);
+    draw(&mut app, settled + 0.02);
+
+    let view = app.render.gpu.as_ref().unwrap();
+    assert_eq!(view.size, (width, height));
+    let (_, _, resumed) = super::Readback::blocking(&render.device, &render.queue, &view.out).unwrap();
+    assert_ne!(resumed, original, "the resumed callback rendered the changed scene into that output");
+
+    let readback = match std::mem::take(&mut *view.read.lock().unwrap()) {
+        super::Read::Copied(readback) => {
+            readback.map();
+            readback
+        }
+        super::Read::Mapping(readback) => readback,
+        _ => panic!("the accepted pause save did not produce a readback"),
+    };
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    assert_eq!(readback.take().flatten().unwrap(), (width, height, original), "Save captured the frame shown before resuming");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();

@@ -251,6 +251,31 @@ impl GpuView {
     fn shown_texture(&self) -> &wgpu::Texture {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
+
+    fn request_save(&self, render: &egui_wgpu::RenderState) {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*read, Read::Idle) {
+            return;
+        }
+
+        *read = Read::Wanted;
+        drop(read);
+
+        // Resume can change the output before the next frame services the save
+        if self.status.lock().unwrap_or_else(PoisonError::into_inner).paused {
+            self.copy_requested_image(render);
+        }
+    }
+
+    /// Copy a retained frame without invoking a trace callback.
+    fn copy_requested_image(&self, render: &egui_wgpu::RenderState) {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*read, Read::Wanted) {
+            let mut encoder = render.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
+            *read = Read::Copied(Readback::new(&render.device, &mut encoder, self.shown_texture()));
+            render.queue.submit([encoder.finish()]);
+        }
+    }
 }
 
 /// While the camera moves, the GPU render is traced at this fraction of the view size per axis
@@ -933,15 +958,7 @@ fn show_still_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect, render: &egui_
     }
     paint(ui, rect, view.has_image.then_some(view.held.unwrap_or(view.texture)));
 
-    // Saving the retained frame needs only the copy, never a trace callback
-    {
-        let mut read = view.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*read, Read::Wanted) {
-            let mut encoder = render.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
-            *read = Read::Copied(Readback::new(&render.device, &mut encoder, view.shown_texture()));
-            render.queue.submit([encoder.finish()]);
-        }
-    }
+    view.copy_requested_image(render);
     if poll_read(app, &render.device, &view) {
         ui.ctx().request_repaint();
     }
@@ -1272,8 +1289,10 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
             if ui.add_enabled(ready, egui::Button::new(tr("Save render..."))).clicked() {
                 match app.render.gpu.as_ref().filter(|_| on_gpu) {
                     Some(g) => {
-                        *g.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted;
-                        ui.ctx().request_repaint();
+                        if let Some(render) = &app.render_state {
+                            g.request_save(render);
+                            ui.ctx().request_repaint();
+                        }
                     }
                     None => {
                         let png = app.render.encode_shown_png();
