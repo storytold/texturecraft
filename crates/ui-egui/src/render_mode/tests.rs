@@ -385,6 +385,71 @@ fn scaled_gpu_render_restores_full_pixels_after_motion() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_scaled_gpu_size_refusal_allows_a_smaller_render_of_the_same_scene() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let side = app.render_state.as_ref().unwrap().device.limits().max_texture_dimension_2d;
+    // Exceed the side limit without allocating a large square render even on a regression.
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(side as f32 * 0.75, 16.0));
+    for (time, scale, fits) in [(0.5, 2.0, false), (0.6, 1.0, true)] {
+        context.set_zoom_factor(scale);
+        context
+            .run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                assert_eq!(super::show_gpu(&mut app, ui, rect), fits);
+            })
+            .drop_without_applying_deltas();
+        if !fits {
+            super::drop_gpu(&mut app);
+        }
+    }
+    assert!(app.render.gpu.is_some() && app.render.gpu_error.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_scaled_gpu_resize_keeps_the_accepted_save_at_its_original_size() {
+    let Some(mut app) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    let context = egui::Context::default();
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    for (time, scale, copied) in [(0.01, 2.0, true), (0.02, 1.0, false)] {
+        let view = app.render.gpu.as_ref().unwrap();
+        view.status.lock().unwrap().samples = 1;
+        let original = view.size;
+        *view.read.lock().unwrap() = if copied {
+            let mut encoder = render.device.create_command_encoder(&Default::default());
+            let copy = super::Readback::new(&render.device, &mut encoder, &view.out);
+            render.queue.submit([encoder.finish()]);
+            super::Read::Copied(copy)
+        } else {
+            super::Read::Wanted
+        };
+        context.set_zoom_factor(scale);
+        draw_gpu(&mut app, &context, time).drop_without_applying_deltas();
+        let resized = app.render.gpu.as_ref().unwrap();
+        assert_ne!(resized.size, original);
+        // Consume the mapped copy directly so no file dialog can open.
+        let read = std::mem::take(&mut *resized.read.lock().unwrap());
+        let super::Read::Mapping(copy) = read else { panic!("resize lost the pending save") };
+        render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+        let (width, height, _) = copy.take().flatten().unwrap();
+        assert_eq!((width, height), original);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_gpu_fallback_reports_a_cancelled_save() {
+    let Some(mut app) = gpu_app() else { return };
+    draw_gpu(&mut app, &egui::Context::default(), 0.0).drop_without_applying_deltas();
+    *app.render.gpu.as_ref().unwrap().read.lock().unwrap() = super::Read::Wanted;
+    super::drop_gpu(&mut app);
+    assert!(app.toasts.iter().any(|toast| toast.error && toast.text == super::tr("Saving the render was cancelled. Retry when the new render is ready.")));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn report_gpu_error(app: &crate::TextureCraftApp, error: &str) {
     let effects = super::display(app).effects;
     app.render.gpu.as_ref().unwrap().status.lock().unwrap().error = Some((effects, error.into()));

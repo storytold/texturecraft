@@ -230,6 +230,16 @@ impl GpuView {
     fn shown_texture(&self) -> &wgpu::Texture {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
+
+    /// Finish an accepted save request before the callback that would copy this texture goes away.
+    fn copy_requested(&self, render: &egui_wgpu::RenderState, source: &wgpu::Texture) {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*read, Read::Wanted) {
+            let mut encoder = render.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
+            *read = Read::Copied(Readback::new(&render.device, &mut encoder, source));
+            render.queue.submit([encoder.finish()]);
+        }
+    }
 }
 
 /// While the camera moves, the GPU render is traced at this fraction of the view size per axis
@@ -315,8 +325,8 @@ type Geometry = (String, Arc<Mesh>, Arc<Bvh>);
 pub struct RenderView {
     job: Option<Job>,
     gpu: Option<GpuView>,
-    /// Why the GPU tracer cannot take the scene of this key (a limit: the CPU renders it instead).
-    gpu_error: Option<(String, String)>,
+    /// A refusal with no scene key applies only to the current size. Recheck it on each frame.
+    gpu_error: Option<(Option<String>, String)>,
     /// A failed GPU request stays on the GPU so the retained image can still be saved.
     gpu_failure: Option<((String, TraceEffects), String)>,
     cpu_error: Option<((String, TraceEffects), String)>,
@@ -769,7 +779,9 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         return false;
     }
 
-    if app.render.gpu_error.as_ref().is_some_and(|(failed_key, _)| *failed_key == gpu_scene_key(&app.session)) {
+    if let Some((Some(failed_key), _)) = &app.render.gpu_error
+        && *failed_key == gpu_scene_key(&app.session)
+    {
         return false;
     }
 
@@ -785,13 +797,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
         // No more samples are traced, but "Save render..." still reads the retained image back
         if let Some(view) = app.render.gpu.take() {
-            let mut read = view.read.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(*read, Read::Wanted) {
-                let mut encoder = render_state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
-                *read = Read::Copied(Readback::new(&render_state.device, &mut encoder, view.shown_texture()));
-                render_state.queue.submit([encoder.finish()]);
-            }
-            drop(read);
+            view.copy_requested(&render_state, view.shown_texture());
             if poll_read(app, &render_state.device, &view) {
                 ui.ctx().request_repaint();
             }
@@ -807,6 +813,24 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         return true;
     }
 
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
+    let full = render_size(ui, rect);
+    let loading = app.gpu.as_ref().map_or_else(|| textures_loading(&app.session), |gpu| gpu.display_pending(&app.session));
+    let moving = app.render.motion.moving(&app.session.camera, now, loading);
+    if moving {
+        // Come back and restore the full size once the camera has been still, even with no input
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(MOTION_SETTLE_S));
+    }
+
+    let size = traced_size(full, moving);
+    // A scaled viewport can exceed the device limit even for a supported scene.
+    // Keep an existing CPU job until the requested size fits again.
+    if let Err(error) = GpuTracer::check_render_size(&render_state.device.limits(), size.0, size.1) {
+        app.render.gpu_error = Some((None, error));
+        return false;
+    }
+
     // Preparing displacement can advance the composite revision used by the scene key
     let scene_key = gpu_scene_key(&app.session);
     app.render.gpu_error = None;
@@ -819,17 +843,6 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         app.render.shown = None;
     }
 
-    let ctx = ui.ctx().clone();
-    let now = ctx.input(|i| i.time);
-    let full = render_size(ui, rect);
-    let loading = app.gpu.as_ref().map_or_else(|| textures_loading(&app.session), |gpu| gpu.display_pending(&app.session));
-    let moving = app.render.motion.moving(&app.session.camera, now, loading);
-    if moving {
-        // Come back and restore the full size once the camera has been still, even with no input
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(MOTION_SETTLE_S));
-    }
-
-    let size = traced_size(full, moving);
     let key = key(app, &scene_key, size);
     let mut previous = app.render.gpu.take();
     if let Some(view) = previous.as_mut() {
@@ -840,6 +853,14 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     let mut view = match previous {
         Some(view) if view.size == size => view,
         old => {
+            // A save belongs to the sampled render, even while a smaller preview covers it.
+            let read = old
+                .as_ref()
+                .map(|view| {
+                    view.copy_requested(&render_state, &view.out);
+                    view.read.clone()
+                })
+                .unwrap_or_default();
             let out = GpuTracer::output_texture(&render_state.device, size.0, size.1);
             let out_view = out.create_view(&Default::default());
 
@@ -892,7 +913,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
                 status: Arc::default(),
                 spp: old_spp,
                 spp_control,
-                read: Arc::default(),
+                read,
                 has_image: old_has_image,
                 held,
                 held_out,
@@ -922,7 +943,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         }
 
         log::warn!("GPU path tracing cannot take this scene, rendering on the CPU: {error}");
-        app.render.gpu_error = Some((scene_key, error));
+        app.render.gpu_error = Some((Some(scene_key), error));
         app.render.gpu = Some(view);
         return false;
     }
@@ -1158,6 +1179,9 @@ impl CallbackTrait for TraceCallback {
 /// Free the GPU render (its texture and the tracer's scene memory; the pipelines stay).
 fn drop_gpu(app: &mut TextureCraftApp) {
     let Some(view) = app.render.gpu.take() else { return };
+    if !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle) {
+        app.toast(tr("Saving the render was cancelled. Retry when the new render is ready."), true);
+    }
     if let Some(render_state) = &app.render_state {
         let mut renderer = render_state.renderer.write();
         renderer.free_texture(&view.texture);
