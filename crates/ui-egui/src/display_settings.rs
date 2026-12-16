@@ -47,6 +47,9 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         _ => visualization(app, ui, &mut display),
     });
 
+    if !apply_quality(app, &display) {
+        return;
+    }
     if display != app.session.doc.project.display {
         apply_display(app, display);
     }
@@ -55,6 +58,31 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         crate::web_files::import_environment(app, &ctx);
     }
+}
+
+/// Send just the changed viewport controls, leaving the other panel's settings alone
+pub(crate) fn apply_quality(app: &mut TextureCraftApp, display: &DisplaySettings) -> bool {
+    let before = &app.session.doc.project.display;
+    if display.view_quality() == before.view_quality() {
+        return true;
+    }
+    let mut params = serde_json::json!({});
+    if display.mip_bias != before.mip_bias {
+        params["mipBias"] = display.mip_bias.into();
+    }
+    if display.anisotropy != before.anisotropy {
+        params["anisotropy"] = display.anisotropy.into();
+    }
+    if display.taa_samples != before.taa_samples {
+        params["taaSamples"] = display.taa_samples.into();
+    }
+    if display.sss_enabled != before.sss_enabled {
+        params["sssEnabled"] = display.sss_enabled.into();
+    }
+    if display.sss_samples != before.sss_samples {
+        params["sssSamples"] = display.sss_samples.into();
+    }
+    app.run("display.set", params).is_some()
 }
 
 /// Take the panel's edited display settings: the camera's field of view follows, and the layers
@@ -273,7 +301,8 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut Display
         for level in DisplaySettings::ANISOTROPY {
             ui.selectable_value(&mut display.anisotropy, level, format!("{level}×"));
         }
-    }).on_hover_text(tr("Higher levels keep textures sharper at shallow viewing angles in the 3D view."));
+    })
+    .on_hover_text(tr("Higher levels keep textures sharper at shallow viewing angles in the 3D view."));
     ui.horizontal(|ui| {
         ui.label(tr("Texture resolution"));
         for (value, label) in [(0_u8, tr("Full")), (1, tr("Half")), (2, tr("Quarter"))] {

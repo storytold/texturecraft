@@ -5,7 +5,9 @@ use texturecraft_engine::{core::DisplaySettings, execute, sample_session};
 fn old_projects_keep_the_original_view_quality() {
     let old: DisplaySettings = serde_json::from_value(json!({"taa": true})).unwrap();
     let display = serde_json::to_value(old).unwrap();
-    for (key, value) in [("mip_bias", json!(0.0)), ("anisotropy", json!(16)), ("taa_samples", json!(16)), ("sss_enabled", json!(true)), ("sss_samples", json!(8))] {
+    for (key, value) in
+        [("mip_bias", json!(0.0)), ("anisotropy", json!(16)), ("taa_samples", json!(16)), ("sss_enabled", json!(true)), ("sss_samples", json!(8))]
+    {
         assert_eq!(display[key], value, "{key}");
     }
 }
@@ -25,7 +27,7 @@ fn each_quality_control_marks_the_project_and_survives_reopening() {
     let radius = session.doc.project.display.scatter_radius;
     for (param, key, value) in &settings {
         session.modified = false;
-        let display = execute(&mut session, "display.set", &json!({(param): value})).unwrap();
+        let display = execute(&mut session, "display.set", &json!({(*param): value})).unwrap();
         assert_eq!(display[*key], *value, "{param}");
         assert!(session.modified, "{param}");
     }

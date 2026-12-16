@@ -998,15 +998,15 @@ const NEUTRAL_BAND_BYTES: u32 = 256 << 10;
 /// The bind group of a set's textures (`set_bgl`): textures, then the sampler.
 fn texture_sampler(device: &wgpu::Device, anisotropy_clamp: u16) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("tc_tex"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp,
-            ..Default::default()
-        })
+        label: Some("tc_tex"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp,
+        ..Default::default()
+    })
 }
 
 impl SetGpu {
@@ -1016,7 +1016,9 @@ impl SetGpu {
     }
 
     fn material_binding(&self, frame: &Frame) -> &wgpu::BindGroup {
-        if frame.kind == ViewKind::Scene && let Some((_, binding)) = &self.filtered {
+        if frame.kind == ViewKind::Scene
+            && let Some((_, binding)) = &self.filtered
+        {
             return binding;
         }
         &self.bind_group
@@ -3849,7 +3851,9 @@ impl Renderer {
     /// Whether view `id` is still accumulating anti-aliasing samples: the shell should draw it
     /// again even though nothing changed.
     pub fn accumulating(&self, id: u64) -> bool {
-        self.views.get(&id).is_some_and(|v| v.history.as_ref().is_some_and(|(f, _)| f.shade.taa && f.kind == ViewKind::Scene && v.samples + 1 < f.shade.taa_samples))
+        self.views
+            .get(&id)
+            .is_some_and(|v| v.history.as_ref().is_some_and(|(f, _)| f.shade.taa && f.kind == ViewKind::Scene && v.samples + 1 < f.shade.taa_samples))
     }
 
     /// Record a viewport update. The caller must submit this encoder before reusing the view.

@@ -76,6 +76,9 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         _ => displacement(ui, &mut display),
     });
 
+    if !crate::display_settings::apply_quality(app, &display) {
+        return;
+    }
     if display != app.session.doc.project.display {
         app.session.doc.project.display = display;
         app.session.mark_modified();

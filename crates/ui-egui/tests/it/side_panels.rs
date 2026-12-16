@@ -299,6 +299,16 @@ fn shader_settings_show_the_reference_rows_and_the_shader_choice() {
     ] {
         assert!(harness.query_all_by_label(label).next().is_some(), "{label}");
     }
+    let radius = harness.state().session.doc.project.display.scatter_radius;
+    harness.get_by_label("Enable subsurface scattering").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Enable subsurface scattering").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let display = &harness.state().session.doc.project.display;
+    assert_eq!(serde_json::to_value(display).unwrap()["sss_enabled"], false);
+    assert_eq!(display.scatter_radius, radius);
+    harness.get_by_label("Enable anisotropy").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
     assert_eq!(harness.state().session.doc.project.display.ior, 1.5, "the reference's index of refraction");
     assert!(says_not_available(&mut harness, "Enable anisotropy"));
 

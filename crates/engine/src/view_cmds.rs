@@ -320,17 +320,28 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
     let count = |key: &str, max: u32| {
-        p.get(key).map(|value| {
-            value.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=max).contains(n))
-                .ok_or_else(|| bad("display.set", format!("{key} must be an integer from 1 to {max}")))
-        }).transpose()
+        p.get(key)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| (1..=max).contains(n))
+                    .ok_or_else(|| bad("display.set", format!("{key} must be an integer from 1 to {max}")))
+            })
+            .transpose()
     };
     let taa_samples = count("taaSamples", DisplaySettings::MAX_TAA_SAMPLES)?;
     let sss_samples = count("sssSamples", DisplaySettings::MAX_SSS_SAMPLES)?;
-    let anisotropy = p.get("anisotropy").map(|value| {
-        value.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| DisplaySettings::ANISOTROPY.contains(n))
-            .ok_or_else(|| bad("display.set", "anisotropy must be 1, 2, 4, 8 or 16"))
-    }).transpose()?;
+    let anisotropy = p
+        .get("anisotropy")
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|n| DisplaySettings::ANISOTROPY.contains(n))
+                .ok_or_else(|| bad("display.set", "anisotropy must be 1, 2, 4, 8 or 16"))
+        })
+        .transpose()?;
     if p.get("mipBias").is_some_and(|v| !v.is_number()) || p.get("sssEnabled").is_some_and(|v| !v.is_boolean()) {
         return Err(bad("display.set", "mipBias takes a number and sssEnabled takes a boolean"));
     }
@@ -415,8 +426,9 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.view_quality() != quality_before || settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    let saved_settings_changed = settings.view_quality() != quality_before
+        || settings.ior_specular != ior_specular_before
+        || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
