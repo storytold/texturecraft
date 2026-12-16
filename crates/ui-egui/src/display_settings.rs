@@ -99,52 +99,58 @@ fn percent_slider(ui: &mut Ui, label: &str, fraction: &mut f32) {
 /// Environment and Shadows, greyed while a mesh map shows (it ignores lighting); true when Import HDR was picked
 fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) -> bool {
     let mesh_map_shown = matches!(app.session.view, ViewMode::MeshMap(_));
-    let import_hdr = ui.add_enabled_ui(!mesh_map_shown, |ui| {
-        let mut import_hdr = false;
-        sub_heading(ui, tr("Environment"));
-        indented(ui, |ui| {
-            import_hdr = crate::environment_picker::show(app, ui, display);
-            unavailable::checkbox(ui, false, tr("Override environment map color space"));
-            unavailable::greyed(ui, |ui| {
-                egui::ComboBox::from_id_salt("env_color_space").width(ui.available_width()).selected_text(tr("Auto")).show_ui(ui, |_| {})
-            });
-            percent_slider(ui, tr("Environment Opacity"), &mut display.env_opacity);
-            slider(ui, tr("Environment Exposure (EV)"), &mut display.env_exposure, -10.0..=10.0, 2);
-            percent_slider(ui, tr("Environment Blur"), &mut display.env_blur);
-            slider(ui, tr("Environment Rotation"), &mut display.env_rotation, 0.0..=360.0, 0);
-            combo(ui, tr("Environment Alignment"), tr(display.env_alignment.label()), |ui| {
-                for alignment in EnvAlignment::ALL {
-                    ui.selectable_value(&mut display.env_alignment, alignment, tr(alignment.label()));
-                }
-            });
-        });
-
-        sub_heading(ui, tr("Cast shadows"));
-        indented(ui, |ui| {
-            ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
-
-            // The shadow settings work only while shadows are on
-            ui.add_enabled_ui(display.shadows, |ui| {
-                combo(ui, tr("Computation mode"), tr(display.shadow_mode.label()), |ui| {
-                    for mode in ShadowMode::ALL {
-                        ui.selectable_value(&mut display.shadow_mode, mode, tr(mode.label()));
+    let import_hdr = ui
+        .add_enabled_ui(!mesh_map_shown, |ui| {
+            let mut import_hdr = false;
+            sub_heading(ui, tr("Environment"));
+            indented(ui, |ui| {
+                import_hdr = crate::environment_picker::show(app, ui, display);
+                unavailable::checkbox(ui, false, tr("Override environment map color space"));
+                unavailable::greyed(ui, |ui| {
+                    egui::ComboBox::from_id_salt("env_color_space").width(ui.available_width()).selected_text(tr("Auto")).show_ui(ui, |_| {})
+                });
+                percent_slider(ui, tr("Environment Opacity"), &mut display.env_opacity);
+                slider(ui, tr("Environment Exposure (EV)"), &mut display.env_exposure, -10.0..=10.0, 2);
+                percent_slider(ui, tr("Environment Blur"), &mut display.env_blur);
+                slider(ui, tr("Environment Rotation"), &mut display.env_rotation, 0.0..=360.0, 0);
+                combo(ui, tr("Environment Alignment"), tr(display.env_alignment.label()), |ui| {
+                    for alignment in EnvAlignment::ALL {
+                        ui.selectable_value(&mut display.env_alignment, alignment, tr(alignment.label()));
                     }
                 });
-                percent_slider(ui, tr("Shadows opacity"), &mut display.shadow_opacity);
             });
-        });
-        import_hdr
-    })
-    .inner;
+
+            sub_heading(ui, tr("Cast shadows"));
+            indented(ui, |ui| {
+                ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
+
+                // The shadow settings work only while shadows are on
+                ui.add_enabled_ui(display.shadows, |ui| {
+                    combo(ui, tr("Computation mode"), tr(display.shadow_mode.label()), |ui| {
+                        for mode in ShadowMode::ALL {
+                            ui.selectable_value(&mut display.shadow_mode, mode, tr(mode.label()));
+                        }
+                    });
+                    percent_slider(ui, tr("Shadows opacity"), &mut display.shadow_opacity);
+                });
+            });
+            import_hdr
+        })
+        .inner;
     ui.add_enabled_ui(!app.session.stroke_active(), |ui| {
         sub_heading(ui, tr("Dome (Rendering mode)"));
         indented(ui, |ui| {
             let label = ui.label(tr("Dome type"));
-            egui::ComboBox::from_id_salt("render_dome").width(ui.available_width()).selected_text(tr(display.dome.label())).show_ui(ui, |ui| {
-                for dome in DomeType::ALL {
-                    ui.selectable_value(&mut display.dome, dome, tr(dome.label()));
-                }
-            }).response.labelled_by(label.id);
+            egui::ComboBox::from_id_salt("render_dome")
+                .width(ui.available_width())
+                .selected_text(tr(display.dome.label()))
+                .show_ui(ui, |ui| {
+                    for dome in DomeType::ALL {
+                        ui.selectable_value(&mut display.dome, dome, tr(dome.label()));
+                    }
+                })
+                .response
+                .labelled_by(label.id);
             if display.dome != DomeType::Infinite {
                 ui.add(egui::Slider::new(&mut display.dome_radius, DomeType::RADIUS).logarithmic(true).text(tr("Dome radius")))
                     .on_hover_text(tr("In mesh radii. Raise Environment Opacity to see the dome."));
