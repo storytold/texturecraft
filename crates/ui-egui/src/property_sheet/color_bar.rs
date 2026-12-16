@@ -227,16 +227,23 @@ impl PropertySheet<'_> {
             painter.hline(title_bar.x_range(), title_bar.bottom(), Stroke::new(1.0, tokens.separator));
 
             let top = title_bar.bottom();
-            let rows = Rect::from_min_max(pos2(corner.x, top + PICKER_TOP), pos2(corner.x + width, top + PICKER_TOP + screen.height()));
-            let (pick, bottom) = ui
+            // Long palettes must leave the last chip and both add buttons within reach.
+            let room = (screen.height() - TITLE_HEIGHT - PICKER_TOP - PICKER_BOTTOM).max(FIELD_MIN_HEIGHT);
+            let rows = Rect::from_min_size(pos2(corner.x, top + PICKER_TOP), vec2(width, room));
+            let scrolled = ui
                 .scope_builder(UiBuilder::new().max_rect(rows), |ui| {
-                    PropertySheet::show(ui, id.with("picker_rows"), |sheet| {
-                        let pick = sheet.color_picker_rows(state, waiting, swatches, field_height, id);
-                        (pick, sheet.drawn_bottom)
+                    egui::ScrollArea::vertical().id_salt(id.with("picker_scroll")).show(ui, |ui| {
+                        let (pick, bottom) = PropertySheet::show(ui, id.with("picker_rows"), |sheet| {
+                            let pick = sheet.color_picker_rows(state, waiting, swatches, field_height, id);
+                            (pick, sheet.drawn_bottom)
+                        });
+                        ui.set_min_height(bottom - ui.max_rect().top());
+                        pick
                     })
                 })
                 .inner;
-            let face = Rect::from_min_max(corner, pos2(corner.x + width, bottom + PICKER_BOTTOM));
+            let pick = scrolled.inner;
+            let face = Rect::from_min_max(corner, pos2(corner.x + width, scrolled.inner_rect.bottom() + PICKER_BOTTOM));
             let shadow = PICKER_SHADOW.as_shape(face, CornerRadius::same(PICKER_RADIUS));
             let frame =
                 egui::epaint::RectShape::new(face, CornerRadius::same(PICKER_RADIUS), tokens.chrome, Stroke::new(1.0, tokens.field_border), StrokeKind::Inside);

@@ -37,6 +37,7 @@ pub(crate) fn remember_button(response: &egui::Response) {
 #[derive(Default)]
 pub(crate) struct PanelPick {
     release: bool,
+    delivered: Option<Id>,
     target: Option<(u64, Id)>,
     point: Option<Pos2>,
     sampled: SampledSlot,
@@ -81,6 +82,11 @@ impl PanelPick {
     }
 
     pub(crate) fn update(&mut self, ctx: &egui::Context, project: u64, rearmed: bool) {
+        // A hidden bar may never have collected the last pick. Discard it before
+        // another frame (possibly a new project) can reuse the same widget ID.
+        if let Some(bar) = self.delivered.take() {
+            crate::color_picker::ColorPick::delivered(ctx, bar);
+        }
         let Some((owner, bar)) = self.target else { return };
         if owner != project || rearmed {
             self.target = None;
@@ -91,6 +97,7 @@ impl PanelPick {
             request_sample(ctx, bar, point, self.sampled.clone());
         } else if let Some((_, srgb)) = self.sampled.lock().ok().and_then(|mut slot| slot.take()) {
             self.target = None;
+            self.delivered = Some(bar);
             crate::color_picker::ColorPick::deliver(ctx, bar, srgb.map(egui::ecolor::linear_f32_from_gamma_u8));
         }
     }
