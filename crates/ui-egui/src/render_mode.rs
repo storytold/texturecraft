@@ -174,6 +174,16 @@ impl GpuView {
     fn shown_texture(&self) -> &wgpu::Texture {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
+
+    /// Copy the displayed frame when the next trace callback won't have that image
+    fn copy_requested_image(&self, render_state: &egui_wgpu::RenderState) {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*read, Read::Wanted) {
+            let mut encoder = render_state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
+            *read = Read::Copied(Readback::new(&render_state.device, &mut encoder, self.shown_texture()));
+            render_state.queue.submit([encoder.finish()]);
+        }
+    }
 }
 
 /// While the camera moves, the GPU render is traced at this fraction of the view size per axis
@@ -601,13 +611,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
         // No more samples are traced, but "Save render..." still reads the retained image back
         if let Some(view) = app.render.gpu.take() {
-            let mut read = view.read.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(*read, Read::Wanted) {
-                let mut encoder = render_state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
-                *read = Read::Copied(Readback::new(&render_state.device, &mut encoder, view.shown_texture()));
-                render_state.queue.submit([encoder.finish()]);
-            }
-            drop(read);
+            view.copy_requested_image(&render_state);
             if poll_read(app, &render_state.device, &view) {
                 ui.ctx().request_repaint();
             }
@@ -649,6 +653,11 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     if let Some(view) = previous.as_mut() {
         // Read the completed callback before resizing replaces its status
         view.has_image |= view.status.lock().unwrap_or_else(PoisonError::into_inner).samples > 0;
+
+        // Renderer Settings can request a save before the viewport replaces the visible texture
+        if view.size != size || view.held.is_some() {
+            view.copy_requested_image(&render_state);
+        }
     }
 
     let mut view = match previous {
@@ -656,6 +665,9 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         old => {
             let out = GpuTracer::output_texture(&render_state.device, size.0, size.1);
             let out_view = out.create_view(&Default::default());
+
+            // A submitted copy owns its buffer and can finish after the viewport changes size
+            let read = old.as_ref().map(|view| view.read.clone()).unwrap_or_default();
 
             // A resized view keeps its scene and egui texture id
             let old_has_image = old.as_ref().is_some_and(|previous| previous.has_image);
@@ -706,7 +718,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
                 status: Arc::default(),
                 spp: old_spp,
                 spp_control,
-                read: Arc::default(),
+                read,
                 has_image: old_has_image,
                 held,
                 held_out,
