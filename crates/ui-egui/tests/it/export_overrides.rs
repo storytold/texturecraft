@@ -2,7 +2,7 @@
 //! template, file type, size and padding of the global settings.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{ConsoleLine, FileType, SetExport};
 
