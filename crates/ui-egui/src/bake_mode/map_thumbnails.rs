@@ -28,9 +28,18 @@ impl MapThumbnails {
 
     /// The thumbnail of `map` as texture set `texture_set` has it baked (a running bake's finished maps included), `None` before it is baked
     pub fn texture(&mut self, context: &egui::Context, session: &Session, texture_set: usize, map: BakedMap) -> Option<TextureHandle> {
+        let baked = session.bake_preview_baked(texture_set).filter(|preview| preview.maps.contains_key(&map)).or_else(|| session.doc.baked.get(&texture_set));
+        self.thumbnail(context, session, texture_set, map, baked)
+    }
+
+    /// The map assigned in Texture Set Settings, independent of any running bake's preview
+    pub(crate) fn assigned(&mut self, context: &egui::Context, session: &Session, texture_set: usize, map: BakedMap) -> Option<TextureHandle> {
+        self.thumbnail(context, session, texture_set, map, session.doc.baked.get(&texture_set))
+    }
+
+    fn thumbnail(&mut self, context: &egui::Context, session: &Session, texture_set: usize, map: BakedMap, baked: Option<&texturecraft_engine::compose::BakedMaps>) -> Option<TextureHandle> {
         self.retain_mesh(session.mesh_id);
         let key = (texture_set, map);
-        let baked = session.bake_preview_baked(texture_set).filter(|preview| preview.maps.contains_key(&map)).or_else(|| session.doc.baked.get(&texture_set));
         let (Some(data), Some(cache)) = (baked.and_then(|baked| baked.maps.get(&map)), session.caches.get(texture_set)) else {
             self.textures.remove(&key);
             return None;

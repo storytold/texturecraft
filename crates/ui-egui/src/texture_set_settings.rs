@@ -1,6 +1,6 @@
 //! The Texture Set Settings panel: general properties, the set's channels and their mixing, and its mesh maps
 
-use egui::{Align2, CornerRadius, FontId, Popup, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, FontId, Popup, Rect, Sense, Stroke, Ui, pos2, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::core::{
@@ -37,10 +37,6 @@ const MENU_GAP: f32 = 1.0;
 
 /// Height to normal strength's slider range
 const HEIGHT_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=10.0;
-
-/// The empty slot's outline width (and inset), and the slot's corner rounding
-const EMPTY_MAP_OUTLINE: f32 = 1.0;
-const MAP_ROUNDING: u8 = 2;
 
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     crate::channel_manager::ChannelManager::show(app, &ui.ctx().clone());
@@ -224,21 +220,13 @@ fn mesh_maps(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, ts: usize
     if sheet.button(ic::ATOM, tr("Bake Mesh Maps")).clicked() {
         crate::menus::invoke(app, &sheet.ui.ctx().clone(), "ui.mode.bake");
     }
-    let empty_outline = Tokens::get(sheet.ui.ctx()).field_border;
+    let tokens = Tokens::get(sheet.ui.ctx());
     for map in BakedMap::ALL {
         let present = app.session.doc.baked.get(&ts).is_some_and(|baked| baked.maps.contains_key(&map));
-        let color = crate::dock::mesh_map_color(map);
-        let thumbnail = move |painter: &egui::Painter, rect: Rect| {
-            if present {
-                painter.rect_filled(rect, CornerRadius::same(MAP_ROUNDING), color);
-            } else {
-                painter.rect_stroke(
-                    rect.shrink(EMPTY_MAP_OUTLINE),
-                    CornerRadius::same(MAP_ROUNDING),
-                    Stroke::new(EMPTY_MAP_OUTLINE, empty_outline),
-                    StrokeKind::Inside,
-                );
-            }
+        let image = app.bake_map_thumbnails.assigned(sheet.ui.ctx(), &app.session, ts, map).map(crate::slot_thumbnail::SlotThumbnail::Texture);
+        let thumbnail = |painter: &egui::Painter, rect: Rect| match &image {
+            Some(image) => crate::slot_thumbnail::paint_thumbnail(painter, rect, image, &tokens),
+            None => crate::slot_thumbnail::paint_empty_slot(painter, rect, &tokens),
         };
         let label = tr(baked_map_label(map));
         let source = if present { format!("{}_{}", set.name, map.id()) } else { trf("Select {map} map", &[("map", &label.to_lowercase())]) };

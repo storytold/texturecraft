@@ -12,7 +12,7 @@ use crate::slot_thumbnail::{paint_thumbnail, thumbnail};
 use crate::source_slot::SourceSlot;
 use crate::theme::Tokens;
 
-/// The channel strip (the fill layer's pills), then a card per channel that is on; the eraser only picks channels
+/// The channel strip (the fill layer's pills), then a card per channel that is on; tools that erase or copy existing pixels only pick channels
 pub(crate) fn material_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
     let channels = app.session.doc.project.texture_set(app.session.ts()).map(|texture_set| texture_set.channel_list()).unwrap_or_default();
     let names: Vec<&str> = channels.iter().map(|channel| tr(pill_name(*channel))).collect();
@@ -23,7 +23,7 @@ pub(crate) fn material_section(app: &mut TextureCraftApp, sheet: &mut PropertySh
         let enable = solo || !enabled.get(index).copied().unwrap_or(false);
         app.run("tool.material", json!({"channel": channel.id(), "enabled": enable, "solo": solo}));
     }
-    if app.session.tool.tool == Tool::Eraser {
+    if matches!(app.session.tool.tool, Tool::Eraser | Tool::Clone | Tool::Smudge) {
         return;
     }
 

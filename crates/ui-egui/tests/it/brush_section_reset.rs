@@ -322,3 +322,26 @@ fn overflowing_contents_do_not_push_resets_outside_the_panel() {
         assert_eq!(*harness.state(), 1, "overflowing contents must not block the reset");
     }
 }
+
+#[test]
+fn the_brush_menu_restores_the_whole_brush_without_changing_the_material() {
+    let mut harness = app_with_brush(changed_brush());
+    let enabled = harness.state().session.tool.enabled.clone();
+    let values = harness.state().session.tool.values.clone();
+    let history = harness.state().session.history_labels();
+    harness.get_by_role_and_label(egui::Role::Button, "Brush presets").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_role_and_label(egui::Role::Button, "Reset brush").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+
+    let session = &harness.state().session;
+    assert_eq!(session.tool.brush, BrushSettings::default());
+    assert_eq!(session.tool.enabled, enabled);
+    assert_eq!(session.tool.values, values);
+    assert_eq!(session.history_labels(), history);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+}

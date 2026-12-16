@@ -920,12 +920,16 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // A held shortcut owns the click even if its modifier also starts a camera drag
     let pick_held = layer_pick_key(app, ui);
     let clone_held = !pick_held && clone_source_key(app, ui);
+    let reset_area = ui.scope_id().with("stencil_reset");
+    let reset_focused = crate::framework::focused_widget(ui.ctx())
+        .and_then(|id| ui.ctx().read_response(id))
+        .is_some_and(|widget| widget.layer_id.id == reset_area);
     let stencil_held = !pick_held
         && !clone_held
         && app.ui.mode == crate::state::Mode::Painting
         && !app.ui.windows.editing_shortcuts()
         && (app.bindings.stencil_action(modifiers.shift).is_some() || ui.input(|input| app.bindings.holding(Hold::Stencil, input)))
-        && !crate::framework::widget_has_keyboard(ui.ctx());
+        && (reset_focused || !crate::framework::widget_has_keyboard(ui.ctx()));
     let reserved = pick_held || clone_held || stencil_held;
     let navigating_left = !reserved && (rotating || pan_left);
     let local = |pointer: egui::Pos2| Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
@@ -1380,6 +1384,20 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Scene);
+
+    // Keep the reset button above the stencil and out of the viewport's drag gesture
+    if stencil_held && stencil_moves && app.session.tool.stencil.is_some() {
+        egui::Area::new(reset_area)
+            .order(egui::Order::Middle)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(rect.center_bottom() - vec2(0.0, ui.spacing().item_spacing.y))
+            .constrain_to(rect)
+            .show(ui.ctx(), |ui| {
+                if ui.button(tr("Reset stencil")).clicked() {
+                    crate::stencil_sheet::reset_placement(app);
+                }
+            });
+    }
 }
 
 /// Where the quick-mask editing notice sits from the 3D view's top-left corner, its text size and its warning red

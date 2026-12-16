@@ -98,3 +98,21 @@ fn a_channel_cards_name_is_not_read_as_unavailable() {
 
     assert!(!card.accesskit_node().is_disabled(), "the card's reset and value row answer, so its name must not read as unavailable");
 }
+
+#[test]
+fn clone_and_smudge_pick_channels_without_offering_material_values() {
+    for tool in ["clone", "smudge"] {
+        let mut harness = material_section(tool);
+        assert!(harness.query_by_role_and_label(Role::Button, "Base color").is_none(), "{tool}");
+        let before = harness.state().session.tool.enabled.contains(&Channel::BaseColor);
+        let color = harness.get_by_role_and_label(Role::CheckBox, "Color");
+        color.focus();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_ne!(harness.state().session.tool.enabled.contains(&Channel::BaseColor), before, "{tool}");
+        assert!(harness.query_by_role_and_label(Role::Button, "Base color").is_none(), "{tool}");
+        assert!(harness.query_by_role_and_label(Role::Slider, "Roughness").is_none(), "{tool}");
+        assert!(card_row(&harness, "Metallic").is_none(), "{tool}");
+    }
+}

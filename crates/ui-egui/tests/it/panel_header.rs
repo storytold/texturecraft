@@ -108,3 +108,20 @@ fn every_channels_format_ends_on_one_column() {
 
     assert!(base_color.len() == 1 && base_color == roughness, "Base color's format ends at {base_color:?}, Roughness's at {roughness:?}");
 }
+
+#[test]
+fn texture_set_settings_loads_the_assigned_mesh_map_pictures() {
+    let mut harness = app();
+    let settings = tab_rect(&harness, "Texture Set Settings");
+    click_at(&mut harness, settings.center());
+    harness.run_steps(SETTLE_FRAMES);
+
+    let set = harness.state().session.ts();
+    let baked = &harness.state().session.doc.baked[&set];
+    assert!(!baked.maps.is_empty());
+    let manager = harness.ctx.tex_manager();
+    for map in baked.maps.keys() {
+        let expected = format!("bake_map_{set}_{}", map.id());
+        assert!(manager.read().allocated().any(|(_, texture)| texture.name == expected), "{expected}");
+    }
+}

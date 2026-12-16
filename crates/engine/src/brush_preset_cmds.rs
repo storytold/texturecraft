@@ -111,6 +111,15 @@ pub fn specs() -> Vec<CommandSpec> {
             |session, _| Ok(list(session))
         ),
         cmd!(
+            "brush.reset",
+            "Reset brush",
+            [],
+            None,
+            "{} — restore all brush settings, including size, alpha and symmetry, leaving the tool and material alone",
+            always,
+            |session, _| set(session, BrushSettings::default())
+        ),
+        cmd!(
             "brush.preset.apply",
             "Apply brush preset",
             [],

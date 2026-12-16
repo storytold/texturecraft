@@ -243,6 +243,12 @@ fn brush_presets_popover(app: &mut TextureCraftApp, ui: &Ui, menu: Response) {
     egui::Popup::from_response(&menu).id(popup_id).open_memory(None).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_min_width(PRESETS_WIDTH);
         egui::ScrollArea::vertical().max_height(PRESETS_MAX_HEIGHT).show(ui, |ui| {
+            if ui.button(tr("Reset brush")).clicked() {
+                app.run("brush.reset", json!({}));
+                ui.close();
+                menu.request_focus();
+            }
+            ui.separator();
             let mut category = "";
             for preset in texturecraft_engine::paint::presets::PRESETS.iter() {
                 if preset.category != category {

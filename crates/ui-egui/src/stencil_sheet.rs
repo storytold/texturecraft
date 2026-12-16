@@ -39,11 +39,8 @@ const TILE_CELL_GAP: f32 = 2.0;
 /// The Stencil section under its caption, whose reset puts the stencil back in the middle of the view
 pub(crate) fn stencil_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
     let moved = app.session.tool.stencil.as_ref().is_some_and(|stencil| placement(stencil) != placement(&StencilState::new(&stencil.image)));
-    if sheet.section_reset(tr("Stencil"), moved)
-        && let Some(stencil) = &app.session.tool.stencil
-    {
-        let start = StencilState::new(&stencil.image);
-        app.run("tool.stencil", json!({"center": start.center, "scale": start.scale, "rotation": start.rotation}));
+    if sheet.section_reset(tr("Stencil"), moved) {
+        reset_placement(app);
     }
 
     stencil_slot(app, sheet);
@@ -62,6 +59,14 @@ pub(crate) fn stencil_section(app: &mut TextureCraftApp, sheet: &mut PropertyShe
     let mut opacity = stencil.opacity;
     if sheet.slider(tr("Overlay opacity"), &mut opacity, 0.0..=1.0, 2).is_some() {
         app.run("tool.stencil", json!({ "opacity": opacity }));
+    }
+}
+
+/// Restore placement without changing the stencil image, opacity or tiling
+pub(crate) fn reset_placement(app: &mut TextureCraftApp) {
+    if let Some(stencil) = &app.session.tool.stencil {
+        let start = StencilState::new(&stencil.image);
+        app.run("tool.stencil", json!({"center": start.center, "scale": start.scale, "rotation": start.rotation}));
     }
 }
 

@@ -265,3 +265,27 @@ fn picking_another_stencil_releases_the_last_ones_overlay_texture() {
     eprintln!("cleared stencil retains {count} texture(s) and {bytes} texture bytes");
     assert_eq!(count, 0, "clearing the stencil releases its overlay");
 }
+
+#[test]
+fn holding_the_stencil_key_offers_a_keyboard_reset_in_the_view() {
+    let (mut harness, name) = projection_app();
+    let settings = json!({"image": name, "center": [0.5, -0.25], "scale": 2.0, "rotation": 90.0, "opacity": 0.3, "tile": true});
+    texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &settings).unwrap();
+    let before = history(&harness);
+    let hold = |pressed| Event::Key { key: Key::S, physical_key: Some(Key::S), pressed, repeat: false, modifiers: Modifiers::NONE };
+    harness.event(hold(true));
+    harness.run_steps(REDRAW_FRAMES);
+    let button = harness.get_by_role_and_label(Role::Button, "Reset stencil");
+    assert!(harness.state().viewport_rect.contains(button.rect().center()));
+    button.focus();
+    harness.run_steps(REDRAW_FRAMES);
+    harness.key_press(Key::Enter);
+    harness.run_steps(REDRAW_FRAMES);
+    let reset = harness.state().session.tool.stencil.as_ref().unwrap();
+    assert_eq!((reset.center, reset.scale, reset.rotation), ([0.0, 0.0], 0.8, 0.0));
+    assert_eq!((reset.image.as_str(), reset.opacity, reset.tile), (name.as_str(), 0.3, true));
+    assert_eq!(history(&harness), before);
+    harness.event(hold(false));
+    harness.run_steps(REDRAW_FRAMES);
+    assert!(harness.query_by_label("Reset stencil").is_none());
+}
