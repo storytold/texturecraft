@@ -271,6 +271,29 @@ fn display_settings_show_the_reference_rows() {
 }
 
 #[test]
+fn scattering_samples_round_accessibility_values_and_ignore_them_while_disabled() {
+    let mut harness = app();
+    harness.state_mut().ui.dock.focus(Panel::Shader);
+    harness.run_steps(STARTUP_FRAMES);
+    let label = "Samples per side";
+    let samples = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.display.sss_samples;
+    let before = samples(&harness);
+    harness.get_by_role_and_label(Role::Slider, label).set_value_accesskit(f64::from(before) + 1.75);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(samples(&harness), before + 2);
+
+    harness.get_by_label("Enable subsurface scattering").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Enable subsurface scattering").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let disabled = harness.get_by_role_and_label(Role::Slider, label);
+    assert!(disabled.accesskit_node().is_disabled());
+    disabled.decrement_accesskit();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(samples(&harness), before + 2);
+}
+
+#[test]
 fn shader_settings_show_the_reference_rows_and_the_shader_choice() {
     let mut harness = app();
     harness.state_mut().ui.dock.focus(Panel::Shader);

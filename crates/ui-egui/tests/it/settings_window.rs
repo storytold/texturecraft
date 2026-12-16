@@ -190,10 +190,7 @@ fn plus_leaves_a_saved_auto_cache_budget_for_a_cap() {
     assert!(cap.is_some_and(|mib| mib > 0), "a saved 0 is Auto, and + starts a cap from it: {cap:?}");
 }
 
-#[test]
-fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
-    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
-    let old_display = h.state().session.doc.project.display.clone();
+fn open_render_settings(h: &mut Harness<'_, TextureCraftApp>) {
     let ctx = h.ctx.clone();
     menus::invoke(h.state_mut(), &ctx, "ui.view.display");
     h.run_steps(4);
@@ -203,6 +200,53 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(3);
     h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
     h.run_steps(10);
+}
+
+#[test]
+fn viewport_quality_tracks_follow_arrow_keys_and_ordered_accessibility_requests() {
+    use egui::accesskit::{Action, ActionData, ActionRequest};
+
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    open_render_settings(&mut h);
+    let count = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.display.taa_samples;
+    let before = count(&h);
+    h.get_by_role_and_label(Role::Slider, "Still frames").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Slider, "Still frames").focus();
+    h.run_steps(2);
+
+    press_key(&mut h, Key::ArrowRight);
+    assert_eq!(count(&h), before + 1);
+    press_key(&mut h, Key::ArrowDown);
+    assert_eq!(count(&h), before);
+
+    let track = h.get_by_role_and_label(Role::Slider, "Still frames").accesskit_node();
+    assert_eq!(track.numeric_value_step(), Some(1.0));
+    let max = track.max_numeric_value().unwrap();
+    let (target_node, target_tree) = track.locate();
+    let requests = [
+        (Action::Increment, None),
+        (Action::SetValue, Some(ActionData::NumericValue(max + 1.0))),
+        (Action::Decrement, None),
+    ];
+    h.input_mut().events.extend(requests.map(|(action, data)| Event::AccessKitActionRequest(ActionRequest { target_node, target_tree, action, data })));
+    h.run_steps(2);
+    assert_eq!(count(&h), max as u32 - 1, "clamp each action in order");
+
+    h.get_by_role_and_label(Role::Slider, "Mip level bias").set_value_accesskit(-0.25);
+    h.run_steps(2);
+    let bias = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.display.mip_bias;
+    assert_eq!(bias(&h), -0.25);
+    h.get_by_role_and_label(Role::Slider, "Mip level bias").increment_accesskit();
+    h.run_steps(2);
+    assert!(bias(&h) > -0.25 && bias(&h) < 0.0, "the decimal step stays fractional");
+}
+
+#[test]
+fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let old_display = h.state().session.doc.project.display.clone();
+    open_render_settings(&mut h);
     for label in ["Still frames", "Mip level bias"] {
         for role in [Role::Label, Role::TextInput, Role::Slider] {
             assert!(h.query_by_role_and_label(role, label).is_some(), "{label} {role:?}");

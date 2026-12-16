@@ -85,6 +85,8 @@ pub struct TraceScene {
     pub(crate) eps: f32,
     /// Subsurface scattering extinction per color channel (1 / mean free path, world units).
     pub(crate) scatter_sigma: Vec3,
+    /// Keep the material's mean free path when the display disables its scattering lobe
+    pub(crate) sss_enabled: bool,
     /// Bounding radius of the mesh (scales the scatter radius and the lens).
     pub(crate) radius: f32,
     /// Index of refraction of the Transmission channel.
@@ -129,6 +131,7 @@ impl TraceScene {
             spec_gloss: false,
             eps,
             scatter_sigma: Vec3::ONE,
+            sss_enabled: true,
             radius,
             ior: 1.5,
             dielectric_f0_scale: LEGACY_DIELECTRIC_F0_SCALE,
@@ -165,6 +168,7 @@ impl TraceScene {
         scene.env_camera = display.env_alignment == EnvAlignment::Camera;
         scene.spec_gloss = display.spec_gloss;
         scene.set_scatter(display.scatter_color, display.scatter_radius);
+        scene.sss_enabled = display.sss_enabled;
         scene.ior = display.ior;
         scene.dielectric_f0_scale = display.dielectric_f0_scale();
         scene.lens = display.dof.enabled.then_some([display.dof.focus_distance, display.dof.aperture]);
@@ -733,7 +737,7 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
         coat_n,
         sheen: Vec3::from(sample_channel(Channel::SheenColor)).clamp(Vec3::ZERO, Vec3::ONE) * scalar(Channel::SheenWeight),
         sheen_roughness: scalar(Channel::SheenRoughness).max(SHEEN_ROUGHNESS_FLOOR),
-        scatter: scalar(Channel::ScatterWeight),
+        scatter: if scene.sss_enabled { scalar(Channel::ScatterWeight) } else { 0.0 },
         transmission: scalar(Channel::Transmission) * (1.0 - metallic),
         base: base.clamp(Vec3::ZERO, Vec3::ONE),
         front,
@@ -1401,6 +1405,29 @@ mod tests {
             env,
             0.0,
         )
+    }
+
+    #[test]
+    fn disabled_scattering_removes_the_cpu_trace_lobe_without_changing_the_radius() {
+        let scene = material_scene(Arc::new(crate::ibl::environment("Studio Soft", 32)), &[(Channel::ScatterWeight, [1.0; 3])]);
+        let (origin, direction) = (Vec3::new(0.0, 0.0, 4.0), Vec3::NEG_Z);
+        let hit = scene.bvh.closest(origin, direction, f32::MAX).unwrap();
+        let mut settings = DisplaySettings { scatter_radius: 0.25, ..Default::default() };
+        let read = |settings: &DisplaySettings| {
+            let traced = TraceScene::for_display_env(scene.mesh.clone(), scene.bvh.clone(), scene.sets.clone(), settings, scene.env.clone());
+            let shaded = surface(&traced, hit.tri, hit.u, hit.v, origin, direction, hit.t).unwrap();
+            (shaded.scatter, traced.scatter_sigma)
+        };
+        let lit = read(&settings);
+        assert!(lit.0 > 0.0);
+
+        settings.sss_enabled = false;
+        let off = read(&settings);
+        assert_eq!(off.0, 0.0);
+        assert_eq!(off.1, lit.1, "the saved mean free path is unchanged");
+
+        settings.sss_enabled = true;
+        assert_eq!(read(&settings), lit);
     }
 
     /// How far the shaded normal of a plane leans from straight up under a height ramp along x or along y over `texture_set`'s atlas
