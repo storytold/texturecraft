@@ -7,6 +7,7 @@ use texturecraft_geom::Mesh;
 
 use super::{BakePaintMaps, SaveOutput, ext_of, fe, prepare_archive, save_target::SaveTarget};
 use crate::Result;
+use crate::commands::bad;
 use crate::session::Session;
 
 /// A manual save of the document at the moment it was requested. Large payloads are shared
@@ -26,7 +27,7 @@ impl Session {
         let saved_revision = (!self.stroke_active()).then_some(self.save_revision);
 
         SaveTask {
-            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path },
+            target: SaveTarget { project_id: self.project_id, saved_revision, adopt, path, copy_from: None },
             archive: self.capture_archive(self.doc.resources.clone(), Arc::clone),
             bake_paint: self.doc.bake_paint.clone(),
             uv_source: self.saved_uv_source().cloned(),
@@ -34,12 +35,24 @@ impl Session {
             mesh: self.mesh.clone(),
         }
     }
+
+    /// Save a copy without replacing the active project's archive.
+    pub fn save_copy_task(&self, path: &str) -> SaveTask {
+        let mut task = self.save_task(path, false);
+        task.target.copy_from = self.path.clone();
+        task
+    }
 }
 
 impl SaveTask {
     /// Complete the atomic write on the worker. Waiting for a previous save to release the
     /// RAM allowance also happens here.
     pub fn run(mut self, progress: Option<&SaveProgress>) -> Result<SaveOutput> {
+        let path = Path::new(&self.target.path);
+        if self.target.copy_from.as_deref().is_some_and(|current| same_archive(Path::new(current), path)) {
+            return Err(bad("file.saveCopy", "Choose a different file for the project copy"));
+        }
+
         let mut reservation = texturecraft_formats::RamReservation::for_save().map_err(fe)?;
         prepare_archive(&mut self.archive, self.uv_source.as_deref(), &self.bake_paint, (&self.stroke_replays, &self.mesh));
         drop(self.uv_source);
@@ -47,7 +60,6 @@ impl SaveTask {
         drop(self.stroke_replays);
         drop(self.mesh);
 
-        let path = Path::new(&self.target.path);
         match progress {
             Some(progress) => reservation.save_with_progress(path, &self.archive, progress),
             None => reservation.save(path, &self.archive),
@@ -56,4 +68,21 @@ impl SaveTask {
 
         Ok(SaveOutput { path: self.target.path, project_id: self.target.project_id, saved_revision: self.target.saved_revision, adopt: self.target.adopt })
     }
+}
+
+fn same_archive(current: &Path, target: &Path) -> bool {
+    current == target || same_file_identity(current, target)
+}
+
+// Use the filesystem's identity for aliases and spelling without assuming case rules for the volume
+#[cfg(unix)]
+fn same_file_identity(current: &Path, target: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    matches!((current.metadata(), target.metadata()), (Ok(current), Ok(target)) if (current.dev(), current.ino()) == (target.dev(), target.ino()))
+}
+
+#[cfg(not(unix))]
+fn same_file_identity(current: &Path, target: &Path) -> bool {
+    same_file::is_same_file(current, target).unwrap_or(false)
 }
