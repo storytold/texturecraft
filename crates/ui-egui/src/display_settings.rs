@@ -276,7 +276,8 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.run("camera.remove", json!({"index": index}));
     }
 
-    if ui.button(format!("{}  {}", ic::PLUS, tr("Save view as camera"))).clicked() {
+    let save = egui::Button::new(format!("{}  {}", ic::PLUS, tr("Save view as camera")));
+    if ui.add_enabled(app.camera_glide.is_none(), save).clicked() {
         app.run("camera.add", json!({}));
     }
 }

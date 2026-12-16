@@ -763,12 +763,20 @@ impl TextureCraftApp {
     }
 
     /// The desktop publishes the selection before its animated view reaches that camera.
-    /// Neither a panel nor a control client may write the in-flight view into the preset.
+    /// A snapshot during the glide would mix the live pose with the destination's sensor.
     fn execute_command(&mut self, id: &str, params: &Value) -> texturecraft_engine::Result<Value> {
-        if id == "camera.update" && self.camera_glide.is_some() {
-            return Err(texturecraft_engine::EngineError::Other(i18n::tr("Wait for the camera to stop moving before updating the saved view").into()));
+        if matches!(id, "camera.add" | "camera.update") && self.camera_glide.is_some() {
+            return Err(texturecraft_engine::EngineError::Other(i18n::tr("Wait for the camera to stop moving before saving this view").into()));
         }
-        texturecraft_engine::execute(&mut self.session, id, params)
+
+        // Removing the destination before the first step can leave the live pose unchanged.
+        // Removing another camera can shift the index without losing the destination.
+        let moving_to_preset = self.camera_glide.is_some() && texturecraft_engine::camera_cmds::selected(&self.session).is_some();
+        let value = texturecraft_engine::execute(&mut self.session, id, params)?;
+        if moving_to_preset && texturecraft_engine::camera_cmds::selected(&self.session).is_none() {
+            self.camera_glide = None;
+        }
+        Ok(value)
     }
 
     /// Run an engine command, reporting errors as toasts. Returns the result on success.

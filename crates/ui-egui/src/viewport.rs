@@ -734,7 +734,8 @@ fn view_header(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, id: &str) {
                 }
             }
             ui.separator();
-            if ui.selectable_label(false, tr("Save view as camera")).clicked() {
+            let save = egui::Button::selectable(false, tr("Save view as camera"));
+            if ui.add_enabled(app.camera_glide.is_none(), save).clicked() {
                 app.run("camera.add", json!({}));
             }
         });

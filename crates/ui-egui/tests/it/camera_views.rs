@@ -460,6 +460,69 @@ fn a_guarded_update_waits_for_the_selected_camera_glide_to_end() {
 }
 
 #[test]
+fn adding_a_camera_waits_for_the_selected_camera_glide_to_end() {
+    let mut h = open_preset_panel(slow_glide_harness());
+    let app = h.state_mut();
+    app.run("camera.select", json!({})).unwrap();
+    app.run("camera.set", json!({"fov": 60, "yaw": 10})).unwrap();
+    let destination = &mut app.session.doc.project.cameras[0];
+    destination.film_height_mm = 18.0;
+    destination.frame_opacity = 0.3;
+    destination.frame_aspect = Some(1.5);
+    app.run("camera.select", json!({"index": 0})).unwrap();
+    h.run_steps(3);
+
+    let context = h.ctx.clone();
+    let request = json!({"id": "camera.add", "params": {}});
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(h.state_mut().run("camera.add", json!({})).is_none());
+    assert!(h.get_by_label_contains("Save view as camera").accesskit_node().is_disabled());
+    assert_eq!(h.state().session.doc.project.cameras.len(), 1);
+
+    h.run_steps(60);
+    h.get_by_label_contains("Save view as camera").click();
+    h.run_steps(3);
+    let cameras = &h.state().session.doc.project.cameras;
+    assert_eq!(cameras.len(), 2);
+    assert_eq!(cameras[1].yaw, cameras[0].yaw);
+    assert_eq!(cameras[1].fov, cameras[0].fov);
+    assert_eq!(cameras[1].film_height_mm, cameras[0].film_height_mm);
+    assert_eq!(cameras[1].frame_aspect, cameras[0].frame_aspect);
+    assert_eq!(cameras[1].frame_opacity, cameras[0].frame_opacity);
+}
+
+#[test]
+fn removing_the_selected_camera_before_the_first_glide_step_drops_its_frame() {
+    for (command, params, retained) in
+        [("camera.remove", json!({"index": 1}), false), ("edit.undo", json!({}), false), ("camera.remove", json!({"index": 0}), true)]
+    {
+        let mut h = slow_glide_harness();
+        let context = h.ctx.clone();
+        let app = h.state_mut();
+        app.run("camera.add", json!({"name": "Other"})).unwrap();
+        app.run("camera.add", json!({"name": "Framed"})).unwrap();
+        let destination = app.session.camera;
+        app.session.doc.project.cameras[1].frame_aspect = Some(1.5);
+        app.run("camera.set", json!({"yaw": 40})).unwrap();
+        let start = app.session.camera;
+        app.run("camera.select", json!({"index": 1})).unwrap();
+        let request = json!({"id": command, "params": params});
+        let reply = texturecraft_ui_egui::control::handle(app, &context, "command.run", &request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        h.run_steps(60);
+
+        let session = &h.state().session;
+        if retained {
+            assert_eq!(session.camera.frame_aspect, Some(1.5));
+            assert_eq!(session.camera.yaw, destination.yaw);
+        } else {
+            assert_eq!(session.camera, start, "{request}");
+        }
+    }
+}
+
+#[test]
 fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
     for (command, control) in [("display.set", true), ("camera.options", false), ("camera.options", true)] {
         let mut h = slow_glide_harness();

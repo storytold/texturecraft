@@ -111,6 +111,16 @@ fn changes_belong_to_one_camera_and_the_lock_protects_its_lens_and_pose() {
     for id in ["camera.set", "display.set", "camera.options", "camera.update"] {
         assert!(execute(&mut s, id, &json!({"fov": 70})).is_err(), "{id}");
     }
+    let before = s.camera;
+    let exposure = s.doc.project.display.env_exposure;
+    let requested = if exposure > 0.0 { -1.0 } else { 1.0 };
+    assert!(execute(&mut s, "display.set", &json!({"fov": 70, "exposure": requested})).is_err());
+    assert_eq!(s.camera, before);
+    assert_eq!(s.doc.project.display.fov, default);
+    assert_eq!(s.doc.project.display.env_exposure, exposure);
+    execute(&mut s, "display.set", &json!({"exposure": requested})).unwrap();
+    assert_eq!(s.doc.project.display.env_exposure, requested);
+
     execute(&mut s, "camera.orbit", &json!({"dx": 40})).unwrap();
     assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["fov"], lens["fov"]);
 }

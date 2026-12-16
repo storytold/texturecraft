@@ -861,6 +861,9 @@ The frame, lock and working lens are stored per camera. Selecting the default ca
 and the project's default field of view. Both leave the selected preset's working lens
 unchanged. Use `camera.options` for lens edits that should survive selecting another preset
 and coming back. All three commands reject field of view changes while the preset is locked.
+The entire request fails, including any bundled pose or exposure changes. Send unrelated
+settings separately without `fov`. To change the project default, select the default camera
+with `camera.select {}` or unlock the selected preset first.
 
 Undo and Redo keep the working field of view when the saved lens changes. A step that would
 replace a locked preset's saved pose or lens waits until the camera is unlocked. Unrelated
@@ -876,8 +879,9 @@ token or returns null. Older builds can ignore the guard. Check the command's pa
 list before relying on it. Omitting `expectedSelection` skips the selection check.
 
 The desktop may still be moving to a selected camera when its token becomes available.
-During that glide, `camera.update` fails even with a matching token. Wait for the view to
-settle, check the intended pose and lens with `camera.get`, then retry with the same token.
+During that glide, `camera.add` and `camera.update` fail. Even a matching selection token
+does not allow an update until the view settles. Check the intended pose and lens with
+`camera.get` before retrying. Removing the destination camera cancels the glide.
 
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
