@@ -941,10 +941,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     if let Some(held) = view.held
         && samples > 0
     {
-        let smaller = view
-            .held_out
-            .as_ref()
-            .is_some_and(|image| u64::from(image.width()) * u64::from(image.height()) < u64::from(size.0) * u64::from(size.1));
+        let smaller = view.held_out.as_ref().is_some_and(|image| u64::from(image.width()) * u64::from(image.height()) < u64::from(size.0) * u64::from(size.1));
         let elapsed = now - view.held_since;
         if smaller && holds_previous(samples, elapsed) {
             // A render capped below the hold threshold still needs a frame to release the image

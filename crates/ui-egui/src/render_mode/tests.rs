@@ -298,16 +298,14 @@ fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
     let mut app = crate::TextureCraftApp::new(&creation, session());
     app.ui.render.max_seconds = 1.0;
     app.render.time_unit = super::TimeUnit::Hours;
-    let mut harness = egui_kittest::Harness::builder()
-        .with_context_setup(crate::framework::install_headless)
-        .build_ui_state(
-            |ui, app| {
-                let budget = super::budget(app);
-                super::time_limit(app, ui, budget);
-                let _ = ui.button("Other control");
-            },
-            app,
-        );
+    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
+        |ui, app| {
+            let budget = super::budget(app);
+            super::time_limit(app, ui, budget);
+            let _ = ui.button("Other control");
+        },
+        app,
+    );
     let time_field = |node: &egui_kittest::Node<'_>| node.label().as_deref() == Some("Maximum time") && node.value().is_some();
 
     let field = harness.get_by(time_field);
