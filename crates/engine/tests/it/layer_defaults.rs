@@ -349,8 +349,23 @@ fn composite_clone_uses_passthrough_height_for_the_color_mask() {
 
 #[test]
 fn composite_clone_limits_the_paint_after_reversing_an_add_effect() {
+    clone_add_effect(false);
+}
+
+#[test]
+fn composite_clone_searches_the_reachable_height_of_a_masked_add_effect() {
+    clone_add_effect(true);
+}
+
+fn clone_add_effect(masked: bool) {
     let mut s = clone_session(0.0);
-    add(&mut s, "layer.add.paint", Value::Null);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    if masked {
+        execute(&mut s, "effect.add.fill", &json!({"target":"mask","value":0.5})).unwrap();
+        execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+        execute(&mut s, "layer.set", &json!({"heightMask":{"enabled":true}})).unwrap();
+    }
+
     execute(&mut s, "layer.blend", &json!({"channel":"height","opacity":0.5})).unwrap();
     s.tool.values.insert(Channel::Height, [0.75; 3]);
     execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5],[0.75,0.5]]})).unwrap();

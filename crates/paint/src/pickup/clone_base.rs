@@ -251,7 +251,13 @@ impl CloneBase {
                     let h = if variable_height { paint } else { height };
                     Draw::apply(draws, base, h, &|a| texturecraft_core::blend1(mode, a, paint), &mix)
                 };
-                return invert(sample[i], signed, evaluate);
+                // Only stored paint is bounded, so search the effect's reachable row values
+                let content = |paint| match effect {
+                    Some(blend) if alpha > 0.0 => mix(input[i], texturecraft_core::blend1(blend.mode, input[i], paint), opacity / coverage),
+                    _ => paint,
+                };
+                let paint = invert(sample[i], signed, |paint| evaluate(content(paint)));
+                return content(paint);
             }
 
             let delta = (sample[i] - base) / weight;
