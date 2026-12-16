@@ -369,11 +369,13 @@ fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
         cameras[0].frame_opacity = 0.1;
         cameras[1].frame_opacity = 0.7;
         cameras[1].fov = 60.0;
+        app.session.camera.frame_aspect = cameras[0].frame_aspect;
         h.run_steps(3);
 
         let row = h.get_by_label(label).rect().center().y;
         h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
         h.run_steps(2);
+        assert!(h.get_all_by_role(egui::Role::TextInput).any(|field| field.is_focused()), "{label}");
         let context = h.ctx.clone();
         let request = json!({"id": "camera.select", "params": {"index": 1}});
         let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
@@ -391,7 +393,7 @@ fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
 
 #[test]
 fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
-    for control in [false, true] {
+    for (command, control) in [("display.set", true), ("camera.options", false), ("camera.options", true)] {
         let mut h = slow_glide_harness();
         let app = h.state_mut();
         app.run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
@@ -400,7 +402,7 @@ fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
         app.run("camera.select", json!({"index": 0})).unwrap();
         if control {
             let context = h.ctx.clone();
-            let request = json!({"id": "camera.options", "params": {"fov": 60}});
+            let request = json!({"id": command, "params": {"fov": 60}});
             let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
             assert_eq!(reply["ok"], true, "{reply}");
         } else {

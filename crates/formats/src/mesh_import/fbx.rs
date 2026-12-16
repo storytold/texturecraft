@@ -232,6 +232,8 @@ fn apply_film_heights(doc: &craft_mesh::fbx::Document, cameras: &mut [Option<Raw
         let name = full.split_once("::").map_or(full, |(_, name)| name);
         (model.props.get(class)?.as_str()? == "Camera" && !name.starts_with("Producer ")).then_some((key, model))
     });
+
+    // A linked lens replaces the model's lens for the reader's field of view, even when it omits FilmHeight
     for ((key, model), camera) in models.zip(cameras) {
         if let Some(camera) = camera
             && let Some(mm) = lenses.get(&key).copied().unwrap_or_else(|| height(model))

@@ -848,10 +848,13 @@ impl TextureCraftApp {
     /// any other command that moved the camera, or named where it should be, ends the glide, which
     /// would put the camera back or carry it on to the glide's old destination.
     pub(crate) fn settle_camera_glide(&mut self, id: &str, params: &Value, before: texturecraft_engine::geom::OrbitCamera) {
-        if id == "camera.options" {
-            if let Some(glide) = &mut self.camera_glide
-                && (params.get("fov").is_some() || params.get("focalLength").is_some())
-            {
+        let lens_request = match id {
+            "camera.options" => params.get("fov").is_some() || params.get("focalLength").is_some(),
+            "display.set" => params.get("fov").and_then(Value::as_f64).is_some_and(|fov| (fov as f32).is_finite()),
+            _ => false,
+        };
+        if lens_request {
+            if let Some(glide) = &mut self.camera_glide {
                 glide.from.fov = self.session.camera.fov;
                 glide.to.fov = self.session.camera.fov;
             }

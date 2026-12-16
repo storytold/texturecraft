@@ -333,11 +333,14 @@ fn fbx_film_height_follows_the_lens_connection_for_identical_camera_names() {
     for id in [42, 43] {
         objects.children.push(n("Model", vec![P::L(id), P::S("Shot\u{0}\u{1}Model"), P::S("Camera")], vec![]));
     }
-    objects.children.insert(0, n(
-        "NodeAttribute",
-        vec![P::L(44), P::S("\u{0}\u{1}NodeAttribute"), P::S("Camera")],
-        vec![props70(vec![prop("FocalLength", &[50.0]), prop("FilmHeight", &[1.0])])],
-    ));
+    objects.children.insert(
+        0,
+        n(
+            "NodeAttribute",
+            vec![P::L(44), P::S("\u{0}\u{1}NodeAttribute"), P::S("Camera")],
+            vec![props70(vec![prop("FocalLength", &[50.0]), prop("FilmHeight", &[1.0])])],
+        ),
+    );
     let connections = nodes.iter_mut().find(|node| node.name == "Connections").unwrap();
     connections.children.push(n("C", vec![P::S("OO"), P::L(44), P::L(42)], vec![]));
 
