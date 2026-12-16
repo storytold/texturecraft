@@ -1,7 +1,7 @@
 //! Where a stroke in the 2D view is between pointer samples.
 
 use texturecraft_geom::glam::Vec2;
-use texturecraft_paint::{BrushSettings, UvStamp};
+use texturecraft_paint::{BrushSettings, UvStamp, path::DabScales};
 
 /// Shortest spacing, including stamps with zero pressure and radius.
 const MIN_UV_STAMP_STEP: f32 = 1e-5;
@@ -33,10 +33,23 @@ impl UvStrokeState {
         settings: &BrushSettings,
         uv: Vec2,
         pressure: f32,
+        consume: impl FnMut(&mut Vec<UvStamp>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.sample_scaled(settings, uv, pressure, DabScales::NEUTRAL, consume)
+    }
+
+    pub(crate) fn sample_scaled<E>(
+        &mut self,
+        settings: &BrushSettings,
+        uv: Vec2,
+        pressure: f32,
+        scales: DabScales,
         mut consume: impl FnMut(&mut Vec<UvStamp>) -> Result<(), E>,
     ) -> Result<(), E> {
-        let radius = settings.uv_stamp_radius(pressure);
-        let step = stamp_step(settings, radius);
+        let nominal_radius = settings.uv_stamp_radius(pressure);
+        let step = stamp_step(settings, scales.spacing_radius(nominal_radius));
+        let radius = scales.radius(nominal_radius);
+        let flow = scales.flow(settings.flow);
         let angle = match self.last {
             Some(previous) if settings.follow_path && uv != previous => settings.angle + (previous.y - uv.y).atan2(uv.x - previous.x).to_degrees() - 90.0,
             _ => settings.angle,
@@ -55,7 +68,7 @@ impl UvStrokeState {
             while distance <= length && batch.len() < UV_STAMP_BATCH {
                 let center = start + segment * (distance / length.max(f32::MIN_POSITIVE));
                 let seed = self.stamps.wrapping_add((stamped + batch.len()) as u32);
-                batch.push(UvStamp { center, radius, angle, flow: settings.flow, hardness: settings.hardness, seed, source: None });
+                batch.push(UvStamp { center, radius, angle, flow, hardness: settings.hardness, seed, source: None });
 
                 // Far from the origin a step no longer moves the distance, so the end is never reached
                 stalled = distance + step <= distance;
