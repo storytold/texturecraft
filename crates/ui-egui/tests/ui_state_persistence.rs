@@ -211,6 +211,27 @@ fn shared_swatches_conflicting_removal_preserves_the_saved_palette_and_warns() {
 }
 
 #[test]
+fn clearing_embedded_swatches_detects_another_tabs_first_palette_save() {
+    let mut storage = MemoryStorage::default();
+    let mut first = app(&storage, false);
+    first.state_mut().ui.shared_swatches.push([0.3; 3]);
+    storage.rejected_key = Some("ui.swatches.json");
+    first.state_mut().save(&mut storage);
+    assert!(!storage.values.contains_key("ui.swatches.json"));
+
+    let mut second = app(&storage, false);
+    assert_eq!(second.state().ui.shared_swatches, first.state().ui.shared_swatches);
+    storage.rejected_key = None;
+    first.state_mut().ui.shared_swatches.push([0.8; 3]);
+    first.state_mut().save(&mut storage);
+    second.state_mut().ui.shared_swatches.clear();
+    second.state_mut().save(&mut storage);
+
+    assert_eq!(app(&storage, false).state().ui.shared_swatches, first.state().ui.shared_swatches);
+    assert!(second.state().toasts.iter().any(|toast| toast.error && toast.text.contains("another tab")));
+}
+
+#[test]
 fn app_save_restores_both_customized_modes() {
     let mut storage = MemoryStorage::default();
     let mut original = app(&storage, false);

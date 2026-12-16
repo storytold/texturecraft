@@ -69,14 +69,14 @@ impl UiStateStore {
         // Until the first save, keep the palette embedded by earlier versions
         let parsed = match saved {
             Ok(None) => {
-                if self.file.is_none() && let Some(ui) = &ui {
+                if self.file.is_none()
+                    && let Some(ui) = &ui
+                {
                     self.browser_base.clone_from(&ui.shared_swatches);
                 }
                 return ui;
             }
-            Ok(Some(bytes)) if bytes.len() as u64 <= MAX_FILE_BYTES => {
-                serde_json::from_slice(&bytes).ok().map(|colors| (colors, fingerprint(&bytes)))
-            }
+            Ok(Some(bytes)) if bytes.len() as u64 <= MAX_FILE_BYTES => serde_json::from_slice(&bytes).ok().map(|colors| (colors, fingerprint(&bytes))),
             _ => None,
         };
         if let Some((colors, fingerprint)) = parsed {
@@ -214,7 +214,7 @@ impl UiStateStore {
     }
 
     fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage) -> bool {
-        if colors.is_empty() && self.saved_swatches.is_none() {
+        if colors.is_empty() && self.saved_swatches.is_none() && self.browser_base.is_empty() {
             return true;
         }
         if self.file.is_none() && self.saved_swatches.is_some() && self.browser_base == colors {
@@ -235,7 +235,9 @@ impl UiStateStore {
             None => {
                 let current = storage.get_string(SWATCHES_KEY).map(|text| fingerprint(text.as_bytes()));
                 if current != self.saved_swatches {
-                    self.warn_swatches(crate::i18n::tr("Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading."));
+                    self.warn_swatches(crate::i18n::tr(
+                        "Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading.",
+                    ));
                     return false;
                 }
                 write_storage(storage, SWATCHES_KEY, json)
