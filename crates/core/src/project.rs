@@ -563,11 +563,11 @@ pub const MIN_INDEX_OF_REFRACTION: f32 = 1.0;
 pub const MAX_INDEX_OF_REFRACTION: f32 = 3.0;
 
 // Keep saved sample counts within the ranges the settings panels and display.set accept
-fn load_taa_samples<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+fn load_taa_samples<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<u32, D::Error> {
     Ok(u32::deserialize(input)?.clamp(1, DisplaySettings::MAX_TAA_SAMPLES))
 }
 
-fn load_sss_samples<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+fn load_sss_samples<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<u32, D::Error> {
     Ok(u32::deserialize(input)?.clamp(1, DisplaySettings::MAX_SSS_SAMPLES))
 }
 
