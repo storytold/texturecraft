@@ -238,6 +238,11 @@ fn scrolling_tool_controls(
                     if let Some(target) = warp_target {
                         warp_toolbar::controls(app, ui, target);
                     } else if tool_usable {
+                        // Keep the pen and Distance controls within reach before the bar needs scrolling
+                        const COMPACT_TOOL_STRIP_WIDTH: f32 = 800.0;
+                        if strip_width < COMPACT_TOOL_STRIP_WIDTH {
+                            ui.spacing_mut().item_spacing.x = COMPACT_BAR_SPACING;
+                        }
                         tool_controls(app, ui, tokens);
                     }
 
