@@ -19,7 +19,8 @@ pub(super) struct CloneBase {
 impl CloneBase {
     pub(super) fn below(mut snapshot: PickupSnapshot, target: LayerId, pickup: &Pickup) -> Option<Self> {
         let project = &mut snapshot.project;
-        let layer = project.layers.get(&target)?;
+        // An instance draws its source's blends at the selected row's position
+        let layer = project.content_layer(target)?;
         let mut modes = BTreeMap::new();
         for &channel in pickup.values.keys() {
             let mode = layer.blend(channel)?.mode;

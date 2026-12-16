@@ -62,12 +62,27 @@ fn plain_color_leaves_other_channels_alone_and_explicit_height_adds() {
 
 #[test]
 fn composite_clone_preserves_the_sample_in_preview_and_after_painting() {
+    for target in ["layer", "effect", "instance"] {
+        check_clone(target);
+    }
+}
+
+fn check_clone(target: &str) {
     let mut s = Session::new_project("Clone", primitives::plane(2.0, 4), "builtin:plane", None, 128).unwrap();
     execute(&mut s, "textureSet.channel.add", &json!({"channel":"ambientOcclusion"})).unwrap();
     add(&mut s, "layer.add.fill", json!({"height":0.2}));
     execute(&mut s, "layer.fill.set", &json!({"channel":"ambientOcclusion","value":0.8})).unwrap();
     execute(&mut s, "layer.fill.set", &json!({"channel":"normal","value":[0.8,0.5,0.9]})).unwrap();
-    add(&mut s, "layer.add.paint", Value::Null);
+    if target == "instance" {
+        let source = s.doc.project.texture_sets[0].stack[0];
+        execute(&mut s, "layer.visible", &json!({"layer":source.0, "visible":false})).unwrap();
+        add(&mut s, "layer.instance", json!({"layer":source.0}));
+    } else {
+        add(&mut s, "layer.add.paint", Value::Null);
+        if target == "effect" {
+            execute(&mut s, "effect.add.paint", &json!({"target":"content"})).unwrap();
+        }
+    }
     execute(&mut s, "tool.brush", &json!({"size":10, "hardness":100})).unwrap();
     s.tool.enabled = [Channel::Height, Channel::AmbientOcclusion, Channel::Normal].into_iter().collect();
     s.tool.values.insert(Channel::Height, [0.25; 3]);
@@ -84,7 +99,7 @@ fn composite_clone_preserves_the_sample_in_preview_and_after_painting() {
     assert!(source[0] > background[0] && source[1] < background[1], "ordinary paint still adds and multiplies");
     let check = |s: &Session| {
         let cloned = sample(s, 96);
-        assert!(cloned.iter().zip(source).all(|(a, b)| (a - b).abs() < 0.002), "{cloned:?} vs {source:?}");
+        assert!(cloned.iter().zip(source).all(|(a, b)| (a - b).abs() < 0.002), "{target}: {cloned:?} vs {source:?}");
     };
 
     execute(&mut s, "tool.clone", &Value::Null).unwrap();
