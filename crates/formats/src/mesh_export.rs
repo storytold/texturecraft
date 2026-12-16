@@ -15,12 +15,25 @@ use crate::export::{cut_to, file_name_key, sanitize_file_stem};
 use crate::presets::{GLTF_BASE_COLOR, GLTF_CLEARCOAT, GLTF_EMISSIVE, GLTF_NORMAL, GLTF_ORM, GLTF_SHEEN, gltf_pbr_maps};
 use crate::{ExportOptions, ExportPreset, ExportedFile, FileFormat, FormatError, Result};
 
-pub use usd::{NamedFiles, UsdExport, UsdFormat, UsdTextureBinding, usd_bytes, usd_export_options, usd_layer_with_textures, usd_texture_bindings};
+pub use usd::{
+    NamedFiles, UsdExport, UsdFormat, UsdTextureBinding, usd_bytes, usd_bytes_with_topology, usd_export_options, usd_layer_with_textures, usd_texture_bindings,
+};
 
 /// The mesh as OBJ text (UV v flipped back to OBJ's bottom-up convention).
 /// Invalid mesh data or shared writer limits return an error, never an empty successful export.
 pub fn obj_bytes(mesh: &Mesh, name: &str) -> Result<Vec<u8>> {
-    let scene = to_craft_scene(mesh, &token(name), mesh.materials.iter().map(|m| craft_mesh::Material::plain(token(m), [1.0; 4])).collect(), Vec::new());
+    obj_bytes_with_topology(mesh, name, false)
+}
+
+/// As [`obj_bytes`], with optional reconstruction of the original polygons.
+pub fn obj_bytes_with_topology(mesh: &Mesh, name: &str, preserve_polygons: bool) -> Result<Vec<u8>> {
+    let scene = to_craft_scene(
+        mesh,
+        &token(name),
+        mesh.materials.iter().map(|m| craft_mesh::Material::plain(token(m), [1.0; 4])).collect(),
+        Vec::new(),
+        preserve_polygons,
+    );
     craft_mesh::obj::write(&scene, None, &craft_mesh::Limits::default()).map(String::into_bytes).map_err(|e| FormatError::Invalid(e.to_string()))
 }
 
@@ -30,11 +43,28 @@ pub fn obj_bytes(mesh: &Mesh, name: &str) -> Result<Vec<u8>> {
 /// [`usd_export_options`], named like USD's). Roughness, metallic, normal and coat maps use the
 /// MTL PBR extension's keys. Writer failures return an error without companion files.
 pub fn obj_with_mtl(mesh: &Mesh, name: &str, stem: &str, textures: &[Vec<ExportedFile>]) -> Result<(Vec<u8>, NamedFiles)> {
+    obj_with_mtl_and_topology(mesh, name, stem, textures, false)
+}
+
+/// As [`obj_with_mtl`], with optional reconstruction of the original polygons.
+pub fn obj_with_mtl_and_topology(
+    mesh: &Mesh,
+    name: &str,
+    stem: &str,
+    textures: &[Vec<ExportedFile>],
+    preserve_polygons: bool,
+) -> Result<(Vec<u8>, NamedFiles)> {
     let clean = sanitize_file_stem(stem);
 
     // Hash changed stems so names that sanitize alike keep separate companions
     let stem = if clean == stem { clean } else { format!("{clean}_{:08x}", name_hash(stem)) };
-    let scene = to_craft_scene(mesh, &token(name), mesh.materials.iter().map(|m| craft_mesh::Material::plain(token(m), [1.0; 4])).collect(), Vec::new());
+    let scene = to_craft_scene(
+        mesh,
+        &token(name),
+        mesh.materials.iter().map(|m| craft_mesh::Material::plain(token(m), [1.0; 4])).collect(),
+        Vec::new(),
+        preserve_polygons,
+    );
     let (maps, mut files) = usd::material_maps(mesh, &stem, textures);
     let mut mtl = format!("# {}, exported by TextureCraft\n", token(name));
     for (material, maps) in craft_mesh::obj::material_names(&scene).iter().zip(&maps) {
@@ -63,27 +93,32 @@ pub fn obj_with_mtl(mesh: &Mesh, name: &str, stem: &str, textures: &[Vec<Exporte
     Ok((obj.into_bytes(), files))
 }
 
-fn to_craft_scene(mesh: &Mesh, name: &str, materials: Vec<craft_mesh::Material>, images: Vec<craft_mesh::Image>) -> craft_mesh::Scene {
+fn to_craft_scene(mesh: &Mesh, name: &str, materials: Vec<craft_mesh::Material>, images: Vec<craft_mesh::Image>, preserve_polygons: bool) -> craft_mesh::Scene {
     let n = mesh.positions.len();
     let has_uv = mesh.uvs.len() == n;
     let has_normal = mesh.normals.len() == n;
     let mut parts_out = Vec::new();
     for sm in parts(mesh, name) {
-        let tris = mesh.indices.get(sm.start as usize..(sm.start as usize).saturating_add(sm.count as usize)).unwrap_or_default();
-        let tris = tris.get(..tris.len() / 3 * 3).unwrap_or_default();
-        if tris.is_empty() {
+        let mut corners = Vec::new();
+        let mut face_sizes = Vec::new();
+        for face in export_faces(mesh, &sm, preserve_polygons) {
+            if preserve_polygons {
+                face_sizes.push((face.len() + 2) as u32);
+            }
+            corners.extend(face_corners(face).map(|i| craft_mesh::Corner {
+                position: i,
+                uv: if has_uv { i } else { craft_mesh::NONE },
+                normal: if has_normal { i } else { craft_mesh::NONE },
+            }));
+        }
+        if corners.is_empty() {
             continue;
         }
-
-        let corners = tris
-            .iter()
-            .copied()
-            .map(|i| craft_mesh::Corner { position: i, uv: if has_uv { i } else { craft_mesh::NONE }, normal: if has_normal { i } else { craft_mesh::NONE } })
-            .collect();
         parts_out.push(craft_mesh::Part {
             name: token(&sm.name),
             material: (sm.material < materials.len()).then_some(sm.material),
             corners,
+            face_sizes,
             ..craft_mesh::Part::default()
         });
     }
@@ -140,6 +175,55 @@ fn parts(mesh: &Mesh, name: &str) -> Vec<SubMesh> {
     } else {
         mesh.submeshes.clone()
     }
+}
+
+/// Export either one triangle or the longest intact part of an original polygon fan. Importers
+/// mark each side they added, so real polygon boundaries cannot join even when vertices coincide.
+/// Unwrapping preserves triangle order but can give a shared corner different UVs.
+fn export_faces<'a>(mesh: &'a Mesh, part: &SubMesh, preserve_polygons: bool) -> impl Iterator<Item = &'a [[u32; 3]]> {
+    let start = part.start as usize;
+    let indices = mesh.indices.get(start..start.saturating_add(part.count as usize)).unwrap_or_default();
+    let triangles = indices.as_chunks::<3>().0;
+    let mut flags = mesh.diagonals.iter().copied().skip(start / 3);
+    let mut previous = flags.next().unwrap_or(0);
+    let mut face_start = 0;
+    let preserve_polygons = preserve_polygons && start.is_multiple_of(3) && !mesh.diagonals.is_empty();
+
+    std::iter::from_fn(move || {
+        let mut current = triangles.get(face_start)?;
+        let mut end = face_start + 1;
+        while let Some(next) = triangles.get(end) {
+            if !preserve_polygons {
+                break;
+            }
+
+            let next_flags = flags.next().unwrap_or(0);
+            let joins = previous & 0b100 != 0 && next_flags & 0b001 != 0 && same_corner(mesh, current[0], next[0]) && same_corner(mesh, current[2], next[1]);
+            previous = next_flags;
+            if !joins {
+                break;
+            }
+
+            current = next;
+            end += 1;
+        }
+
+        let face = &triangles[face_start..end];
+        face_start = end;
+        Some(face)
+    })
+}
+
+fn same_corner(mesh: &Mesh, a: u32, b: u32) -> bool {
+    let (a, b) = (a as usize, b as usize);
+    a == b
+        || (mesh.positions.get(a).zip(mesh.positions.get(b)).is_some_and(|(a, b)| a == b)
+            && mesh.uvs.get(a) == mesh.uvs.get(b)
+            && mesh.normals.get(a) == mesh.normals.get(b))
+}
+
+fn face_corners(face: &[[u32; 3]]) -> impl Iterator<Item = u32> + '_ {
+    face.iter().take(1).flatten().chain(face.iter().skip(1).map(|triangle| &triangle[2])).copied()
 }
 
 /// Textures of one glTF material (PNG bytes), from the files of [`glb_export_options`].
@@ -217,6 +301,15 @@ fn png_has_alpha(png: &[u8]) -> bool {
 /// without an entry get a plain one). Vertex data is written as is: the mesh already follows
 /// glTF's conventions.
 pub fn glb_bytes(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<Vec<u8>> {
+    let scene = gltf_scene(mesh, name, textures)?;
+    let options = craft_mesh::gltf::GlbWriteOptions {
+        mag_filter: Some(craft_mesh::gltf::MagFilter::Linear),
+        min_filter: Some(craft_mesh::gltf::MinFilter::LinearMipmapLinear),
+    };
+    craft_mesh::gltf::write_glb_with_options(&scene, &craft_mesh::Limits::default(), &options).map_err(|e| FormatError::Invalid(e.to_string()))
+}
+
+fn gltf_scene(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<craft_mesh::Scene> {
     if mesh.positions.is_empty() || mesh.indices.len() < 3 {
         return Err(FormatError::Invalid("the mesh is empty".into()));
     }
@@ -275,12 +368,7 @@ pub fn glb_bytes(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<Ve
             m
         })
         .collect();
-    let scene = to_craft_scene(mesh, name, materials, images);
-    let options = craft_mesh::gltf::GlbWriteOptions {
-        mag_filter: Some(craft_mesh::gltf::MagFilter::Linear),
-        min_filter: Some(craft_mesh::gltf::MinFilter::LinearMipmapLinear),
-    };
-    craft_mesh::gltf::write_glb_with_options(&scene, &craft_mesh::Limits::default(), &options).map_err(|e| FormatError::Invalid(e.to_string()))
+    Ok(to_craft_scene(mesh, name, materials, images, false))
 }
 
 /// OBJ names end at whitespace.

@@ -728,6 +728,9 @@ pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) ->
         }
         "file.exportMesh" => {
             let name = format!("{}.obj", texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name));
+            let triangulate = !app.ui.mesh_preserve_polygons || !app.session.mesh_has_polygons();
+            let recompute_normals = app.ui.mesh_recompute_normals;
+            let displaced = app.ui.mesh_export_displaced;
             let dialog = FileDialog::save()
                 .filter(tr("Wavefront OBJ with MTL, textures alongside"), &["obj"])
                 .filter(tr("glTF binary with textures"), &["glb"])
@@ -735,10 +738,12 @@ pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) ->
                 .filter(tr("USD text, textures alongside"), &["usda"])
                 .filter(tr("USD binary, textures alongside"), &["usdc"])
                 .file_name(name);
-            app.ask_file(dialog, Bound::Project, |app, paths| {
+            app.ask_file(dialog, Bound::Project, move |app, paths| {
                 if let Some(path) = paths.first()
-                    && let Some(result) =
-                        app.run("file.exportMesh", json!({"path": path.display().to_string(), "recomputeNormals": app.ui.mesh_recompute_normals}))
+                    && let Some(result) = app.run(
+                        "file.exportMesh",
+                        json!({"path": path.display().to_string(), "triangulate": triangulate, "displaced": displaced, "recomputeNormals": recompute_normals}),
+                    )
                 {
                     let saved_path = result["path"].as_str().unwrap_or_default();
                     app.toast(trf("Exported mesh to {path}", &[("path", &saved_path)]), false);

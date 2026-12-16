@@ -155,6 +155,10 @@ fn mesh_export_options_close_on_project_replacement() {
 #[test]
 fn export_mesh_asks_the_options_then_the_file() {
     let mut harness = app();
+    // Synthetic quad with authored UVs.
+    let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n";
+    let session = texturecraft_engine::Session::from_mesh_bytes("quad.obj", obj, 128, "Quad").unwrap();
+    harness.state_mut().session.switch_to(session);
     let dir = std::env::temp_dir().join(format!("texturecraft-side-panels-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("mesh.obj");
@@ -171,14 +175,59 @@ fn export_mesh_asks_the_options_then_the_file() {
     for label in ["Without displacement/tessellation", "With displacement/tessellation", "Apply triangulation", "Recompute vertex normals"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
-    assert!(says_not_available(&mut harness, "With displacement/tessellation"));
+    let displaced = harness.get_by_role_and_label(Role::RadioButton, "With displacement/tessellation");
+    assert!(displaced.accesskit_node().is_disabled(), "displaced export requires viewport displacement");
 
+    let triangulation = harness.get_by_role_and_label(Role::CheckBox, "Apply triangulation");
+    assert!(!triangulation.accesskit_node().is_disabled() && is_on(&triangulation));
+    triangulation.focus();
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!is_on(&harness.get_by_role_and_label(Role::CheckBox, "Apply triangulation")));
     button_left_of_rail(&harness, "Export").click();
     harness.run_steps(SETTLE_FRAMES * 3);
 
     assert!(harness.query_by_label("Mesh Export Options").is_none(), "Export closes the options");
-    assert!(file.exists(), "the mesh went to the picked file");
+    let written = std::fs::read_to_string(file).unwrap();
+    assert_eq!(written.lines().filter_map(|line| line.strip_prefix("f ")).map(|face| face.split_whitespace().count()).collect::<Vec<_>>(), [4]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn triangulation_stays_checked_and_disabled_for_triangle_only_meshes() {
+    let mut harness = app();
+    let session = texturecraft_engine::Session::from_mesh_bytes("tri.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", 128, "Tri").unwrap();
+    harness.state_mut().session.switch_to(session);
+    harness.state_mut().ui.mesh_preserve_polygons = true;
+    let context = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
+    harness.run_steps(SETTLE_FRAMES);
+
+    let checkbox = harness.get_by_role_and_label(Role::CheckBox, "Apply triangulation");
+    assert!(checkbox.accesskit_node().is_disabled() && is_on(&checkbox));
+}
+
+#[test]
+fn displaced_mesh_option_requires_display_displacement_and_forces_triangles_and_normals() {
+    let mut harness = app();
+    let session = &mut harness.state_mut().session;
+    texturecraft_engine::execute(session, "textureSet.channel.add", &serde_json::json!({"channel": "height"})).unwrap();
+    texturecraft_engine::execute(session, "textureSet.settings", &serde_json::json!({"heightStrength": 2.0})).unwrap();
+    texturecraft_engine::execute(session, "display.set", &serde_json::json!({"displacement": true})).unwrap();
+    let context = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
+    harness.run_steps(SETTLE_FRAMES);
+
+    let displaced = harness.get_by_role_and_label(Role::RadioButton, "With displacement/tessellation");
+    assert!(!displaced.accesskit_node().is_disabled());
+    displaced.focus();
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().ui.mesh_export_displaced);
+    for label in ["Apply triangulation", "Recompute vertex normals"] {
+        let option = harness.get_by_role_and_label(Role::CheckBox, label);
+        assert!(option.accesskit_node().is_disabled() && is_on(&option), "{label}");
+    }
 }
 
 #[test]

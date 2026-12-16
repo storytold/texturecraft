@@ -6452,6 +6452,7 @@ dependencies = [
 name = "texturecraft-compose"
 version = "0.7.4"
 dependencies = [
+ "bytemuck",
  "half",
  "rayon",
  "sysinfo 0.40.1",

@@ -517,10 +517,13 @@ async fn mesh_files_export_bake_and_reimport_in_the_workspace() {
     let base = tmp("mesh-files");
     let (c, server) = connect(workspace(&base)).await;
     run(&c, "layer.add.fill", json!({"color": [0.8, 0.2, 0.1], "roughness": 0.4})).await;
-    let usda = tool(&c, "mesh_export", json!({"path": "out/cube", "format": "usda"})).await;
+    let usda = tool(&c, "mesh_export", json!({"path": "out/cube", "format": "usda", "triangulate": false})).await;
     assert_eq!(usda["path"], "out/cube.usda", "{usda}");
     let textures = usda["textures"].as_array().unwrap();
     assert!(!textures.is_empty() && textures.iter().all(|t| base.join(t.as_str().unwrap()).is_file()), "{usda}");
+    let usd = std::fs::read_to_string(base.join("out/cube.usda")).unwrap();
+    let counts = usd.lines().find_map(|line| line.split_once("faceVertexCounts = ").map(|(_, counts)| counts)).unwrap();
+    assert!(counts.split(|c: char| !c.is_ascii_digit()).any(|count| count == "4"), "{counts}");
     assert_eq!(tool(&c, "mesh_export", json!({"path": "out/cube.glb"})).await["path"], "out/cube.glb");
     assert!(base.join("out/cube.usda").is_file() && base.join("out/cube.glb").is_file());
 

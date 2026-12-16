@@ -161,6 +161,15 @@ pub struct MeshExportParams {
     /// written next to it) or usdz (textures packaged); default: from the extension, else obj.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Set false to preserve OBJ and USD polygons where UVs allow it. Default true; GLB always uses triangles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triangulate: Option<bool>,
+    /// Export the tessellated height-displaced surface, when displacement is enabled in the 3D view (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displaced: Option<bool>,
+    /// Permit replacing every destination in the output set, including companions (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overwrite: Option<bool>,
     /// Replace stored normals with smooth area-weighted normals on the exported copy (default false).
     #[serde(default, rename = "recomputeNormals", skip_serializing_if = "Option::is_none")]
     pub recompute_normals: Option<bool>,

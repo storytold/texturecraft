@@ -5,7 +5,7 @@
 //! Methods: the app's `ping`, `command.run {id, params?}`, `command.list {filter?}`,
 //! `session.inspect`, plus `command.batch {steps}`, `project.open {path}`,
 //! `project.save {path?}`, `mesh.import {path, resolution?, name?}`,
-//! `mesh.reimport {path?, preserveStrokes?}`, `mesh.export {path, format?, recomputeNormals?}`,
+//! `mesh.reimport {path?, preserveStrokes?}`, `mesh.export {path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?}`,
 //! `bake.mesh.add {path, cage?}`,
 //! `resource.import {path}`, `material.save {path, layer?, name?}`, `material.load {path}`
 //! (workspace-scoped versions of the engine commands),
@@ -68,9 +68,13 @@ fn f32_of(p: &Value, k: &str) -> Result<Option<f32>, AutomationError> {
 }
 
 fn bool_of(p: &Value, k: &str) -> Result<bool, AutomationError> {
+    Ok(optional_bool(p, k)?.unwrap_or(false))
+}
+
+fn optional_bool(p: &Value, k: &str) -> Result<Option<bool>, AutomationError> {
     match p.get(k) {
-        None | Some(Value::Null) => Ok(false),
-        Some(v) => v.as_bool().ok_or_else(|| bad(format!("`{k}` must be true or false"))),
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_bool().map(Some).ok_or_else(|| bad(format!("`{k}` must be true or false"))),
     }
 }
 
@@ -99,7 +103,16 @@ impl Headless {
             "project.save" => self.save(str_of(p, "path")),
             "mesh.import" => self.import_mesh(required(p, "path")?, u32_of(p, "resolution")?, str_of(p, "name")),
             "mesh.reimport" => self.reimport_mesh(str_of(p, "path"), bool_of(p, "preserveStrokes")?),
-            "mesh.export" => self.export_mesh(required(p, "path")?, str_of(p, "format"), bool_of(p, "recomputeNormals")?),
+            "mesh.export" => self.export_mesh_with_options(
+                required(p, "path")?,
+                str_of(p, "format"),
+                texturecraft_engine::file_cmds::MeshExportOptions {
+                    recompute_normals: bool_of(p, "recomputeNormals")?,
+                    preserve_polygons: !optional_bool(p, "triangulate")?.unwrap_or(true),
+                    displaced: bool_of(p, "displaced")?,
+                },
+                optional_bool(p, "overwrite")?.unwrap_or(true),
+            ),
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
             "resource.import" => self.import_resource(required(p, "path")?),
             "material.save" => self.material_save(p),

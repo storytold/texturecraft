@@ -74,7 +74,7 @@ impl StagedExport {
         let reserved = std::mem::take(&mut self.reserved);
 
         let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        publish_staged(BatchRoot::Dir(&self.root), targets, reserved, |_, _| Ok(()))?;
+        publish_staged(BatchRoot::Dir(&self.root), targets, reserved, true, |_, _| Ok(()))?;
 
         Ok(staged.iter().map(|(_, target, _)| self.dir.join(target)).collect())
     }

@@ -651,6 +651,12 @@ pub struct UiState {
     /// Window ▸ Hide UI (Tab): only the viewport.
     pub hide_ui: bool,
     pub windows: Windows,
+    /// Mesh Export Options: keep source polygons in formats that can write them.
+    #[serde(default)]
+    pub mesh_preserve_polygons: bool,
+    /// Mesh Export Options: export the displaced surface currently shown in the 3D view.
+    #[serde(default)]
+    pub mesh_export_displaced: bool,
     /// Mesh Export Options: compute smooth normals on the exported copy, not the project.
     /// Off by default so an export keeps the project's authored normals unless the user opts in.
     #[serde(default)]
@@ -862,6 +868,8 @@ impl UiState {
         }
 
         self.export = keep.export;
+        self.mesh_preserve_polygons = keep.mesh_preserve_polygons;
+        self.mesh_export_displaced = keep.mesh_export_displaced;
         self.mesh_recompute_normals = keep.mesh_recompute_normals;
         self.recent = keep.recent;
         self.last_template = keep.last_template;
@@ -908,6 +916,8 @@ impl Default for UiState {
             selected_baked_map: None,
             hide_ui: false,
             windows: Windows::default(),
+            mesh_preserve_polygons: false,
+            mesh_export_displaced: false,
             mesh_recompute_normals: false,
             uv_zoom: 1.0,
             uv_pan: [0.0, 0.0],

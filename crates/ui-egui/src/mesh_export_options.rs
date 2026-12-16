@@ -5,7 +5,6 @@ use egui::Ui;
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::unavailable;
 
 /// Indent of an option's checkbox under its choice
 const OPTION_INDENT: f32 = 20.0;
@@ -31,34 +30,56 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     let mut open = true;
     let (mut export, mut cancel) = (false, false);
-    let mut triangulated = true;
+    let has_polygons = app.session.mesh_has_polygons();
+    let can_displace = app.session.mesh_has_displacement();
+    let mut displaced = can_displace && app.ui.mesh_export_displaced;
     crate::windows::dialog(ctx, "mesh_export_options", tr("Mesh Export Options"), &mut open).show(ctx, |ui| {
         ui.set_width(DIALOG_WIDTH);
 
-        // TextureCraft exports the mesh as it is: triangulated, without displacement
-        ui.add(egui::RadioButton::new(true, tr("Without displacement/tessellation")));
+        if ui.radio(!displaced, tr("Without displacement/tessellation")).clicked() {
+            displaced = false;
+        }
+        let mut triangulated = displaced || !has_polygons || !app.ui.mesh_preserve_polygons;
+        let triangulation_disabled = if displaced {
+            Some(tr("The displaced surface is tessellated into triangles."))
+        } else {
+            (!has_polygons).then(|| tr("This mesh contains only triangles."))
+        };
         option(
             ui,
             &mut triangulated,
-            false,
+            triangulation_disabled,
             tr("Apply triangulation"),
             &[
                 tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
-                tr("TextureCraft keeps meshes as triangles, so the exported mesh is always triangulated."),
+                tr("Off keeps the original polygons in OBJ and USD where the UVs allow it. GLB always uses triangles because it cannot store polygon faces."),
             ],
         );
+        if triangulation_disabled.is_none() {
+            app.ui.mesh_preserve_polygons = !triangulated;
+        }
+        let mut recompute = displaced || app.ui.mesh_recompute_normals;
         option(
             ui,
-            &mut app.ui.mesh_recompute_normals,
-            true,
+            &mut recompute,
+            displaced.then(|| tr("Displaced exports always compute normals from the exported surface.")),
             tr("Recompute vertex normals"),
             &[
                 tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
                 tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
             ],
         );
+        if !displaced {
+            app.ui.mesh_recompute_normals = recompute;
+        }
         ui.add_space(GROUP_GAP);
-        unavailable::greyed(ui, |ui| ui.add(egui::RadioButton::new(false, tr("With displacement/tessellation"))));
+        if ui
+            .add_enabled(can_displace, egui::RadioButton::new(displaced, tr("With displacement/tessellation")))
+            .on_disabled_hover_text(tr("Enable displacement in the 3D view and choose a texture set with nonzero displacement strength."))
+            .clicked()
+        {
+            displaced = true;
+        }
         ui.add_space(8.0);
 
         // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
@@ -71,6 +92,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         });
     });
 
+    app.ui.mesh_export_displaced = displaced;
     if export {
         app.ui.windows.mesh_export_options = None;
         crate::windows::file_action(app, ctx, "file.exportMesh");
@@ -79,15 +101,15 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
 }
 
-/// An option under a choice, greyed when `enabled` is false, with an info icon at the row's right
+/// An option under a choice, with an info icon at the row's right
 /// end whose tooltip has the paragraphs `info`.
-fn option(ui: &mut Ui, checked: &mut bool, enabled: bool, label: &str, info: &[&str]) {
+fn option(ui: &mut Ui, checked: &mut bool, disabled_reason: Option<&str>, label: &str, info: &[&str]) {
     ui.horizontal(|ui| {
         ui.add_space(OPTION_INDENT);
-        if enabled {
-            ui.checkbox(checked, label);
+        if let Some(reason) = disabled_reason {
+            ui.add_enabled(false, egui::Checkbox::new(checked, label)).on_disabled_hover_text(reason);
         } else {
-            unavailable::checkbox(ui, *checked, label);
+            ui.checkbox(checked, label);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let icon = ui.label(egui::RichText::new(egui_phosphor::regular::INFO).color(Tokens::get(ui.ctx()).text_dim));
