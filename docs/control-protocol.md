@@ -574,8 +574,9 @@ camera import enabled fails before replacing the mesh or changing the project. D
 import to reload only the geometry. A new project skips unusable camera poses with a warning.
 
 With an explicit camera choice, MCP sends `mesh.reimportWithCameras` to the window. An older
-window rejects that method before reloading. The control bridge still takes no path. Live agent
-paths stay relative to the agent read folder. Direct RPC clients talking to an unknown version
+window rejects that method before reloading. The control bridge reloads the embedded mesh
+when `path` is absent or null and refuses any other value. Live agent paths stay relative
+to the agent read folder. Direct RPC clients talking to an unknown version
 should use this method for either explicit choice, since older `mesh.reimport` and
 `file.reimportMesh` handlers can ignore the option.
 

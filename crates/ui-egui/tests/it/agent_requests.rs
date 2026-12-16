@@ -100,6 +100,12 @@ fn reload_cameras_uses_only_the_embedded_copy_or_an_agent_path() {
     std::fs::write(folder.join("new.obj"), mesh).unwrap();
     app.session = texturecraft_engine::Session::from_mesh_bytes("old.obj", mesh, 128, "scene").unwrap();
 
+    for enabled in [true, false] {
+        let params = json!({"importCameras": enabled, "path": null});
+        assert_eq!(handle(app, &ctx, method, &params)["ok"], true);
+        assert_eq!(app.session.doc.project.mesh_import_cameras, enabled);
+    }
+
     let enabled = json!({"importCameras":true});
     assert_eq!(handle(app, &ctx, method, &enabled)["ok"], true);
     assert!(app.session.doc.project.mesh_import_cameras);
@@ -110,6 +116,42 @@ fn reload_cameras_uses_only_the_embedded_copy_or_an_agent_path() {
     assert_eq!(handle_agent(app, &ctx, method, &path, &scope)["ok"], true);
     assert!(!app.session.doc.project.mesh_import_cameras);
     assert_eq!(app.session.doc.project.mesh_file, "new.obj");
+}
+
+#[test]
+fn agent_reload_only_interrupts_a_camera_glide_when_it_reframes_the_mesh() {
+    let folder = TempDir::new("agent-reload-glide");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    h.state_mut().session = texturecraft_engine::Session::from_mesh_bytes("mesh.obj", mesh, 128, "scene").unwrap();
+
+    for (method, params) in [("mesh.reimport", json!({})), ("mesh.reimportWithCameras", json!({"importCameras": true}))] {
+        for failure in [true, false] {
+            h.state_mut().run("camera.set", json!({"yaw": 70, "pitch": 30})).unwrap();
+            h.state_mut().run("camera.view.front", json!({})).unwrap();
+            h.run_steps(2);
+            let before = h.state().session.camera;
+            let mut request = params.clone();
+            if failure {
+                request["path"] = json!("missing.obj");
+            }
+            let reply = handle_agent(h.state_mut(), &ctx, method, &request, &scope);
+            assert_eq!(reply["ok"], !failure, "{method} {reply}");
+            let after = h.state().session.camera;
+            h.run_steps(60);
+            let final_view = h.state().session.camera;
+            if failure {
+                assert_eq!(after, before);
+                assert_ne!(final_view, before);
+                assert!((final_view.eye() - final_view.target).normalize().z > 0.999);
+            } else {
+                assert_ne!(after, before);
+                assert_eq!(final_view, after, "{method} resumed the previous glide");
+            }
+        }
+    }
 }
 
 #[test]

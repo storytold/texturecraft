@@ -231,6 +231,7 @@ fn agent_files(app: &mut TextureCraftApp, method: &str, params: &Value, scope: &
         params["path"] = json!(rel);
     }
     let path_before = app.session.path.clone();
+    let camera_before = app.session.camera;
     let closed = texturecraft_engine::Session::closed().map_err(|e| e.to_string())?;
     let session = std::mem::replace(&mut app.session, closed);
     let mut headless = texturecraft_automation::Headless::confined(session, workspace.clone());
@@ -244,8 +245,12 @@ fn agent_files(app: &mut TextureCraftApp, method: &str, params: &Value, scope: &
         let folder = if method == "project.save" { workspace.write_folder() } else { workspace.read_folder() };
         app.session.path = folder.map(|f| f.join(&rel).display().to_string());
     }
-    if replaces && result.is_ok() {
-        project_replaced(app);
+    if result.is_ok() {
+        if replaces {
+            project_replaced(app);
+        } else if matches!(method, "mesh.reimport" | texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS) {
+            app.settle_camera_glide("file.reimportMesh", camera_before);
+        }
     }
     result.map_err(|e| e.to_string())
 }
@@ -356,7 +361,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
         #[cfg(not(target_arch = "wasm32"))]
         texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS => {
             // The control bridge only reloads the embedded mesh. Agent paths go through agent_files
-            if params.get("path").is_some() || !params["importCameras"].is_boolean() {
+            if !params["path"].is_null() || !params["importCameras"].is_boolean() {
                 return err("the control bridge requires `importCameras` and no path");
             }
 
