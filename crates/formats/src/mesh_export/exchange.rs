@@ -36,15 +36,17 @@ pub fn exchange_bytes(
     let stem = if clean == stem { clean } else { format!("{clean}_{:08x}", name_hash(stem)) };
     let limits = craft_mesh::Limits::default();
     let pack_error = |error: craft_mesh::Error| FormatError::Invalid(error.to_string());
+    // A mesh without authored materials paints material zero through the project's Default set
+    let names = mesh.materials.iter().map(String::as_str).chain(mesh.materials.is_empty().then_some("Default"));
     if format == ExchangeFormat::Gltf {
-        let (materials, images) = gltf_materials(mesh, &textures);
+        let (materials, images) = gltf_materials(names, &textures);
         let scene = scene_by_part(mesh, name, materials, images, false)?;
         let output =
             craft_mesh::gltf::write_gltf_with_options(&scene, &limits, &stem, &mut craft_mesh::no_external, &gltf_writer_options()).map_err(pack_error)?;
         return Ok((output.json, output.sidecars.into_iter().map(|file| (file.name, file.bytes)).collect()));
     }
 
-    let mut materials: Vec<_> = mesh.materials.iter().map(|name| Material::plain(name.clone(), [1.0; 4])).collect();
+    let mut materials: Vec<_> = names.map(|name| Material::plain(name.to_owned(), [1.0; 4])).collect();
     let format_name = match format {
         ExchangeFormat::Fbx => "fbx",
         ExchangeFormat::Collada => "dae",
@@ -64,7 +66,7 @@ pub fn exchange_bytes(
             Some(TextureRef { image, ..TextureRef::default() })
         };
         if format == ExchangeFormat::Ply {
-            if mesh.materials.len() == 1
+            if materials.len() == 1
                 && let Some(base) = map(GLTF_BASE_COLOR, maps.base_color)
             {
                 ply_texture = images.get(base.image).and_then(|image| image.uri.clone());

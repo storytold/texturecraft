@@ -321,11 +321,11 @@ fn gltf_scene(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<craft
         return Err(FormatError::Invalid("the mesh is empty".into()));
     }
 
-    let (materials, images) = gltf_materials(mesh, textures);
+    let (materials, images) = gltf_materials(mesh.materials.iter().map(String::as_str), textures);
     Ok(to_craft_scene(mesh, name, materials, images, false))
 }
 
-fn gltf_materials(mesh: &Mesh, textures: &[GlbTextures]) -> (Vec<craft_mesh::Material>, Vec<craft_mesh::Image>) {
+fn gltf_materials<'a>(names: impl Iterator<Item = &'a str>, textures: &[GlbTextures]) -> (Vec<craft_mesh::Material>, Vec<craft_mesh::Image>) {
     let none = GlbTextures::default();
     let mut images = Vec::new();
     let mut push_img = |png: &[u8]| {
@@ -333,13 +333,11 @@ fn gltf_materials(mesh: &Mesh, textures: &[GlbTextures]) -> (Vec<craft_mesh::Mat
         images.push(craft_mesh::Image { mime_type: Some("image/png".into()), data: Some(png.to_vec()), ..craft_mesh::Image::default() });
         craft_mesh::TextureRef { image, ..craft_mesh::TextureRef::default() }
     };
-    let materials: Vec<craft_mesh::Material> = mesh
-        .materials
-        .iter()
+    let materials: Vec<craft_mesh::Material> = names
         .enumerate()
         .map(|(i, mat_name)| {
             let t = textures.get(i).unwrap_or(&none);
-            let mut m = craft_mesh::Material { name: mat_name.clone(), metallic: 0.0, roughness: 1.0, ..craft_mesh::Material::default() };
+            let mut m = craft_mesh::Material { name: mat_name.into(), metallic: 0.0, roughness: 1.0, ..craft_mesh::Material::default() };
             if let Some(png) = &t.base_color {
                 m.base_color_texture = Some(push_img(png));
                 if png_has_alpha(png) {

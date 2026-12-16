@@ -346,10 +346,10 @@ impl Session {
         options: MeshExportOptions,
     ) -> Result<(Vec<u8>, texturecraft_formats::NamedFiles)> {
         let name = self.doc.project.name.clone();
-        // PLY can reference only one texture for the whole mesh. Keep the original UVs when
-        // there is no single atlas to sample, including a PLY containing several materials.
-        let source_uvs = format == ExchangeFormat::Ply && self.source.materials.len() != 1;
-        let files = if source_uvs { Vec::new() } else { self.material_files(mesh_exchange_texture_options(format), true, self.mesh.materials.len())? };
+        let material_count = self.source.materials.len().max(1);
+        // PLY keeps source UVs when several materials prevent using a single atlas
+        let source_uvs = format == ExchangeFormat::Ply && material_count > 1;
+        let files = if source_uvs { Vec::new() } else { self.material_files(mesh_exchange_texture_options(format), true, material_count)? };
         let textures: Vec<_> = files.into_iter().map(texturecraft_formats::GlbTextures::from_files).collect();
         let mesh = self.mesh_geometry_for_export(options, source_uvs)?;
         exchange_bytes(&mesh, &name, stem, format, textures, options.keeps_polygons()).map_err(fe)
@@ -2228,6 +2228,46 @@ f 1/1 2/2 3/3
                 assert!(written.iter().any(|path| path.as_str().is_some_and(|path| path.ends_with(".png"))), "{result}");
             }
         }
+    }
+
+    #[test]
+    fn mesh_exchange_exports_the_implicit_default_material() {
+        let mut mesh = primitives::plane(1.0, 1);
+        mesh.materials[0] = "Default".into();
+        mesh.submeshes = vec![
+            texturecraft_geom::SubMesh { name: "First".into(), material: 0, start: 0, count: 3 },
+            texturecraft_geom::SubMesh { name: "Second".into(), material: 0, start: 3, count: 3 },
+        ];
+        let mut explicit = Session::new_project("Default material", mesh.clone(), "builtin:plane", None, 128).unwrap();
+        mesh.materials.clear();
+        let mut implicit = Session::new_project("Default material", mesh, "builtin:plane", None, 128).unwrap();
+        let fill = json!({"color": [0.2, 0.6, 0.3]});
+        crate::execute(&mut explicit, "layer.add.fill", &fill).unwrap();
+        crate::execute(&mut implicit, "layer.add.fill", &fill).unwrap();
+
+        for extension in ["gltf", "fbx", "dae", "ply"] {
+            let path = format!("default.{extension}");
+            let control = explicit.mesh_export(&path, None).unwrap();
+            let export = implicit.mesh_export(&path, None).unwrap();
+            assert!(control.textures.iter().any(|(_, bytes)| bytes.starts_with(b"\x89PNG\r\n\x1a\n")), "{extension}");
+            assert!(export.bytes == control.bytes, "the implicit {extension} document matches the explicit assignment");
+            assert!(export.textures == control.textures, "the implicit {extension} maps match the explicit assignment");
+
+            if extension == "gltf" {
+                let doc: Value = serde_json::from_slice(&export.bytes).unwrap();
+                assert_eq!(doc["materials"][0]["name"], "Default");
+                let base = doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
+                let image = doc["textures"][base]["source"].as_u64().unwrap() as usize;
+                let uri = doc["images"][image]["uri"].as_str().unwrap();
+                assert!(export.textures.iter().any(|(name, _)| name == uri));
+                assert_eq!(doc["meshes"][0]["primitives"][0]["material"], 0);
+                assert_eq!(doc["meshes"][1]["primitives"][0]["material"], 0);
+                assert_eq!(doc["nodes"][0]["name"], "First");
+                assert_eq!(doc["nodes"][1]["name"], "Second");
+            }
+        }
+
+        assert!(implicit.source.materials.is_empty());
     }
 
     #[test]
