@@ -49,6 +49,9 @@ const BUTTON_SIZE: egui::Vec2 = vec2(88.0, 24.0);
 const BUTTON_GAP: f32 = 8.0;
 const DIALOG_RADIUS: u8 = 4;
 
+#[cfg(test)]
+pub(crate) type UserAllAction = (Rect, Rect, bool);
+
 /// An open dialog: the set it edits, each channel's tick (indexed like [`Channel::ALL`]), and whether Apply goes to every set
 #[derive(Clone, Debug)]
 pub(crate) struct ChannelManager {
@@ -65,7 +68,7 @@ impl ChannelManager {
     }
 
     #[cfg(test)]
-    pub(crate) fn user_all_readback(ctx: &egui::Context) -> (Option<(Rect, Rect, bool)>, Option<[bool; 2]>) {
+    pub(crate) fn user_all_readback(ctx: &egui::Context) -> (Option<UserAllAction>, Option<[bool; 2]>) {
         ctx.data(|data| {
             let action = data.get_temp(Self::id().with("user_all_readback"));
             let draft = data
@@ -216,7 +219,7 @@ impl ChannelManager {
                     let key = Self::id().with("user_all_readback");
                     let clicked = response.clicked();
                     ui.ctx().data_mut(|data| {
-                        let (_, _, already_clicked) = data.get_temp::<(Rect, Rect, bool)>(key).unwrap_or((response.rect, response.interact_rect, false));
+                        let (_, _, already_clicked) = data.get_temp::<UserAllAction>(key).unwrap_or((response.rect, response.interact_rect, false));
                         data.insert_temp(key, (response.rect, response.interact_rect, already_clicked || clicked));
                     });
                 }
