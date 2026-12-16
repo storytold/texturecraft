@@ -883,7 +883,8 @@ even when two cameras share the same name and pose. Removal returns the previous
 as `removedIndex` together with the removed name. Commands jump straight to the view.
 The desktop glides there over about a third of a second. If a successful mesh reload replaces
 the destination, the glide stops at the reload view. Select the bookmark again for its new pose.
-Undo or redo that changes the camera list also stops a glide to an imported bookmark.
+Undo or redo that changes the camera list stops a bookmark glide, including when undoing a
+rename lets the mesh update that bookmark again. Fixed views keep gliding.
 
 ## Framing the view
 

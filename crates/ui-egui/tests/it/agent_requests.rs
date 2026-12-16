@@ -231,6 +231,40 @@ fn desktop_reload_drops_an_ambiguous_glide_after_undo_or_redo() {
 }
 
 #[test]
+fn desktop_reload_after_undoing_a_rename_stops_only_bookmark_glides() {
+    for (view, control) in [("camera.bookmark2", false), ("camera.select", true), ("camera.view.back", true)] {
+        let mut h = harness(false);
+        let ctx = h.ctx.clone();
+        let (session, _, refreshed) = identical_bookmarks(1);
+        h.state_mut().session = session;
+        h.run_steps(3);
+
+        let app = h.state_mut();
+        app.run("camera.rename", json!({"index":1, "to":"Local"})).unwrap();
+        assert!(!app.session.doc.project.cameras[1].from_mesh);
+        let start = app.session.camera;
+        let params = if view == "camera.select" { json!({"index":1}) } else { json!({}) };
+        app.run(view, params).unwrap();
+        if control {
+            assert_eq!(handle(app, &ctx, "command.run", &json!({"id":"edit.undo"}))["ok"], true);
+        } else {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        assert!(app.session.doc.project.cameras[1].from_mesh);
+        app.run("file.reimportMesh", json!({"importCameras":true})).unwrap();
+        assert_eq!(app.session.doc.project.cameras[1], refreshed);
+        assert_eq!(app.session.camera, start);
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        if view == "camera.view.back" {
+            assert!((camera.eye() - camera.target).normalize().z < -0.999);
+        } else {
+            assert_eq!(camera, start, "{view} resumed the old bookmark");
+        }
+    }
+}
+
+#[test]
 fn desktop_reload_keeps_a_glide_after_an_unrelated_undo() {
     let mut h = harness(false);
     h.state_mut().session = identical_bookmarks(1).0;
