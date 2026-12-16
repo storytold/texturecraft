@@ -258,6 +258,15 @@ impl Session {
         };
         let composite_pickup = matches!(target, Some(PaintTarget::Layer(_))) && pickup.is_some() && layer_source.is_none() && smudge_target.is_none();
 
+        let clone_plan = if tool == Tool::Clone && composite_pickup
+            && let (Some(row), Some(PaintTarget::Layer(destination))) = (self.selected_layer(), target)
+        {
+            texturecraft_paint::pickup::ClonePlan::new(&self.doc.project, ts, row, destination, values.keys().copied())
+                .map_err(|error| EngineError::Other(error.into()))?
+        } else {
+            None
+        };
+
         // Defer CPU pickup tiles until the stroke actually uses the CPU
         let device_pickup = matches!(tool, Tool::Smudge | Tool::Clone) && self.brush_device.is_some();
         if composite_pickup && self.solo.is_none() && !device_pickup {
@@ -346,11 +355,8 @@ impl Session {
                     values.keys().copied(),
                 ),
             };
-            if tool == Tool::Clone
-                && composite_pickup
-                && let Some(row) = self.selected_layer()
-            {
-                pickup.clone_over(snapshot(None), row);
+            if let Some(plan) = clone_plan {
+                pickup.clone_over(snapshot(None), plan);
             }
             if tool == Tool::Smudge && stroke.settings.symmetry.any() {
                 // Every mirrored copy of a smudge drags its own trail, in the 3D and the 2D view

@@ -191,6 +191,158 @@ fn composite_clone_accounts_for_the_draws_using_the_painted_pixels() {
     }
 }
 
+fn clone_session(height: f32) -> Session {
+    let mut s = Session::new_project("Clone", primitives::plane(2.0, 4), "builtin:plane", None, 128).unwrap();
+    add(&mut s, "layer.add.fill", json!({"height":height,"color":[0.8,0.6,0.4]}));
+    execute(&mut s, "tool.brush", &json!({"size":5, "hardness":100})).unwrap();
+    s.tool.enabled = [Channel::Height].into_iter().collect();
+    s
+}
+
+fn paint_and_prepare_clone(s: &mut Session, height: f32) {
+    s.tool.values.insert(Channel::Height, [height; 3]);
+    execute(s, "tool.strokeUv", &json!({"points":[[0.25,0.5]]})).unwrap();
+    s.update();
+    execute(s, "tool.clone", &Value::Null).unwrap();
+    execute(s, "tool.cloneSource", &json!({"uv":[0.25,0.5]})).unwrap();
+}
+
+fn assert_clone_sample(s: &mut Session, channel: Channel) {
+    let read = |s: &Session, x| s.caches[0].composite.value(channel, x, 64);
+    let sample = read(s, 32);
+    assert!((sample[0] - read(s, 96)[0]).abs() > 0.01, "paint must change the source");
+    let check = |s: &Session| {
+        let cloned = read(s, 96);
+        assert!(sample.iter().zip(cloned).all(|(a, b)| (a - b).abs() < 0.002), "{channel:?}: {cloned:?} vs {sample:?}");
+    };
+
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+    s.update();
+    check(s);
+    s.end_stroke().unwrap();
+    s.update();
+    check(s);
+}
+
+#[test]
+fn composite_clone_applies_folder_opacity_once_for_linked_multiply() {
+    let mut s = clone_session(0.0);
+    add(&mut s, "layer.add.group", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+    add(&mut s, "layer.instance", json!({"layer":paint.0}));
+    s.tool.enabled = [Channel::BaseColor].into_iter().collect();
+    s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+
+    paint_and_prepare_clone(&mut s, 0.0);
+    assert_clone_sample(&mut s, Channel::BaseColor);
+}
+
+#[test]
+fn composite_clone_inverts_partial_paint_effects_on_empty_and_painted_content() {
+    for painted in [false, true] {
+        let mut s = clone_session(0.2);
+        add(&mut s, "layer.add.paint", Value::Null);
+        if painted {
+            s.tool.values.insert(Channel::Height, [0.5; 3]);
+            execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5],[0.75,0.5]]})).unwrap();
+        }
+
+        let effect = execute(&mut s, "effect.add.paint", &json!({"target":"content"})).unwrap()["effect"].clone();
+        execute(&mut s, "effect.set", &json!({"effect":effect,"channel":"height","opacity":0.5,"blend":"Multiply"})).unwrap();
+
+        paint_and_prepare_clone(&mut s, 0.4);
+        assert_clone_sample(&mut s, Channel::Height);
+    }
+}
+
+#[test]
+fn composite_clone_recomputes_height_mask_for_the_candidate_paint() {
+    let mut s = clone_session(0.0625);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"target":"mask","value":0.5})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    execute(&mut s, "layer.set", &json!({"heightMask":{"enabled":true,"contrast":1.0,"offset":0.0}})).unwrap();
+    s.tool.enabled.insert(Channel::BaseColor);
+    s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+
+    paint_and_prepare_clone(&mut s, 0.25);
+    assert_clone_sample(&mut s, Channel::Height);
+    let read = |x| s.caches[0].composite.value(Channel::BaseColor, x, 64)[0];
+    assert!((read(32) - read(96)).abs() < 0.002, "the mask also affects color");
+}
+
+#[test]
+fn composite_clone_can_recover_negative_height_through_linked_multiply() {
+    for opacity in [0.25, 0.75] {
+        let mut s = clone_session(0.5);
+        let paint = add(&mut s, "layer.add.paint", Value::Null);
+        execute(&mut s, "layer.blend", &json!({"channel":"height","mode":"Multiply","opacity":opacity})).unwrap();
+        add(&mut s, "layer.instance", json!({"layer":paint.0}));
+
+        paint_and_prepare_clone(&mut s, -0.5);
+        assert_clone_sample(&mut s, Channel::Height);
+    }
+}
+
+#[test]
+fn composite_clone_holds_the_destination_blend_until_release() {
+    let mut s = clone_session(0.2);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.4);
+    let before = s.history_labels().len();
+    let change = json!({"channel":"height","mode":"Normal"});
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    let error = execute(&mut s, "layer.blend", &change).unwrap_err();
+    assert!(error.to_string().contains("Clone"));
+    assert!(s.stroke_active());
+    assert_eq!(mode(&s, paint, Channel::Height), Some(BlendMode::LinearDodge));
+    s.end_stroke().unwrap();
+    s.update();
+    let height = |x| s.caches[0].composite.value(Channel::Height, x, 64)[0];
+    assert!((height(32) - height(96)).abs() < 0.002);
+
+    execute(&mut s, "layer.blend", &change).unwrap();
+    assert_eq!(s.history_labels().len(), before + 2);
+    s.undo().unwrap();
+    assert_eq!(mode(&s, paint, Channel::Height), Some(BlendMode::LinearDodge));
+}
+
+#[test]
+fn composite_clone_bounds_nested_instances_before_painting() {
+    use texturecraft_engine::core::{Layer, LayerKind};
+
+    let mut s = clone_session(0.2);
+    let folders: Vec<_> = (0..5).map(|_| add(&mut s, "layer.add.group", Value::Null)).collect();
+    add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.4);
+
+    // Every folder and its two instances draw all the levels below them again
+    let mut instances = Vec::new();
+    for source in folders {
+        for _ in 0..2 {
+            let id = s.doc.project.alloc_id();
+            let layer = Layer::new(id, "linked".into(), LayerKind::Instance { source }, &[]);
+            s.doc.project.insert_layer(0, layer, Some(source), false).unwrap();
+            instances.push(id);
+        }
+    }
+
+    let before = s.history_labels();
+    let error = s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap_err();
+    assert!(error.to_string().contains("instances"));
+    assert!(!s.stroke_active());
+    assert_eq!(s.history_labels(), before);
+
+    for id in instances {
+        s.doc.project.layer_mut(id).unwrap().visible = false;
+    }
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
 #[test]
 fn image_and_material_drops_use_the_supplied_channels() {
     let mut s = session();

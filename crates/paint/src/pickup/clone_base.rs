@@ -1,66 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use texturecraft_compose::Composite;
-use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, LayerKind, Project, blend::rnm};
+use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, LayerKind, Project, blend::rnm, mix3};
 use texturecraft_geom::{UvGBuffer, glam::Vec3};
 use texturecraft_texel::{TILE, TileImage, from_u16};
 
-use super::{Pickup, PickupSnapshot};
-
-/// One visible use of the shared paint, including the folders through which it draws
-#[derive(Clone, Debug)]
-struct Draw {
-    masks: Vec<LayerId>,
-    hidden: Vec<std::ops::Range<u32>>,
-    opacity: BTreeMap<Channel, f32>,
-}
-
-impl Draw {
-    /// Walk each render path separately: a folder instance draws the source folder's children again
-    fn paths(project: &Project, rows: &[LayerId], source: LayerId, path: &mut Vec<LayerId>, draws: &mut Vec<Vec<LayerId>>) {
-        if path.len() > texturecraft_core::project::MAX_DEPTH {
-            return;
-        }
-        for &id in rows {
-            if !project.layers.get(&id).is_some_and(|row| row.visible) {
-                continue;
-            }
-
-            let Some(layer) = project.content_layer(id) else { continue };
-            path.push(id);
-            if layer.id == source {
-                draws.push(path.clone());
-            } else if !layer.children().is_empty() {
-                Self::paths(project, layer.children(), source, path, draws);
-            }
-            path.pop();
-        }
-    }
-
-    fn new(snapshot: &PickupSnapshot, path: &[LayerId], modes: &BTreeMap<Channel, BlendMode>) -> Option<Self> {
-        let project = &snapshot.project;
-        let mut masks = Vec::new();
-        let mut hidden = Vec::new();
-        let mut opacity: BTreeMap<_, _> = modes.keys().map(|&channel| (channel, 1.0)).collect();
-        for &id in path {
-            let layer = project.content_layer(id)?;
-            for (&channel, weight) in &mut opacity {
-                *weight *= layer.blend(channel).filter(|b| b.mode != BlendMode::Disable).map_or(0.0, |b| b.opacity.clamp(0.0, 1.0));
-            }
-            if project.layers.get(&project.mask_owner(id))?.mask.as_ref().is_some_and(|mask| mask.enabled) {
-                masks.push(id);
-            }
-            if let Some(parts) = &project.layers.get(&id)?.geometry_mask {
-                for part in &snapshot.mesh.submeshes {
-                    if !parts.contains(&part.name) {
-                        hidden.push(part.start..part.start.saturating_add(part.count));
-                    }
-                }
-            }
-        }
-        Some(Self { masks, hidden, opacity })
-    }
-}
+use super::{ClonePlan, Pickup, PickupSnapshot};
+use super::draw::Draw;
 
 /// The frozen background under a composite clone, evaluated once per touched tile
 #[derive(Clone, Debug)]
@@ -68,6 +14,13 @@ pub(super) struct CloneBase {
     snapshot: PickupSnapshot,
     mask_project: Option<Box<Project>>,
     modes: BTreeMap<Channel, BlendMode>,
+    effect_blends: BTreeMap<Channel, texturecraft_core::ChannelBlend>,
+    source: LayerId,
+    effect: Option<LayerId>,
+    content_project: Option<Box<Project>>,
+    content: BTreeMap<Channel, TileImage>,
+    pub(super) height_adjusted: bool,
+    height: f32,
     draws: Vec<Draw>,
     masks: BTreeMap<LayerId, TileImage>,
     loaded: BTreeSet<(u32, u32)>,
@@ -75,35 +28,35 @@ pub(super) struct CloneBase {
 }
 
 impl CloneBase {
-    pub(super) fn below(mut snapshot: PickupSnapshot, target: LayerId, pickup: &Pickup) -> Option<Self> {
+    pub(super) fn below(mut snapshot: PickupSnapshot, plan: ClonePlan, pickup: &Pickup) -> Option<Self> {
         let project = &snapshot.project;
-        let layer = project.content_layer(target)?;
-        let source = layer.id;
-        let mut modes = BTreeMap::new();
-        for &channel in pickup.values.keys() {
-            let mode = layer.blend(channel)?.mode;
-            if matches!(mode, BlendMode::LinearDodge | BlendMode::Multiply) || (mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap)
-            {
-                modes.insert(channel, mode);
+        let ClonePlan { target, rows, modes, effect } = plan;
+        let source = project.content_layer(target)?.id;
+        let draws = rows.into_iter().map(|(id, count)| Draw::new(&snapshot, id, count, &modes)).collect::<Option<Vec<_>>>()?;
+        let height_adjusted = draws.iter().any(|draw| draw.children == 0 && draw.masked && draw.height_mask.enabled);
+        let mut content_project = None;
+        let mut effect_blends = BTreeMap::new();
+        if effect.is_some() || (height_adjusted && !modes.contains_key(&Channel::Height)) {
+            // The input to a paint effect excludes that effect and the layer's outer mask
+            let mut content = Box::new(project.clone());
+            let owner = content.layers.get_mut(&source)?;
+            owner.mask = None;
+            owner.geometry_mask = None;
+            if let Some(id) = effect {
+                let index = owner.content_effects.iter().position(|effect| effect.id == id)?;
+                let selected = owner.content_effects.get(index)?;
+                for &channel in modes.keys() {
+                    effect_blends.insert(channel, selected.applied_blend(Some(channel)));
+                }
+                owner.content_effects.truncate(index);
             }
-        }
-        if modes.is_empty() {
-            return None;
-        }
 
-        // Every instance writes the same pixels as its source. Exclude all those draws
-        // from the background and keep their individual mask and opacity contributions
-        let stack = &project.texture_sets.get(snapshot.ts)?.stack;
-        let mut paths = Vec::new();
-        Draw::paths(project, stack, source, &mut Vec::new(), &mut paths);
-        if paths.is_empty() {
-            return None;
+            content_project = Some(content);
         }
-        let draws = paths.iter().map(|path| Draw::new(&snapshot, path, &modes)).collect::<Option<Vec<_>>>()?;
 
         // Masks need their original stack for anchors, folder placement and neighbourhood filters
         let project = &mut snapshot.project;
-        let mask_project = draws.iter().any(|draw| !draw.masks.is_empty()).then(|| Box::new(project.clone()));
+        let mask_project = draws.iter().any(|draw| draw.masked).then(|| Box::new(project.clone()));
 
         // Keep only lower siblings and the path through the containing folders
         let mut current = target;
@@ -119,19 +72,20 @@ impl CloneBase {
                 break;
             }
         }
-        for path in paths {
-            project.layers.get_mut(path.last()?)?.visible = false;
+        for draw in draws.iter().filter(|draw| draw.children == 0) {
+            project.layers.get_mut(&draw.id)?.visible = false;
         }
 
         let (width, height) = (pickup.gbuf.width, pickup.gbuf.height);
         let mut masks = BTreeMap::new();
-        for &id in draws.iter().flat_map(|draw| &draw.masks) {
-            masks.entry(id).or_insert_with(|| TileImage::new(width, height, 1));
+        for draw in draws.iter().filter(|draw| draw.masked) {
+            masks.entry(draw.id).or_insert_with(|| TileImage::new(width, height, 1));
         }
 
         // A single unmasked draw over neutral defaults can still take the GPU path
         let stack = &project.texture_sets.get(snapshot.ts)?.stack;
         if let [draw] = &draws[..]
+            && effect.is_none()
             && masks.is_empty()
             && modes.iter().all(|(channel, mode)| {
                 let neutral = if *mode == BlendMode::Multiply { [1.0; 3] } else { [0.0; 3] };
@@ -151,7 +105,10 @@ impl CloneBase {
 
         let channels = modes.keys().copied().collect::<Vec<_>>();
         let output = Composite::with_size(&channels, width, height);
-        Some(Self { snapshot, mask_project, modes, draws, masks, output, loaded: BTreeSet::new() })
+        Some(Self {
+            snapshot, mask_project, modes, draws, masks, output, loaded: BTreeSet::new(),
+            source, effect, effect_blends, content_project, content: BTreeMap::new(), height_adjusted, height: 0.0,
+        })
     }
 
     pub(super) fn load(&mut self, gbuf: &UvGBuffer, texels: &[(u32, u32, f32)]) {
@@ -166,6 +123,16 @@ impl CloneBase {
             && let Some(mut inputs) = self.snapshot.inputs(gbuf)
         {
             texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
+            if let Some(project) = &self.content_project {
+                inputs.project = project;
+                if let Some(tiles) = texturecraft_compose::eval::flatten_layer(&inputs, self.source, &missing) {
+                    for (channel, (tx, ty), data) in tiles {
+                        let image = self.content.entry(channel).or_insert_with(|| TileImage::new(gbuf.width, gbuf.height, channel.components() + 1));
+                        image.set_tile(tx, ty, Some(std::sync::Arc::new(data)));
+                    }
+                }
+            }
+
             if let Some(project) = &self.mask_project {
                 inputs.project = project;
             }
@@ -175,68 +142,164 @@ impl CloneBase {
         }
     }
 
-    pub(super) fn paint(&self, gbuf: &UvGBuffer, channel: Channel, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
-        let Some(mode) = self.modes.get(&channel) else { return sample };
+    pub(super) fn conflicts(&self, project: &Project) -> bool {
+        let before = &self.snapshot.project;
+        self.draws.iter().any(|draw| {
+            let previous = before.content_layer(draw.id);
+            let current = project.content_layer(draw.id);
+            self.modes.keys().any(|&channel| previous.and_then(|l| l.blend(channel)) != current.and_then(|l| l.blend(channel)))
+        }) || self.effect.is_some_and(|id| {
+            let previous = before.effect(id);
+            let current = project.effect(id);
+            self.modes.keys().any(|&channel| previous.map(|(_, e)| e.applied_blend(Some(channel))) != current.map(|(_, e)| e.applied_blend(Some(channel))))
+        })
+    }
+
+    fn content(&self, channel: Channel, x: u32, y: u32) -> ([f32; 3], f32) {
+        let Some(image) = self.content.get(&channel) else { return ([0.0; 3], 0.0) };
+        let pixel = image.get(x, y);
+        let coverage = from_u16(pixel[channel.components()]);
+        if coverage <= 0.0 {
+            return ([0.0; 3], 0.0);
+        }
+
+        let straight = |i| super::dec(channel.kind(), pixel[i]) / coverage;
+        let value = if channel.components() == 3 { std::array::from_fn(straight) } else { [straight(0); 3] };
+        (value, coverage)
+    }
+
+    /// Cache geometry and mask lookups once for all channels and search candidates
+    pub(super) fn prepare(&mut self, gbuf: &UvGBuffer, x: u32, y: u32) {
+        let index = gbuf.tri.get((y * gbuf.width + x) as usize).map(|tri| tri.saturating_mul(3));
+        for draw in &mut self.draws {
+            draw.prepare(&self.masks, index, x, y);
+        }
+
+        if self.height_adjusted {
+            self.height = self.content(Channel::Height, x, y).0[0];
+        }
+    }
+
+    pub(super) fn paint(&mut self, channel: Channel, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
+        let Some(&mode) = self.modes.get(&channel) else { return sample };
         let under = self.output.value(channel, x, y);
-        let weights = self.draws.iter().map(|draw| {
-            if !draw.hidden.is_empty()
-                && let Some(tri) = gbuf.tri.get((y * gbuf.width + x) as usize)
-                && draw.hidden.iter().any(|part| part.contains(&tri.saturating_mul(3)))
-            {
-                return 0.0;
-            }
-            let opacity = draw.opacity.get(&channel).copied().unwrap_or_default();
-            draw.masks.iter().filter_map(|id| self.masks.get(id)).fold(opacity, |w, mask| w * from_u16(mask.get(x, y)[0]))
-        });
-        let weight = weights.clone().sum::<f32>();
-        if weight <= f32::EPSILON {
+        let effect = self.effect_blends.get(&channel).copied();
+        let (input, alpha) = self.content(channel, x, y);
+        let opacity = effect.map_or(1.0, |blend| blend.opacity.clamp(0.0, 1.0));
+        let coverage = opacity + alpha * (1.0 - opacity);
+        if opacity <= 0.0 {
             return sample;
         }
 
-        let min = if channel.kind() == ChannelKind::Signed { -1.0 } else { 0.0 };
-        let delta = |i: usize| (sample[i] - under[i]) / weight;
-        match mode {
-            BlendMode::LinearDodge => std::array::from_fn(|i| delta(i).clamp(min, 1.0)),
-            BlendMode::Multiply => std::array::from_fn(|i| {
-                if under[i].abs() <= f32::EPSILON {
-                    return 1.0;
-                }
-                if self.draws.len() == 1 {
-                    return (1.0 + delta(i) / under[i]).clamp(min, 1.0);
-                }
-
-                // Repeated Multiply draws each scale the previous result by 1 + w * (paint - 1)
-                let ratio = (sample[i] / under[i]).clamp(0.0, 1.0);
-                let (mut low, mut high) = (0.0, 1.0);
-                for _ in 0..16 {
-                    let mid = (low + high) * 0.5;
-                    if weights.clone().map(|w| 1.0 + w * (mid - 1.0)).product::<f32>() < ratio {
-                        low = mid;
-                    } else {
-                        high = mid;
-                    }
-                }
-                (low + high) * 0.5
-            }),
-            BlendMode::NormalMapDetail => {
-                let mut goal = std::array::from_fn(|i| under[i] + delta(i));
-                let mut paint = detail(under, goal);
-                if self.draws.len() > 1 {
-                    // Replay shared draws to refine the direction after successive rotations
-                    for _ in 0..6 {
-                        let result = weights.clone().fold(under, |base, w| {
-                            let blended = rnm(base, paint);
-                            std::array::from_fn(|i| base[i] + w * (blended[i] - base[i]))
-                        });
-                        goal = std::array::from_fn(|i| goal[i] + (sample[i] - result[i]) / weight);
-                        paint = detail(under, goal);
-                    }
-                }
-                paint
-            }
-            _ => sample,
+        for draw in &mut self.draws {
+            draw.channel(channel, coverage);
         }
+
+        let draws = &self.draws;
+        let variable_height = self.height_adjusted && channel == Channel::Height;
+        let height = self.height;
+        let mix = |a: f32, b: f32, w: f32| a + w * (b - a);
+        let weight = Draw::apply(draws, 0.0, height, &|a| a + 1.0, &mix);
+        if !variable_height && weight <= f32::EPSILON {
+            return sample;
+        }
+
+        let signed = channel.kind() == ChannelKind::Signed;
+        let min = if signed { -1.0 } else { 0.0 };
+        let solve = |i: usize| {
+            let base = under[i];
+            if mode == BlendMode::Multiply && base.abs() <= f32::EPSILON {
+                return 1.0;
+            }
+
+            if variable_height || (mode == BlendMode::Multiply && draws.len() > 1) {
+                let evaluate = |paint| {
+                    let h = if variable_height { paint } else { height };
+                    Draw::apply(draws, base, h, &|a| texturecraft_core::blend1(mode, a, paint), &mix)
+                };
+                return invert(sample[i], signed, evaluate);
+            }
+
+            let delta = (sample[i] - base) / weight;
+            match mode {
+                BlendMode::LinearDodge => delta,
+                BlendMode::Multiply => 1.0 + delta / base,
+                _ => {
+                    let coverage = Draw::apply(draws, 0.0, height, &|_| 1.0, &mix);
+                    base + (sample[i] - base) / coverage.max(f32::EPSILON)
+                }
+            }.clamp(min, 1.0)
+        };
+        let value = if mode == BlendMode::NormalMapDetail {
+            let mut goal = std::array::from_fn(|i| under[i] + (sample[i] - under[i]) / weight);
+            let mut paint = detail(under, goal);
+            if draws.len() > 1 {
+                // Refine after successive rotations, keeping the enclosing folder boundaries
+                for _ in 0..6 {
+                    let result = Draw::apply(draws, under, height, &|base| rnm(base, paint), &mix3);
+                    goal = std::array::from_fn(|i| goal[i] + (sample[i] - result[i]) / weight);
+                    paint = detail(under, goal);
+                }
+            }
+            paint
+        } else if channel.components() == 1 {
+            [solve(0); 3]
+        } else {
+            std::array::from_fn(solve)
+        };
+
+        if channel == Channel::Height {
+            self.height = value[0];
+        }
+
+        // Undo the effect's premultiplied over after solving for the row's straight content
+        let Some(effect) = effect.filter(|_| alpha > 0.0) else { return value };
+        let goal = std::array::from_fn(|i| input[i] + (value[i] - input[i]) * coverage / opacity);
+        if effect.mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap {
+            return detail(input, goal);
+        }
+
+        std::array::from_fn(|i| match effect.mode {
+            BlendMode::LinearDodge => goal[i] - input[i],
+            BlendMode::Multiply if input[i].abs() > f32::EPSILON => goal[i] / input[i],
+            _ => goal[i],
+        }.clamp(min, 1.0))
     }
+}
+
+/// Signed products and height masks can reverse direction. Locate a crossing before refining it
+fn invert(goal: f32, signed: bool, evaluate: impl Fn(f32) -> f32) -> f32 {
+    const SIGNED_INTERVALS: usize = 32;
+    const TEXEL_BITS: usize = 16;
+    let (min, intervals) = if signed { (-1.0, SIGNED_INTERVALS) } else { (0.0, 1) };
+    let step = (1.0 - min) / intervals as f32;
+    let mut high = 1.0;
+    let mut error = evaluate(high) - goal;
+    let mut best = (error.abs(), high);
+    for index in 1..=intervals {
+        let mut low = 1.0 - index as f32 * step;
+        let next = evaluate(low) - goal;
+        if error * next <= 0.0 {
+            for _ in 0..TEXEL_BITS {
+                let mid = (low + high) * 0.5;
+                if (evaluate(mid) - goal) * next > 0.0 {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+
+            return (low + high) * 0.5;
+        }
+
+        if next.abs() < best.0 {
+            best = (next.abs(), low);
+        }
+        high = low;
+        error = next;
+    }
+
+    best.1
 }
 
 /// Invert the RNM matrix t * tᵀ - t.z * I before normalizing the recovered detail

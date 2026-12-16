@@ -39,6 +39,10 @@ pub enum PickupMode {
     Smudge { strength: f32 },
 }
 
+mod clone_plan;
+mod draw;
+pub use clone_plan::ClonePlan;
+
 mod clone_base;
 use clone_base::CloneBase;
 
@@ -120,8 +124,13 @@ impl Pickup {
     }
 
     /// Convert composite clone samples into the target layer's paint values before preview and commit
-    pub fn clone_over(&mut self, snapshot: PickupSnapshot, target: texturecraft_core::LayerId) {
-        self.clone_base = CloneBase::below(snapshot, target, self).map(Box::new);
+    pub fn clone_over(&mut self, snapshot: PickupSnapshot, plan: ClonePlan) {
+        self.clone_base = CloneBase::below(snapshot, plan, self).map(Box::new);
+    }
+
+    /// Whether an edit would change how the active Clone stroke's compensated paint is blended
+    pub fn clone_blend_changed(&self, project: &texturecraft_core::Project) -> bool {
+        self.clone_base.as_ref().is_some_and(|base| base.conflicts(project))
     }
 
     fn enable_channel_alphas(&mut self, size: (u32, u32)) {
@@ -385,11 +394,25 @@ impl Pickup {
             // Earlier deposits extend the source coverage into empty texels
             let start = self.read_values.len();
             let mut strongest_alpha = 0.0f32;
+
+            // Height can change the mask for every other channel of the same Clone dab
+            let mut height = None;
+            if let Some(stack) = &mut self.clone_base {
+                stack.prepare(&self.gbuf, x, y);
+                if stack.height_adjusted && self.values.contains_key(&Channel::Height) {
+                    height = Some(stack.paint(Channel::Height, x, y, self.source.value(Channel::Height, sx, sy)));
+                }
+            }
+
             for &channel in self.values.keys() {
                 let deposited_alpha =
                     if smudge && per_channel { seen_alphas.get(&channel).map_or(0.0, |image| from_u16(image.get(sx, sy)[0])) } else { shared_alpha };
                 let (base, source_coverage) = self.sample(channel, sx, sy);
-                let base = self.clone_base.as_ref().map_or(base, |stack| stack.paint(&self.gbuf, channel, x, y, base));
+                let base = match (&mut self.clone_base, channel, height) {
+                    (_, Channel::Height, Some(value)) => value,
+                    (Some(stack), _, _) => stack.paint(channel, x, y, base),
+                    _ => base,
+                };
                 let source_weight = source_coverage * (1.0 - deposited_alpha);
                 let coverage = deposited_alpha + source_weight;
                 let value = match seen_values.get(&channel) {

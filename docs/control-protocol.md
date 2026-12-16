@@ -207,7 +207,12 @@ channel opacity, layer and folder masks, and visible instances of the same paint
 The stored paint stays within the channel range. Multiply cannot lighten a darker background,
 and a height difference is limited to the signed paint range. Overlapping instances with
 intervening effects or repeated normal rotations may only approximate the sampled appearance.
-Layer Clone copies the layer values directly.
+Composite Clone uses the selected paint effect's channel coverage and its Normal, Add,
+Multiply or normal-detail blend. It evaluates height masks with the candidate height.
+A blend change that would invalidate an active compensated stroke is refused until release.
+To bound the inverse, compensated Clone refuses more than 128 visible uses of the selected
+paint and its enclosing folders combined, or more than 4096 visible rows expanded through
+instances. Hide some instances to reduce the work. Layer Clone copies the layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values
