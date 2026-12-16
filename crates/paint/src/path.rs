@@ -159,10 +159,8 @@ fn segment_samples<'a, P: CurvePoint>(
         });
 
         // The control polygon bounds the length even when the endpoints coincide
-        let length = custom.map_or_else(
-            || (end - start).length(),
-            |(first, second)| (first - start).length() + (second - first).length() + (end - second).length(),
-        );
+        let length =
+            custom.map_or_else(|| (end - start).length(), |(first, second)| (first - start).length() + (second - first).length() + (end - second).length());
         let sample_count = (length / step).ceil().clamp(1.0, MAX_SEGMENT_SAMPLES) as usize;
 
         (1..=sample_count).map(move |sample| {
@@ -175,8 +173,8 @@ fn segment_samples<'a, P: CurvePoint>(
             } else {
                 // Preserve the original evaluation and sampling when no handle overrides the segment
                 let (t2, t3) = (t * t, t * t * t);
-                (start * 2.0 + (end - previous) * t + (previous * 2.0 - start * 5.0 + end * 4.0 - next) * t2
-                    + (start * 3.0 - previous - end * 3.0 + next) * t3) * 0.5
+                (start * 2.0 + (end - previous) * t + (previous * 2.0 - start * 5.0 + end * 4.0 - next) * t2 + (start * 3.0 - previous - end * 3.0 + next) * t3)
+                    * 0.5
             };
             CurveSample { position, t }
         })
@@ -285,13 +283,9 @@ mod tests {
         let points = [Vec2::ZERO, Vec2::X, Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0)];
         let mut handles = [CurveHandles::default(); 4];
         handles[1].outgoing = Some(Vec2::Y);
-        let ordinary: Vec<Vec<_>> = spline_segments_with_handles(&points, &[], &handles, false, 0.25)
-            .map(Iterator::collect)
-            .collect();
+        let ordinary: Vec<Vec<_>> = spline_segments_with_handles(&points, &[], &handles, false, 0.25).map(Iterator::collect).collect();
         handles[2].straight_in = true;
-        let snapped: Vec<Vec<_>> = spline_segments_with_handles(&points, &[], &handles, false, 0.25)
-            .map(Iterator::collect)
-            .collect();
+        let snapped: Vec<Vec<_>> = spline_segments_with_handles(&points, &[], &handles, false, 0.25).map(Iterator::collect).collect();
         assert!(ordinary[1].iter().any(|sample| sample.position.y != 0.0));
         assert!(snapped[1].iter().all(|sample| sample.position == Vec2::new(1.0 + sample.t, 0.0)));
         assert_eq!(snapped[0], ordinary[0]);

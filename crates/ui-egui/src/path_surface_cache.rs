@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::cache::CacheTrait;
-use texturecraft_engine::{PathState, Session};
 use texturecraft_engine::core::{LayerId, PathShape};
 use texturecraft_engine::geom::OrbitCamera;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
+use texturecraft_engine::{PathState, Session};
 
 pub(crate) type SurfaceCurve = Arc<Vec<Vec<Option<Vec3>>>>;
 

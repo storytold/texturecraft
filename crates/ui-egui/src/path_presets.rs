@@ -103,11 +103,8 @@ fn preset_row(app: &mut TextureCraftApp, ui: &mut Ui, preset: PathPreset, favori
                 ui.data_mut(|data| data.insert_temp(key(), placement));
                 ui.close();
             }
-            let label = if favorite {
-                trf("Remove {name} from Path favorites", &[("name", &name)])
-            } else {
-                trf("Add {name} to Path favorites", &[("name", &name)])
-            };
+            let label =
+                if favorite { trf("Remove {name} from Path favorites", &[("name", &name)]) } else { trf("Add {name} to Path favorites", &[("name", &name)]) };
             if icon_button(ui, ic::STAR, &label, favorite, ui.spacing().interact_size.y).clicked() {
                 app.run("path.favoritePreset", json!({"preset": preset.id(), "favorite": !favorite}));
             }

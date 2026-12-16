@@ -39,8 +39,8 @@ mod surface_sample;
 
 pub use display::{PathDisplay, PathGizmoMode, PathGizmoSettings};
 pub use path_snap_cache::PathSnapCache;
-pub use presets::{PathPreset, PathPresetFavorites};
 use point_handles::projected_handles;
+pub use presets::{PathPreset, PathPresetFavorites};
 use surface_path::SurfacePath;
 pub(crate) use surface_sample::SurfaceSample;
 /// The undo step that adds a new path
@@ -255,7 +255,6 @@ fn retain_unselected<T>(values: &mut Vec<T>, count: usize, removed: &BTreeSet<us
         index += 1;
         keep
     });
-
 }
 
 /// Mesh id, texture size, owner layer channels, texture set channels.
@@ -1424,7 +1423,14 @@ impl Session {
             shape.label.clone_from(&slot.label);
             shape.hidden = slot.hidden;
         } else {
-            let last = paths.iter().filter_map(|shape| match shape.id { Some(PathId::Stored(id)) => Some(id), _ => None }).max().unwrap_or(0);
+            let last = paths
+                .iter()
+                .filter_map(|shape| match shape.id {
+                    Some(PathId::Stored(id)) => Some(id),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
             let next = self.doc.project.next_id.max(last.saturating_add(1));
             if next == u64::MAX {
                 return Err(EngineError::Other("no more path identities are available".into()));
@@ -2189,11 +2195,7 @@ mod tests {
     #[test]
     fn sparse_styles_follow_points_through_insertion_deletion_and_clear() {
         let style = PathPointStyle { opacity_scale: 0.25, ..PathPointStyle::default() };
-        let mut path = PathState {
-            points: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
-            point_styles: vec![PathPointStyle::default(), style],
-            ..Default::default()
-        };
+        let mut path = PathState { points: vec![Vec3::ZERO, Vec3::X, Vec3::Y], point_styles: vec![PathPointStyle::default(), style], ..Default::default() };
 
         assert_eq!(path.insert(1, Vec3::Z), Some(1));
         assert_eq!(path.point_style(1), PathPointStyle::default());

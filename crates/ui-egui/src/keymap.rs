@@ -477,9 +477,9 @@ impl Bindings {
     /// The ids of the commands this frame's key presses run, in press order. The presses are
     /// removed from the input.
     pub(crate) fn dispatch(&mut self, input: &mut egui::InputState, path_preview: bool) -> Vec<String> {
-        let commands = self.dispatcher.dispatch_filtered(input, &self.map, &self.routing.commands, |hit| {
-            path_preview || hit.command.id != crate::path_display::TOGGLE_PREVIEW
-        });
+        let commands = self
+            .dispatcher
+            .dispatch_filtered(input, &self.map, &self.routing.commands, |hit| path_preview || hit.command.id != crate::path_display::TOGGLE_PREVIEW);
         self.routing.commands.clear();
         commands
     }

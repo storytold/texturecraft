@@ -24,11 +24,7 @@ struct HandleDrag {
     changed: bool,
 }
 
-fn handles_in_view(
-    app: &TextureCraftApp,
-    uv: bool,
-    show: &impl Fn(&TextureCraftApp, Vec3) -> Option<Pos2>,
-) -> Option<(usize, Vec3, Pos2, PathTangents)> {
+fn handles_in_view(app: &TextureCraftApp, uv: bool, show: &impl Fn(&TextureCraftApp, Vec3) -> Option<Pos2>) -> Option<(usize, Vec3, Pos2, PathTangents)> {
     let path = &app.session.tool.path;
     let index = path.selected.filter(|&index| index < path.points.len())?;
     if path.uv != uv || path.hidden || !path.display.overlay || !path.display.tangents {
@@ -99,7 +95,13 @@ pub(crate) fn paint(
 }
 
 fn tangent_used(path: &PathState, index: usize, incoming: bool) -> bool {
-    let next = if index + 1 < path.points.len() { index + 1 } else if path.closed { 0 } else { path.points.len() };
+    let next = if index + 1 < path.points.len() {
+        index + 1
+    } else if path.closed {
+        0
+    } else {
+        path.points.len()
+    };
     let end = if incoming { index } else { next };
     !path.point_style(end).straight_in
 }
@@ -149,8 +151,7 @@ pub(crate) fn input(
                 let ray = super::viewport::view_ray(app, rect, at);
                 let normal = app.session.camera.forward();
                 let denominator = ray.dir.dot(normal);
-                (denominator.abs() > RAY_PLANE_TOLERANCE)
-                    .then(|| ray.origin + ray.dir * ((drag.point + drag.offset - ray.origin).dot(normal) / denominator))
+                (denominator.abs() > RAY_PLANE_TOLERANCE).then(|| ray.origin + ray.dir * ((drag.point + drag.offset - ray.origin).dot(normal) / denominator))
             }
         };
         let next = if pointer == drag.origin {
@@ -231,20 +232,24 @@ pub(crate) fn snap_control(app: &TextureCraftApp, ui: &mut Ui) {
         Some(MeshSnap::Edge) => tr("Snap to edges"),
         Some(MeshSnap::EdgeCenter) => tr("Snap to edge centers"),
     };
-    egui::ComboBox::from_id_salt("path_mesh_snap").selected_text(label(current)).show_ui(ui, |ui| {
-        for mode in [None, Some(MeshSnap::Vertex), Some(MeshSnap::Edge), Some(MeshSnap::EdgeCenter)] {
-            if ui.selectable_label(current == mode, label(mode)).clicked() {
-                ui.data_mut(|data| {
-                    if let Some(mode) = mode {
-                        data.insert_temp(id, mode);
-                    } else {
-                        data.remove::<MeshSnap>(id);
-                        data.remove::<PathSnapCache>(id.with("source_polygon"));
-                    }
-                });
+    egui::ComboBox::from_id_salt("path_mesh_snap")
+        .selected_text(label(current))
+        .show_ui(ui, |ui| {
+            for mode in [None, Some(MeshSnap::Vertex), Some(MeshSnap::Edge), Some(MeshSnap::EdgeCenter)] {
+                if ui.selectable_label(current == mode, label(mode)).clicked() {
+                    ui.data_mut(|data| {
+                        if let Some(mode) = mode {
+                            data.insert_temp(id, mode);
+                        } else {
+                            data.remove::<MeshSnap>(id);
+                            data.remove::<PathSnapCache>(id.with("source_polygon"));
+                        }
+                    });
+                }
             }
-        }
-    }).response.on_hover_text(tr("Snap path points in the 3D view"));
+        })
+        .response
+        .on_hover_text(tr("Snap path points in the 3D view"));
 }
 
 pub(crate) fn mode_control(app: &mut TextureCraftApp, ui: &mut Ui, index: usize) {
@@ -277,10 +282,7 @@ pub(crate) fn mode_control(app: &mut TextureCraftApp, ui: &mut Ui, index: usize)
     // The same handles are editable from the keyboard once a custom mode is selected.
     let Some(mut handles) = app.session.tool.path.point_style(index).tangents else { return };
     let project = app.session.project_id;
-    for (incoming, labels) in [
-        (true, ["Incoming X", "Incoming Y", "Incoming Z"]),
-        (false, ["Outgoing X", "Outgoing Y", "Outgoing Z"]),
-    ] {
+    for (incoming, labels) in [(true, ["Incoming X", "Incoming Y", "Incoming Z"]), (false, ["Outgoing X", "Outgoing Y", "Outgoing Z"])] {
         for (axis, label) in labels.into_iter().enumerate().take(if uv { 2 } else { 3 }) {
             let mut offset = if incoming { handles.incoming() } else { handles.outgoing };
             ui.push_id((project, index, incoming, axis), |ui| {

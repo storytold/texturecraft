@@ -39,7 +39,9 @@ impl PathTangents {
             }
         } else {
             self.outgoing = offset;
-            if self.aligned && let Some(handle) = &mut self.incoming {
+            if self.aligned
+                && let Some(handle) = &mut self.incoming
+            {
                 *handle = opposite_at_length(offset, *handle);
             }
         }

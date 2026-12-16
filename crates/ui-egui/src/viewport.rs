@@ -1629,13 +1629,7 @@ impl PathAngleSnap {
     }
 }
 
-fn path_angle_snap(
-    app: &TextureCraftApp,
-    ui: &Ui,
-    uv: bool,
-    pointer: Pos2,
-    show: &impl Fn(&TextureCraftApp, Vec3) -> Option<Pos2>,
-) -> Option<PathAngleSnap> {
+fn path_angle_snap(app: &TextureCraftApp, ui: &Ui, uv: bool, pointer: Pos2, show: &impl Fn(&TextureCraftApp, Vec3) -> Option<Pos2>) -> Option<PathAngleSnap> {
     let path = &app.session.tool.path;
     if path.uv != uv || path.closed || !ui.input(|input| app.bindings.holding(Hold::PathAngle, input)) {
         return None;
@@ -1697,11 +1691,7 @@ fn path_input(
             && let Some(to) = resp.interact_pointer_pos()
         {
             let point = |pos: Pos2| {
-                if uv {
-                    place(app, pos).map(|point| point.truncate())
-                } else {
-                    Some(Vec2::new(pos.x - rect.left(), pos.y - rect.top()))
-                }
+                if uv { place(app, pos).map(|point| point.truncate()) } else { Some(Vec2::new(pos.x - rect.left(), pos.y - rect.top())) }
             };
             if let Some((from, to)) = point(from).zip(point(to)) {
                 let viewport = app.session.viewport;
@@ -1804,10 +1794,7 @@ fn draw_path_curve(painter: &egui::Painter, curve: &ScreenCurve, color: Color32,
             if shown {
                 painter.add(egui::Shape::line(run.clone(), Stroke::new(width + 1.6, Color32::from_black_alpha(140))));
             }
-            painter.add(egui::Shape::line(
-                std::mem::take(run),
-                Stroke::new(width, if shown { color } else { color.gamma_multiply(PATH_HIDDEN_OPACITY) }),
-            ));
+            painter.add(egui::Shape::line(std::mem::take(run), Stroke::new(width, if shown { color } else { color.gamma_multiply(PATH_HIDDEN_OPACITY) })));
         }
         run.clear();
     };
@@ -3498,9 +3485,7 @@ mod tests {
             .with_context_setup(crate::framework::install_headless)
             .build_eframe(|context| TextureCraftApp::new(context, session));
         let view = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0));
-        let show = |app: &TextureCraftApp, point: Vec3| {
-            app.session.camera.project(point, 1.0).map(|ndc| view.center() + vec2(ndc.x * 200.0, -ndc.y * 200.0))
-        };
+        let show = |app: &TextureCraftApp, point: Vec3| app.session.camera.project(point, 1.0).map(|ndc| view.center() + vec2(ndc.x * 200.0, -ndc.y * 200.0));
 
         let context = egui::Context::default();
         let output = context.run_ui(Default::default(), |ui| {

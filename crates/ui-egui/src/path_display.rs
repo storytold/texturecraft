@@ -17,11 +17,7 @@ pub(crate) fn properties(app: &mut TextureCraftApp, ui: &mut Ui) {
     let path = &app.session.tool.path;
     let mut preview = path.display.preview;
     let has_3d_path = !path.uv && !path.points.is_empty();
-    if ui
-        .checkbox(&mut preview, tr("Preview next segment"))
-        .on_hover_text(app.bindings.tip(tr("Preview the path to the pointer"), TOGGLE_PREVIEW))
-        .changed()
-    {
+    if ui.checkbox(&mut preview, tr("Preview next segment")).on_hover_text(app.bindings.tip(tr("Preview the path to the pointer"), TOGGLE_PREVIEW)).changed() {
         app.run(TOGGLE_PREVIEW, json!({}));
     }
 
@@ -55,11 +51,10 @@ fn appearance(app: &mut TextureCraftApp, ui: &mut Ui) {
 fn gizmo_properties(app: &mut TextureCraftApp, ui: &mut Ui) {
     let original = app.session.tool.path.display;
     let mut display = original;
-    ui.add(egui::Slider::new(&mut display.angle_step, PathDisplay::ANGLE_STEP_RANGE).text(tr("Segment angle step (°)")))
-        .on_hover_text(app.bindings.tip(
-            tr("Hold the angle snap key while adding a point. If mesh snap is active, the mesh feature nearest the snapped ray takes precedence."),
-            "ui.hold.pathAngle",
-        ));
+    ui.add(egui::Slider::new(&mut display.angle_step, PathDisplay::ANGLE_STEP_RANGE).text(tr("Segment angle step (°)"))).on_hover_text(app.bindings.tip(
+        tr("Hold the angle snap key while adding a point. If mesh snap is active, the mesh feature nearest the snapped ray takes precedence."),
+        "ui.hold.pathAngle",
+    ));
     ui.checkbox(&mut display.gizmo.visible, tr("Show point transform gizmo"));
     ui.horizontal(|ui| {
         for (mode, label) in [(PathGizmoMode::Move, tr("Move")), (PathGizmoMode::Rotate, tr("Rotate")), (PathGizmoMode::Scale, tr("Scale"))] {

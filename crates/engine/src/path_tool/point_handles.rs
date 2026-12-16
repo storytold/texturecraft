@@ -2,11 +2,7 @@ use texturecraft_core::PathPointStyle;
 use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_paint::path::CurveHandles;
 
-pub(super) fn projected_handles(
-    points: &[Vec3],
-    styles: &[PathPointStyle],
-    project: impl Fn(Vec3) -> Option<Vec2>,
-) -> Vec<CurveHandles<Vec2>> {
+pub(super) fn projected_handles(points: &[Vec3], styles: &[PathPointStyle], project: impl Fn(Vec3) -> Option<Vec2>) -> Vec<CurveHandles<Vec2>> {
     if styles.iter().all(|style| style.tangents.is_none() && !style.straight_in) {
         return Vec::new();
     }
@@ -31,12 +27,10 @@ pub(super) fn world_handles(styles: &[PathPointStyle]) -> Vec<CurveHandles<Vec3>
 
     styles
         .iter()
-        .map(|style| {
-            CurveHandles {
-                incoming: style.tangents.map(|tangents| Vec3::from_array(tangents.incoming())),
-                outgoing: style.tangents.map(|tangents| Vec3::from_array(tangents.outgoing)),
-                straight_in: style.straight_in,
-            }
+        .map(|style| CurveHandles {
+            incoming: style.tangents.map(|tangents| Vec3::from_array(tangents.incoming())),
+            outgoing: style.tangents.map(|tangents| Vec3::from_array(tangents.outgoing)),
+            straight_in: style.straight_in,
         })
         .collect()
 }

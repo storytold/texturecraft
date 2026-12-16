@@ -296,8 +296,8 @@ fn a_3d_path_preset_repaints_the_draft_and_undo_restores_its_curve_and_pixels() 
 
 #[test]
 fn path_preset_favorites_are_idempotent_undoable_tool_preferences() {
-    use texturecraft_engine::path_tool::PathPreset;
     use texturecraft_engine::ToolSettings;
+    use texturecraft_engine::path_tool::PathPreset;
 
     let mut s = session(primitives::sphere(1.0, 24, 12));
     execute(&mut s, "tool.path", &json!({})).unwrap();
@@ -504,11 +504,7 @@ fn a_picked_source_quad_snaps_to_its_real_features() {
     let at = project(start);
     execute(&mut s, "tool.path", &json!({"points": [at]})).unwrap();
 
-    let targets = [
-        ("edge", Vec3::new(1.0, 0.15, 0.0)),
-        ("edgeCenter", Vec3::X),
-        ("vertex", Vec3::new(1.0, 1.0, 0.0)),
-    ];
+    let targets = [("edge", Vec3::new(1.0, 0.15, 0.0)), ("edgeCenter", Vec3::X), ("vertex", Vec3::new(1.0, 1.0, 0.0))];
     for (mode, expected) in targets {
         execute(&mut s, "path.snapPoint", &json!({"index": 0, "at": at, "mode": mode})).unwrap();
         assert!(s.tool.path.points[0].abs_diff_eq(expected, 1e-4), "{mode}");

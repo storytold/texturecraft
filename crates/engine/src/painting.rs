@@ -8,8 +8,8 @@ use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_paint::{
-    CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
-    path::DabScales, pick_filtered,
+    CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, path::DabScales,
+    pick, pick_filtered,
 };
 use texturecraft_texel::{TILE, TILE_AREA};
 

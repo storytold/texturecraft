@@ -9,8 +9,8 @@ use texturecraft_engine::geom::glam::{Affine3A, Quat, Vec3};
 use texturecraft_engine::path_tool::{PathGizmoMode, PathGizmoSettings};
 
 use crate::TextureCraftApp;
-use crate::frame_gizmo::{arrow_distance, center_distance, handle_dot, move_handles, nearest};
 use crate::frame_gizmo::warp_toolbar::to_step;
+use crate::frame_gizmo::{arrow_distance, center_distance, handle_dot, move_handles, nearest};
 use crate::theme::{AXIS_COLORS, SHAFT_HALO, SHAFT_HALO_EXTRA_WIDTH, SHAFT_WIDTH, Tokens};
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
@@ -101,11 +101,7 @@ enum View {
 
 impl View {
     fn of(app: &TextureCraftApp, uv: bool) -> Self {
-        if uv {
-            Self::Uv { zoom: app.ui.uv_zoom, rotation: app.ui.uv_rotation, pan: app.ui.uv_pan }
-        } else {
-            Self::Mesh(app.session.camera)
-        }
+        if uv { Self::Uv { zoom: app.ui.uv_zoom, rotation: app.ui.uv_rotation, pan: app.ui.uv_pan } } else { Self::Mesh(app.session.camera) }
     }
 
     fn normal(self) -> Vec3 {
@@ -134,12 +130,7 @@ impl Drag {
         self.rect == rect && self.view == view && self.revision == app.session.revision && *self.expected == app.session.tool.path
     }
 
-    fn desired(
-        &self,
-        app: &TextureCraftApp,
-        pointer: Pos2,
-        uv_point: &impl Fn(&TextureCraftApp, Pos2) -> Option<Vec3>,
-    ) -> Option<Affine3A> {
+    fn desired(&self, app: &TextureCraftApp, pointer: Pos2, uv_point: &impl Fn(&TextureCraftApp, Pos2) -> Option<Vec3>) -> Option<Affine3A> {
         if pointer == self.from {
             return Some(Affine3A::IDENTITY);
         }
@@ -328,13 +319,9 @@ impl Overlay {
         let painter = ui.painter_at(rect);
         let color = |grab, fallback| if highlight == Some(grab) { tk.viewport_accent } else { fallback };
         match gizmo.settings.mode {
-            PathGizmoMode::Move => move_handles(
-                &painter,
-                gizmo.center,
-                gizmo.arrows,
-                |axis| color(Grab::Axis(axis), AXIS_COLORS[axis]),
-                color(Grab::Move, Color32::WHITE),
-            ),
+            PathGizmoMode::Move => {
+                move_handles(&painter, gizmo.center, gizmo.arrows, |axis| color(Grab::Axis(axis), AXIS_COLORS[axis]), color(Grab::Move, Color32::WHITE))
+            }
             PathGizmoMode::Rotate => {
                 painter.circle_stroke(gizmo.center, gizmo.settings.size, Stroke::new(SHAFT_WIDTH + SHAFT_HALO_EXTRA_WIDTH, SHAFT_HALO));
                 painter.circle_stroke(gizmo.center, gizmo.settings.size, Stroke::new(SHAFT_WIDTH, color(Grab::Rotate, tk.viewport_text)));

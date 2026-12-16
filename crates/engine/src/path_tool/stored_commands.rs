@@ -36,16 +36,16 @@ fn list(s: &mut Session, p: &Value) -> Result<Value> {
         let layer = project.layer(owner)?;
         vec![(eid, !layer.content_effects.iter().any(|effect| effect.id == eid))]
     } else {
-        let selected = if p.get("layer").is_some() {
-            Some(LayerId(u64p(p, "layer").ok_or_else(|| bad(CMD, "expected a layer id"))?))
-        } else {
-            s.selected_layer()
-        };
+        let selected =
+            if p.get("layer").is_some() { Some(LayerId(u64p(p, "layer").ok_or_else(|| bad(CMD, "expected a layer id"))?)) } else { s.selected_layer() };
         let Some(selected) = selected else { return Ok(report(Vec::new())) };
         let layer = project.layer(selected)?;
         let content = project.content_layer(selected).unwrap_or(layer);
         let mask = project.layer(project.mask_owner(selected))?.mask.as_ref();
-        content.content_effects.iter().map(|effect| (effect.id, false))
+        content
+            .content_effects
+            .iter()
+            .map(|effect| (effect.id, false))
             .chain(mask.into_iter().flat_map(|mask| mask.effects.iter().map(|effect| (effect.id, true))))
             .filter(|&(eid, _)| s.paths(eid).is_some())
             .collect()
@@ -248,10 +248,7 @@ fn append(s: &mut Session, eid: LayerId, mut shape: PathShape) -> Result<Value> 
             shape.label = Some(if !labels.contains(first.as_str()) {
                 first
             } else {
-                (2..=labels.len() + 1)
-                    .map(|number| format!("{first} {number}"))
-                    .find(|candidate| !labels.contains(candidate.as_str()))
-                    .unwrap_or(first)
+                (2..=labels.len() + 1).map(|number| format!("{first} {number}")).find(|candidate| !labels.contains(candidate.as_str())).unwrap_or(first)
             });
         }
     }

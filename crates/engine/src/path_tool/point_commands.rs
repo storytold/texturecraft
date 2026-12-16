@@ -160,7 +160,9 @@ fn snap_point(s: &mut Session, p: &Value) -> Result<Value> {
 
     let at = Vec2::from_array(required(p, CMD, "at")?);
     let mode: MeshSnap = required(p, CMD, "mode")?;
-    let index = field::<usize>(p, CMD, "index")?.or(path.selected).filter(|&index| index < path.points.len())
+    let index = field::<usize>(p, CMD, "index")?
+        .or(path.selected)
+        .filter(|&index| index < path.points.len())
         .ok_or_else(|| bad(CMD, "no such point: pass index or select a control point"))?;
     let point = PathSnapCache::default().pick(s, at, viewport_of(s, p), mode).ok_or_else(|| bad(CMD, "no matching mesh feature under the cursor"))?;
     let changed = s.edit_live_path_points(|s| Ok(s.move_path_point(index, point, true)))?;

@@ -25,7 +25,13 @@ impl PathState {
         }
 
         Some(self.point_style(index).tangents.unwrap_or_else(|| {
-            let previous = if index > 0 { self.points[index - 1] } else if self.closed { self.points.last().copied().unwrap_or(point) } else { point };
+            let previous = if index > 0 {
+                self.points[index - 1]
+            } else if self.closed {
+                self.points.last().copied().unwrap_or(point)
+            } else {
+                point
+            };
             let next = self.points.get(index + 1).copied().unwrap_or(if self.closed { self.points[0] } else { point });
             let outgoing = automatic_handle_offset(previous, next).to_array();
             PathTangents { outgoing, incoming: None, aligned: false }
