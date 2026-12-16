@@ -93,7 +93,9 @@ fn unreadable_shared_swatches_are_preserved_and_announced() {
     h.run_steps(4);
     let warning = h.state().toasts.iter().find(|notice| notice.error).expect("a persistent storage warning");
     assert!(warning.text.contains("ui.swatches.json"));
-    assert_eq!(h.get_by_label(&warning.text).accesskit_node().live(), egui::accesskit::Live::Polite);
+    // The log shows the same text. Only the toast announces it
+    let notices = h.get_all_by_label(&warning.text).filter(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
+    assert_eq!(notices.count(), 1);
     h.state_mut().save(&mut storage);
     assert_eq!(storage.values["ui.swatches.json"], "interrupted");
 }
