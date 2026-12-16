@@ -1017,16 +1017,9 @@ fn export_texture_files(session: &mut Session, params: &Value) -> Result<Value> 
     let mut written = if material {
         let (fallback, selected_inputs, fallback_inputs) = material_map_options(&options, session.doc.project.normal_format)?;
         let mut textures = BTreeMap::new();
-        let mut named_tiles = HashSet::new();
 
         let (mut written, selected_warnings) = session.export_files_to_dir(&sets, &options, dir, |set, mut plans| {
             let blocked = reserve_export_names(set, &mut plans, &mut taken_names, &reserved_patterns, &mut warnings, false);
-            for plan in &plans {
-                if options.preset.maps.get(plan.map).is_some_and(|map| map.file.contains("$uvTileName")) {
-                    named_tiles.insert(texturecraft_formats::export::file_name_key(&plan.name));
-                }
-            }
-
             collect_material_maps(&options, &selected_inputs, &plans, &blocked, textures.entry(set).or_default(), &mut warnings);
             plans
         })?;
@@ -1035,7 +1028,7 @@ fn export_texture_files(session: &mut Session, params: &Value) -> Result<Value> 
 
         if !fallback_inputs.is_empty() {
             let (fallback_written, fallback_warnings) = session.export_files_to_dir(&sets, &fallback, dir, |set, mut plans| {
-                separate_named_tile_companions(set, &mut plans, &fallback_inputs, &named_tiles, &taken_names, &reserved_patterns);
+                separate_tiled_companions(set, &mut plans, &fallback_inputs, &taken_names, &reserved_patterns);
                 let blocked = reserve_export_names(set, &mut plans, &mut taken_names, &reserved_patterns, &mut warnings, true);
                 collect_material_maps(&fallback, &fallback_inputs, &plans, &blocked, textures.entry(set).or_default(), &mut warnings);
                 plans
@@ -1394,36 +1387,36 @@ fn compatible_material_map(
 /// A tile label can expand to a companion's path. Move the entire input together
 /// so the material still has one pattern and never reads the selected raster
 #[cfg(not(target_arch = "wasm32"))]
-fn separate_named_tile_companions(
+fn separate_tiled_companions(
     set: usize,
     plans: &mut [PlannedFile],
     inputs: &MaterialInputs,
-    named_tiles: &HashSet<String>,
     taken: &HashMap<String, Option<usize>>,
     reserved: &[String],
 ) {
     use texturecraft_formats::export::file_name_key;
 
-    if named_tiles.is_empty() {
-        return;
+    // Previous export commands reserve concrete paths as well as shared patterns
+    let mut patterns = BTreeMap::new();
+    for plan in plans.iter() {
+        if let Some(pattern) = &plan.udim_name {
+            patterns.entry(plan.map).or_insert_with(|| (file_name_key(pattern), plan.format.extension()));
+        }
     }
 
-    let clashes: BTreeMap<_, _> = plans.iter()
-        .filter(|plan| plan.tile.is_some() && named_tiles.contains(&file_name_key(&plan.name)))
-        .map(|plan| (plan.map, plan.format.extension()))
-        .collect();
-    if clashes.is_empty() {
-        return;
-    }
-
-    let planned: HashSet<_> = plans.iter().map(|plan| file_name_key(&plan.name)).collect();
-    for (map, extension) in clashes {
+    let mut planned = None;
+    for (map, (key, extension)) in patterns {
         let Some(input) = inputs.get(&map) else { continue };
+        if !taken.contains_key(&key) && !taken.keys().any(|file| udim_matches(&key, file)) {
+            continue;
+        }
+
+        let planned = planned.get_or_insert_with(|| plans.iter().map(|plan| file_name_key(&plan.name)).collect::<HashSet<_>>());
 
         // Short, distinct stems leave room for the tile even with long mesh and set names
         let available = (1..=taken.len() + planned.len() + 1).map(|number| format!("mtlx_{set}_{number}_{input}.<UDIM>.{extension}")).find(|pattern| {
             let key = file_name_key(pattern);
-            !taken.keys().chain(&planned).any(|file| udim_matches(&key, file)) &&
+            !taken.keys().chain(planned.iter()).any(|file| udim_matches(&key, file)) &&
                 plans.iter().filter(|plan| plan.map == map).filter_map(|plan| plan.tile).all(|tile| {
                     let file = key.replace("<udim>", &tile.to_string());
                     !reserved.iter().any(|pattern| udim_matches(pattern, &file))

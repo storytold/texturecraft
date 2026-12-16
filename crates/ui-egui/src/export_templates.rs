@@ -1968,7 +1968,7 @@ mod tests {
         save_browser_presets(&mut storage, std::slice::from_ref(&named));
         let plain = browser_preset("sleeves", "base_color");
         let other = browser_preset("Sleeves 2", "normal");
-        eframe::set_value(&mut storage, STORAGE_KEY, &[&plain, &other]);
+        eframe::set_value(&mut storage, STORAGE_KEY, &vec![&plain, &other]);
 
         let mut library = texturecraft_engine::preset_cmds::UserPresets::default();
         assert!(library.restore_all(browser_presets(&storage)).is_empty());
