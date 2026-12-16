@@ -2,6 +2,7 @@
 //! submesh; with an MTL material library and its maps, or alone), binary glTF (one primitive per submesh, a metallic-roughness material per
 //! material with its textures embedded) and USD (usda / usdc / usdz, see [`usd`]).
 
+mod exchange;
 pub(crate) mod usd;
 
 use std::collections::BTreeSet;
@@ -15,6 +16,7 @@ use crate::export::{cut_to, file_name_key, sanitize_file_stem};
 use crate::presets::{GLTF_BASE_COLOR, GLTF_CLEARCOAT, GLTF_EMISSIVE, GLTF_NORMAL, GLTF_ORM, GLTF_SHEEN, gltf_pbr_maps};
 use crate::{ExportOptions, ExportPreset, ExportedFile, FileFormat, FormatError, Result};
 
+pub use exchange::{ExchangeFormat, exchange_bytes, mesh_exchange_texture_options};
 pub use usd::{
     NamedFiles, UsdExport, UsdFormat, UsdTextureBinding, usd_bytes, usd_bytes_with_topology, usd_export_options, usd_layer_with_textures, usd_texture_bindings,
 };
@@ -302,11 +304,14 @@ fn png_has_alpha(png: &[u8]) -> bool {
 /// glTF's conventions.
 pub fn glb_bytes(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<Vec<u8>> {
     let scene = gltf_scene(mesh, name, textures)?;
-    let options = craft_mesh::gltf::GlbWriteOptions {
+    craft_mesh::gltf::write_glb_with_options(&scene, &craft_mesh::Limits::default(), &gltf_writer_options()).map_err(|e| FormatError::Invalid(e.to_string()))
+}
+
+fn gltf_writer_options() -> craft_mesh::gltf::GlbWriteOptions {
+    craft_mesh::gltf::GlbWriteOptions {
         mag_filter: Some(craft_mesh::gltf::MagFilter::Linear),
         min_filter: Some(craft_mesh::gltf::MinFilter::LinearMipmapLinear),
-    };
-    craft_mesh::gltf::write_glb_with_options(&scene, &craft_mesh::Limits::default(), &options).map_err(|e| FormatError::Invalid(e.to_string()))
+    }
 }
 
 fn gltf_scene(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<craft_mesh::Scene> {
@@ -314,6 +319,11 @@ fn gltf_scene(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<craft
         return Err(FormatError::Invalid("the mesh is empty".into()));
     }
 
+    let (materials, images) = gltf_materials(mesh, textures);
+    Ok(to_craft_scene(mesh, name, materials, images, false))
+}
+
+fn gltf_materials(mesh: &Mesh, textures: &[GlbTextures]) -> (Vec<craft_mesh::Material>, Vec<craft_mesh::Image>) {
     let none = GlbTextures::default();
     let mut images = Vec::new();
     let mut push_img = |png: &[u8]| {
@@ -368,7 +378,7 @@ fn gltf_scene(mesh: &Mesh, name: &str, textures: &[GlbTextures]) -> Result<craft
             m
         })
         .collect();
-    Ok(to_craft_scene(mesh, name, materials, images, false))
+    (materials, images)
 }
 
 /// OBJ names end at whitespace.

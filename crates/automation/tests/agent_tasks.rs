@@ -526,6 +526,16 @@ async fn mesh_files_export_bake_and_reimport_in_the_workspace() {
     assert!(counts.split(|c: char| !c.is_ascii_digit()).any(|count| count == "4"), "{counts}");
     assert_eq!(tool(&c, "mesh_export", json!({"path": "out/cube.glb"})).await["path"], "out/cube.glb");
     assert!(base.join("out/cube.usda").is_file() && base.join("out/cube.glb").is_file());
+    let gltf = tool(&c, "mesh_export", json!({"path": "out/separate.gltf"})).await;
+    let companions = gltf["textures"].as_array().unwrap();
+    assert!(companions.iter().any(|file| file.as_str().unwrap().ends_with(".bin")));
+    assert!(companions.iter().all(|file| base.join(file.as_str().unwrap()).is_file()));
+    let main = base.join("out/separate.gltf");
+    let before = std::fs::read(&main).unwrap();
+    assert!(!tool_err(&c, "mesh_export", json!({"path": "out/separate.gltf"})).await.is_empty());
+    assert_eq!(std::fs::read(main).unwrap(), before, "an existing output set is not replaced without consent");
+    let replaced = tool(&c, "mesh_export", json!({"path": "out/separate.gltf", "overwrite": true})).await;
+    assert_eq!(replaced["textures"].as_array().unwrap(), companions);
 
     // The loose usda arrives packaged with its textures
     let high = tool(&c, "bake_mesh_add", json!({"path": "out/cube.usda"})).await;

@@ -157,17 +157,16 @@ pub struct ReimportParams {
 pub struct MeshExportParams {
     /// Output file relative to the write root; the format's extension is appended if missing.
     pub path: String,
-    /// obj (MTL and textures written next to it), glb (textures embedded), usda, usdc (textures
-    /// written next to it) or usdz (textures packaged); default: from the extension, else obj.
+    /// obj, glb, gltf, fbx, dae, ply, usda, usdc or usdz. Defaults to the path extension, then obj.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// Set false to preserve OBJ and USD polygons where UVs allow it. Default true; GLB always uses triangles.
+    /// Set false to preserve polygons where UVs and the format allow it. glTF and GLB use triangles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triangulate: Option<bool>,
     /// Export the tessellated height-displaced surface, when displacement is enabled in the 3D view (default false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub displaced: Option<bool>,
-    /// Permit replacing every destination in the output set, including companions (default true).
+    /// Permit replacing every destination in the output set, including companions. Defaults to false for gltf, fbx, dae and ply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite: Option<bool>,
     /// Replace stored normals with smooth area-weighted normals on the exported copy (default false).
@@ -569,8 +568,8 @@ impl TexturecraftMcp {
         to_result(self.call("mesh.reimport", params(&p)).await)
     }
 
-    #[tool(description = "Export the mesh with its textures (obj, glb, usda, usdc or usdz; path relative to the write root). \
-        Returns {path, textures?}.")]
+    #[tool(description = "Export the mesh (obj, glb, gltf, fbx, dae, ply, usda, usdc or usdz; path relative to the write root). \
+        Returns {path, textures?, warnings?}; textures lists any companion files.")]
     async fn mesh_export(&self, Parameters(p): Parameters<MeshExportParams>) -> Result<CallToolResult, McpError> {
         to_result(self.call("mesh.export", params(&p)).await)
     }

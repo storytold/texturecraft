@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use texturecraft_core::{NormalFormat, PROJECT_EXT};
 use texturecraft_core::{Project, TextureSet};
 use texturecraft_formats::PlannedFile;
+use texturecraft_formats::mesh_export::{ExchangeFormat, exchange_bytes, mesh_exchange_texture_options};
 use texturecraft_formats::mesh_import::{MeshUvSource, import_mesh_geometry};
 use texturecraft_formats::{ExportInput, ExportOptions, ExportedFile, FileFormat, MapOverride, MapPreview, Padding, ProjectFile};
 use texturecraft_geom::glam::Vec2;
@@ -110,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export Mesh...",
             ["File"],
             None,
-            "{path: .obj, .glb, .usda, .usdc or .usdz file, format?: obj|glb|usda|usdc|usdz (default: from the extension, else obj), triangulate?: bool (default true; false keeps OBJ and USD polygons where UVs allow it; GLB always uses triangles), displaced?: bool (default false; exports the 3D view's tessellated displacement with matching normals), recomputeNormals?: bool (default false: smooth area-weighted normals replace the stored normals on the exported copy only); obj writes its .mtl and textures, usda/usdc their textures, next to the file} → {path, textures?}",
+            "{path, format?: obj|glb|gltf|fbx|dae|ply|usda|usdc|usdz (default: from the extension, else obj), triangulate?: bool (default true; false keeps polygons where UVs and the format allow it), displaced?: bool (default false; exports the 3D view's tessellated displacement with matching normals), recomputeNormals?: bool (default false; writes smooth normals on the exported copy), overwrite?: bool (consent to replace any destination or companion; default false for gltf/fbx/dae/ply)} → {path, textures?, warnings?}",
             always,
             export_mesh
         ),
@@ -328,6 +329,22 @@ impl Session {
             mesh.uvs = uvs;
         }
         Ok(mesh)
+    }
+
+    fn mesh_exchange_with_options(
+        &mut self,
+        stem: &str,
+        format: ExchangeFormat,
+        options: MeshExportOptions,
+    ) -> Result<(Vec<u8>, texturecraft_formats::NamedFiles)> {
+        let name = self.doc.project.name.clone();
+        // PLY can reference only one texture for the whole mesh. Keep the original UVs when
+        // there is no single atlas to sample, including a PLY containing several materials.
+        let source_uvs = format == ExchangeFormat::Ply && self.source.materials.len() != 1;
+        let files = if source_uvs { Vec::new() } else { self.material_files(mesh_exchange_texture_options(format), true, self.mesh.materials.len())? };
+        let textures: Vec<_> = files.into_iter().map(texturecraft_formats::GlbTextures::from_files).collect();
+        let mesh = self.mesh_geometry_for_export(options, source_uvs)?;
+        exchange_bytes(&mesh, &name, stem, format, textures, options.keeps_polygons()).map_err(fe)
     }
 
     /// The texture sets of the first `materials` materials rendered with `opts` (as a tile atlas
@@ -1583,9 +1600,8 @@ fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
         preserve_polygons: !flag("triangulate", true)?,
         displaced: flag("displaced", false)?,
     };
-    let overwrite = flag("overwrite", true)?;
-
     let output = session.mesh_export_with_options(path, strp(params, "format"), options)?;
+    let overwrite = flag("overwrite", output.overwrite_by_default())?;
     let directory = std::path::Path::new(&output.path).parent().unwrap_or(std::path::Path::new(""));
     let texture_paths: Vec<std::path::PathBuf> = output.textures.iter().map(|(name, _)| directory.join(name)).collect();
     let main_path = std::path::PathBuf::from(&output.path);
@@ -1598,12 +1614,15 @@ fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
 
     let textures = texture_paths.into_iter().map(|file| file.display().to_string()).collect();
     session.log.info("Exporter", format!("Exported mesh to {}", output.path));
+    for warning in &output.warnings {
+        session.log.warn("Exporter", warning);
+    }
 
     Ok(output.reply(textures))
 }
 
 /// The mesh formats `file.exportMesh` writes.
-pub const MESH_EXPORT_FORMATS: [&str; 5] = ["obj", "glb", "usda", "usdc", "usdz"];
+pub const MESH_EXPORT_FORMATS: [&str; 9] = ["obj", "glb", "gltf", "usda", "usdc", "usdz", "fbx", "dae", "ply"];
 
 /// Export modifies only its own copy of the mesh.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1621,24 +1640,37 @@ impl MeshExportOptions {
     }
 }
 
-/// A mesh export: the mesh file's path (with its extension) and bytes, and (obj, usda, usdc) the
-/// files it references (textures, an OBJ's MTL), by file name, to write next to it.
+/// A mesh document and the files it references, by name, to write next to it.
 pub struct MeshExport {
     pub path: String,
     pub bytes: Vec<u8>,
     pub textures: Vec<(String, Vec<u8>)>,
+    pub warnings: Vec<String>,
 }
 
 impl MeshExport {
     /// The `file.exportMesh` reply, given where the textures were written.
     pub fn reply(&self, textures: Vec<String>) -> Value {
-        if textures.is_empty() { json!({ "path": self.path }) } else { json!({ "path": self.path, "textures": textures }) }
+        let mut result = json!({ "path": self.path });
+        if !textures.is_empty() {
+            result["textures"] = json!(textures);
+        }
+        if !self.warnings.is_empty() {
+            result["warnings"] = json!(self.warnings);
+        }
+        result
+    }
+
+    /// Preserve the existing formats' replacement behavior. New exchange documents and their
+    /// companion paths require explicit consent before they can replace existing files.
+    pub fn overwrite_by_default(&self) -> bool {
+        ExchangeFormat::from_ext(&ext_of(&self.path)).is_none()
     }
 }
 
 impl Session {
-    /// The working mesh as a file for `path`, in `format` (obj, glb, usda, usdc, usdz; default:
-    /// from the extension, else OBJ). The extension is appended when it doesn't match.
+    /// The working mesh as a file for `path`, in `format` (defaults to the extension, then OBJ).
+    /// The extension is appended when it doesn't match.
     pub fn mesh_export(&mut self, path: &str, format: Option<&str>) -> Result<MeshExport> {
         self.mesh_export_with_normals(path, format, false)
     }
@@ -1659,16 +1691,23 @@ impl Session {
         };
         let path = if ext_of(path) == ext { path.to_string() } else { format!("{path}.{ext}") };
 
-        let (bytes, textures) = match (ext.as_str(), texturecraft_formats::UsdFormat::from_ext(&ext)) {
-            ("glb", _) => (self.mesh_glb_bytes_with_options(options)?, Vec::new()),
-            (_, Some(format)) => {
+        let stem = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("mesh");
+        let exchange = ExchangeFormat::from_ext(&ext);
+        let (bytes, textures) = match (ext.as_str(), texturecraft_formats::UsdFormat::from_ext(&ext), exchange) {
+            ("glb", _, _) => (self.mesh_glb_bytes_with_options(options)?, Vec::new()),
+            (_, Some(format), _) => {
                 let usd = self.mesh_usd_with_options(format, options)?;
                 (usd.bytes, usd.textures)
             }
-            _ => self.mesh_obj_with_mtl_and_options(std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("mesh"), options)?,
+            (_, _, Some(format)) => self.mesh_exchange_with_options(stem, format, options)?,
+            _ => self.mesh_obj_with_mtl_and_options(stem, options)?,
         };
-
-        Ok(MeshExport { path, bytes, textures })
+        let warnings = if exchange == Some(ExchangeFormat::Ply) && (self.source.materials.len() > 1 || self.source.submeshes.len() > 1) {
+            vec!["PLY writes a single mesh with at most one base color map. It does not store part names or material assignments.".into()]
+        } else {
+            Vec::new()
+        };
+        Ok(MeshExport { path, bytes, textures, warnings })
     }
 }
 
@@ -1870,7 +1909,7 @@ f 1/1 2/2 3/3
         let reopened = Session::from_mesh_bytes("ball.glb", &bytes, 128, "ball").unwrap();
         assert_eq!(reopened.mesh.triangle_count(), s.mesh.triangle_count());
         assert_eq!(reopened.mesh.materials, s.mesh.materials);
-        assert!(crate::execute(&mut s, "file.exportMesh", &json!({ "path": base, "format": "fbx" })).is_err());
+        assert!(crate::execute(&mut s, "file.exportMesh", &json!({ "path": base, "format": "stl" })).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2092,6 +2131,74 @@ f 1/1 2/2 3/3
             let face_normal = (b - a).cross(c - a).normalize();
             assert!(face.iter().all(|&i| face_normal.dot(exported.normals[i as usize]) > 0.95));
         }
+    }
+
+    #[test]
+    fn mesh_exchange_formats_reopen_with_the_supported_parts_materials_and_uvs() {
+        // Two synthetic parts with authored UVs and distinct material names.
+        let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 3 0 0\nv 3 1 0\nv 2 1 0\n\
+                    vt .125 .25\nvt .875 .25\nvt .875 .75\nvt .125 .75\n\
+                    o Front\nusemtl Stone\nf 1/1 2/2 3/3 4/4\n\
+                    o Back\nusemtl Wood\nf 5/1 6/2 7/3 8/4\n";
+        let mut session = Session::from_mesh_bytes("parts.obj", obj, 128, "Parts").unwrap();
+        let source = session.source_mesh();
+        let dir = tempfile::tempdir().unwrap();
+        for extension in ["gltf", "fbx", "dae", "ply"] {
+            let destination = dir.path().join(format!("parts.{extension}"));
+            let result = crate::execute(&mut session, "file.exportMesh", &json!({"path": destination, "triangulate": false})).unwrap();
+            let file = texturecraft_formats::mesh_import::read_mesh_file(&destination).unwrap();
+            if extension == "fbx" {
+                assert!(file.bytes.starts_with(b"PK\x03\x04"), "the app found and packaged the diffuse texture from the FBX");
+            }
+            if extension == "dae" {
+                let xml = std::str::from_utf8(&file.bytes).unwrap();
+                for texture in result["textures"].as_array().unwrap() {
+                    let name = std::path::Path::new(texture.as_str().unwrap()).file_name().unwrap().to_str().unwrap();
+                    assert!(xml.contains(&format!("<init_from>{name}</init_from>")), "{name}");
+                }
+            }
+            let exported = texturecraft_formats::import_mesh_bytes(&file.name, &file.bytes).unwrap().mesh;
+            assert_eq!(exported.triangle_count(), source.triangle_count(), "{extension}");
+            assert_same_corner_uvs(&source, &exported);
+
+            if extension == "gltf" {
+                let doc: Value = serde_json::from_slice(&std::fs::read(&destination).unwrap()).unwrap();
+                assert!(exported.diagonals.is_empty());
+                let buffer = doc["buffers"][0]["uri"].as_str().unwrap();
+                assert!(buffer.ends_with(".bin") && dir.path().join(buffer).is_file(), "{buffer}");
+                assert!(
+                    doc["images"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|image| { image["uri"].as_str().is_some_and(|uri| !uri.starts_with("data:") && dir.path().join(uri).is_file()) })
+                );
+            } else {
+                assert_eq!(exported.diagonals, vec![0b100, 0b001, 0b100, 0b001], "{extension}");
+            }
+
+            if extension == "ply" {
+                assert!(result["warnings"].is_array() && result.get("textures").is_none(), "{result}");
+            } else {
+                let parts_and_materials = |mesh: &Mesh| {
+                    mesh.submeshes.iter().map(|part| (part.name.clone(), mesh.materials[part.material].clone())).collect::<std::collections::BTreeSet<_>>()
+                };
+                assert_eq!(parts_and_materials(&source), parts_and_materials(&exported), "{extension}");
+                let written = result["textures"].as_array().unwrap();
+                assert!(written.iter().any(|path| path.as_str().is_some_and(|path| path.ends_with(".png"))), "{result}");
+            }
+        }
+    }
+
+    #[test]
+    fn ply_export_references_a_single_base_color_map_when_available() {
+        let mut session = Session::new_project("One material", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let export = session.mesh_export("single.ply", None).unwrap();
+        let [(name, bytes)] = export.textures.as_slice() else { panic!("expected one PLY companion") };
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let header_end = export.bytes.windows(b"end_header".len()).position(|part| part == b"end_header").unwrap();
+        let header = std::str::from_utf8(&export.bytes[..header_end]).unwrap();
+        assert!(header.contains(&format!("comment TextureFile {name}")));
     }
 
     #[test]

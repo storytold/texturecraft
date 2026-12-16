@@ -111,7 +111,7 @@ impl Headless {
                     preserve_polygons: !optional_bool(p, "triangulate")?.unwrap_or(true),
                     displaced: bool_of(p, "displaced")?,
                 },
-                optional_bool(p, "overwrite")?.unwrap_or(true),
+                optional_bool(p, "overwrite")?,
             ),
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
             "resource.import" => self.import_resource(required(p, "path")?),

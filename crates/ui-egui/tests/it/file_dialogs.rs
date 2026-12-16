@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::file_dialogs::{Answer, Request};
@@ -153,6 +153,33 @@ fn save_as_offers_the_project_format_and_a_name() {
     let Some(Request::File(dialog)) = seen.borrow().clone() else { panic!("no file dialog was asked for") };
     assert_eq!(dialog.filters.first().map(|f| f.extensions.clone()), Some(vec![texturecraft_engine::core::PROJECT_EXT.to_string()]));
     assert!(dialog.file_name.is_some_and(|name| name.ends_with(texturecraft_engine::core::PROJECT_EXT)));
+}
+
+#[test]
+fn separate_gltf_choice_drives_the_save_filter_and_extensionless_answer() {
+    let mut h = harness(false);
+    h.state_mut().ui.prefs.language = "en".into();
+    let dir = TempDir::new("separate-gltf");
+    let path = dir.join("scene");
+    answer(&mut h, move |request| {
+        let Request::File(dialog) = request else { panic!("expected the mesh save dialog") };
+        assert_eq!(dialog.filters[0].extensions, ["gltf"]);
+        assert!(dialog.file_name.as_ref().is_some_and(|name| name.ends_with(".gltf")));
+        Answer::Paths(vec![path.clone()])
+    });
+    invoke(&mut h, "file.exportMesh");
+    h.run_steps(3);
+    h.get_by(|node| node.role() == egui::Role::ComboBox && node.value().as_deref() == Some("Wavefront OBJ with MTL, textures alongside")).click();
+    h.run_steps(3);
+    h.get_by_label("glTF with separate files").click();
+    h.run_steps(3);
+    h.get_all_by_role(egui::Role::Button)
+        .filter(|button| button.accesskit_node().label().as_deref() == Some("Export"))
+        .min_by(|left, right| left.rect().min.x.total_cmp(&right.rect().min.x))
+        .unwrap()
+        .click();
+    h.run_steps(6);
+    assert!(dir.join("scene.gltf").is_file() && dir.join("scene.bin").is_file());
 }
 
 #[test]

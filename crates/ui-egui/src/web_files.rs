@@ -395,8 +395,7 @@ mod web {
         app.announce_latest_toast();
     }
 
-    /// File › Export Mesh: download the working mesh as `ext`: `glb` or `usdz` with its
-    /// textures inside, else OBJ.
+    /// File › Export Mesh: download the selected file, or a ZIP to keep companions together.
     pub fn export_mesh(app: &mut TextureCraftApp, ext: &str) {
         let name = format!("{}.{ext}", sanitize_file_stem(&app.session.doc.project.name));
         let options = texturecraft_engine::file_cmds::MeshExportOptions {
@@ -404,13 +403,31 @@ mod web {
             preserve_polygons: app.ui.mesh_preserve_polygons && app.session.mesh_has_polygons(),
             displaced: app.ui.mesh_export_displaced,
         };
-        let bytes = match ext {
-            "glb" => app.session.mesh_glb_bytes_with_options(options),
-            "usdz" => app.session.mesh_usd_with_options(texturecraft_engine::formats::UsdFormat::Usdz, options).map(|u| u.bytes),
-            _ => app.session.mesh_obj_bytes_with_options(options),
+        let result = match ext {
+            "glb" => app.session.mesh_glb_bytes_with_options(options).map(|bytes| (name.clone(), bytes, Vec::new())).map_err(|e| e.to_string()),
+            "usdz" => app
+                .session
+                .mesh_usd_with_options(texturecraft_engine::formats::UsdFormat::Usdz, options)
+                .map(|usd| (name.clone(), usd.bytes, Vec::new()))
+                .map_err(|e| e.to_string()),
+            "obj" => app.session.mesh_obj_bytes_with_options(options).map(|bytes| (name.clone(), bytes, Vec::new())).map_err(|e| e.to_string()),
+            _ => app.session.mesh_export_with_options(&name, Some(ext), options).map_err(|e| e.to_string()).and_then(|export| {
+                if export.textures.is_empty() {
+                    return Ok((export.path, export.bytes, export.warnings));
+                }
+
+                let files = std::iter::once((export.path, export.bytes))
+                    .chain(export.textures)
+                    .map(|(name, bytes)| ExportedFile { name, bytes, width: 0, height: 0, warnings: Vec::new() })
+                    .collect();
+                Ok((format!("{name}.zip"), zip_files(files)?, export.warnings))
+            }),
         };
-        match bytes.map_err(|e| e.to_string()).and_then(|b| download(&name, &b)) {
-            Ok(()) => app.toast(trf("Downloaded {name}", &[("name", &name)]), false),
+        match result.and_then(|(name, bytes, warnings)| download(&name, &bytes).map(|()| (name, warnings))) {
+            Ok((name, warnings)) if !warnings.is_empty() => {
+                app.toast(trf("Downloaded {name}. {warning}", &[("name", &name), ("warning", &warnings.join(" "))]), false)
+            }
+            Ok((name, _)) => app.toast(trf("Downloaded {name}", &[("name", &name)]), false),
             Err(e) => app.toast(trf("Couldn't export the mesh: {error}", &[("error", &e)]), true),
         }
     }

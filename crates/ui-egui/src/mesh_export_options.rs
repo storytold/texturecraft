@@ -21,6 +21,24 @@ const INFO_TOOLTIP_WIDTH: f32 = 250.0;
 /// Gap between the two option groups, as in the reference
 const GROUP_GAP: f32 = 25.0;
 
+#[cfg(not(target_arch = "wasm32"))]
+const FORMATS: &[(&str, &str)] = &[
+    ("obj", "Wavefront OBJ with MTL, textures alongside"),
+    ("glb", "glTF binary with textures"),
+    ("gltf", "glTF with separate files"),
+    ("fbx", "FBX"),
+    ("dae", "COLLADA"),
+    ("ply", "PLY"),
+    ("usdz", "USDZ with textures"),
+    ("usda", "USD text, textures alongside"),
+    ("usdc", "USD binary, textures alongside"),
+];
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_mesh_format(selected: Option<&str>) -> (&'static str, &'static str) {
+    FORMATS.iter().copied().find(|(extension, _)| Some(*extension) == selected).unwrap_or(FORMATS[0])
+}
+
 /// The prompt, while File > Export Mesh waits on it
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if app.ui.windows.mesh_export_options != Some(app.session.project_id) {
@@ -33,15 +51,21 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let has_polygons = app.session.mesh_has_polygons();
     let can_displace = app.session.mesh_has_displacement();
     let mut displaced = can_displace && app.ui.mesh_export_displaced;
+    #[cfg(not(target_arch = "wasm32"))]
+    let format_only_triangles = matches!(native_mesh_format(app.ui.mesh_export_format.as_deref()).0, "glb" | "gltf");
+    #[cfg(target_arch = "wasm32")]
+    let format_only_triangles = false;
     crate::windows::dialog(ctx, "mesh_export_options", tr("Mesh Export Options"), &mut open).show(ctx, |ui| {
         ui.set_width(DIALOG_WIDTH);
 
         if ui.radio(!displaced, tr("Without displacement/tessellation")).clicked() {
             displaced = false;
         }
-        let mut triangulated = displaced || !has_polygons || !app.ui.mesh_preserve_polygons;
+        let mut triangulated = displaced || format_only_triangles || !has_polygons || !app.ui.mesh_preserve_polygons;
         let triangulation_disabled = if displaced {
             Some(tr("The displaced surface is tessellated into triangles."))
+        } else if format_only_triangles {
+            Some(tr("glTF formats always use triangles."))
         } else {
             (!has_polygons).then(|| tr("This mesh contains only triangles."))
         };
@@ -52,7 +76,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
             tr("Apply triangulation"),
             &[
                 tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
-                tr("Off keeps the original polygons in OBJ and USD where the UVs allow it. GLB always uses triangles because it cannot store polygon faces."),
+                tr("Off keeps the original polygons where the UVs allow it. glTF and GLB always use triangles because glTF cannot store polygon faces."),
             ],
         );
         if triangulation_disabled.is_none() {
@@ -82,6 +106,23 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
         ui.add_space(8.0);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (selected_format, selected_label) = native_mesh_format(app.ui.mesh_export_format.as_deref());
+            egui::ComboBox::from_label(tr("File format")).selected_text(tr(selected_label)).show_ui(ui, |ui| {
+                for &(extension, label) in FORMATS {
+                    if ui.selectable_label(selected_format == extension, tr(label)).clicked() {
+                        app.ui.mesh_export_format = Some(extension.into());
+                    }
+                }
+            });
+            if matches!(native_mesh_format(app.ui.mesh_export_format.as_deref()).0, "gltf" | "fbx" | "dae" | "ply") {
+                ui.checkbox(&mut app.ui.mesh_export_overwrite, tr("Replace existing mesh and companion files"));
+            } else {
+                app.ui.mesh_export_overwrite = false;
+            }
+        }
+
         // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -98,6 +139,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         crate::windows::file_action(app, ctx, "file.exportMesh");
     } else if cancel || !open {
         app.ui.windows.mesh_export_options = None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if export || cancel || !open {
+        app.ui.mesh_export_overwrite = false;
     }
 }
 

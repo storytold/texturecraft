@@ -333,10 +333,9 @@ impl Headless {
         Ok(self.session.reimport_mesh(file, preserve_strokes)?)
     }
 
-    /// Export the working mesh to `path` (obj, glb, usda, usdc or usdz, from `format` or the
-    /// extension); obj writes its .mtl and textures, usda and usdc their textures, next to it.
+    /// Export the working mesh to `path` with its companion files, from `format` or the extension.
     pub fn export_mesh(&mut self, path: &str, format: Option<&str>, recompute_normals: bool) -> Result<Value, AutomationError> {
-        self.export_mesh_with_options(path, format, MeshExportOptions { recompute_normals, ..MeshExportOptions::default() }, true)
+        self.export_mesh_with_options(path, format, MeshExportOptions { recompute_normals, ..MeshExportOptions::default() }, None)
     }
 
     pub(crate) fn export_mesh_with_options(
@@ -344,10 +343,11 @@ impl Headless {
         path: &str,
         format: Option<&str>,
         options: MeshExportOptions,
-        overwrite: bool,
+        overwrite: Option<bool>,
     ) -> Result<Value, AutomationError> {
         self.require_project()?;
         let out = self.session.mesh_export_with_options(path, format, options)?;
+        let overwrite = overwrite.unwrap_or_else(|| out.overwrite_by_default());
         let main = Path::new(&out.path);
         let dir = main.parent().and_then(|d| d.to_str()).filter(|d| !d.is_empty()).unwrap_or(".");
         let leaf = main.file_name().ok_or_else(|| bad("the mesh export path must name a file"))?;

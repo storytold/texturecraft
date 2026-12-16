@@ -657,6 +657,14 @@ pub struct UiState {
     /// Mesh Export Options: export the displaced surface currently shown in the 3D view.
     #[serde(default)]
     pub mesh_export_displaced: bool,
+    /// Last format chosen in the native mesh export picker.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default)]
+    pub(crate) mesh_export_format: Option<String>,
+    /// Explicit consent for the current export to replace its companion files.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(crate) mesh_export_overwrite: bool,
     /// Mesh Export Options: compute smooth normals on the exported copy, not the project.
     /// Off by default so an export keeps the project's authored normals unless the user opts in.
     #[serde(default)]
@@ -870,6 +878,10 @@ impl UiState {
         self.export = keep.export;
         self.mesh_preserve_polygons = keep.mesh_preserve_polygons;
         self.mesh_export_displaced = keep.mesh_export_displaced;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.mesh_export_format = keep.mesh_export_format;
+        }
         self.mesh_recompute_normals = keep.mesh_recompute_normals;
         self.recent = keep.recent;
         self.last_template = keep.last_template;
@@ -918,6 +930,10 @@ impl Default for UiState {
             windows: Windows::default(),
             mesh_preserve_polygons: false,
             mesh_export_displaced: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            mesh_export_format: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            mesh_export_overwrite: false,
             mesh_recompute_normals: false,
             uv_zoom: 1.0,
             uv_pan: [0.0, 0.0],

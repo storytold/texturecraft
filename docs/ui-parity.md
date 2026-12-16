@@ -72,8 +72,10 @@ that closes it back onto the bar; the float is saved with the UI state.
   parameters* greyed, *Include all*, *Save settings* and "N textures selected for export").
   *Export MaterialX* beside them is a TextureCraft addition: it adds `materialX: true` to the
   export. In Mesh Export Options, turn *Apply triangulation* off to keep the original polygons in
-  OBJ and USD. A UV seam through a polygon splits it along the seam. Triangle-only meshes keep the
-  option checked and disabled. GLB always exports triangles because it has no polygon faces.
+  OBJ, USD, FBX, COLLADA and PLY. A UV seam through a polygon splits it along the seam. Triangle-only
+  meshes keep the option checked and disabled. glTF and GLB always export triangles because glTF
+  has no polygon faces. The native dialog lets you select a format before choosing the path. The
+  browser packages separate-file exports and their companions as a ZIP download.
   *With displacement/tessellation* exports the surface shown with 3D view displacement on and
   computes matching normals. *Recompute vertex normals* is off by default for an undisplaced export
   and writes smooth area-weighted normals to the exported copy only.

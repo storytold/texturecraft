@@ -396,6 +396,10 @@ fn history_row(ui: &mut Ui, tokens: &Tokens, name: &str, color: egui::Color32, c
 fn export_mesh(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let formats = [
         ("glb", "glTF binary (.glb)", tr("Textures embedded; for game engines and most viewers")),
+        ("gltf", tr("glTF with separate files (.gltf)"), tr("Download the scene, buffer and images in a ZIP file")),
+        ("fbx", tr("FBX (.fbx)"), tr("Meshes, materials and their supported maps")),
+        ("dae", tr("COLLADA (.dae)"), tr("Meshes, materials and base color maps")),
+        ("ply", tr("PLY (.ply)"), tr("Geometry and UVs, with one base color map for a single material")),
         ("usdz", "USDZ (.usdz)", tr("Textures packaged; for USD tools and AR Quick Look")),
         ("obj", "Wavefront OBJ (.obj)", tr("Geometry and UVs only")),
     ];
@@ -727,26 +731,32 @@ pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) ->
             true
         }
         "file.exportMesh" => {
-            let name = format!("{}.obj", texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name));
+            let (format, label) = crate::mesh_export_options::native_mesh_format(app.ui.mesh_export_format.as_deref());
+            let name = format!("{}.{format}", texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name));
             let triangulate = !app.ui.mesh_preserve_polygons || !app.session.mesh_has_polygons();
             let recompute_normals = app.ui.mesh_recompute_normals;
             let displaced = app.ui.mesh_export_displaced;
-            let dialog = FileDialog::save()
-                .filter(tr("Wavefront OBJ with MTL, textures alongside"), &["obj"])
-                .filter(tr("glTF binary with textures"), &["glb"])
-                .filter(tr("USDZ with textures"), &["usdz"])
-                .filter(tr("USD text, textures alongside"), &["usda"])
-                .filter(tr("USD binary, textures alongside"), &["usdc"])
-                .file_name(name);
+            let overwrite = app.ui.mesh_export_overwrite.then_some(true);
+            let dialog = FileDialog::save().filter(tr(label), &[format]).file_name(name);
             app.ask_file(dialog, Bound::Project, move |app, paths| {
-                if let Some(path) = paths.first()
-                    && let Some(result) = app.run(
-                        "file.exportMesh",
-                        json!({"path": path.display().to_string(), "triangulate": triangulate, "displaced": displaced, "recomputeNormals": recompute_normals}),
-                    )
-                {
+                if let Some(path) = paths.first() {
+                    let typed = path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .filter(|ext| texturecraft_engine::file_cmds::MESH_EXPORT_FORMATS.contains(&ext.as_str()));
+                    let format = typed.as_deref().unwrap_or(format);
+                    let params = json!({
+                        "path": path.display().to_string(), "format": format, "triangulate": triangulate,
+                        "displaced": displaced, "recomputeNormals": recompute_normals, "overwrite": overwrite
+                    });
+                    let Some(result) = app.run("file.exportMesh", params) else { return };
                     let saved_path = result["path"].as_str().unwrap_or_default();
-                    app.toast(trf("Exported mesh to {path}", &[("path", &saved_path)]), false);
+                    if let Some(warning) = result["warnings"].get(0).and_then(serde_json::Value::as_str) {
+                        app.toast(trf("Exported mesh to {path}. {warning}", &[("path", &saved_path), ("warning", &warning)]), false);
+                    } else {
+                        app.toast(trf("Exported mesh to {path}", &[("path", &saved_path)]), false);
+                    }
                 }
             });
             true
