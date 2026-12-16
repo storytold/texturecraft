@@ -413,6 +413,8 @@ fn a_scaled_gpu_resize_keeps_the_accepted_save_at_its_original_size() {
     let Some(mut app) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let context = egui::Context::default();
+    // Poll each copy exactly once before taking it off the save-dialog path.
+    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     for (time, scale, copied) in [(0.01, 2.0, true), (0.02, 1.0, false)] {
         let view = app.render.gpu.as_ref().unwrap();
