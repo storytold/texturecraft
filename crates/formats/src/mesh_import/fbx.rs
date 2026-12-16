@@ -119,11 +119,7 @@ fn read_inner(bytes: &[u8], files: &mut Files) -> Result<RawMesh> {
         if let Some(index) = node.camera
             && let (Some(camera), Some(slot)) = (scene.cameras.get(index), cameras.get_mut(index))
         {
-            let (fov, ortho) = match camera.projection {
-                craft_mesh::Projection::Perspective { yfov, .. } => (yfov.to_degrees() as f32, None),
-                craft_mesh::Projection::Orthographic { ymag, .. } => (40.0, Some(ymag as f32)),
-            };
-            *slot = Some(RawCamera::placed(camera.name.clone(), world, Vec3::NEG_Z, fov, ortho));
+            *slot = Some(RawCamera::from_projection(camera.name.clone(), world, &camera.projection));
         }
     }
     for placement in placements {

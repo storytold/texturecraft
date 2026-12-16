@@ -847,6 +847,16 @@ a copy).
 ## Camera bookmarks
 
 Saved cameras (`Project.cameras`, stored in the `.tcraft` file) are the camera bookmarks.
+`camera.list` reports the last chosen `selected` index separately from the matching pose
+(`current`) and whether the chosen view has `changed`. `camera.restore` returns to that camera
+and discards its working lens. `camera.update` replaces its saved pose and lens with the current
+view. `camera.options` accepts `locked` and `frameOpacity` (0..1) for the selected camera, and
+either vertical `fov` (5..150 degrees) or `focalLength` in millimetres. A locked camera protects
+the lens and saved pose while allowing navigation and Restore. Unlock it before editing.
+With no preset selected, the lens belongs to the default camera. The list includes `filmHeight`
+(24 mm unless provided by the file), `frameAspect`, saved `fov` and optional `editedFov`.
+The frame, lock and working lens are stored per camera. Selecting the default camera clears the frame.
+
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
 `camera.remove {index? | name?}` edit them. `camera.bookmark1` … `camera.bookmark9`

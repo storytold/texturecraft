@@ -656,6 +656,34 @@ const VIEW_HEADER_HEIGHT: f32 = 22.0;
 /// Gap between the view's top edge and its pickers
 const VIEW_HEADER_TOP_GAP: f32 = 8.0;
 
+/// Centre the imported film gate and shade the two strips outside it
+fn camera_frame(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
+    let Some(index) = texturecraft_engine::camera_cmds::selected(&app.session) else { return };
+    let camera = &app.session.doc.project.cameras[index];
+    let Some(aspect) = camera.aspect() else { return };
+    let frame = film_gate(rect, aspect);
+    let painter = ui.painter_at(rect);
+    let matte = egui::Color32::from_black_alpha((camera.frame_opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+    if frame.width() < rect.width() {
+        painter.rect_filled(rect.with_max_x(frame.left()), 0.0, matte);
+        painter.rect_filled(rect.with_min_x(frame.right()), 0.0, matte);
+    } else {
+        painter.rect_filled(rect.with_max_y(frame.top()), 0.0, matte);
+        painter.rect_filled(rect.with_min_y(frame.bottom()), 0.0, matte);
+    }
+    painter.rect_stroke(frame, 0.0, ui.visuals().widgets.noninteractive.fg_stroke, egui::StrokeKind::Inside);
+}
+
+fn film_gate(rect: Rect, aspect: f32) -> Rect {
+    if rect.width() > rect.height() * aspect {
+        let margin = 0.5 * (rect.width() - rect.height() * aspect);
+        rect.shrink2(vec2(margin, 0.0))
+    } else {
+        let margin = 0.5 * (rect.height() - rect.width() / aspect);
+        rect.shrink2(vec2(0.0, margin))
+    }
+}
+
 /// Width of each of the two pickers
 const VIEW_PICKER_WIDTH: f32 = 130.0;
 
@@ -692,7 +720,7 @@ fn view_header(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, id: &str) {
 
     // With no project open there is no camera to pick: the view keeps only its view-mode picker
     let project_open = app.session.project_open;
-    let current = texturecraft_engine::camera_cmds::current(&app.session);
+    let current = texturecraft_engine::camera_cmds::selected(&app.session);
     let names: Vec<String> = app.session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
     let shown = current.and_then(|index| names.get(index)).map_or(tr(DEFAULT_CAMERA), String::as_str);
     if project_open {
@@ -1296,6 +1324,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         overlay: crate::symmetry::scene_overlay(app, ui, rect),
     };
     add_callback(app, ui, rect, frame, sync);
+    camera_frame(app, ui, rect);
     polygon_fill_box_overlay(ui, rect, fill_box);
 
     // Announce the contributing layer while the pick key is held
@@ -1374,6 +1403,16 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
     solo_notice(app, ui, rect);
     view_header(app, ui, rect, "v3d");
+    if app.camera_glide.is_none() && texturecraft_engine::camera_cmds::changed(&app.session) {
+        let top = view_header_rect(rect).map_or(rect.top(), |header| header.bottom()) + ui.spacing().item_spacing.y;
+        let area = Rect::from_min_max(pos2(rect.left(), top), rect.max);
+        if area.height() > ui.spacing().interact_size.y {
+            let mut notice = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Center)));
+            if notice.button(tr("View changed · Restore camera")).clicked() {
+                app.run("camera.restore", json!({}));
+            }
+        }
+    }
     mask_view_badge(app, ui, rect);
     if app.ui.prefs.show_world_axes {
         axis_gizmo(ui, rect, app, None);
@@ -2885,6 +2924,16 @@ fn turn_environment(session: &mut Session, degrees: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_film_gate_fits_both_orientations() {
+        let view = Rect::from_min_size(pos2(40.0, 20.0), vec2(400.0, 300.0));
+        for (aspect, size) in [(2.0, vec2(400.0, 200.0)), (0.5, vec2(150.0, 300.0))] {
+            let frame = film_gate(view, aspect);
+            assert_eq!(frame.size(), size);
+            assert_eq!(frame.center(), view.center());
+        }
+    }
 
     #[test]
     fn the_layer_pick_label_stays_inside_the_view_at_its_edges() {

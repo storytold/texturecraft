@@ -13,6 +13,7 @@ mod bake_resolution;
 mod bake_settings;
 mod bake_tiles;
 mod brush_material;
+mod camera_presets;
 mod closed_session;
 mod color_selection;
 mod compare_mask;

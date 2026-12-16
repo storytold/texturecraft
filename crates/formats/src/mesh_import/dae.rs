@@ -51,11 +51,7 @@ fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
         let world = parent * to_mat(node.transform);
 
         for cam in cameras_doc.cameras_for_node(id) {
-            let (fov, ortho) = match cam.projection {
-                craft_mesh::Projection::Perspective { yfov, .. } => (yfov.to_degrees() as f32, None),
-                craft_mesh::Projection::Orthographic { ymag, .. } => (40.0, Some(ymag as f32)),
-            };
-            cameras.push(RawCamera::placed(cam.name.clone(), world, Vec3::NEG_Z, fov, ortho));
+            cameras.push(RawCamera::from_projection(cam.name.clone(), world, &cam.projection));
         }
 
         if let Some(mesh_idx) = node.mesh {

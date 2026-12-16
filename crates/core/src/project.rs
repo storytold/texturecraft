@@ -529,11 +529,29 @@ pub struct Camera {
     /// Free-camera quaternion in x, y, z, w order, when the view was saved in free mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orientation: Option<[f32; 4]>,
+    /// Working lens value until Restore or Update camera.
+    pub edited_fov: Option<f32>,
+    pub locked: bool,
+    /// Vertical sensor size. The fallback is a 36 × 24 mm film gate.
+    pub film_height_mm: f32,
+    /// Imported width divided by height, if the file fixed a frame.
+    pub frame_aspect: Option<f32>,
+    pub frame_opacity: f32,
+}
+
+impl Camera {
+    pub fn film_height(&self) -> f32 {
+        if self.film_height_mm.is_finite() && self.film_height_mm > 0.0 { self.film_height_mm } else { 24.0 }
+    }
+
+    pub fn aspect(&self) -> Option<f32> {
+        self.frame_aspect.filter(|v| v.is_finite() && (0.01..=100.0).contains(v))
+    }
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { name: "Camera".into(), target: [0.0; 3], yaw: 0.0, pitch: 0.0, distance: 5.0, fov: 40.0, ortho: false, orientation: None }
+        Camera { name: "Camera".into(), target: [0.0; 3], yaw: 0.0, pitch: 0.0, distance: 5.0, fov: 40.0, ortho: false, orientation: None, edited_fov: None, locked: false, film_height_mm: 24.0, frame_aspect: None, frame_opacity: 0.6 }
     }
 }
 

@@ -1,0 +1,96 @@
+use serde_json::json;
+use texturecraft_engine::{Session, execute, geom::primitives};
+
+fn session() -> Session {
+    Session::new_project("Cameras", primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap()
+}
+
+#[test]
+fn restore_uses_the_chosen_camera_even_after_moving_to_another_pose() {
+    let mut s = session();
+    for (name, yaw) in [("A", 10), ("B", 80)] {
+        execute(&mut s, "camera.set", &json!({"yaw": yaw})).unwrap();
+        execute(&mut s, "camera.add", &json!({"name": name})).unwrap();
+    }
+    execute(&mut s, "camera.select", &json!({"name": "A"})).unwrap();
+    let chosen = s.camera;
+    execute(&mut s, "camera.set", &json!({"yaw": 80})).unwrap();
+    let list = execute(&mut s, "camera.list", &json!({})).unwrap();
+    assert_eq!(list["current"], 1);
+    assert_eq!(list["selected"], 0);
+    assert_eq!(list["changed"], true);
+    execute(&mut s, "camera.rename", &json!({"index": 0, "to": "New"})).unwrap();
+    execute(&mut s, "camera.restore", &json!({})).unwrap();
+    assert_eq!(s.camera, chosen);
+    execute(&mut s, "camera.remove", &json!({"index": 0})).unwrap();
+    assert!(execute(&mut s, "camera.list", &json!({})).unwrap()["selected"].is_null());
+}
+
+#[test]
+fn changes_belong_to_one_camera_and_the_lock_protects_its_lens_and_pose() {
+    let mut s = session();
+    let default = s.doc.project.display.fov;
+    execute(&mut s, "camera.set", &json!({"fov": 20})).unwrap();
+    execute(&mut s, "camera.add", &json!({"name": "Shot"})).unwrap();
+    execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    execute(&mut s, "display.set", &json!({"fov": 60})).unwrap();
+    assert_eq!(s.doc.project.display.fov, default);
+    execute(&mut s, "camera.select", &json!({})).unwrap();
+    assert_eq!(s.camera.fov, default);
+    execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    assert_eq!(s.camera.fov, 60.0);
+    execute(&mut s, "camera.restore", &json!({})).unwrap();
+    assert_eq!(s.camera.fov, 20.0);
+    let lens = execute(&mut s, "camera.options", &json!({"focalLength": 50})).unwrap();
+    assert!((s.camera.fov - 2.0 * 0.24_f32.atan().to_degrees()).abs() < 0.001);
+    assert!((lens["focalLength"].as_f64().unwrap() - 50.0).abs() < 0.001);
+    execute(&mut s, "camera.update", &json!({})).unwrap();
+    execute(&mut s, "camera.options", &json!({"locked": true})).unwrap();
+    for id in ["camera.set", "display.set", "camera.options", "camera.update"] {
+        assert!(execute(&mut s, id, &json!({"fov": 70})).is_err(), "{id}");
+    }
+    execute(&mut s, "camera.orbit", &json!({"dx": 40})).unwrap();
+    assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["fov"], lens["fov"]);
+}
+
+#[test]
+fn two_imported_cameras_keep_distinct_frames_and_lenses_after_reopening() {
+    let mut s = session();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.gltf");
+    let file = json!({
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": 36, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "cameras": [
+            {"name": "Wide", "type": "perspective", "perspective": {"aspectRatio": 2, "yfov": 0.8, "znear": 0.1}},
+            {"name": "Tall", "type": "orthographic", "orthographic": {"xmag": 1, "ymag": 2, "znear": 0.1, "zfar": 10}}
+        ],
+        "nodes": [{"mesh": 0}, {"camera": 0, "translation": [0.5, 0.5, 4]}, {"camera": 1, "translation": [0.5, 0.5, 3]}],
+        "scenes": [{"nodes": [0,1,2]}], "scene": 0
+    });
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    execute(&mut s, "file.new", &json!({"mesh": path, "resolution": 128})).unwrap();
+    let first = execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    assert_eq!(first["frameAspect"], 2.0);
+    let wide = s.camera.proj(2.0);
+    let square = s.camera.proj(1.0);
+    assert!((wide.x_axis.x - square.x_axis.x).abs() < 0.0001);
+    execute(&mut s, "camera.options", &json!({"frameOpacity": 0.25, "fov": 30})).unwrap();
+    execute(&mut s, "camera.options", &json!({"locked": true})).unwrap();
+    let save = dir.path().join("two.tcraft");
+    execute(&mut s, "file.saveAs", &json!({"path": save})).unwrap();
+    execute(&mut s, "project.new", &json!({})).unwrap();
+    execute(&mut s, "file.open", &json!({"path": save})).unwrap();
+    let list = execute(&mut s, "camera.list", &json!({})).unwrap();
+    let cameras = &list["cameras"];
+    assert_eq!(cameras[0]["frameOpacity"], 0.25);
+    assert_eq!(cameras[0]["locked"], true);
+    assert_eq!(cameras[0]["editedFov"], 30.0);
+    assert_eq!(cameras[1]["locked"], false);
+    assert_eq!(execute(&mut s, "camera.select", &json!({"index": 1})).unwrap()["frameAspect"], 0.5);
+    assert!(s.camera.ortho);
+    assert!(execute(&mut s, "camera.select", &json!({})).unwrap()["frameAspect"].is_null());
+}

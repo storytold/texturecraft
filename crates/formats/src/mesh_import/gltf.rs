@@ -54,10 +54,6 @@ fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
         if let Some(cam_idx) = node.camera
             && let Some(cam) = scene.cameras.get(cam_idx)
         {
-            let (fov, ortho_half_height) = match cam.projection {
-                craft_mesh::Projection::Perspective { yfov, .. } => (yfov.to_degrees() as f32, None),
-                craft_mesh::Projection::Orthographic { ymag, .. } => (40.0, Some(ymag as f32)),
-            };
             let name = if !cam.name.is_empty() {
                 cam.name.clone()
             } else if !node.name.is_empty() {
@@ -65,7 +61,7 @@ fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
             } else {
                 format!("Camera {}", raw.cameras.len() + 1)
             };
-            raw.cameras.push(super::RawCamera::placed(name, m, Vec3::NEG_Z, fov, ortho_half_height));
+            raw.cameras.push(super::RawCamera::from_projection(name, m, &cam.projection));
         }
         if let Some(mesh_idx) = node.mesh
             && let Some(mesh) = scene.meshes.get(mesh_idx)

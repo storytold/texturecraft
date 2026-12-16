@@ -28,6 +28,9 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             select
         ),
+        cmd!("camera.restore", "Restore camera", [], None, "{}", always, restore),
+        cmd!("camera.update", "Update camera", [], None, "{}", has_cameras, update),
+        cmd!("camera.options", "Camera settings", [], None, "{fov? | focalLength? (mm), locked?, frameOpacity? (0..1)}", always, options),
         cmd!("camera.remove", "Remove camera", [], None, "{index? | name?}", has_cameras, remove),
         cmd!("camera.rename", "Rename camera", [], None, "{index? | name?, to}", has_cameras, rename),
         cmd!("camera.bookmark1", "Go to camera 1", ["Viewport"], None, "{}", always, |s, _| bookmark(s, 0)),
@@ -121,6 +124,8 @@ fn saved(c: &OrbitCamera, name: String) -> Camera {
         fov: c.fov,
         ortho: c.ortho,
         orientation: c.free.then(|| c.orient.to_array()),
+        frame_aspect: c.frame_aspect,
+        ..Default::default()
     }
 }
 
@@ -136,7 +141,8 @@ fn apply(view: &mut OrbitCamera, c: &Camera) {
     view.yaw = ok(c.yaw).unwrap_or(view.yaw);
     view.pitch = ok(c.pitch).map_or(view.pitch, |p| p.clamp(-89f32.to_radians(), 89f32.to_radians()));
     view.distance = ok(c.distance).map_or(view.distance, |d| d.clamp(r * 0.05, r * 200.0));
-    view.fov = ok(c.fov).map_or(view.fov, |f| f.clamp(5.0, 150.0));
+    view.frame_aspect = c.aspect();
+    view.fov = ok(c.edited_fov.unwrap_or(c.fov)).map_or(view.fov, |f| f.clamp(5.0, 150.0));
     view.ortho = c.ortho;
 
     // Older saves and invalid quaternions use the level orbit angles
@@ -146,6 +152,108 @@ fn apply(view: &mut OrbitCamera, c: &Camera) {
     } else {
         view.set_angles(view.yaw, view.pitch);
     }
+}
+
+/// Last explicitly chosen preset, even after the user has moved away from its pose.
+pub fn selected(s: &Session) -> Option<usize> {
+    let name = s.selected_camera_name.as_ref()?;
+    s.doc.project.cameras.iter().position(|camera| &camera.name == name)
+}
+
+pub fn changed(s: &Session) -> bool {
+    selected(s).is_some_and(|index| {
+        let c = &s.doc.project.cameras[index];
+        c.edited_fov.is_some() || !matches_view(s.camera, c)
+    })
+}
+
+pub fn film_height(s: &Session) -> f32 {
+    selected(s).map_or(24.0, |index| s.doc.project.cameras[index].film_height())
+}
+
+pub fn focal_length(fov: f32, height: f32) -> f32 {
+    0.5 * height / (0.5 * fov.clamp(5.0, 150.0).to_radians()).tan()
+}
+
+pub(crate) fn lens_locked(s: &Session) -> bool {
+    selected(s).is_some_and(|index| s.doc.project.cameras[index].locked)
+}
+
+/// Update just the selected camera's working lens. Leave the default camera alone.
+pub(crate) fn edit_lens(s: &mut Session, fov: f32) {
+    if let Some(i) = selected(s) {
+        let c = &mut s.doc.project.cameras[i];
+        let edited = (c.fov != fov).then_some(fov);
+        if edited != c.edited_fov {
+            c.edited_fov = edited;
+            s.mark_modified();
+        }
+    }
+}
+
+fn options(s: &mut Session, params: &Value) -> Result<Value> {
+    let cmd = "camera.options";
+    let number = |key| params.get(key).map(|_| f32p(params, key).ok_or_else(|| bad(cmd, format!("invalid {key}")))).transpose();
+    let fov = number("fov")?;
+    let focal = number("focalLength")?;
+    let opacity = number("frameOpacity")?;
+    let lock = params.get("locked").map(|v| v.as_bool().ok_or_else(|| bad(cmd, "locked must be a boolean"))).transpose()?;
+    if focal.is_some_and(|v| v <= 0.0) || (fov.is_some() && focal.is_some()) {
+        return Err(bad(cmd, "use either fov or a positive focalLength"));
+    }
+    let fov = fov.or_else(|| focal.map(|mm| 2.0 * (0.5 * film_height(s) / mm).atan().to_degrees()));
+    if fov.is_some() && (lens_locked(s) || lock == Some(true)) {
+        return Err(bad(cmd, "unlock the camera before editing its lens"));
+    }
+    if lock.is_some() || opacity.is_some() {
+        let index = selected(s).ok_or_else(|| bad(cmd, "choose a saved camera first"))?;
+        let camera = &mut s.doc.project.cameras[index];
+        if let Some(value) = lock {
+            camera.locked = value;
+        }
+        if let Some(value) = opacity {
+            camera.frame_opacity = value.clamp(0.0, 1.0);
+        }
+        s.mark_modified();
+    }
+    if let Some(value) = fov {
+        let value = value.clamp(5.0, 150.0);
+        if selected(s).is_some() {
+            edit_lens(s, value);
+        } else {
+            s.doc.project.display.fov = value;
+            s.mark_modified();
+        }
+        s.camera.fov = value;
+    }
+    Ok(crate::view_cmds::camera_json(s))
+}
+
+fn restore(s: &mut Session, _: &Value) -> Result<Value> {
+    if let Some(index) = selected(s) {
+        if s.doc.project.cameras[index].edited_fov.take().is_some() {
+            s.mark_modified();
+        }
+        select(s, &json!({"index": index}))
+    } else {
+        select(s, &json!({}))
+    }
+}
+
+fn update(s: &mut Session, _: &Value) -> Result<Value> {
+    let index = selected(s).ok_or_else(|| bad("camera.update", "choose a saved camera first"))?;
+    if lens_locked(s) {
+        return Err(bad("camera.update", "unlock the camera first"));
+    }
+    s.edit("Update camera", |s| {
+        let c = &mut s.doc.project.cameras[index];
+        let mut next = saved(&s.camera, c.name.clone());
+        next.film_height_mm = c.film_height_mm;
+        next.frame_opacity = c.frame_opacity;
+        next.frame_aspect = c.frame_aspect;
+        *c = next;
+        Ok(json!({"index": index}))
+    })
 }
 
 /// The saved camera the view is at, if any.
@@ -189,12 +297,14 @@ fn list(s: &Session) -> Value {
         .enumerate()
         .map(|(i, c)| {
             json!({
+                "locked": c.locked, "frameOpacity": c.frame_opacity, "frameAspect": c.aspect(),
+                "filmHeight": c.film_height(), "editedFov": c.edited_fov, "focalLength": focal_length(c.edited_fov.unwrap_or(c.fov), c.film_height()),
                 "index": i, "name": c.name, "fov": c.fov, "ortho": c.ortho, "distance": c.distance,
                 "yaw": c.yaw.to_degrees(), "pitch": c.pitch.to_degrees(), "target": c.target,
             })
         })
         .collect();
-    json!({ "cameras": cams, "current": current(s) })
+    json!({ "cameras": cams, "current": current(s), "selected": selected(s), "changed": changed(s) })
 }
 
 /// The camera `index` or `name` of params `p` points at.
@@ -235,6 +345,7 @@ fn select(session: &mut Session, params: &Value) -> Result<Value> {
     let default_name = params.get("name").is_none_or(|name| name.is_null() || name.as_str() == Some(DEFAULT_CAMERA));
     if params.get("index").is_none_or(Value::is_null) && default_name {
         session.selected_camera_name = None;
+        session.camera.frame_aspect = None;
         session.camera.fov = session.doc.project.display.fov;
         session.camera.ortho = false;
         return crate::execute(session, "viewport.frame", &Value::Null);
@@ -329,6 +440,7 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
         let c = s.doc.project.cameras.remove(i);
         if s.selected_camera_name.as_deref() == Some(c.name.as_str()) {
             s.selected_camera_name = None;
+            s.camera.frame_aspect = None;
         }
 
         Ok(json!({ "removed": c.name }))

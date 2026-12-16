@@ -4,7 +4,7 @@ use egui::{RichText, Ui};
 use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::ViewMode;
-use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
+use texturecraft_engine::camera_cmds::{self, DEFAULT_CAMERA};
 use texturecraft_engine::core::ToneMapping;
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
 
@@ -140,32 +140,62 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
 
 /// The camera preset and its restore, the lens, the saved cameras and depth of field
 fn camera(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) {
-    let current = texturecraft_engine::camera_cmds::current(&app.session);
+    let current = camera_cmds::selected(&app.session);
     let names: Vec<String> = app.session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
-    let shown = current.and_then(|index| names.get(index)).map_or(tr(DEFAULT_CAMERA), String::as_str).to_string();
-    ui.horizontal(|ui| {
-        ui.label(tr("Preset"));
-        let restore_width = ui.spacing().interact_size.x * 1.5;
-        egui::ComboBox::from_id_salt("display_camera_preset").width((ui.available_width() - restore_width).max(60.0)).selected_text(shown).show_ui(ui, |ui| {
-            if ui.selectable_label(current.is_none(), tr(DEFAULT_CAMERA)).clicked() {
-                app.run("camera.select", json!({}));
+    let shown = current.and_then(|index| names.get(index)).map_or(tr(DEFAULT_CAMERA), String::as_str);
+    combo(ui, tr("Preset"), shown, |ui| {
+        if ui.selectable_label(current.is_none(), tr(DEFAULT_CAMERA)).clicked() {
+            app.run("camera.select", json!({}));
+        }
+        for (index, name) in names.iter().enumerate() {
+            if ui.selectable_label(current == Some(index), name).clicked() {
+                app.run("camera.select", json!({"index": index}));
             }
-            for (index, name) in names.iter().enumerate() {
-                if ui.selectable_label(current == Some(index), name).clicked() {
-                    app.run("camera.select", json!({"index": index}));
-                }
-            }
-        });
-
-        // Back to the preset's own view, after orbiting away from it
-        let restore = ui.button(tr("Restore")).on_hover_text(tr("Return to the preset's view"));
-        if restore.clicked() {
-            let params = current.map_or_else(|| json!({}), |index| json!({"index": index}));
-            app.run("camera.select", params);
         }
     });
-
-    slider(ui, tr("Field of view (deg)"), &mut display.fov, 5.0..=120.0, 0);
+    let selected = camera_cmds::selected(&app.session);
+    let mut locked = selected.is_some_and(|i| app.session.doc.project.cameras[i].locked);
+    let changed = app.camera_glide.is_none() && camera_cmds::changed(&app.session);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(tr("Restore")).on_hover_text(tr("Return to the preset's view")).clicked() {
+            app.run("camera.restore", json!({}));
+        }
+        if selected.is_some() {
+            if ui.checkbox(&mut locked, tr("Lock camera")).on_hover_text(tr("Protect the saved view and its lens while still allowing navigation.")).changed() {
+                app.run("camera.options", json!({"locked": locked}));
+            }
+            if ui.add_enabled(!locked && changed, egui::Button::new(tr("Update camera"))).clicked() {
+                app.run("camera.update", json!({}));
+            }
+        }
+    });
+    if changed {
+        ui.label(tr("View changed"));
+    }
+    ui.add_enabled_ui(!locked, |ui| {
+        let mut fov = app.session.camera.fov;
+        if slider(ui, tr("Field of view (deg)"), &mut fov, 5.0..=150.0, 2).changed() {
+            app.run("camera.options", json!({"fov": fov}));
+        }
+        let height = camera_cmds::film_height(&app.session);
+        let mut focal = camera_cmds::focal_length(app.session.camera.fov, height);
+        let range = camera_cmds::focal_length(150.0, height)..=camera_cmds::focal_length(5.0, height);
+        ui.horizontal_wrapped(|ui| {
+            let caption = ui.label(tr("Focal length (mm)"));
+            let input = ui.add(egui::DragValue::new(&mut focal).speed(0.1).range(range).fixed_decimals(2)).labelled_by(caption.id);
+            if input.changed() {
+                app.run("camera.options", json!({"focalLength": focal}));
+            }
+        });
+    });
+    // The rest of the panel edits its own copy of the display settings
+    display.fov = app.session.doc.project.display.fov;
+    if let Some(camera) = selected.and_then(|i| app.session.doc.project.cameras.get(i)).filter(|c| c.aspect().is_some()) {
+        let mut opacity = camera.frame_opacity;
+        if slider(ui, tr("Outside frame opacity"), &mut opacity, 0.0..=1.0, 2).changed() {
+            app.run("camera.options", json!({"frameOpacity": opacity}));
+        }
+    }
     let mut ortho = app.session.camera.ortho;
     if ui.checkbox(&mut ortho, tr("Orthographic")).changed() {
         app.run("camera.set", json!({"ortho": ortho}));
@@ -199,7 +229,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings)
 /// The camera list: rename (edit the name), view or delete saved and imported cameras, save the
 /// current view.
 fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let current = texturecraft_engine::camera_cmds::current(&app.session);
+    let current = camera_cmds::selected(&app.session);
     let names: Vec<String> = app.session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
     let mut remove_index = None;
     for (index, name) in names.iter().enumerate() {

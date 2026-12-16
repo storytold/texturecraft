@@ -848,7 +848,12 @@ impl TextureCraftApp {
     /// any other command that moved the camera, or named where it should be, ends the glide, which
     /// would put the camera back or carry it on to the glide's old destination.
     pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
-        if matches!(id, "camera.perspective" | "camera.orthographic") {
+        if id == "camera.options" {
+            if let Some(glide) = &mut self.camera_glide && self.session.camera.fov != before.fov {
+                glide.from.fov = self.session.camera.fov;
+                glide.to.fov = self.session.camera.fov;
+            }
+        } else if matches!(id, "camera.perspective" | "camera.orthographic") {
             if let Some(glide) = &mut self.camera_glide {
                 glide.from.ortho = self.session.camera.ortho;
                 glide.to.ortho = self.session.camera.ortho;
@@ -1457,7 +1462,7 @@ impl TextureCraftApp {
 /// Whether command `id` puts the camera at a place it names (a view, a saved camera, explicit values or
 /// framing), so a glide toward an earlier destination must not go on even when the camera is already there
 fn sets_camera(id: &str) -> bool {
-    matches!(id, "camera.set" | "camera.orbit" | "camera.select" | "camera.next" | "camera.previous")
+    matches!(id, "camera.set" | "camera.orbit" | "camera.restore" | "camera.select" | "camera.next" | "camera.previous")
         || ["camera.view.", "camera.bookmark", "camera.snapRotate", "camera.rotation", "viewport.frame"].iter().any(|prefix| id.starts_with(prefix))
 }
 

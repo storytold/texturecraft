@@ -343,6 +343,50 @@ fn snap_rotate_and_next_camera_are_bindable_and_a_bound_key_runs_them() {
     assert!((camera.yaw - FRAC_PI_2).abs() < 1e-3, "one step to the right: {}", camera.yaw);
 }
 
+fn preset_panel() -> Harness<'static, TextureCraftApp> {
+    let mut h = harness();
+    h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Display);
+    h.state_mut().run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
+    h.state_mut().run("camera.add", json!({"name": "A long camera name that should never push Restore outside the panel"})).unwrap();
+    h.state_mut().run("display.set", json!({"fov": 60})).unwrap();
+    h.state_mut().run("camera.select", json!({"index": 0})).unwrap();
+    h.run_steps(30);
+    h.get_all_by_label("Camera settings").max_by(|a, b| a.rect().width().total_cmp(&b.rect().width())).unwrap().click();
+    h.run_steps(30);
+    h
+}
+
+#[test]
+fn preset_restore_returns_to_the_chosen_pose_after_an_orbit() {
+    let mut h = preset_panel();
+    let before = h.state().session.camera;
+    h.state_mut().run("camera.orbit", json!({"dx": 45})).unwrap();
+    h.run_steps(4);
+    assert_ne!(h.state().session.camera.yaw, before.yaw);
+    h.get_by_role_and_label(egui::Role::Button, "Restore").click();
+    h.run_steps(30);
+    assert!((h.state().session.camera.yaw - before.yaw).abs() < 0.0001);
+    assert_eq!(h.state().session.camera.fov, 20.0);
+    h.state_mut().run("camera.orbit", json!({"dx": 35})).unwrap();
+    h.run_steps(4);
+    h.get_by_label("View changed · Restore camera").click();
+    h.run_steps(5);
+    assert!((h.state().session.camera.yaw - before.yaw).abs() < 0.0001);
+}
+
+#[test]
+fn preset_lens_matches_the_view_and_restore_stays_inside_the_panel() {
+    let h = preset_panel();
+    let restore = h.get_by_role_and_label(egui::Role::Button, "Restore").rect();
+    let label = h.get_by_label("Field of view (deg)").rect();
+    assert!(restore.right() <= h.ctx.content_rect().right() && restore.left() >= label.left() - 1.0, "{restore:?} {label:?}");
+    let field = h.get_all_by_role(egui::Role::TextInput).find(|input| (input.rect().center().y - label.center().y).abs() < 5.0).unwrap();
+    assert_eq!(field.accesskit_node().value().unwrap().parse::<f32>().unwrap(), 20.0);
+    assert_eq!(h.state().session.doc.project.display.fov, 60.0);
+    assert!(h.query_by_label("Focal length (mm)").is_some());
+}
+
 #[test]
 fn next_and_previous_camera_commands_move_between_saved_cameras() {
     let mut h = harness();

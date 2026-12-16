@@ -234,6 +234,8 @@ pub(crate) fn camera_json(s: &Session) -> Value {
     let c = &s.camera;
     json!({
         "yaw": c.yaw.to_degrees(), "pitch": c.pitch.to_degrees(), "distance": c.distance, "fov": c.fov,
+        "focalLength": crate::camera_cmds::focal_length(c.fov, crate::camera_cmds::film_height(s)),
+        "frameAspect": c.frame_aspect,
         "target": c.target.to_array(), "eye": c.eye().to_array(), "ortho": c.ortho,
         "rotation": if c.free { "free" } else { "constrained" },
     })
@@ -251,6 +253,9 @@ fn camera_set(session: &mut Session, params: &Value) -> Result<Value> {
         return Err(bad("camera.set", "`target` must be an array of three finite numbers"));
     }
 
+    if f32p(params, "fov").is_some() && crate::camera_cmds::lens_locked(session) {
+        return Err(bad("camera.set", "unlock the camera before editing its lens"));
+    }
     let camera = &mut session.camera;
     match strp(params, "rotation") {
         Some("free") => camera.set_free(true),
@@ -280,6 +285,9 @@ fn camera_set(session: &mut Session, params: &Value) -> Result<Value> {
         camera.ortho = ortho;
     }
 
+    if f32p(params, "fov").is_some() {
+        crate::camera_cmds::edit_lens(session, session.camera.fov);
+    }
     session.revision = session.revision.wrapping_add(1);
     Ok(camera_json(session))
 }
@@ -319,6 +327,11 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
+    let preset_fov = f32p(p, "fov").filter(|_| crate::camera_cmds::selected(s).is_some());
+    if preset_fov.is_some() && crate::camera_cmds::lens_locked(s) {
+        return Err(bad("display.set", "unlock the camera before editing its lens"));
+    }
+    let default_fov = s.doc.project.display.fov;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
@@ -390,7 +403,11 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
-    if f32p(p, "fov").is_some() {
+    if let Some(fov) = preset_fov {
+        s.doc.project.display.fov = default_fov;
+        s.camera.fov = fov.clamp(5.0, 150.0);
+        crate::camera_cmds::edit_lens(s, s.camera.fov);
+    } else if f32p(p, "fov").is_some() {
         s.camera.fov = s.doc.project.display.fov;
     }
 

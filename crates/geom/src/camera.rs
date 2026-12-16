@@ -13,6 +13,9 @@ pub struct OrbitCamera {
     pub distance: f32,
     /// Vertical field of view, degrees.
     pub fov: f32,
+    /// Imported camera's film gate, fitted inside the viewport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_aspect: Option<f32>,
     /// Scene radius (sets the clip planes).
     pub scene_radius: f32,
     /// Orthographic projection instead of perspective.
@@ -36,6 +39,7 @@ impl Default for OrbitCamera {
             pitch: 0.12,
             distance: 5.0,
             fov: 40.0,
+            frame_aspect: None,
             scene_radius: 1.0,
             ortho: false,
             free: false,
@@ -110,11 +114,15 @@ impl OrbitCamera {
         let near = (self.distance - r * 4.0).max(r * 0.01).max(1e-4);
         let far = self.distance + r * 50.0;
         let aspect = if aspect.is_finite() && aspect > 1e-4 { aspect } else { 1.0 };
+        // Fit the whole film gate even when the viewport is narrower than the shot
+        let scale = self.frame_aspect.filter(|a| a.is_finite() && (0.01..=100.0).contains(a)).map_or(1.0, |a| (a / aspect).max(1.0));
+        let fov = self.fov.clamp(5.0, 150.0).to_radians();
         if self.ortho {
-            let h = self.distance * (self.fov.to_radians() * 0.5).tan();
+            let h = self.distance * (fov * 0.5).tan() * scale;
             Mat4::orthographic_rh(-h * aspect, h * aspect, -h, h, near.min(0.01), far)
         } else {
-            Mat4::perspective_rh(self.fov.clamp(5.0, 150.0).to_radians(), aspect, near, far)
+            let vertical = if scale > 1.0 { 2.0 * ((fov * 0.5).tan() * scale).atan() } else { fov };
+            Mat4::perspective_rh(vertical, aspect, near, far)
         }
     }
 
