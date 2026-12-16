@@ -63,14 +63,27 @@ file runs it; Copy mask to clipboard puts the same mask on the system clipboard 
 grayscale image (the whole tile atlas for a UV-tiled set).
 
 `file.exportTextures`, `export.plan`, the automation `textures.export` method and the MCP
-`textures_export` tool accept `tiles: [1001, 1003]` to select UV tiles by UDIM number.
-Omitting the list exports all tiles. An empty list skips all tiled outputs. Untiled sets are
-unaffected. The plan includes each file's `colorSpace` and the names of its PSD layers.
+`textures_export` tool accept `{"ts":{"sets":0,"tiles":[1001,1003]}}` to select UV tiles
+by UDIM number. Use a set index or `"all"` for `sets`. The engine also accepts a list of set
+indices. An empty tile list skips all tiled outputs. Untiled sets are unaffected. For all
+tiles, omit `ts` or use the ordinary set selector. The plan includes each file's `colorSpace`
+and the names of its PSD layers.
+
+Keep the selection inside `ts`. Older versions reject the object before writing files.
+They can silently ignore a separate `tiles` field and export every tile. If an older server
+rejects the request, use a newer server before retrying.
 
 Save settings in the Export textures window records the setup in the project. Save the
 project to keep it on disk. `export.settings {}` reads the saved setup, or null when absent.
 Passing the returned object as `settings` replaces the setup in one undo step. These settings
 initialize the window. An explicit export command continues to use its own parameters.
+The folder supplied by a project applies only to that project. If another client replaces
+the setup while the window is open, cancel and reopen the window to load its changes.
+
+Older versions discard the setup when saving. Keep a separate project copy or save the JSON
+object returned by `export.settings {}` before using an older writer. After reopening the
+project in a current version, pass that object back as `settings`, check the output folder
+and selected maps and tiles, and save the project.
 
 The same export commands accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.
 Each entry overrides that map's export settings. The `map` field is its index in the selected

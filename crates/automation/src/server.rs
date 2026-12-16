@@ -167,13 +167,14 @@ pub struct MeshExportParams {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ExportParams {
     /// Output folder relative to the write root (created if missing; `.` = the root).
     pub dir: String,
     /// Preset name from `command_run export.presets`, e.g. "glTF PBR Metal Roughness".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
-    /// Texture set index or "all" (default all).
+    /// Texture set index or "all" (default all). For a UV tile selection use {"sets": 0, "tiles": [1001, 1003]}.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ts: Option<Value>,
     /// File format override: png, jpg, tga, tif, exr, …
@@ -194,9 +195,6 @@ pub struct ExportParams {
     /// Output size in pixels (power of two).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u32>,
-    /// UDIM numbers to write for tiled sets (omitted for all, empty for none)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tiles: Option<Vec<u32>>,
     /// Settings for individual maps in the selected template.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maps: Option<Vec<ExportMapParams>>,

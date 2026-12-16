@@ -414,6 +414,9 @@ pub const SIZE_OF_LARGEST_SET: u32 = u32::MAX;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportUi {
     pub dir: String,
+    /// The user's output folder while a project supplies its own destination
+    #[serde(skip)]
+    pub app_dir: Option<String>,
     pub preset: String,
     /// File extension override ("" = the preset's formats).
     pub format: String,
@@ -455,7 +458,7 @@ pub struct ExportUi {
     /// The session's project id `owner` was taken in (None after a restart: the name decides).
     #[serde(skip)]
     pub owner_id: Option<u64>,
-    /// Project copies of templates missing from the local library or different from it
+    /// Read-only project copies, independent of changes to the local library
     #[serde(skip)]
     pub project_templates: std::collections::BTreeMap<String, texturecraft_engine::formats::ExportPreset>,
     /// Last setup applied to this window, so reopening keeps changes made in this session
@@ -511,10 +514,19 @@ pub struct ExportUi {
     pub console_hidden: bool,
 }
 
+/// Saving preferences must not promote a project-supplied path to the next project's destination.
+fn serialize_app_export<S: serde::Serializer>(export: &ExportUi, serializer: S) -> Result<S::Ok, S::Error> {
+    let Some(dir) = &export.app_dir else { return export.serialize(serializer) };
+    let mut defaults = export.clone();
+    defaults.dir.clone_from(dir);
+    defaults.serialize(serializer)
+}
+
 impl Default for ExportUi {
     fn default() -> Self {
         ExportUi {
             dir: default_export_dir(),
+            app_dir: None,
             preset: texturecraft_engine::formats::DEFAULT_PRESET.into(),
             format: String::new(),
             bit_depth: 0,
@@ -731,7 +743,7 @@ pub struct UiState {
     pub render: RenderUi,
     #[serde(default)]
     pub prefs: Prefs,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_app_export")]
     pub export: ExportUi,
     /// Recently opened or saved projects (desktop).
     #[serde(default)]

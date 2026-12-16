@@ -352,13 +352,25 @@ fn tiled_session() -> texturecraft_engine::Session {
 }
 
 #[test]
+fn malformed_tile_selections_never_write_a_full_export() {
+    let mut session = tiled_session();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("unscoped");
+    for mut params in [serde_json::json!({"tiles": [1001]}), serde_json::json!({"ts": {"sets": 0}}), serde_json::json!({"ts": {"tiles": [1001]}})] {
+        params["dir"] = serde_json::json!(dir);
+        assert!(texturecraft_engine::execute(&mut session, "file.exportTextures", &params).is_err());
+        assert!(!dir.exists());
+    }
+}
+
+#[test]
 fn export_tile_numbers_filter_both_the_plan_and_written_files() {
     use serde_json::json;
     use texturecraft_engine::execute;
 
     let mut session = tiled_session();
     let dir = folder("tiles");
-    let params = json!({"dir": dir, "ts": 0, "tiles": [1002], "size": 128});
+    let params = json!({"dir": dir, "ts": {"sets": 0, "tiles": [1002]}, "size": 128});
     let plan = execute(&mut session, "export.plan", &params).unwrap();
     let files = plan.as_array().unwrap();
     assert!(!files.is_empty());
@@ -370,9 +382,9 @@ fn export_tile_numbers_filter_both_the_plan_and_written_files() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 
-    assert_eq!(execute(&mut session, "export.plan", &json!({"tiles": []})).unwrap(), json!([]));
-    assert!(execute(&mut session, "export.plan", &json!({"tiles": [1001, -1]})).is_err());
-    let psd = execute(&mut session, "export.plan", &json!({"format": "psd", "tiles": [1001]})).unwrap();
+    assert_eq!(execute(&mut session, "export.plan", &json!({"ts": {"sets": "all", "tiles": []}})).unwrap(), json!([]));
+    assert!(execute(&mut session, "export.plan", &json!({"ts": {"sets": 0, "tiles": [1001, -1]}})).is_err());
+    let psd = execute(&mut session, "export.plan", &json!({"format": "psd", "ts": {"sets": [0], "tiles": [1001]}})).unwrap();
     assert_eq!(psd.as_array().unwrap().len(), 1);
     assert_eq!(psd[0]["tile"], 1001);
 }
@@ -383,7 +395,7 @@ fn tile_checks_drive_the_export_count_list_and_saved_selection() {
 
     let mut session = tiled_session();
     execute(&mut session, "textureSet.tile.resolution", &serde_json::json!({"tile": 1002, "resolution": 512})).unwrap();
-    let plan = execute(&mut session, "export.plan", &serde_json::json!({"tiles": [1001]})).unwrap();
+    let plan = execute(&mut session, "export.plan", &serde_json::json!({"ts": {"sets": 0, "tiles": [1001]}})).unwrap();
     let files = plan.as_array().unwrap();
     let mut h = harness_with_session(session);
     click(&mut h, "UV tiles menu");
@@ -408,6 +420,72 @@ fn tile_checks_drive_the_export_count_list_and_saved_selection() {
     assert!(reopened.query_by_label(&count).is_some());
     click(&mut reopened, "Include all");
     assert!(reopened.query_by_label(&format!("{} textures selected for export", files.len() * 2)).is_some());
+}
+
+#[test]
+fn a_project_supplied_folder_never_becomes_an_app_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness();
+    let preferred = dir.path().join("chosen").display().to_string();
+    h.state_mut().ui.export.dir = preferred.clone();
+    let mut project = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(&h.state().ui.export).unwrap();
+    settings["dir"] = serde_json::json!(dir.path());
+    project.doc.project.export_settings = Some(settings);
+    h.state_mut().session = project;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.dir, dir.path().display().to_string());
+    let preferences = serde_json::to_value(&h.state().ui).unwrap();
+
+    h.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
+    h.run_steps(4);
+
+    assert_eq!(h.state().ui.export.dir, preferred);
+    assert_eq!(preferences["export"]["dir"], preferred);
+}
+
+#[test]
+fn saving_an_open_window_preserves_newer_client_settings() {
+    let mut h = harness();
+    let mut newer = serde_json::to_value(&h.state().ui.export).unwrap();
+    newer["size"] = serde_json::json!(512);
+    texturecraft_engine::execute(&mut h.state_mut().session, "export.settings", &serde_json::json!({"settings": newer})).unwrap();
+    h.state_mut().ui.export.padding = "none".into();
+
+    click(&mut h, "Save settings");
+
+    assert_eq!(h.state().session.doc.project.export_settings.as_ref(), Some(&newer));
+    assert!(h.state().ui.windows.export);
+    click(&mut h, "Cancel");
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.size, 512);
+}
+
+#[test]
+fn a_matching_local_template_can_change_without_replacing_the_project_copy() {
+    let mut h = harness();
+    let mut preset = h.state().session.export_preset("Separate maps").unwrap();
+    preset.name = "Studio".into();
+    preset.maps.truncate(1);
+    preset.maps[0].format = texturecraft_engine::formats::FileFormat::Png;
+    preset.maps[0].file = "$textureSet_project".into();
+    h.state_mut().session.export_presets.list.push(preset.clone());
+    h.state_mut().ui.export.preset = preset.name.clone();
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+    let mut h = harness_with_library(texturecraft_engine::Session::from_project_bytes(&bytes).unwrap(), Some(preset.clone()));
+
+    let local = h.state_mut().session.export_presets.list.iter_mut().find(|p| p.name == preset.name).unwrap();
+    local.maps[0].file = "$textureSet_local".into();
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+
+    let set = &h.state().session.doc.project.texture_sets[0].name;
+    assert!(h.query_by_label(&format!("{set}_project.png")).is_some());
+    click(&mut h, "Save settings");
+    let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
+    assert_eq!(saved["templates"][saved["preset"].as_str().unwrap()], serde_json::json!(preset));
 }
 
 #[test]
@@ -538,7 +616,7 @@ fn a_partial_export_keeps_the_same_file_names_when_the_udim_suffix_is_truncated(
     template.maps[0].file = "a".repeat(200);
     let all = execute(&mut session, "export.plan", &json!({"preset": template})).unwrap();
     assert_eq!(all.as_array().unwrap().len(), 2);
-    let single = execute(&mut session, "export.plan", &json!({"preset": template, "tiles": [1002]})).unwrap();
+    let single = execute(&mut session, "export.plan", &json!({"preset": template, "ts": {"sets": 0, "tiles": [1002]}})).unwrap();
     assert_eq!(single.as_array().unwrap().len(), 1);
     assert_eq!(single[0]["file"], all[1]["file"]);
 }
