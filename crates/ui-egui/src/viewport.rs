@@ -8,12 +8,13 @@ use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::BakedMap;
-use texturecraft_engine::geom::glam::{Vec2, Vec3};
+use texturecraft_engine::geom::glam::{Mat3, Quat, Vec2, Vec3};
 use texturecraft_engine::{Session, Tool, ViewMode};
 use texturecraft_render::renderer::ViewportHeight;
 use texturecraft_render::{Frame, SetHighlight, Shade, ViewKind};
 
 use crate::TextureCraftApp;
+use crate::brush_cursor::{self, BrushCursor};
 use crate::decal_drop::DecalDrop;
 use crate::gpu::ViewCallback;
 use crate::i18n::{tr, trf};
@@ -1340,7 +1341,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         let (bounds_min, bounds_max) = app.viewport_mesh_bounds.get(&app.session.mesh);
         let radius = app.session.tool.brush.size * (bounds_max - bounds_min).length();
-        brush_cursor(app, ui, rect, hit.pos, hit.nrm, radius);
+        brush_cursor(app, ui, rect, hit.pos, hit.nrm, radius, None);
         symmetry_cursor = Some((hit.pos, hit.nrm));
         if app.session.tool.tool == Tool::Clone
             && let Some(source) = app.session.clone_source_point(Some(hit.uv))
@@ -2290,22 +2291,50 @@ fn cursor_outline(brush: &texturecraft_engine::paint::BrushSettings, scale: f32)
         .collect()
 }
 
-pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position: Vec3, normal: Vec3, radius: f32) {
+pub(crate) fn brush_cursor(
+    app: &TextureCraftApp,
+    ui: &Ui,
+    rect: Rect,
+    position: Vec3,
+    normal: Vec3,
+    radius: f32,
+    copy: Option<(Vec3, Mat3)>,
+) {
     let brush = &app.session.tool.brush;
+    let painter = ui.painter_at(rect);
+    let to_screen = |point: Vec3| project(app, rect, point);
+    let (source, map) = copy.unwrap_or((position, Mat3::IDENTITY));
+    match app.ui.prefs.brush_cursor {
+        BrushCursor::FullStamp => {
+            let camera = &app.session.camera;
+            let size = brush.world_stamp_radius(radius, camera, source, pen_pressure(ui));
+            let (normal, tangent) = brush.stamp_frame(normal, camera.forward(), None, false);
+            let tangent = map * (Quat::from_axis_angle(normal, brush.angle.to_radians()) * tangent);
+            let bitangent = (map * normal).cross(tangent);
+            brush_cursor::full_stamp(app, &painter, |x, y| to_screen(position + (tangent * x + bitangent * y) * size));
+            return;
+        }
+        BrushCursor::Crosshair => {
+            if let Some(center) = to_screen(position) {
+                brush_cursor::crosshair(&painter, center);
+            }
+            return;
+        }
+        BrushCursor::Outline => {}
+    }
 
-    // The stamp's frame as the stroke builds it: the camera's up direction seen along the surface
+    // Keep the outline's camera-up frame for the original cursor
+    let normal = if copy.is_some() { (map * normal).normalize_or_zero() } else { normal };
     let forward = app.session.camera.forward();
     let camera_up = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X).cross(forward);
     let up = (camera_up - normal * normal.dot(camera_up)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
     let tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
     let bitangent = normal.cross(tangent);
-    let to_screen = |point: Vec3| project(app, rect, point);
     let ring = |scale: f32| -> Vec<Pos2> {
         cursor_outline(brush, scale).into_iter().filter_map(|local| to_screen(position + (tangent * local.x + bitangent * local.y) * radius)).collect()
     };
     let outline = ring(1.0);
 
-    let painter = ui.painter_at(rect);
     painter.add(egui::Shape::line(outline.clone(), Stroke::new(2.5, Color32::from_black_alpha(140))));
     painter.add(egui::Shape::line(outline, Stroke::new(1.2, Color32::from_white_alpha(230))));
 
@@ -2515,7 +2544,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // Conversions between the view's points and the texture set's UV space
     let texture_set_index = app.session.ts();
     let set = app.session.doc.project.texture_sets.get(texture_set_index);
-    let [scale_x, scale_y] = texturecraft_render::uv_view_scale(size.x / size.y.max(1.0), app.ui.uv_zoom, set.map_or((1, 1), |texture_set| texture_set.size()));
+    let set_size = set.map_or((1, 1), |texture_set| texture_set.size());
+    let [scale_x, scale_y] = texturecraft_render::uv_view_scale(size.x / size.y.max(1.0), app.ui.uv_zoom, set_size);
     let view_map = crate::uv_view_map::UvViewMap { rect, scale: [scale_x, scale_y], pan: app.ui.uv_pan, rotation: app.ui.uv_rotation };
     let to_uv = |pointer: egui::Pos2| view_map.to_uv(pointer);
     #[cfg(not(target_arch = "wasm32"))]
@@ -2693,13 +2723,24 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !view_header_rect(rect).is_some_and(|header| header.expand(2.0).contains(cursor_center))
         && !crate::nav_buttons::covers(app, rect, crate::nav_buttons::NavView::Uv, cursor_center)
     {
-        // Match the pressure-scaled radius used by continue_stroke_uv
-        let radius_points =
-            (to_screen(app.session.tool.brush.uv_stamp_radius(pen_pressure(ui)), 0.0) - to_screen(0.0, 0.0)).length().max(BRUSH_CURSOR_MIN_RADIUS_POINTS);
         if pointer_in_view {
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         }
-        brush_cursor_2d(&painter, cursor_center, radius_points, &app.session.tool.brush);
+
+        let brush = &app.session.tool.brush;
+        let radius = brush.uv_stamp_radius(pen_pressure(ui));
+        let origin = view_map.to_screen(0.0, 0.0);
+        let across = view_map.to_screen(radius, 0.0) - origin;
+        match app.ui.prefs.brush_cursor {
+            BrushCursor::FullStamp => {
+                // The UV rasterizer uses the texture width for both axes of the stamp in texels
+                let up = view_map.to_screen(0.0, -radius * set_size.0 as f32 / set_size.1.max(1) as f32) - origin;
+                let (sin, cos) = brush.angle.to_radians().sin_cos();
+                brush_cursor::full_stamp(app, &painter, |x, y| Some(cursor_center + across * (x * cos - y * sin) + up * (x * sin + y * cos)));
+            }
+            BrushCursor::Outline => brush_cursor_2d(&painter, cursor_center, across.length().max(BRUSH_CURSOR_MIN_RADIUS_POINTS), brush),
+            BrushCursor::Crosshair => brush_cursor::crosshair(&painter, cursor_center),
+        }
     }
     brush_readout(app, ui, &response, adjusting);
     solo_notice(app, ui, rect);
@@ -3104,6 +3145,30 @@ mod tests {
 
         let star = BrushSettings { alpha: BrushAlpha::Star, ..square };
         assert!(cursor_outline(&star, 1.0).iter().all(|point| (point.length() - 1.0).abs() < 1e-3), "only the Round alpha has a roundness");
+    }
+
+    #[test]
+    fn the_3d_brush_uses_the_chosen_cursor() {
+        let ctx = egui::Context::default();
+        let session = texturecraft_engine::sample_session(128, 64).unwrap();
+        let mut app = TextureCraftApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), session);
+
+        for mode in BrushCursor::ALL {
+            app.ui.prefs.brush_cursor = mode;
+            let output = ctx.run_ui(Default::default(), |ui| {
+                let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+                let normal = Vec3::new(0.6, 0.0, 0.8);
+                brush_cursor(&app, ui, rect, app.session.camera.target, normal, 0.1, None);
+            });
+            let meshes = output.shapes.iter().any(|item| matches!(&item.shape, egui::Shape::Mesh(_)));
+            let outlines = output.shapes.iter().any(|item| matches!(&item.shape, egui::Shape::Path(_)));
+            let lines = output.shapes.iter().filter(|item| matches!(&item.shape, egui::Shape::LineSegment { .. })).count();
+            match mode {
+                BrushCursor::FullStamp => assert!(meshes && !outlines && lines == 0),
+                BrushCursor::Outline => assert!(!meshes && outlines),
+                BrushCursor::Crosshair => assert!(!meshes && !outlines && lines == 4),
+            }
+        }
     }
 
     #[test]

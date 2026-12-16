@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::{CloneFrom, StencilLook, ToolState};
+use crate::brush_dynamics::BrushDynamics;
+use crate::session::{CloneFrom, StencilLook, Tool, ToolState};
 use texturecraft_paint::BrushSettings;
 
 /// Brush, symmetry, stencil placement, smudge strength, clone mode and alignment and path switches. Left out
@@ -12,6 +13,9 @@ use texturecraft_paint::BrushSettings;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolSettings {
     pub brush: BrushSettings,
+    /// When set, the main brush stores the general values even if Smudge was active on save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    smudge_dynamics: Option<BrushDynamics>,
     pub stencil: StencilLook,
     pub smudge_strength: f32,
     pub clone_from: CloneFrom,
@@ -33,12 +37,30 @@ impl Default for ToolSettings {
 }
 
 impl ToolSettings {
+    /// Seed a first-launch brush without changing the defaults used by saved data and headless sessions.
+    pub fn initialize_first_launch(tool: &mut ToolState) {
+        let (active, inactive) = if tool.tool == Tool::Smudge {
+            (BrushDynamics::FIRST_LAUNCH_SMUDGE, BrushDynamics::FIRST_LAUNCH_GENERAL)
+        } else {
+            (BrushDynamics::FIRST_LAUNCH_GENERAL, BrushDynamics::FIRST_LAUNCH_SMUDGE)
+        };
+        active.apply(&mut tool.brush);
+        tool.inactive_brush_dynamics = Some(inactive);
+    }
+
     /// The settings `tool` has now.
     pub fn of(tool: &ToolState) -> ToolSettings {
         let mut brush = tool.brush.clone();
         brush.alpha_image = None;
+        let mut smudge_dynamics = tool.inactive_brush_dynamics;
+        if tool.tool == Tool::Smudge
+            && let Some(inactive) = &mut smudge_dynamics
+        {
+            inactive.swap_with(&mut brush);
+        }
         ToolSettings {
             brush,
+            smudge_dynamics,
             stencil: tool.stencil.as_ref().map_or(tool.stencil_look, |stencil| stencil.look()),
             smudge_strength: tool.smudge_strength,
             clone_from: tool.clone_from,
@@ -52,6 +74,16 @@ impl ToolSettings {
     pub fn apply(&self, tool: &mut ToolState) {
         let alpha_image = tool.brush.alpha_image.take();
         tool.brush = self.brush.clone().sanitized();
+        tool.inactive_brush_dynamics = self.smudge_dynamics.map(|dynamics| {
+            let mut brush = tool.brush.clone();
+            dynamics.apply(&mut brush);
+            BrushDynamics::of(&brush.sanitized())
+        });
+        if tool.tool == Tool::Smudge
+            && let Some(inactive) = &mut tool.inactive_brush_dynamics
+        {
+            inactive.swap_with(&mut tool.brush);
+        }
 
         // An image alpha names a resource of the project that was open; the library alpha is global
         tool.brush.alpha_image = alpha_image;

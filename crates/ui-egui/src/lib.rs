@@ -30,6 +30,7 @@ pub mod bake_presets;
 mod bake_report;
 mod bake_scene;
 pub mod baking_log;
+pub mod brush_cursor;
 mod brush_pictures;
 mod brush_sheet;
 mod brush_stroke_preview;
@@ -571,7 +572,7 @@ impl TextureCraftApp {
 
         // The first run speaks the OS (or browser) language
         let mut ui_store = ui_state_store::UiStateStore::new(ui_state_store::FILE.get().cloned());
-        let mut ui = start_ui(ui_store.load(cc.storage), &mut session);
+        let mut ui = ui_store.start(cc.storage, &mut session);
         ui.trim_recent();
 
         // No window opens by itself with no project (a saved layout may have left Export open)

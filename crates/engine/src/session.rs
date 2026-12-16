@@ -12,6 +12,7 @@ use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
 
+use crate::brush_dynamics::BrushDynamics;
 pub use crate::display_padding::DisplayPadding;
 use crate::fill_mode::FillMode;
 pub use crate::stencil_look::StencilLook;
@@ -380,6 +381,9 @@ impl StencilState {
 pub struct ToolState {
     pub tool: Tool,
     pub brush: BrushSettings,
+    /// The other brush's flow and spacing, when the app profile keeps Smudge separate.
+    #[serde(skip)]
+    pub(crate) inactive_brush_dynamics: Option<BrushDynamics>,
     /// Material painted per channel (linear values) and whether each channel is painted.
     pub values: BTreeMap<Channel, [f32; 3]>,
     pub enabled: BTreeSet<Channel>,
@@ -425,6 +429,27 @@ pub struct ToolState {
     pub path: crate::path_tool::PathState,
 }
 
+impl ToolState {
+    pub(crate) fn select_tool(&mut self, tool: Tool) {
+        if (self.tool == Tool::Smudge) != (tool == Tool::Smudge)
+            && let Some(inactive) = &mut self.inactive_brush_dynamics
+        {
+            inactive.swap_with(&mut self.brush);
+        }
+        self.tool = tool;
+    }
+
+    /// Defaults for the active brush's reset controls, following the profile it started with.
+    pub fn brush_defaults(&self) -> BrushSettings {
+        let mut brush = BrushSettings::default();
+        if self.inactive_brush_dynamics.is_some() {
+            let defaults = if self.tool == Tool::Smudge { BrushDynamics::FIRST_LAUNCH_SMUDGE } else { BrushDynamics::FIRST_LAUNCH_GENERAL };
+            defaults.apply(&mut brush);
+        }
+        brush
+    }
+}
+
 pub(crate) fn default_smudge_strength() -> f32 {
     0.5
 }
@@ -462,6 +487,7 @@ impl Default for ToolState {
         let mut t = ToolState {
             tool: Tool::Paint,
             brush: BrushSettings::default(),
+            inactive_brush_dynamics: None,
             values,
             enabled: [Channel::BaseColor, Channel::Metallic, Channel::Roughness, Channel::Height, Channel::Normal].into_iter().collect(),
             material: None,

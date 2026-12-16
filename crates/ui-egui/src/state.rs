@@ -168,6 +168,8 @@ pub struct Prefs {
     /// Viewport texture resolution: 0 full, 1 half, 2 quarter of each texture set's size (lighter
     /// on GPU memory and uploads for 4K and 8K sets; painting and export keep full resolution).
     pub viewport_texture: u8,
+    /// How the brush is drawn under the pointer in the painting views.
+    pub brush_cursor: crate::brush_cursor::BrushCursor,
     /// Prefer GPU layer compositing in the material viewport where available.
     pub gpu_compositing: bool,
     /// Megabytes of GPU memory cached layer inputs may hold (0: Auto, no limit until the GPU refuses an allocation).
@@ -247,6 +249,7 @@ impl Default for Prefs {
             recent_projects_limit: 10,
             language: crate::i18n::SYSTEM_LANGUAGE.into(),
             viewport_texture: 0,
+            brush_cursor: Default::default(),
             gpu_compositing: true,
             gpu_memory_budget_mb: 0,
             material_start_preview: true,

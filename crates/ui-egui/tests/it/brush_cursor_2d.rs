@@ -5,6 +5,7 @@ use egui_kittest::Harness;
 use serde_json::json;
 use texturecraft_engine::execute;
 use texturecraft_ui_egui::TextureCraftApp;
+use texturecraft_ui_egui::brush_cursor::BrushCursor;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
 
 fn harness() -> Harness<'static, TextureCraftApp> {
@@ -32,6 +33,41 @@ fn painting_in_the_2d_view_replaces_the_pointer_with_the_brush_outline() {
     harness.hover_at(egui::pos2(2.0, 2.0));
     harness.run_steps(3);
     assert_ne!(cursor(&harness), CursorIcon::None, "outside the view the pointer is back");
+}
+
+#[test]
+fn the_2d_view_draws_the_selected_cursor_only_in_the_painting_view() {
+    fn uses_texture(shape: &Shape, texture: egui::TextureId) -> bool {
+        match shape {
+            Shape::Mesh(mesh) => mesh.texture_id == texture,
+            Shape::Vec(shapes) => shapes.iter().any(|shape| uses_texture(shape, texture)),
+            _ => false,
+        }
+    }
+
+    let mut harness = harness();
+    let center = egui::pos2(800.0, 480.0);
+    harness.state_mut().ui.prefs.brush_cursor = BrushCursor::FullStamp;
+    harness.hover_at(center);
+    harness.run_steps(3);
+    let texture = harness.ctx.tex_manager().read().allocated().find_map(|(id, item)| (item.name == "brush_cursor_stamp").then_some(*id)).unwrap();
+    assert!(harness.output().shapes.iter().any(|item| uses_texture(&item.shape, texture)));
+    assert!(rings_at(&harness, center).is_empty());
+
+    harness.state_mut().ui.prefs.brush_cursor = BrushCursor::Crosshair;
+    harness.run_steps(3);
+    assert_eq!(cursor(&harness), CursorIcon::None);
+    let crosshair = |shape: &Shape| match shape {
+        Shape::LineSegment { points, .. } => (points[0] + (points[1] - points[0]) * 0.5).distance(center) < 0.5,
+        _ => false,
+    };
+    assert!(harness.output().shapes.iter().any(|item| crosshair(&item.shape)));
+    assert!(!harness.output().shapes.iter().any(|item| uses_texture(&item.shape, texture)));
+
+    harness.hover_at(egui::pos2(2.0, 2.0));
+    harness.run_steps(3);
+    assert_ne!(cursor(&harness), CursorIcon::None);
+    assert!(!harness.output().shapes.iter().any(|item| crosshair(&item.shape)));
 }
 
 #[test]

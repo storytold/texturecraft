@@ -6,7 +6,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 use texturecraft_engine::execute;
 use texturecraft_ui_egui::TextureCraftApp;
+use texturecraft_ui_egui::brush_cursor::BrushCursor;
+use texturecraft_ui_egui::ui_state_store::UiStateStore;
 
+use crate::memory_storage::MemoryStorage;
 use crate::{BAKE_RESOLUTION, FRAME_SECONDS, STARTUP_FRAMES, TEXTURE_RESOLUTION};
 
 /// Short enough that the tool's sections scroll
@@ -31,6 +34,26 @@ fn paint_harness(tool: &str) -> Harness<'static, TextureCraftApp> {
 /// egui reports a tab's selection as its toggled state
 fn tab_selected(harness: &Harness<'_, TextureCraftApp>, tab: &str) -> bool {
     harness.get_by_role_and_label(Role::Tab, tab).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn the_brush_cursor_choice_works_from_the_keyboard_and_survives_restart() {
+    let mut harness = paint_harness("paint");
+    harness.get_by_role_and_label(Role::ComboBox, "Outline").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+    assert!(harness.query_by_role_and_label(Role::ListBoxOption, "Crosshair").is_some());
+    harness.get_by_role_and_label(Role::ListBoxOption, "Full Stamp").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+    assert!(harness.get_by_role_and_label(Role::ComboBox, "Full Stamp").is_focused());
+
+    let mut storage = MemoryStorage::default();
+    UiStateStore::new(None).save(&harness.state().ui, &mut storage);
+    let reloaded = UiStateStore::new(None).load(Some(&storage)).unwrap();
+    assert_eq!(reloaded.prefs.brush_cursor, BrushCursor::FullStamp);
 }
 
 #[test]

@@ -9,6 +9,7 @@ use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::{Alignment, BrushSettings, StampBlending};
 
 use crate::TextureCraftApp;
+use crate::brush_cursor::BrushCursor;
 use crate::brush_pictures::{alignment_picture, dial_ring, jitter_image, stamp_image};
 use crate::brush_stroke_preview::BrushStrokePreview;
 use crate::fill_pictures::backface_picture;
@@ -56,17 +57,20 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
         brush_presets_popover(app, sheet.ui, menu);
     }
 
+    let cursor = app.ui.prefs.brush_cursor;
+    if let (Some(picked), _) = sheet.dropdown(tr("Brush cursor"), cursor, &BrushCursor::ALL, |choice| tr(choice.label()).to_owned(), None) {
+        app.ui.prefs.brush_cursor = picked;
+    }
+
     let tokens = Tokens::get(sheet.ui.ctx());
     let image = app.session.tool.brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name)).cloned();
+    let defaults = app.session.tool.brush_defaults();
     let brush = &mut app.session.tool.brush;
-    let defaults = BrushSettings::default();
 
     // Each band's reset puts back only the fields it shows
     let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.min_size, settings.spacing);
     let band = sheet.band(tr("Size"), true, Some(size_fields(brush) != size_fields(&defaults)), None);
-    if band.reset {
-        (brush.size, brush.size_pressure, brush.min_size, brush.spacing) = size_fields(&defaults);
-    }
+    let reset_size = band.reset;
     if band.open {
         // Every row keeps the pen button's slot, so the three values line up
         let mut size_percent = brush.size / MAX_BRUSH_SIZE * 100.0;
@@ -157,6 +161,18 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     }
 
     *brush = brush.sanitized();
+    if reset_size {
+        // Apply the reset after any slider finishes a typed edit in this frame
+        app.run(
+            "tool.brush",
+            json!({
+                "size": defaults.size / MAX_BRUSH_SIZE * 100.0,
+                "sizePressure": defaults.size_pressure,
+                "minSize": defaults.min_size * 100.0,
+                "spacing": defaults.spacing * 100.0,
+            }),
+        );
+    }
     if let Some(stamp_blending) = stamp_blending {
         app.run("tool.brush", json!({"stampBlending": stamp_blending}));
     }

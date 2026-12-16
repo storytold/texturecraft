@@ -133,7 +133,7 @@ pub(crate) fn set_tool(session: &mut Session, tool: Tool) -> Result<Value> {
 
     // A box fill under way keeps what it filled as one undo step
     session.end_polygon_fill_box();
-    session.tool.tool = tool;
+    session.tool.select_tool(tool);
     session.revision = session.revision.wrapping_add(1);
     Ok(json!({ "tool": tool.id() }))
 }

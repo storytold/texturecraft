@@ -504,6 +504,7 @@ when native memory readings are unavailable. A number sets an explicit cap in Mi
 `rotation_speed` (default 2), `zoom_speed` and `wheel_speed` (default 1,
 each from 0.1 to 10) with `zoom_inverse` and `wheel_inverse`, `zoom_axis` (`"vertical"` by default
 or `"horizontal"`, for the 3D view's zoom drag and the Zoom navigation button in both views),
+`brush_cursor` (`"outline"` by default, `"fullStamp"` or `"crosshair"` in both painting views),
 `gpu_raytracing` (false keeps bake rays on the CPU), `show_world_axes` (the 3D view's X, Y and Z
 corner, default true) and `libraries`
 (the folders the shelf scans for saved smart materials and masks). `live_preview_baking` enables
