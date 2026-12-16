@@ -682,6 +682,8 @@ struct Fx {
     /// G-buffer: scattering diffuse light, view depth (see `fs_gbuf`), and its depth buffer.
     gbuf: wgpu::TextureView,
     gbuf_depth: wgpu::TextureView,
+    /// Binary destination coverage, allocated only when scattering and geometry stripes overlap.
+    stripe_mask: Option<wgpu::TextureView>,
     /// The horizontal subsurface pass, then the depth of field result.
     a: wgpu::TextureView,
     /// The scene with the subsurface blur.
@@ -793,6 +795,7 @@ pub struct Renderer {
     bloom_pipelines: [wgpu::RenderPipeline; 3],
     /// The G-buffer of the scene effects (`fs_gbuf`).
     gbuf_pipeline: wgpu::RenderPipeline,
+    stripe_gbuf_pipeline: Option<wgpu::RenderPipeline>,
     /// Subsurface blur (horizontal, vertical), depth of field gather and composite (fx.wgsl).
     sss_pipelines: [wgpu::RenderPipeline; 2],
     dof_gather_pipeline: wgpu::RenderPipeline,
@@ -1010,6 +1013,20 @@ fn set_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler
 /// The color output of a pipeline: fragment entry point, format, blending. `fs_wire*` entry
 /// points draw line lists.
 type ColorOut<'a> = (&'a str, wgpu::TextureFormat, Option<wgpu::BlendState>);
+
+const MESH_VERTEX_LAYOUT: [Option<wgpu::VertexBufferLayout<'static>>; 1] = [Some(wgpu::VertexBufferLayout {
+    array_stride: std::mem::size_of::<Vertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2],
+})];
+
+const MESH_SHADER: &str = concat!(
+    include_str!("shaders/displace.wgsl"),
+    include_str!("shaders/viewport_height.wgsl"),
+    include_str!("shaders/mesh.wgsl"),
+    "\n",
+    include_str!("shaders/bake_view.wgsl")
+);
 
 const ADD: wgpu::BlendComponent =
     wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
@@ -1238,16 +1255,7 @@ impl Renderer {
         let shader = |label: &str, source: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) })
         };
-        let module = shader(
-            "tc_mesh",
-            concat!(
-                include_str!("shaders/displace.wgsl"),
-                include_str!("shaders/viewport_height.wgsl"),
-                include_str!("shaders/mesh.wgsl"),
-                "\n",
-                include_str!("shaders/bake_view.wgsl")
-            ),
-        );
+        let module = shader("tc_mesh", MESH_SHADER);
         let util_module = shader("tc_util", include_str!("shaders/util.wgsl"));
         let post_module = shader("tc_post", concat!(include_str!("shaders/util.wgsl"), include_str!("shaders/post.wgsl"), include_str!("shaders/fx.wgsl")));
         let shadow_module = shader(
@@ -1310,11 +1318,7 @@ impl Renderer {
         let effect_layout = pipeline_layout("tc_fx", &[Some(&effect_bind_group_layout)]);
         let shadow_layout = pipeline_layout("tc_shadow", &[Some(&shadow_bind_group_layout), Some(&set_bind_group_layout)]);
 
-        let vertex_layout = [Some(wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2],
-        })];
+        let vertex_layout = MESH_VERTEX_LAYOUT;
 
         // RGBA8 fallback clips bright highlights and dark gradients
         let hdr_format = if hdr_renderable(device) { HDR_FORMAT } else { COLOR_FORMAT };
@@ -1581,6 +1585,7 @@ impl Renderer {
             post_pipeline,
             bloom_pipelines,
             gbuf_pipeline: gbuffer_pipeline,
+            stripe_gbuf_pipeline: None,
             sss_pipelines,
             dof_gather_pipeline,
             dof_pipeline,
@@ -3719,11 +3724,46 @@ impl Renderer {
         Fx {
             gbuf: full("tc_gbuf"),
             gbuf_depth: target_view(device, "tc_gbuf_depth", size, DEPTH_FORMAT, 1),
+            stripe_mask: None,
             a: full("tc_fx_a"),
             b: full("tc_fx_b"),
             half: target_view(device, "tc_dof_half", half_size, self.hdr_format, 1),
             near: target_view(device, "tc_dof_near", half_size, self.hdr_format, 1),
         }
+    }
+
+    fn create_stripe_gbuf_pipeline(&self, device: &wgpu::Device) -> wgpu::RenderPipeline {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tc_mesh"),
+            source: wgpu::ShaderSource::Wgsl(MESH_SHADER.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tc_mesh"),
+            bind_group_layouts: &[Some(&self.globals_bgl), Some(&self.set_bgl), Some(&self.refr_bgl)],
+            immediate_size: 0,
+        });
+        let target = |format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL });
+        device.cached_render_pipeline(wgpu::RenderPipelineDescriptor {
+            label: Some("tc_gbuf_stripe"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_mesh"),
+                buffers: &MESH_VERTEX_LAYOUT,
+                compilation_options: Default::default(),
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state(true, wgpu::CompareFunction::Less)),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_gbuf_stripe"),
+                targets: &[target(self.hdr_format), target(wgpu::TextureFormat::R8Unorm)],
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 
     fn targets(&mut self, device: &wgpu::Device, id: u64, size: [u32; 2], bloom: bool, fx: bool, refraction: bool) -> Option<&mut ViewTargets> {
@@ -4012,6 +4052,14 @@ impl Renderer {
         let dof = s.dof.filter(|_| scene_fx);
         let sss = s.sss_blur.filter(|m| scene_fx && m.iter().any(|v| *v > 0.0));
         let fx_on = dof.is_some() || sss.is_some();
+        let stripe_sss = sss.is_some()
+            && frame
+                .geometry_mask
+                .as_ref()
+                .is_some_and(|mask| !mask.excluded_parts.is_empty() && frame.visible.get(mask.texture_set).copied().unwrap_or(true));
+        if stripe_sss && self.stripe_gbuf_pipeline.is_none() {
+            self.stripe_gbuf_pipeline = Some(self.create_stripe_gbuf_pipeline(device));
+        }
         let refraction = s.refraction && !data && frame.kind == ViewKind::Scene && self.mesh.is_some();
         let cam = &frame.camera;
         let half_h = (cam.fov.clamp(5.0, 150.0).to_radians() * 0.5).tan();
@@ -4072,11 +4120,19 @@ impl Renderer {
             b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), BLOOM_THRESHOLD],
             c: dof_c,
             d: sss_d,
-            e: [flag(cam.ortho), sample as f32, raw.set_hover[3], 0.0],
+            e: [flag(cam.ortho), sample as f32, raw.set_hover[3], if stripe_sss { raw.geometry_mask[3] } else { 0.0 }],
             back_top: [s.background[0][0], s.background[0][1], s.background[0][2], 0.0],
             back_bottom: [s.background[1][0], s.background[1][1], s.background[1][2], 0.0],
         };
         let Some(v) = self.targets(device, frame.view_id, frame.size, bloom, fx_on, refraction) else { return ViewDraw::Unavailable };
+        let size = v.size;
+        if let Some(f) = v.fx.as_mut() {
+            if stripe_sss {
+                f.stripe_mask.get_or_insert_with(|| target_view(device, "tc_gbuf_stripe", size, wgpu::TextureFormat::R8Unorm, 1));
+            } else {
+                f.stripe_mask = None;
+            }
+        }
 
         queue.write_buffer(&v.globals, 0, bytemuck::bytes_of(&raw));
         queue.write_buffer(&v.post_buf, 0, bytemuck::bytes_of(&post));
@@ -4132,14 +4188,17 @@ impl Renderer {
     /// The scene effects' G-buffer: the mesh again, single-sampled, into `f.gbuf`.
     fn gbuf_pass(&self, encoder: &mut wgpu::CommandEncoder, f: &Fx, globals_bg: &wgpu::BindGroup, frame: &Frame) {
         let Some(m) = &self.mesh else { return };
+        let attachment = |view| wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations { load: CLEAR, store: wgpu::StoreOp::Store },
+        };
+        let stripe = f.stripe_mask.as_ref().zip(self.stripe_gbuf_pipeline.as_ref());
+        let attachments = [Some(attachment(&f.gbuf)), stripe.map(|(mask, _)| attachment(mask))];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tc_gbuf"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &f.gbuf,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations { load: CLEAR, store: wgpu::StoreOp::Store },
-            })],
+            color_attachments: &attachments[..1 + usize::from(stripe.is_some())],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &f.gbuf_depth,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
@@ -4149,18 +4208,21 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.gbuf_pipeline);
+        pass.set_pipeline(stripe.map_or(&self.gbuf_pipeline, |(_, pipeline)| pipeline));
         pass.set_bind_group(0, globals_bg, &[]);
         pass.set_bind_group(2, &self.refr_black, &[]);
         let geo = self.geometry(m, frame);
         pass.set_vertex_buffer(0, geo.vb.slice(..));
         pass.set_index_buffer(geo.ib.slice(..), wgpu::IndexFormat::Uint32);
 
-        // Instance index 1 lets the G-buffer mark the hovered set for the scattering composite
+        // The scattering composite needs hover and stripe coverage at the receiving surface
         let hover_set = frame.shade.set_hover.filter(|_| frame.kind == ViewKind::Scene).map(|hover| hover.set);
-        for (_, range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None) {
+        for (draw, range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None) {
             pass.set_bind_group(1, &set.bind_group, &[]);
-            let first_instance = u32::from(hover_set == Some(texture_set));
+            let mut first_instance = u32::from(hover_set == Some(texture_set));
+            if stripe.is_some() {
+                first_instance |= geometry_mask_draw_flag(frame, draw, texture_set);
+            }
             pass.draw_indexed(range, 0, first_instance..first_instance + 1);
         }
     }
@@ -4194,7 +4256,8 @@ impl Renderer {
         if sss {
             let [h, vert] = &self.sss_pipelines;
             fullscreen(encoder, "tc_sss_h", &f.a, CLEAR, h, &bg(&f.gbuf, &[]));
-            fullscreen(encoder, "tc_sss_v", &f.b, CLEAR, vert, &bg(&f.a, &[&v.hdr]));
+            let stripe_mask = f.stripe_mask.as_ref().unwrap_or(&self.black);
+            fullscreen(encoder, "tc_sss_v", &f.b, CLEAR, vert, &bg(&f.a, &[&v.hdr, stripe_mask]));
             scene = &f.b;
         }
         if dof {
@@ -4308,10 +4371,8 @@ impl Renderer {
                 // Surface draw order is the mesh's submesh order, including on the displaced copy
                 // The instance index carries surface shader flags or offsets the highlight lines
                 let mut first_instance = u32::from(hover_set == Some(texture_set));
-                if pass_index == 0
-                    && frame.geometry_mask.as_ref().is_some_and(|mask| mask.texture_set == texture_set && mask.excluded_parts.binary_search(&draw).is_ok())
-                {
-                    first_instance |= GEOMETRY_MASK_STRIPE_INSTANCE;
+                if pass_index == 0 {
+                    first_instance |= geometry_mask_draw_flag(frame, draw, texture_set);
                 }
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, first_instance..first_instance + instances);
@@ -4434,6 +4495,14 @@ impl Renderer {
     /// Forget a view's targets (e.g. a closed panel).
     pub fn drop_view(&mut self, id: u64) {
         self.views.remove(&id);
+    }
+}
+
+fn geometry_mask_draw_flag(frame: &Frame, draw: usize, texture_set: usize) -> u32 {
+    if frame.geometry_mask.as_ref().is_some_and(|mask| mask.texture_set == texture_set && mask.excluded_parts.binary_search(&draw).is_ok()) {
+        GEOMETRY_MASK_STRIPE_INSTANCE
+    } else {
+        0
     }
 }
 

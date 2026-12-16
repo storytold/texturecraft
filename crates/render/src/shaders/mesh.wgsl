@@ -381,16 +381,23 @@ const STRIPE_PERIOD_PX: f32 = 12.0;
 const STRIPE_DARK_FRACTION: f32 = 0.125;
 const STRIPE_TINT_FRACTION: f32 = 0.45;
 
-fn geometry_mask_stripes(color: vec4<f32>, i: VOut) -> vec4<f32> {
+fn geometry_mask_stripe_phase(i: VOut) -> f32 {
     if ((i.flags & GEOMETRY_MASK_STRIPE_INSTANCE) == 0u) {
-        return color;
+        return 1.0; // Outside the stripe pattern
     }
 
     // Use viewport pixels so zooming and changing UV tile resolution keep the same stripe width
-    let phase = fract((i.clip.x + i.clip.y) / STRIPE_PERIOD_PX);
+    return fract((i.clip.x + i.clip.y) / STRIPE_PERIOD_PX);
+}
+
+fn geometry_mask_stripes(color: vec4<f32>, i: VOut) -> vec4<f32> {
+    let phase = geometry_mask_stripe_phase(i);
+    if (phase >= STRIPE_TINT_FRACTION) {
+        return color;
+    }
+
     let stripe = select(g.geometry_mask.rgb, vec3<f32>(0.0), phase < STRIPE_DARK_FRACTION);
-    let opacity = select(0.0, g.geometry_mask.a, phase < STRIPE_TINT_FRACTION);
-    return vec4<f32>(mix(color.rgb, stripe * color.a, opacity), color.a);
+    return vec4<f32>(mix(color.rgb, stripe * color.a, g.geometry_mask.a), color.a);
 }
 
 @fragment
@@ -418,8 +425,7 @@ fn fs_opaque(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 // G-buffer RGB holds scattering light and alpha holds view depth
 // Zero depth marks the background
 // Negative depth marks the hovered set when subsurface blur is active
-@fragment
-fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn gbuf_light_and_depth(i: VOut, front: bool) -> vec4<f32> {
     var z = max(dot(i.wpos - g.eye.xyz, g.fwd.xyz), 1e-4);
     var sss = vec3<f32>(0.0);
 
@@ -433,6 +439,22 @@ fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     }
 
     return vec4<f32>(sss, z);
+}
+
+@fragment
+fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return gbuf_light_and_depth(i, front);
+}
+
+struct StripeGbuf {
+    @location(0) light_and_depth: vec4<f32>,
+    @location(1) stripe: f32,
+};
+
+@fragment
+fn fs_gbuf_stripe(i: VOut, @builtin(front_facing) front: bool) -> StripeGbuf {
+    let coverage = select(0.0, 1.0, geometry_mask_stripe_phase(i) < STRIPE_TINT_FRACTION);
+    return StripeGbuf(gbuf_light_and_depth(i, front), coverage);
 }
 
 // Roughness floors keep specular lobes finite

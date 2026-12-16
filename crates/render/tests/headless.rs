@@ -1551,6 +1551,52 @@ fn the_hover_tint_covers_the_blurred_scattering_light_too() {
     assert!(worst_delta <= 1.0, "hovering set 0 changes the neighbouring set by up to {worst_delta} luma across {checked} pixels");
 }
 
+#[test]
+fn geometry_mask_stripes_attenuate_restored_scattering_light() {
+    let Some((mut h, frame)) = Headless::for_required_tests().map(setup_scene) else { return };
+    let flat = shaded(&frame, |s| s.view_mode = 1);
+    let covered = [mesh_mask(&mut h, &flat, &[0]), mesh_mask(&mut h, &flat, &[1])];
+    fill(&mut h, &[0, 1], DisplayKind::BaseColor, &[180, 180, 180, 255]);
+    fill(&mut h, &[0, 1], DisplayKind::Emissive, &[0, 0, 0, 255]);
+    let lit = shaded(&frame, |s| s.light = LIGHT);
+    let stripe = GeometryMaskOverlay { texture_set: 0, excluded_parts: vec![0], color: [0.0; 3] };
+    let masked = Frame { geometry_mask: Some(stripe), ..lit.clone() };
+    // A subpixel blur restores the original diffuse scattering at each pixel without spreading it.
+    let narrow = |frame: &Frame| shaded(frame, |s| s.sss_blur = Some([1e-7; 3]));
+
+    let plain = render(&mut h, &lit, "stripe_sss_plain");
+    let expected = render(&mut h, &masked, "stripe_sss_direct");
+    let restored = render(&mut h, &narrow(&masked), "stripe_sss_restored");
+    let cleared = render(&mut h, &narrow(&lit), "stripe_sss_cleared");
+
+    let width = frame.size[0];
+    let mut stripes = 0;
+    let mut gaps = 0;
+    let mut neighbours = 0;
+    for y in 1..frame.size[1] - 1 {
+        for x in 1..width - 1 {
+            // Single-sample depth and MSAA coverage can differ at the silhouette.
+            let interior = |set: usize| (y - 1..=y + 1).all(|y| (x - 1..=x + 1).all(|x| covered[set][(y * width + x) as usize]));
+            let plain = plain.luma(x, y);
+            let direct = expected.luma(x, y);
+            if interior(0) && plain > 35.0 && plain - direct > 12.0 {
+                stripes += 1;
+            } else if interior(0) && plain > 35.0 && (plain - direct).abs() <= 1.0 {
+                gaps += 1;
+            } else if interior(1) {
+                assert!((plain - direct).abs() <= 1.0, "the stripe changes the unmasked set at ({x}, {y})");
+                neighbours += 1;
+            } else {
+                continue;
+            }
+            assert!((restored.luma(x, y) - direct).abs() <= 2.0, "scattering changes stripe coverage at ({x}, {y})");
+            assert!((cleared.luma(x, y) - plain).abs() <= 2.0, "clearing the stripe changes the unmasked view at ({x}, {y})");
+        }
+    }
+
+    assert!(stripes > 0 && gaps > 0 && neighbours > 0, "the frame covers stripes, gaps and the unmasked set");
+}
+
 /// An environment that is bright only around `dir` (world space, rotation 0).
 fn spot_environment(dir: texturecraft_geom::glam::Vec3) -> ImageRes {
     let (w, hh) = (256u32, 128u32);
