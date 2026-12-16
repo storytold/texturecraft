@@ -592,7 +592,9 @@ fn neighbourhood_stages(effects: &[Effect], res: u32, channel: Option<Channel>, 
                 let offset = [(-dx * reach).round() as i32, (-dy * reach).round() as i32];
                 Some((index, texels(size * Filter::HALO_REACH), Op::Shadow { offset }))
             }
-            EffectKind::Filter(Filter::GradientMap { input, debug: false, .. }) if input.blur > 0.0 => Some((index, texels(input.blur), Op::PreBlur)),
+            EffectKind::Filter(Filter::GradientMap { colors, input, debug: false, .. }) if !colors.is_empty() && input.blur > 0.0 => {
+                Some((index, texels(input.blur), Op::PreBlur))
+            }
             EffectKind::Filter(Filter::SlopeBlur { radius, scale, seed, divider }) if *radius > 0.0 => {
                 Some((index, texels(divided(*radius, *divider)), Op::Slope { scale: *scale, seed: *seed }))
             }
@@ -4230,8 +4232,9 @@ impl<'a, 'b> Texel<'a, 'b> {
                 EffectKind::Filter(Filter::InvertOff) => {}
                 EffectKind::Filter(_) if effect.blend == BlendMode::Disable => {}
                 EffectKind::Filter(filter @ Filter::GradientMap { debug: true, .. }) => {
-                    let ramp = effect.ramp_at(filter, self.coords().uv.x.rem_euclid(1.0)).map_or(value, lum);
-                    value += (blend1(effect.blend, value, ramp) - value) * opacity;
+                    if let Some(color) = effect.ramp_at(filter, self.coords().uv.x.rem_euclid(1.0)) {
+                        value += (blend1(effect.blend, value, lum(color)) - value) * opacity;
+                    }
                 }
                 EffectKind::Filter(Filter::GrayscaleConversion(conversion)) => {
                     let read = match &effect.input {
@@ -7201,6 +7204,38 @@ mod tests {
                         assert!((out.value(Channel::Roughness, 32, 32)[0] - 0.25 * filtered).abs() < 2e-4);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_blending_requires_a_sample_even_after_blur_or_in_mask_debug_view() {
+        for mask in [false, true] {
+            for colors in [Vec::new(), vec![[0.25; 3]]] {
+                let mut gradient = Filter::even_gradient(colors.clone());
+                if let Filter::GradientMap { input, debug, .. } = &mut gradient {
+                    input.blur = 8.0;
+                    *debug = mask;
+                }
+
+                let mut f = fixture();
+                fill_layer(&mut f.project, [0.0; 3], 0.0);
+                let id = fill_layer(&mut f.project, if mask { [1.0; 3] } else { [0.25; 3] }, 0.25);
+                let mut effect = Effect::new(f.project.alloc_id(), EffectKind::Filter(gradient));
+                effect.blend = BlendMode::Multiply;
+                if mask {
+                    let mut stack = Mask::new(MaskBackground::Black);
+                    let source = EffectKind::Fill { source: Source::Uniform([0.25; 3]), projection: Projection::default(), sampling: Default::default() };
+                    stack.effects.push(Effect::new(f.project.alloc_id(), source));
+                    stack.effects.push(effect);
+                    f.project.layer_mut(id).unwrap().mask = Some(stack);
+                } else {
+                    f.project.layer_mut(id).unwrap().content_effects.push(effect);
+                }
+
+                let actual = run(&f, None).value(Channel::BaseColor, 32, 32);
+                let expected = if colors.is_empty() { 0.25 } else { 0.25 * 0.25 };
+                assert!(close(actual, [expected; 3]), "mask={mask}, {colors:?}: {actual:?} expected {expected}");
             }
         }
     }

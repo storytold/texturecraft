@@ -1037,6 +1037,9 @@ fn point_effect(effect: &Effect, inputs: &mut ProceduralInputs) -> Option<Operat
                 (32, *shadows)
             }
 
+            // Neither the plain nor the package gradient has a sample to blend without stops
+            GradientMap { colors, .. } if colors.is_empty() => (NOOP_EFFECT_OPCODE, [0.0; 3]),
+
             // An evenly spaced linear ramp read from the plain gray
             GradientMap { colors, positions, quantity: None, input, linear: true, debug: false } if positions.is_empty() && input.is_unchanged() => {
                 op.procedural[1..3].copy_from_slice(&inputs.pack_rgb(colors)?);
@@ -2132,9 +2135,14 @@ mod procedural_tests {
 
         // Disable bypasses filters in both places. Levels ignores the mode.
         let cases = kinds.flat_map(|kind| [(kind.clone(), BlendMode::Replace, BlendMode::Multiply), (kind, BlendMode::Disable, BlendMode::Disable)]);
-        for (filter, content_mode, mask_mode) in
-            cases.chain([BlendMode::Multiply, BlendMode::Screen].map(|mode| (EffectKind::Filter(Filter::Invert), mode, mode)))
-        {
+        let invert = [BlendMode::Multiply, BlendMode::Screen].map(|mode| (EffectKind::Filter(Filter::Invert), mode, mode));
+        let mut blurred = Filter::even_gradient(Vec::new());
+        if let Filter::GradientMap { input, .. } = &mut blurred {
+            input.blur = 8.0;
+        }
+        let gradients = [Filter::even_gradient(Vec::new()), blurred, Filter::even_gradient(vec![[0.41; 3]])]
+            .map(|gradient| (EffectKind::Filter(gradient), BlendMode::Multiply, BlendMode::Multiply));
+        for (filter, content_mode, mask_mode) in cases.chain(invert).chain(gradients) {
             let mut project = Project::new("Point filters", "builtin:plane");
             project.texture_sets.push(TextureSet::new("Plane", 0, SIZE));
             let owner = project.alloc_id();
