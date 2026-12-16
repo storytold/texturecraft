@@ -453,8 +453,11 @@ mod tests {
         let before = channels(&harness);
         let history = harness.state().session.history_labels();
         open(&mut harness);
-        click(&mut harness, egui::Role::Button, "All channels in User");
-        assert!(checked(&harness, Channel::User0) && checked(&harness, Channel::User31));
+        let all = harness.get_by_role_and_label(egui::Role::Button, "All channels in User").rect();
+        click_at(&mut harness, all.center());
+        let (action, draft) = crate::channel_manager::ChannelManager::user_all_readback(&harness.ctx);
+        let shown = [Channel::User0, Channel::User31].map(|channel| checked(&harness, channel));
+        assert_eq!(shown, [true, true], "pointer target {all:?}, button rect/hit rect/clicked {action:?}, draft ticks {draft:?}");
         click(&mut harness, egui::Role::Button, "None in User");
         assert!(!checked(&harness, Channel::User0) && !checked(&harness, Channel::User31));
         click(&mut harness, egui::Role::Button, "All channels in User");

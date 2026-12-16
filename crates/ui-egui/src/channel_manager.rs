@@ -64,6 +64,18 @@ impl ChannelManager {
         egui::Id::unique("channel_manager")
     }
 
+    #[cfg(test)]
+    pub(crate) fn user_all_readback(ctx: &egui::Context) -> (Option<(Rect, Rect, bool)>, Option<[bool; 2]>) {
+        ctx.data(|data| {
+            let action = data.get_temp(Self::id().with("user_all_readback"));
+            let draft = data
+                .get_temp::<Option<Self>>(Self::id())
+                .flatten()
+                .map(|manager| [Channel::User0, Channel::User31].map(|channel| manager.ticked[channel.index()]));
+            (action, draft)
+        })
+    }
+
     /// Open the dialog on texture set `ts`, ticked as the set is
     pub(crate) fn open(app: &TextureCraftApp, opener: &egui::Response, ts: usize) {
         let Some(set) = app.session.doc.project.texture_sets.get(ts) else { return };
@@ -199,6 +211,15 @@ impl ChannelManager {
                 let response = ui.add_sized(vec2(width, BUTTON_SIZE.y), egui::Button::new(text).wrap());
                 ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(trf(label, &[("group", &tr(group.label()))])));
                 paint_keyboard_focus(ui, &response, &tokens);
+                #[cfg(test)]
+                if group == ChannelGroup::User && on {
+                    let key = Self::id().with("user_all_readback");
+                    let clicked = response.clicked();
+                    ui.ctx().data_mut(|data| {
+                        let (_, _, already_clicked) = data.get_temp::<(Rect, Rect, bool)>(key).unwrap_or((response.rect, response.interact_rect, false));
+                        data.insert_temp(key, (response.rect, response.interact_rect, already_clicked || clicked));
+                    });
+                }
                 if response.clicked() {
                     for &channel in group.channels() {
                         self.ticked[channel.index()] = on || channel == Channel::BaseColor;
