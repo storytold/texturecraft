@@ -165,6 +165,10 @@ impl Gpu {
                 ViewMode::Mask(id) if session.doc.project.locate(id).is_some_and(|(set, _, _)| set == set_index) => {
                     if self.gpu_compositing && composite_mask(headless, session, set_index, id)? { None } else { session.mask_view_rgba(id, extent) }
                 }
+                ViewMode::Mask(_) => {
+                    headless.renderer.invalidate_scaled(&headless.device, &headless.queue, set_index);
+                    None
+                }
                 _ => None,
             };
             if let Some(rgba) = aux {
@@ -492,6 +496,32 @@ mod tests {
         session.doc.project.texture_sets[1].visible = false;
         gpu.render(&mut session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
         assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
+    }
+
+    #[test]
+    fn inspection_does_not_bleed_into_a_mask_on_another_set() {
+        let _turn = TestGpuTurn::take();
+        let Ok(mut gpu) = Gpu::new() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        gpu.set_gpu_compositing(false);
+        let mut session = texturecraft_engine::sample_session(128, 64).unwrap();
+        let layer = execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].as_u64().unwrap();
+        execute(&mut session, "mask.add.white", &json!({})).unwrap();
+        let camera = session.camera;
+        let mask = ViewMode::Mask(texturecraft_engine::core::LayerId(layer));
+        let other = (session.ts() + 1) % session.caches.len();
+        let draw = |gpu: &mut Gpu, session: &mut Session| gpu.render(session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap().2;
+        session.view = mask;
+        let fresh = draw(&mut gpu, &mut session);
+        session.view = ViewMode::Channel(texturecraft_engine::core::Channel::Emissive);
+        session.doc.project.display.inspection.divisor = 4.0;
+        draw(&mut gpu, &mut session);
+        assert_ne!(gpu.h.renderer.aux_extent(other), Some((1, 1)));
+        session.view = mask;
+        assert!(draw(&mut gpu, &mut session) == fresh);
+        assert_eq!(gpu.h.renderer.aux_extent(other), Some((1, 1)));
     }
 
     #[test]

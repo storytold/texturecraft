@@ -363,7 +363,7 @@ impl SceneSync {
             }
         }
         for &ts in &self.deferred_scaled {
-            renderer.invalidate_scaled(ts);
+            renderer.invalidate_scaled(device, queue, ts);
         }
         for (ts, channel, divisor, pixels) in &self.scaled {
             if let Err(error) = renderer.upload_scaled(device, queue, *ts, *channel, *divisor, pixels) {
@@ -385,6 +385,7 @@ pub struct GpuState {
     #[cfg(not(target_arch = "wasm32"))]
     environment_job: Mutex<environment_job::EnvironmentJob>,
     pub renderer: Renderer,
+    aux_failed: Arc<Mutex<BTreeSet<usize>>>,
     /// Recreated sets and the display kinds uploaded since recreation, for [`GpuLink`].
     pub recreated: Arc<Mutex<BTreeMap<usize, BTreeSet<DisplayKind>>>>,
     pub reports: Arc<Mutex<GpuReports>>,
@@ -657,8 +658,10 @@ pub(crate) fn init(
     let previews = texturecraft_render::gpu_preview::PreviewCompositor::for_viewport(&renderer);
     #[cfg(not(target_arch = "wasm32"))]
     let diagnostics = texturecraft_engine::log::gpu_diagnostics_enabled().then(Arc::default);
+    let aux_failed = Arc::<Mutex<BTreeSet<usize>>>::default();
     rs.renderer.write().callback_resources.insert(GpuState {
         renderer,
+        aux_failed: aux_failed.clone(),
         #[cfg(not(target_arch = "wasm32"))]
         environment_job: Default::default(),
         recreated: recreated.clone(),
@@ -686,7 +689,7 @@ pub(crate) fn init(
         shift: 0,
         env: Default::default(),
         aux: BTreeMap::new(),
-        aux_failed: Arc::default(),
+        aux_failed,
         aux_retried: BTreeMap::new(),
         aux_given_up: BTreeMap::new(),
         aux_image: None,
@@ -2111,6 +2114,9 @@ impl CallbackTrait for ViewCallback {
         if !failed.is_empty() {
             let mut reports = gpu.reports.lock().unwrap_or_else(PoisonError::into_inner);
             for texture_set in failed {
+                if gpu.renderer.scaled_failed(texture_set) {
+                    gpu.aux_failed.lock().unwrap_or_else(PoisonError::into_inner).insert(texture_set);
+                }
                 if !reports.memory.contains(&texture_set) {
                     reports.memory.push(texture_set);
                 }
@@ -2346,6 +2352,7 @@ pub(crate) mod tests {
         let link = link();
         let mut state = GpuState {
             renderer: gpu.renderer,
+            aux_failed: link.aux_failed.clone(),
             environment_job: Default::default(),
             recreated: link.recreated.clone(),
             reports: link.reports.clone(),

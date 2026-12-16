@@ -2788,7 +2788,10 @@ impl Renderer {
             return Err("The mask preview layout uses CPU compositing.".into());
         }
 
-        let mut reuse = retry.is_none() && set.scaled.is_none() && old.format == wgpu::TextureFormat::Rgba8Unorm && (old.texture.width(), old.texture.height()) == (width, height);
+        let mut reuse = retry.is_none()
+            && set.scaled.is_none()
+            && old.format == wgpu::TextureFormat::Rgba8Unorm
+            && (old.texture.width(), old.texture.height()) == (width, height);
         let region = if reuse { program.region } else { None };
         let mut submitted = MipsDirty::Clean;
 
@@ -3373,23 +3376,28 @@ impl Renderer {
     }
 
     /// Discard the previous inspection when a stroke or allocation failure defers its replacement
-    pub fn invalidate_scaled(&mut self, ts: usize) {
+    pub fn invalidate_scaled(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize) {
         if let Some(set) = self.sets.get_mut(ts)
             && set.scaled.take().is_some()
         {
             let slot = DisplayKind::ALL.len();
             set.pending[slot] = None;
             set.failed[slot] = false;
+            let blank = neutral_tex(device, queue, (1, 1), wgpu::TextureFormat::Rgba8Unorm, 1, &AUX_NEUTRAL);
+            install(set, slot, blank, device, &self.set_bgl, &self.sampler);
             self.content_rev += 1;
         }
+    }
+
+    /// An allocation can fail after upload when WebGPU answers on a later frame
+    pub fn scaled_failed(&self, ts: usize) -> bool {
+        self.sets.get(ts).is_some_and(|set| set.scaled.is_some() && set.failed[DisplayKind::ALL.len()])
     }
 
     /// The request must match the installed image rather than a pending WebGPU upload
     pub fn scaled_ready(&self, ts: usize, channel: Channel, divisor: f32) -> bool {
         let slot = DisplayKind::ALL.len();
-        self.sets.get(ts).is_some_and(|set| {
-            set.scaled == Some((channel, divisor)) && set.pending[slot].is_none() && !set.failed[slot]
-        })
+        self.sets.get(ts).is_some_and(|set| set.scaled == Some((channel, divisor)) && set.pending[slot].is_none() && !set.failed[slot])
     }
 
     /// A complete inspection replaces the aux slot, including an earlier failed allocation
@@ -3400,6 +3408,7 @@ impl Renderer {
         let (width, height) = aux_extent(set.size, set.shift);
         let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
         if len != Some(rgba.len()) {
+            self.invalidate_scaled(device, queue, ts);
             return Err("The scaled channel image does not fit the texture set".into());
         }
 
@@ -3443,7 +3452,7 @@ impl Renderer {
     /// Upload the aux (mesh map / mask / debug) texture of a set produced on the CPU: RGBA8 at
     /// its [`aux_extent`]. The first upload allocates it.
     pub fn upload_aux(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, texture_set: usize, extent: (u32, u32), rgba: &[u8]) {
-        self.invalidate_scaled(texture_set);
+        self.invalidate_scaled(device, queue, texture_set);
         let Some(set) = self.sets.get_mut(texture_set) else { return };
         let aux_index = set.tex.len().saturating_sub(1);
         let Some(texture) = set.tex.last() else { return };
@@ -4038,11 +4047,13 @@ impl Renderer {
             GridAxis::Y => Vec3::Y,
             GridAxis::Z => Vec3::Z,
         };
-        let scaled = s.view_mode == 1 && inspection.needs_float_view(channel) && self.sets.iter().enumerate().all(|(ts, _)| {
-            !frame.visible.get(ts).copied().unwrap_or(true)
-                || matches!(frame.kind, ViewKind::Uv { ts: active, .. } if active != ts)
-                || self.scaled_ready(ts, channel, inspection.divisor)
-        });
+        let scaled = s.view_mode == 1
+            && inspection.needs_float_view(channel)
+            && self.sets.iter().enumerate().all(|(ts, _)| {
+                !frame.visible.get(ts).copied().unwrap_or(true)
+                    || matches!(frame.kind, ViewKind::Uv { ts: active, .. } if active != ts)
+                    || self.scaled_ready(ts, channel, inspection.divisor)
+            });
         let raw = GlobalsRaw {
             grid_inverse: vp.inverse().to_cols_array_2d(),
             grid_plane: plane.extend(grid_step(cam)).to_array(),
@@ -5007,6 +5018,19 @@ mod tests {
         prepare(&mut h);
         assert!(h.renderer.scaled_ready(0, Channel::Height, 2.0));
         assert!(!h.renderer.scaled_ready(0, Channel::Emissive, 2.0));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let texture = h.renderer.sets[0].tex[DisplayKind::ALL.len()].clone();
+        h.renderer.sets[0].pending[DisplayKind::ALL.len()] = Some(PendingTex { tex: texture, answer: std::sync::Mutex::new(rx) });
+        tx.send(Some("simulated failure".into())).unwrap();
+        prepare(&mut h);
+        assert!(h.renderer.scaled_failed(0));
+        assert_eq!(h.renderer.take_memory_failures(), [0]);
+        assert!(!h.renderer.scaled_ready(0, Channel::Height, 2.0));
+        let pixels = AUX_NEUTRAL.repeat(256 * 256);
+        h.renderer.upload_scaled(&h.device, &h.queue, 0, Channel::Height, 2.0, &pixels).unwrap();
+        assert!(h.renderer.scaled_ready(0, Channel::Height, 2.0));
+        assert!(!h.renderer.scaled_failed(0));
     }
 
     #[test]
