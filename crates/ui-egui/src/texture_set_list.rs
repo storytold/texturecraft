@@ -808,10 +808,8 @@ mod tests {
     fn list_harness(session: texturecraft_engine::Session) -> Harness<'static, TextureCraftApp> {
         let context = eframe::CreationContext::_new_kittest(egui::Context::default());
         let app = TextureCraftApp::new(&context, session);
-        let mut harness = Harness::builder()
-            .with_size(vec2(420.0, 400.0))
-            .with_context_setup(crate::theme::install)
-            .build_ui_state(|ui, app| show(app, ui), app);
+        let mut harness =
+            Harness::builder().with_size(vec2(420.0, 400.0)).with_context_setup(crate::theme::install).build_ui_state(|ui, app| show(app, ui), app);
         harness.run_steps(4);
         harness
     }
