@@ -265,11 +265,11 @@ impl Session {
         };
         let composite_pickup = matches!(target, Some(PaintTarget::Layer(_))) && pickup.is_some() && layer_source.is_none() && smudge_target.is_none();
 
-        let clone_plan = if tool == Tool::Clone
-            && composite_pickup
+        let composite_clone = tool == Tool::Clone && composite_pickup;
+        let clone_plan = if composite_clone
             && let (Some(row), Some(PaintTarget::Layer(destination))) = (self.selected_layer(), target)
         {
-            texturecraft_paint::pickup::ClonePlan::new(&self.doc.project, ts, row, destination, values.keys().copied())
+            texturecraft_paint::pickup::ClonePlan::new(&self.doc.project, &self.doc.pixels, ts, row, destination, values.keys().copied())
                 .map_err(|error| EngineError::Other(error.into()))?
         } else {
             None
@@ -519,6 +519,7 @@ impl Session {
         }
         self.stroke = Some(ActiveStroke {
             releasing: false,
+            composite_clone,
             display_id: next_mesh_id(),
             display_tiles: BTreeSet::new(),
             ts,
@@ -838,6 +839,16 @@ impl Session {
 
     pub fn stroke_active(&self) -> bool {
         self.stroke.is_some()
+    }
+
+    /// The set whose stack must stay fixed until the composite Clone stroke is released
+    pub fn composite_clone_set(&self) -> Option<usize> {
+        self.stroke.as_ref().filter(|stroke| stroke.composite_clone).map(|stroke| stroke.ts)
+    }
+
+    /// Changing the environment would change the frozen Clone background on a lit set
+    pub fn clone_locks_environment(&self) -> bool {
+        self.composite_clone_set().is_some_and(|ts| texturecraft_compose::eval::lit_by_environment(&self.doc.project, ts))
     }
 
     pub fn stroke_texture_set(&self) -> Option<usize> {

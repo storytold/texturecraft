@@ -498,6 +498,8 @@ pub enum StackTarget {
 pub(crate) struct ActiveStroke {
     /// A native mouse release owns the readback while the compositor still sees the stroke.
     pub releasing: bool,
+    /// A frozen composite source depends on the layer stack even without an inverse
+    pub composite_clone: bool,
     pub display_id: u64,
     pub display_tiles: BTreeSet<(u32, u32)>,
     pub ts: usize,
@@ -961,10 +963,7 @@ impl Session {
         let before = self.doc.clone();
 
         // A rejected mask or layer command must not leave the stroke aimed at a provisional effect
-        let clone_selection = self
-            .stroke
-            .as_ref()
-            .and_then(|stroke| stroke.canvas.pickup.as_ref()?.compensated_clone().then(|| (stroke.ts, self.active_set, self.selected.clone(), self.target)));
+        let clone_selection = self.composite_clone_set().map(|ts| (ts, self.active_set, self.selected.clone(), self.multi.clone(), self.target));
 
         // Native edits can unwind and restore the document before automation resumes
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| change(self)));
@@ -981,11 +980,12 @@ impl Session {
             }
 
             if changed
-                && let Some((ts, active, selected, target)) = clone_selection
+                && let Some((ts, active, selected, multi, target)) = clone_selection
                 && (stack_key(&before, ts) != stack_key(&self.doc, ts) || stack_resource_changed(&before, &self.doc, ts))
             {
                 self.active_set = active;
                 self.selected = selected;
+                self.multi = multi;
                 self.target = target;
 
                 return Err(EngineError::Other("Finish the composite Clone stroke before changing its layer stack.".into()));

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, Project, project::MAX_DEPTH};
+use texturecraft_compose::PixelStore;
+use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, LayerKind, Project, project::MAX_DEPTH};
 
 /// A bounded preorder traversal of the visible rows drawing the selected paint
 pub struct ClonePlan {
@@ -15,6 +16,7 @@ impl ClonePlan {
     /// Check folder fan-out before building the composite source or allocating masks
     pub fn new(
         project: &Project,
+        pixels: &PixelStore,
         ts: usize,
         target: LayerId,
         destination: LayerId,
@@ -47,7 +49,7 @@ impl ClonePlan {
         let mut remaining = MAX_VISITS;
         if let Some(set) = project.texture_sets.get(ts) {
             for (index, root) in set.stack.iter().enumerate() {
-                let found = plan.visit(project, std::slice::from_ref(root), layer.id, 0, false, &mut remaining)?;
+                let found = plan.visit(project, std::slice::from_ref(root), (layer.id, pixels), 0, false, &mut remaining)?;
 
                 // Leave whole roots below the first affected draw to the compositor
                 if !found && plan.first_root == index {
@@ -71,7 +73,7 @@ impl ClonePlan {
         &mut self,
         project: &Project,
         rows: &[LayerId],
-        source: LayerId,
+        (source, pixels): (LayerId, &PixelStore),
         depth: usize,
         instanced: bool,
         remaining: &mut usize,
@@ -96,12 +98,22 @@ impl ClonePlan {
             }
 
             if !layer.is_group() {
+                // An empty paint layer has no fixed sample, but its anchors may feed later rows
+                if layer.id != source
+                    && matches!(layer.kind, LayerKind::Paint)
+                    && layer.content_effects.is_empty()
+                    && project.layers.get(&project.mask_owner(id)).and_then(|owner| owner.mask.as_ref()).is_none_or(|mask| mask.effects.is_empty())
+                    && self.modes.keys().all(|&channel| pixels.layer(layer.id, channel).is_none())
+                {
+                    continue;
+                }
+
                 found |= layer.id == source;
                 self.rows.push((id, 0));
             } else {
                 let start = self.rows.len();
                 self.rows.push((id, 0));
-                found |= self.visit(project, layer.children(), source, depth + 1, linked, remaining)?;
+                found |= self.visit(project, layer.children(), (source, pixels), depth + 1, linked, remaining)?;
 
                 // The span keeps the folder boundary without duplicating every path
                 let children = self.rows.len() - start - 1;

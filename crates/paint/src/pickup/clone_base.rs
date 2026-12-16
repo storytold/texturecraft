@@ -1,16 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use texturecraft_compose::Composite;
+use texturecraft_compose::ProjectorDepthCache;
 use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, LayerKind, Project, blend::rnm, mix3};
 use texturecraft_geom::{UvGBuffer, glam::Vec3};
-use texturecraft_texel::{TILE, TileImage, from_u16};
+use texturecraft_texel::{TILE, TILE_AREA, TileImage, from_u16};
 
 use super::draw::Draw;
 use super::{ClonePlan, Pickup, PickupSnapshot};
 
-type Content = BTreeMap<Channel, TileImage>;
+type Tiles<T> = BTreeMap<(u32, u32, Channel), Arc<Vec<T>>>;
+type Content = Tiles<u16>;
 
-/// The frozen background under a composite clone, evaluated once per touched tile
+/// The frozen background under a composite clone, evaluated in bounded tile batches
 #[derive(Clone, Debug)]
 pub(super) struct CloneBase {
     snapshot: PickupSnapshot,
@@ -22,13 +24,14 @@ pub(super) struct CloneBase {
     height_visible: bool,
     content_project: Option<Box<Project>>,
     content: Content,
-    fixed: BTreeMap<LayerId, Content>,
+    fixed: BTreeMap<usize, Content>,
     pub(super) height_adjusted: bool,
     height: f32,
     draws: Vec<Draw>,
     masks: BTreeMap<LayerId, TileImage>,
     loaded: BTreeSet<(u32, u32)>,
-    output: Composite,
+    tile_limit: usize,
+    output: Tiles<f32>,
 }
 
 impl CloneBase {
@@ -40,7 +43,7 @@ impl CloneBase {
         let height_visible = layer.blend(Channel::Height).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity > 0.0);
         let draws = rows.into_iter().map(|(id, count)| Draw::new(&snapshot, id, count, source, &modes)).collect::<Option<Vec<_>>>()?;
         let height_adjusted = height_visible && draws.iter().any(|draw| draw.children == 0 && draw.masked && draw.height_mask.enabled);
-        let fixed: BTreeMap<_, _> = draws.iter().filter(|draw| draw.fixed).map(|draw| (draw.id, Content::new())).collect();
+        let fixed: BTreeMap<_, _> = draws.iter().enumerate().filter(|(_, draw)| draw.fixed).map(|(index, _)| (index, Content::new())).collect();
         let mut content_project = None;
         let mut effect_index = None;
         let mut effect_blends = BTreeMap::new();
@@ -95,15 +98,22 @@ impl CloneBase {
             return None;
         }
 
-        let channels = modes.keys().copied().collect::<Vec<_>>();
-        let output = Composite::with_size(&channels, width, height);
+        // Budget retained tile data, including f32 background, u16 mask, content and coverage
+        // At least one tile must fit even when every row contributes on every channel
+        const CACHE_BYTES: usize = 64 * 1024 * 1024;
+        let components = modes.keys().map(|channel| channel.components()).sum::<usize>();
+        let fixed_words = draws.iter().filter(|draw| draw.fixed).flat_map(|draw| draw.blends.keys()).map(|channel| channel.components() + 1).sum::<usize>();
+        let content_words = if content_project.is_some() { components + modes.len() + 2 } else { 0 };
+        let tile_bytes = TILE_AREA * (4 * components + 2 * (fixed_words + content_words + masks.len()));
+        let tile_limit = (CACHE_BYTES / tile_bytes.max(1)).max(1);
         Some(Self {
             snapshot,
             mask_project,
             modes,
             draws,
             masks,
-            output,
+            tile_limit,
+            output: Tiles::new(),
             fixed,
             loaded: BTreeSet::new(),
             source,
@@ -117,27 +127,58 @@ impl CloneBase {
         })
     }
 
-    pub(super) fn load(&mut self, gbuf: &UvGBuffer, texels: &[(u32, u32, f32)]) {
-        let mut missing = Vec::new();
+    /// False asks the caller to split a dab wider than the cache into individual tiles
+    pub(super) fn load(&mut self, gbuf: &UvGBuffer, texels: &[(u32, u32, f32)]) -> bool {
+        let mut needed = BTreeSet::new();
         for &(x, y, alpha) in texels {
-            let tile = (x / TILE, y / TILE);
-            if alpha > 0.0 && self.loaded.insert(tile) {
-                missing.push(tile);
+            if alpha > 0.0 && needed.insert((x / TILE, y / TILE)) && needed.len() > self.tile_limit {
+                return false;
             }
         }
+
+        let mut missing: Vec<_> = needed.difference(&self.loaded).copied().collect();
+        if self.loaded.len() + missing.len() > self.tile_limit {
+            self.output.clear();
+            self.content.clear();
+            for content in self.fixed.values_mut() {
+                content.clear();
+            }
+            for image in self.masks.values_mut() {
+                for &(tx, ty) in &self.loaded {
+                    image.set_tile(tx, ty, None);
+                }
+            }
+            self.loaded.clear();
+            missing = needed.into_iter().collect();
+        }
+
         if !missing.is_empty()
             && let Some(mut inputs) = self.snapshot.inputs(gbuf)
         {
-            texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
+            self.loaded.extend(&missing);
+            let carried = |channel| self.modes.contains_key(&channel);
+
+            // Add can exceed the signed storage range before later rows bring Height back down
+            texturecraft_compose::eval::composite_linear_tiles(
+                &inputs,
+                &ProjectorDepthCache::default(),
+                &missing,
+                || false,
+                |(tx, ty), channels, tiles| {
+                    for (&channel, tile) in channels.iter().zip(tiles) {
+                        if carried(channel) && let Some(data) = tile {
+                            self.output.insert((tx, ty, channel), data);
+                        }
+                    }
+                },
+            );
             let store = |content: &mut Content, tiles: Vec<texturecraft_compose::eval::FlatTile>, channels: &dyn Fn(Channel) -> bool| {
                 for (channel, (tx, ty), data) in tiles {
                     if channels(channel) {
-                        let image = content.entry(channel).or_insert_with(|| TileImage::new(gbuf.width, gbuf.height, channel.components() + 1));
-                        image.set_tile(tx, ty, Some(std::sync::Arc::new(data)));
+                        content.insert((tx, ty, channel), Arc::new(data));
                     }
                 }
             };
-            let carried = |channel| self.modes.contains_key(&channel);
             if let Some(project) = &mut self.content_project {
                 let flatten = |project: &Project| {
                     let input = texturecraft_compose::Inputs { project, block_scales: inputs.block_scales.clone(), ..inputs };
@@ -163,9 +204,9 @@ impl CloneBase {
             if let Some(project) = &self.mask_project {
                 inputs.project = project;
                 if !self.fixed.is_empty() {
-                    let ids: Vec<_> = self.fixed.keys().copied().collect();
-                    texturecraft_compose::eval::flatten_visible_layers(&inputs, ids.into_iter(), &missing, |id, tiles| {
-                        if let Some(content) = self.fixed.get_mut(&id) {
+                    let rows: Vec<_> = self.draws.iter().map(|draw| (draw.id, draw.children, draw.fixed)).collect();
+                    texturecraft_compose::eval::flatten_visible_layers(&inputs, &rows, &missing, |index, tiles| {
+                        if let Some(content) = self.fixed.get_mut(&index) {
                             store(content, tiles, &carried);
                         }
                     });
@@ -175,11 +216,18 @@ impl CloneBase {
                 texturecraft_compose::eval::mask_values_into(&inputs, id, &missing, image);
             }
         }
+
+        true
+    }
+
+    fn pixel<T>(tiles: &Tiles<T>, channel: Channel, x: u32, y: u32, stride: usize) -> Option<&[T]> {
+        let tile = tiles.get(&(x / TILE, y / TILE, channel))?;
+        let start = ((y % TILE) * TILE + x % TILE) as usize * stride;
+        tile.get(start..start + stride)
     }
 
     fn content(content: &Content, channel: Channel, x: u32, y: u32) -> ([f32; 3], f32) {
-        let Some(image) = content.get(&channel) else { return ([0.0; 3], 0.0) };
-        let pixel = image.get(x, y);
+        let Some(pixel) = Self::pixel(content, channel, x, y, channel.components() + 1) else { return ([0.0; 3], 0.0) };
         let coverage = from_u16(pixel[channel.components()]);
         if coverage <= 0.0 {
             return ([0.0; 3], 0.0);
@@ -211,7 +259,11 @@ impl CloneBase {
             return sample;
         };
 
-        let under = self.output.value(channel, x, y);
+        let under = match Self::pixel(&self.output, channel, x, y, channel.components()) {
+            Some(&[r, g, b]) => [r, g, b],
+            Some(&[value]) => [value; 3],
+            _ => channel.default_value(),
+        };
         let effect = self.effect_blends.get(&channel).copied();
         let (input, alpha) = Self::content(&self.content, channel, x, y);
         let opacity = effect.map_or(1.0, |blend| blend.opacity.clamp(0.0, 1.0));
@@ -220,8 +272,8 @@ impl CloneBase {
             return sample;
         }
 
-        for draw in &mut self.draws {
-            let fixed = self.fixed.get(&draw.id).map(|content| Self::content(content, channel, x, y));
+        for (index, draw) in self.draws.iter_mut().enumerate() {
+            let fixed = self.fixed.get(&index).map(|content| Self::content(content, channel, x, y));
             draw.channel(channel, coverage, fixed);
         }
 
@@ -426,7 +478,7 @@ fn invert(goal: f32, signed: bool, knots: impl Iterator<Item = f32>, evaluate: i
     best.1
 }
 
-/// Invert the RNM matrix t * tᵀ - t.z * I before normalizing the recovered detail
+/// Invert the RNM matrix t * táµ€ - t.z * I before normalizing the recovered detail
 /// Opacity can leave the decoded base shorter than a unit normal
 fn detail(base: [f32; 3], result: [f32; 3]) -> [f32; 3] {
     let unpack = |packed| Vec3::from_array(packed) * 2.0 - Vec3::ONE;
@@ -439,4 +491,60 @@ fn detail(base: [f32; 3], result: [f32; 3]) -> [f32; 3] {
 
     let u = (t * (t.dot(n) / divisor) - n).normalize_or_zero();
     (Vec3::new(-u.x, -u.y, u.z) * 0.5 + Vec3::splat(0.5)).to_array()
+}
+
+#[cfg(test)]
+mod tests {
+    use texturecraft_core::{Fill, Layer, Source, TextureSet};
+    use texturecraft_geom::primitives;
+
+    use super::*;
+    use crate::{PickupMode, StampBlending};
+
+    #[test]
+    fn composite_clone_reloads_evicted_tiles_within_a_dab_and_on_revisit() {
+        let size = TILE * 2;
+        let mesh = Arc::new(primitives::plane(2.0, 4));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, size, size));
+        let mut project = Project::new("test", "builtin:plane");
+        project.texture_sets.push(TextureSet::new("Set", 0, size));
+
+        let height = Channel::Height;
+        let paint = project.alloc_id();
+        let upper = project.alloc_id();
+        let fill = Fill { sources: [(height, Source::Uniform([0.25; 3]))].into(), ..Default::default() };
+        for (id, kind) in [(paint, LayerKind::Paint), (upper, LayerKind::Fill(fill))] {
+            let mut layer = Layer::new(id, "Layer", kind, &[height]);
+            layer.channels.get_mut(&height).unwrap().mode = BlendMode::LinearDodge;
+            project.insert_layer(0, layer, None, false).unwrap();
+        }
+
+        let snapshot = PickupSnapshot {
+            project,
+            ts: 0,
+            target: None,
+            mesh: mesh.clone(),
+            bounds: mesh.bounds(),
+            pixels: Default::default(),
+            baked: Default::default(),
+            images: Default::default(),
+        };
+        let plan = ClonePlan::new(&snapshot.project, &snapshot.pixels, 0, paint, paint, [height].into_iter()).unwrap().unwrap();
+        let mut pickup = Pickup::from_snapshot(PickupMode::Clone { offset: [0; 2] }, snapshot.clone(), gbuf, [height]);
+        pickup.clone_over(snapshot, plan);
+
+        let mut bounded = pickup.clone();
+        bounded.clone_base.as_mut().unwrap().tile_limit = 1;
+        let mut alpha = TileImage::new(size, size, 1);
+        let mut bounded_alpha = alpha.clone();
+        for points in [vec![(8, 8, 1.0), (TILE + 8, 8, 1.0)], vec![(12, 8, 1.0)]] {
+            assert!(pickup.stamp(&mut alpha, &points, [8.0; 2], None, StampBlending::Normal));
+            assert!(bounded.stamp(&mut bounded_alpha, &points, [8.0; 2], None, StampBlending::Normal));
+            let base = bounded.clone_base.as_ref().unwrap();
+            assert_eq!(base.loaded.len(), 1);
+            assert_eq!(base.fixed.values().map(Content::len).sum::<usize>(), 1);
+            assert_eq!(bounded.values, pickup.values);
+            assert_eq!(bounded_alpha, alpha);
+        }
+    }
 }

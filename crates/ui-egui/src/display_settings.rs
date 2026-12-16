@@ -57,9 +57,29 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// A panel slider or viewport drag can try to relight the stack on every frame
+pub(super) fn environment_locked(app: &mut TextureCraftApp) -> bool {
+    if !app.session.clone_locks_environment() {
+        return false;
+    }
+
+    let text = tr("Finish the composite Clone stroke before relighting its layer stack.");
+    if !app.toasts.iter().any(|toast| toast.text == text) {
+        app.toast(text, true);
+        app.announce_latest_toast();
+    }
+
+    true
+}
+
 /// Take the panel's edited display settings: the camera's field of view follows, and the layers
 /// Baked Lighting Environment lights composite again when the environment turned or changed
 fn apply_display(app: &mut TextureCraftApp, display: DisplaySettings) {
+    let current = &app.session.doc.project.display;
+    if (display.environment != current.environment || display.env_rotation != current.env_rotation) && environment_locked(app) {
+        return;
+    }
+
     if display.fov != app.session.doc.project.display.fov {
         app.session.camera.fov = display.fov;
         if let Some(glide) = &mut app.camera_glide {

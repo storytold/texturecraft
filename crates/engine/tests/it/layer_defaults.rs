@@ -434,6 +434,113 @@ fn composite_clone_keeps_the_paint_target_after_a_rejected_height_mask() {
 }
 
 #[test]
+fn composite_clone_keeps_the_whole_selection_when_rejecting_an_add() {
+    let mut s = clone_session(0.25);
+    let fill = s.selected_layer().unwrap();
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.25);
+    execute(&mut s, "layer.select", &json!({"layers":[fill.0,paint.0],"layer":paint.0})).unwrap();
+    let selection = s.selected_layers();
+    assert_eq!(selection.len(), 2);
+
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+    assert!(execute(&mut s, "layer.add.paint", &Value::Null).is_err());
+    assert_eq!(s.selected_layers(), selection);
+    s.end_stroke().unwrap();
+    let added = add(&mut s, "layer.add.paint", Value::Null);
+    assert_eq!(s.selected_layers(), [added]);
+}
+
+#[test]
+fn composite_clone_freezes_a_neutral_source_too() {
+    let mut s = clone_session(0.0);
+    execute(&mut s, "layer.visible", &json!({"visible":false})).unwrap();
+    add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.25);
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    let fill = json!({"height":0.5});
+    assert!(execute(&mut s, "layer.add.fill", &fill).is_err());
+    execute(&mut s, "display.set", &json!({"rotation":37.0})).unwrap();
+    s.end_stroke().unwrap();
+    execute(&mut s, "layer.add.fill", &fill).unwrap();
+}
+
+#[test]
+fn composite_clone_rejects_relighting_before_any_display_setting_changes() {
+    let mut s = clone_session(0.2);
+    execute(&mut s, "effect.add.filter", &json!({"target":"content","filter":"bakedLightingEnvironment"})).unwrap();
+    add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.25);
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    let before = s.doc.project.display.clone();
+    let turn = json!({"rotation":37.0,"exposure":2.0});
+    assert!(execute(&mut s, "display.set", &turn).is_err());
+    assert!(execute(&mut s, "display.set", &json!({"environment":"Night"})).is_err());
+    assert_eq!(s.doc.project.display, before);
+    execute(&mut s, "display.set", &json!({"rotation":before.env_rotation,"exposure":2.0})).unwrap();
+    s.end_stroke().unwrap();
+    execute(&mut s, "display.set", &turn).unwrap();
+}
+
+#[test]
+fn composite_clone_keeps_the_unclipped_lower_height() {
+    let mut s = clone_session(0.75);
+    add(&mut s, "layer.add.fill", json!({"height":0.75}));
+    add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, -0.75);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
+#[test]
+fn composite_clone_ignores_empty_paint_rows_above_the_target() {
+    let mut s = clone_session(0.25);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    for _ in 0..128 {
+        add(&mut s, "layer.add.paint", Value::Null);
+    }
+
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    paint_and_prepare_clone(&mut s, 0.25);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
+#[test]
+fn composite_clone_replays_replace_independently_of_paint_coverage() {
+    let mut s = clone_session(0.25);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"height","mode":"Replace","opacity":0.5})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"opacity":0.5})).unwrap();
+    s.tool.values.insert(Channel::Height, [0.75; 3]);
+    execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5],[0.75,0.5]]})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"opacity":1.0})).unwrap();
+
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    paint_and_prepare_clone(&mut s, 0.25);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
+#[test]
+fn composite_clone_replays_each_instanced_fill_at_its_own_scale() {
+    let mut s = clone_session(0.0);
+    let bottom = s.selected_layer().unwrap();
+    let folder = add(&mut s, "layer.add.group", Value::Null);
+    add(&mut s, "layer.add.fill", json!({"height":0.1}));
+    execute(&mut s, "layer.fill.set", &json!({"channel":"height","procedural":"Clouds","seed":7,"low":[0.1,0.1,0.1],"high":[0.3,0.3,0.3]})).unwrap();
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+
+    execute(&mut s, "layer.select", &json!({"layer":bottom.0})).unwrap();
+    let scaled = add(&mut s, "layer.add.group", Value::Null);
+    add(&mut s, "layer.instance", json!({"layer":folder.0}));
+    execute(&mut s, "folder.contents.set", &json!({"layer":scaled.0,"scale":2.5})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    paint_and_prepare_clone(&mut s, 0.125);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
+#[test]
 fn composite_clone_counts_the_height_above_the_destination_once() {
     let mut s = clone_session(0.5);
     let paint = add(&mut s, "layer.add.paint", Value::Null);

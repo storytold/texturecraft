@@ -5771,40 +5771,59 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
     let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
     let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
 
-    Some(flatten_prepared(&visible_inputs, id, tiles, &channels, &planned_channels, &fields))
+    let place = visible_inputs.project.contents_around(id).into();
+    Some(flatten_prepared(&visible_inputs, (id, place), tiles, &channels, &planned_channels, &fields, false))
 }
 
-/// Flatten visible non-folder rows with one set of generator and neighbourhood fields.
-/// Deliver one row at a time so callers can retain just the channels they need.
-pub fn flatten_visible_layers(inputs: &Inputs, ids: impl Iterator<Item = LayerId>, tiles: &[(u32, u32)], mut receive: impl FnMut(LayerId, Vec<FlatTile>)) {
+/// Flatten fixed draws for stack replay with one set of generator and neighbourhood fields.
+/// Each row gives its layer, number of following descendants and whether to emit its samples.
+/// Each sample includes the blend weight before channel opacity, including Replace's mask only.
+pub fn flatten_visible_layers(
+    inputs: &Inputs,
+    rows: &[(LayerId, usize, bool)],
+    tiles: &[(u32, u32)],
+    mut receive: impl FnMut(usize, Vec<FlatTile>),
+) {
     let Ok(set) = inputs.project.texture_set(inputs.ts) else { return };
-    let channels = set.channel_list();
     let projectors = ProjectorDepthCache::default();
     let mut visible_inputs = EvaluationInputs::new(inputs, &projectors);
     prepare_generators(&mut visible_inputs, None);
+    let channels = set.channel_list();
     let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
     let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
 
-    for id in ids {
-        receive(id, flatten_prepared(&visible_inputs, id, tiles, &channels, &planned_channels, &fields));
+    // An instanced folder can draw the same child under a different transform
+    let mut parents: Vec<(usize, DrawPlacement)> = Vec::new();
+    for (index, &(id, descendants, fixed)) in rows.iter().enumerate() {
+        while parents.last().is_some_and(|(last, _)| *last < index) {
+            parents.pop();
+        }
+        let place = parents.last().map(|(_, place)| *place).unwrap_or_default();
+        if descendants > 0 {
+            let Some(layer) = inputs.project.content_layer(id) else { continue };
+            parents.push((index.saturating_add(descendants), place.children(&visible_inputs, id, layer)));
+        } else if fixed {
+            receive(index, flatten_prepared(&visible_inputs, (id, place), tiles, &channels, &planned_channels, &fields, true));
+        }
     }
 }
 
 fn flatten_prepared(
     visible_inputs: &EvaluationInputs,
-    id: LayerId,
+    (id, place): (LayerId, DrawPlacement),
     tiles: &[(u32, u32)],
     channels: &[Channel],
     planned_channels: &[Channel],
     fields: &Fields,
+    replay: bool,
 ) -> Vec<FlatTile> {
     let out: Vec<Vec<FlatTile>> = tiles
         .par_iter()
         .map(|&(tx, ty)| {
-            let nodes = plan(visible_inputs, &[id], channels, tx, ty, 0, Some(fields));
+            let nodes = plan_in(visible_inputs, &[id], channels, tx, ty, 0, Some(fields), place, None);
             let Some(n) = nodes.first() else { return Vec::new() };
 
-            let full = below_plan(visible_inputs, (id, 0), planned_channels, (tx, ty), Some(fields), n.lights);
+            let full = below_plan(visible_inputs, n.draw, planned_channels, (tx, ty), Some(fields), n.lights);
             let mut buffers: Vec<(Channel, Vec<u16>, bool)> =
                 n.chans.iter().filter_map(|c| Channel::ALL.get(c.ch).map(|ch| (*ch, vec![0u16; TILE_AREA * (c.comps + 1)], false))).collect();
             for (ch, buffer, _) in &mut buffers {
@@ -5818,7 +5837,7 @@ fn flatten_prepared(
             for (x, y, o) in tile_texels(visible_inputs.gbuf, tx, ty) {
                 let mut tex = Texel::new(visible_inputs, x, y, o, 0.0);
                 if !full.is_empty() {
-                    tex.anchors_below(&full, (id, 0));
+                    tex.anchors_below(&full, n.draw);
                 }
                 if n.lights {
                     tex.light(n);
@@ -5826,7 +5845,7 @@ fn flatten_prepared(
                 let m = tex.node_mask(n);
                 for (c, (ch, buffer, any)) in n.chans.iter().zip(buffers.iter_mut()) {
                     let Some((v, cov)) = tex.content(&n.content, c) else { continue };
-                    let a = (cov * m).clamp(0.0, 1.0);
+                    let a = if replay && c.blend == BlendMode::Replace { m } else { cov * m }.clamp(0.0, 1.0);
                     if a <= 0.0 {
                         continue;
                     }

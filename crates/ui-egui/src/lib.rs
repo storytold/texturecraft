@@ -1060,6 +1060,11 @@ impl TextureCraftApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
 
+            // Keep the worker's result queued while installing it would change the Clone source
+            if self.session.composite_clone_set() == Some(set_index) {
+                return;
+            }
+
             match running.receiver.try_recv() {
                 Ok(Ok(output)) => {
                     let maps_baked = running.maps_done.load(Ordering::Relaxed);

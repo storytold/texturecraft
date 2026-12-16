@@ -136,11 +136,6 @@ impl Pickup {
         self.clone_base = CloneBase::below(snapshot, plan, self).map(Box::new);
     }
 
-    /// Whether this stroke stores paint relative to a frozen composite
-    pub fn compensated_clone(&self) -> bool {
-        self.clone_base.is_some()
-    }
-
     fn enable_channel_alphas(&mut self, size: (u32, u32)) {
         self.alphas = self.values.keys().map(|c| (*c, TileImage::new(size.0, size.1, 1))).collect();
     }
@@ -446,8 +441,19 @@ impl Pickup {
         }
 
         self.load_tiles(texels, shift);
-        if let Some(base) = &mut self.clone_base {
-            base.load(&self.gbuf, texels);
+        if let Some(base) = &mut self.clone_base
+            && !base.load(&self.gbuf, texels)
+        {
+            // A composite Clone reads a frozen source, so distinct tiles can be gathered in any order
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
+            for &texel in texels {
+                groups.entry((texel.0 / TILE, texel.1 / TILE)).or_default().push(texel);
+            }
+            for group in groups.values() {
+                self.gather_part(alpha, group, center, source, None);
+            }
+
+            return;
         }
         let (w, h) = (i64::from(self.source.resolution), i64::from(self.source.height));
         let per_channel = self.channel_alphas().is_some();

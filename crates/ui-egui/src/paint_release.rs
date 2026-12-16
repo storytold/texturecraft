@@ -611,6 +611,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_background_bake_waits_for_the_paint_result() {
+        check_finished_bake(false);
+    }
+
+    #[test]
+    fn a_finished_background_bake_waits_for_composite_clone() {
+        check_finished_bake(true);
+    }
+
+    fn check_finished_bake(clone_active: bool) {
         use texturecraft_engine::bake::Progress;
         use texturecraft_engine::core::{BakeResolution, BakedMap};
 
@@ -646,9 +655,25 @@ pub(crate) mod tests {
             only: Some(BakedMap::Normal),
             rebake: None,
         });
+        let ctx = Context::default();
+        if clone_active {
+            use serde_json::json;
+            use texturecraft_engine::core::Channel;
+
+            app.run("layer.add.fill", json!({"height":0.2})).unwrap();
+            app.run("layer.add.paint", json!({})).unwrap();
+            app.session.tool.enabled = [Channel::Height].into_iter().collect();
+            app.run("tool.clone", json!({})).unwrap();
+            app.run("tool.cloneSource", json!({"uv":[0.25,0.5]})).unwrap();
+            app.session.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+            app.poll_bake(&ctx);
+            assert!(app.session.baked(0).is_none());
+            assert!(app.bake.as_ref().is_some_and(|job| job.current.is_some()), "the result must stay queued");
+            app.session.end_stroke().unwrap();
+        }
+
         let (release, worker) = held(app.session.project_id, 1);
         app.paint_release = release;
-        let ctx = Context::default();
 
         app.poll_bake(&ctx);
 

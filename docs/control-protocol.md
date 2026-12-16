@@ -210,10 +210,16 @@ intervening effects or repeated normal rotations may only approximate the sample
 Composite Clone uses the selected paint effect's channel coverage and its Normal, Add,
 Multiply or normal-detail blend. It evaluates height masks with the candidate height.
 The calculation includes visible layers above the destination. Edits to the rendering
-of the cloned stack must wait until release. Renaming a layer remains available.
+of the cloned stack must wait until release. You can rename a layer during the stroke,
+but undoing a nonempty stroke also restores the previous name. Rename after release
+to undo the two actions independently.
 Composite Clone replays up to 128 contributing rows and folders starting at the first
 affected top-level row. It visits up to 4096 visible rows expanded through instances.
-Hide layers or instances to reduce the work. Layer Clone copies layer values directly.
+Hide layers or instances to reduce the work. The replay cache keeps up to 64 MiB of
+tile data or one 64 × 64 tile across all contributing rows and channels, whichever is
+larger. With 128 rows and all 72 channels, that tile takes less than 177 MiB. This limit
+excludes the source snapshot, stroke, temporary compositor buffers and cache metadata.
+Layer Clone copies layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values

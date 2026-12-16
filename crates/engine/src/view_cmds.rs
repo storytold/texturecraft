@@ -320,7 +320,18 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
+    let rotation = f32p(p, "rotation").map(|value| value.clamp(-360.0, 360.0));
+    if (environment.as_ref().is_some_and(|name| *name != environment_before) || rotation.is_some_and(|degrees| degrees != rotation_before_degrees))
+        && s.clone_locks_environment()
+    {
+        return Err(bad("display.set", "Finish the composite Clone stroke before relighting its layer stack."));
+    }
+
     let settings = &mut s.doc.project.display;
+    if let Some(degrees) = rotation {
+        settings.env_rotation = degrees;
+    }
+
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
     if let Some(picked) = environment {
@@ -329,7 +340,6 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     for (key, slot, lowest, highest) in [
         ("exposure", &mut settings.env_exposure, -10.0, 10.0),
         ("blur", &mut settings.env_blur, 0.0, 1.0),
-        ("rotation", &mut settings.env_rotation, -360.0, 360.0),
         ("opacity", &mut settings.env_opacity, 0.0, 1.0),
         ("fov", &mut settings.fov, 5.0, 150.0),
         ("aoIntensity", &mut settings.ao_intensity, 0.0, 1.0),

@@ -968,7 +968,9 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         if zoom && !mac {
             app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT);
         } else if environment {
-            turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
+            if !crate::display_settings::environment_locked(app) {
+                turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
+            }
         } else {
             orbit(app, delta);
         }
