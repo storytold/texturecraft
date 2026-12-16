@@ -131,7 +131,7 @@ fn the_inactive_set_hint_tracks_the_configured_gesture_and_an_unbound_action() {
 
 fn label_in(h: &Harness<'_, TextureCraftApp>, rect: egui::Rect, label: &str) -> Option<egui::Rect> {
     use egui_kittest::kittest::Queryable;
-    h.get_all_by_label(label).map(|node| node.rect()).find(|bounds| rect.contains(bounds.center()))
+    h.query_all_by_label(label).map(|node| node.rect()).find(|bounds| rect.contains(bounds.center()))
 }
 
 #[test]

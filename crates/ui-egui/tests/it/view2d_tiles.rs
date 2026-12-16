@@ -43,7 +43,9 @@ fn the_tile_label_includes_only_an_explicit_resolution_and_hides_with_tile_info(
     h.run_steps(2);
     assert!(h.query_by_label(&label).is_some());
     assert!(h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "1002 (256 × 256)")));
-    h.hover_at(rect.center() - egui::vec2(rect.height() * 0.1, 0.0));
+    // Tile 1001 inherits the smaller size. Pick inside its top-left quarter in both layouts.
+    let scale = texturecraft_render::uv_view_scale(rect.aspect_ratio(), h.state().ui.uv_zoom, (512, 256));
+    h.hover_at(rect.center() - rect.size() * egui::vec2(0.375 * scale[0], 0.25 * scale[1]));
     h.run_steps(2);
     assert!(h.query_by_label(&format!("{name} - 1001")).is_some());
     h.state_mut().ui.uv_tile_info = false;
