@@ -83,6 +83,20 @@ fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<S
     changed
 }
 
+/// Keep a differently sized image until the paint creates a real replacement.
+fn over_at_size(img: &mut TileImage, size: (u32, u32), blend: &Blend, src: &CommitSource, staged: Option<StagedImage>, skip_unchanged: bool) -> bool {
+    if skip_unchanged && (img.width(), img.height()) != size {
+        let mut replacement = TileImage::new(size.0, size.1, img.comps());
+        let changed = over(&mut replacement, blend, src, staged, true);
+        if changed {
+            *img = replacement;
+        }
+        return changed;
+    }
+
+    over(img, blend, src, staged, skip_unchanged)
+}
+
 /// Blend the stroke's alpha tile `stroke_alpha` into tile `(tile_x, tile_y)` of an image (`dst`, `components` per texel)
 fn blend_tile(
     dst: &mut [u16],
@@ -452,7 +466,10 @@ fn commit_layer_with_blend(
 
     let mut created = Vec::new();
     for &c in &channels {
-        if blend.is_some() && !pixels.layers.contains_key(&(layer, c)) {
+        if blend.is_some() {
+            if pixels.layers.contains_key(&(layer, c)) {
+                continue;
+            }
             created.push(c);
         }
         pixels.layer_mut(layer, c, size);
@@ -464,7 +481,7 @@ fn commit_layer_with_blend(
     let mode = blend.unwrap_or(BlendMode::Normal);
     let changed = images
         .into_par_iter()
-        .map(|(c, img, staged)| over(img, &Blend { mode, ..layer_blend(c, values, &src) }, &src, staged, blend.is_some()))
+        .map(|(c, img, staged)| over_at_size(img, size, &Blend { mode, ..layer_blend(c, values, &src) }, &src, staged, blend.is_some()))
         .reduce(|| false, |left, right| left || right);
     for channel in created {
         if pixels.layers.get(&(layer, channel)).is_some_and(|image| image.allocated_count() == 0) {
@@ -502,10 +519,14 @@ fn commit_mask_with_blend(
     blend: Option<BlendMode>,
 ) -> bool {
     let created = blend.is_some() && !pixels.masks.contains_key(&effect);
-    let img = pixels.mask_mut(effect, size);
+    if blend.is_none() || created {
+        pixels.mask_mut(effect, size);
+    }
+    let Some(img) = pixels.masks.get_mut(&effect) else { return false };
+
     let value = mask_value(gray);
     let mode = blend.unwrap_or(BlendMode::Normal);
-    let changed = over(img, &Blend { mode, carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None), blend.is_some());
+    let changed = over_at_size(img, size, &Blend { mode, carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None), blend.is_some());
     if created && !changed {
         pixels.masks.remove(&effect);
     }

@@ -422,6 +422,15 @@ fn a_legacy_click_uses_explicit_shared_opacity_channels_and_mask_gray() {
     assert_eq!(session.tool.mask_value, 0.25);
     assert_eq!(session.tool.brush.opacity, 0.5);
     assert_eq!(session.tool.enabled, [Channel::Roughness].into_iter().collect());
+
+    let invert = execute(&mut session, "tool.swapMaskValue", &json!({})).unwrap();
+    assert_eq!(invert, json!({"maskValue": 0.75}));
+    assert_eq!(session.tool.polygon_fill.mask_value, 0.75);
+    let invert = execute(&mut session, "tool.swapMaskValue", &json!({"target": "polygonFill"})).unwrap();
+    assert_eq!(invert, json!({"maskValue": 0.25}));
+    assert_eq!(session.tool.mask_value, 0.75);
+    execute(&mut session, "tool.fill", &at).unwrap();
+    assert!((gray(&session) - 0.25).abs() < 0.01);
 }
 
 #[test]
@@ -457,6 +466,47 @@ fn a_legacy_point_and_box_ignore_the_polygon_fill_loop_setting() {
     let explicit = json!({"shape": "wholeLoop", "x": start.x, "y": start.y});
     assert_eq!(execute(&mut session, "tool.fill", &explicit).unwrap(), json!({"triangles": 8, "polygons": 4, "changed": true}));
     assert!(far_coverage(&session) > 0);
+}
+
+#[test]
+fn a_quantized_no_op_fill_preserves_a_differently_sized_layer_image() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 1), "test", None, 128).unwrap();
+    let layer = session.selected_layer().unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    let image = session.doc.pixels.layer_mut(layer, Channel::BaseColor, (64, 64));
+    image.set(16, 16, &[u16::MAX, 0, 0, u16::MAX]);
+    let before = image.clone();
+    let history = session.history_labels().len();
+
+    // Positive coverage enters the commit path but rounds to zero at 16-bit precision.
+    execute(&mut session, "tool.fillBlending", &json!({"opacity": 1e-10})).unwrap();
+    let fill = execute(&mut session, "tool.fill", &json!({"uv": [0.125, 0.375]})).unwrap();
+
+    assert_eq!(fill, json!({"triangles": 2, "changed": false}));
+    assert_eq!(session.doc.pixels.layer(layer, Channel::BaseColor), Some(&before));
+    assert_eq!(session.history_labels().len(), history);
+}
+
+#[test]
+fn a_quantized_no_op_fill_preserves_a_differently_sized_mask_image() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 1), "test", None, 128).unwrap();
+    let layer = session.selected_layer().unwrap();
+    execute(&mut session, "mask.add.black", &json!({})).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    let point = json!({"uv": [0.125, 0.375]});
+    assert_eq!(execute(&mut session, "tool.fill", &point).unwrap()["changed"], true);
+    let effect = session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects[0].id;
+    let image = session.doc.pixels.mask_mut(effect, (64, 64));
+    image.set(16, 16, &[u16::MAX; 2]);
+    let before = image.clone();
+    let history = session.history_labels().len();
+
+    execute(&mut session, "tool.fillBlending", &json!({"opacity": 1e-10})).unwrap();
+    let fill = execute(&mut session, "tool.fill", &point).unwrap();
+
+    assert_eq!(fill, json!({"triangles": 2, "changed": false}));
+    assert_eq!(session.doc.pixels.masks.get(&effect), Some(&before));
+    assert_eq!(session.history_labels().len(), history);
 }
 
 #[test]

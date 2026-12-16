@@ -1236,13 +1236,13 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let viewport = app.session.viewport;
     let polygon_fill = app.session.tool.tool == Tool::PolygonFill;
     let fill_press = polygon_fill && polygon_fill_accepts_press(&mut app.session, ui, &response);
-    let (loop_owns_press, loop_preview) = crate::polygon_fill_controls::scene_loop_input(app, ui, &response, viewport, painting && fill_press);
+    let (rectangle_owns_press, loop_preview) = crate::polygon_fill_controls::scene_fill_input(app, ui, &response, viewport, painting && fill_press);
     let show = |app: &TextureCraftApp, point: Vec3| project(app, rect, point);
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, false), |app, pointer| app.session.pick(local(pointer), viewport).map(|hit| hit.pos), show);
     } else if painting && polygon_fill {
-        if fill_press && !loop_owns_press {
+        if rectangle_owns_press {
             fill_box = polygon_fill_input(
                 app,
                 ui,
@@ -1903,12 +1903,16 @@ fn segment_in_rect(clip: Rect, from: Pos2, dx: f64, dy: f64) -> Option<(f64, f64
     (enter <= exit).then_some((enter, exit))
 }
 
+pub(crate) fn polygon_fill_box_id(response: &egui::Response) -> egui::Id {
+    response.id.with("polygon_fill_box")
+}
+
 /// End a preview on focus loss and ignore the old button until the next primary press.
 fn polygon_fill_accepts_press(session: &mut Session, ui: &Ui, response: &egui::Response) -> bool {
     let blocked = response.id.with("polygon_fill_focus_lost");
     if focus_lost(ui.ctx()) {
         ui.data_mut(|data| {
-            data.remove::<Pos2>(response.id.with("polygon_fill_box"));
+            data.remove::<Pos2>(polygon_fill_box_id(response));
             data.insert_temp(blocked, true);
         });
         session.end_polygon_fill_box();
@@ -1929,7 +1933,7 @@ fn polygon_fill_input(
     fill_at: impl Fn(&mut Session, Pos2) -> texturecraft_engine::Result<usize>,
     drag_box: impl Fn(&mut Session, Pos2, Pos2) -> texturecraft_engine::Result<usize>,
 ) -> Option<[Pos2; 2]> {
-    let origin_id = response.id.with("polygon_fill_box");
+    let origin_id = polygon_fill_box_id(response);
     let dragging = response.dragged_by(PointerButton::Primary);
     let released = response.drag_stopped_by(PointerButton::Primary);
     let held = ui.input(|input| input.pointer.primary_down());

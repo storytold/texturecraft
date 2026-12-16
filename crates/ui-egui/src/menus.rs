@@ -280,6 +280,9 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.pickLayer" | "ui.hold.stencil" | "ui.hold.clone" | "ui.hold.ignoreStencil" | "ui.hold.resume" => {}
         key if key.starts_with("ui.manipulator.") => app.ui.warp_toolbar.shortcut(key),
         "ui.toggleSymmetry" => crate::symmetry::toggle_brush(app),
+        "tool.swapMaskValue" if app.session.tool.tool == Tool::PolygonFill => {
+            app.run(id, json!({"target": "polygonFill"}));
+        }
         "ui.toggleLazy" => {
             let lazy = crate::toolbar::toggled_lazy_distance(app.session.tool.brush.lazy);
             app.run("tool.brush", serde_json::json!({ "lazy": lazy }));

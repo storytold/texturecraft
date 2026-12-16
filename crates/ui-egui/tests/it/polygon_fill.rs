@@ -142,6 +142,8 @@ fn a_toolbar_srgb_color_is_painted_as_linear_base_color() {
     click(&mut harness, point);
     assert_eq!(history(&harness).len(), before, "closing the picker does not paint");
     assert!(!egui::Popup::is_any_open(&harness.ctx));
+    let swatch = harness.query_all_by_role_and_label(egui::Role::Button, "Fill color").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
+    assert_eq!(swatch.accesskit_node().value().as_deref(), Some("4080C0"));
     click(&mut harness, point);
     assert_eq!(history(&harness).len(), before + 1);
 
@@ -213,6 +215,44 @@ fn interrupting_a_loop_never_reuses_the_press_for_a_rectangle() {
     harness.event(Event::PointerButton { pos: other, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(1);
     assert_eq!(history(&harness).len(), before + 1, "resuming tool input does not start a box from the interrupted press");
+}
+
+#[test]
+fn an_alt_navigation_press_never_becomes_a_polygon_fill() {
+    for shape in [FillSelection::Rectangle, FillSelection::WholeLoop, FillSelection::PartialLoop] {
+        let mut harness = quad_loop_app();
+        harness.state_mut().session.tool.polygon_fill.selection = shape;
+        let start = quad_point(&harness, -0.7, -0.7);
+        let camera = harness.state().session.camera;
+        let before = history(&harness).len();
+
+        harness.event(Event::ModifiersChanged(Modifiers::ALT));
+        harness.hover_at(start);
+        harness.run_steps(1);
+        // A popup at press time leaves the gesture to the viewport's modifier fallback.
+        let popup = egui::Id::new("navigation_press_while_popup_open");
+        egui::Popup::open_id(&harness.ctx, popup);
+        harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::ALT });
+        harness.run_steps(1);
+        egui::Popup::close_id(&harness.ctx, popup);
+        harness.hover_at(start + vec2(16.0, 2.0));
+        harness.run_steps(2);
+        assert_ne!(harness.state().session.camera, camera, "the Alt drag navigates");
+
+        harness.event(Event::ModifiersChanged(Modifiers::NONE));
+        let end = quad_point(&harness, 0.06, -0.6);
+        harness.hover_at(end);
+        harness.run_steps(2);
+        harness.event(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(2);
+        assert_eq!(painted_tiles(&harness), 0, "{shape:?}");
+        assert_eq!(history(&harness).len(), before, "{shape:?}");
+
+        harness.state_mut().session.tool.polygon_fill.selection = FillSelection::Rectangle;
+        let point = quad_point(&harness, 0.45, 0.75);
+        click(&mut harness, point);
+        assert_eq!(history(&harness).len(), before + 1, "a fresh press fills after {shape:?}");
+    }
 }
 
 #[test]
@@ -317,6 +357,13 @@ fn the_top_bar_eyedropper_samples_the_selected_mask_without_painting() {
     assert!(harness.state().session.tool.polygon_fill.mask_value > 0.95);
     assert!(harness.state().picking_color.is_none());
     assert_eq!(history(&harness).len(), before, "a pick does not make a paint action");
+
+    let shared = harness.state().session.tool.mask_value;
+    let ctx = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "tool.swapMaskValue");
+    assert!(harness.state().session.tool.polygon_fill.mask_value < 0.05, "the menu inverts the picked gray");
+    assert_eq!(harness.state().session.tool.mask_value, shared);
+    assert_eq!(history(&harness).len(), before, "the inversion changes only the tool");
 }
 
 /// Allocated tiles in the selected layer's base color

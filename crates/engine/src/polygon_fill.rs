@@ -365,6 +365,8 @@ impl Session {
         fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &triangles);
         let paint = self.polygon_paint(scope);
         let changed = if self.quick_mask.editing {
+            // Quick Mask bypasses the document edit that normally finishes a live preview.
+            self.end_polygon_fill_box();
             self.paint_polygon_fill(texture_set, &canvas, &paint)?
         } else {
             self.edit_if_changed("Polygon fill", false, |session| session.paint_polygon_fill(texture_set, &canvas, &paint).map(|changed| (changed, changed)))?
@@ -672,6 +674,32 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_mask_point_fill_survives_the_next_loop_preview() {
+        use crate::FillSelection;
+        use serde_json::json;
+
+        let mut session = fill_session(primitives::plane(2.0, 4));
+        top_view(&mut session);
+        crate::execute(&mut session, "viewport.quickMask.toggleEdit", &json!({})).unwrap();
+        let start = screen_on_plane(&session, -0.92, -0.7);
+        let short = screen_on_plane(&session, -0.46, -0.7);
+        let end = screen_on_plane(&session, 0.06, -0.7);
+        let history = session.history_labels().len();
+        let point_coverage = |session: &Session| session.quick_mask_image(0, (128, 128)).get(112, 112)[0];
+
+        assert_eq!(session.drag_polygon_fill_loop(start, short, session.viewport, FillSelection::PartialLoop).unwrap(), (4, 2));
+        assert_eq!(point_coverage(&session), 0, "the point is outside the loop");
+        let point_fill = crate::execute(&mut session, "tool.fill", &json!({"uv": [0.875, 0.875]})).unwrap();
+        assert_eq!(point_fill["changed"], true);
+        assert_eq!(point_coverage(&session), u16::MAX);
+
+        assert_eq!(session.drag_polygon_fill_loop(start, end, session.viewport, FillSelection::PartialLoop).unwrap(), (6, 3));
+        session.end_polygon_fill_box();
+        assert_eq!(point_coverage(&session), u16::MAX, "a new preview preserves the acknowledged point fill");
+        assert_eq!(session.history_labels().len(), history);
+    }
+
+    #[test]
     fn both_loop_modes_respect_visible_polygons_only() {
         let mut plane = primitives::plane(2.0, 4);
         let mut cover = primitives::plane(0.85, 1);
@@ -827,10 +855,13 @@ mod tests {
         let narrow_box = Vec2::new(0.3, 1.0);
         assert_eq!(session.drag_polygon_fill_box_uv(Vec2::ZERO, narrow_box).unwrap(), 16, "intersection: the two columns the box touches");
 
-        // Contained center would select one column, so a second selection would show 8
         session.tool.polygon_fill.hit_test = FillHitTest::ContainedCenter;
-        assert_eq!(session.drag_polygon_fill_box_uv(Vec2::ZERO, narrow_box).unwrap(), 16, "the same box selects nothing again");
-        assert_eq!(session.drag_polygon_fill_box_uv(Vec2::ZERO, narrow_box + Vec2::new(0.01, 0.0)).unwrap(), 8, "a moved box selects again");
+        assert_eq!(session.drag_polygon_fill_box_uv(Vec2::ZERO, narrow_box).unwrap(), 16, "the unmoved box keeps its selection");
+        let moved_box = narrow_box + Vec2::new(0.01, 0.0);
+        assert_eq!(session.drag_polygon_fill_box_uv(Vec2::ZERO, moved_box).unwrap(), 16, "moving the box keeps the original hit test");
+
+        session.end_polygon_fill_box();
+        assert_eq!(session.drag_polygon_fill_box_uv(Vec2::ZERO, moved_box).unwrap(), 8, "the next drag uses contained centers");
     }
 
     #[test]

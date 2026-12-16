@@ -75,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Invert mask value",
             ["Tools"],
             Some("X"),
-            "{} — mask value becomes 1 − value: switch the brush between adding to and removing from the mask",
+            "{target?: polygonFill} — mask value becomes 1 − value: switch between adding to and removing from the mask",
             paints_mask,
             swap_mask_value
         ),
@@ -514,8 +514,9 @@ fn paints_mask(session: &Session) -> std::result::Result<(), String> {
     if targets_mask { Ok(()) } else { Err("select a mask to paint on".into()) }
 }
 
-fn swap_mask_value(session: &mut Session, _: &Value) -> Result<Value> {
-    let gray = if session.tool.tool == Tool::PolygonFill { &mut session.tool.polygon_fill.mask_value } else { &mut session.tool.mask_value };
+fn swap_mask_value(session: &mut Session, params: &Value) -> Result<Value> {
+    let polygon_fill = polygon_fill_scope(params, "tool.swapMaskValue")?;
+    let gray = if polygon_fill { &mut session.tool.polygon_fill.mask_value } else { &mut session.tool.mask_value };
     *gray = 1.0 - *gray;
     session.revision = session.revision.wrapping_add(1);
 

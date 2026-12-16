@@ -10,6 +10,7 @@ use texturecraft_engine::{FillSelection, PolygonFillSettings, Tool};
 use crate::TextureCraftApp;
 use crate::color_picker::ColorPick;
 use crate::i18n::{tr, trf};
+use crate::keymap::Mouse;
 use crate::theme::Tokens;
 use crate::widgets::icon_button;
 
@@ -105,6 +106,8 @@ fn fill_color_swatch(ui: &mut Ui, label: &str, linear: &mut [f32; 3]) -> bool {
             crate::color_picker::closed_by_press(ctx);
         }
     }
+    let value = crate::color_picker::hex([color.r(), color.g(), color.b()].map(|byte| f32::from(byte) / 255.0));
+    ctx.accesskit_node_builder(response.id, |node| node.set_value(value));
     let changed = shown.is_some_and(|popup| popup.inner);
     if changed {
         *linear = [color.r(), color.g(), color.b()].map(|byte| texturecraft_engine::texel::srgb_to_linear(f32::from(byte) / 255.0));
@@ -140,23 +143,25 @@ pub(crate) struct LoopPreview {
     polygons: usize,
 }
 
-/// Returns whether loop input owns the current gesture and, while dragging a partial loop, its preview.
-pub(crate) fn scene_loop_input(app: &mut TextureCraftApp, ui: &Ui, response: &Response, viewport: Vec2, enabled: bool) -> (bool, Option<LoopPreview>) {
+/// Returns whether the current press owns a rectangle and, while dragging a partial loop, its preview.
+pub(crate) fn scene_fill_input(app: &mut TextureCraftApp, ui: &Ui, response: &Response, viewport: Vec2, enabled: bool) -> (bool, Option<LoopPreview>) {
     let id = response.id.with("polygon_fill_loop");
     let (held, pointer) = ui.input(|input| (input.pointer.primary_down(), input.pointer.latest_pos()));
     if !enabled || app.session.tool.tool != Tool::PolygonFill {
         let interrupted = ui.data_mut(|data| {
             let Some(mut gesture) = data.get_temp::<Gesture>(id) else { return false };
-            if !held || gesture.shape == FillSelection::Rectangle {
+            let rectangle = gesture.shape == FillSelection::Rectangle;
+            if rectangle {
+                data.remove::<Pos2>(crate::viewport::polygon_fill_box_id(response));
+            }
+            let first_interruption = !gesture.interrupted;
+            if !held || rectangle {
                 data.remove::<Gesture>(id);
             } else {
-                // The same press can return from navigation but must never restart as a rectangle
-                let first_interruption = !gesture.interrupted;
                 gesture.interrupted = true;
                 data.insert_temp(id, gesture);
-                return first_interruption;
             }
-            gesture.shape != FillSelection::Rectangle && !gesture.interrupted
+            first_interruption
         });
         if interrupted {
             app.session.end_polygon_fill_box();
@@ -167,7 +172,11 @@ pub(crate) fn scene_loop_input(app: &mut TextureCraftApp, ui: &Ui, response: &Re
     let press = ui.input(|input| {
         input.events.iter().find_map(|event| match event {
             Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers }
-                if response.rect.contains(*pos) && (response.hovered() || response.is_pointer_button_down_on()) =>
+                if response.interact_rect.contains(*pos)
+                    && (response.hovered() || response.is_pointer_button_down_on())
+                    && !app.bindings.mouse(Mouse::Rotate, *modifiers)
+                    && !app.bindings.mouse(Mouse::SnapRotate, *modifiers)
+                    && app.bindings.pan_button(*modifiers) != Some(PointerButton::Primary) =>
             {
                 Some((*pos, modifiers.shift))
             }
@@ -188,10 +197,10 @@ pub(crate) fn scene_loop_input(app: &mut TextureCraftApp, ui: &Ui, response: &Re
         ui.data_mut(|data| data.remove::<Gesture>(id));
     }
     if gesture.shape == FillSelection::Rectangle {
-        return (false, None);
+        return (true, None);
     }
     if gesture.interrupted {
-        return (true, None);
+        return (false, None);
     }
 
     let local = |point: Pos2| Vec2::new(point.x - response.rect.left(), point.y - response.rect.top());
@@ -219,7 +228,7 @@ pub(crate) fn scene_loop_input(app: &mut TextureCraftApp, ui: &Ui, response: &Re
         app.session.end_polygon_fill_box();
     }
 
-    (true, preview)
+    (false, preview)
 }
 
 /// Draw the partial span and announce its current face count.

@@ -226,6 +226,8 @@ target texels changed.
 `visibleOnly`. Supplying `shape` also selects the Polygon Fill settings. `tool.fillBlending`
 sets document fill blend and opacity. Quick Mask uses coverage and opacity.
 `tool.material {target: "polygonFill", ...}` sets fill channel switches and document-mask gray.
+`tool.swapMaskValue {target: "polygonFill"}` inverts this gray. Without `target`, it inverts the
+shared gray used by legacy `tool.click`.
 Channel colors are shared with the other tools. `tool.fillColorPick` takes `x`, `y` and optional
 `viewport` and sets the shared color or fill mask gray without painting.
 
