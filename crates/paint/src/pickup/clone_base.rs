@@ -54,9 +54,14 @@ impl CloneBase {
 
         // An empty stack has neutral channel defaults and needs no second lookup
         let stack = &project.texture_sets.get(snapshot.ts)?.stack;
-        if stack.iter().all(|id| project.layers.get(id).is_none_or(|layer| !layer.visible ||
-            (matches!(layer.kind, LayerKind::Paint) && layer.content_effects.is_empty() &&
-             modes.keys().all(|&channel| snapshot.pixels.layer(*id, channel).is_none())))) {
+        if stack.iter().all(|id| {
+            project.layers.get(id).is_none_or(|layer| {
+                !layer.visible
+                    || (matches!(layer.kind, LayerKind::Paint)
+                        && layer.content_effects.is_empty()
+                        && modes.keys().all(|&channel| snapshot.pixels.layer(*id, channel).is_none()))
+            })
+        }) {
             return None;
         }
 
@@ -73,7 +78,9 @@ impl CloneBase {
                 missing.push(tile);
             }
         }
-        if !missing.is_empty() && let Some(inputs) = self.snapshot.inputs(gbuf) {
+        if !missing.is_empty()
+            && let Some(inputs) = self.snapshot.inputs(gbuf)
+        {
             texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
         }
     }

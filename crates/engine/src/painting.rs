@@ -346,7 +346,10 @@ impl Session {
                     values.keys().copied(),
                 ),
             };
-            if tool == Tool::Clone && composite_pickup && let Some(row) = self.selected_layer() {
+            if tool == Tool::Clone
+                && composite_pickup
+                && let Some(row) = self.selected_layer()
+            {
                 pickup.clone_over(snapshot(None), row);
             }
             if tool == Tool::Smudge && stroke.settings.symmetry.any() {
