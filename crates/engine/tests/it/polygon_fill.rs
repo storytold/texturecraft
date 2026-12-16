@@ -66,7 +66,7 @@ fn the_inherited_mask_eyedropper_reads_the_source_at_the_hit_uv() {
         session.camera.set_angles(0.0, 1.55);
         session.camera.ortho = true;
 
-        let pick = |session: &mut Session, u| {
+        let pick = |session: &mut Session, u: f32| {
             let point = Vec3::new(0.5 + 2.0 * u / uv_span, 0.0, -0.25);
             let screen = texturecraft_paint::screen_point(session.camera.view_proj(1.0), point, session.viewport).unwrap();
             execute(session, "tool.fillColorPick", &json!({"x": screen.x, "y": screen.y, "viewport": [400, 400]}))
