@@ -31,6 +31,8 @@ fn quad_loop_app() -> Harness<'static, TextureCraftApp> {
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    // The first column of the plane must be inside the scene canvas regardless of the split view's aspect.
+    harness.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Only3D;
     harness.run_steps(4);
     harness
 }
@@ -40,7 +42,14 @@ fn quad_point(harness: &Harness<'_, TextureCraftApp>, x: f32, z: f32) -> Pos2 {
     let view = app.viewport_rect;
     let size = app.session.viewport;
     let point = app.session.camera.view_proj(size.x / size.y).project_point3(Vec3::new(x, 0.0, z));
-    pos2(view.left() + (point.x + 1.0) * 0.5 * size.x, view.top() + (1.0 - point.y) * 0.5 * size.y)
+    let canvas = egui::vec2((point.x + 1.0) * 0.5 * size.x, (1.0 - point.y) * 0.5 * size.y);
+    let screen = view.min + canvas;
+    assert!(view.contains(screen), "quad point ({x}, {z}) projects to {screen:?} outside {view:?}");
+    let scene = harness.ctx.read_response(texturecraft_ui_egui::viewport::view_3d_id()).unwrap();
+    assert!(scene.interact_rect.contains(screen), "quad point ({x}, {z}) is clipped from the scene widget");
+    let local = texturecraft_engine::geom::glam::Vec2::new(canvas.x, canvas.y);
+    assert!(app.session.pick(local, size).is_some(), "quad point ({x}, {z}) misses the mesh");
+    screen
 }
 
 /// Drag the primary button from `from` to `to` in a few moves
@@ -100,6 +109,7 @@ fn dismissing_the_toolbar_fill_picker_leaves_the_mesh_alone() {
     swatch.click();
     harness.run_steps(3);
     assert!(egui::Popup::is_any_open(&harness.ctx), "the toolbar's color popup opened");
+    harness.get_by_label("Copy RGB values");
     let before = history(&harness).len();
     let point = quad_point(&harness, 0.45, 0.75);
     harness.hover_at(point);
@@ -143,6 +153,7 @@ fn interrupting_a_loop_never_reuses_the_press_for_a_rectangle() {
     harness.run_steps(1);
     assert_eq!(history(&harness).len(), before + 1, "the interrupted loop commits once");
     assert!(harness.query_by_label("3 polygons").is_none());
+    harness.state_mut().session.tool.polygon_fill.selection = FillSelection::Rectangle;
     harness.state_mut().session.tool.tool = Tool::PolygonFill;
     harness.hover_at(other);
     harness.run_steps(1);

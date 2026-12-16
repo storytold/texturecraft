@@ -362,13 +362,16 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             }
         }
         Tool::PolygonFill => {
-            fill_mode_buttons(app, ui);
-            ui.separator();
-            if let Ok(mask) = crate::dock::polygon_fill_paints_mask(app) {
-                crate::polygon_fill_controls::swatch(app, ui, mask);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = COMPACT_BAR_SPACING;
+                fill_mode_buttons(app, ui);
                 ui.separator();
-            }
-            crate::symmetry::toolbar_controls(app, ui);
+                if let Ok(mask) = crate::dock::polygon_fill_paints_mask(app) {
+                    crate::polygon_fill_controls::swatch(app, ui, mask);
+                    ui.separator();
+                }
+                crate::symmetry::toolbar_controls(app, ui);
+            });
         }
         Tool::ColorPicker => {
             ui.label(RichText::new(tr("Click the mesh to pick its material into the brush")).color(tokens.text_dim));

@@ -76,23 +76,39 @@ pub(crate) fn swatch(app: &mut TextureCraftApp, ui: &mut Ui, mask: bool) {
 }
 
 fn fill_color_swatch(ui: &mut Ui, label: &str, linear: &mut [f32; 3]) -> bool {
-    // egui's color editor keys its popup from the next auto id before drawing the swatch.
-    let popup_id = ui.auto_id_with("popup");
-    let ctx = ui.ctx().clone();
-    let was_open = egui::Popup::is_id_open(&ctx, popup_id);
-    let response = ui.color_edit_button_rgb(linear).on_hover_text(label);
-    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
-    if egui::Popup::is_id_open(&ctx, popup_id) {
-        if let Some(popup) = ctx.read_response(popup_id) {
-            crate::color_picker::remember_window(&ctx, popup.rect);
+    const PICKER_WIDTH: f32 = 275.0;
+
+    let srgb = linear.map(|component| texturecraft_engine::texel::linear_to_srgb(component));
+    let [r, g, b] = crate::color_picker::eight_bit(srgb);
+    let mut color = Color32::from_rgb(r, g, b);
+    let (rect, response) = ui.allocate_exact_size(ui.spacing().interact_size, Sense::click());
+    let response = response.on_hover_text(label);
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let tokens = Tokens::get(ui.ctx());
+    let border = if response.has_focus() { tokens.accent } else { tokens.field_border };
+    ui.painter().rect(rect, 4.0, color, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+
+    let popup_id = response.id.with("fill_color");
+    let ctx = ui.ctx();
+    let was_open = egui::Popup::is_id_open(ctx, popup_id);
+    let shown = egui::Popup::menu(&response).id(popup_id).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::widgets::color_picker(ui, popup_id.with("picker"), &mut color, PICKER_WIDTH)
+    });
+    if egui::Popup::is_id_open(ctx, popup_id) {
+        if let Some(popup) = &shown {
+            crate::color_picker::remember_window(ctx, popup.response.rect);
         }
     } else if was_open {
-        crate::color_picker::forget_window(&ctx);
+        crate::color_picker::forget_window(ctx);
         if ui.input(|input| input.pointer.any_down() || input.pointer.any_released()) {
-            crate::color_picker::closed_by_press(&ctx);
+            crate::color_picker::closed_by_press(ctx);
         }
     }
-    response.changed()
+    let changed = shown.is_some_and(|popup| popup.inner);
+    if changed {
+        *linear = [color.r(), color.g(), color.b()].map(|byte| texturecraft_engine::texel::srgb_to_linear(f32::from(byte) / 255.0));
+    }
+    changed
 }
 
 /// The existing viewport eyedropper samples the actual mask for the Polygon Fill gray swatch.
