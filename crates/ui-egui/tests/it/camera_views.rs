@@ -344,7 +344,10 @@ fn snap_rotate_and_next_camera_are_bindable_and_a_bound_key_runs_them() {
 }
 
 fn preset_panel() -> Harness<'static, TextureCraftApp> {
-    let mut h = harness();
+    open_preset_panel(harness())
+}
+
+fn open_preset_panel(mut h: Harness<'static, TextureCraftApp>) -> Harness<'static, TextureCraftApp> {
     h.state_mut().ui.prefs.language = "en".into();
     h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Display);
     h.state_mut().run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
@@ -426,7 +429,7 @@ fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
 
 #[test]
 fn a_guarded_update_waits_for_the_selected_camera_glide_to_end() {
-    let mut h = preset_panel();
+    let mut h = open_preset_panel(slow_glide_harness());
     let saved = h.state().session.camera;
     let app = h.state_mut();
     app.run("camera.select", json!({})).unwrap();
