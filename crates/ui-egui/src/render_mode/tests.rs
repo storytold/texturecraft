@@ -338,6 +338,62 @@ fn cpu_render_resumes_and_only_restarts_for_traced_changes() {
     assert!(!Arc::ptr_eq(&original, &app.render.job.as_ref().unwrap().latest), "the changed scene starts a fresh job on resume");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_late_cpu_pass_keeps_the_paused_picture_until_resume() {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc};
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(48.0, 32.0));
+    let size = super::render_size(rect);
+    assert!(super::prepare_cpu_materials(&mut app.session, false));
+    let render_key = super::key(&app, &super::scene_key(&app.session, true), size);
+    let request = super::request(&app);
+    let pixel_count = (size.0 * size.1) as usize;
+    let before = [10, 20, 30, 255].repeat(pixel_count);
+    let later = [40, 50, 60, 255].repeat(pixel_count);
+    app.render.shown = Some((size.0, size.1, before.clone()));
+    app.render.shown_output = Some(request.output);
+    app.render.samples = 1;
+    app.render.elapsed = 0.5;
+    app.render.texture = Some(context.load_texture(
+        "paused CPU render",
+        egui::ColorImage::filled([size.0 as usize, size.1 as usize], egui::Color32::from_rgb(10, 20, 30)),
+        egui::TextureOptions::LINEAR,
+    ));
+    let latest = Arc::new(Mutex::new(None));
+    let (wake, _receiver) = mpsc::sync_channel(1);
+    app.render.job = Some(super::Job {
+        key: render_key,
+        latest: latest.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        requested: Arc::new(Mutex::new(request)),
+        wake,
+    });
+
+    super::set_paused(&mut app, &context, true);
+    *latest.lock().unwrap() =
+        Some(Ok(super::Frame { width: size.0, height: size.1, rgba: later.clone(), samples: 2, output: request.output, elapsed: 1.0 }));
+    let draw = |app: &mut crate::TextureCraftApp| {
+        context.run_ui(Default::default(), |ui| super::show_cpu(app, ui, rect)).drop_without_applying_deltas();
+    };
+    draw(&mut app);
+    assert_eq!(app.render.shown.as_ref().unwrap().2, before);
+    assert_eq!((app.render.samples, app.render.elapsed), (1, 0.5));
+    assert!(latest.lock().unwrap().is_some(), "the completed pass survives the pause");
+
+    super::set_paused(&mut app, &context, false);
+    draw(&mut app);
+    assert_eq!(app.render.shown.as_ref().unwrap().2, later);
+    assert_eq!((app.render.samples, app.render.elapsed), (2, 1.0));
+    assert!(latest.lock().unwrap().is_none(), "the same-scene resume consumes the queued pass");
+}
+
 /// A cached environment identifies its source without retaining deleted pixels.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]

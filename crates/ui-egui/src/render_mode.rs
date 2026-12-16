@@ -626,38 +626,42 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
 fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     let ctx = ui.ctx();
     let request = request(app);
-    if !request.paused {
-        if !prepare_cpu_materials(&mut app.session, false) {
-            app.render.job = None;
-            app.render.shown = None;
-            app.render.cpu_effect_error = None;
-            paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
-            ctx.request_repaint();
-            return;
-        }
+    if request.paused {
+        // A worker may finish its current pass after Pause. Leave that result for Resume.
+        paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
+        return;
+    }
 
-        // Material edits restart the CPU tracer because it reads the composites
-        let size = render_size(rect);
-        let render_key = key(app, &scene_key(&app.session, true), size);
-        if app.render.cpu_error.as_ref().is_some_and(|((key, output), _)| *key == render_key && *output == request.output) {
-            paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
-            return;
-        }
+    if !prepare_cpu_materials(&mut app.session, false) {
+        app.render.job = None;
+        app.render.shown = None;
+        app.render.cpu_effect_error = None;
+        paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
+        ctx.request_repaint();
+        return;
+    }
 
-        app.render.cpu_error = None;
-        if app.render.job.as_ref().is_none_or(|job| job.key != render_key) {
-            app.render.job = None;
-            app.render.shown = None;
-            app.render.samples = 0;
-            app.render.elapsed = 0.0;
-            app.render.cpu_effect_error = None;
-            match start(app, ctx, render_key.clone(), size) {
-                Ok(job) => app.render.job = Some(job),
-                Err(error) => {
-                    app.render.cpu_error = Some(((render_key, request.output), error));
-                    paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
-                    return;
-                }
+    // Material edits restart the CPU tracer because it reads the composites
+    let size = render_size(rect);
+    let render_key = key(app, &scene_key(&app.session, true), size);
+    if app.render.cpu_error.as_ref().is_some_and(|((key, output), _)| *key == render_key && *output == request.output) {
+        paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
+        return;
+    }
+
+    app.render.cpu_error = None;
+    if app.render.job.as_ref().is_none_or(|job| job.key != render_key) {
+        app.render.job = None;
+        app.render.shown = None;
+        app.render.samples = 0;
+        app.render.elapsed = 0.0;
+        app.render.cpu_effect_error = None;
+        match start(app, ctx, render_key.clone(), size) {
+            Ok(job) => app.render.job = Some(job),
+            Err(error) => {
+                app.render.cpu_error = Some(((render_key, request.output), error));
+                paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
+                return;
             }
         }
     }
