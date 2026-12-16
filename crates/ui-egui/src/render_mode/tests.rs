@@ -135,12 +135,12 @@ fn replacing_a_paused_project_starts_a_fresh_render_in_the_same_mode() {
     app.render.shown = Some((1, 1, vec![0, 0, 255, 255]));
     app.render.samples = 1;
     app.render.elapsed = 1.25;
-    assert_eq!(inspect(&mut app), serde_json::json!({"paused": true, "samples": 1, "elapsedSeconds": 1.25}));
+    assert_eq!(inspect(&mut app), serde_json::json!({"paused": true, "samples": 1, "elapsedSeconds": 1.25, "timeLimitBlocked": false}));
 
     let previous_project = app.session.project_id;
     app.session = session();
     assert!(app.session.project_open && app.session.project_id != previous_project);
-    assert_eq!(inspect(&mut app), serde_json::json!({"paused": false, "samples": 0, "elapsedSeconds": 0.0}));
+    assert_eq!(inspect(&mut app), serde_json::json!({"paused": false, "samples": 0, "elapsedSeconds": 0.0, "timeLimitBlocked": false}));
 
     draw(&mut app);
     assert_eq!(app.ui.mode, crate::state::Mode::Rendering);
@@ -1005,6 +1005,8 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
         (trace.resets, trace.sampling_passes, trace.resolved.unwrap())
     };
 
+    app.ui.mode = crate::state::Mode::Rendering;
+    super::prepare_viewport(&mut app, &context);
     app.ui.render.max_samples = 1;
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     draw(&mut app, 0.3);
@@ -1028,7 +1030,8 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     super::refresh_gpu_time_limit(&app);
     submit_gpu_frame(&render, &context, queued);
     draw(&mut app, 10.34);
-    assert!(super::gpu_time_blocked(&app));
+    let status = crate::control::handle(&mut app, &context, "ui.inspect", &serde_json::Value::Null);
+    assert_eq!(status["result"]["renderStatus"]["timeLimitBlocked"], true);
     assert!(!app.ui.render.cpu && app.render.job.is_none(), "the limit must preserve the selected GPU");
     assert_eq!(traced(), stopped, "an unavailable limit holds even an already queued GPU pass");
     let view = app.render.gpu.as_ref().unwrap();
@@ -1049,7 +1052,6 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     assert_eq!(traced(), stopped, "a queued callback honors pause before encoding any sampling commands");
 
     let key = app.render.gpu.as_ref().unwrap().key.clone();
-    app.ui.mode = crate::state::Mode::Rendering;
     app.ui.hide_ui = true;
     let mut paused = context.run_ui(egui::RawInput { time: Some(12.0), ..Default::default() }, |ui| crate::viewport::central(&mut app, ui));
     paused.textures_delta.clear();
