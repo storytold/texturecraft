@@ -105,6 +105,12 @@ fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_lig
     assert!(turned.iter().map(|(pos, _)| pos).eq(initial.iter().map(|(pos, _)| pos)), "the sphere itself does not turn or move");
     assert_ne!(turned, initial, "dragging changes the light");
     assert!(h.get_by_role_and_label(Role::Button, "Preview light").is_focused(), "the drag focuses the light control");
+
+    button(&mut h, control.center(), PointerButton::Primary, true);
+    button(&mut h, control.center(), PointerButton::Primary, false);
+    assert_eq!(sphere(&h, control), turned, "a primary click leaves the light unchanged");
+    assert!(h.get_by_role_and_label(Role::Button, "Preview light").is_focused(), "the click keeps focus on the light control");
+
     h.key_press(Key::ArrowUp);
     h.step();
     assert_ne!(sphere(&h, control), turned, "the focused light moves with the arrow keys");
