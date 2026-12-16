@@ -99,6 +99,10 @@ fn a_channel_cards_name_is_not_read_as_unavailable() {
     assert!(!card.accesskit_node().is_disabled(), "the card's reset and value row answer, so its name must not read as unavailable");
 }
 
+fn has_source(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
+    h.query_all_by_role(Role::Label).any(|node| node.accesskit_node().value().as_deref() == Some(text))
+}
+
 fn slot_value(h: &Harness<'_, TextureCraftApp>) -> String {
     h.get_by_role_and_label(Role::ComboBox, "Brush material").accesskit_node().value().unwrap()
 }
@@ -118,7 +122,7 @@ fn material_slot_picks_replaces_and_clears_a_simple_material() {
         assert_eq!(slot_value(&h), name);
         assert_eq!(h.state().session.tool.material.as_deref(), Some(id));
         if id == "copper_hammered" {
-            h.get_by_label("Base color: Hammered · procedural");
+            assert!(has_source(&h, "Base color: Hammered · procedural"));
         }
     }
     let values = h.state().session.tool.values.clone();
@@ -141,11 +145,24 @@ fn material_slot_tracks_shelf_picks_and_manual_edits() {
     execute(&mut h.state_mut().session, "tool.material", &json!({"material":"cobblestone"})).unwrap();
     h.run_steps(SETTLE_FRAMES);
     assert_eq!(slot_value(&h), "Cobblestone");
-    h.get_by_label("Base color: Cells · procedural");
+    assert!(has_source(&h, "Base color: Cells · procedural"));
     click_in_card(&mut h, "Base color", Role::Button, "Restore defaults");
     assert_eq!(slot_value(&h), "No material");
-    h.get_by_label("Base color: Uniform");
+    assert!(has_source(&h, "Base color: Uniform"));
     execute(&mut h.state_mut().session, "tool.eraser", &json!({})).unwrap();
     h.run_steps(SETTLE_FRAMES);
     assert!(h.query_by_role_and_label(Role::ComboBox, "Brush material").is_none());
+}
+
+#[test]
+fn material_slot_keeps_a_picked_normal_visible_until_reset() {
+    let mut h = material_section("paint");
+    execute(&mut h.state_mut().session, "tool.material", &json!({"channel":"normal","value":[1.0,0.5,0.5]})).unwrap();
+    execute(&mut h.state_mut().session, "tool.material", &json!({"material":"Steel"})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(has_source(&h, "Normal: Uniform"));
+    click_in_card(&mut h, "Normal", Role::Button, "Restore defaults");
+    assert_eq!(tool_value(&h, Channel::Normal), Channel::Normal.default_value());
+    assert!(has_source(&h, "Normal: Flat"));
+    assert_eq!(slot_value(&h), "No material");
 }

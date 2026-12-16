@@ -155,7 +155,11 @@ fn norm(x: &str) -> String {
 }
 
 pub fn find(id: &str) -> Option<&'static SmartMaterial> {
-    MATERIALS.iter().find(|m| norm(m.id) == norm(id) || norm(m.label) == norm(id))
+    // Shelf thumbnails and the brush slot already pass canonical ids on every frame
+    MATERIALS.iter().find(|m| m.id == id).or_else(|| {
+        let key = norm(id);
+        MATERIALS.iter().find(|m| norm(m.id) == key || norm(m.label) == key)
+    })
 }
 
 fn u(v: f32) -> Source {

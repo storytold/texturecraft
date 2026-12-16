@@ -40,11 +40,7 @@ pub(crate) fn material_section(app: &mut TextureCraftApp, sheet: &mut PropertySh
     if material {
         material_slot(app, sheet);
     }
-    let sources = if material {
-        app.session.tool.material.as_deref().map(|id| material_sources(sheet.ui, id))
-    } else {
-        None
-    };
+    let sources = if material { app.session.tool.material.as_deref().map(|id| material_sources(sheet.ui, id)) } else { None };
     let shown: Vec<Channel> = channels.into_iter().filter(|channel| app.session.tool.enabled.contains(channel)).collect();
     for channel in shown {
         let source = sources.as_ref().and_then(|sources| sources.iter().find(|(key, _)| *key == channel).map(|(_, source)| source));
@@ -54,7 +50,7 @@ pub(crate) fn material_section(app: &mut TextureCraftApp, sheet: &mut PropertySh
 
 /// Only Paint on content uses the pattern. Other tools can share its channel values
 fn material_slot(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
-    let current = app.session.tool.material.as_deref().and_then(|id| MATERIALS.iter().find(|m| m.id == id));
+    let current = app.session.tool.material.as_deref().and_then(materials::find);
     let ctx = sheet.ui.ctx().clone();
     let tokens = Tokens::get(&ctx);
     let picture = current.and_then(|m| app.thumbs.material(&ctx, m.id)).map(SlotThumbnail::Texture);
@@ -84,12 +80,7 @@ fn material_tabs() -> Vec<PickerTab<&'static str>> {
     let items = MATERIALS
         .iter()
         .filter(|m| !m.smart)
-        .map(|m| ResourcePickerItem {
-            id: m.id,
-            label: tr(m.label).to_owned(),
-            caption: Some(tr(m.category)),
-            picture: TilePicture::Material(m.id),
-        })
+        .map(|m| ResourcePickerItem { id: m.id, label: tr(m.label).to_owned(), caption: Some(tr(m.category)), picture: TilePicture::Material(m.id) })
         .collect();
     let groups = vec![PickerGroup { header: Some(tr("Materials")), items }];
     vec![PickerTab { icon: ic::SQUARES_FOUR, name: tr("Resources"), groups }]
@@ -106,19 +97,20 @@ fn material_sources(ui: &egui::Ui, id: &str) -> Arc<Vec<(Channel, Source)>> {
     sources
 }
 
-/// One channel's card: its swatch, name and source, the ⟲ back to the channel's default, then its colour bar or gray ramp (a normal paints flat and has none)
+/// One channel's card: its swatch, name and source, the ⟲ back to the channel's default, then its colour bar or gray ramp (a normal has no value editor)
 fn channel_card(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, channel: Channel, material_source: Option<&Source>) {
     let slot_of = SourceSlot::Channel(channel);
     let kind = channel.kind();
     let default = channel.default_value();
-    let value = if kind == ChannelKind::NormalMap { default } else { app.session.tool.values.get(&channel).copied().unwrap_or(default) };
+    let value = app.session.tool.values.get(&channel).copied().unwrap_or(default);
 
     let tokens = Tokens::get(sheet.ui.ctx());
     let uniform = Source::Uniform(value);
     let source = material_source.unwrap_or(&uniform);
     let picture = thumbnail(app, &sheet.ui.ctx().clone(), source);
     let thumb = |painter: &egui::Painter, rect: egui::Rect| paint_thumbnail(painter, rect, &picture, &tokens);
-    let line = if kind == ChannelKind::NormalMap { tr("Flat").to_owned() } else { source_line(app, source) };
+    let flat = kind == ChannelKind::NormalMap && matches!(source, Source::Uniform(normal) if *normal == default);
+    let line = if flat { tr("Flat").to_owned() } else { source_line(app, source) };
     let changed = value != default || matches!(source, Source::Procedural { .. });
     if sheet.slot_fixed(&thumb, slot_of.name(), &line, changed).reset {
         app.run("tool.material", json!({"channel": channel.id(), "value": default}));
