@@ -48,12 +48,14 @@ impl SaveTask {
     /// Complete the atomic write on the worker. Waiting for a previous save to release the
     /// RAM allowance also happens here.
     pub fn run(mut self, progress: Option<&SaveProgress>) -> Result<SaveOutput> {
+        let mut reservation = texturecraft_formats::RamReservation::for_save().map_err(fe)?;
         let path = Path::new(&self.target.path);
+
+        // The reservation prevents another save from replacing the file between these lookups
         if self.target.copy_from.as_deref().is_some_and(|current| same_archive(Path::new(current), path)) {
             return Err(bad("file.saveCopy", "Choose a different file for the project copy"));
         }
 
-        let mut reservation = texturecraft_formats::RamReservation::for_save().map_err(fe)?;
         prepare_archive(&mut self.archive, self.uv_source.as_deref(), &self.bake_paint, (&self.stroke_replays, &self.mesh));
         drop(self.uv_source);
         drop(self.bake_paint);
