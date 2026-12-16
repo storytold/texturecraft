@@ -45,6 +45,34 @@ struct Frame {
     samples: u32,
 }
 
+impl Frame {
+    /// Fit only the preview to the texture limit. The saved frame keeps every traced pixel.
+    fn display_image(&self, limit: usize) -> Result<ColorImage, String> {
+        let longest = self.width.max(self.height);
+        let size = if longest as usize <= limit {
+            [self.width as usize, self.height as usize]
+        } else {
+            [self.width, self.height].map(|side| (u64::from(side) * limit as u64 / u64::from(longest)).max(1) as usize)
+        };
+
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(size[0] * size[1]).map_err(|error| error.to_string())?;
+        let source = self.rgba.as_chunks::<4>().0;
+        let color = |&[r, g, b, a]: &[u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
+        if longest as usize <= limit {
+            pixels.extend(source.iter().map(color));
+        } else {
+            // Sample the centre of each preview pixel directly from the full frame
+            let sample = |i: usize, side: u32, count: usize| ((i as u64 * u64::from(side) + u64::from(side / 2)) / count as u64) as usize;
+            for y in 0..size[1] {
+                let row = sample(y, self.height, size[1]) * self.width as usize;
+                pixels.extend((0..size[0]).map(|x| color(&source[row + sample(x, self.width, size[0])])));
+            }
+        }
+        Ok(ColorImage::new(size, pixels))
+    }
+}
+
 /// The tracer and everything it needs.
 struct Work {
     scene: TraceScene,
@@ -531,8 +559,10 @@ fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
         }
         let latest = job.latest.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(result) = latest {
-            let frame = match result {
-                Ok(frame) => frame,
+            let limit = ctx.input(|input| input.max_texture_side);
+            let limit = app.render_state.as_ref().map_or(limit, |state| limit.min(state.device.limits().max_texture_dimension_2d as usize));
+            let (frame, image) = match result.and_then(|frame| frame.display_image(limit).map(|image| (frame, image))) {
+                Ok(pair) => pair,
                 Err(error) => {
                     app.render.cpu_error = Some((render_key, error));
                     app.render.job = None;
@@ -541,17 +571,6 @@ fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
                     return;
                 }
             };
-            let mut pixels = Vec::new();
-            if let Err(error) = pixels.try_reserve_exact(frame.rgba.len() / 4) {
-                app.render.cpu_error = Some((render_key, error.to_string()));
-                app.render.job = None;
-                app.render.shown = None;
-                paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
-                return;
-            }
-
-            pixels.extend(frame.rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a)));
-            let image = ColorImage::new([frame.width as usize, frame.height as usize], pixels);
             match app.render.texture.as_mut() {
                 Some(texture) => texture.set(image, TextureOptions::LINEAR),
                 None => app.render.texture = Some(ctx.load_texture("render-view", image, TextureOptions::LINEAR)),

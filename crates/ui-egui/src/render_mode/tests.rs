@@ -30,10 +30,8 @@ fn height_strength_changes_restart_the_gpu_scene_without_displacement() {
     assert_ne!(gpu_scene_key(&session), before, "the GPU shader must receive the new bump strength");
 }
 
-/// At 150%, round the edges separately. The left edge starts at 0.6 px, the right at 193.2 px.
 #[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn scaled_cpu_render_saves_the_covered_pixels() {
+fn scaled_cpu_frame(rect: egui::Rect, max_texture_side: Option<usize>) -> crate::TextureCraftApp {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
@@ -41,18 +39,37 @@ fn scaled_cpu_render_saves_the_covered_pixels() {
     let context = harness.ctx.clone();
     let mut app = harness.into_state();
     app.ui.render.max_samples = 1;
-    let rect = egui::Rect::from_min_size(egui::pos2(0.4, 0.0), egui::vec2(128.4, 96.0));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while app.render.shown.is_none() {
-        let mut input = egui::RawInput::default();
+        let mut input = egui::RawInput { max_texture_side, ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
         context.run_ui(input, |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
         assert!(app.render.cpu_error.is_none(), "{:?}", app.render.cpu_error);
         assert!(std::time::Instant::now() < deadline, "CPU render did not finish");
         std::thread::yield_now();
     }
+    app
+}
+
+/// At 150%, round the edges separately. The left edge starts at 0.6 px, the right at 193.2 px.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scaled_cpu_render_saves_the_covered_pixels() {
+    let rect = egui::Rect::from_min_size(egui::pos2(0.4, 0.0), egui::vec2(128.4, 96.0));
+    let mut app = scaled_cpu_frame(rect, None);
     let png = app.render.encode_shown_png().unwrap();
     assert_eq!(craft_image_codecs::decode(&png).unwrap().dimensions(), (192, 144));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_oversized_cpu_render_limits_only_the_display_texture() {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(896.0, 112.0));
+    let mut app = scaled_cpu_frame(rect, Some(1024));
+    let [width, height] = app.render.texture.as_ref().unwrap().size();
+    assert!(width <= 1024 && height * 8 == width);
+    let png = app.render.encode_shown_png().unwrap();
+    assert_eq!(craft_image_codecs::decode(&png).unwrap().dimensions(), (1344, 168));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
