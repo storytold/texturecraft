@@ -178,8 +178,13 @@ pub(crate) fn history_slots(previous: &[Camera], cameras: &[Camera]) -> Result<C
 
     for (i, old) in previous.iter().enumerate().filter(|(_, camera)| camera.locked) {
         let Some(next) = slot(&slots, previous, i).and_then(|j| cameras.get(j)) else { continue };
-        if old.target != next.target || old.yaw != next.yaw || old.pitch != next.pitch || old.distance != next.distance
-            || old.fov != next.fov || old.ortho != next.ortho || old.orientation != next.orientation
+        if old.target != next.target
+            || old.yaw != next.yaw
+            || old.pitch != next.pitch
+            || old.distance != next.distance
+            || old.fov != next.fov
+            || old.ortho != next.ortho
+            || old.orientation != next.orientation
         {
             return Err(crate::EngineError::Other(format!("Unlock camera '{}' before changing its saved view", old.name)));
         }

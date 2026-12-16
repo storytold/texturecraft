@@ -99,7 +99,8 @@ pub(crate) fn value_header(ui: &mut Ui, label: &str, value: &mut f32, range: std
 
                 // Keep the draft only while its source is current, including after camera Restore
                 let source = id.with("draft_source");
-                let mut text = ui.data(|data| data.get_temp::<String>(id).filter(|_| data.get_temp::<f32>(source) == Some(*value))).unwrap_or_else(|| shown.clone());
+                let mut text =
+                    ui.data(|data| data.get_temp::<String>(id).filter(|_| data.get_temp::<f32>(source) == Some(*value))).unwrap_or_else(|| shown.clone());
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .id(id)
