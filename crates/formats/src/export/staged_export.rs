@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{ExportedFile, check_export_file_name, claim_path, create_export_folders, is_direction_control, is_windows_device_name};
@@ -58,7 +59,24 @@ impl StagedExport {
             return Err(FormatError::Invalid(format!("\"{name}\" is not a file name")));
         }
 
+        self.check_individual_target(Path::new(name))?;
         self.stage_bytes(name, bytes)
+    }
+
+    fn check_individual_target(&self, target: &Path) -> io::Result<()> {
+        let metadata = match self.root.symlink_metadata(target) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+
+        // A link whose target cannot be checked within the export directory is not replaceable
+        let metadata = if metadata.file_type().is_symlink() { self.root.metadata(target)? } else { metadata };
+        if metadata.is_dir() {
+            return Err(io::Error::other(format!("{} is a directory", target.display())));
+        }
+
+        Ok(())
     }
 
     fn stage_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
@@ -100,10 +118,6 @@ impl StagedExport {
 
     /// Replace each destination in staging order, reporting earlier publications if a later one fails
     pub fn publish_individually(mut self) -> Result<Vec<PathBuf>> {
-        if self.staged.len() <= 1 {
-            return self.publish();
-        }
-
         self.create_target_folders()?;
         let root = BatchRoot::Dir(&self.root);
         let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -111,7 +125,7 @@ impl StagedExport {
         for index in 0..self.staged.len() {
             let (temporary_path, target, _) = &self.staged[index];
             let file = self.dir.join(target);
-            if let Err(error) = root.rename(temporary_path, target) {
+            if let Err(error) = self.check_individual_target(target).and_then(|()| root.rename(temporary_path, target)) {
                 // Drop cleans up only the files this batch still has staged
                 drop(self.staged.drain(..index));
                 let mut message = format!("cannot write {}: {error}", file.display());
@@ -167,6 +181,55 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("chosen mask.tif")).unwrap(), b"chosen");
         assert_eq!(std::fs::read_dir(&nested).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_user_named_export_preserves_links_to_directories_it_cannot_replace() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let export_dir = sandbox.path().join("output");
+        let outside = sandbox.path().join("outside");
+        std::fs::create_dir(&export_dir).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+
+        let target = export_dir.join("mask.png");
+        std::os::unix::fs::symlink(&outside, &target).unwrap();
+        let mut export = StagedExport::existing(&export_dir).unwrap();
+
+        assert!(export.stage_file("mask.png", b"new mask").is_err());
+        assert_eq!(std::fs::read_link(target).unwrap(), outside);
+        assert_eq!(std::fs::read_dir(export_dir).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn individual_publication_rechecks_links_created_after_staging() {
+        for names in [&["mask.png"][..], &["first.png", "mask.png", "last.png"][..]] {
+            let sandbox = tempfile::tempdir().unwrap();
+            let dir = sandbox.path().join("output");
+            let outside = sandbox.path().join("outside");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::create_dir(&outside).unwrap();
+            let target = dir.join("mask.png");
+            let first = dir.join("first.png");
+            let mut export = StagedExport::existing(&dir).unwrap();
+            for name in names {
+                export.stage_file(name, b"new mask").unwrap();
+            }
+            std::os::unix::fs::symlink(&outside, &target).unwrap();
+
+            let error = export.publish_individually().unwrap_err().to_string();
+            assert_eq!(std::fs::read_link(&target).unwrap(), outside);
+            assert!(error.contains(&format!("cannot write {}", target.display())), "{error}");
+            if names.len() > 1 {
+                let (_, published) = error.split_once(". Already published: ").unwrap();
+                assert_eq!(published, format!("{:?}", [&first]));
+                assert_eq!(std::fs::read(first).unwrap(), b"new mask");
+            } else {
+                assert!(!error.contains("Already published"), "{error}");
+            }
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), if names.len() > 1 { 2 } else { 1 });
+        }
     }
 
     #[test]
