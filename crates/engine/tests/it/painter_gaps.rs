@@ -820,7 +820,7 @@ fn directx_normal_images_flip_green() {
 #[test]
 fn fill_directions_reject_single_numbers_without_changing_the_layer() {
     let mut s = session();
-    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"roughness": 0.7})).unwrap(), "layer");
     for channel in [Channel::Normal, Channel::CoatNormal, Channel::Tangent, Channel::CoatTangent] {
         execute(&mut s, "textureSet.channel.add", &json!({"channel": channel.id()})).unwrap();
         let history = s.history_labels();
@@ -830,7 +830,8 @@ fn fill_directions_reject_single_numbers_without_changing_the_layer() {
             assert!(error.to_string().contains("three components"), "{error}");
         }
         let copy = json!({"layer": layer.0, "from": "roughness", "to": channel.id()});
-        assert!(execute(&mut s, "layer.fill.copyChannel", &copy).is_err());
+        let error = execute(&mut s, "layer.fill.copyChannel", &copy).unwrap_err();
+        assert!(error.to_string().contains("three components"), "{error}");
         assert_eq!(s.history_labels(), history);
         let LayerKind::Fill(fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("fill") };
         assert_eq!(fill.source(channel), Source::Uniform(channel.default_value()));
@@ -840,7 +841,7 @@ fn fill_directions_reject_single_numbers_without_changing_the_layer() {
 #[test]
 fn refused_direction_copies_leave_a_box_fill_open() {
     let mut s = session();
-    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"roughness": 0.7})).unwrap(), "layer");
     let effect = id(execute(&mut s, "effect.add.fill", &json!({"target": "content", "roughness": 0.7})).unwrap(), "effect");
     execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
 
