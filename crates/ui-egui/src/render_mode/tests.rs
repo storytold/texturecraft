@@ -167,7 +167,7 @@ fn saving_a_cpu_frame_twice_preserves_its_pixels() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn saving_a_paused_cpu_frame_uses_its_pixels_after_denoise_changes() {
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
 
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut harness = egui_kittest::Harness::builder()
@@ -579,7 +579,7 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
     let render = app.render_state.clone().unwrap();
-    let draw = |app, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
+    let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     let trace_work = || {
         let renderer = render.renderer.read();
         let trace = renderer.callback_resources.get::<super::TraceState>().unwrap();
@@ -619,7 +619,7 @@ fn saving_a_paused_gpu_frame_keeps_its_pixels_across_resume() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
     let render = app.render_state.clone().unwrap();
-    let draw = |app, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
+    let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     app.ui.render.max_samples = 1;
     app.ui.render.denoise = false;
     app.session.doc.project.display.env_opacity = 0.0;
@@ -898,7 +898,7 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
     let render = app.render_state.clone().unwrap();
-    let draw = |app, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
+    let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     let traced = || {
         let renderer = render.renderer.read();
         let trace = renderer.callback_resources.get::<super::TraceState>().unwrap();
