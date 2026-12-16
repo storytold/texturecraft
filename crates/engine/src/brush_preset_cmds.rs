@@ -33,11 +33,7 @@ pub use user_brushes::UserBrushes;
 /// presets a versioned outer object that neither legacy brush format accepts
 #[cfg(not(target_arch = "wasm32"))]
 fn encode_brush(value: &impl serde::Serialize, curve: texturecraft_paint::PressureCurve) -> serde_json::Result<Vec<u8>> {
-    if curve == texturecraft_paint::PressureCurve::Linear {
-        serde_json::to_vec_pretty(value)
-    } else {
-        serde_json::to_vec_pretty(&json!({"tcbrushV2": value}))
-    }
+    if curve == texturecraft_paint::PressureCurve::Linear { serde_json::to_vec_pretty(value) } else { serde_json::to_vec_pretty(&json!({"tcbrushV2": value})) }
 }
 
 /// Decode a named or loose preset for the library, a stroke import or a shelf preview
@@ -47,9 +43,8 @@ pub fn decode_brush(bytes: &[u8], stem: &str) -> serde_json::Result<UserBrush> {
 
     let document: Value = serde_json::from_slice(bytes)?;
     let fields = document.get("tcbrushV2").unwrap_or(&document);
-    UserBrush::deserialize(fields).or_else(|_| {
-        BrushSettings::deserialize(fields).map(|brush| UserBrush { name: stem.to_owned(), brush, channels: None, file: None })
-    })
+    UserBrush::deserialize(fields)
+        .or_else(|_| BrushSettings::deserialize(fields).map(|brush| UserBrush { name: stem.to_owned(), brush, channels: None, file: None }))
 }
 
 impl Session {
