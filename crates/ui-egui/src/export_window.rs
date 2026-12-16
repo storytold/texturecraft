@@ -1813,7 +1813,7 @@ pub(crate) fn separate_templates(app: &mut TextureCraftApp) {
         if let Some(before) = export.opened_with.as_deref_mut() {
             move_copy(before);
         }
-        template_renamed(export, &name, Some(&selector));
+        follow_template(export, &name, Some(&selector));
     }
 }
 
@@ -1836,7 +1836,7 @@ fn load_project_templates(session: &texturecraft_engine::Session, saved: &mut Ex
                 selector = format!("{name} ({index})");
                 index += 1;
             }
-            template_renamed(saved, name, Some(&selector));
+            follow_template(saved, name, Some(&selector));
         }
         saved.project_templates.insert(selector, preset);
     }
@@ -1872,7 +1872,7 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
     let (Some(settings), Some(mut saved)) = (settings, decoded) else {
         app.ui.export.loaded_settings = settings.cloned();
         for name in std::mem::take(&mut app.ui.export.project_templates).into_keys() {
-            template_renamed(&mut app.ui.export, &name, None);
+            follow_template(&mut app.ui.export, &name, None);
         }
         if preset_by_name(app, &app.ui.export.preset).is_none() {
             app.ui.export.preset = ExportUi::default().preset;
@@ -1899,10 +1899,8 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
         let approved = project_file(app).and_then(|path| app.ui.export_folders.get(path));
         let known = saved.dir == app.ui.export.dir || approved == Some(&saved.dir);
         let default = ExportUi::default().dir;
-        if saved.dir != default && !known {
+        if saved.dir != default && (!known || !local_export_folder(&saved.dir)) {
             saved.proposed_dir = Some(std::mem::replace(&mut saved.dir, default));
-        } else if saved.dir != default && !local_export_folder(&saved.dir) {
-            saved.dir = default;
         }
     }
     app.ui.export = saved;
@@ -1929,7 +1927,10 @@ fn local_export_folder(folder: &str) -> bool {
     if !matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_))) {
         return false;
     }
-    path.is_absolute() && !folder.chars().any(char::is_control) && !path.components().any(|component| component == std::path::Component::ParentDir) && path.is_dir()
+    path.is_absolute()
+        && !folder.chars().any(char::is_control)
+        && !path.components().any(|component| component == std::path::Component::ParentDir)
+        && path.is_dir()
 }
 
 /// Keep the texture set ticks and overrides with their texture sets: dropped for another project,
@@ -2039,6 +2040,23 @@ fn keep_file_type_visible(e: &mut ExportUi) {
 /// Template `old` was renamed to `new` (None: removed): texture set overrides that use it follow,
 /// in the settings the window opened with too, so Cancel restores a template that exists
 pub(crate) fn template_renamed(e: &mut ExportUi, old: &str, new: Option<&str>) {
+    follow_template(e, old, new);
+
+    // Only a local library edit can change the app defaults, including the snapshot Cancel restores
+    let update = |settings: &mut ExportUi| {
+        if let Some(defaults) = settings.app_defaults.as_deref_mut()
+            && defaults.preset == old
+        {
+            defaults.preset = new.map_or_else(|| ExportUi::default().preset, str::to_owned);
+        }
+    };
+    update(e);
+    if let Some(before) = e.opened_with.as_deref_mut() {
+        update(before);
+    }
+}
+
+fn follow_template(e: &mut ExportUi, old: &str, new: Option<&str>) {
     let follow = |e: &mut ExportUi| {
         if e.preset == old
             && let Some(n) = new

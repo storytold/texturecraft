@@ -549,6 +549,61 @@ fn project_sidecars_and_file_options_do_not_replace_global_preferences() {
 }
 
 #[test]
+fn an_unavailable_approved_folder_stays_in_the_saved_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("textures");
+    std::fs::create_dir(&output).unwrap();
+    let mut h = harness();
+    let load = || {
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        session.path = Some(dir.path().join("model.tcraft").display().to_string());
+        let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+        settings["dir"] = serde_json::json!(&output);
+        session.doc.project.export_settings = Some(settings);
+        session
+    };
+
+    h.state_mut().session = load();
+    h.run_steps(4);
+    click(&mut h, "Use project folder");
+    assert_eq!(h.state().ui.export.dir, output.display().to_string());
+    std::fs::remove_dir(&output).unwrap();
+    h.state_mut().session = load();
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    h.state_mut().ui.export.size = 512;
+    click(&mut h, "Save settings");
+    let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
+    assert_eq!(saved["dir"], serde_json::json!(&output));
+}
+
+#[test]
+fn a_local_preset_rename_follows_preferences_while_a_project_setup_is_active() {
+    let mut h = harness();
+    let mut preset = h.state().session.export_preset("Separate maps").unwrap();
+    preset.name = "Studio".into();
+    h.state_mut().ui.export.preset = preset.name.clone();
+    let mut project = texturecraft_engine::sample_session(256, 64).unwrap();
+    project.export_presets.list.push(preset);
+    project.doc.project.export_settings = Some(serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap());
+    h.state_mut().session = project;
+    h.run_steps(4);
+    h.state_mut().ui.export.tab = 1;
+    h.run_steps(4);
+    click(&mut h, "Studio");
+    h.key_press(egui::Key::F2);
+    h.run_steps(3);
+    h.state_mut().ui.export.renaming = Some("Studio Renamed".into());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.state().session.has_user_export_preset("Studio Renamed"));
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["preset"], "Studio Renamed");
+
+    click(&mut h, "Cancel");
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["preset"], "Studio Renamed");
+}
+
+#[test]
 fn saving_an_open_window_preserves_newer_client_settings() {
     let mut h = harness();
     let mut newer = serde_json::to_value(&h.state().ui.export).unwrap();
