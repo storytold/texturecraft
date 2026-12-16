@@ -443,10 +443,16 @@ fn ocio_copy_uses_the_working_color_without_changing_the_fill() {
     harness.get_by_label("Copy ACES2065-1 values");
     harness.get_by_label("Copy ACEScct values").click();
     harness.step();
-    let text = harness.output().platform_output.commands.iter().find_map(|command| match command {
-        egui::OutputCommand::CopyText(text) => Some(text.as_str()),
-        _ => None,
-    }).expect("copied the color");
+    let text = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .expect("copied the color");
     let values = text.split(", ").map(|part| part.parse::<f32>().unwrap()).collect::<Vec<_>>();
     assert_eq!(values.len(), 3);
     assert!(values.iter().all(|v| (v - 0.4135884).abs() < 0.0002), "{text}");
