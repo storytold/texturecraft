@@ -27,7 +27,15 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
     crate::keymap::window(app, ctx);
     crate::export_window::show(app, ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // A replacement discards the old project's export options and its one-time consent.
+        app.ui.mesh_export_overwrite &= app.ui.windows.mesh_export_options == Some(app.session.project_id);
+    }
     crate::mesh_export_options::show(app, ctx);
+    if app.ui.windows.export_mesh.is_some_and(|project| project != app.session.project_id) {
+        app.ui.windows.export_mesh = None;
+    }
     #[cfg(target_arch = "wasm32")]
     export_mesh(app, ctx);
     crate::pbr_import::window(app, ctx);
@@ -403,9 +411,7 @@ fn export_mesh(app: &mut TextureCraftApp, ctx: &egui::Context) {
         ("usdz", "USDZ (.usdz)", tr("Textures packaged; for USD tools and AR Quick Look")),
         ("obj", "Wavefront OBJ (.obj)", tr("Geometry and UVs only")),
     ];
-    if !app.ui.windows.export_mesh {
-        return;
-    }
+    let Some(project) = app.ui.windows.export_mesh else { return };
 
     let mut open = true;
     let mut picked = None;
@@ -422,7 +428,7 @@ fn export_mesh(app: &mut TextureCraftApp, ctx: &egui::Context) {
         crate::web_files::export_mesh(app, extension);
         open = false;
     }
-    app.ui.windows.export_mesh = open;
+    app.ui.windows.export_mesh = open.then_some(project);
 }
 
 fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
@@ -868,7 +874,7 @@ pub fn file_action(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) -> 
         "file.importResources" | "resource.import" => crate::web_files::import_images(ctx),
         "material.load" => crate::web_files::import_material(ctx),
         "file.save" | "file.saveAs" | "file.saveCopy" => crate::web_files::save_project(app),
-        "file.exportMesh" => app.ui.windows.export_mesh = true,
+        "file.exportMesh" => app.ui.windows.export_mesh = Some(app.session.project_id),
         _ => return false,
     }
     true

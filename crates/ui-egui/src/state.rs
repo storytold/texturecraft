@@ -93,9 +93,9 @@ pub struct Windows {
     pub shortcuts: bool,
     #[serde(default)]
     pub settings: bool,
-    /// Browser File › Export Mesh: the download format choice.
-    #[serde(default)]
-    pub export_mesh: bool,
+    /// Project that opened the browser's mesh download format choice.
+    #[serde(skip)]
+    pub export_mesh: Option<u64>,
     /// File › Export Mesh: the Mesh Export Options prompt before the file choice
     #[serde(skip)]
     pub mesh_export_options: Option<u64>,

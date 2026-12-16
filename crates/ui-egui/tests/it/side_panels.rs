@@ -146,10 +146,26 @@ fn mesh_export_options_close_on_project_replacement() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label("Mesh Export Options").is_some());
 
+    harness.get_by(|node| node.role() == Role::ComboBox && node.value().as_deref() == Some("Wavefront OBJ with MTL, textures alongside")).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("glTF with separate files").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let overwrite_label = "Replace existing mesh and companion files";
+    harness.get_by_role_and_label(Role::CheckBox, overwrite_label).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
+
+    // Seed the second-stage browser picker to exercise the common lifecycle guard.
+    let original_project = harness.state().session.project_id;
+    harness.state_mut().ui.windows.export_mesh = Some(original_project);
     harness.state_mut().run("project.sample", serde_json::json!({})).unwrap();
     harness.run_steps(SETTLE_FRAMES);
 
     assert!(harness.query_by_label("Mesh Export Options").is_none());
+    assert!(harness.state().ui.windows.export_mesh.is_none());
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
 }
 
 #[test]

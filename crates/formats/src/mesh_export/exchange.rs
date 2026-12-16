@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use craft_mesh::{Corner, Image, Material, NONE, Part, Scene, TextureRef};
 use texturecraft_geom::Mesh;
 
-use super::{GlbTextures, NamedFiles, export_faces, face_corners, glb_export_options, gltf_materials, gltf_writer_options, name_hash, parts};
+use super::{GlbTextures, NamedFiles, export_faces, face_corners, glb_export_options, gltf_materials, gltf_writer_options, name_hash, parts, png_has_alpha};
 use crate::presets::{GLTF_BASE_COLOR, GLTF_EMISSIVE, GLTF_NORMAL};
 use crate::{ExportOptions, FormatError, Result, export::sanitize_file_stem};
 
@@ -89,6 +89,9 @@ pub fn exchange_bytes(
                 ply_texture = images.get(base.image).and_then(|image| image.uri.clone());
             }
         } else if let Some(material) = materials.get_mut(index) {
+            if format == ExchangeFormat::Collada && maps.base_color.as_deref().is_some_and(png_has_alpha) {
+                material.alpha_mode = craft_mesh::AlphaMode::Blend;
+            }
             material.base_color_texture = map(GLTF_BASE_COLOR, maps.base_color);
             if format == ExchangeFormat::Fbx {
                 material.normal_texture = map(GLTF_NORMAL, maps.normal);
@@ -165,4 +168,26 @@ fn scene_by_part(mesh: &Mesh, name: &str, materials: Vec<Material>, images: Vec<
     let mut scene = Scene::from_meshes(meshes, materials);
     scene.images = images;
     Ok(scene)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collada_writes_transparency_for_a_base_color_map_with_alpha() {
+        let mesh = texturecraft_geom::primitives::plane(1.0, 1);
+        for (pixels, color_type, uses_alpha) in
+            [(b"\xff\x40\x00".as_slice(), image::ColorType::Rgb8, false), (b"\xff\x40\x00\x80".as_slice(), image::ColorType::Rgba8, true)]
+        {
+            let mut png = Vec::new();
+            image::write_buffer_with_format(&mut png, pixels, 1, 1, color_type, image::ImageFormat::Png).unwrap();
+            let textures = vec![GlbTextures { base_color: Some(png), ..GlbTextures::default() }];
+            let (bytes, files) = exchange_bytes(&mesh, "Plane", "plane", ExchangeFormat::Collada, textures, false).unwrap();
+            let dae = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(files.len(), 1);
+            assert!(dae.contains(&files[0].0));
+            assert_eq!(dae.contains("<transparent"), uses_alpha, "{dae}");
+        }
+    }
 }
