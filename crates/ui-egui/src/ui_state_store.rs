@@ -847,6 +847,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_busy_desktop_palette_retries_its_first_addition_against_the_winning_write() {
         let folder = tempfile::tempdir().unwrap();
@@ -868,6 +869,7 @@ pub(crate) mod tests {
         assert!(store.take_warning().is_none());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn desktop_keeps_unsaved_edits_after_a_conflicting_first_migration() {
         let folder = tempfile::tempdir().unwrap();
@@ -907,6 +909,7 @@ pub(crate) mod tests {
         assert_eq!(b.shared_swatches, [[0.1; 3], [0.6; 3]]);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn desktop_windows_merge_palette_additions_once() {
         let folder = tempfile::tempdir().unwrap();
@@ -930,6 +933,7 @@ pub(crate) mod tests {
         assert!(second.take_warning().is_none());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn desktop_palette_conflict_keeps_the_other_edit_and_saves_preferences() {
         let folder = tempfile::tempdir().unwrap();
