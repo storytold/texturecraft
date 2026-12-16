@@ -464,7 +464,7 @@ fn a_gpu_fallback_reports_a_cancelled_save() {
     harness.run_steps(2);
     let message = super::tr("Saving the render was cancelled. Retry when the new render is ready.");
     assert!(harness.state().toasts.iter().any(|toast| toast.error && toast.text == message));
-    assert!(harness.get_all_by_label(&message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+    assert!(harness.get_all_by_label(message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
     assert!(harness.get_by_label("Back to painting").is_focused());
 }
 
