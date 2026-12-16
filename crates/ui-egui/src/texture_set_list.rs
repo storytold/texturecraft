@@ -6,7 +6,7 @@ use serde_json::json;
 use texturecraft_engine::core::project::{MAX_RESOLUTION, MIN_RESOLUTION};
 
 use crate::TextureCraftApp;
-use crate::i18n::{tr, trf};
+use crate::i18n::{n_, tr, trf};
 use crate::layer_toolbar::{AddItem, ItemIcon, MENU_PADDING, MenuIcon, Pick, menu_button, menu_frame, menu_row, menu_width};
 use crate::property_sheet::option_row;
 use crate::shader_settings::INSTANCE_NAME;
@@ -117,8 +117,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             let action = set_row(app, ui, &mut state, index, row, index == active, &tokens);
             if !row.tiles.is_empty() && !state.folded.contains(&index) {
                 for (udim, resolution) in &row.tiles {
-                    let selected = state.tile == Some((index, *udim));
-                    match tile_row(ui, index, *udim, *resolution, row.width, selected, &tokens) {
+                    match tile_row(ui, index, *udim, *resolution, row.width, &state, &tokens) {
                         Some(TileAction::Select) => {
                             app.run("textureSet.select", json!({"ts": index}));
                             state.tile = Some((index, *udim));
@@ -178,7 +177,7 @@ pub(crate) fn take_keys(ctx: &egui::Context, rename: bool, menu: bool) {
     }
 }
 
-/// Visibility menu and solo at the left, the descriptions menu at the right
+/// Visibility menu and solo at the left, list settings at the right
 fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, rows: &[SetRow], active: usize, tokens: &Tokens) {
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_HEIGHT), Sense::hover());
     let visibility = Rect::from_min_size(pos2(bar.left() + BAR_PADDING, bar.center().y - MENU_BUTTON.y * 0.5), MENU_BUTTON);
@@ -207,7 +206,7 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, rows: 
         app.run("textureSet.visibility", json!({ "mode": "solo" }));
     }
 
-    // The descriptions choice is the list's own look, so it stays in the UI
+    // List display choices stay in the UI
     let menu = Rect::from_min_size(pos2(bar.right() - BAR_PADDING - MENU_BUTTON.x, bar.center().y - MENU_BUTTON.y * 0.5), MENU_BUTTON);
     let modes = [
         (DescriptionMode::HideEmpty, "Hide Empty Descriptions"),
@@ -216,6 +215,9 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, rows: 
     ];
     let current = state.descriptions;
     let items = || {
+        let has_tiles = rows.iter().any(|row| !row.tiles.is_empty());
+        let size = if state.hide_size { n_("Show Size Column") } else { n_("Hide Size Column") };
+        let shader = if state.hide_shader { n_("Show Shader Column") } else { n_("Hide Shader Column") };
         modes
             .iter()
             .enumerate()
@@ -227,12 +229,41 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, rows: 
                 params: json!(index),
                 enabled: true,
             })
+            .chain(
+                [
+                    (size, if state.hide_size { ic::EYE } else { ic::EYE_SLASH }, "toggle-size", true),
+                    (shader, if state.hide_shader { ic::EYE } else { ic::EYE_SLASH }, "toggle-shader", true),
+                    (n_("Expand All UV Tile Groups"), ic::CARET_DOWN, "expand-tiles", has_tiles),
+                    (n_("Collapse All UV Tile Groups"), ic::CARET_RIGHT, "collapse-tiles", has_tiles),
+                ]
+                .into_iter()
+                .map(|(label, icon, command, enabled)| AddItem {
+                    icon: ItemIcon::Glyph(icon),
+                    short: label,
+                    long: label,
+                    command,
+                    params: serde_json::Value::Null,
+                    enabled,
+                }),
+            )
             .collect()
     };
-    if let Some(Pick::Run { params, .. }) = menu_button(ui, menu, tr("Texture set list settings"), MenuIcon::Glyph(ic::LIST), tr("Descriptions"), items, tokens)
-        && let Some((mode, _)) = params.as_u64().and_then(|index| modes.get(usize::try_from(index).ok()?))
-    {
-        state.descriptions = *mode;
+    let label = tr("Texture set list settings");
+    if let Some(Pick::Run { command, params }) = menu_button(ui, menu, label, MenuIcon::Glyph(ic::LIST), label, items, tokens) {
+        match command {
+            "toggle-size" => state.hide_size = !state.hide_size,
+            "toggle-shader" => state.hide_shader = !state.hide_shader,
+            "expand-tiles" => state.folded.clear(),
+            "collapse-tiles" => {
+                state.folded = rows.iter().enumerate().filter_map(|(index, row)| (!row.tiles.is_empty()).then_some(index)).collect();
+            }
+            "" => {
+                if let Some((mode, _)) = params.as_u64().and_then(|index| modes.get(usize::try_from(index).ok()?)) {
+                    state.descriptions = *mode;
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -287,7 +318,7 @@ fn set_row(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, index:
     } else {
         tokens.text
     };
-    if rect.width() >= SHADER_MIN_ROW_WIDTH {
+    if !state.hide_shader && rect.width() >= SHADER_MIN_ROW_WIDTH {
         let shader = tr(INSTANCE_NAME);
         let name = trf("Shader of {name}", &[("name", &row.name)]);
         let dropdown = row_dropdown(ui, ("ts_shader", index), pos2(right, rect.center().y), (shader, &name), true, tokens, |ui| {
@@ -295,7 +326,7 @@ fn set_row(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, index:
         });
         right = dropdown.left() - DROPDOWN_GAP;
     }
-    if rect.width() >= SIZE_MIN_ROW_WIDTH {
+    if !state.hide_size && rect.width() >= SIZE_MIN_ROW_WIDTH {
         let text = if row.width == row.height { row.width.to_string() } else { format!("{}x{}", row.width, row.height) };
         let mut picked = None;
         let name = trf("Size of {name}", &[("name", &row.name)]);
@@ -410,7 +441,8 @@ fn context_menu(ui: &Ui, response: &Response, row: &SetRow, menu_key: bool, toke
 }
 
 /// A UV tile under its set: a branch from the set's fold caret, its UDIM and its own size dropdown
-fn tile_row(ui: &mut Ui, set: usize, udim: u32, resolution: u32, set_width: u32, selected: bool, tokens: &Tokens) -> Option<TileAction> {
+fn tile_row(ui: &mut Ui, set: usize, udim: u32, resolution: u32, set_width: u32, state: &ListState, tokens: &Tokens) -> Option<TileAction> {
+    let selected = state.tile == Some((set, udim));
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), TILE_ROW_HEIGHT), Sense::click());
     let label = trf("UV tile {udim}", &[("udim", &udim)]);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &label));
@@ -432,25 +464,27 @@ fn tile_row(ui: &mut Ui, set: usize, udim: u32, resolution: u32, set_width: u32,
     let font = if selected { semibold(NAME_SIZE) } else { FontId::proportional(NAME_SIZE) };
     painter.text(pos2(rect.left() + TILE_INDENT, rect.center().y), Align2::LEFT_CENTER, &label, font, color);
 
-    // An overridden tile shows its size in full text colour, one that follows the set dims it
-    let mut picked = None;
-    let text = resolution.to_string();
-    let name = trf("Size of UV tile {udim}", &[("udim", &udim)]);
-    let size_right = rect.right() - ROW_INSET - shader_column_width(ui, rect.width());
-    let dim = resolution == set_width;
-    row_dropdown(ui, ("ts_tile_size", set, udim), pos2(size_right, rect.center().y), (&text, &name), dim, tokens, |ui| {
-        picked = size_list(ui, resolution);
-    });
-    if let Some(size) = picked {
-        return Some(TileAction::Resize(size));
+    if !state.hide_size {
+        // An overridden tile shows its size in full text colour, one that follows the set dims it
+        let mut picked = None;
+        let text = resolution.to_string();
+        let name = trf("Size of UV tile {udim}", &[("udim", &udim)]);
+        let size_right = rect.right() - ROW_INSET - shader_column_width(ui, rect.width(), state.hide_shader);
+        let dim = resolution == set_width;
+        row_dropdown(ui, ("ts_tile_size", set, udim), pos2(size_right, rect.center().y), (&text, &name), dim, tokens, |ui| {
+            picked = size_list(ui, resolution);
+        });
+        if let Some(size) = picked {
+            return Some(TileAction::Resize(size));
+        }
     }
 
     (response.clicked() || response.secondary_clicked()).then_some(TileAction::Select)
 }
 
 /// The shader dropdown's width on set rows, so tile sizes line up under set sizes
-fn shader_column_width(ui: &Ui, row_width: f32) -> f32 {
-    if row_width < SHADER_MIN_ROW_WIDTH {
+fn shader_column_width(ui: &Ui, row_width: f32, hide_shader: bool) -> f32 {
+    if hide_shader || row_width < SHADER_MIN_ROW_WIDTH {
         return 0.0;
     }
 
@@ -559,7 +593,7 @@ mod tests {
     };
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     use super::*;
 
@@ -769,6 +803,92 @@ mod tests {
         harness.run_steps(3);
 
         assert_eq!(harness.state().session.doc.project.texture_sets[1].name, original, "the new project's set keeps its name");
+    }
+
+    fn list_harness(session: texturecraft_engine::Session) -> Harness<'static, TextureCraftApp> {
+        let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let app = TextureCraftApp::new(&context, session);
+        let mut harness = Harness::builder()
+            .with_size(vec2(420.0, 400.0))
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(|ui, app| show(app, ui), app);
+        harness.run_steps(4);
+        harness
+    }
+
+    fn list_menu_action(harness: &mut Harness<'static, TextureCraftApp>, label: &str) {
+        harness.get_by_role_and_label(egui::Role::Button, "Texture set list settings").focus();
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        harness.get_by_role_and_label(egui::Role::Button, label).focus();
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+    }
+
+    #[test]
+    fn list_menu_hides_and_restores_each_column_independently() {
+        let geometry = texturecraft_engine::geom::primitives::udim_plane();
+        let session = texturecraft_engine::Session::new_project("Column visibility", geometry, "builtin:udim_plane", None, 128).unwrap();
+        let mut harness = list_harness(session);
+        let name = &harness.state().session.doc.project.texture_sets[0].name;
+        let tile = harness.state().session.doc.project.texture_sets[0].uv_tiles[0];
+        let size = format!("128, Size of {name}");
+        let tile_size = format!("128, Size of UV tile {tile}");
+        let shader = format!("{}, Shader of {name}", tr(INSTANCE_NAME));
+        let shown = |h: &Harness<'_, TextureCraftApp>, label: &str| h.query_by_role_and_label(egui::Role::ComboBox, label).is_some();
+        let history = harness.state().session.history_labels();
+        let project = harness.state().session.doc.project.clone();
+        assert!(shown(&harness, &size) && shown(&harness, &tile_size) && shown(&harness, &shader));
+
+        list_menu_action(&mut harness, "Hide Shader Column");
+        assert!(shown(&harness, &size) && shown(&harness, &tile_size) && !shown(&harness, &shader));
+        let set_right = harness.get_by_role_and_label(egui::Role::ComboBox, &size).rect().right();
+        let tile_right = harness.get_by_role_and_label(egui::Role::ComboBox, &tile_size).rect().right();
+        assert!((set_right - tile_right).abs() < 1.0, "tile and set sizes stay aligned when the shader is hidden");
+
+        list_menu_action(&mut harness, "Hide Size Column");
+        list_menu_action(&mut harness, "Show Shader Column");
+        assert!(!shown(&harness, &size) && !shown(&harness, &tile_size) && shown(&harness, &shader));
+
+        list_menu_action(&mut harness, "Show Size Column");
+        harness.set_size(vec2(210.0, 400.0));
+        harness.run_steps(4);
+        assert!(shown(&harness, &size) && shown(&harness, &tile_size) && !shown(&harness, &shader), "the narrow layout still drops the shader first");
+        harness.set_size(vec2(420.0, 400.0));
+        harness.run_steps(4);
+        assert!(shown(&harness, &size) && shown(&harness, &tile_size) && shown(&harness, &shader));
+
+        assert_eq!(harness.state().session.doc.project, project);
+        assert_eq!(harness.state().session.history_labels(), history);
+    }
+
+    #[test]
+    fn list_menu_folds_and_unfolds_all_tile_groups_without_changing_selection() {
+        let geometry = texturecraft_engine::geom::primitives::material_ball();
+        let mut session = texturecraft_engine::Session::new_project("Tile groups", geometry, "builtin:material_ball", None, 128).unwrap();
+        session.doc.project.texture_sets[0].uv_tiles = vec![1001];
+        session.doc.project.texture_sets[1].uv_tiles = vec![1002];
+        let mut harness = list_harness(session);
+        let first = "UV tile 1001";
+        let second = "UV tile 1002";
+        click(&mut harness, egui::Role::ListItem, second, egui::PointerButton::Primary);
+        let selection = ListState::stored(&harness.ctx).unwrap().tile;
+        assert_eq!(selection, Some((1, 1002)));
+        let history = harness.state().session.history_labels();
+        let project = harness.state().session.doc.project.clone();
+        let shown = |h: &Harness<'_, TextureCraftApp>, label: &str| h.query_by_role_and_label(egui::Role::ListItem, label).is_some();
+
+        list_menu_action(&mut harness, "Collapse All UV Tile Groups");
+        assert!(!shown(&harness, first) && !shown(&harness, second));
+        assert_eq!(harness.state().session.ts(), 1);
+        assert_eq!(ListState::stored(&harness.ctx).unwrap().tile, selection);
+        list_menu_action(&mut harness, "Expand All UV Tile Groups");
+        assert!(shown(&harness, first));
+        assert_eq!(harness.get_by_role_and_label(egui::Role::ListItem, second).accesskit_node().is_selected(), Some(true));
+        assert_eq!(harness.state().session.doc.project, project);
+        assert_eq!(harness.state().session.history_labels(), history);
     }
 
     #[test]

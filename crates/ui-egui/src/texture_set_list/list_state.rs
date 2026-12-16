@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{DescriptionMode, RowEdit};
 
-/// The list's UI state: the row being edited, which descriptions show, folded UV tile sets and the selected tile
+/// The list's UI state: row edits, display preferences, folded UV tile sets and the selected tile
 #[derive(Clone, Default)]
 pub(crate) struct ListState {
     /// Project and mesh ids the rows' set indices belong to
@@ -10,6 +10,8 @@ pub(crate) struct ListState {
     /// Set, what it edits, the text so far, and whether the field still needs focus
     pub(crate) edit: Option<(usize, RowEdit, String, bool)>,
     pub(crate) descriptions: DescriptionMode,
+    pub(super) hide_size: bool,
+    pub(super) hide_shader: bool,
     /// UV tile sets whose tile rows are folded away
     pub(crate) folded: BTreeSet<usize>,
     /// Set and UDIM of the selected UV tile row
@@ -26,14 +28,21 @@ impl ListState {
         egui::Id::unique("texture_set_list_state")
     }
 
-    /// Restore row state for `owner`. The description preference and last hover pass survive a change of project or mesh.
+    /// Restore row state for `owner`. Display preferences and the last hover pass survive a change of project or mesh.
     pub(crate) fn load(ctx: &egui::Context, owner: (u64, u64)) -> Self {
         let state: Self = ctx.data(|data| data.get_temp::<Self>(Self::id())).unwrap_or_default();
         if state.owner == owner {
             return state;
         }
 
-        ListState { owner, descriptions: state.descriptions, hovered: state.hovered, ..ListState::default() }
+        ListState {
+            owner,
+            descriptions: state.descriptions,
+            hide_size: state.hide_size,
+            hide_shader: state.hide_shader,
+            hovered: state.hovered,
+            ..ListState::default()
+        }
     }
 
     /// The stored state, whatever project it belongs to
