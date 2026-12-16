@@ -1234,13 +1234,15 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !DecalDrop::blocks_input(ui.ctx());
     let path_tool = app.session.tool.tool == Tool::Path;
     let viewport = app.session.viewport;
-    let (loop_owns_press, loop_preview) = crate::polygon_fill_controls::scene_loop_input(app, ui, &response, viewport, painting);
+    let polygon_fill = app.session.tool.tool == Tool::PolygonFill;
+    let fill_press = polygon_fill && polygon_fill_accepts_press(&mut app.session, ui, &response);
+    let (loop_owns_press, loop_preview) = crate::polygon_fill_controls::scene_loop_input(app, ui, &response, viewport, painting && fill_press);
     let show = |app: &TextureCraftApp, point: Vec3| project(app, rect, point);
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, false), |app, pointer| app.session.pick(local(pointer), viewport).map(|hit| hit.pos), show);
-    } else if painting && app.session.tool.tool == Tool::PolygonFill {
-        if !loop_owns_press {
+    } else if painting && polygon_fill {
+        if fill_press && !loop_owns_press {
             fill_box = polygon_fill_input(
                 app,
                 ui,
@@ -1902,6 +1904,24 @@ fn segment_in_rect(clip: Rect, from: Pos2, dx: f64, dy: f64) -> Option<(f64, f64
 }
 
 /// Polygon fill in a view: a click fills one target, a drag fills its box live (one undo step); returns the box to draw over the view image
+/// End a preview on focus loss and ignore the old button until the next primary press.
+fn polygon_fill_accepts_press(session: &mut Session, ui: &Ui, response: &egui::Response) -> bool {
+    let blocked = response.id.with("polygon_fill_focus_lost");
+    if focus_lost(ui.ctx()) {
+        ui.data_mut(|data| {
+            data.remove::<Pos2>(response.id.with("polygon_fill_box"));
+            data.insert_temp(blocked, true);
+        });
+        session.end_polygon_fill_box();
+        return false;
+    }
+
+    if ui.input(|input| input.pointer.button_pressed(PointerButton::Primary)) {
+        ui.data_mut(|data| data.remove::<bool>(blocked));
+    }
+    !ui.data(|data| data.get_temp::<bool>(blocked).unwrap_or_default())
+}
+
 fn polygon_fill_input(
     app: &mut TextureCraftApp,
     ui: &Ui,
@@ -2579,17 +2599,21 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !app.picking_symmetry_plane
         && app.picking_color.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
+    let polygon_fill = app.session.tool.tool == Tool::PolygonFill;
+    let fill_press = polygon_fill && polygon_fill_accepts_press(&mut app.session, ui, &response);
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, true), |_, pointer| Some(to_uv(pointer).extend(0.0)), show);
-    } else if painting && app.session.tool.tool == Tool::PolygonFill {
-        fill_box = polygon_fill_input(
-            app,
-            ui,
-            &response,
-            |session, point| session.polygon_fill_view_uv(view_map.to_uv(point)),
-            |session, corner, opposite| session.drag_polygon_fill_box_uv(to_uv(corner), to_uv(opposite)),
-        );
+    } else if painting && polygon_fill {
+        if fill_press {
+            fill_box = polygon_fill_input(
+                app,
+                ui,
+                &response,
+                |session, point| session.polygon_fill_view_uv(view_map.to_uv(point)),
+                |session, corner, opposite| session.drag_polygon_fill_box_uv(to_uv(corner), to_uv(opposite)),
+            );
+        }
     } else if painting {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
     }

@@ -216,6 +216,61 @@ fn interrupting_a_loop_never_reuses_the_press_for_a_rectangle() {
 }
 
 #[test]
+fn losing_window_focus_finishes_a_fill_and_blocks_the_old_press() {
+    for (shape, uv_view) in [
+        (FillSelection::Rectangle, false),
+        (FillSelection::PartialLoop, false),
+        (FillSelection::WholeLoop, false),
+        (FillSelection::Rectangle, true),
+    ] {
+        let mut harness = quad_loop_app();
+        harness.state_mut().session.tool.polygon_fill.selection = shape;
+        let (start, end, other) = if uv_view {
+            harness.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Only2D;
+            harness.run_steps(4);
+            let view = harness.ctx.read_response(texturecraft_ui_egui::viewport::view_2d_id()).unwrap().interact_rect;
+            let center = view.center();
+            let radius = view.width().min(view.height()) * 0.2;
+            (center - vec2(radius, radius), center - vec2(radius * 0.2, radius * 0.2), center + vec2(radius, radius))
+        } else {
+            let end = if shape == FillSelection::Rectangle { quad_point(&harness, 0.06, -0.08) } else { quad_point(&harness, 0.06, -0.7) };
+            (quad_point(&harness, -0.92, -0.7), end, quad_point(&harness, 0.65, 0.65))
+        };
+        let paint = |harness: &Harness<'_, TextureCraftApp>| {
+            let session = &harness.state().session;
+            session.doc.pixels.layer(session.selected_layer().unwrap(), Channel::BaseColor).cloned().unwrap()
+        };
+        let steps = history(&harness).len();
+
+        harness.hover_at(start);
+        harness.run_steps(1);
+        harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        harness.run_steps(1);
+        harness.hover_at(end);
+        harness.run_steps(2);
+        assert_eq!(history(&harness).len(), steps, "{shape:?}");
+        let preview = paint(&harness);
+
+        harness.event(Event::WindowFocused(false));
+        harness.run_steps(1);
+        assert_eq!(history(&harness).len(), steps + 1, "{shape:?}");
+        assert_eq!(paint(&harness), preview);
+
+        harness.event(Event::WindowFocused(true));
+        harness.hover_at(other);
+        harness.run_steps(2);
+        harness.event(Event::PointerButton { pos: other, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(1);
+        assert_eq!(history(&harness).len(), steps + 1, "stale {shape:?} press");
+        assert_eq!(paint(&harness), preview);
+
+        harness.state_mut().session.tool.polygon_fill.selection = FillSelection::Rectangle;
+        click(&mut harness, other);
+        assert_eq!(history(&harness).len(), steps + 2, "a new press can fill after {shape:?}");
+    }
+}
+
+#[test]
 fn shift_at_press_applies_only_to_one_fill_even_when_released_before_the_pointer() {
     let mut harness = quad_loop_app();
     let start = quad_point(&harness, -0.92, -0.7);
