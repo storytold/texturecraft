@@ -130,6 +130,35 @@ fn each_reset_puts_back_only_its_own_section() {
     }
 }
 
+#[test]
+fn size_reset_discards_a_numeric_draft_and_restores_the_pressure_curve() {
+    let brush = BrushSettings { size_pressure: true, pressure_curve: texturecraft_engine::paint::PressureCurve::SoftEnds, ..changed_brush() };
+    let defaults = BrushSettings::default();
+    let mut expected = brush.clone();
+    (expected.size, expected.min_size, expected.spacing, expected.pressure_curve) =
+        (defaults.size, defaults.min_size, defaults.spacing, defaults.pressure_curve);
+
+    for label in ["Size value", "Minimum Size (%) value", "Spacing value"] {
+        let mut harness = app_with_brush(brush.clone());
+        harness.get_by_label(label).click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.event(egui::Event::Text("72".into()));
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.get_all_by_role(egui::Role::TextInput).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("72")));
+        assert_eq!(harness.state().session.tool.brush, brush);
+
+        // A single frame delivers the reset click and the editor's loss of focus
+        let pos = reset_icon(&harness, "Size").rect().center();
+        harness.hover_at(pos);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(harness.state().session.tool.brush, expected, "{label}");
+    }
+}
+
 /// Scrolls the band titled `title` into view and clicks it, folding or unfolding it
 fn click_header(harness: &mut Harness<'_, TextureCraftApp>, title: &str) {
     band(harness, title).scroll_to_me();

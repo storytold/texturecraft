@@ -63,18 +63,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     // Each band's reset puts back only the fields it shows
     let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.pressure_curve, settings.min_size, settings.spacing);
     let band = sheet.band(tr("Size"), true, Some(size_fields(&app.session.tool.brush) != size_fields(&defaults)), None);
-    if band.reset {
-        app.run(
-            "tool.brush",
-            json!({
-                "size": defaults.size / MAX_BRUSH_SIZE * 100.0,
-                "sizePressure": defaults.size_pressure,
-                "pressureCurve": defaults.pressure_curve,
-                "minSize": defaults.min_size * 100.0,
-                "spacing": defaults.spacing * 100.0,
-            }),
-        );
-    }
+    let reset_size = band.reset;
 
     let brush = &mut app.session.tool.brush;
     let mut pressure_curve = None;
@@ -178,7 +167,20 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     }
 
     *brush = brush.sanitized();
-    if let Some(curve) = pressure_curve {
+
+    // Apply the reset after any typed number committed by losing focus on the same click
+    if reset_size {
+        app.run(
+            "tool.brush",
+            json!({
+                "size": defaults.size / MAX_BRUSH_SIZE * 100.0,
+                "sizePressure": defaults.size_pressure,
+                "pressureCurve": defaults.pressure_curve,
+                "minSize": defaults.min_size * 100.0,
+                "spacing": defaults.spacing * 100.0,
+            }),
+        );
+    } else if let Some(curve) = pressure_curve {
         app.run("tool.brush", json!({"pressureCurve": curve}));
     }
     if let Some(stamp_blending) = stamp_blending {
