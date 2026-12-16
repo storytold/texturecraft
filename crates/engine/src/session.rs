@@ -382,6 +382,9 @@ pub struct ToolState {
     /// Tool to resume after a successful material pick
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picker_return: Option<Tool>,
+    /// Identifies one material picker activation in the running process
+    #[serde(rename = "pickerActivation", skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub picker_activation: Option<String>,
     pub brush: BrushSettings,
     /// Material painted per channel (linear values) and whether each channel is painted.
     pub values: BTreeMap<Channel, [f32; 3]>,
@@ -465,6 +468,7 @@ impl Default for ToolState {
         let mut t = ToolState {
             tool: Tool::Paint,
             picker_return: None,
+            picker_activation: None,
             brush: BrushSettings::default(),
             values,
             enabled: [Channel::BaseColor, Channel::Metallic, Channel::Roughness, Channel::Height, Channel::Normal].into_iter().collect(),

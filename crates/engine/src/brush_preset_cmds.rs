@@ -29,6 +29,29 @@ mod user_brushes;
 pub use user_brush::UserBrush;
 pub use user_brushes::UserBrushes;
 
+/// Older readers would drop a pressure curve when renaming a preset. Give only nonlinear
+/// presets a versioned outer object that neither legacy brush format accepts
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_brush(value: &impl serde::Serialize, curve: texturecraft_paint::PressureCurve) -> serde_json::Result<Vec<u8>> {
+    if curve == texturecraft_paint::PressureCurve::Linear {
+        serde_json::to_vec_pretty(value)
+    } else {
+        serde_json::to_vec_pretty(&json!({"tcbrushV2": value}))
+    }
+}
+
+/// Decode a named or loose preset for the library, a stroke import or a shelf preview
+#[cfg(not(target_arch = "wasm32"))]
+pub fn decode_brush(bytes: &[u8], stem: &str) -> serde_json::Result<UserBrush> {
+    use serde::Deserialize;
+
+    let document: Value = serde_json::from_slice(bytes)?;
+    let fields = document.get("tcbrushV2").unwrap_or(&document);
+    UserBrush::deserialize(fields).or_else(|_| {
+        BrushSettings::deserialize(fields).map(|brush| UserBrush { name: stem.to_owned(), brush, channels: None, file: None })
+    })
+}
+
 impl Session {
     /// Use `dir` as the user brush folder: read its `*.tcbrush` files (replacing the list) and
     /// mirror later changes there. Returns a warning per file that was skipped. Files holding a
@@ -76,10 +99,7 @@ impl Session {
             }
 
             let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("brush");
-            let parsed = serde_json::from_slice::<UserBrush>(&bytes).or_else(|_| {
-                serde_json::from_slice::<BrushSettings>(&bytes).map(|brush| UserBrush { name: stem.to_string(), brush, channels: None, file: None })
-            });
-            match parsed {
+            match decode_brush(&bytes, stem) {
                 Ok(mut preset) => {
                     preset.name = preset.name.trim().chars().take(MAX_NAME).collect();
                     preset.brush = preset.brush.sanitized();
@@ -280,7 +300,7 @@ fn set(session: &mut Session, brush: BrushSettings) -> Result<Value> {
 #[cfg(not(target_arch = "wasm32"))]
 fn save(session: &mut Session, params: &Value) -> Result<Value> {
     let path = strp(params, "path").ok_or_else(|| bad("brush.preset.save", "`path` is required"))?;
-    let bytes = serde_json::to_vec_pretty(&session.tool.brush).map_err(|error| bad("brush.preset.save", error.to_string()))?;
+    let bytes = encode_brush(&session.tool.brush, session.tool.brush.pressure_curve).map_err(|error| bad("brush.preset.save", error.to_string()))?;
 
     std::fs::write(path, bytes).map_err(|error| bad("brush.preset.save", format!("cannot write {path}: {error}")))?;
 
@@ -301,10 +321,7 @@ fn load(session: &mut Session, params: &Value) -> Result<Value> {
         return Err(bad(command, format!("{path} is too large for a brush preset")));
     }
 
-    let mut loaded_brush = serde_json::from_slice::<UserBrush>(&bytes)
-        .map(|preset| preset.brush)
-        .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes))
-        .map_err(|error| bad(command, format!("{path} is not a brush preset: {error}")))?;
+    let mut loaded_brush = decode_brush(&bytes, "").map_err(|error| bad(command, format!("{path} is not a brush preset: {error}")))?.brush;
 
     // Clear an image alpha when its project image is unavailable
     if loaded_brush.alpha_image.as_ref().is_some_and(|image_name| !session.images.contains_key(image_name)) {
@@ -332,7 +349,7 @@ fn export(session: &mut Session, params: &Value) -> Result<Value> {
     let path = strp(params, "path").ok_or_else(|| bad(CMD, "`path` is required"))?;
     let preset = session.brush_presets.find(&name).and_then(|index| session.brush_presets.list.get(index));
     let preset = preset.ok_or_else(|| bad(CMD, format!("no user brush preset `{name}`")))?;
-    let bytes = serde_json::to_vec_pretty(preset).map_err(|error| bad(CMD, error.to_string()))?;
+    let bytes = encode_brush(preset, preset.brush.pressure_curve).map_err(|error| bad(CMD, error.to_string()))?;
 
     std::fs::write(path, bytes).map_err(|error| bad(CMD, format!("cannot write {path}: {error}")))?;
 

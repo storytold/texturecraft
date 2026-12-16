@@ -29,7 +29,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("tool.clone", "Clone", ["Tools"], None, "{}", always, |s, _| set_tool(s, Tool::Clone)),
         cmd!("tool.clone.relative", "Clone with relative source", ["Tools"], Some("6"), "{}", always, |s, _| select_clone(s, true)),
         cmd!("tool.clone.absolute", "Clone with fixed source", ["Tools"], Some("Ctrl+6"), "{}", always, |s, _| select_clone(s, false)),
-        cmd!("tool.colorPicker", "Material picker", ["Tools"], Some("P"), "{}", always, |s, _| set_tool(s, Tool::ColorPicker)),
+        cmd!("tool.colorPicker", "Material picker", ["Tools"], Some("P"), "{} → {tool, pickerActivation}", always, |s, _| set_tool(s, Tool::ColorPicker)),
         cmd!(
             "tool.geometryMask",
             "Geometry mask",
@@ -120,7 +120,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool click",
             [],
             None,
-            "{x, y, viewport?: [w,h], expectedTool?: tool id} — polygon fill / material picker / single dab. All forms reject a mismatched expectedTool. Set expectedTool to colorPicker to prevent painting on retry. Polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
+            "{x, y, viewport?: [w,h], expectedTool?: tool id, expectedPickerActivation?: string} — polygon fill / material picker / single dab. All forms check the supplied guards before dispatch. Reuse the pickerActivation returned by tool.colorPicker for retries. Polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
             always,
             click
         ),
@@ -133,14 +133,22 @@ pub(crate) fn set_tool(session: &mut Session, tool: Tool) -> Result<Value> {
 
     // A box fill under way keeps what it filled as one undo step
     session.end_polygon_fill_box();
-    if tool != Tool::ColorPicker {
+    let mut selected = json!({ "tool": tool.id() });
+    if tool == Tool::ColorPicker {
+        static NEXT_PICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let activation = NEXT_PICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
+        selected["pickerActivation"] = json!(activation);
+        session.tool.picker_activation = Some(activation);
+        if session.tool.tool != Tool::ColorPicker {
+            session.tool.picker_return = Some(session.tool.tool);
+        }
+    } else {
         session.tool.picker_return = None;
-    } else if session.tool.tool != Tool::ColorPicker {
-        session.tool.picker_return = Some(session.tool.tool);
+        session.tool.picker_activation = None;
     }
     session.tool.tool = tool;
     session.revision = session.revision.wrapping_add(1);
-    Ok(json!({ "tool": tool.id() }))
+    Ok(selected)
 }
 
 fn select_clone(session: &mut Session, aligned: bool) -> Result<Value> {
@@ -639,6 +647,14 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
         let tool = expected.as_str().and_then(Tool::parse).ok_or_else(|| bad("tool.click", "`expectedTool` must name a tool"))?;
         if tool != session.tool.tool {
             return Err(bad("tool.click", format!("expected {}, but {} is active", tool.id(), session.tool.tool.id())));
+        }
+    }
+
+    // A delayed click must not finish a later pick, even if the same tool is active again
+    if let Some(expected) = params.get("expectedPickerActivation") {
+        let activation = expected.as_str().ok_or_else(|| bad("tool.click", "`expectedPickerActivation` must be a string"))?;
+        if session.tool.tool != Tool::ColorPicker || session.tool.picker_activation.as_deref() != Some(activation) {
+            return Err(bad("tool.click", "the requested material picker activation is no longer active"));
         }
     }
 

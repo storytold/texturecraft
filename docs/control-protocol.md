@@ -179,12 +179,17 @@ For a colour selection, `effect.set` accepts only linear `[r, g, b]` arrays in i
 `tool.clone.relative` keeps a source offset across strokes. `tool.clone.absolute` starts each
 stroke at the selected source. See the [platform shortcuts](keyboard-shortcuts.md).
 
-For each material sample, select `tool.colorPicker` and send `tool.click` with
-`{"x": 200, "y": 200, "expectedTool": "colorPicker"}`. A hit restores the previous tool.
-A miss leaves the picker active. Every form of `tool.click` checks `expectedTool` before
-dispatch and rejects an unknown or mismatched tool. Without this optional field a retry
-uses the current tool and could paint or fill. Before relying on the guard, check that
-`command.list` advertises `expectedTool` for `tool.click`. Older versions can ignore it.
+For each material sample, select `tool.colorPicker` or `tool.select {"tool":"colorPicker"}`.
+Keep the returned `pickerActivation` string. For example, if it is `"42"`, send `tool.click`
+with `{"x":200,"y":200,"expectedTool":"colorPicker","expectedPickerActivation":"42"}`.
+Retry with the original string. A miss leaves it active. A hit restores the previous tool.
+Every new selection issues a fresh string, including a second selection of the picker.
+Discard outstanding requests on disconnect or restart.
+
+All forms of `tool.click` check both optional guards before dispatch. `expectedTool` alone
+checks the tool and can still sample during a later activation. Without guards a retry can
+paint or fill. Check that `command.list` advertises both guards for `tool.click` and the
+picker returned a string before relying on them. Older versions can ignore unknown fields.
 
 `tool.cloneSource {uv: [u, v]}` (or `{x, y}` for a point on the mesh, or `{clear: true}`) sets the
 Clone tool's source. The source belongs to the active texture set: selecting another texture set
@@ -208,7 +213,17 @@ still varies stamp size independently.
 `tool.brush` accepts and returns `pressureCurve`. The default `linear` follows pen pressure,
 `softStart` squares it and `softEnds` uses smoothstep. Check the returned value before
 relying on a curve. Older builds use linear pressure and can drop a saved curve when
-rewriting settings. Back up the desktop settings file `ui.json` before downgrading.
+rewriting settings. Before downgrading, close the app and copy both the desktop settings
+file `ui.json` and the data folder's `brushes/*.tcbrush` files to a separate location.
+Include loose presets you keep elsewhere. Restoring `ui.json` restores the active brush only.
+
+Newly written `.tcbrush` files with a nonlinear curve wrap the named or loose preset in
+`tcbrushV2`. Earlier readers skip these files. Linear presets retain the previous layout.
+An older build can still drop a curve by renaming a preset saved without that wrapper or
+by writing directly to an existing path. To recover, close the app, keep any newer edits
+separately, and restore the original preset files before restarting the current build.
+`brush.preset.apply` restores a user preset's full settings, including the curve.
+`brush.preset.load` imports the stroke while retaining the current size and pressure response.
 
 `tool.brush {stampBlending}` controls coverage where stamps overlap within a stroke.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest

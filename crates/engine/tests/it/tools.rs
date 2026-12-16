@@ -729,6 +729,83 @@ fn brush_controls_a_retried_pick_cannot_edit_the_document() {
 }
 
 #[test]
+fn brush_controls_a_delayed_pick_cannot_finish_another_activation() {
+    let mut s = session();
+    let first = execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    let pick = |armed: &Value, x: i32| json!({"expectedTool": "colorPicker", "expectedPickerActivation": armed["pickerActivation"], "x": x, "y": x});
+    execute(&mut s, "tool.click", &pick(&first, 200)).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    let next = execute(&mut s, "tool.select", &json!({"tool": "colorPicker"})).unwrap();
+    let armed = s.tool.clone();
+
+    assert!(execute(&mut s, "tool.click", &pick(&first, 200)).is_err());
+    assert_eq!(s.tool, armed);
+    assert!(next["pickerActivation"].is_string());
+    assert_eq!(execute(&mut s, "tool.state", &Value::Null).unwrap()["pickerActivation"], next["pickerActivation"]);
+
+    assert!(execute(&mut s, "tool.click", &pick(&next, 0)).is_err());
+    assert!(execute(&mut s, "tool.click", &pick(&next, 200)).unwrap()["baseColor"].is_array());
+    assert!(execute(&mut s, "tool.state", &Value::Null).unwrap().get("pickerActivation").is_none());
+    assert_eq!(s.tool.tool, texturecraft_engine::Tool::Paint);
+}
+
+#[test]
+fn brush_controls_rearming_the_picker_invalidates_previous_clicks() {
+    let mut s = session();
+    let first = execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    let next = execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    for invalid in [first["pickerActivation"].clone(), Value::Null, json!(false), json!("")] {
+        assert!(execute(&mut s, "tool.click", &json!({"expectedPickerActivation": invalid, "x": 200, "y": 200})).is_err());
+    }
+    let click = json!({"expectedPickerActivation": next["pickerActivation"], "x": 200, "y": 200});
+    let mut other = session();
+    execute(&mut other, "tool.colorPicker", &Value::Null).unwrap();
+    assert!(execute(&mut other, "tool.click", &click).is_err());
+    execute(&mut s, "tool.click", &click).unwrap();
+    let history = s.history_labels();
+    assert!(execute(&mut s, "tool.click", &click).is_err());
+    assert_eq!(s.history_labels(), history);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn brush_controls_curved_presets_survive_rename_and_skip_legacy_readers() {
+    use texturecraft_engine::brush_preset_cmds::UserBrush;
+    use texturecraft_engine::paint::BrushSettings;
+
+    let folder = tempfile::tempdir().unwrap();
+    let library = folder.path().join("brushes");
+    let mut s = session();
+    assert!(s.load_brush_presets(library.clone()).is_empty());
+    execute(&mut s, "brush.preset.store", &json!({"name": "Straight"})).unwrap();
+    let linear = std::fs::read(library.join("Straight.tcbrush")).unwrap();
+    assert!(serde_json::from_slice::<UserBrush>(&linear).is_ok());
+
+    execute(&mut s, "tool.brush", &json!({"pressureCurve": "softEnds", "flow": 35})).unwrap();
+    execute(&mut s, "brush.preset.store", &json!({"name": "Curve"})).unwrap();
+    let loose = library.join("Loose.tcbrush");
+    let exported = folder.path().join("Exported.tcbrush");
+    execute(&mut s, "brush.preset.save", &json!({"path": loose})).unwrap();
+    execute(&mut s, "brush.preset.export", &json!({"name": "Curve", "path": exported})).unwrap();
+    let mut fresh = session();
+    for file in [library.join("Curve.tcbrush"), loose, exported] {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(serde_json::from_slice::<UserBrush>(&bytes).is_err());
+        assert!(serde_json::from_slice::<BrushSettings>(&bytes).is_err());
+        execute(&mut fresh, "brush.preset.load", &json!({"path": file})).unwrap();
+        assert_eq!(fresh.tool.brush.flow, s.tool.brush.flow);
+        assert_ne!(fresh.tool.brush.pressure_curve, s.tool.brush.pressure_curve);
+    }
+    assert!(fresh.load_brush_presets(library.clone()).is_empty());
+    execute(&mut fresh, "brush.preset.rename", &json!({"name": "Curve", "to": "Renamed"})).unwrap();
+    assert!(fresh.load_brush_presets(library).is_empty());
+    for name in ["Renamed", "Loose"] {
+        let applied = execute(&mut fresh, "brush.preset.apply", &json!({"preset": name})).unwrap();
+        assert_eq!(applied["pressureCurve"], "softEnds");
+    }
+}
+
+#[test]
 fn brush_controls_curves_scale_size_above_the_minimum() {
     use texturecraft_engine::paint::BrushSettings;
 
