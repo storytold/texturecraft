@@ -422,14 +422,16 @@ fn largest_set(app: &TextureCraftApp) -> u32 {
 
 /// Texture sets ticked in the export dialog.
 fn export_selection(app: &TextureCraftApp) -> Vec<usize> {
-    (0..app.session.set_count()).filter(|i| {
-        if app.ui.export.skip.contains(i) {
-            return false;
-        }
-        let Some(settings) = app.ui.export.sets.get(i) else { return true };
-        let tiles = &app.session.doc.project.texture_sets[*i].uv_tiles;
-        tiles.is_empty() || tiles.iter().any(|tile| !settings.excluded_tiles.contains(tile))
-    }).collect()
+    (0..app.session.set_count())
+        .filter(|i| {
+            if app.ui.export.skip.contains(i) {
+                return false;
+            }
+            let Some(settings) = app.ui.export.sets.get(i) else { return true };
+            let tiles = &app.session.doc.project.texture_sets[*i].uv_tiles;
+            tiles.is_empty() || tiles.iter().any(|tile| !settings.excluded_tiles.contains(tile))
+        })
+        .collect()
 }
 
 /// Start exporting the selected texture sets: the window shows LIST OF EXPORTS, the console and
@@ -886,7 +888,8 @@ fn output_maps(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize, place: PagePla
 
             let mut y = rows_rect.top() + (rows.len() as f32 + 0.5) * MAP_ROW_PITCH;
             if psd {
-                let note = if set.uv_tiles.is_empty() { tr("All PSD maps are layers in one file.") } else { tr("All PSD maps are layers in one file per UV tile.") };
+                let note =
+                    if set.uv_tiles.is_empty() { tr("All PSD maps are layers in one file.") } else { tr("All PSD maps are layers in one file per UV tile.") };
                 drawn::label_at(ui, place.x(LABEL_LEFT), y, note, look.text_dim, false);
                 y += MAP_ROW_PITCH;
             }
@@ -1669,7 +1672,14 @@ fn tree_header(ui: &mut Ui, rect: egui::Rect, name: &str, open: bool, id: egui::
 /// A file's row at `y`: its name, then size, file type, bit depth, color space and PSD layers in `columns`, each with the whole path as tooltip
 fn tree_file(ui: &mut Ui, left: f32, y: f32, columns: [f32; 5], file: &TreeFile) {
     let look = ExportLook::get(ui.ctx());
-    let texts = [(TREE_FILE_INDENT, &file.name), (columns[0], &file.size), (columns[1], &file.format), (columns[2], &file.bits), (columns[3], &file.color_space), (columns[4], &file.layers)];
+    let texts = [
+        (TREE_FILE_INDENT, &file.name),
+        (columns[0], &file.size),
+        (columns[1], &file.format),
+        (columns[2], &file.bits),
+        (columns[3], &file.color_space),
+        (columns[4], &file.layers),
+    ];
     for (x, text) in texts {
         if !text.is_empty() {
             drawn::label_at(ui, left + x, y, text, look.text, false).on_hover_text(&file.path);
@@ -1717,10 +1727,39 @@ fn save_export_settings(app: &mut TextureCraftApp) -> bool {
     true
 }
 
+/// Move only project selectors when a local import or rename takes their name
+pub(crate) fn separate_templates(app: &mut TextureCraftApp) {
+    let local = &app.session;
+    let export = &mut app.ui.export;
+    let conflicts: Vec<_> = export.project_templates.keys().filter(|name| local.has_user_export_preset(name)).cloned().collect();
+    for name in conflicts {
+        let mut selector = trf("{name} (project)", &[("name", &name)]);
+        let mut index = 2;
+        while local.export_preset(&selector).is_some() || export.project_templates.contains_key(&selector) {
+            selector = format!("{name} ({index})");
+            index += 1;
+        }
+        let move_copy = |e: &mut ExportUi| {
+            if let Some(copy) = e.project_templates.remove(&name) {
+                e.project_templates.insert(selector.clone(), copy);
+            }
+        };
+        move_copy(export);
+        if let Some(before) = export.opened_with.as_deref_mut() {
+            move_copy(before);
+        }
+        template_renamed(export, &name, Some(&selector));
+    }
+}
+
 /// Keep a project's templates read-only and distinct from a local template with the same name
 fn load_project_templates(app: &TextureCraftApp, saved: &mut ExportUi, settings: &serde_json::Value) {
     let Some(templates) = settings["templates"].as_object() else { return };
+    let used: std::collections::BTreeSet<_> = std::iter::once(&saved.preset).chain(saved.sets.values().filter_map(|s| s.preset.as_ref())).cloned().collect();
     for (name, value) in templates {
+        if !used.contains(name) {
+            continue;
+        }
         let Ok(preset) = texturecraft_engine::preset_cmds::preset_param(value, "export.settings") else { continue };
         let local = app.session.export_preset(name);
         if local.as_ref() == Some(&preset) {
@@ -1755,6 +1794,12 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
 
     let Some(settings) = &app.session.doc.project.export_settings else {
         app.ui.export.loaded_settings = None;
+        if changed {
+            app.ui.export.project_templates.clear();
+        }
+        if preset_by_name(app, &app.ui.export.preset).is_none() {
+            app.ui.export.preset = ExportUi::default().preset;
+        }
         return;
     };
     if !changed && app.ui.export.owner_id.is_some() && app.ui.export.loaded_settings.as_ref() == Some(settings) {
@@ -1831,15 +1876,21 @@ fn follow_texture_sets(app: &mut TextureCraftApp) {
     }
     let previous = unique_indices(old);
     let current = unique_indices(names);
-    let new_indices: Vec<Option<usize>> = old.iter().enumerate().map(|(index, name)| {
-        if !same_project {
-            return None;
-        }
-        if previous[name.as_str()].is_some() && let Some(&Some(next)) = current.get(name.as_str()) {
-            return Some(next);
-        }
-        (names.get(index) == Some(name)).then_some(index)
-    }).collect();
+    let new_indices: Vec<Option<usize>> = old
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            if !same_project {
+                return None;
+            }
+            if previous[name.as_str()].is_some()
+                && let Some(&Some(next)) = current.get(name.as_str())
+            {
+                return Some(next);
+            }
+            (names.get(index) == Some(name)).then_some(index)
+        })
+        .collect();
     let moved = |index: usize| new_indices.get(index).copied().flatten();
     let follow = |e: &mut ExportUi| {
         e.sets = std::mem::take(&mut e.sets).into_iter().filter_map(|(i, o)| moved(i).map(|j| (j, o))).collect();
@@ -2086,6 +2137,7 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
 
     restore_export_settings(app);
+    separate_templates(app);
 
     // Settings saved under the default template's old name
     if !app.session.has_user_export_preset(&app.ui.export.preset)

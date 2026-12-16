@@ -766,6 +766,7 @@ fn save_new(app: &mut TextureCraftApp, preset: &ExportPreset) -> Option<String> 
     let v = serde_json::to_value(preset).ok()?;
     let r = app.run("export.preset.save", json!({ "preset": v, "unique": true }))?;
     let name = r.get("name").and_then(Value::as_str)?.to_string();
+    crate::export_window::separate_templates(app);
     app.ui.export.preset = name.clone();
     Some(name)
 }
@@ -781,6 +782,7 @@ fn rename(app: &mut TextureCraftApp, name: &str) {
     if let Some(r) = app.run("export.preset.save", json!({ "preset": v, "rename": old }))
         && let Some(n) = r.get("name").and_then(Value::as_str)
     {
+        crate::export_window::separate_templates(app);
         app.ui.export.preset = n.to_string();
         crate::export_window::template_renamed(&mut app.ui.export, &old, Some(n));
     }

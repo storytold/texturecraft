@@ -12,11 +12,19 @@ fn harness() -> Harness<'static, TextureCraftApp> {
 }
 
 fn harness_with_session(session: texturecraft_engine::Session) -> Harness<'static, TextureCraftApp> {
+    harness_with_library(session, None)
+}
+
+fn harness_with_library(
+    session: texturecraft_engine::Session,
+    template: Option<texturecraft_engine::formats::ExportPreset>,
+) -> Harness<'static, TextureCraftApp> {
     let mut h = Harness::builder()
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().session.export_presets.list.extend(template);
     h.run_steps(4);
     h.state_mut().ui.windows.export = true;
     h.run_steps(4);
@@ -297,6 +305,7 @@ fn ticks_saved_before_settings_named_their_project_are_kept() {
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().session.export_presets.list.extend(template);
     h.run_steps(4);
 
     // Older settings: a tick off, no owner
@@ -480,10 +489,9 @@ fn the_project_keeps_custom_export_maps_without_replacing_a_local_template() {
     click(&mut h, "Save settings");
     let bytes = h.state().session.to_project_bytes().unwrap();
 
-    let mut session = texturecraft_engine::Session::from_project_bytes(&bytes).unwrap();
+    let session = texturecraft_engine::Session::from_project_bytes(&bytes).unwrap();
     template.maps[0].file = "$textureSet_local".into();
-    session.export_presets.list.push(template.clone());
-    let mut h = harness_with_session(session);
+    let mut h = harness_with_library(session, Some(template.clone()));
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
     let set = &h.state().session.doc.project.texture_sets[0].name;
