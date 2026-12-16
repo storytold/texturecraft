@@ -2079,7 +2079,7 @@ mod tests {
 
         storage.writes_left = None;
         let edited = browser_preset("Body", "roughness");
-        eframe::set_value(&mut storage, STORAGE_KEY, &[&moved, &edited]);
+        eframe::set_value(&mut storage, STORAGE_KEY, &vec![&moved, &edited]);
         let mut library = texturecraft_engine::preset_cmds::UserPresets::default();
         assert!(library.restore_all(browser_presets(&storage)).is_empty());
         assert_eq!(library.list, [moved, edited]);
@@ -2102,9 +2102,9 @@ mod tests {
         assert!(!save_browser_library(&mut storage, &mut session.export_presets));
 
         storage.rejected_key = None;
-        eframe::set_value(&mut storage, STORAGE_KEY, &[&other]);
+        eframe::set_value(&mut storage, STORAGE_KEY, &vec![&other]);
         assert_eq!(browser_presets(&storage), [tile, other]);
-        eframe::set_value(&mut storage, STORAGE_KEY, &[&moved]);
+        eframe::set_value(&mut storage, STORAGE_KEY, &vec![&moved]);
         assert_eq!(browser_presets(&storage), [moved]);
     }
 
