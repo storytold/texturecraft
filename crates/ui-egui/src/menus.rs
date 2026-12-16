@@ -171,7 +171,8 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
     }
     if id.starts_with("ui.manipulator.") {
         use crate::frame_gizmo::warp_toolbar::{GizmoMode, TransformTarget};
-        return TransformTarget::of(app).is_some_and(|target| id != "ui.manipulator.surface" || target.supports(GizmoMode::PlaceOnSurface));
+        return TransformTarget::of(app)
+            .is_some_and(|target| target.has_handles() && (id != "ui.manipulator.surface" || target.supports(GizmoMode::PlaceOnSurface)));
     }
     if id == "ui.soloTextureSet" {
         return app.session.project_open && app.session.doc.project.texture_sets.len() > 1;
@@ -280,7 +281,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         // The viewport reads the resolved key for the duration of the hold.
         "ui.pickLayer" | "ui.hold.stencil" | "ui.hold.clone" | "ui.hold.ignoreStencil" | "ui.hold.resume" => {}
         key if key.starts_with("ui.manipulator.") => {
-            if let Some(target) = crate::frame_gizmo::warp_toolbar::TransformTarget::of(app) {
+            if let Some(target) = crate::frame_gizmo::warp_toolbar::TransformTarget::of(app).filter(|target| target.has_handles()) {
                 target.settings(app).shortcut(key);
             }
         }

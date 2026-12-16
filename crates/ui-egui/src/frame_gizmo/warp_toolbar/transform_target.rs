@@ -11,6 +11,7 @@ use crate::state::{Mode, ViewLayout};
 pub(crate) enum TransformTarget {
     Warp(WarpTarget),
     Planar,
+    PlanarWithoutHandles,
     Volume,
 }
 
@@ -29,18 +30,26 @@ impl TransformTarget {
         }
 
         let (projection, _) = MoveOnModel::selected(app)?.projection_editor(app)?;
-        matches!(projection, Projection::Triplanar { .. } | Projection::Spherical { .. } | Projection::Cylindrical { .. }).then_some(Self::Volume)
+        match projection {
+            Projection::Planar { .. } => Some(Self::PlanarWithoutHandles),
+            Projection::Triplanar { .. } | Projection::Spherical { .. } | Projection::Cylindrical { .. } => Some(Self::Volume),
+            _ => None,
+        }
     }
 
     pub(crate) fn settings(self, app: &mut TextureCraftApp) -> &mut WarpToolbarSettings {
         match self {
             Self::Warp(_) => &mut app.ui.warp_toolbar,
-            Self::Planar | Self::Volume => &mut app.ui.projection_toolbar,
+            Self::Planar | Self::PlanarWithoutHandles | Self::Volume => &mut app.ui.projection_toolbar,
         }
     }
 
+    pub(crate) fn has_handles(self) -> bool {
+        !matches!(self, Self::PlanarWithoutHandles)
+    }
+
     pub(crate) fn supports(self, mode: GizmoMode) -> bool {
-        !matches!(self, Self::Volume) || mode != GizmoMode::PlaceOnSurface
+        self.has_handles() && (!matches!(self, Self::Volume) || mode != GizmoMode::PlaceOnSurface)
     }
 
     pub(crate) fn mode(self, mode: GizmoMode) -> GizmoMode {

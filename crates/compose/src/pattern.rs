@@ -512,6 +512,11 @@ pub fn frame_uv_from_corner(uv: &UvTransform) -> UvTransform {
     UvTransform { offset: offset.to_array(), ..*uv }
 }
 
+/// A frame's image placement represented with rotation around the top-left corner.
+pub fn corner_uv_from_frame(uv: &UvTransform) -> UvTransform {
+    UvTransform { offset: place_frame_uv(Vec2::ZERO, uv).to_array(), ..*uv }
+}
+
 /// `coords` inside a projector turned and scaled by `projector`; the default projector returns `coords` unchanged
 pub fn projector_local(projector: &Projector, coords: &Coords) -> Coords {
     if !projector.turns() {

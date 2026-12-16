@@ -19,6 +19,8 @@ pub use warp_toolbar_settings::WarpToolbarSettings;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
+use crate::move_on_model::MoveOnModel;
+use crate::projection_gizmo::ShownGizmo;
 use crate::toolbar::icon_dropdown;
 use crate::widgets::{icon_button, icon_dropdown_button};
 use texturecraft_engine::core::Projection;
@@ -45,6 +47,10 @@ const NEEDS_GRID: &str = "Needs the warp grid, which is not available yet";
 /// The selected projection's controls, left to right
 pub(crate) fn controls(app: &mut TextureCraftApp, ui: &mut Ui, target: TransformTarget) {
     let size = ui.spacing().interact_size.y;
+    if !target.has_handles() {
+        placement_actions(app, ui, size);
+        return;
+    }
 
     // The only tool there is, so it stays on
     icon_button(ui, ic::BOUNDING_BOX, tr("Transform tool"), true, size);
@@ -62,8 +68,11 @@ pub(crate) fn controls(app: &mut TextureCraftApp, ui: &mut Ui, target: Transform
         }
     }
     gizmo_space(settings, ui);
-    let TransformTarget::Warp(target) = target else { return };
     ui.separator();
+    let TransformTarget::Warp(target) = target else {
+        placement_actions(app, ui, size);
+        return;
+    };
 
     for (axis, icon, label, field) in [(0, ic::FLIP_HORIZONTAL, "Mirror horizontally", "flipU"), (1, ic::FLIP_VERTICAL, "Mirror vertically", "flipV")] {
         if icon_button(ui, icon, tr(label), target.flip[axis], size).clicked() {
@@ -73,6 +82,33 @@ pub(crate) fn controls(app: &mut TextureCraftApp, ui: &mut Ui, target: Transform
         }
     }
     resets(app, ui, &target);
+}
+
+/// Placement edits for non-warp 3D fills, including planars that have no draggable frame.
+fn placement_actions(app: &mut TextureCraftApp, ui: &mut Ui, size: f32) {
+    let Some(target) = MoveOnModel::selected(app) else { return };
+    let scale = match target.projection_editor(app).map(|(projection, _)| projection) {
+        Some(
+            Projection::Planar { projector, .. }
+            | Projection::Triplanar { projector, .. }
+            | Projection::Spherical { projector, .. }
+            | Projection::Cylindrical { projector, .. },
+        ) => projector.scale,
+        _ => return,
+    };
+
+    for ((axis, label), scale) in [("x", "Mirror X"), ("y", "Mirror Y"), ("z", "Mirror Z")].into_iter().zip(scale) {
+        if ui.add(egui::Button::new(tr(label)).selected(scale.is_sign_negative())).clicked() {
+            ShownGizmo::let_go(ui.ctx());
+            let mut params = target.target();
+            params["axis"] = json!(axis);
+            app.run("layer.fill.mirrorAxis", params);
+        }
+    }
+    if icon_button(ui, ic::ARROW_COUNTER_CLOCKWISE, tr("Reset placement"), false, size).clicked() {
+        ShownGizmo::let_go(ui.ctx());
+        app.run("layer.fill.resetPlacement", target.target());
+    }
 }
 
 /// The settings popup of the transform tool: the gizmo's size and the steps its drags snap to
@@ -228,6 +264,65 @@ mod tests {
         assert_eq!(h.state().session.history_labels().len(), before + 1);
         h.state_mut().session.undo().unwrap();
         assert!(matches!(projection(&h, layer), Projection::Planar { placed: None, .. }));
+    }
+
+    #[test]
+    fn a_mirrored_planar_keeps_its_grip_and_resets_only_its_placement() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("planar");
+        let app = harness.state_mut();
+        app.run(
+            "layer.fill.projection",
+            json!({"layer": layer.0, "tiling": [2, 3], "rotation": 20, "uvOffset": [0.15, -0.4], "backfaceCulling": true}),
+        )
+        .unwrap();
+        app.run("layer.decal.set", json!({"layer": layer.0, "frameOffset": [0.1, 0.05, 0], "frameScale": [0.3, 0.3, 0.5]})).unwrap();
+        harness.run_steps(2);
+        let before = projection(&harness, layer);
+        let steps = harness.state().session.history_labels().len();
+
+        harness.get_by_label("Mirror Z").focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_label("Mirror Z").is_focused());
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        let mirrored = projection(&harness, layer);
+        let Projection::Planar { placed: Some(frame), projector, .. } = &mirrored else { panic!("still placed") };
+        assert!(projector.scale[2].is_sign_negative());
+        assert_eq!(frame.flip, [false; 2]);
+        assert_eq!(harness.state().session.history_labels().len(), steps + 1);
+
+        click_label(&mut harness, "Scale");
+        let shown = gizmo(&harness);
+        assert_eq!(shown.grab(shown.corners[0]), Some(FrameGrab::Scale));
+        click_label(&mut harness, "Mirror Z");
+        assert_eq!(projection(&harness, layer), before);
+
+        click_label(&mut harness, "Reset placement");
+        let Projection::Planar { placed: None, projector, uv, .. } = projection(&harness, layer) else { panic!("back to axis placement") };
+        assert_eq!(uv.tiling, [2.0, 3.0]);
+        assert_eq!(uv.rotation, 20.0);
+        assert!(Vec2::from_array(uv.offset).distance(Vec2::new(0.15, -0.4)) < 1e-6, "the UV offset returns to the corner convention");
+        assert!(projector.backface.on && projector.depth.on);
+        assert_eq!(harness.state().session.history_labels().len(), steps + 3);
+        harness.state_mut().session.undo().unwrap();
+        assert_eq!(projection(&harness, layer), before);
+    }
+
+    #[test]
+    fn an_axis_planar_pattern_can_mirror_and_reset_without_stealing_manipulator_keys() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("planar");
+        harness.state_mut().run("layer.fill.set", json!({"layer": layer.0, "channel": "baseColor", "procedural": "Checker"})).unwrap();
+        harness.run_steps(2);
+
+        assert!(harness.query_by_label("Mirror X").is_some());
+        assert!(harness.query_by_label("Reset placement").is_some());
+        assert!(harness.query_by_label("Place on surface").is_none());
+        assert!(!crate::menus::enabled(harness.state(), "ui.manipulator.rotate"));
+        click_label(&mut harness, "Mirror X");
+        let Projection::Planar { placed: None, projector, .. } = projection(&harness, layer) else { panic!("still an axis projection") };
+        assert!(projector.scale[0].is_sign_negative());
     }
 
     #[test]

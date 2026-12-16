@@ -1018,6 +1018,13 @@ to Copper Hammered can add Height.
   resets the corners. With `keepCorners: true` it preserves the corners and also resets projector
   rotation and scale. Projection Depth, crop and culling stay. Each reset is one undo step, or none
   when nothing changes.
+- `layer.fill.mirrorAxis {layer? | effect?, axis: x|y|z}` toggles one local 3D projector scale
+  sign on a planar, tri-planar, spherical or cylindrical fill. A placed planar keeps its
+  frame. Its X and Y signs mirror across and up in the frame, and its Z sign reverses
+  which way the projector faces. `layer.fill.resetPlacement {layer? | effect?}` resets
+  the 3D offset, rotation and scale and returns a placed planar to axis projection. It
+  keeps the projection kind, tiling, filtering, crop and culling. Each edit takes one
+  undo step. Resetting an already unplaced, default transform takes no step.
 
 ## MaterialCraft materials
 

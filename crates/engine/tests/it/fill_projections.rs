@@ -1,7 +1,7 @@
 //! The 3D projection settings and the projection kinds of a fill, through engine commands
 
 use serde_json::{Value, json};
-use texturecraft_engine::core::{Channel, DepthCulling, FillSymmetry, LayerId, LayerKind, Projection, Projector, Sampling, UvTransform};
+use texturecraft_engine::core::{Channel, DepthCulling, EffectKind, FillSymmetry, LayerId, LayerKind, Projection, Projector, Sampling, UvTransform};
 use texturecraft_engine::geom::glam::Vec3;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
@@ -104,6 +104,80 @@ fn a_negative_projector_scale_keeps_its_mirror() {
     set(&mut s, layer, json!({"projectorScale": -0.0001}));
     let Projection::Spherical { projector, .. } = projection(&s, layer) else { panic!("a spherical projection") };
     assert_eq!(projector.scale, [-0.001; 3], "a tiny mirrored scale keeps the smallest size, still mirrored");
+}
+
+#[test]
+fn mirror_and_reset_edit_only_the_placement_of_layers_and_mask_fills() {
+    let mut session = session();
+    let layer = checker_fill(&mut session);
+    let added = execute(&mut session, "effect.add.fill", &json!({"layer": layer.0, "target": "mask"})).unwrap();
+    let effect = LayerId(added["effect"].as_u64().unwrap());
+    let placement = |session: &Session, mask: bool| {
+        if mask {
+            let (_, effect) = session.doc.project.effect(effect).unwrap();
+            let EffectKind::Fill { projection, sampling, .. } = &effect.kind else { panic!("a mask fill") };
+            (projection.clone(), *sampling)
+        } else {
+            let LayerKind::Fill(fill) = &session.doc.project.layer(layer).unwrap().kind else { panic!("a layer fill") };
+            (fill.projection.clone(), fill.sampling)
+        }
+    };
+
+    for kind in ["triplanar", "planar", "spherical", "cylindrical"] {
+        for mask in [false, true] {
+            let mut params = if mask { json!({"effect": effect.0}) } else { json!({"layer": layer.0}) };
+            let mut setup = params.clone();
+            setup["projection"] = json!(kind);
+            setup["tiling"] = json!([2.0, 3.0]);
+            setup["filtering"] = json!("nearest");
+            setup["shapeCrop"] = json!("cropped");
+            setup["depthCulling"] = json!(true);
+            setup["backfaceCulling"] = json!(true);
+            setup["angle"] = json!(123);
+            setup["sharpness"] = json!(5);
+            setup["offset"] = json!([0, 0, 0]);
+            setup["projectorRotation"] = json!([0, 0, 0]);
+            setup["projectorScale"] = json!([1, 1, 1]);
+            execute(&mut session, "layer.fill.projection", &setup).unwrap();
+            let expected_reset = placement(&session, mask);
+
+            let mut moved = params.clone();
+            moved["offset"] = json!([0.2, -0.3, 0.4]);
+            moved["projectorRotation"] = json!([0, 10, 30]);
+            moved["projectorScale"] = json!([2, 3, 4]);
+            execute(&mut session, "layer.fill.projection", &moved).unwrap();
+            let before = placement(&session, mask);
+
+            for (axis, signed) in [("x", [-2, 3, 4]), ("y", [2, -3, 4]), ("z", [2, 3, -4])] {
+                let steps = session.history_labels().len();
+                params["axis"] = json!(axis);
+                execute(&mut session, "layer.fill.mirrorAxis", &params).unwrap();
+                let mirrored = placement(&session, mask);
+                let projector = match &mirrored.0 {
+                    Projection::Planar { projector, .. }
+                    | Projection::Triplanar { projector, .. }
+                    | Projection::Spherical { projector, .. }
+                    | Projection::Cylindrical { projector, .. } => projector,
+                    _ => panic!("a 3D projection"),
+                };
+                assert_eq!(projector.scale, signed.map(|scale| scale as f32), "{kind} mask={mask}");
+                assert_eq!(session.history_labels().len(), steps + 1);
+                assert_eq!(mirrored.1, before.1);
+
+                execute(&mut session, "layer.fill.mirrorAxis", &params).unwrap();
+                assert_eq!(placement(&session, mask), before);
+            }
+
+            let steps = session.history_labels().len();
+            execute(&mut session, "layer.fill.resetPlacement", &params).unwrap();
+            assert_eq!(placement(&session, mask), expected_reset);
+            assert_eq!(session.history_labels().len(), steps + 1);
+            execute(&mut session, "layer.fill.resetPlacement", &params).unwrap();
+            assert_eq!(session.history_labels().len(), steps + 1, "resetting twice is a no-op");
+            session.undo().unwrap();
+            assert_eq!(placement(&session, mask), before);
+        }
+    }
 }
 
 /// Fill (Match per UV Tile) shows the same pattern on both UDIM tiles, where UV runs on across them
@@ -621,7 +695,7 @@ fn an_axis_planar_reading_a_pattern_is_not_placed() {
     assert!(execute(&mut s, "layer.decal.set", &json!({"layer": layer.0, "effect": effect})).is_err(), "a mask fill's pattern keeps its axis too");
 }
 
-/// Backface culling under an uneven or mirrored projector scale cannot keep its facing in a frame: moving it is refused with the way out, and nothing changes
+/// An uneven projector scale still cannot preserve its backface culling when folded into a frame
 #[test]
 fn a_frame_under_uneven_culling_is_refused_with_the_way_out_and_changes_nothing() {
     let mut s = session();
@@ -630,8 +704,8 @@ fn a_frame_under_uneven_culling_is_refused_with_the_way_out_and_changes_nothing(
     execute(&mut s, "layer.fill.set", &json!({"layer": layer.0, "channel": "baseColor", "image": ramp})).unwrap();
     set(&mut s, layer, json!({"projection": "planar", "axis": 2, "backfaceCulling": true}));
 
-    // An axis planar with an uneven then a mirrored scale, then a placed frame with an uneven one
-    for (scale, placed) in [(json!([2, 1, 1]), false), (json!([1.5, -1.5, 1.5]), false), (json!([2, 1, 1]), true)] {
+    // Both an axis planar and a placed frame refuse an uneven facing cone
+    for (scale, placed) in [(json!([2, 1, 1]), false), (json!([2, 1, 1]), true)] {
         let edit = if placed { json!({"layer": layer.0, "frameOffset": [0.1, 0, 0]}) } else { json!({"layer": layer.0}) };
         if placed {
             set(&mut s, layer, json!({"projectorScale": 1}));
@@ -736,6 +810,33 @@ fn a_frame_takes_its_offset_rotation_and_scale_and_folds_its_projector_in_first(
     execute(&mut s, "layer.decal.set", &json!({"layer": layer.0, "frameScale": [frame.size[0] / diagonal, frame.size[1] / diagonal, 0.1]})).unwrap();
     let Projection::Warp { frame, depth, .. } = projection(&s, layer) else { panic!("a warp") };
     assert!((depth * frame.size[0].max(frame.size[1]) - 0.1 * diagonal).abs() < 1e-4, "reach {depth}");
+}
+
+#[test]
+fn resetting_a_dropped_mask_removes_its_frame_and_keeps_its_source_and_sampling() {
+    let mut session = session();
+    let image = session.import_resource_bytes("ramp.png", ramp_png()).unwrap();
+    let added = execute(
+        &mut session,
+        "layer.add.decal",
+        &json!({"image": image, "channel": "mask", "position": [0, 0, 1], "normal": [0, 0, 1]}),
+    )
+    .unwrap();
+    let effect = LayerId(added["maskEffect"].as_u64().unwrap());
+    let mask = |session: &Session| session.doc.project.effect(effect).unwrap().1.kind.clone();
+    let params = json!({"effect": effect.0});
+    let before = mask(&session);
+    let EffectKind::Fill { projection: Projection::Planar { placed: Some(_), .. }, source, sampling } = &before else { panic!("a dropped mask") };
+    let steps = session.history_labels().len();
+
+    execute(&mut session, "layer.fill.resetPlacement", &params).unwrap();
+    let EffectKind::Fill { projection: Projection::Planar { placed: None, .. }, source: reset_source, sampling: reset_sampling } = mask(&session) else {
+        panic!("an axis planar mask")
+    };
+    assert_eq!((&reset_source, &reset_sampling), (source, sampling));
+    assert_eq!(session.history_labels().len(), steps + 1);
+    session.undo().unwrap();
+    assert_eq!(mask(&session), before);
 }
 
 /// A decal edit that moves nothing and keeps its image adds no undo step and leaves the project unmodified; one that moves it adds one
