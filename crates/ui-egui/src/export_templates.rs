@@ -930,9 +930,11 @@ fn save_browser_presets(storage: &mut dyn eframe::Storage, presets: &[ExportPres
         return unchanged || write(storage, TILE_STORAGE_KEY, &named);
     }
 
-    // Keep only outgoing presets until the older key holds their replacements
-    let names: std::collections::HashSet<_> = named.iter().map(|preset| preset.name.as_str()).collect();
-    let outgoing: Vec<_> = old.iter().filter(|preset| !names.contains(preset.name.as_str())).collect();
+    // A new legacy name can be a renamed tile preset whose original name was reused
+    let previous_names: std::collections::HashSet<_> = previous.iter().map(|preset| preset.name.as_str()).collect();
+    let added_legacy = legacy.iter().any(|preset| !previous_names.contains(preset.name.as_str()));
+    let names: std::collections::HashMap<_, _> = named.iter().map(|&preset| (preset.name.as_str(), preset)).collect();
+    let outgoing: Vec<_> = old.iter().filter(|preset| names.get(preset.name.as_str()).is_none_or(|current| added_legacy && current != preset)).collect();
     if outgoing.is_empty() {
         if !unchanged && !write(storage, TILE_STORAGE_KEY, &named) {
             return false;
@@ -1985,6 +1987,38 @@ mod tests {
 
         assert!(save_browser_presets(&mut storage, &after));
         assert_eq!(browser_presets(&storage), after);
+    }
+
+    #[test]
+    fn browser_preset_rename_keeps_the_source_when_its_name_is_reused() {
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let original = browser_preset("Sleeves", "$uvTileName_color");
+        assert!(save_browser_presets(&mut storage, std::slice::from_ref(&original)));
+        let moved = [browser_preset("Sleeves", "$uvTileName_normal"), browser_preset("Body", "color")];
+
+        storage.rejected_key = Some(STORAGE_KEY);
+        assert!(!save_browser_presets(&mut storage, &moved));
+        assert!(browser_presets(&storage).contains(&original));
+
+        storage.rejected_key = None;
+        assert!(save_browser_presets(&mut storage, &moved));
+        assert_eq!(browser_presets(&storage), moved);
+    }
+
+    #[test]
+    fn browser_presets_do_not_overwrite_unreadable_storage() {
+        let named = browser_preset("Sleeves", "$uvTileName_color");
+        let plain = browser_preset("Body", "color");
+        for (key, readable) in [(STORAGE_KEY, &named), (TILE_STORAGE_KEY, &plain)] {
+            let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+            assert!(save_browser_presets(&mut storage, &[named.clone(), plain.clone()]));
+            storage.values.insert(key.to_owned(), "{incomplete".into());
+            let before = storage.values.clone();
+
+            assert!(browser_presets(&storage).contains(readable));
+            assert!(!save_browser_presets(&mut storage, &[]));
+            assert_eq!(storage.values, before);
+        }
     }
 
     #[test]

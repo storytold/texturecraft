@@ -1384,6 +1384,12 @@ fn compatible_material_map(
     }) && selected.channels.iter().all(|(dest, _)| *dest == Dest::A || canonical.channels.iter().any(|(canonical_dest, _)| canonical_dest == dest))
 }
 
+/// MaterialX documents and their companions share the export root with the selected template
+#[cfg(not(target_arch = "wasm32"))]
+fn export_root(path: &str) -> &str {
+    path.split(['/', '\\']).next().unwrap_or(path)
+}
+
 /// A tile label can expand to a companion's path. Move the entire input together
 /// so the material still has one pattern and never reads the selected raster
 #[cfg(not(target_arch = "wasm32"))]
@@ -1392,7 +1398,7 @@ fn separate_tiled_companions(set: usize, plans: &mut [PlannedFile], inputs: &Mat
 
     // Companion maps live at the export root. A nested output claims its first folder there
     let conflicts = |pattern: &str, path: &str| {
-        let root = path.split(['/', '\\']).next().unwrap_or(path);
+        let root = export_root(path);
         root == pattern || udim_matches(pattern, root)
     };
 
@@ -1513,7 +1519,13 @@ fn write_materialx(
         let material_name = format!("{mesh_name}_{}", set.name);
         let stem = texturecraft_formats::export::sanitize_file_stem(&material_name);
         let filename = format!("{stem}.mtlx");
-        let Entry::Vacant(entry) = taken_names.entry(texturecraft_formats::export::file_name_key(&filename)) else {
+        let key = texturecraft_formats::export::file_name_key(&filename);
+        if taken_names.keys().any(|path| path.len() > key.len() && export_root(path) == key) {
+            warnings.push(format!("MaterialX: \"{filename}\" was not written. An export folder has that name. Rename the folder or texture set"));
+            continue;
+        }
+
+        let Entry::Vacant(entry) = taken_names.entry(key) else {
             warnings.push(format!(
                 "MaterialX: texture set \"{}\" exports as \"{filename}\" like an earlier file of this export, so its .mtlx was not written. Rename one of the texture sets",
                 set.name

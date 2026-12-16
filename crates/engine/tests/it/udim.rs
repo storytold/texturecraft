@@ -98,6 +98,25 @@ fn check_materialx_folder(folder: &str, reserved: &[&str]) {
 }
 
 #[test]
+fn a_named_tile_folder_does_not_abort_the_materialx_export() {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    let folder = "udim_plane_Body.mtlx";
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": folder})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName/custom".into();
+    let dir = tempfile::tempdir().unwrap();
+    let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true});
+
+    let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+
+    assert!(dir.path().join(folder).join("custom.1001.png").is_file());
+    assert!(result["warnings"].as_array().unwrap().iter().any(|warning| warning.as_str().is_some_and(|text| text.contains(folder))));
+    assert!(result["files"].as_array().unwrap().iter().all(|file| !file.as_str().unwrap().ends_with(".mtlx")));
+}
+
+#[test]
 fn materialx_companions_leave_named_tile_folders_intact() {
     check_materialx_folder("udim_plane_Body_base_color.1001.png", &[]);
 }
