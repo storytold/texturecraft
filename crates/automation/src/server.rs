@@ -151,6 +151,9 @@ pub struct ReimportParams {
     /// Painted pixels follow the surface where the new mesh's UVs changed.
     #[serde(default, rename = "preserveStrokes", skip_serializing_if = "Option::is_none")]
     pub preserve_strokes: Option<bool>,
+    /// Add mesh cameras and refresh imported cameras by name. Omit to keep the project setting
+    #[serde(default, rename = "importCameras", skip_serializing_if = "Option::is_none")]
+    pub import_cameras: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -401,7 +404,11 @@ impl TexturecraftMcp {
                 }
                 "project.save" if p.get("path").is_none() => b.call("ui.menu.invoke", json!({"id": "file.save"})).await,
                 "mesh.reimport" if p.get("path").is_none() => {
-                    b.call("command.run", json!({"id": "file.reimportMesh", "params": {"preserveStrokes": p.get("preserveStrokes")}})).await
+                    let mut params = json!({"preserveStrokes": p.get("preserveStrokes")});
+                    if let Some(cameras) = p.get("importCameras") {
+                        params["importCameras"] = cameras.clone();
+                    }
+                    b.call("command.run", json!({"id": "file.reimportMesh", "params": params})).await
                 }
                 "project.save" | "project.open" | "mesh.import" | "mesh.reimport" | "mesh.export" | "bake.mesh.add" | "resource.import" | "material.save"
                 | "material.load" | "textures.export" | "command.batch" | "render" => {

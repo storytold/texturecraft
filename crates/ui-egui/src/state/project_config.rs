@@ -5,6 +5,8 @@ pub struct ProjectConfig {
     pub mesh: Option<String>,
     /// The user's Reimport mesh selection
     pub reimport: bool,
+    /// Whether to merge cameras from the mesh on reload
+    pub import_cameras: bool,
     /// Whether painted strokes follow the surface of a newly imported mesh
     pub preserve: bool,
     /// The name as typed, or None to leave the current name unvalidated and unchanged

@@ -114,6 +114,7 @@ fn has_cameras(s: &Session) -> std::result::Result<(), String> {
 fn saved(c: &OrbitCamera, name: String) -> Camera {
     Camera {
         name,
+        from_mesh: false,
         target: c.target.to_array(),
         yaw: c.yaw,
         pitch: c.pitch,
@@ -350,6 +351,7 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
             }
 
             c.name = name.clone();
+            c.from_mesh = false;
         }
         Ok(json!({ "index": i, "name": name }))
     })

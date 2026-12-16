@@ -125,7 +125,6 @@ fn unsupported_project_settings_are_disabled() {
         (Role::CheckBox, "Use UV Tile workflow"),
         (Role::RadioButton, "Keep UV tiles together per material"),
         (Role::RadioButton, "Use a separate texture set for each tile"),
-        (Role::CheckBox, "Import cameras"),
         (Role::CheckBox, "Auto-unwrap"),
         (Role::Button, "Auto-unwrap options"),
     ] {
@@ -579,6 +578,39 @@ fn hover_uv_tile_box(h: &mut Harness<'_, TextureCraftApp>) {
     let center = h.get_by_role_and_label(Role::CheckBox, "Use UV Tile workflow").rect().center();
     h.hover_at(center);
     h.run_steps(30);
+}
+
+#[test]
+fn reload_cameras_is_available_for_both_mesh_actions_and_remembered_after_ok() {
+    let dir = temp_dir("reload-cameras");
+    let mut h = app_on_a_quad(&dir);
+    let tri = dir.join("tri.obj");
+    std::fs::write(&tri, TRIANGLE).unwrap();
+    let disabled = |h: &Harness<'_, TextureCraftApp>| h.get_by_role_and_label(Role::CheckBox, "Import cameras").accesskit_node().is_disabled();
+    let checked = |h: &Harness<'_, TextureCraftApp>| {
+        h.get_by_role_and_label(Role::CheckBox, "Import cameras").accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+
+    open_window(&mut h);
+    assert!(disabled(&h));
+    assert!(!checked(&h));
+    click(&mut h, Role::CheckBox, "Reimport mesh");
+    assert!(!disabled(&h));
+    click(&mut h, Role::CheckBox, "Import cameras");
+    click(&mut h, Role::Button, "Cancel");
+    open_window(&mut h);
+    assert!(!checked(&h));
+    select(&mut h, &tri);
+    assert!(!disabled(&h));
+    click(&mut h, Role::CheckBox, "Import cameras");
+    click(&mut h, Role::Button, "OK");
+    open_window(&mut h);
+    assert!(checked(&h));
+    click(&mut h, Role::CheckBox, "Reimport mesh");
+    click(&mut h, Role::CheckBox, "Import cameras");
+    click(&mut h, Role::Button, "OK");
+    open_window(&mut h);
+    assert!(!checked(&h));
 }
 
 #[test]

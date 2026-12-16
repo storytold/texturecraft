@@ -563,6 +563,13 @@ The default keeps a complete authored layout and unwraps meshes that need UVs, i
 With `rebuildUvs: true`, the project file saves the generated layout. Reopening or calling
 `file.reimportMesh` without a path reuses it. Reimporting from a mesh file on disk rebuilds its UVs.
 
+On `file.changeMesh`, `file.reimportMesh` and `mesh.reimport`, set `importCameras` to true to add
+new mesh cameras and refresh imported cameras by exact name. Saved views, renamed cameras and
+cameras from older projects with no recorded origin take precedence over a matching name.
+Missing cameras remain in the project. A successful reload saves the choice for future reloads.
+Omit it to use the project setting, initially off and independent of New Project. Setting it to
+false leaves the camera list alone.
+
 | Tool | Params | Notes |
 |---|---|---|
 | `session_inspect` | | The whole session as JSON |
@@ -573,7 +580,7 @@ With `rebuildUvs: true`, the project file saves the generated layout. Reopening 
 | `project_open` | `{path}` | `.tcraft` or a mesh file, relative to the read root |
 | `project_save` | `{path?}` | `.tcraft` (appended if missing), relative to the write root |
 | `mesh_import` | `{path, resolution?}` | New project from .glb/.gltf/.fbx/.dae/.usd/.usda/.usdc/.usdz/.abc/.obj/.ply/.stl; a .gltf's buffers and images and a loose USD layer's textures are read from its folder |
-| `mesh_reimport` | `{path?, preserveStrokes?}` | Reimport the mesh from a file, or (no path) from the project's own copy; bridge mode supports only the latter |
+| `mesh_reimport` | `{path?, preserveStrokes?, importCameras?}` | Reimport the mesh from a file, or (no path) from the project's own copy; bridge mode supports only the latter |
 | `mesh_export` | `{path, format?, recomputeNormals?}` | The mesh as obj, glb, usda, usdc or usdz below the write root; `recomputeNormals: true` writes smooth area-weighted normals on the exported copy (default false) (obj: its .mtl and textures, usda / usdc: textures next to it) → `{path, textures?}` |
 | `bake_mesh_add` | `{path, cage?}` | Add a high-definition mesh for baking, or set the cage → `{name, meshes}` |
 | `resource_import` | `{path}` | Image resource (png, jpg, tga, tif, bmp, webp, exr, hdr) → its name, for `layer.add.image` / `tool.stencil`, or as a mesh map instead of baking it: `textureSet.meshMap.set {ts?, map, image}` (`textureSet.meshMap.clear {ts?, map}` empties the slot); call it once per baked map file (the desktop app's `textureSet.meshMap.import`, which takes host paths, is refused through `command_run`) |
@@ -704,7 +711,7 @@ File access follows `--read-root` / `--write-root` as for MCP.
 | `project.open` | `{path}` |
 | `project.save` | `{path?}` |
 | `mesh.import` | `{path, resolution?, name?}` |
-| `mesh.reimport` | `{path?, preserveStrokes?}` |
+| `mesh.reimport` | `{path?, preserveStrokes?, importCameras?}` |
 | `mesh.export` | `{path, format?, recomputeNormals?}` |
 | `bake.mesh.add` | `{path, cage?}` |
 | `resource.import` | `{path}` |

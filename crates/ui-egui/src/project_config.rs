@@ -16,7 +16,7 @@ use crate::dock::info_icon;
 use crate::file_dialogs::{Bound, FileDialog};
 use crate::i18n::{tr, trf};
 use crate::project_form::{
-    FIELD_WIDTH_POINTS, ROW_INDENT_POINTS, auto_unwrap_row, check_row, color_management, note, physical_size, row, sub_title, tangent_space_row, unavailable,
+    FIELD_WIDTH_POINTS, ROW_INDENT_POINTS, auto_unwrap_row, check_row, color_management, note, physical_size, row, sub_title, tangent_space_row,
     uv_tile_radios,
 };
 use crate::state::ProjectConfig;
@@ -46,6 +46,7 @@ pub(crate) fn open(app: &mut TextureCraftApp) {
     app.ui.windows.project_config = Some(ProjectConfig {
         mesh: None,
         reimport: false,
+        import_cameras: app.session.doc.project.mesh_import_cameras,
         preserve: true,
         draft_name: None,
         normal_format: None,
@@ -104,10 +105,10 @@ pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState, n
 
 /// The command OK runs for the mesh: the project moves to `chosen`, or `reimport` (the project's
 /// own file, when Reimport mesh is ticked) is read again. `preserve` is the Import settings box.
-fn mesh_command(chosen: Option<&str>, reimport: Option<&str>, preserve: bool) -> Option<(&'static str, Value)> {
+fn mesh_command(chosen: Option<&str>, reimport: Option<&str>, preserve: bool, import_cameras: bool) -> Option<(&'static str, Value)> {
     match (chosen, reimport) {
-        (Some(path), _) => Some(("file.changeMesh", json!({"path": path, "preserveStrokes": preserve}))),
-        (None, Some(path)) => Some(("file.reimportMesh", json!({"path": path, "preserveStrokes": preserve}))),
+        (Some(path), _) => Some(("file.changeMesh", json!({"path": path, "preserveStrokes": preserve, "importCameras": import_cameras}))),
+        (None, Some(path)) => Some(("file.reimportMesh", json!({"path": path, "preserveStrokes": preserve, "importCameras": import_cameras}))),
         (None, None) => None,
     }
 }
@@ -290,15 +291,14 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
                     ui.add_space(4.0);
                     sub_title(ui, tr("Import settings"), None);
-                    check_row(
-                        ui,
-                        Some(tr("Keep the cameras stored in the mesh file")),
-                        |ui| unavailable(ui.add_enabled(false, egui::Checkbox::new(&mut false, tr("Import cameras")))),
-                        |_| {},
-                    );
-
                     // Import settings matter only when a mesh will be read
                     let importing = chosen_mesh.is_some() || (config.reimport && source_file_available);
+                    check_row(
+                        ui,
+                        Some(tr("Add mesh cameras and update imported cameras with matching names. Keep saved views.")),
+                        |ui| ui.add_enabled(importing, egui::Checkbox::new(&mut config.import_cameras, tr("Import cameras"))),
+                        |_| {},
+                    );
                     check_row(
                         ui,
                         Some(tr("Painted strokes follow the surface when the new mesh's UVs differ")),
@@ -349,7 +349,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
             config.reimport = false;
             false
         } else {
-            match mesh_command(chosen_mesh, reimport.as_deref(), config.preserve) {
+            match mesh_command(chosen_mesh, reimport.as_deref(), config.preserve, config.import_cameras) {
                 Some((command, params)) => app.run(command, params).is_some(),
                 None => true,
             }
@@ -401,15 +401,17 @@ mod tests {
     #[test]
     fn the_import_setting_goes_to_the_command() {
         for preserve in [true, false] {
-            let (command, params) = mesh_command(Some("/a/b.obj"), None, preserve).unwrap();
+            let (command, params) = mesh_command(Some("/a/b.obj"), None, preserve, !preserve).unwrap();
+            assert_eq!(params["importCameras"], !preserve);
 
             assert_eq!((command, params["preserveStrokes"].as_bool()), ("file.changeMesh", Some(preserve)));
 
-            let (command, params) = mesh_command(None, Some("/a/c.obj"), preserve).unwrap();
+            let (command, params) = mesh_command(None, Some("/a/c.obj"), preserve, !preserve).unwrap();
+            assert_eq!(params["importCameras"], !preserve);
 
             assert_eq!((command, params["preserveStrokes"].as_bool(), params["path"].as_str()), ("file.reimportMesh", Some(preserve), Some("/a/c.obj")));
         }
 
-        assert!(mesh_command(None, None, true).is_none(), "nothing to read");
+        assert!(mesh_command(None, None, true, true).is_none(), "nothing to read");
     }
 }
