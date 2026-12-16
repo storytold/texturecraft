@@ -172,6 +172,7 @@ fn projection_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, fil
             None => MoveOnModel::layer(reader),
         };
         placement_rows(app, sheet, fill, base, length.filter(|_| physical), size, target);
+        crate::uv_fill_gizmo::controls(app, sheet, &fill.projection, base);
         frame_rows(app, sheet, fill, base);
         culling_rows(app, sheet, fill, base);
     }
@@ -326,7 +327,7 @@ fn placement_rows(
 ) {
     let tokens = Tokens::get(sheet.ui.ctx());
     let (tiling, rotation, offset, offset_key) = match &fill.projection {
-        Projection::Uv { scale, rotation, offset } => (*scale, *rotation, *offset, "offset"),
+        Projection::Uv { scale, rotation, offset, .. } => (*scale, *rotation, *offset, "offset"),
         Projection::Triplanar { uv, .. }
         | Projection::Planar { uv, .. }
         | Projection::Spherical { uv, .. }
@@ -336,11 +337,12 @@ fn placement_rows(
     };
 
     let link_id = sheet.ui.make_persistent_id(("fill_tiling_link", fill_key(base)));
-    let mut linked = sheet.ui.data(|data| data.get_temp::<bool>(link_id)).unwrap_or(tiling[0] == tiling[1]);
+    let shown_tiling = if matches!(&fill.projection, Projection::Uv { .. }) { tiling.map(f32::abs) } else { tiling };
+    let mut linked = sheet.ui.data(|data| data.get_temp::<bool>(link_id)).unwrap_or(shown_tiling[0] == shown_tiling[1]);
     let was_linked = linked;
     let mut values = match length {
         Some(length) => length.map(|units| units * CM_PER_UNIT),
-        None => tiling,
+        None => shown_tiling,
     };
     let shown = values;
     let (label, range, typed, decimals) = match length {
@@ -393,9 +395,9 @@ fn placement_rows(
         && values != shown
     {
         let tiling = match length {
-            Some(_) => tiling_for_length(&fill.projection, size, values.map(|cm| cm / CM_PER_UNIT)).map_or(tiling, |converted| {
+            Some(_) => tiling_for_length(&fill.projection, size, values.map(|cm| cm / CM_PER_UNIT)).map_or(shown_tiling, |converted| {
                 // Keep the stored tiling for axes that did not change
-                std::array::from_fn(|axis| if values[axis] == shown[axis] { tiling[axis] } else { converted[axis] })
+                std::array::from_fn(|axis| if values[axis] == shown[axis] { shown_tiling[axis] } else { converted[axis] })
             }),
             None => values,
         };

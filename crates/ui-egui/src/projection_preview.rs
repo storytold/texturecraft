@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn projections_without_a_shape_have_no_preview() {
         assert!(shown_projection(&Projection::UvTile, BOUNDS).is_none());
-        assert!(shown_projection(&Projection::Uv { scale: [1.0; 2], rotation: 0.0, offset: [0.0; 2] }, BOUNDS).is_none());
+        assert!(shown_projection(&Projection::uv([1.0; 2], 0.0, [0.0; 2]), BOUNDS).is_none());
         assert!(shown_projection(&spherical(1.0), BOUNDS).is_some());
     }
 

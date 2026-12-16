@@ -1,0 +1,182 @@
+use egui::{Modifiers, pos2, vec2};
+
+use super::properties::{HandleSize, Settings};
+use super::*;
+use crate::frame_gizmo::tests::{drag, fill_app_with, projection};
+use crate::state::ViewLayout;
+
+fn gizmo(harness: &egui_kittest::Harness<'_, TextureCraftApp>) -> UvFillGizmo {
+    let app = harness.state();
+    let rect = harness.ctx.read_response(crate::viewport::view_2d_id()).unwrap().rect;
+    let set = app.session.doc.project.texture_set(app.session.ts()).unwrap();
+    let scale = texturecraft_render::uv_view_scale(rect.width() / rect.height(), app.ui.uv_zoom, set.size());
+    let map = UvViewMap { rect, scale, pan: app.ui.uv_pan, rotation: app.ui.uv_rotation };
+    UvFillGizmo::for_view(app, &harness.ctx, map, false).unwrap()
+}
+
+fn uv_harness() -> (egui_kittest::Harness<'static, TextureCraftApp>, LayerId) {
+    let (mut harness, layer) = fill_app_with(json!({"projection": "uv", "tiling": [1.25, 1.5], "rotation": 19, "offset": [0.12, -0.05]}));
+    Settings { visible: true, ..Settings::default() }.set(&harness.ctx);
+    let ui = &mut harness.state_mut().ui;
+    ui.layout = ViewLayout::Only2D;
+    ui.uv_zoom = 0.6;
+    ui.uv_pan = [0.14, -0.08];
+    ui.uv_rotation = 0.24;
+    harness.run_steps(3);
+    (harness, layer)
+}
+
+fn near(actual: Vec2, expected: Vec2) {
+    assert!((actual - expected).length() < 1e-3, "{actual:?} != {expected:?}");
+}
+
+#[test]
+fn uv_frame_move_edge_and_corner_scale_each_have_one_undo() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut harness, layer) = uv_harness();
+    let before = projection(&harness, layer);
+    let steps = harness.state().session.history_labels().len();
+
+    let frame = gizmo(&harness);
+    let mesh_center = frame.placement.mesh(Vec2::splat(0.5));
+    let from = frame.view.screen(frame.placement.mesh(Vec2::new(0.32, 0.48)), mesh_center);
+    assert_eq!(frame.grab(from), Some(Grab::Move));
+    let to = from + vec2(34.0, 19.0);
+    let expected = mesh_center + frame.view.mesh_uv(to) - frame.view.mesh_uv(from);
+    drag(&mut harness, from, to, Modifiers::NONE);
+    near(gizmo(&harness).placement.mesh(Vec2::splat(0.5)), expected);
+    assert_eq!(harness.state().session.history_labels().len(), steps + 1);
+
+    for index in [5, 2] {
+        let frame = gizmo(&harness);
+        let source = UvFillGizmo::scale_source(index);
+        let pointer = frame.handles[index];
+        assert_eq!(frame.grab(pointer), Some(Grab::Scale(index)));
+
+        let fixed = frame.placement.mesh(Vec2::ONE - source);
+        let handle = frame.placement.mesh(source);
+        let center = frame.placement.mesh(Vec2::splat(0.5));
+        let target = frame.view.screen(fixed + (handle - fixed) * 1.24, center);
+        let old_tiling = frame.placement.tiling;
+        drag(&mut harness, pointer, target, Modifiers::NONE);
+
+        let new = gizmo(&harness);
+        near(new.placement.mesh(Vec2::ONE - source), fixed);
+        assert!(new.placement.tiling.x.abs() < old_tiling.x.abs());
+        if index == 5 {
+            assert_eq!(new.placement.tiling.y, old_tiling.y, "an edge edits only one axis");
+        } else {
+            assert!(new.placement.tiling.y.abs() < old_tiling.y.abs(), "a corner edits both axes");
+        }
+    }
+
+    assert_eq!(harness.state().session.history_labels().len(), steps + 3);
+    for _ in 0..3 {
+        harness.state_mut().run("edit.undo", Value::Null).unwrap();
+    }
+    assert_eq!(projection(&harness, layer), before);
+}
+
+#[test]
+fn moved_uv_pivot_turns_the_frame_in_place_and_can_be_restored() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut harness, layer) = uv_harness();
+    let steps = harness.state().session.history_labels().len();
+    let previous = gizmo(&harness);
+    let new_pivot = previous.pivot + vec2(23.0, 29.0);
+    drag(&mut harness, previous.pivot, new_pivot, Modifiers::NONE);
+
+    let frame = gizmo(&harness);
+    near(frame.placement.offset, previous.placement.offset);
+    assert_ne!(frame.placement.pivot, previous.placement.pivot);
+    assert_eq!(harness.state().session.history_labels().len(), steps + 1);
+
+    let fixed = frame.placement.mesh(frame.placement.pivot);
+    let start = frame.view.mesh_uv(frame.rotate) - fixed;
+    let finish = fixed + Mat2::from_angle(0.4) * start;
+    let to = frame.view.screen(finish, fixed);
+    assert_eq!(frame.grab(frame.rotate), Some(Grab::Rotate));
+    drag(&mut harness, frame.rotate, to, Modifiers::NONE);
+
+    let turned = gizmo(&harness).placement;
+    near(turned.mesh(turned.pivot), fixed);
+    assert!((turned.rotation - (frame.placement.rotation - 0.4_f32.to_degrees()).rem_euclid(360.0)).abs() < 0.01);
+    assert_eq!(harness.state().session.history_labels().len(), steps + 2);
+
+    harness.state_mut().run("edit.undo", Value::Null).unwrap();
+    near(gizmo(&harness).placement.pivot, frame.placement.pivot);
+    harness.state_mut().run("edit.undo", Value::Null).unwrap();
+    near(gizmo(&harness).placement.pivot, Vec2::from_array(Projection::DEFAULT_UV_PIVOT));
+
+    harness.state_mut().run("edit.redo", Value::Null).unwrap();
+    harness.state_mut().run("layer.fill.projection", json!({"layer": layer.0, "uvPivot": Projection::DEFAULT_UV_PIVOT})).unwrap();
+    near(gizmo(&harness).placement.pivot, Vec2::from_array(Projection::DEFAULT_UV_PIVOT));
+}
+
+#[test]
+fn uv_frame_edits_selected_content_and_mask_fills_independently() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut harness, layer) = uv_harness();
+    let before = projection(&harness, layer);
+    let mut effects = Vec::new();
+    for target in ["content", "mask"] {
+        let effect = harness.state_mut().run("effect.add.fill", json!({"layer": layer.0, "target": target, "projection": "uv"})).unwrap()["effect"]
+            .as_u64()
+            .unwrap();
+        effects.push(effect);
+        harness.state_mut().run("layer.select", json!({"layer": layer.0, "target": effect})).unwrap();
+        harness.run_steps(2);
+
+        let frame = gizmo(&harness);
+        assert_eq!(frame.target.effect, Some(LayerId(effect)));
+        let center = frame.placement.mesh(Vec2::splat(0.5));
+        let from = frame.view.screen(frame.placement.mesh(Vec2::new(0.33, 0.42)), center);
+        let steps = harness.state().session.history_labels().len();
+        drag(&mut harness, from, from + vec2(32.0, 0.0), Modifiers::NONE);
+
+        assert_ne!(gizmo(&harness).placement.offset, Vec2::ZERO);
+        assert_eq!(harness.state().session.history_labels().len(), steps + 1);
+    }
+
+    assert_ne!(effects[0], effects[1]);
+    assert_eq!(projection(&harness, layer), before, "editing an effect never edits the parent layer's own projection");
+}
+
+#[test]
+fn uv_frame_tracks_a_small_packed_tile_and_full_size_tile_view() {
+    let map = UvViewMap { rect: Rect::from_min_size(pos2(20.0, 45.0), vec2(480.0, 260.0)), scale: [0.8, 0.6], pan: [0.1, -0.2], rotation: 0.4 };
+    let mut set = TextureSet::new("Two tiles", 0, 512);
+    set.uv_tiles = vec![1001, 1002];
+    set.tile_resolutions.insert(1002, 128);
+    let mesh = Vec2::new(1.75, 0.75);
+    let anchor = Vec2::new(1.5, 0.5);
+
+    for full_size_tiles in [false, true] {
+        let view = ProjectionView::new(map, Some(&set), full_size_tiles);
+        let grid = set.tile_grid().unwrap();
+        let expected = if full_size_tiles { grid.to_atlas(mesh.to_array()) } else { set.to_atlas(&grid, anchor.to_array(), mesh.to_array()) };
+        let at = view.screen(mesh, anchor);
+
+        assert!(at.distance(map.to_screen(expected[0], expected[1])) < 1e-3);
+        near(view.mesh_uv(at), mesh);
+    }
+}
+
+#[test]
+fn three_handle_sizes_change_the_hit_area_and_hiding_preserves_placement() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (harness, layer) = uv_harness();
+    let before = projection(&harness, layer);
+    let mut previous = 0.0;
+    for size in [HandleSize::Small, HandleSize::Medium, HandleSize::Large] {
+        Settings { visible: true, size }.set(&harness.ctx);
+        let frame = gizmo(&harness);
+        assert!(frame.radius > previous);
+        previous = frame.radius;
+    }
+
+    let frame = gizmo(&harness);
+    Settings::default().set(&harness.ctx);
+    assert!(UvFillGizmo::for_view(harness.state(), &harness.ctx, frame.view.map, false).is_none());
+    assert_eq!(projection(&harness, layer), before);
+}

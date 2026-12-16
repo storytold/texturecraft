@@ -2512,7 +2512,7 @@ fn pair_sliders(
 /// A projection's UV transformations: tiling across and down (locked together until unlocked), rotation and offset; a 3D projection's scale and world offset too
 fn projection_transform(ui: &mut Ui, projection: &Projection, salt: &str, edit: &mut impl FnMut(Value)) {
     let (tiling, rotation, offset, offset_key) = match projection {
-        Projection::Uv { scale, rotation, offset } => (*scale, *rotation, *offset, "offset"),
+        Projection::Uv { scale, rotation, offset, .. } => (scale.map(f32::abs), *rotation, *offset, "offset"),
         Projection::Triplanar { uv, .. }
         | Projection::Planar { uv, .. }
         | Projection::Spherical { uv, .. }
@@ -2672,6 +2672,11 @@ fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effe
                     let target = crate::pattern_target::PatternTarget { command: "effect.set", base: json!({"effect": id}), salt: format!("mask_fill_{id}") };
                     crate::pattern_panel::pattern_properties(app, ui, &target, pattern);
                 }
+            }
+            if matches!(projection, Projection::Uv { .. }) {
+                PropertySheet::show(ui, ("mask_uv_handles", id), |sheet| {
+                    crate::uv_fill_gizmo::controls(app, sheet, projection, &json!({"effect": id}));
+                });
             }
             if anchors.is_empty() {
                 ui.label(RichText::new(tr("Add an anchor point to a layer below to use its stack as a mask.")).color(tokens.text_dim));

@@ -52,7 +52,7 @@ pub(crate) fn grunge(kind: GeneratorKind, wear: &WearParameters, seed: u32, coor
     let projection = if wear.triplanar {
         Projection::Triplanar { scale: 1.0, sharpness: triplanar_sharpness(wear), offset: [0.0; 3], uv: Default::default(), projector: Default::default() }
     } else {
-        Projection::Uv { scale: [1.0, 1.0], rotation: grunge.rotation, offset: [0.0, 0.0] }
+        Projection::uv([1.0, 1.0], grunge.rotation, [0.0, 0.0])
     };
     let mut value = procedural(&pattern, &projection, coords);
     if let Some((breakup, repeats_per_scale)) = grunge.breakup {

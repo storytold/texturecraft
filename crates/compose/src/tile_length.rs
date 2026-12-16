@@ -57,7 +57,7 @@ fn unit_tile(projection: &Projection, size: MeshSize) -> Option<[f32; 2]> {
 /// The tiling a physical size reads and writes: UV's own tiling, a 3D projection's UV tiling
 fn tiling(projection: &Projection) -> Option<[f32; 2]> {
     match projection {
-        Projection::Uv { scale, .. } => Some(*scale),
+        Projection::Uv { scale, .. } => Some(scale.map(f32::abs)),
         Projection::Triplanar { uv, .. } | Projection::Planar { uv, .. } | Projection::Cylindrical { uv, .. } | Projection::Warp { uv, .. } => Some(uv.tiling),
         Projection::UvTile | Projection::Spherical { .. } => None,
     }
@@ -87,16 +87,24 @@ mod tests {
 
     #[test]
     fn uv_tile_length_is_the_uv_density_over_the_tiling() {
-        let uv = Projection::Uv { scale: [2.0, 4.0], rotation: 0.0, offset: [0.0; 2] };
+        let uv = Projection::uv([2.0, 4.0], 0.0, [0.0; 2]);
 
         assert_eq!(tile_length(&uv, SIZE), Some([1.5, 0.75]));
+    }
+
+    #[test]
+    fn mirroring_a_uv_axis_keeps_its_physical_size() {
+        let plain = Projection::uv([2.0, 4.0], 0.0, [0.0; 2]);
+        let mirrored = Projection::uv([-2.0, 4.0], 0.0, [0.0; 2]);
+
+        assert_eq!(tile_length(&mirrored, SIZE), tile_length(&plain, SIZE));
     }
 
     #[test]
     fn a_length_read_back_gives_the_same_tiling() {
         let uv = UvTransform { tiling: [3.0, 1.5], ..UvTransform::default() };
         for projection in [
-            Projection::Uv { scale: [3.0, 1.5], rotation: 0.0, offset: [0.0; 2] },
+            Projection::uv([3.0, 1.5], 0.0, [0.0; 2]),
             Projection::Triplanar { scale: 1.5, sharpness: Projection::TRIPLANAR_SHARPNESS, offset: [0.0; 3], uv, projector: Default::default() },
             Projection::Planar { scale: 0.5, axis: 2, offset: [0.0; 3], uv, projector: Default::default(), placed: None },
             Projection::Cylindrical { scale: 2.0, axis: 1, uv, offset: [0.0; 3], projector: Default::default(), angle: 360.0 },

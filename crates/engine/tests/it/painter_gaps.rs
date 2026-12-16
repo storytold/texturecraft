@@ -741,11 +741,11 @@ fn fill_projection_edits_keep_what_they_do_not_change() {
     set(&mut s, json!({"rotation": 390, "offset": [0.25, 0.5]})).unwrap();
     set(&mut s, json!({"scale": 2})).unwrap();
 
-    assert_eq!(proj(&s), Projection::Uv { scale: [2.0, 2.0], rotation: 30.0, offset: [0.25, 0.5] }, "a scale keeps the rotation and offset");
+    assert_eq!(proj(&s), Projection::uv([2.0, 2.0], 30.0, [0.25, 0.5]), "a scale keeps the rotation and offset");
 
     set(&mut s, json!({"projection": "uv", "scale": [2, 3], "offset": "far"})).unwrap();
 
-    assert_eq!(proj(&s), Projection::Uv { scale: [2.0, 3.0], rotation: 30.0, offset: [0.25, 0.5] }, "the same kind keeps its fields; a bad offset is ignored");
+    assert_eq!(proj(&s), Projection::uv([2.0, 3.0], 30.0, [0.25, 0.5]), "the same kind keeps its fields; a bad offset is ignored");
 
     set(&mut s, json!({"projection": "triplanar", "offset": [1, 2, 3]})).unwrap();
     set(&mut s, json!({"sharpness": 100})).unwrap();

@@ -54,6 +54,13 @@ folder whose layers' blend modes go past a channel's range (an image would clip 
 source), in every texture set, as `layer.flatten` does, in one undo step, and replies `{layers}`;
 the source layer stays as it is.
 
+`layer.fill.projection {layer? | effect?, uvPivot?, mirrorU?, mirrorV?}` sets the 2D handles'
+pivot and image orientation for a UV-projected fill layer, fill effect, or mask fill. The pivot
+uses source UV coordinates. Set it to `[0.5, 0.5]` to reset it. Changing the pivot alone moves
+the handle without moving the image. A mirror flips its axis around the pivot and keeps that
+point fixed, unless the same call supplies an explicit offset. Dragging the 2D handles edits
+the same tiling, rotation and offset as Properties and groups each gesture into one undo step.
+
 `mask.export {layer?, path}` writes the layer's evaluated mask as a 16-bit grayscale PNG at the
 texture set's resolution: black where the mesh does not cover the texture, with the orientation
 of the exported textures (top row first). A UV-tiled set writes one file per tile, each at its

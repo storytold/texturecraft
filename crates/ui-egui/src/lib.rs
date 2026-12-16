@@ -236,6 +236,7 @@ pub mod unavailable;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod updates_ui;
 mod user_activity;
+mod uv_fill_gizmo;
 pub mod uv_paint_point;
 mod uv_tile_grid;
 mod uv_view_map;
