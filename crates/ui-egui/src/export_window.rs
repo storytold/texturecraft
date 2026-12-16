@@ -575,12 +575,14 @@ fn export_step(app: &mut TextureCraftApp, frame: u64) {
     let mut usd_warning = None;
     if let Some(job) = app.ui.export.job.as_mut().filter(|job| job.usd_asset) {
         // The USD writer plans earlier maps again, even if a tile was renamed after writing
-        let changed = job.pending.is_empty() && !job.preview.is_empty() && job.sent.iter().any(|sent| {
-            let index = sent["ts"].as_u64().and_then(|ts| usize::try_from(ts).ok());
-            let Some(Ok(initial)) = job.preview.iter().find(|plan| plan.index == index).map(|plan| &plan.files) else { return true };
+        let changed = job.pending.is_empty()
+            && !job.preview.is_empty()
+            && job.sent.iter().any(|sent| {
+                let index = sent["ts"].as_u64().and_then(|ts| usize::try_from(ts).ok());
+                let Some(Ok(initial)) = job.preview.iter().find(|plan| plan.index == index).map(|plan| &plan.files) else { return true };
 
-            plan_changed(&mut app.session, sent, initial)
-        });
+                plan_changed(&mut app.session, sent, initial)
+            });
         job.sent.push(params.clone());
         if changed {
             usd_warning = Some(tr("The USD asset was not written because the planned files of an earlier texture set changed"));
