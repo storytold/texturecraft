@@ -1407,8 +1407,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         let top = view_header_rect(rect).map_or(rect.top(), |header| header.bottom()) + ui.spacing().item_spacing.y;
         let area = Rect::from_min_max(pos2(rect.left(), top), rect.max);
         if area.height() > ui.spacing().interact_size.y {
-            let mut notice = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Center)));
-            if notice.button(tr("View changed · Restore camera")).clicked() {
+            let status = egui::UiBuilder::new().scope_id(ui.scope_id().with("viewport_camera_status")).max_rect(area);
+            let mut notice = ui.new_child(status.layout(egui::Layout::top_down(egui::Align::Center)));
+            let restore = notice.button(tr("View changed · Restore camera"));
+            ui.ctx().accesskit_node_builder(restore.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            if restore.clicked() {
                 app.run("camera.restore", json!({}));
             }
         }

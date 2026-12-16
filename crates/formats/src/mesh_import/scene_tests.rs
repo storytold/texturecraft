@@ -283,6 +283,7 @@ fn check_fbx_camera(im: &ImportedMesh) {
     let [shot] = im.cameras.as_slice() else { panic!("{:?}", im.cameras) };
     let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
     assert_eq!(shot.name, "Shot");
+    assert!(near(shot.film_height_mm, 0.612 * 25.4));
     assert!(!shot.ortho && near(shot.fov, 2.0 * (0.612f32 * 25.4 / 70.0).atan().to_degrees()), "{shot:?}");
     assert!(near(shot.yaw, 0.0) && near(shot.pitch, 0.0) && near(shot.distance, 4.0), "{shot:?}");
 }
@@ -323,6 +324,29 @@ fn fbx_vertex_colors_reach_the_mesh_and_high_polys() {
         let high = import_high_poly_bytes("colors.fbx", &bytes).unwrap_or_else(|e| panic!("{label}: {e}"));
         assert_eq!(high.mesh.colors, expected, "{label}: and the high poly used for ID bakes");
     }
+}
+
+#[test]
+fn fbx_film_height_follows_the_lens_connection_for_identical_camera_names() {
+    let mut nodes = scene(false);
+    let objects = nodes.iter_mut().find(|node| node.name == "Objects").unwrap();
+    for id in [42, 43] {
+        objects.children.push(n("Model", vec![P::L(id), P::S("Shot\u{0}\u{1}Model"), P::S("Camera")], vec![]));
+    }
+    objects.children.insert(0, n(
+        "NodeAttribute",
+        vec![P::L(44), P::S("\u{0}\u{1}NodeAttribute"), P::S("Camera")],
+        vec![props70(vec![prop("FocalLength", &[50.0]), prop("FilmHeight", &[1.0])])],
+    ));
+    let connections = nodes.iter_mut().find(|node| node.name == "Connections").unwrap();
+    connections.children.push(n("C", vec![P::S("OO"), P::L(44), P::L(42)], vec![]));
+
+    let imported = import_mesh_bytes("cameras.fbx", &binary_fbx(&nodes, 7500, true)).unwrap();
+    let [first, second, fallback] = imported.cameras.as_slice() else { panic!("{:?}", imported.cameras) };
+    assert!(first.film_height_mm < second.film_height_mm);
+    let focal = 0.5 * second.film_height_mm / (0.5 * second.fov.to_radians()).tan();
+    assert!((focal - 50.0).abs() < 0.001);
+    assert_eq!(fallback.film_height_mm, texturecraft_core::Camera::default().film_height_mm);
 }
 
 /// [`scene`] with a diffuse color on Red and an embedded diffuse texture on Blue.

@@ -337,7 +337,7 @@ impl<'a> Stage<'a> {
         let ortho = (self.token(c, "projection") == Some("orthographic")).then_some(aperture * 0.05);
         let mut camera = RawCamera::placed(name, world, Vec3::NEG_Z, lens_fov(focal, aperture), ortho);
         // USD apertures are tenths of a scene unit, independent of the camera node scale
-        camera.film_height_mm = aperture * self.global.x_axis.truncate().length() * 100.0;
+        camera.set_film_height_mm(f64::from(aperture) * f64::from(self.global.x_axis.truncate().length()) * 100.0);
         camera.frame_aspect = Some(num("horizontalAperture", 20.955) / aperture);
         self.cameras.push(camera);
     }

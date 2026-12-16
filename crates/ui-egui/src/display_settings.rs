@@ -170,32 +170,39 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings)
         }
     });
     if changed {
-        ui.label(tr("View changed"));
+        let status = egui::UiBuilder::new().scope_id(ui.scope_id().with("camera_status"));
+        let label = ui.scope_builder(status, |ui| ui.label(tr("View changed"))).inner;
+        ui.ctx().accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
     }
-    ui.add_enabled_ui(!locked, |ui| {
-        let mut fov = app.session.camera.fov;
-        if slider(ui, tr("Field of view (deg)"), &mut fov, 5.0..=150.0, 2).changed() {
-            app.run("camera.options", json!({"fov": fov}));
-        }
-        let height = camera_cmds::film_height(&app.session);
-        let mut focal = camera_cmds::focal_length(app.session.camera.fov, height);
-        let range = camera_cmds::focal_length(150.0, height)..=camera_cmds::focal_length(5.0, height);
-        ui.horizontal_wrapped(|ui| {
-            let caption = ui.label(tr("Focal length (mm)"));
-            let input = ui.add(egui::DragValue::new(&mut focal).speed(0.1).range(range).fixed_decimals(2)).labelled_by(caption.id);
-            if input.changed() {
-                app.run("camera.options", json!({"focalLength": focal}));
+    let owner = selected.map(|i| std::sync::Arc::as_ptr(&app.session.doc.project.cameras[i].history_key));
+    let editor = ui.scope_id().with(("camera_lens", app.session.project_id, owner));
+    ui.scope_builder(egui::UiBuilder::new().scope_id(editor), |ui| {
+        ui.add_enabled_ui(!locked, |ui| {
+            let mut fov = app.session.camera.fov;
+            if slider(ui, tr("Field of view (deg)"), &mut fov, 5.0..=150.0, 2).changed() {
+                app.run("camera.options", json!({"fov": fov}));
             }
+            let height = camera_cmds::film_height(&app.session);
+            let mut focal = camera_cmds::focal_length(app.session.camera.fov, height);
+            let range = camera_cmds::focal_length(150.0, height)..=camera_cmds::focal_length(5.0, height);
+            ui.horizontal_wrapped(|ui| {
+                let caption = ui.label(tr("Focal length (mm)"));
+                let input = ui.add(egui::DragValue::new(&mut focal).speed(0.1).range(range).fixed_decimals(2)).labelled_by(caption.id);
+                if input.changed() {
+                    app.run("camera.options", json!({"focalLength": focal}));
+                }
+            });
         });
+        if let Some(camera) = selected.and_then(|i| app.session.doc.project.cameras.get(i)).filter(|c| c.aspect().is_some()) {
+            let mut opacity = camera.frame_opacity;
+            if slider(ui, tr("Outside frame opacity"), &mut opacity, 0.0..=1.0, 2).changed() {
+                app.run("camera.options", json!({"frameOpacity": opacity}));
+            }
+        }
     });
+
     // The rest of the panel edits its own copy of the display settings
     display.fov = app.session.doc.project.display.fov;
-    if let Some(camera) = selected.and_then(|i| app.session.doc.project.cameras.get(i)).filter(|c| c.aspect().is_some()) {
-        let mut opacity = camera.frame_opacity;
-        if slider(ui, tr("Outside frame opacity"), &mut opacity, 0.0..=1.0, 2).changed() {
-            app.run("camera.options", json!({"frameOpacity": opacity}));
-        }
-    }
     let mut ortho = app.session.camera.ortho;
     if ui.checkbox(&mut ortho, tr("Orthographic")).changed() {
         app.run("camera.set", json!({"ortho": ortho}));

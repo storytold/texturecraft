@@ -358,12 +358,79 @@ fn preset_panel() -> Harness<'static, TextureCraftApp> {
 }
 
 #[test]
+fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
+    for label in ["Field of view (deg)", "Outside frame opacity"] {
+        let mut h = preset_panel();
+        let app = h.state_mut();
+        app.run("camera.add", json!({"name": "Second"})).unwrap();
+        let cameras = &mut app.session.doc.project.cameras;
+        cameras[0].frame_aspect = Some(1.5);
+        cameras[1].frame_aspect = Some(1.5);
+        cameras[0].frame_opacity = 0.1;
+        cameras[1].frame_opacity = 0.7;
+        cameras[1].fov = 60.0;
+        h.run_steps(3);
+
+        let row = h.get_by_label(label).rect().center().y;
+        h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
+        h.run_steps(2);
+        let context = h.ctx.clone();
+        let request = json!({"id": "camera.select", "params": {"index": 1}});
+        let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        h.run_steps(3);
+        h.get_by_role_and_label(egui::Role::Button, "Restore").focus();
+        h.run_steps(3);
+
+        let session = &h.state().session;
+        assert_eq!(session.camera.fov, 60.0, "{label}");
+        assert_eq!(session.doc.project.cameras[1].edited_fov, None, "{label}");
+        assert_eq!(session.doc.project.cameras[1].frame_opacity, 0.7, "{label}");
+    }
+}
+
+#[test]
+fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
+    for control in [false, true] {
+        let mut h = slow_glide_harness();
+        let app = h.state_mut();
+        app.run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
+        app.run("camera.add", json!({"name": "Shot"})).unwrap();
+        app.run("camera.set", json!({"fov": 60, "yaw": 10})).unwrap();
+        app.run("camera.select", json!({"index": 0})).unwrap();
+        if control {
+            let context = h.ctx.clone();
+            let request = json!({"id": "camera.options", "params": {"fov": 60}});
+            let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+            assert_eq!(reply["ok"], true, "{reply}");
+        } else {
+            app.run("camera.options", json!({"fov": 60})).unwrap();
+        }
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        assert_eq!(camera.fov, 60.0);
+        assert!((camera.yaw.to_degrees() - 40.0).abs() < 0.001);
+
+        h.state_mut().run("camera.restore", json!({})).unwrap();
+        h.state_mut().run("camera.select", json!({})).unwrap();
+        h.run_steps(60);
+        h.state_mut().run("camera.select", json!({"index": 0})).unwrap();
+        h.state_mut().run("camera.options", json!({"locked": true, "frameOpacity": 0.25})).unwrap();
+        h.run_steps(60);
+        assert_eq!(h.state().session.camera.fov, 20.0);
+    }
+}
+
+#[test]
 fn preset_restore_returns_to_the_chosen_pose_after_an_orbit() {
     let mut h = preset_panel();
     let before = h.state().session.camera;
     h.state_mut().run("camera.orbit", json!({"dx": 45})).unwrap();
     h.run_steps(4);
     assert_ne!(h.state().session.camera.yaw, before.yaw);
+    for label in ["View changed", "View changed · Restore camera"] {
+        assert_eq!(h.get_by_label(label).accesskit_node().live(), egui::accesskit::Live::Polite, "{label}");
+    }
     h.get_by_role_and_label(egui::Role::Button, "Restore").click();
     h.run_steps(30);
     assert!((h.state().session.camera.yaw - before.yaw).abs() < 0.0001);

@@ -96,6 +96,14 @@ pub(crate) struct RawCamera {
 }
 
 impl RawCamera {
+    /// Keep the default film gate when the source size cannot be stored in a project
+    fn set_film_height_mm(&mut self, height: f64) {
+        let height = height as f32;
+        if height.is_finite() && height > 0.0 {
+            self.film_height_mm = height;
+        }
+    }
+
     fn from_projection(name: String, world: Mat4, projection: &craft_mesh::Projection) -> Self {
         let (fov, ortho, aspect) = match *projection {
             craft_mesh::Projection::Perspective { yfov, aspect, .. } => (yfov.to_degrees() as f32, None, aspect),

@@ -275,6 +275,20 @@ fn camera_apertures_convert_from_tenths_of_the_stage_unit_to_mm() {
 }
 
 #[test]
+fn oversized_usd_film_height_keeps_the_camera_readable() {
+    let source = SCENE
+        .replace("metersPerUnit = 0.01", "metersPerUnit = 1")
+        .replace("verticalAperture = 20.955", "verticalAperture = 1e38")
+        .replace("focalLength = 35", "focalLength = 1e38");
+    let file = import_mesh_bytes("lens.usda", source.as_bytes()).unwrap();
+    let shot = &file.cameras[0];
+    let encoded = serde_json::to_vec(shot).unwrap();
+    let reopened: texturecraft_core::Camera = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(reopened.film_height_mm, texturecraft_core::Camera::default().film_height_mm);
+    assert!((reopened.fov - 2.0 * 0.5_f32.atan().to_degrees()).abs() < 0.001);
+}
+
+#[test]
 fn usda_references_time_samples_holes_and_orientation() {
     let imported = import_mesh_bytes("features.usda", FEATURES.as_bytes()).unwrap();
     let m = &imported.mesh;

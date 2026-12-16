@@ -821,7 +821,7 @@ impl TextureCraftApp {
 
                     // Already at the destination: drop a glide an earlier command in the same frame started
                     Some(_) => self.camera_glide = None,
-                    None => self.settle_camera_glide(id, before),
+                    None => self.settle_camera_glide(id, &params, before),
                 }
 
                 #[cfg(not(target_arch = "wasm32"))]
@@ -847,10 +847,10 @@ impl TextureCraftApp {
     /// carries over into a running glide, which would otherwise put back the projection it recorded;
     /// any other command that moved the camera, or named where it should be, ends the glide, which
     /// would put the camera back or carry it on to the glide's old destination.
-    pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
+    pub(crate) fn settle_camera_glide(&mut self, id: &str, params: &Value, before: texturecraft_engine::geom::OrbitCamera) {
         if id == "camera.options" {
             if let Some(glide) = &mut self.camera_glide
-                && self.session.camera.fov != before.fov
+                && (params.get("fov").is_some() || params.get("focalLength").is_some())
             {
                 glide.from.fov = self.session.camera.fov;
                 glide.to.fov = self.session.camera.fov;
