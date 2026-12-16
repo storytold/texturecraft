@@ -38,7 +38,8 @@ fn tile_details_edit_and_cancel_on_the_selected_tile() {
     crate::filter_support::click_at(&mut h, egui::pos2(row.left() + row.width() * 0.25, row.center().y));
     h.run_steps(4);
     let before = h.state().session.history_labels().len();
-    for (field, text, key) in [("Name", "Sleeve", egui::Key::Enter), ("Description", "Draft", egui::Key::Escape), ("Description", "Left arm", egui::Key::Enter)] {
+    for (field, text, key) in [("Name", "Sleeve", egui::Key::Enter), ("Description", "Draft", egui::Key::Escape), ("Description", "Left arm", egui::Key::Enter)]
+    {
         h.get_by_role_and_label(Role::TextInput, field).click();
         h.run_steps(2);
         h.event(egui::Event::Text(text.into()));
@@ -61,7 +62,9 @@ fn tile_details_mark_and_clear_an_override_matching_the_set_size() {
     let before = h.state().session.history_labels().len();
     h.get_by_role_and_label(Role::ComboBox, "128*, Size of UV tile 1002").click();
     h.run_steps(3);
-    h.get_by_role_and_label(Role::ListBoxOption, "Remove resolution override").click();
+    let option = h.get_by_role_and_label(Role::ListBoxOption, "Remove resolution override").rect();
+    assert!(option.width() > 128.0, "the entire label needs a click target: {option:?}");
+    crate::filter_support::click_at(&mut h, egui::pos2(option.right() - 6.0, option.center().y));
     h.run_steps(3);
     assert!(h.state().session.doc.project.texture_sets[0].tile_resolutions.is_empty());
     assert_eq!(h.state().session.history_labels().len(), before + 1);

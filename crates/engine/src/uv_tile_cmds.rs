@@ -51,7 +51,8 @@ pub fn specs() -> Vec<CommandSpec> {
 fn tile_details(session: &mut Session, params: &Value) -> Result<Value> {
     const COMMAND: &str = "textureSet.tile.details";
     let ts = ts_param(session, params, COMMAND)?;
-    let tile = u64p(params, "tile").and_then(|tile| u32::try_from(tile).ok()).ok_or_else(|| bad(COMMAND, "`tile` (a UDIM number) is required"))?;
+    let tile =
+        params.get("tile").and_then(Value::as_u64).and_then(|tile| u32::try_from(tile).ok()).ok_or_else(|| bad(COMMAND, "`tile` must be a UDIM integer"))?;
     let set = session.doc.project.texture_set(ts)?;
     if !set.uv_tiles.contains(&tile) {
         return Err(bad(COMMAND, format!("texture set has no UV tile {tile}")));

@@ -452,11 +452,15 @@ fn tile_row(ui: &mut Ui, set: usize, udim: u32, texture_set: &TextureSet, select
     let name = trf("Size of UV tile {udim}", &[("udim", &udim)]);
     let size_right = rect.right() - ROW_INSET - shader_column_width(ui, rect.width());
     let dropdown = row_dropdown(ui, ("ts_tile_size", set, udim), pos2(size_right, rect.center().y), (&text, &name), !overridden, tokens, |ui| {
-        if overridden && option_row(ui, tr("Remove resolution override"), false).clicked() {
-            picked = Some(texture_set.resolution);
-        } else {
-            picked = size_list(ui, resolution);
+        if overridden {
+            let remove = tr("Remove resolution override");
+            ui.set_min_width(dropdown_width(ui, remove));
+            if option_row(ui, remove, false).clicked() {
+                picked = Some(texture_set.resolution);
+                return;
+            }
         }
+        picked = size_list(ui, resolution);
     });
     let x = rect.left() + TILE_INDENT;
     let mut job = egui::text::LayoutJob::simple_singleline(label, font, color);
@@ -473,20 +477,22 @@ fn tile_row(ui: &mut Ui, set: usize, udim: u32, texture_set: &TextureSet, select
 /// A selected tile edits one field at a time. A draft belongs to this project, set, tile and original value
 fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, set: usize, tile: u32) {
     let details = app.session.doc.project.texture_sets[set].tile_details.get(&tile).cloned().unwrap_or_default();
-    for (field, label, original, limit) in [
-        ("name", tr("Name"), details.name, TileDetails::NAME_LIMIT),
-        ("description", tr("Description"), details.description, TileDetails::DESCRIPTION_LIMIT),
-    ] {
+    for (field, label, original, limit) in
+        [("name", tr("Name"), details.name, TileDetails::NAME_LIMIT), ("description", tr("Description"), details.description, TileDetails::DESCRIPTION_LIMIT)]
+    {
         let id = ui.make_persistent_id((app.session.project_id, app.session.mesh_id, set, tile, field));
         let draft = state.tile_edit.as_ref().filter(|(owner, before, _)| *owner == id && before == &original);
         let mut text = draft.map_or_else(|| original.clone(), |(_, _, text)| text.clone());
-        let response = ui.horizontal(|ui| {
-            ui.add_space(TILE_INDENT);
-            let name = ui.label(label);
-            ui.add(egui::TextEdit::singleline(&mut text).id(id).char_limit(limit).desired_width(ui.available_width())).labelled_by(name.id)
-        }).inner;
+        let response = ui
+            .horizontal(|ui| {
+                ui.add_space(TILE_INDENT);
+                let name = ui.label(label);
+                ui.add(egui::TextEdit::singleline(&mut text).id(id).char_limit(limit).desired_width(ui.available_width())).labelled_by(name.id)
+            })
+            .inner;
         if response.lost_focus() {
-            let escaped = ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })));
+            let escaped =
+                ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })));
             if !escaped && text != original {
                 app.run("textureSet.tile.details", json!({"ts": set, "tile": tile, (field): text}));
             }

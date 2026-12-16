@@ -52,7 +52,12 @@ fn tile_details_survive_save_undo_and_template_export() {
     let cmd = "textureSet.tile.details";
     let params = json!({"tile": 1002, "name": " Arm/Left ", "description": "Outer sleeve"});
     let before = s.history_labels().len();
-    for bad in [json!({"tile": 1003, "name": "X"}), json!({"tile": 1001, "name": 42}), json!({"tile": 1002, "name": "x".repeat(129)})] {
+    for bad in [
+        json!({"tile": 1001.8, "name": "X"}),
+        json!({"tile": 1003, "name": "X"}),
+        json!({"tile": 1001, "name": 42}),
+        json!({"tile": 1002, "name": "x".repeat(129)}),
+    ] {
         assert!(execute(&mut s, cmd, &bad).is_err());
     }
     execute(&mut s, cmd, &params).unwrap();
