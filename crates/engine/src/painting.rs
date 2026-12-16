@@ -266,9 +266,7 @@ impl Session {
         let composite_pickup = matches!(target, Some(PaintTarget::Layer(_))) && pickup.is_some() && layer_source.is_none() && smudge_target.is_none();
 
         let composite_clone = tool == Tool::Clone && composite_pickup;
-        let clone_plan = if composite_clone
-            && let (Some(row), Some(PaintTarget::Layer(destination))) = (self.selected_layer(), target)
-        {
+        let clone_plan = if composite_clone && let (Some(row), Some(PaintTarget::Layer(destination))) = (self.selected_layer(), target) {
             texturecraft_paint::pickup::ClonePlan::new(&self.doc.project, &self.doc.pixels, ts, row, destination, values.keys().copied())
                 .map_err(|error| EngineError::Other(error.into()))?
         } else {

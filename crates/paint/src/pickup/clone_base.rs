@@ -166,7 +166,9 @@ impl CloneBase {
                 || false,
                 |(tx, ty), channels, tiles| {
                     for (&channel, tile) in channels.iter().zip(tiles) {
-                        if carried(channel) && let Some(data) = tile {
+                        if carried(channel)
+                            && let Some(data) = tile
+                        {
                             self.output.insert((tx, ty, channel), data);
                         }
                     }

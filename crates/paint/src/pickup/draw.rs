@@ -49,11 +49,8 @@ impl Draw {
     }
 
     pub fn prepare(&mut self, mask: Option<&TileImage>, index: Option<u32>, x: u32, y: u32) {
-        self.mask = if index.is_some_and(|i| self.hidden.iter().any(|part| part.contains(&i))) {
-            0.0
-        } else {
-            mask.map_or(1.0, |mask| from_u16(mask.get(x, y)[0]))
-        };
+        self.mask =
+            if index.is_some_and(|i| self.hidden.iter().any(|part| part.contains(&i))) { 0.0 } else { mask.map_or(1.0, |mask| from_u16(mask.get(x, y)[0])) };
     }
 
     pub fn channel(&mut self, channel: Channel, coverage: f32, fixed: Option<([f32; 3], f32)>) {

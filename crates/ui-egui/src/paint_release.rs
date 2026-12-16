@@ -611,20 +611,20 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_background_bake_waits_for_the_paint_result() {
-        check_finished_bake(false, 0);
+        check_finished_bake(false, 0).unwrap();
     }
 
     #[test]
     fn a_finished_background_bake_waits_for_composite_clone() {
-        check_finished_bake(true, 0);
+        check_finished_bake(true, 0).unwrap();
     }
 
     #[test]
     fn a_finished_background_bake_waits_for_composite_clone_on_another_set() {
-        check_finished_bake(true, 1);
+        check_finished_bake(true, 1).unwrap();
     }
 
-    fn check_finished_bake(clone_active: bool, set_index: usize) {
+    fn check_finished_bake(clone_active: bool, set_index: usize) -> Result<(), Box<dyn std::error::Error>> {
         use texturecraft_engine::bake::Progress;
         use texturecraft_engine::core::{BakeResolution, BakedMap};
 
@@ -634,13 +634,13 @@ pub(crate) mod tests {
             other.materials[0] = "Second".into();
             mesh.append(&other);
         }
-        let mut session = texturecraft_engine::Session::new_project("Paint and bake", mesh, "builtin:plane", None, 128).unwrap();
+        let mut session = texturecraft_engine::Session::new_project("Paint and bake", mesh, "builtin:plane", None, 128)?;
         session.doc.project.texture_sets[set_index].bake.common.resolution = BakeResolution::R16;
-        let task = session.bake_task_only(set_index, BakedMap::Normal).unwrap();
+        let task = session.bake_task_only(set_index, BakedMap::Normal)?;
         let progress = std::sync::Arc::new(Progress::new());
-        let output = task.run_streaming(&progress, &mut |_| {}).unwrap();
+        let output = task.run_streaming(&progress, &mut |_| {})?;
         let (send, receiver) = mpsc::channel();
-        send.send(Ok(output)).unwrap();
+        assert!(send.send(Ok(output)).is_ok());
         let (map_sender, maps) = mpsc::channel();
         drop(map_sender);
         let mut harness =
@@ -669,16 +669,16 @@ pub(crate) mod tests {
             use serde_json::json;
             use texturecraft_engine::core::Channel;
 
-            app.run("layer.add.fill", json!({"height":0.2})).unwrap();
-            app.run("layer.add.paint", json!({})).unwrap();
+            assert!(app.run("layer.add.fill", json!({"height":0.2})).is_some());
+            assert!(app.run("layer.add.paint", json!({})).is_some());
             app.session.tool.enabled = [Channel::Height].into_iter().collect();
-            app.run("tool.clone", json!({})).unwrap();
-            app.run("tool.cloneSource", json!({"uv":[0.25,0.5]})).unwrap();
-            app.session.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+            assert!(app.run("tool.clone", json!({})).is_some());
+            assert!(app.run("tool.cloneSource", json!({"uv":[0.25,0.5]})).is_some());
+            app.session.begin_stroke_uv([0.75, 0.5].into(), 1.0)?;
             app.poll_bake(&ctx);
             assert!(app.session.baked(set_index).is_none());
             assert!(app.bake.as_ref().is_some_and(|job| job.current.is_some()), "the result must stay queued");
-            app.session.end_stroke().unwrap();
+            app.session.end_stroke()?;
         }
 
         let (release, worker) = held(app.session.project_id, 1);
@@ -693,6 +693,7 @@ pub(crate) mod tests {
         app.poll_bake(&ctx);
 
         assert!(app.session.baked(set_index).is_some_and(|baked| baked.maps.contains_key(&BakedMap::Normal)));
+        Ok(())
     }
 
     #[test]
