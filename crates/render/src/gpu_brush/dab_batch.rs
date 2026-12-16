@@ -66,11 +66,7 @@ mod tests {
         let size = Vec2::splat(2.0 * tile);
         let mut batch = DabBatch::new(false);
 
-        batch.push_uv(
-            Dab { seed: 10, ..Dab::zeroed() },
-            covered_tiles(Vec2::new(tile - 2.0, tile + 2.0), Vec2::new(tile + 2.0, tile + 6.0), size),
-            None,
-        );
+        batch.push_uv(Dab { seed: 10, ..Dab::zeroed() }, covered_tiles(Vec2::new(tile - 2.0, tile + 2.0), Vec2::new(tile + 2.0, tile + 6.0), size), None);
         batch.push_uv(Dab { seed: 20, ..Dab::zeroed() }, covered_tiles(Vec2::splat(tile + 2.0), Vec2::splat(tile - 2.0), size), None);
         batch.push_uv(Dab { seed: 30, ..Dab::zeroed() }, covered_tiles(Vec2::splat(tile - 2.0), Vec2::splat(tile + 2.0), size), None);
 
