@@ -949,9 +949,12 @@ the UV square, on the mesh and in the 2D view (the view picker's "Other..."). `d
 and Height are shaded on a lit neutral material in the 3D view. `viewport.nextChannel` and
 `viewport.previousChannel` (C, Shift+C) visit the set's channels, then "Normal+height+mesh", and wrap.
 
-For the 3D material view, `display.set` accepts `postEffects`, the Glow amount (`bloom`),
+`display.set` shares `postEffects` and the Glow (`bloom`), Vignette, Sharpen and Film grain
+amounts between the 3D material view and Rendering mode. Only the 3D material view uses
 `glow` (`enabled`, `threshold`, `falloff`) and `colorCorrection` (`enabled`, `contrast`, `brightness`,
 `saturation`, `temperature`, `tint`, `gamma`). Switching an effect off preserves its values.
+Lit single channels keep Vignette, Sharpen and Film grain. Flat channels and the 2D view
+bypass post effects.
 Older builds can open these projects but retain only the Glow amount when saving them again.
 Save to a separate file in an older build to keep the original Glow and color correction settings.
 

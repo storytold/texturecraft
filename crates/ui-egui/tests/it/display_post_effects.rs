@@ -8,7 +8,7 @@ use texturecraft_engine::core::project::DisplaySettings;
 use texturecraft_ui_egui::TextureCraftApp;
 
 const SECTION: &str = "Post effects";
-const SWITCH: &str = "Post effects (3D material view)";
+const SWITCH: &str = "Post effects (viewport and Rendering mode)";
 const SLIDERS: [&str; 4] = ["Glow", "Vignette", "Sharpen", "Film grain"];
 const SETTLE_FRAMES: usize = 3;
 
@@ -75,6 +75,40 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, label: &str, x: f32) {
     harness.run_steps(2);
     harness.drop_at(egui::pos2(l.left() + x, y));
     harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn rendering_edits_the_shared_amounts_without_resetting_viewport_effects() {
+    let mut h = app();
+    h.state_mut()
+        .run("display.set", json!({"postEffects":true, "glow":{"enabled":false,"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}}))
+        .unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    let before = display(&h);
+    assert!(h.query_by_label("Enable glow").is_some());
+    assert!(h.query_by_label("Reset color correction").is_some());
+
+    h.state_mut().ui.render.max_samples = 1;
+    h.state_mut().ui.mode = texturecraft_ui_egui::state::Mode::Rendering;
+    h.run_steps(SETTLE_FRAMES);
+    for label in ["Enable glow", "Reset glow", "Glow threshold", "Glow falloff", "Color correction", "Reset color correction"] {
+        assert!(h.get_all_by_label(label).next().is_none(), "{label} is viewport only");
+    }
+    assert!(h.query_by_label("The glow switch, threshold, falloff and color correction apply only to the 3D material view.").is_some());
+    set_switch(&mut h, false);
+    set_switch(&mut h, true);
+    drag(&mut h, "Glow", 120.0);
+    assert!(display(&h).bloom > before.bloom, "traced glow is independent of the viewport switch");
+
+    reset_icon(&h).focus();
+    h.run_steps(SETTLE_FRAMES);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(SETTLE_FRAMES);
+    let after = display(&h);
+    assert_eq!(amounts(&after), amounts(&DisplaySettings::default()));
+    assert!(!after.post_effects);
+    assert_eq!((after.glow, after.color_correction), (before.glow, before.color_correction));
+    assert!(reset_icon(&h).accesskit_node().is_disabled());
 }
 
 #[test]

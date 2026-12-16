@@ -3959,11 +3959,11 @@ impl Renderer {
         // A lit single-channel view is shaded like the material; the other data views bypass exposure, tone mapping, effects and shadows
         let solo_lit = s.solo_lit && s.view_mode == 1 && s.channel <= SOLO_LIT_LAST_CHANNEL && uv_view < 0.5;
         let data = uv_view > 0.5 || (s.view_mode != 0 && !solo_lit);
-        // Lighting a solo channel does not opt it into material post processing
-        let post_enabled = s.post_effects && s.view_mode == 0 && uv_view < 0.5;
-        let fx = |v: f32| if post_enabled { v.clamp(0.0, 1.0) } else { 0.0 };
+        // Keep vignette, sharpen and grain on lit solo views as in earlier projects
+        let fx = |v: f32| if s.post_effects && !data { v.clamp(0.0, 1.0) } else { 0.0 };
+        let material_post = s.post_effects && s.view_mode == 0 && uv_view < 0.5;
         let glow = s.glow.bounded();
-        let gain = if glow.enabled { fx(s.bloom) * BLOOM_GAIN } else { 0.0 };
+        let gain = if material_post && glow.enabled { s.bloom.clamp(0.0, 1.0) * BLOOM_GAIN } else { 0.0 };
         let bloom = gain > 0.0;
         let color = s.color_correction.bounded();
 
@@ -4049,7 +4049,7 @@ impl Renderer {
             a: [2f32.powf(s.exposure_ev), flag(s.aces), flag(data), gain],
             b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), glow.threshold],
             correction: [color.contrast, color.brightness, color.saturation, color.gamma.recip()],
-            balance: [color.temperature, color.tint, flag(post_enabled && color.enabled), 1.0 - glow.falloff],
+            balance: [color.temperature, color.tint, flag(material_post && color.enabled), 1.0 - glow.falloff],
             c: dof_c,
             d: sss_d,
             e: [flag(cam.ortho), sample as f32, raw.set_hover[3], 0.0],

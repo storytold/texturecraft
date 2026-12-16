@@ -473,8 +473,29 @@ fn post_controls_change_the_material_but_leave_uv_and_solo_views_alone() {
             s.bloom = 1.0;
             s.glow.threshold = 0.0;
         });
-        assert_same(&plain, &render(&mut h, &applied, "bypassed"), "only material views get post effects");
+        assert_same(&plain, &render(&mut h, &applied, "bypassed"), "only material views get adjustable glow and color correction");
     }
+}
+
+#[test]
+fn post_controls_keep_vignette_sharpen_and_grain_on_lit_channels_only() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 0;
+    frame.shade.post_effects = true;
+    frame.shade.solo_lit = true;
+    let base = render(&mut h, &frame, "lit_channel");
+    let vignette = render(&mut h, &shaded(&frame, |s| s.vignette = 1.0), "lit_vignette");
+    let sharpen = render(&mut h, &shaded(&frame, |s| s.sharpen = 1.0), "lit_sharpen");
+    let grain = render(&mut h, &shaded(&frame, |s| s.grain = 1.0), "lit_grain");
+    assert!(vignette.mean(0, 0, 20, 20) < base.mean(0, 0, 20, 20));
+    assert_ne!(sharpen.px, base.px);
+    assert_ne!(grain.px, base.px);
+
+    frame.shade.solo_lit = false;
+    let flat = render(&mut h, &frame, "flat_channel");
+    let effects = shaded(&frame, |s| (s.vignette, s.sharpen, s.grain) = (1.0, 1.0, 1.0));
+    assert_same(&flat, &render(&mut h, &effects, "flat_channel_post"), "unlit channels stay flat");
 }
 
 #[test]

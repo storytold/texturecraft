@@ -42,7 +42,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     section_page::show(ui, "display_settings", &SECTIONS, |ui, index| match index {
         0 => import_hdr = environment(app, ui, &mut display),
         1 => camera(app, ui, &mut display),
-        2 => post_effects(ui, &mut display, app.session.project_id),
+        2 => post_effects(ui, &mut display, app.session.project_id, app.ui.mode == crate::state::Mode::Rendering),
         3 => render_settings(app, ui, &mut display),
         _ => visualization(app, ui, &mut display),
     });
@@ -275,18 +275,29 @@ fn effect_switch(ui: &mut Ui, enabled: &mut bool, label: &str, reset_label: &str
 }
 
 /// Each switch retains the effect's values while it is off
-fn post_effects(ui: &mut Ui, display: &mut DisplaySettings, project_id: u64) {
+fn post_effects(ui: &mut Ui, display: &mut DisplaySettings, project_id: u64, rendering: bool) {
     let defaults = DisplaySettings::default();
-    let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.glow, d.color_correction, d.vignette, d.sharpen, d.grain);
-    if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, fields(display) == fields(&defaults), |ui| {
-        ui.checkbox(&mut display.post_effects, tr("Post effects (3D material view)"));
-        ui.scope_builder(egui::UiBuilder::new().id_salt(project_id), |ui| {
+
+    // The traced render uses the four original amounts, independent of the viewport overrides
+    let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.vignette, d.sharpen, d.grain);
+    let at_default =
+        fields(display) == fields(&defaults) && (rendering || (display.glow == defaults.glow && display.color_correction == defaults.color_correction));
+    if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, at_default, |ui| {
+        ui.checkbox(&mut display.post_effects, tr("Post effects (viewport and Rendering mode)"));
+        if rendering {
+            ui.label(tr("The glow switch, threshold, falloff and color correction apply only to the 3D material view."));
+        }
+        ui.scope_builder(egui::UiBuilder::new().id_salt((project_id, rendering)), |ui| {
             if !display.post_effects {
                 ui.disable();
             }
-            let reset_glow = effect_switch(ui, &mut display.glow.enabled, tr("Enable glow"), tr("Reset glow"));
-            ui.add_enabled_ui(display.glow.enabled, |ui| {
+            let reset_glow = !rendering && effect_switch(ui, &mut display.glow.enabled, tr("Enable glow"), tr("Reset glow"));
+            ui.add_enabled_ui(rendering || display.glow.enabled, |ui| {
                 slider(ui, tr("Glow"), &mut display.bloom, 0.0..=1.0, 2).on_hover_text(tr("Bright areas bleed light into their surroundings"));
+                if rendering {
+                    return;
+                }
+
                 quality_slider(ui, tr("Glow threshold"), &mut display.glow.threshold, 0.0..=16.0, 2).on_hover_text(tr("Minimum brightness after exposure"));
                 quality_slider(ui, tr("Glow falloff"), &mut display.glow.falloff, 0.0..=1.0, 2)
                     .on_hover_text(tr("Higher values keep the glow closer to bright areas"));
@@ -298,6 +309,10 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings, project_id: u64) {
             slider(ui, tr("Vignette"), &mut display.vignette, 0.0..=1.0, 2).on_hover_text(tr("Darkens the corners of the view"));
             slider(ui, tr("Sharpen"), &mut display.sharpen, 0.0..=1.0, 2).on_hover_text(tr("Brings out fine detail"));
             slider(ui, tr("Film grain"), &mut display.grain, 0.0..=1.0, 2).on_hover_text(tr("Adds fine noise over the view"));
+            if rendering {
+                return;
+            }
+
             let color = &mut display.color_correction;
             let reset_color = effect_switch(ui, &mut color.enabled, tr("Color correction"), tr("Reset color correction"));
             ui.add_enabled_ui(color.enabled, |ui| {
@@ -313,7 +328,11 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings, project_id: u64) {
             }
         });
     }) {
-        (display.post_effects, display.bloom, display.glow, display.color_correction, display.vignette, display.sharpen, display.grain) = fields(&defaults);
+        (display.post_effects, display.bloom, display.vignette, display.sharpen, display.grain) = fields(&defaults);
+        if !rendering {
+            display.glow = defaults.glow;
+            display.color_correction = defaults.color_correction;
+        }
     }
 }
 
