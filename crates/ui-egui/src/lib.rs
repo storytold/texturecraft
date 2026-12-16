@@ -417,8 +417,9 @@ pub struct TextureCraftApp {
     pub picking_id_color: Option<id_color_pick::IdColorPick>,
     /// Whether the next click on the model places the symmetry planes (Pick point in the symmetry settings)
     pub picking_symmetry_plane: bool,
-    /// The colour bar whose eyedropper waits for a click on the model or, outside the app, on the screen
+    /// The colour bar whose eyedropper waits for a click on the model, a panel or the desktop
     pub picking_color: Option<egui::Id>,
+    panel_pick: screen_color_pick::PanelPick,
     /// That eyedropper pick's wait for a click outside the app
     pub screen_pick: Option<screen_pick::ScreenPick>,
     eyedropper_project_id: u64,
@@ -639,6 +640,7 @@ impl TextureCraftApp {
             picking_id_color: None,
             picking_symmetry_plane: false,
             picking_color: None,
+            panel_pick: Default::default(),
             screen_pick: None,
             eyedropper_project_id: project_id,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1524,6 +1526,7 @@ impl eframe::App for TextureCraftApp {
             raw_input.dropped_files.retain(|file| web_files::accepts_drop(modal, file.path()));
         }
 
+        self.panel_pick.input(ctx, raw_input, &mut self.picking_color, self.eyedropper_project_id);
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
 
@@ -1693,6 +1696,7 @@ impl eframe::App for TextureCraftApp {
             menus::forwarded_shortcuts(self, ctx, events, egui::Modifiers::NONE);
         }
         screen_pick::sync(self, ctx);
+        self.panel_pick.update(ctx, self.session.project_id, self.picking_color.is_some());
         move_on_model::end_when_gone(self, ctx);
 
         // The Path tool's curve repaints (a preview while placed) as its points, brush or material change

@@ -605,6 +605,87 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
 }
 
 #[test]
+fn shared_swatches_follow_the_user_into_a_new_project_and_leave_the_project_palette_alone() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    click(&mut harness, Role::Button, "Base color");
+    type_hex(&mut harness, "FF8000");
+    let orange = base_color(&harness, layer);
+    click(&mut harness, Role::Button, "Add swatch");
+    let depth = undo_depth(&harness);
+    click(&mut harness, Role::Button, "Add shared swatch");
+    assert_eq!(undo_depth(&harness), depth);
+    assert_eq!(harness.state().session.doc.project.swatches, vec![orange]);
+
+    let saved = serde_json::to_string(&harness.state().ui).unwrap();
+    let (mut next, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    next.state_mut().ui = serde_json::from_str(&saved).unwrap();
+    next.run_steps(SETTLE_FRAMES);
+    click(&mut next, Role::Button, "Base color");
+    assert!(next.state().session.doc.project.swatches.is_empty());
+    click(&mut next, Role::Button, "Shared swatch #FF8000");
+    assert_eq!(base_color(&next, layer), orange);
+
+    let depth = undo_depth(&next);
+    let chip = next.get_by_role_and_label(Role::Button, "Shared swatch #FF8000").rect();
+    right_click(&mut next, chip.center());
+    click(&mut next, Role::Button, "Remove swatch");
+    assert!(next.query_by_role_and_label(Role::Button, "Shared swatch #FF8000").is_none());
+    assert_eq!(undo_depth(&next), depth);
+}
+
+#[test]
+fn linear_sliders_keep_hex_display_input_and_swatch_tips_in_srgb() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    click(&mut harness, Role::Button, "Base color");
+    type_hex(&mut harness, "FF8000");
+    click(&mut harness, Role::ComboBox, "sRGB");
+    click(&mut harness, Role::ListBoxOption, "Linear");
+    assert!(crate::levels_editor::painted_text(&harness, "FF8000"));
+    click(&mut harness, Role::Button, "Add swatch");
+    harness.get_by_role_and_label(Role::Button, "#FF8000").hover();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(crate::levels_editor::painted_text(&harness, "#FF8000"));
+
+    type_hex(&mut harness, "804020");
+    let expected = [128.0, 64.0, 32.0].map(|byte| texturecraft_engine::texel::srgb_to_linear(byte / 255.0));
+    let typed = base_color(&harness, layer);
+    assert!(typed.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-3), "{typed:?}");
+}
+
+#[test]
+fn the_eyedropper_samples_a_panel_without_activating_the_control_underneath() {
+    let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, crate::BAKE_RESOLUTION).unwrap();
+    let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({"color": [0.2, 0.2, 0.2]})).unwrap();
+    let layer = LayerId(added["layer"].as_u64().unwrap());
+    let mut harness = Harness::builder()
+        .with_size(WINDOW_SIZE)
+        .wgpu()
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(crate::STARTUP_FRAMES);
+    click(&mut harness, Role::Tab, "Material");
+    click(&mut harness, Role::Button, "Base color");
+    type_hex(&mut harness, "FF8000");
+    let orange = base_color(&harness, layer);
+    click(&mut harness, Role::Button, "Add swatch");
+    click(&mut harness, Role::Button, "Previous color");
+    click_picker_eyedropper(&mut harness);
+    assert!(harness.state().picking_color.is_some());
+    let chip = harness.get_by_role_and_label(Role::Button, "#FF8000").rect();
+    click_at(&mut harness, chip.center());
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().picking_color.is_none());
+    let picked = base_color(&harness, layer);
+    assert!(picked.iter().zip(orange).all(|(a, b)| (a - b).abs() < 0.01), "{picked:?}");
+
+    click_picker_eyedropper(&mut harness);
+    click(&mut harness, Role::Button, "Add swatch");
+    assert_eq!(harness.state().session.doc.project.swatches.len(), 1);
+    assert!(harness.state().picking_color.is_none());
+}
+
+#[test]
 fn a_hex_code_left_as_it_opened_is_no_edit() {
     let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
     click(&mut harness, Role::Button, "Base color");
@@ -664,7 +745,7 @@ fn picker_face(harness: &Harness<'_, TextureCraftApp>) -> egui::Rect {
     // The air under the picker's last line (color_bar.rs PICKER_BOTTOM)
     const PICKER_BOTTOM: f32 = 10.0;
     let title = harness.get_by_role_and_label(Role::TitleBar, "Base color").rect();
-    let add = harness.get_by_role_and_label(Role::Button, "Add swatch").rect();
+    let add = harness.get_by_role_and_label(Role::Button, "Add shared swatch").rect();
     egui::Rect::from_min_max(title.min, egui::pos2(title.right() + CLOSE_ROOM, add.bottom() + PICKER_BOTTOM))
 }
 

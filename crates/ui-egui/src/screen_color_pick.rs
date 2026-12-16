@@ -21,6 +21,81 @@ struct ScreenColorPick {
     sampled: SampledSlot,
 }
 
+/// While a bar is waiting, clicking its own eyedropper again must still cancel the pick.
+pub(crate) fn remember_button(response: &egui::Response) {
+    let ctx = &response.ctx;
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        let buttons = data.get_temp_mut_or_default::<Vec<(u64, egui::LayerId, egui::Rect)>>(Id::unique("active_eyedroppers"));
+        buttons.retain(|(drawn, ..)| *drawn == pass);
+        buttons.push((pass, response.layer_id, response.interact_rect));
+    });
+}
+
+/// One main-window click for a property bar. Capture the panel before the click can
+/// move a selection, press a button, or dismiss the colour window.
+#[derive(Default)]
+pub(crate) struct PanelPick {
+    release: bool,
+    target: Option<(u64, Id)>,
+    point: Option<Pos2>,
+    sampled: SampledSlot,
+}
+
+impl PanelPick {
+    pub(crate) fn input(&mut self, ctx: &egui::Context, input: &mut egui::RawInput, waiting: &mut Option<Id>, project: u64) {
+        if waiting.is_none() && !self.release {
+            return;
+        }
+
+        input.events.retain(|event| {
+            let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers } = event else { return true };
+            if !pressed {
+                return !std::mem::take(&mut self.release);
+            }
+            self.release = false;
+            let Some(bar) = *waiting else { return true };
+            if modifiers.alt || !ctx.content_rect().contains(*pos) {
+                return true;
+            }
+
+            let layer = ctx.layer_id_at(*pos);
+            if ctx.read_response(crate::viewport::view_3d_id()).is_some_and(|view| view.interact_rect.contains(*pos) && layer == Some(view.layer_id)) {
+                return true;
+            }
+
+            let pass = ctx.cumulative_pass_nr();
+            let cancel = ctx.data(|data| data.get_temp::<Vec<(u64, egui::LayerId, egui::Rect)>>(Id::unique("active_eyedroppers")))
+                .is_some_and(|buttons| buttons.iter().any(|(drawn, id, rect)| drawn.saturating_add(1) >= pass && Some(*id) == layer && rect.contains(*pos)));
+            if cancel {
+                return true;
+            }
+
+            self.release = true;
+            self.target = Some((project, bar));
+            self.point = Some(*pos);
+            self.sampled = SampledSlot::default();
+            *waiting = None;
+            false
+        });
+    }
+
+    pub(crate) fn update(&mut self, ctx: &egui::Context, project: u64, rearmed: bool) {
+        let Some((owner, bar)) = self.target else { return };
+        if owner != project || rearmed {
+            self.target = None;
+            return;
+        }
+
+        if let Some(point) = self.point.take() {
+            request_sample(ctx, bar, point, self.sampled.clone());
+        } else if let Some((_, srgb)) = self.sampled.lock().ok().and_then(|mut slot| slot.take()) {
+            self.target = None;
+            crate::color_picker::ColorPick::deliver(ctx, bar, srgb.map(egui::ecolor::linear_f32_from_gamma_u8));
+        }
+    }
+}
+
 /// An eyedropper button for the linear RGB color `linear`, `size` points square; a picked color lands in `linear` a frame or two after the click
 pub fn eyedropper(ui: &mut Ui, id: Id, linear: &mut [f32; 3], tooltip: &str, size: f32) {
     let button = |ui: &mut Ui, picking| icon_button(ui, icon::EYEDROPPER, tooltip, picking, size);

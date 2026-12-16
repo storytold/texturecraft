@@ -50,7 +50,7 @@ fn channel_card(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, channe
 
     match kind {
         ChannelKind::Color => {
-            let pick = sheet.color_bar(slot_of.name(), value, app.picking_color, &app.session.doc.project.swatches);
+            let pick = sheet.color_bar(slot_of.name(), value, app.picking_color, app.swatches());
             if let Some(color) = take_color_pick(app, pick) {
                 app.run("tool.material", json!({"channel": channel.id(), "color": color}));
             }

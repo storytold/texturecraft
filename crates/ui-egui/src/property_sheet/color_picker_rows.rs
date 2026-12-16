@@ -106,12 +106,12 @@ const RING_STROKE: f32 = 2.0;
 const OUTLINE_STROKE: f32 = 1.5;
 
 impl PropertySheet<'_> {
-    /// The picker's rows, editing `state`, its field `field_height` tall and the project's `swatches` last; `eyedropping` lights the eyedropper while a pick waits for its click
+    /// The picker's rows, editing `state`, its field `field_height` tall and the project or shared `swatches` last; `eyedropping` lights the eyedropper while a pick waits for its click
     pub(super) fn color_picker_rows(
         &mut self,
         state: &mut PickerState,
         eyedropping: bool,
-        swatches: &[[f32; 3]],
+        swatches: crate::color_picker::Swatches<'_>,
         field_height: f32,
         id: egui::Id,
     ) -> ColorPick {
@@ -126,12 +126,13 @@ impl PropertySheet<'_> {
         self.model_row(state);
         edited = edited.or(self.model_sliders(state));
         self.working_line(state);
-        let (applied, swatch) = self.swatch_rows(state, swatches);
-        if let Some(color) = applied.filter(|color| *color != state.linear) {
+        let (applied, swatch) = self.swatch_rows(state, swatches.project, false);
+        let (shared, shared_edit) = self.swatch_rows(state, swatches.shared, true);
+        if let Some(color) = applied.or(shared).filter(|color| *color != state.linear) {
             state.set_linear(color);
             edited = Some(false);
         }
-        pick.swatch = swatch;
+        pick.swatch = swatch.or(shared_edit);
 
         if let Some(merge) = edited {
             pick.picked = Some(state.linear);
@@ -221,8 +222,8 @@ impl PropertySheet<'_> {
             pos2(self.left + HEX_LEFT, center_y - CONTROL_HEIGHT / 2.0),
             pos2(self.right - HEX_RIGHT_INSET, center_y + CONTROL_HEIGHT / 2.0),
         );
-        if let Some(typed) = self.hex_field(field, state.shown()) {
-            state.set_linear(state.space.linear(typed));
+        if let Some(typed) = self.hex_field(field, ColorSpace::Srgb.shown(state.linear)) {
+            state.set_linear(ColorSpace::Srgb.linear(typed));
             edited = Some(false);
         }
 
@@ -240,6 +241,7 @@ impl PropertySheet<'_> {
         response.widget_info(|| WidgetInfo::selected(Role::Button, true, eyedropping, label));
         let tokens = self.tokens;
         let color = if eyedropping {
+            crate::screen_color_pick::remember_button(&response);
             tokens.accent
         } else if response.hovered() {
             tokens.text
@@ -332,7 +334,7 @@ impl PropertySheet<'_> {
                 ui.copy_text(format!("{red}, {green}, {blue}"));
             }
             if ui.button(tr("Copy hex color")).clicked() {
-                ui.copy_text(format!("#{}", hex(shown)));
+                ui.copy_text(format!("#{}", hex(ColorSpace::Srgb.shown(state.linear))));
             }
         });
     }
@@ -394,15 +396,15 @@ impl PropertySheet<'_> {
         self.drawn(label.bottom());
     }
 
-    /// A line across the window, the Swatches caption, then the project's `swatches` as chips (wrapping) and the + chip that keeps the picker's colour; the swatch clicked, and an add or a removal (a swatch's right-click menu)
-    fn swatch_rows(&mut self, state: &PickerState, swatches: &[[f32; 3]]) -> (Option<[f32; 3]>, Option<SwatchEdit>) {
+    /// A line across the window, the Swatches caption, then the project or shared `swatches` as chips (wrapping) and the + chip that keeps the picker's colour; the swatch clicked, and an add or a removal (a swatch's right-click menu)
+    fn swatch_rows(&mut self, state: &PickerState, swatches: &[[f32; 3]], shared: bool) -> (Option<[f32; 3]>, Option<SwatchEdit>) {
         let tokens = self.tokens;
         self.space(SWATCHES_RULE_AIR);
         let rule_y = self.cursor_y();
         self.ui.painter().hline((self.left - SIDE_PADDING_POINTS)..=(self.right + SIDE_PADDING_POINTS), rule_y, Stroke::new(1.0, tokens.separator));
         self.space(SWATCHES_RULE_AIR);
         let caption = self.take(SWATCHES_CAPTION);
-        self.ui.painter().text(pos2(self.left, caption.center().y), Align2::LEFT_CENTER, tr("Swatches"), semibold(SMALL_TEXT_SIZE), tokens.text);
+        self.ui.painter().text(pos2(self.left, caption.center().y), Align2::LEFT_CENTER, if shared { tr("Shared swatches") } else { tr("Swatches") }, semibold(SMALL_TEXT_SIZE), tokens.text);
         self.space(SWATCHES_CAPTION_AIR);
 
         let count = swatches.len();
@@ -422,9 +424,11 @@ impl PropertySheet<'_> {
             let chip = chip_at(index);
 
             // Include the colour so moving a swatch closes its old menu
-            let chip_id = self.next_id().with(color.map(f32::to_bits));
-            let response = self.ui.interact(chip, chip_id, Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("#{}", hex(state.space.shown(color)))));
+            let chip_id = self.next_id().with((shared, color.map(f32::to_bits)));
+            let code = format!("#{}", hex(ColorSpace::Srgb.shown(color)));
+            let response = self.tip(self.ui.interact(chip, chip_id, Sense::click()), &code);
+            let name = if shared { crate::i18n::trf("Shared swatch {code}", &[("code", &code)]) } else { code };
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
             let border = if response.hovered() { tokens.accent } else { Color32::TRANSPARENT };
             self.ui.painter().rect(chip, CornerRadius::same(SWATCH_CHIP_RADIUS), screen_color(color), Stroke::new(1.0, border), StrokeKind::Inside);
             if response.clicked() {
@@ -432,14 +436,14 @@ impl PropertySheet<'_> {
             }
             response.context_menu(|ui| {
                 if ui.button(tr("Remove swatch")).clicked() {
-                    edit = Some(SwatchEdit::Remove(index));
+                    edit = Some(if shared { SwatchEdit::RemoveShared(index) } else { SwatchEdit::Remove(index) });
                     ui.close();
                 }
             });
         }
 
         let add = chip_at(count);
-        let label = tr("Add swatch");
+        let label = if shared { tr("Add shared swatch") } else { tr("Add swatch") };
         let add_id = self.next_id();
         let response = self.tip(self.ui.interact(add, add_id, Sense::click()), label);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
@@ -448,7 +452,7 @@ impl PropertySheet<'_> {
         painter.rect_stroke(add, CornerRadius::same(SWATCH_CHIP_RADIUS), Stroke::new(1.0, border), StrokeKind::Inside);
         painter.text(add.center(), Align2::CENTER_CENTER, ic::PLUS, FontId::proportional(PLUS_GLYPH_SIZE), glyph);
         if response.clicked() {
-            edit = Some(SwatchEdit::Add(state.linear));
+            edit = Some(if shared { SwatchEdit::AddShared(state.linear) } else { SwatchEdit::Add(state.linear) });
         }
         self.drawn(block.bottom());
         (applied, edit)

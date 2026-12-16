@@ -857,8 +857,8 @@ fn a_fold_keeps_its_state_when_rows_above_it_come_and_go() {
 /// Two colour bars, one under the other, each opening its own picker
 fn two_color_bars(ui: &mut egui::Ui) {
     PropertySheet::show(ui, "color_bars", |sheet| {
-        sheet.color_bar("Bar A", [0.2, 0.4, 0.6], None, &[]);
-        sheet.color_bar("Bar B", [0.6, 0.4, 0.2], None, &[]);
+        sheet.color_bar("Bar A", [0.2, 0.4, 0.6], None, Default::default());
+        sheet.color_bar("Bar B", [0.6, 0.4, 0.2], None, Default::default());
     });
 }
 
@@ -898,9 +898,9 @@ fn a_color_bars_picker_stays_open_when_a_row_above_it_goes_away() {
     let bars = |ui: &mut egui::Ui, extra_shown: &mut bool| {
         PropertySheet::show(ui, "color_bars", |sheet| {
             if *extra_shown {
-                sheet.color_bar("Extra", [0.5; 3], None, &[]);
+                sheet.color_bar("Extra", [0.5; 3], None, Default::default());
             }
-            sheet.color_bar("Tint", [0.2, 0.4, 0.6], None, &[]);
+            sheet.color_bar("Tint", [0.2, 0.4, 0.6], None, Default::default());
         });
     };
     let mut harness = builder(Brightness::MediumDark).build_ui_state(bars, true);

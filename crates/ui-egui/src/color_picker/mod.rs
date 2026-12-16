@@ -10,7 +10,7 @@ pub(crate) use color_model::ColorModel;
 pub(crate) use color_pick::ColorPick;
 pub(crate) use color_space::ColorSpace;
 pub(crate) use picker_state::PickerState;
-pub(crate) use swatch_edit::SwatchEdit;
+pub(crate) use swatch_edit::{SwatchEdit, Swatches};
 
 /// Where the open picker window stood and the pass that drew it
 fn window_id() -> egui::Id {

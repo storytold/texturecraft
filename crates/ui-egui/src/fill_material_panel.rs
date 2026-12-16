@@ -367,7 +367,7 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 fn uniform_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
     let label = slot_of.name();
     if slot_of.kind() == ChannelKind::Color {
-        let pick = sheet.color_bar(label, value, app.picking_color, &app.session.doc.project.swatches);
+        let pick = sheet.color_bar(label, value, app.picking_color, app.swatches());
         if let Some(color) = take_color_pick(app, pick) {
             app.run("layer.fill.set", set(json!({"color": color, "merge": pick.merge})));
         }
@@ -395,6 +395,12 @@ pub(crate) fn take_color_pick(app: &mut TextureCraftApp, pick: ColorPick) -> Opt
         }
         Some(SwatchEdit::Remove(index)) => {
             app.run("swatch.remove", json!({"index": index}));
+        }
+        Some(SwatchEdit::AddShared(color)) => app.ui.shared_swatches.push(color),
+        Some(SwatchEdit::RemoveShared(index)) => {
+            if index < app.ui.shared_swatches.len() {
+                app.ui.shared_swatches.remove(index);
+            }
         }
         None => {}
     }
@@ -465,7 +471,7 @@ fn procedural_rows(
         let ends = [("low", tr("Low"), low), ("high", tr("High"), high)];
         if slot_of.kind() == ChannelKind::Color {
             for (key, label, value) in ends {
-                let pick = sheet.color_bar_led(label, value, app.picking_color, &app.session.doc.project.swatches);
+                let pick = sheet.color_bar_led(label, value, app.picking_color, app.swatches());
                 if let Some(picked) = take_color_pick(app, pick) {
                     edit = edit.or(Some((key, json!(picked), pick.merge)));
                 }

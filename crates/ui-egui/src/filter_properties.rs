@@ -380,7 +380,7 @@ fn height_to_normal(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id
 /// Color Match: each Color Mode with its color or image slot right under it, Custom Color Variation and, while it is on, the Color Variation card (Hue with its dial, Chroma, Luma)
 fn color_match(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id: u64, matcher: &ColorMatch) {
     let color = |app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, key: &str, label: &str, linear: [f32; 3]| {
-        let pick = sheet.color_bar_led(label, linear, app.picking_color, &app.session.doc.project.swatches);
+        let pick = sheet.color_bar_led(label, linear, app.picking_color, app.swatches());
         if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
             app.run("effect.set", json!({"effect": id, key: picked, "merge": pick.merge}));
         }
@@ -847,7 +847,7 @@ fn gradient(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id: u64, f
         for (index, color) in used.iter().enumerate() {
             let label = trf("Color {number}", &[("number", &(index + 1))]);
             let mut place = places.get(index).copied().unwrap_or(0.0);
-            let (pick, moved) = sheet.color_stop(&label, *color, &mut place, app.picking_color, &app.session.doc.project.swatches);
+            let (pick, moved) = sheet.color_stop(&label, *color, &mut place, app.picking_color, app.swatches());
             if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
                 let mut recolored = colors.clone();
                 if let Some(slot) = recolored.get_mut(index) {
@@ -930,7 +930,7 @@ fn gradient_source(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id:
 
     // The card's row opens the picker of the colour bar under it: its source is a uniform color only
     let card = sheet.slot(&swatch, tr("Gradient Source"), tr("Uniform"), None, false, false);
-    let pick = sheet.color_bar(tr("Gradient Source"), color, app.picking_color, &app.session.doc.project.swatches);
+    let pick = sheet.color_bar(tr("Gradient Source"), color, app.picking_color, app.swatches());
     if card.pick.clicked() {
         sheet.open_color_picker(pick.id, color);
     }
@@ -991,7 +991,7 @@ fn baked_lighting_stylized(app: &mut TextureCraftApp, sheet: &mut PropertySheet<
                 set(app, json!({key: value, "merge": merge}));
             }
         }
-        let pick = sheet.color_bar_led(tr("Sun Color"), lighting.sun_color, app.picking_color, &app.session.doc.project.swatches);
+        let pick = sheet.color_bar_led(tr("Sun Color"), lighting.sun_color, app.picking_color, app.swatches());
         if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
             set(app, json!({"sunColor": picked, "merge": pick.merge}));
         }
@@ -1008,7 +1008,7 @@ fn baked_lighting_stylized(app: &mut TextureCraftApp, sheet: &mut PropertySheet<
             ("horizonColor", tr("Horizon Color"), lighting.horizon_color),
             ("groundColor", tr("Ground Color"), lighting.ground_color),
         ] {
-            let pick = sheet.color_bar_led(label, color, app.picking_color, &app.session.doc.project.swatches);
+            let pick = sheet.color_bar_led(label, color, app.picking_color, app.swatches());
             if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
                 set(app, json!({key: picked, "merge": pick.merge}));
             }
@@ -1088,7 +1088,7 @@ fn extra_light(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id: u64
     if let Some(merge) = sheet.slider(tr("Intensity"), &mut intensity, 0.0..=MAX_LIGHT_INTENSITY, 2) {
         set(app, json!({"intensity": intensity}), merge);
     }
-    let pick = sheet.color_bar_led(tr("Color"), light.color, app.picking_color, &app.session.doc.project.swatches);
+    let pick = sheet.color_bar_led(tr("Color"), light.color, app.picking_color, app.swatches());
     if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
         set(app, json!({"color": picked}), pick.merge);
     }
@@ -1096,7 +1096,7 @@ fn extra_light(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id: u64
 
 /// A light or shadow filter's Color: its bar opens the colour picker, the eyedropper picks from the screen
 fn color_row(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id: u64, color: [f32; 3]) {
-    let pick = sheet.color_bar_led(tr("Color"), color, app.picking_color, &app.session.doc.project.swatches);
+    let pick = sheet.color_bar_led(tr("Color"), color, app.picking_color, app.swatches());
     if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
         app.run("effect.set", json!({"effect": id, "color": picked, "merge": pick.merge}));
     }
@@ -1148,7 +1148,7 @@ fn decimals(key: &str, min: f32, max: f32) -> usize {
 /// Replace Color's two colors: each bar opens the colour picker, its eyedropper picks from the screen
 fn replace_colors(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, id: u64, from: [f32; 3], to: [f32; 3]) {
     for (key, label, linear) in [("from", tr("Color to replace"), from), ("to", tr("Replacement color"), to)] {
-        let pick = sheet.color_bar_led(label, linear, app.picking_color, &app.session.doc.project.swatches);
+        let pick = sheet.color_bar_led(label, linear, app.picking_color, app.swatches());
         if let Some(picked) = crate::fill_material_panel::take_color_pick(app, pick) {
             app.run("effect.set", json!({"effect": id, key: picked, "merge": pick.merge}));
         }

@@ -43,7 +43,7 @@ const PICKER_TOP: f32 = 8.0;
 const PICKER_BOTTOM: f32 = 10.0;
 
 /// The picker's height before it was first measured, so it stays on screen beside a bar near the window's bottom
-const PICKER_HEIGHT_GUESS: f32 = 340.0;
+const PICKER_HEIGHT_GUESS: f32 = 400.0;
 
 /// Corner radius of a colour bar
 const BAR_RADIUS: u8 = 3;
@@ -94,15 +94,15 @@ impl PropertySheet<'_> {
         }
     }
 
-    /// A uniform colour (linear): a bar across the card that opens the picker (with the project's `swatches`), and the eyedropper; `eyedropping` is the bar whose pick waits for its click
-    pub(crate) fn color_bar(&mut self, label: &str, linear: [f32; 3], eyedropping: Option<Id>, swatches: &[[f32; 3]]) -> ColorPick {
+    /// A uniform colour (linear): a bar across the card that opens the picker (with project and shared `swatches`), and the eyedropper; `eyedropping` is the bar whose pick waits for its click
+    pub(crate) fn color_bar(&mut self, label: &str, linear: [f32; 3], eyedropping: Option<Id>, swatches: crate::color_picker::Swatches<'_>) -> ColorPick {
         let center_y = self.take(super::ROW_HEIGHT).center().y;
         let bar = Rect::from_min_max(pos2(self.left, center_y - COLOR_BAR_HEIGHT / 2.0), pos2(self.right - EYEDROPPER_ROOM, center_y + COLOR_BAR_HEIGHT / 2.0));
         self.color_bar_at(bar, self.right - EYEDROPPER_INSET, label, linear, eyedropping, swatches)
     }
 
     /// [`Self::color_bar`] in the controls column, beside `label`
-    pub(crate) fn color_bar_led(&mut self, label: &str, linear: [f32; 3], eyedropping: Option<Id>, swatches: &[[f32; 3]]) -> ColorPick {
+    pub(crate) fn color_bar_led(&mut self, label: &str, linear: [f32; 3], eyedropping: Option<Id>, swatches: crate::color_picker::Swatches<'_>) -> ColorPick {
         let (control, center_y) = self.row(label);
         let bar = Rect::from_min_max(
             pos2(control.left(), center_y - COLOR_BAR_HEIGHT / 2.0),
@@ -119,7 +119,7 @@ impl PropertySheet<'_> {
         label: &str,
         linear: [f32; 3],
         eyedropping: Option<Id>,
-        swatches: &[[f32; 3]],
+        swatches: crate::color_picker::Swatches<'_>,
     ) -> ColorPick {
         let id = self.named_id("color_bar", label);
         let response = self.ui.interact(bar, id, Sense::click());
@@ -174,8 +174,8 @@ impl PropertySheet<'_> {
         pick
     }
 
-    /// The open picker: a window the panel's width until resized (its edges and corners drag its size, kept for every picker), its rows at its edges (the project's `swatches` last), titled `label`, standing beside the panel level with `bar` (its title bar drags it, × or Escape closes it, and so does a press off it, the bar and the bar's `eyedropper` unless an eyedropper pick waits); a space or model the user picks becomes the next picker's
-    fn picker_popup(&mut self, bar: &Response, eyedropper: Rect, label: &str, state: &mut PickerState, waiting: bool, swatches: &[[f32; 3]]) -> ColorPick {
+    /// The open picker: a window the panel's width until resized (its edges and corners drag its size, kept for every picker), its rows at its edges (project and shared `swatches` last), titled `label`, standing beside the panel level with `bar` (its title bar drags it, × or Escape closes it, and so does a press off it, the bar and the bar's `eyedropper` unless an eyedropper pick waits); a space or model the user picks becomes the next picker's
+    fn picker_popup(&mut self, bar: &Response, eyedropper: Rect, label: &str, state: &mut PickerState, waiting: bool, swatches: crate::color_picker::Swatches<'_>) -> ColorPick {
         let id = bar.id;
         let ctx = self.ui.ctx().clone();
         let size_id = Id::unique(SIZE_KEY);

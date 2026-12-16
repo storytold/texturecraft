@@ -216,7 +216,7 @@ fn random_color_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, i
     for (index, color) in used.iter().enumerate() {
         let label = trf("Color {number}", &[("number", &(index + 1))]);
         let mut place = places.get(index).copied().unwrap_or(0.0);
-        let (pick, moved) = sheet.color_stop(&label, *color, &mut place, app.picking_color, &app.session.doc.project.swatches);
+        let (pick, moved) = sheet.color_stop(&label, *color, &mut place, app.picking_color, app.swatches());
         if let Some(picked) = take_color_pick(app, pick) {
             if let Some(slot) = edited.gradient.get_mut(index) {
                 *slot = picked;
@@ -257,7 +257,7 @@ fn checker_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, shown:
         edit = Some(false);
     }
     if !edited.random_colors {
-        let pick = sheet.color_bar_led(tr("Checker Color"), edited.checker_color, app.picking_color, &app.session.doc.project.swatches);
+        let pick = sheet.color_bar_led(tr("Checker Color"), edited.checker_color, app.picking_color, app.swatches());
         if let Some(picked) = take_color_pick(app, pick) {
             edited.checker_color = picked;
             edit = Some(pick.merge);
@@ -274,7 +274,7 @@ fn checker_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, shown:
     edit = edit.or(first_edit(sheet.picture_sliders(picture, &mut stack)));
     edited.grid_tile = tile.round() as u32;
 
-    let pick = sheet.color_bar_led(tr("UV Borders Color"), edited.border_color, app.picking_color, &app.session.doc.project.swatches);
+    let pick = sheet.color_bar_led(tr("UV Borders Color"), edited.border_color, app.picking_color, app.swatches());
     if let Some(picked) = take_color_pick(app, pick) {
         edited.border_color = picked;
         edit = Some(pick.merge);

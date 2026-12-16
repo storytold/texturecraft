@@ -104,7 +104,7 @@ impl PropertySheet<'_> {
         linear: [f32; 3],
         position: &mut f32,
         eyedropping: Option<Id>,
-        swatches: &[[f32; 3]],
+        swatches: crate::color_picker::Swatches<'_>,
     ) -> (ColorPick, Option<bool>) {
         let (control, center_y) = self.row(label);
         let swatch = Rect::from_min_size(pos2(control.left(), center_y - SWATCH_HEIGHT / 2.0), vec2(SWATCH_WIDTH, SWATCH_HEIGHT));
