@@ -173,6 +173,7 @@ fn quick_mask_redirects_the_brush_but_geometry_stays_on_the_layer_in_both_views(
     let session = &mut h.state_mut().session;
     execute(session, "layer.add.paint", &json!({"name":"Trim"})).unwrap();
     execute(session, "mask.add.black", &json!({})).unwrap();
+    execute(session, "viewport.quickMask", &json!({"enabled":true})).unwrap();
     execute(session, "viewport.quickMask.edit", &json!({"editing":true})).unwrap();
 
     for (command, geometry) in [("tool.geometryMask", true), ("tool.paint", false)] {
