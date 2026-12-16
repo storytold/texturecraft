@@ -446,7 +446,7 @@ mod tests {
         let checked = |h: &Harness<'_, TextureCraftApp>, channel: Channel| {
             h.get_by_role_and_label(egui::Role::CheckBox, channel.label()).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
         };
-        let open = |h: &mut Harness<'_, TextureCraftApp>| {
+        let open = |h: &mut Harness<'static, TextureCraftApp>| {
             click(h, egui::Role::Button, "Add or remove channels");
             h.run_steps(4);
         };
