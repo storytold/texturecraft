@@ -650,8 +650,8 @@ mod tests {
         execute(&mut s, "display.set", &json!({"inspection":{"divisor":4}})).unwrap();
         let height = s.scaled_view_rgba(0, Channel::Height, (64, 32)).unwrap();
         let emission = s.scaled_view_rgba(0, Channel::Emissive, (64, 32)).unwrap();
-        assert!(height.chunks_exact(4).all(|p| p[0].abs_diff(65) <= 1), "{:?}", &height[..4]);
-        assert!(emission.chunks_exact(4).all(|p| p[0].abs_diff(188) <= 1 && p[1..] == [255, 0, 255]), "{:?}", &emission[..4]);
+        assert!(height.as_chunks::<4>().0.iter().all(|p| p[0].abs_diff(65) <= 1), "{:?}", &height[..4]);
+        assert!(emission.as_chunks::<4>().0.iter().all(|p| p[0].abs_diff(188) <= 1 && p[1..] == [255, 0, 255]), "{:?}", &emission[..4]);
     }
 
     #[test]

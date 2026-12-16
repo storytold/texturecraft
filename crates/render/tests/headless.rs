@@ -515,7 +515,7 @@ fn inspection_grid_follows_zoom_and_axis_and_wire_color_reaches_both_views() {
         let red = render(&mut h, &frame, "wire_red");
         frame.shade.inspection.wire_color = [0, 255, 0];
         let green = render(&mut h, &frame, "wire_green");
-        assert!(red.px.chunks_exact(4).zip(green.px.chunks_exact(4)).any(|(a, b)| a[0] > b[0] && a[1] < b[1]), "{kind:?}");
+        assert!(red.px.as_chunks::<4>().0.iter().zip(green.px.as_chunks::<4>().0).any(|(a, b)| a[0] > b[0] && a[1] < b[1]), "{kind:?}");
     }
 }
 
