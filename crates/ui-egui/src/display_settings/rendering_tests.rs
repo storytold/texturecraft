@@ -5,15 +5,16 @@ use texturecraft_engine::{Session, ViewMode, core::BakedMap, geom::primitives};
 
 use crate::{TextureCraftApp, state::Mode};
 
-fn panel(show: fn(&mut TextureCraftApp, &mut egui::Ui)) -> Harness<'static, TextureCraftApp> {
+fn panel(check_names: bool, show: fn(&mut TextureCraftApp, &mut egui::Ui)) -> Harness<'static, TextureCraftApp> {
     let session = Session::new_project("Size", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
     let mut app = Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session)).into_state();
     app.ui.prefs.language = "en".into();
     app.ui.mode = Mode::Rendering;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(460.0, 2000.0))
-        // The panel contains existing unnamed numeric fields. Check the affected controls explicitly below
-        .with_accessibility_check(false)
+        // Display Settings and the viewport toolbar have existing unnamed numeric fields
+        // Check the affected controls explicitly there and all names in Renderer Settings
+        .with_accessibility_check(check_names)
         .with_step_dt(0.1)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx);
@@ -38,7 +39,7 @@ fn drag_right(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
 #[test]
 fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(super::body);
+    let mut h = panel(false, super::body);
     for (role, label) in [
         (Role::ComboBox, "View mode"),
         (Role::CheckBox, "Cast shadows"),
@@ -53,6 +54,10 @@ fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
         h.run_steps(10);
         assert!(h.query_by_label("The path tracer does not use this viewport setting").is_some(), "{label}");
     }
+    let blur = h.get_by_label("Environment Blur").rect().center();
+    h.hover_at(blur);
+    h.run_steps(10);
+    assert!(h.query_by_label("The path tracer does not use this viewport setting").is_some());
     let before = h.state().session.doc.project.display.clone();
     drag_right(&mut h, "Environment Blur");
     drag_right(&mut h, "Wireframe opacity");
@@ -68,7 +73,7 @@ fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
 #[test]
 fn rendering_lights_remain_editable_after_showing_a_mesh_map() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(super::body);
+    let mut h = panel(false, super::body);
     let map = ViewMode::MeshMap(BakedMap::AmbientOcclusion);
     h.state_mut().session.view = map;
     h.run_steps(3);
@@ -83,7 +88,7 @@ fn rendering_lights_remain_editable_after_showing_a_mesh_map() {
 #[test]
 fn rendering_size_uses_the_current_model_in_world_units() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(crate::render_mode::settings_body);
+    let mut h = panel(true, crate::render_mode::settings_body);
     h.get_by_label("Model size (world units)");
     h.get_by_label("Width (X) 2.000");
     h.get_by_label("Height (Y) 0.000");
@@ -103,7 +108,7 @@ fn rendering_size_uses_the_current_model_in_world_units() {
 #[test]
 fn rendering_has_no_active_view_picker_behind_the_render() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(|app, ui| {
+    let mut h = panel(false, |app, ui| {
         ui.set_max_height(300.0);
         app.ui.render.max_samples = 1;
         app.ui.layout = crate::state::ViewLayout::Only3D;
