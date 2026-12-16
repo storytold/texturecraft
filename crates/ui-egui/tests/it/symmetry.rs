@@ -289,6 +289,14 @@ fn a_paint_stroke_can_cross_and_end_on_a_symmetry_handle() {
     hold_drag(&mut harness, from, center);
     release(&mut harness, center);
 
+    // A native GPU readback can outlive the release frame. An unreleased drag must still fail immediately
+    const MAX_READBACK_FRAMES: usize = 60;
+    for _ in 0..MAX_READBACK_FRAMES {
+        if harness.state().session.releasing_stroke().is_none() {
+            break;
+        }
+        harness.run_steps(1);
+    }
     assert!(!harness.state().session.stroke_active(), "releasing over the handle must finish painting");
     assert_eq!(harness.state().session.history_labels().len(), history + 1);
     assert_eq!(harness.state().session.tool.brush.symmetry.offset, [0.0; 3]);
