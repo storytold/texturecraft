@@ -439,6 +439,42 @@ fn right_click(h: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
 }
 
 #[test]
+fn geometry_mask_properties_toggle_and_invert_parts_on_a_fill() {
+    let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
+               o Body\nv 1 1 0\nv 2 1 0\nv 1 2 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 4/4 5/5 6/6\n";
+    let mut s = texturecraft_engine::Session::from_mesh_bytes("parts.obj", obj.as_bytes(), 256, "parts").unwrap();
+    let layer = LayerId(id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer"));
+    execute(&mut s, "tool.geometryMask", &Value::Null).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1200.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, s));
+    h.run_steps(SETTLE_FRAMES);
+    let history = h.state().session.history_labels();
+    let mask = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.layers[&layer].geometry_mask.clone();
+    h.get_by_role_and_label(egui::Role::CheckBox, "Lid").click();
+    h.run_steps(3);
+    assert_eq!(mask(&h), Some(vec!["Body".to_string()]));
+    assert_eq!(h.state().session.history_labels().len(), history.len() + 1);
+
+    h.get_by_role_and_label(egui::Role::Button, "Invert geometry mask").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(mask(&h), Some(vec!["Lid".to_string()]));
+    assert_eq!(h.state().session.history_labels().len(), history.len() + 2);
+    execute(&mut h.state_mut().session, "edit.undo", &Value::Null).unwrap();
+    h.run_steps(3);
+    assert_eq!(mask(&h), Some(vec!["Body".to_string()]));
+    h.get_by_role_and_label(egui::Role::CheckBox, "Lid").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    assert_eq!(mask(&h), None, "checking the last missing part clears the mask");
+    assert!(h.get_by_label("Show on all parts").accesskit_node().is_disabled());
+}
+
+#[test]
 fn thumbnail_menus_apply_actions_to_the_clicked_layer_and_stack() {
     let (mut h, clicked) = harness();
     let selected = {

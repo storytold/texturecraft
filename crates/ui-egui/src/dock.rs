@@ -1191,38 +1191,40 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let Some(layer) = app.session.selected_layer().and_then(|id| app.session.doc.project.layers.get(&id).cloned()) else { return };
     let ts = app.session.doc.project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
     let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
-    for part in &parts {
-        let on = layer.geometry_mask.as_ref().is_none_or(|m| m.contains(part));
-        ui.label(RichText::new(format!("{} {part}", if on { ic::EYE } else { ic::EYE_SLASH })).color(if on { tk.text } else { tk.text_dim }));
+    geometry_mask_controls(app, ui, &layer, &parts);
+}
+
+/// The layer menu and Properties both edit the clicked layer's own mask
+fn geometry_mask_controls(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, parts: &[String]) -> bool {
+    let shown = |part: &String| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part));
+    for part in parts {
+        let mut on = shown(part);
+        if ui.checkbox(&mut on, part.as_str()).changed() {
+            let next: Vec<_> = parts.iter().filter(|q| if *q == part { on } else { shown(q) }).collect();
+            let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
+            app.run("layer.set", json!({"layer": layer.id.0, "geometryMask": value}));
+        }
+    }
+    ui.separator();
+    if ui.add_enabled(!parts.is_empty(), egui::Button::new(tr("Invert geometry mask"))).clicked() {
+        app.run("layer.invertGeometryMask", json!({"layer": layer.id.0}));
+        return true;
     }
     if ui.add_enabled(layer.geometry_mask.is_some(), egui::Button::new(tr("Show on all parts"))).clicked() {
         app.run("layer.set", json!({"layer": layer.id.0, "geometryMask": null}));
+        return true;
     }
+    false
 }
 
-/// Geometry mask: the mesh parts of the layer's texture set it shows on (when the set has
-/// several parts).
 fn geometry_mask_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer) {
     let ts = app.session.doc.project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
     let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
     if parts.len() < 2 {
         return;
     }
-
-    let lid = layer.id.0;
-    let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
     ui.menu_button(tr("Geometry mask"), |ui| {
-        for part in &parts {
-            let mut on = shown.contains(part);
-            if ui.checkbox(&mut on, part.as_str()).changed() {
-                let next: Vec<&String> = parts.iter().filter(|q| if *q == part { on } else { shown.contains(q) }).collect();
-                let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
-                app.run("layer.set", json!({"layer": lid, "geometryMask": value}));
-            }
-        }
-        ui.separator();
-        if ui.add_enabled(layer.geometry_mask.is_some(), egui::Button::new(tr("Show on all parts"))).clicked() {
-            app.run("layer.set", json!({"layer": lid, "geometryMask": null}));
+        if geometry_mask_controls(app, ui, layer, &parts) {
             ui.close();
         }
     });
@@ -1684,8 +1686,8 @@ pub(crate) fn properties_title(app: &TextureCraftApp) -> String {
     let tool = app.session.tool.tool;
     let tool_usable = app.session.tool_usable(tool);
     let what = match (app.session.selected_layer().and_then(|id| project.layers.get(&id)), app.session.target) {
-        // Polygon fill keeps its own properties wherever it can fill
-        _ if tool == Tool::PolygonFill && tool_usable => tr(tool.label()).to_string(),
+        // These tools edit the selected layer even when it has its own properties
+        _ if matches!(tool, Tool::PolygonFill | Tool::GeometryMask) && tool_usable => tr(tool.label()).to_string(),
 
         // Filters share a title even when the effect is renamed
         (Some(_), StackTarget::Effect(effect)) => project.effect(effect).map(|(_, found)| tr(effect_type_label(&found.kind)).to_string()).unwrap_or_default(),
@@ -1763,7 +1765,8 @@ pub(crate) fn properties_tabs(app: &TextureCraftApp) -> Option<Vec<(&'static str
 
 /// The page under the panel's jump tabs, if it shows one
 fn tabbed_page(app: &TextureCraftApp) -> Option<TabbedPage> {
-    if !app.session.project_open || app.session.tool.tool == Tool::PolygonFill && app.session.tool_usable(Tool::PolygonFill) {
+    let tool = app.session.tool.tool;
+    if !app.session.project_open || matches!(tool, Tool::PolygonFill | Tool::GeometryMask) && app.session.tool_usable(tool) {
         return None;
     }
 
@@ -1808,7 +1811,7 @@ fn legacy_body(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new().inner_margin(LEGACY_BODY_MARGIN).show(ui, body);
 }
 
-/// What the Properties panel edits: polygon fill's own settings, the selected effect, fill, folder, instance or mask, else the tool (or a hint to select a layer when it can't act)
+/// What the Properties panel edits: geometry mask or polygon fill settings, the selected effect, fill, folder, instance or mask, else the tool (or a hint to select a layer when it can't act)
 pub(crate) fn properties_contents(app: &mut TextureCraftApp, ui: &mut Ui) {
     if !app.session.project_open {
         crate::widgets::empty_note(ui, tr("No properties found"));
@@ -1821,6 +1824,7 @@ pub(crate) fn properties_contents(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tokens = Tokens::get(ui.ctx());
 
     match (selected.and_then(|id| app.session.project().layers.get(&id)), app.session.target) {
+        _ if tool == Tool::GeometryMask && tool_usable => legacy_body(ui, |ui| geometry_tool_section(app, ui)),
         // Polygon fill keeps its own settings on any target it can fill
         _ if tool == Tool::PolygonFill && tool_usable => legacy_body(ui, |ui| polygon_fill_properties(app, ui)),
         (Some(layer), StackTarget::Effect(effect)) if mask_fill_of(&app.session.doc.project, effect).is_some() => {
@@ -1959,7 +1963,6 @@ fn tool_header(app: &mut TextureCraftApp, ui: &mut Ui) {
         Tool::Clone => Some(clone_section),
         Tool::Smudge => Some(smudge_section),
         Tool::Path => Some(path_section),
-        Tool::GeometryMask => Some(geometry_tool_section),
         _ => None,
     };
     if let Some(section) = tool_section {
