@@ -129,14 +129,14 @@ fn shorter_tools_and_wider_windows_remove_the_arrows() {
     harness.get_by_label("Scroll right").click();
     harness.run_steps(30);
     harness.state_mut().session.tool.tool = Tool::PolygonFill;
-    harness.state_mut().session.tool.fill_mode = texturecraft_engine::FillMode::Mesh;
+    harness.state_mut().session.tool.polygon_fill.mode = texturecraft_engine::FillMode::Mesh;
     harness.run_steps(4);
     assert!(harness.query_by_label("Scroll right").is_none());
     let triangle = harness.get_by_label("Triangle fill").rect();
     harness.get_by_label("Triangle fill").click();
     harness.run_steps(2);
     assert!(harness.ctx.content_rect().contains_rect(triangle));
-    assert_eq!(harness.state().session.tool.fill_mode, texturecraft_engine::FillMode::Triangle);
+    assert_eq!(harness.state().session.tool.polygon_fill.mode, texturecraft_engine::FillMode::Triangle);
 
     harness.state_mut().session.tool.tool = Tool::Path;
     harness.set_size(egui::vec2(1600.0, 200.0));

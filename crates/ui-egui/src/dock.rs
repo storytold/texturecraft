@@ -2077,33 +2077,40 @@ fn polygon_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let button_size = ui.spacing().interact_size.y;
     ui.label(caption(&tr("Polygon fill").to_uppercase()));
-    property_row(ui, tr("Selection mode"), tr("A click fills what is under it; a dragged rectangle fills what it selects as it grows"), |ui| {
-        icon_button(ui, ic::SELECTION, tr("Rectangle fill"), true, button_size);
-    });
+    property_row(
+        ui,
+        tr("Selection mode"),
+        tr("In 3D, click for a whole quad loop or drag along part of one. Hold Shift for one whole loop when Rectangle is selected."),
+        |ui| crate::polygon_fill_controls::selection_buttons(app, ui),
+    );
     property_row(
         ui,
         tr("Fill mode"),
         tr("Triangle fills single triangles, Polygon whole quads and n-gons, Mesh the connected geometry, UV island the UV islands"),
         |ui| crate::toolbar::fill_mode_buttons(app, ui),
     );
-    property_row(ui, tr("Hit-test"), tr("How a rectangle selects polygons"), |ui| {
-        for (hit_test, icon, tooltip) in [
-            (FillHitTest::Intersection, ic::INTERSECT_SQUARE, tr("Intersection: fill polygons the rectangle touches")),
-            (FillHitTest::ContainedCenter, ic::SELECTION_FOREGROUND, tr("Contained center: fill polygons whose center is in the rectangle")),
+    property_row(ui, tr("Hit-test"), tr("How the drag selects polygons"), |ui| {
+        for (hit_test, name, icon, tooltip) in [
+            (FillHitTest::Intersection, "intersection", ic::INTERSECT_SQUARE, tr("Intersection: include polygons the drag touches")),
+            (FillHitTest::ContainedCenter, "containedCenter", ic::SELECTION_FOREGROUND, tr("Contained center: include polygons whose center lies in the selection")),
         ] {
-            if icon_button(ui, icon, tooltip, app.session.tool.fill_hit_test == hit_test, button_size).clicked() {
-                app.session.tool.fill_hit_test = hit_test;
+            if icon_button(ui, icon, tooltip, app.session.tool.polygon_fill.hit_test == hit_test, button_size).clicked() {
+                app.run("tool.fillSelection", json!({"hitTest": name}));
             }
         }
     });
     ui.horizontal(|ui| {
-        ui.checkbox(&mut app.session.tool.fill_visible_only, tr("Visible polygons only"));
+        let mut visible_only = app.session.tool.polygon_fill.visible_only;
+        if ui.checkbox(&mut visible_only, tr("Visible polygons only")).changed() {
+            app.run("tool.fillSelection", json!({"visibleOnly": visible_only}));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| info_icon(ui, tr("Fill only polygons the camera sees (3D view)")));
     });
     section(ui, "sec_polygon_fill_blending", tr("Blending"), false, |ui| {
-        let mut opacity = app.session.tool.brush.opacity * 100.0;
+        crate::polygon_fill_controls::blend_menu(app, ui);
+        let mut opacity = app.session.tool.polygon_fill.opacity * 100.0;
         if slider(ui, tr("Opacity"), &mut opacity, 0.0..=100.0, 0).changed() {
-            app.session.tool.brush.opacity = (opacity / 100.0).clamp(0.0, 1.0);
+            app.run("tool.fillBlending", json!({"opacity": opacity / 100.0}));
         }
     });
     ui.separator();
@@ -2115,10 +2122,7 @@ fn polygon_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
         Ok(true) => {
             ui.label(caption(&tr("Grayscale").to_uppercase()));
-            let mut gray = app.session.tool.mask_value;
-            if slider(ui, tr("Value"), &mut gray, 0.0..=1.0, 2).changed() {
-                app.run("tool.material", json!({"maskValue": gray}));
-            }
+            ui.horizontal(|ui| crate::polygon_fill_controls::swatch(app, ui, true));
         }
         Err(note) => {
             ui.label(RichText::new(note).color(Tokens::get(ui.ctx()).text_dim));
@@ -2142,7 +2146,7 @@ pub(crate) fn info_icon(ui: &mut Ui, text: &str) {
 }
 
 /// What a polygon fill paints into now: Ok(true) a mask (gray), Ok(false) layer content (material), or a note on why it can't fill
-fn polygon_fill_paints_mask(app: &TextureCraftApp) -> Result<bool, String> {
+pub(crate) fn polygon_fill_paints_mask(app: &TextureCraftApp) -> Result<bool, String> {
     if app.session.quick_mask.editing {
         return Err(tr("Editing the quick mask: fills paint where painting is allowed. Press U to finish.").to_string());
     }
@@ -2180,7 +2184,8 @@ fn material_channel_chips(app: &mut TextureCraftApp, ui: &mut Ui) -> Vec<Channel
     let channels = app.session.doc.project.texture_set(app.session.ts()).map(|set| set.channel_list()).unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
         for channel in &channels {
-            let on = app.session.tool.enabled.contains(channel);
+            let enabled = if app.session.tool.tool == Tool::PolygonFill { &app.session.tool.polygon_fill.enabled } else { &app.session.tool.enabled };
+            let on = enabled.contains(channel);
             if chip(ui, tr(channel.short()), on).on_hover_text(tr(SOLO_HINT)).clicked() {
                 let solo = ui.input(|input| input.modifiers.alt);
                 app.run("tool.material", json!({"channel": channel.id(), "enabled": solo || !on, "solo": solo}));
@@ -2199,12 +2204,18 @@ fn material_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     ui.add_space(CHIPS_GAP);
 
     for channel in channels {
-        if !app.session.tool.enabled.contains(&channel) {
+        if !app.session.tool.polygon_fill.enabled.contains(&channel) {
             continue;
         }
 
         let mut value = app.session.tool.values.get(&channel).copied().unwrap_or(channel.default_value());
         match channel.kind() {
+            ChannelKind::Color if channel == Channel::BaseColor => {
+                ui.horizontal(|ui| {
+                    ui.label(tr(channel.label()));
+                    crate::polygon_fill_controls::swatch(app, ui, false);
+                });
+            }
             ChannelKind::Color => {
                 ui.horizontal(|ui| {
                     ui.label(tr(channel.label()));

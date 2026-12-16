@@ -2,8 +2,11 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
-use texturecraft_engine::Tool;
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
+use texturecraft_engine::{FillSelection, Session, Tool};
 use texturecraft_engine::core::Channel;
+use texturecraft_engine::geom::glam::Vec3;
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The sample project in the default split layout at 1600 x 960 with the polygon fill tool
@@ -16,6 +19,28 @@ fn polygon_fill_app() -> Harness<'static, TextureCraftApp> {
     harness.state_mut().session.tool.tool = Tool::PolygonFill;
     harness.run_steps(4);
     harness
+}
+
+fn quad_loop_app() -> Harness<'static, TextureCraftApp> {
+    let mesh = texturecraft_engine::geom::primitives::plane(2.0, 4);
+    let mut session = Session::new_project("Quad loops", mesh, "test", None, 128).unwrap();
+    session.camera.set_angles(0.0, 1.55);
+    session.camera.ortho = true;
+    session.tool.tool = Tool::PolygonFill;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    harness
+}
+
+fn quad_point(harness: &Harness<'_, TextureCraftApp>, x: f32, z: f32) -> Pos2 {
+    let app = harness.state();
+    let view = app.viewport_rect;
+    let size = app.session.viewport;
+    let point = app.session.camera.view_proj(size.x / size.y).project_point3(Vec3::new(x, 0.0, z));
+    pos2(view.left() + (point.x + 1.0) * 0.5 * size.x, view.top() + (1.0 - point.y) * 0.5 * size.y)
 }
 
 /// Drag the primary button from `from` to `to` in a few moves
@@ -42,6 +67,105 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, at: Pos2) {
     harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(3);
+}
+
+#[test]
+fn a_partial_loop_announces_the_number_of_polygons_during_the_drag() {
+    let mut harness = quad_loop_app();
+    harness.state_mut().session.tool.polygon_fill.selection = FillSelection::PartialLoop;
+    let start = quad_point(&harness, -0.92, -0.7);
+    let end = quad_point(&harness, 0.06, -0.7);
+    let before = history(&harness).len();
+
+    harness.hover_at(start);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(end);
+    harness.run_steps(2);
+    let count = harness.get_by_role_and_label(egui::Role::Label, "3 polygons");
+    assert_eq!(count.accesskit_node().live(), egui::accesskit::Live::Polite);
+    assert_eq!(history(&harness).len(), before);
+
+    harness.event(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    assert_eq!(history(&harness).len(), before + 1);
+    assert!(harness.query_by_label("3 polygons").is_none());
+}
+
+#[test]
+fn interrupting_a_loop_never_reuses_the_press_for_a_rectangle() {
+    let mut harness = quad_loop_app();
+    harness.state_mut().session.tool.polygon_fill.selection = FillSelection::PartialLoop;
+    let start = quad_point(&harness, -0.92, -0.7);
+    let end = quad_point(&harness, 0.06, -0.7);
+    let other = quad_point(&harness, 0.65, 0.65);
+    let before = history(&harness).len();
+
+    harness.hover_at(start);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(end);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("3 polygons").is_some());
+
+    harness.state_mut().session.tool.tool = Tool::Paint;
+    harness.run_steps(1);
+    assert_eq!(history(&harness).len(), before + 1, "the interrupted loop commits once");
+    assert!(harness.query_by_label("3 polygons").is_none());
+    harness.state_mut().session.tool.tool = Tool::PolygonFill;
+    harness.hover_at(other);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: other, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    assert_eq!(history(&harness).len(), before + 1, "resuming tool input does not start a box from the interrupted press");
+}
+
+#[test]
+fn shift_at_press_applies_only_to_one_fill_even_when_released_before_the_pointer() {
+    let mut harness = quad_loop_app();
+    let start = quad_point(&harness, -0.92, -0.7);
+    let before = history(&harness).len();
+
+    harness.hover_at(start);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::SHIFT });
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(2);
+
+    assert_eq!(history(&harness).len(), before + 1);
+    assert_eq!(harness.state().session.tool.polygon_fill.selection, FillSelection::Rectangle);
+    let target = harness.state().session.selected_layer().unwrap();
+    let painted = |h: &Harness<'_, TextureCraftApp>| {
+        let pixels = h.state().session.doc.pixels.layer(target, Channel::BaseColor).unwrap();
+        pixels.get(pixels.width() * 7 / 8, pixels.height() / 8)[3] > 0
+    };
+    assert!(painted(&harness), "the far end of the quad row was part of the temporary loop");
+    harness.state_mut().session.undo().unwrap();
+    click(&mut harness, start);
+    assert!(!painted(&harness), "the next plain click is back to one polygon");
+}
+
+#[test]
+fn the_top_bar_eyedropper_samples_the_selected_mask_without_painting() {
+    let mut harness = quad_loop_app();
+    harness.state_mut().run("mask.add.white", json!({}));
+    harness.state_mut().run("tool.material", json!({"maskValue": 0.25}));
+    harness.run_steps(3);
+    assert!(harness.query_all_by_label("Fill gray").next().is_some());
+    let picker = harness.get_all_by_label("Pick fill gray").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
+    picker.click();
+    harness.run_steps(2);
+    assert!(harness.state().picking_color.is_some());
+    let before = history(&harness).len();
+
+    let point = quad_point(&harness, -0.25, -0.25);
+    click(&mut harness, point);
+    assert!(harness.state().session.tool.polygon_fill.mask_value > 0.95);
+    assert!(harness.state().picking_color.is_none());
+    assert_eq!(history(&harness).len(), before, "a pick does not make a paint action");
 }
 
 /// Allocated tiles in the selected layer's base color

@@ -8,7 +8,8 @@ use std::sync::{Arc, Weak};
 
 use rayon::prelude::*;
 use texturecraft_compose::{ImageRes, MaskGray, PixelStore};
-use texturecraft_core::{Channel, ChannelKind, LayerId};
+use texturecraft_core::blend::{blend1, blend3};
+use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId};
 use texturecraft_texel::{TILE, TILE_AREA, TileData, TileImage, from_u16, from_u16_signed, to_u16, to_u16_signed};
 
 pub(crate) fn dec(kind: ChannelKind, v: u16) -> f32 {
@@ -22,6 +23,7 @@ pub(crate) fn enc(kind: ChannelKind, v: f32) -> u16 {
 /// What one image receives: its channel kind, the painted value (unused when erasing or for coverage images), whether a stencil's color replaces it (base color) and the values a clone or smudge stroke carries for it, and the image whose gray a mask stroke paints in place of `value`
 struct Blend<'a> {
     kind: ChannelKind,
+    mode: BlendMode,
     value: &'a [f32],
     stencil_color: bool,
     carried: Option<&'a TileImage>,
@@ -117,16 +119,39 @@ fn blend_tile(
 
         let gray = gray_source.map(|gray| gray.at(x, y, (source.alpha.width(), source.alpha.height())));
         let coverage = from_u16(*coverage_slot);
-        for (component, slot) in values.iter_mut().enumerate() {
-            let previous = dec(blend.kind, *slot);
-            let target = match (carried, stencil) {
+        let target = |component| {
+            match (carried, stencil) {
                 (Some(carried_tile), _) => dec(blend.kind, carried_tile.get(texel_index * value_count + component).copied().unwrap_or(0)),
                 (None, _) if let Some(gray) = gray => gray,
                 (None, Some(color)) if blend.stencil_color => color.get(component).copied().unwrap_or(0.0),
                 _ => blend.value.get(component).copied().unwrap_or(0.0),
+            }
+        };
+        if !source.erase && coverage > 0.0 && !matches!(blend.mode, BlendMode::Normal | BlendMode::Replace) {
+            // Stored values are premultiplied. Blend straight values only where the destination exists,
+            // then composite over the covered and uncovered parts of the destination.
+            let over = |slot: &mut u16, painted: f32, mixed: f32| {
+                let incoming = painted * (1.0 - coverage) + mixed * coverage;
+                *slot = enc(blend.kind, incoming * weight + dec(blend.kind, *slot) * (1.0 - weight));
             };
-            let blended = if source.erase { previous * (1.0 - weight) } else { target * weight + previous * (1.0 - weight) };
-            *slot = enc(blend.kind, blended);
+            if let [red, green, blue] = values {
+                let existing = [*red, *green, *blue].map(|slot| dec(blend.kind, slot) / coverage);
+                let painted = [target(0), target(1), target(2)];
+                let mixed = blend3(blend.mode, existing, painted);
+                for ((slot, color), result) in [red, green, blue].into_iter().zip(painted).zip(mixed) {
+                    over(slot, color, result);
+                }
+            } else if let [slot] = values {
+                let painted = target(0);
+                let mixed = blend1(blend.mode, dec(blend.kind, *slot) / coverage, painted);
+                over(slot, painted, mixed);
+            }
+        } else {
+            for (component, slot) in values.iter_mut().enumerate() {
+                let previous = dec(blend.kind, *slot) * (1.0 - weight);
+                let blended = if source.erase { previous } else { target(component) * weight + previous };
+                *slot = enc(blend.kind, blended);
+            }
         }
         *coverage_slot = to_u16(if source.erase { coverage * (1.0 - weight) } else { weight + coverage * (1.0 - weight) });
     }
@@ -160,6 +185,7 @@ struct BlendKey {
     image: Option<(Weak<ImageRes>, (u32, u32))>,
     opacity: f32,
     erase: bool,
+    mode: BlendMode,
 }
 
 impl BlendKey {
@@ -168,7 +194,7 @@ impl BlendKey {
             Some(MaskGray::Image { image, .. }) if !source.erase => Some((Arc::downgrade(image), (source.alpha.width(), source.alpha.height()))),
             _ => None,
         };
-        Self { value: blend.value.to_vec(), image, opacity: source.opacity, erase: source.erase }
+        Self { value: blend.value.to_vec(), image, opacity: source.opacity, erase: source.erase, mode: blend.mode }
     }
 }
 
@@ -179,7 +205,7 @@ impl PartialEq for BlendKey {
             (None, None) => true,
             _ => false,
         };
-        same_image && self.value == other.value && self.opacity == other.opacity && self.erase == other.erase
+        same_image && self.value == other.value && self.opacity == other.opacity && self.erase == other.erase && self.mode == other.mode
     }
 }
 
@@ -342,6 +368,7 @@ fn layer_blend<'a>(c: Channel, values: &'a BTreeMap<Channel, [f32; 3]>, src: &Co
     let value = values.get(&c).map_or(&ZERO[..], |v| &v[..]);
     Blend {
         kind: c.kind(),
+        mode: BlendMode::Normal,
         value: value.get(..c.components()).unwrap_or(value),
         stencil_color: c == Channel::BaseColor,
         carried: src.carried.and_then(|m| m.get(&c)),
@@ -361,7 +388,7 @@ fn mask_value(gray: &MaskGray) -> [f32; 1] {
 /// How a mask stroke painting `gray` blends (`value` from [`mask_value`])
 fn mask_blend<'a>(gray: &'a MaskGray, value: &'a [f32; 1]) -> Blend<'a> {
     let gray = matches!(gray, MaskGray::Image { .. }).then_some(gray);
-    Blend { kind: ChannelKind::Scalar, value, stencil_color: false, carried: None, alpha: None, gray }
+    Blend { kind: ChannelKind::Scalar, mode: BlendMode::Normal, value, stencil_color: false, carried: None, alpha: None, gray }
 }
 
 /// Per-texel override of a stroke: `(x, y)` → (base color, alpha factor), None = no paint; a None color keeps the stroke's own value
@@ -389,6 +416,19 @@ pub struct CommitSource<'a> {
 /// channel of the layer, or only those in `values` when it is not empty). `staging` holds the
 /// tiles prepared while the stroke was drawn (empty for one-shot fills).
 pub fn commit_layer(pixels: &mut PixelStore, layer: LayerId, size: (u32, u32), values: &BTreeMap<Channel, [f32; 3]>, src: CommitSource, staging: &mut Staging) {
+    commit_layer_blended(pixels, layer, size, values, src, staging, BlendMode::Normal);
+}
+
+/// Apply a one-shot paint blend to a layer's stored pixels without changing its layer blend.
+pub fn commit_layer_blended(
+    pixels: &mut PixelStore,
+    layer: LayerId,
+    size: (u32, u32),
+    values: &BTreeMap<Channel, [f32; 3]>,
+    src: CommitSource,
+    staging: &mut Staging,
+    mode: BlendMode,
+) {
     let mut channels = commit_channels(pixels, layer, values, src.erase);
     if let Some(alphas) = src.carried_alpha {
         channels.retain(|channel| alphas.get(channel).is_none_or(|alpha| src.tiles.iter().any(|&(x, y)| alpha.is_allocated(x, y))));
@@ -401,19 +441,32 @@ pub fn commit_layer(pixels: &mut PixelStore, layer: LayerId, size: (u32, u32), v
     // The channels blend in parallel too: an 8K stroke touches hundreds of tiles per channel
     let images: Vec<(Channel, &mut TileImage, Option<StagedImage>)> =
         pixels.layers.iter_mut().filter(|((id, c), _)| *id == layer && channels.contains(c)).map(|((_, c), img)| (*c, img, staging.take(Some(*c)))).collect();
-    images.into_par_iter().for_each(|(c, img, staged)| over(img, &layer_blend(c, values, &src), &src, staged));
+    images.into_par_iter().for_each(|(c, img, staged)| over(img, &Blend { mode, ..layer_blend(c, values, &src) }, &src, staged));
 }
 
 /// Commit a stroke into the paint effect `effect` of a mask, painting `gray`
 pub fn commit_mask(pixels: &mut PixelStore, effect: LayerId, size: (u32, u32), gray: &MaskGray, src: CommitSource, staging: &mut Staging) {
+    commit_mask_blended(pixels, effect, size, gray, src, staging, BlendMode::Normal);
+}
+
+/// Apply a one-shot paint blend to an existing mask paint effect.
+pub fn commit_mask_blended(
+    pixels: &mut PixelStore,
+    effect: LayerId,
+    size: (u32, u32),
+    gray: &MaskGray,
+    src: CommitSource,
+    staging: &mut Staging,
+    mode: BlendMode,
+) {
     let img = pixels.mask_mut(effect, size);
     let value = mask_value(gray);
-    over(img, &Blend { carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None));
+    over(img, &Blend { mode, carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None));
 }
 
 /// Commit a stroke into a coverage-only image (1 component), e.g. the quick mask
 pub fn commit_coverage(img: &mut TileImage, src: CommitSource) {
-    over(img, &Blend { kind: ChannelKind::Scalar, value: &[], stencil_color: false, carried: None, alpha: None, gray: None }, &src, None);
+    over(img, &Blend { kind: ChannelKind::Scalar, mode: BlendMode::Normal, value: &[], stencil_color: false, carried: None, alpha: None, gray: None }, &src, None);
 }
 
 #[cfg(test)]

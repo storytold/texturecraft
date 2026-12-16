@@ -425,6 +425,7 @@ fn shade(app: &TextureCraftApp) -> Shade {
         channel,
         wireframe: wireframe_shown(&app.ui, polygon_fill_tool),
         wireframe_3d: wireframe_shown(&app.ui, polygon_fill_tool),
+        wireframe_3d_set: polygon_fill_tool.then(|| app.session.ts()),
         background: app.ui.prefs.background,
 
         // Polygon fill's own wireframe keeps its look when the user's opacity hides the switch's wireframe
@@ -1133,12 +1134,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
 
         // The eyedropper's disc shows the colour a click here would pick
-        if app.picking_color.is_some()
+        if let Some(bar) = app.picking_color
             && let Some(hover) = response.hover_pos()
-            && let Ok(values) = app.session.color_at(local(hover), app.session.viewport)
-            && let Some(color) = values.get(&texturecraft_engine::core::Channel::BaseColor)
+            && let Some(color) = crate::polygon_fill_controls::scene_picker_color(app, bar, local(hover), app.session.viewport)
         {
-            crate::screen_pick::SwatchColor::over_model(ui.ctx(), *color);
+            crate::screen_pick::SwatchColor::over_model(ui.ctx(), color);
         }
         if !navigating_left
             && !layer_pick_takes_click
@@ -1227,18 +1227,21 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !DecalDrop::blocks_input(ui.ctx());
     let path_tool = app.session.tool.tool == Tool::Path;
     let viewport = app.session.viewport;
+    let (loop_owns_press, loop_preview) = crate::polygon_fill_controls::scene_loop_input(app, ui, &response, viewport, painting);
     let show = |app: &TextureCraftApp, point: Vec3| project(app, rect, point);
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, false), |app, pointer| app.session.pick(local(pointer), viewport).map(|hit| hit.pos), show);
     } else if painting && app.session.tool.tool == Tool::PolygonFill {
-        fill_box = polygon_fill_input(
-            app,
-            ui,
-            &response,
-            |session, point| session.polygon_fill(local(point), viewport),
-            |session, corner, opposite| session.drag_polygon_fill_box(local(corner), local(opposite), viewport),
-        );
+        if !loop_owns_press {
+            fill_box = polygon_fill_input(
+                app,
+                ui,
+                &response,
+                |session, point| session.polygon_fill(local(point), viewport),
+                |session, corner, opposite| session.drag_polygon_fill_box(local(corner), local(opposite), viewport),
+            );
+        }
     } else if painting {
         let pressure = pen_pressure(ui);
         if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
@@ -1297,6 +1300,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     };
     add_callback(app, ui, rect, frame, sync);
     polygon_fill_box_overlay(ui, rect, fill_box);
+    crate::polygon_fill_controls::paint_loop_preview(ui, rect, loop_preview);
 
     // Announce the contributing layer while the pick key is held
     if pick_held
@@ -2862,13 +2866,12 @@ fn bake_paint_overlay(app: &TextureCraftApp, ui: &Ui, painter: &egui::Painter, t
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// Hands the base colour on the model at `pixel` to the colour bar `bar` and ends its eyedropper pick; a click off the model ends it too
+/// Hands the model colour or selected mask value at `pixel` to `bar` and ends its eyedropper pick
 fn eyedrop(app: &mut TextureCraftApp, ctx: &egui::Context, bar: egui::Id, pixel: Vec2, viewport: Vec2) {
     app.picking_color = None;
-    let Ok(values) = app.session.color_at(pixel, viewport) else { return };
 
-    if let Some(color) = values.get(&texturecraft_engine::core::Channel::BaseColor) {
-        crate::color_picker::ColorPick::deliver(ctx, bar, *color);
+    if let Some(color) = crate::polygon_fill_controls::scene_picker_color(app, bar, pixel, viewport) {
+        crate::color_picker::ColorPick::deliver(ctx, bar, color);
     }
 }
 

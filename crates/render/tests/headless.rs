@@ -449,6 +449,37 @@ fn wireframe_3d_overlays_the_mesh() {
     assert_eq!(a.at(5, 5), b.at(5, 5), "the background stays clean");
 }
 
+#[test]
+fn wireframe_3d_can_show_one_set_without_hiding_other_surfaces() {
+    let Some(gpu) = Headless::for_required_tests() else { return };
+    let (mut h, frame) = setup_with(|| Ok(gpu)).expect("initialized headless renderer");
+    let frame = shaded(&frame, |shade| shade.taa = false);
+    let base = render(&mut h, &frame, "wire3d_set_base");
+    let wire = shaded(&frame, |shade| shade.wireframe_3d = true);
+    let all = render(&mut h, &wire, "wire3d_set_all");
+    let first = render(&mut h, &shaded(&wire, |shade| shade.wireframe_3d_set = Some(0)), "wire3d_set_first");
+    let second = render(&mut h, &shaded(&wire, |shade| shade.wireframe_3d_set = Some(1)), "wire3d_set_second");
+    let changed = |image: &Img| {
+        base.px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(image.px.as_chunks::<4>().0)
+            .map(|(base, pixel)| base[..3].iter().zip(&pixel[..3]).any(|(a, b)| a.abs_diff(*b) > 1))
+            .collect::<Vec<_>>()
+    };
+    let all = changed(&all);
+    let first = changed(&first);
+    let second = changed(&second);
+
+    assert!(first.iter().zip(&second).any(|(&a, &b)| a && !b), "the first set has its own visible wire");
+    assert!(first.iter().zip(&second).any(|(&a, &b)| b && !a), "the second set has its own visible wire");
+    assert!(
+        first.iter().zip(&second).zip(all).all(|((&a, &b), all)| !(a || b) || all),
+        "limiting the wire leaves both shaded surfaces in place"
+    );
+}
+
 /// `overlay` shown
 fn shown(overlay: BakeOverlay) -> BakeOverlay {
     BakeOverlay { shown: true, ..overlay }

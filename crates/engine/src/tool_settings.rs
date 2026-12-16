@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::PolygonFillSettings;
 use crate::session::{CloneFrom, StencilLook, ToolState};
 use texturecraft_paint::BrushSettings;
 
@@ -20,6 +21,8 @@ pub struct ToolSettings {
     pub clone_aligned: bool,
     pub path_closed: bool,
     pub path_fill: bool,
+    #[serde(default)]
+    pub polygon_fill: PolygonFillSettings,
 }
 
 fn aligned_by_default() -> bool {
@@ -45,6 +48,7 @@ impl ToolSettings {
             clone_aligned: tool.clone_aligned,
             path_closed: tool.path.closed,
             path_fill: tool.path.fill,
+            polygon_fill: tool.polygon_fill.clone(),
         }
     }
 
@@ -61,5 +65,34 @@ impl ToolSettings {
         tool.clone_aligned = self.clone_aligned;
         tool.path.closed = self.path_closed;
         tool.path.fill = self.path_fill;
+        tool.polygon_fill = self.polygon_fill.clone().sanitized();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FillMode, FillSelection};
+    use texturecraft_core::{BlendMode, Channel};
+
+    #[test]
+    fn legacy_preferences_get_safe_fill_defaults_and_new_choices_round_trip() {
+        let mut saved = serde_json::to_value(ToolSettings::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("polygon_fill");
+        let legacy: ToolSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(legacy.polygon_fill.mode, FillMode::Polygon);
+        assert_eq!(legacy.polygon_fill.enabled, [Channel::BaseColor].into_iter().collect());
+
+        let mut tool = ToolState::default();
+        let brush_channels = tool.enabled.clone();
+        tool.polygon_fill.selection = FillSelection::PartialLoop;
+        tool.polygon_fill.blend = BlendMode::Multiply;
+        tool.polygon_fill.enabled.insert(Channel::Roughness);
+        let saved = serde_json::to_value(ToolSettings::of(&tool)).unwrap();
+        let settings: ToolSettings = serde_json::from_value(saved).unwrap();
+        let mut reopened = ToolState::default();
+        settings.apply(&mut reopened);
+        assert_eq!(reopened.polygon_fill, tool.polygon_fill);
+        assert_eq!(reopened.enabled, brush_channels);
     }
 }

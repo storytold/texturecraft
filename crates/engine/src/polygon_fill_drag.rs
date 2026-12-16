@@ -1,6 +1,6 @@
 //! A polygon fill box being dragged: what it filled so far and what it needs to refill each move.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use texturecraft_core::LayerId;
 use texturecraft_geom::OrbitCamera;
@@ -8,6 +8,8 @@ use texturecraft_geom::glam::Vec2;
 use texturecraft_paint::EyeDepth;
 use texturecraft_texel::TileImage;
 
+use crate::FillSelection;
+use crate::polygon_fill_loops::QuadLoops;
 use crate::session::{Document, StackTarget};
 use texturecraft_geom::TrianglePartition;
 
@@ -19,6 +21,7 @@ pub(crate) struct PolygonFillDrag {
     pub target: (Option<LayerId>, StackTarget),
     /// The 3D view's size in pixels, or None for a drag in the 2D view
     pub viewport: Option<Vec2>,
+    pub selection: FillSelection,
     /// The camera [`PolygonFillDrag::points`] and [`PolygonFillDrag::depth`] were made with
     pub camera: OrbitCamera,
     /// The document before the drag, refilled each time the selection changes
@@ -33,6 +36,8 @@ pub(crate) struct PolygonFillDrag {
     pub fill_groups: TrianglePartition,
     /// The polygons the box tests, when they differ from the fill groups
     pub polygons: Option<TrianglePartition>,
+    pub quad_loops: Option<QuadLoops>,
+    pub visible_loop_triangles: Option<HashSet<u32>>,
     /// The triangles filled so far
     pub filled: BTreeSet<u32>,
     /// The box last shown, lowest corner first: an unmoved box isn't selected again

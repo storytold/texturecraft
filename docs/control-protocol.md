@@ -203,6 +203,18 @@ still varies stamp size independently.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
 
+Polygon Fill starts with Rectangle selection, Polygon granularity and Base Color enabled.
+`tool.fillSelection` sets the 3D selection shape (`rectangle`, `wholeLoop`, or `partialLoop`),
+the `hitTest` (`intersection` or `containedCenter`), and `visibleOnly`. With Polygon Fill selected,
+`tool.click` accepts a 3D point for a whole loop, or `x0`, `y0`, `x1`, `y1` for a drag. A partial
+loop requires distinct start and end points. Loop results include `triangles` and `polygons`.
+UV points and boxes continue to use `tool.fillMode`. Use one batch or one control session for
+tool setup and the fill so they affect the same project session.
+
+`tool.fillBlending` sets the Polygon Fill mode and opacity. With that tool selected, `tool.material`
+sets its channel switches and mask value. `tool.fillColorPick` takes `x`, `y` and optional
+`viewport`, then sets the fill color or selected-mask gray without painting.
+
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets
 (at first every set shares them). Each set keeps its own enabled mesh-map checkboxes and Include in

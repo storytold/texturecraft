@@ -148,6 +148,7 @@ mod picker_tab;
 mod placed_fill_slot;
 mod placement;
 mod pointer_lock;
+mod polygon_fill_controls;
 mod popup_drag;
 mod press_edit;
 mod preview_device;

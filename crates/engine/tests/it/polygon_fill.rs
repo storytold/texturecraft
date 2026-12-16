@@ -6,6 +6,33 @@ use texturecraft_engine::geom::{glam::Vec2, primitives};
 use texturecraft_engine::{Session, execute};
 
 #[test]
+fn the_first_fill_paints_one_polygon_and_only_base_color() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 1), "test", None, 128).unwrap();
+    let layer = session.selected_layer().unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    assert_eq!(execute(&mut session, "tool.click", &json!({"uv": [0.25, 0.25]})).unwrap()["triangles"], 2);
+    assert!(session.doc.pixels.layer(layer, Channel::BaseColor).is_some());
+    for channel in [Channel::Roughness, Channel::Metallic, Channel::Normal, Channel::Height] {
+        assert!(session.doc.pixels.layer(layer, channel).is_none());
+        assert!(session.tool.enabled.contains(&channel), "the brush keeps its original channel defaults");
+    }
+}
+
+#[test]
+fn fill_controls_refuse_a_layer_only_blend_and_a_point_in_partial_loop_mode() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 1), "test", None, 128).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    for mode in ["Disable", "Passthrough"] {
+        assert!(execute(&mut session, "tool.fillBlending", &json!({"mode": mode})).is_err());
+    }
+    execute(&mut session, "tool.fillSelection", &json!({"shape": "partialLoop"})).unwrap();
+    let history = session.history_labels().len();
+    assert!(execute(&mut session, "tool.click", &json!({"x": 100, "y": 100})).is_err());
+    assert_eq!(session.history_labels().len(), history);
+    assert_eq!(execute(&mut session, "tool.click", &json!({"uv": [0.25, 0.25]})).unwrap()["triangles"], 2, "UV still fills a polygon");
+}
+
+#[test]
 fn changing_layers_during_a_box_drag_preserves_the_first_fill() {
     let mut session = Session::new_project("t", primitives::plane(2.0, 4), "test", None, 128).unwrap();
     let first = session.selected_layer().unwrap();

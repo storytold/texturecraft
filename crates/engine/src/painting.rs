@@ -7,6 +7,7 @@ use std::sync::Arc;
 use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
 use texturecraft_geom::glam::Vec2;
+use texturecraft_paint::commit::{commit_layer_blended, commit_mask_blended};
 use texturecraft_paint::{
     CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
     pick_filtered,
@@ -198,7 +199,7 @@ impl Session {
         }
     }
 
-    fn stroke_values(&self, target: PaintTarget) -> BTreeMap<Channel, [f32; 3]> {
+    fn stroke_values(&self, target: PaintTarget, enabled: &BTreeSet<Channel>) -> BTreeMap<Channel, [f32; 3]> {
         let ts = self.ts();
         let Ok(set) = self.doc.project.texture_set(ts) else { return BTreeMap::new() };
         let layer_channels = match target {
@@ -212,7 +213,7 @@ impl Session {
         self.tool
             .values
             .iter()
-            .filter(|(c, _)| self.tool.enabled.contains(c) && set.has_channel(**c) && layer_channels.contains(c))
+            .filter(|(c, _)| enabled.contains(c) && set.has_channel(**c) && layer_channels.contains(c))
             .map(|(c, v)| (*c, *v))
             .collect()
     }
@@ -251,7 +252,7 @@ impl Session {
             }
         };
 
-        let values = target.map(|target| self.stroke_values(target)).unwrap_or_default();
+        let values = target.map(|target| self.stroke_values(target, &self.tool.enabled)).unwrap_or_default();
         let smudge_target = match target {
             Some(PaintTarget::Layer(id)) if tool == Tool::Smudge && !self.smudge_reads_stack(id, &values) => Some(id),
             _ => None,
@@ -1282,22 +1283,27 @@ impl Session {
     }
 
     /// Commit a one-shot fill with the tool's material (one undo step), or into the quick mask.
-    pub(crate) fn commit_fill(&mut self, label: &str, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray) -> Result<()> {
+    pub(crate) fn commit_fill(&mut self, label: &str, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray, tool: Tool) -> Result<()> {
         if self.painting_paths {
             self.path_tiles.extend(canvas.dirty.iter().copied());
         }
         if self.quick_mask.editing {
-            return self.paint_fill(ts, canvas, gray);
+            return self.paint_fill(ts, canvas, gray, tool);
         }
 
         // Each fill is its own step, never merged into a box drag's step of the same label
-        self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, gray))
+        self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, gray, tool))
     }
 
     /// Paint a one-shot fill with the tool's material into the paint target, or into the quick mask while it is edited (no undo step)
-    pub(crate) fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray) -> Result<()> {
+    pub(crate) fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray, tool: Tool) -> Result<()> {
         let size = (canvas.alpha.width(), canvas.alpha.height());
-        let opacity = self.tool.brush.opacity;
+        let (opacity, blend) = if tool == Tool::PolygonFill {
+            let fill = &self.tool.polygon_fill;
+            (fill.opacity, fill.blend)
+        } else {
+            (self.tool.brush.opacity, BlendMode::Normal)
+        };
         let source = CommitSource {
             alpha: &canvas.alpha,
             tiles: &canvas.dirty,
@@ -1314,10 +1320,11 @@ impl Session {
         }
 
         let target = self.paint_target()?;
-        let values = self.stroke_values(target);
+        let enabled = if tool == Tool::PolygonFill { &self.tool.polygon_fill.enabled } else { &self.tool.enabled };
+        let values = self.stroke_values(target, enabled);
         match target {
-            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default()),
-            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, gray, source, &mut Staging::default()),
+            PaintTarget::Layer(id) => commit_layer_blended(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default(), blend),
+            PaintTarget::Mask(effect) => commit_mask_blended(&mut self.doc.pixels, effect, size, gray, source, &mut Staging::default(), blend),
         }
 
         Ok(())
@@ -1341,6 +1348,31 @@ impl Session {
         let (x, y) = ((hit.uv.x * width).clamp(0.0, width - 1.0) as u32, (hit.uv.y * height).clamp(0.0, height - 1.0) as u32);
 
         self.document_sample(texture_set, x, y).ok_or_else(|| EngineError::Other("texture set not ready".into()))
+    }
+
+    /// Sample the selected mask or the surface base color without painting or changing selection.
+    pub fn polygon_fill_color_at(&self, screen: Vec2, viewport: Vec2) -> Result<[f32; 3]> {
+        if !self.paints_mask() {
+            return self.color_at(screen, viewport)?.get(&Channel::BaseColor).copied().ok_or_else(|| EngineError::Other("no base color here".into()));
+        }
+
+        let hit = self.pick(screen, viewport).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
+        let project = &self.doc.project;
+        let set = project.texture_set(self.ts())?;
+        if hit.material != set.material {
+            return Err(EngineError::Other("that surface belongs to another texture set".into()));
+        }
+
+        let layer = self.selected_layer().ok_or_else(|| EngineError::Other("select a mask to sample".into()))?;
+        let owner = match self.target {
+            StackTarget::Effect(effect) => project.effect(effect).map_or(layer, |(owner, _)| owner),
+            _ => project.mask_owner(layer),
+        };
+        let (width, height) = self.caches.get(self.ts()).map(|cache| cache.size).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        let x = (hit.uv.x * width as f32).clamp(0.0, width.saturating_sub(1) as f32) as u32;
+        let y = (hit.uv.y * height as f32).clamp(0.0, height.saturating_sub(1) as f32) as u32;
+        let gray = self.mask_at(owner, &[(x, y)]).and_then(|values| values.first().copied()).ok_or_else(|| EngineError::Other("no mask to sample".into()))?;
+        Ok([gray; 3])
     }
 
     /// The stroke canvas alpha of the active stroke (for overlays and tests).

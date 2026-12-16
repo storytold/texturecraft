@@ -364,6 +364,10 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
         Tool::PolygonFill => {
             fill_mode_buttons(app, ui);
             ui.separator();
+            if let Ok(mask) = crate::dock::polygon_fill_paints_mask(app) {
+                crate::polygon_fill_controls::swatch(app, ui, mask);
+                ui.separator();
+            }
             crate::symmetry::toolbar_controls(app, ui);
         }
         Tool::ColorPicker => {
@@ -397,14 +401,14 @@ pub fn fill_mode_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     use texturecraft_engine::FillMode;
 
     let button_size = ui.spacing().interact_size.y;
-    for (fill_mode, icon, tooltip) in [
-        (FillMode::Triangle, ic::TRIANGLE, tr("Triangle fill")),
-        (FillMode::Polygon, ic::PARALLELOGRAM, tr("Polygon fill")),
-        (FillMode::Mesh, ic::CUBE, tr("Mesh fill")),
-        (FillMode::UvIsland, ic::CHECKERBOARD, tr("UV island fill")),
+    for (fill_mode, name, icon, tooltip) in [
+        (FillMode::Triangle, "triangle", ic::TRIANGLE, tr("Triangle fill")),
+        (FillMode::Polygon, "polygon", ic::PARALLELOGRAM, tr("Polygon fill")),
+        (FillMode::Mesh, "mesh", ic::CUBE, tr("Mesh fill")),
+        (FillMode::UvIsland, "uvIsland", ic::CHECKERBOARD, tr("UV island fill")),
     ] {
-        if icon_button(ui, icon, tooltip, app.session.tool.fill_mode == fill_mode, button_size).clicked() {
-            app.session.tool.fill_mode = fill_mode;
+        if icon_button(ui, icon, tooltip, app.session.tool.polygon_fill.mode == fill_mode, button_size).clicked() {
+            app.run("tool.fillMode", json!({"mode": name}));
         }
     }
 }

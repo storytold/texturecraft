@@ -13,7 +13,7 @@ use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
 
 pub use crate::display_padding::DisplayPadding;
-use crate::fill_mode::FillMode;
+use crate::PolygonFillSettings;
 pub use crate::stencil_look::StencilLook;
 use crate::{EngineError, Result};
 
@@ -392,13 +392,9 @@ pub struct ToolState {
     /// Image resource whose gray is painted into masks in place of `mask_value`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask_image: Option<String>,
-    pub fill_mode: FillMode,
-    /// How a polygon fill box decides which polygons it selects
+    /// Polygon Fill keeps its options and channel switches independent of the brush.
     #[serde(default)]
-    pub fill_hit_test: crate::fill_hit_test::FillHitTest,
-    /// Polygon fill boxes in the 3D view select only the polygons the camera sees
-    #[serde(default = "default_fill_visible_only")]
-    pub fill_visible_only: bool,
+    pub polygon_fill: PolygonFillSettings,
     /// Stencil the brush tools paint through (the Projection tool paints its colors)
     #[serde(default)]
     pub stencil: Option<StencilState>,
@@ -433,10 +429,6 @@ fn default_clone_aligned() -> bool {
     true
 }
 
-fn default_fill_visible_only() -> bool {
-    true
-}
-
 /// What the Clone tool copies (the clone source modes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CloneFrom {
@@ -467,9 +459,7 @@ impl Default for ToolState {
             material: None,
             mask_value: 1.0,
             mask_image: None,
-            fill_mode: FillMode::Triangle,
-            fill_hit_test: Default::default(),
-            fill_visible_only: default_fill_visible_only(),
+            polygon_fill: PolygonFillSettings::default(),
             stencil: None,
             stencil_look: StencilLook::default(),
             smudge_strength: default_smudge_strength(),
