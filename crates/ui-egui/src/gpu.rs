@@ -180,6 +180,18 @@ pub struct SceneSync {
 }
 
 impl SceneSync {
+    fn upload_aux(&self, renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue) {
+        for (texture_set, extent, bytes) in &self.aux {
+            renderer.upload_aux(device, queue, *texture_set, *extent, bytes);
+        }
+        self.upload_blank_masks(|set, extent, bytes| renderer.upload_aux(device, queue, set, extent, bytes));
+        for (extent, (sets, bytes)) in &self.image_aux {
+            for &texture_set in sets {
+                renderer.upload_aux(device, queue, texture_set, *extent, bytes);
+            }
+        }
+    }
+
     fn upload_blank_masks(&self, mut upload: impl FnMut(usize, (u32, u32), &[u8])) {
         let texels = |(width, height): (u32, u32)| width as usize * height as usize;
         let Some(largest) = self.blank_masks.iter().map(|&(_, extent)| texels(extent)).max() else { return };
@@ -1925,6 +1937,24 @@ impl Drop for ViewCallback {
 }
 
 impl GpuState {
+    fn report_memory_failures(&mut self) {
+        let failed = self.renderer.take_memory_failures();
+        if !failed.is_empty() {
+            let mut reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+            for texture_set in failed {
+                if self.renderer.aux_upload_failed(texture_set) {
+                    self.aux_failed.lock().unwrap_or_else(PoisonError::into_inner).insert(texture_set);
+                }
+                if !reports.memory.contains(&texture_set) {
+                    reports.memory.push(texture_set);
+                }
+            }
+
+            // This frame's report drain already ran: the next frame shows the toast
+            self.ctx.request_repaint();
+        }
+    }
+
     pub(crate) fn report_cache_usage(&mut self) {
         let queue_work_pending = self.renderer.has_pending_material_cache_work();
         let inputs_changed = self.renderer.composite_inputs_changed();
@@ -2046,15 +2076,7 @@ impl CallbackTrait for ViewCallback {
                 });
             }
             record_recreated_uploads(&mut gpu.recreated.lock().unwrap_or_else(PoisonError::into_inner), &reset, &sync);
-            for (texture_set, extent, bytes) in &sync.aux {
-                gpu.renderer.upload_aux(device, queue, *texture_set, *extent, bytes);
-            }
-            sync.upload_blank_masks(|set, extent, bytes| gpu.renderer.upload_aux(device, queue, set, extent, bytes));
-            for (extent, (sets, bytes)) in &sync.image_aux {
-                for &texture_set in sets {
-                    gpu.renderer.upload_aux(device, queue, texture_set, *extent, bytes);
-                }
-            }
+            sync.upload_aux(&mut gpu.renderer, device, queue);
             let high = sync.bake_high.as_ref().map_or(Ok(()), |(high, id)| gpu.renderer.set_bake_high(device, queue, high.as_deref(), *id));
             let reach = sync.bake_high_missed.as_ref().map_or(Ok(()), |(id, missed)| gpu.renderer.set_bake_high_missed(queue, *id, missed));
             if let Err(error) = high.and(reach) {
@@ -2107,21 +2129,7 @@ impl CallbackTrait for ViewCallback {
         #[cfg(target_arch = "wasm32")]
         gpu.renderer.submit_view(device, queue, &self.frame);
         gpu.report_cache_usage();
-        let failed = gpu.renderer.take_memory_failures();
-        if !failed.is_empty() {
-            let mut reports = gpu.reports.lock().unwrap_or_else(PoisonError::into_inner);
-            for texture_set in failed {
-                if gpu.renderer.aux_upload_failed(texture_set) {
-                    gpu.aux_failed.lock().unwrap_or_else(PoisonError::into_inner).insert(texture_set);
-                }
-                if !reports.memory.contains(&texture_set) {
-                    reports.memory.push(texture_set);
-                }
-            }
-
-            // This frame's report drain already ran: the next frame shows the toast
-            gpu.ctx.request_repaint();
-        }
+        gpu.report_memory_failures();
         if gpu.renderer.awaiting_gpu() {
             gpu.ctx.request_repaint();
         }
@@ -2530,8 +2538,7 @@ pub(crate) mod tests {
         session.view_image = Some("red".into());
         session.update();
 
-        let mut resources = CallbackResources::default();
-        resources.insert(GpuState {
+        let mut state = GpuState {
             renderer: gpu.renderer,
             aux_failed: link.aux_failed.clone(),
             environment_job: Default::default(),
@@ -2541,12 +2548,12 @@ pub(crate) mod tests {
             next_cache_sample_seconds: 0.0,
             ctx: egui::Context::default(),
             diagnostics: None,
-        });
-        let screen = ScreenDescriptor { size_in_pixels: [64, 64], pixels_per_point: 1.0 };
+        };
+        state.renderer.set_mesh(&gpu.device, &gpu.queue, &session.mesh, session.mesh_id);
         let mut draw = |view, fail: bool| {
             let frame = Frame {
                 view_id: 0,
-                size: screen.size_in_pixels,
+                size: [64, 64],
                 kind: texturecraft_render::ViewKind::Scene,
                 camera: session.camera,
                 shade: Default::default(),
@@ -2555,13 +2562,14 @@ pub(crate) mod tests {
             };
             let sync = link.sync(&mut session, view, None, 0, 0.0);
             let uploading = !sync.image_aux.is_empty();
-            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 64.0));
-            let callback = ViewCallback { frame, sync: Mutex::new(Some(sync)), rect, lost: link.lost.clone() };
-            let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            resources.get_mut::<GpuState>().unwrap().renderer.fail_next_gpu_attempts(u32::from(fail));
-            let _ = callback.prepare(&gpu.device, &gpu.queue, &screen, &mut encoder, &mut resources);
+            let (_, errors, _) = sync.apply_display(&mut state.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            state.renderer.fail_next_gpu_attempts(u32::from(fail));
+            sync.upload_aux(&mut state.renderer, &gpu.device, &gpu.queue);
+            state.renderer.submit_view(&gpu.device, &gpu.queue, &frame);
+            state.report_memory_failures();
             assert_eq!(link.take_reports().memory.contains(&0), fail);
-            let texture = resources.get::<GpuState>().unwrap().renderer.aux_texture(0).unwrap();
+            let texture = state.renderer.aux_texture(0).unwrap();
             let image = texturecraft_render::readback::Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
             (uploading, image)
         };
