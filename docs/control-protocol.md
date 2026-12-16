@@ -1016,6 +1016,10 @@ on the active set. Check the receiver's `command.list` for the exact enabled
 Stop if it is unavailable. Never send `part` to `material.apply` or `material.load`.
 Older receivers can ignore the extra field and add a layer over the whole set.
 The scoped commands add a masked layer or folder at the top in one undo step.
+For a saved smart material, `material.loadToPart` and Ctrl-dropping onto a mesh part
+replace the copy's root geometry mask with just the chosen part, even if the saved
+mask excluded that part or allowed no parts. Child geometry masks stay unchanged.
+Use `material.load` to keep the saved root mask as well.
 The workspace `material.load` method and MCP `material_load` tool are unscoped.
 The usual restrictions on host paths apply to `material.loadToPart`.
 

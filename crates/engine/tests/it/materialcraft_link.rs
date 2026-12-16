@@ -48,6 +48,19 @@ fn cooked(roughness: f32, wear: f32) -> CookedMaterial {
 }
 
 #[test]
+fn material_part_drop_places_the_cooked_fill_above_a_full_folder_chain() {
+    let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    crate::painter_gaps::select_deepest_folder(&mut s);
+    let place = Place::for_command(&s, &json!({"part":"Ball"}), "material.loadToPart").unwrap();
+    let id = s.add_cooked_material(&cooked(0.25, 0.5), Arc::new(b"package bytes".to_vec()), "mcmat", place).unwrap();
+    assert_eq!(s.doc.project.texture_sets[0].stack.last(), Some(&id));
+    assert_eq!(s.selected_layer(), Some(id));
+    assert_eq!(s.doc.project.layer(id).unwrap().geometry_mask, Some(vec!["Ball".to_owned()]));
+    s.undo().unwrap();
+    assert!(!s.doc.project.layers.contains_key(&id));
+}
+
+#[test]
 fn material_part_drop_keeps_the_cooked_layers_original_set_and_mask() {
     let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
     let place = Place::for_command(&s, &json!({"part":"Ball", "top":true}), "material.loadToPart").unwrap();

@@ -804,7 +804,7 @@ pub enum Place {
     Below(LayerId),
     /// At the top of the top-level stack (a shelf drop on the 3D or 2D view).
     Top,
-    /// Top of the stack, limited to the named part at this submesh index
+    /// Top of the stack. Replace the root geometry mask with this part, keeping child masks.
     TopOnPart(usize),
 }
 
@@ -830,6 +830,7 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
             channels.push(channel);
         }
 
+        let (above, inside) = place.insertion(s, ts);
         let top = if layers.len() == 1 {
             let mut layer = layers.into_iter().next().ok_or_else(|| EngineError::Other("empty material".into()))?;
 
@@ -840,22 +841,21 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
                 fill.material = Some(material.id.to_string());
             }
 
-            crate::layer_cmds::insert_selected(s, layer)?
+            s.doc.project.insert_layer(ts, layer, above, inside)?
         } else {
             let folder_id = s.doc.project.alloc_id();
             let mut folder = Layer::new(folder_id, material.label, LayerKind::folder(), &channels);
             for blend in folder.channels.values_mut() {
                 *blend = ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 };
             }
-            let folder_id = crate::layer_cmds::insert_selected(s, folder)?;
+            let folder_id = s.doc.project.insert_layer(ts, folder, above, inside)?;
             for layer in layers {
                 s.doc.project.insert_layer(ts, layer, Some(folder_id), true)?;
             }
-            s.select_one(ts, folder_id);
             folder_id
         };
 
-        place.apply(s, top)?;
+        place.apply(s, ts, top)?;
         Ok(top)
     })
 }
@@ -906,8 +906,19 @@ impl Place {
         }
     }
 
-    /// Move `top` (just added above the selection) to this place.
-    pub(crate) fn apply(self, s: &mut Session, top: LayerId) -> Result<()> {
+    /// A part drop must not pass through a selected folder that may already be at the depth limit.
+    pub(crate) fn insertion(self, s: &Session, ts: usize) -> (Option<LayerId>, bool) {
+        if matches!(self, Self::TopOnPart(_)) || ts != s.ts() {
+            return (None, false);
+        }
+
+        let selected = s.selected_layer();
+        let inside = selected.and_then(|id| s.doc.project.layer(id).ok()).is_some_and(Layer::is_group);
+        (selected, inside)
+    }
+
+    /// Finish placing the inserted root and select it only if its set is active.
+    pub(crate) fn apply(self, s: &mut Session, ts: usize, top: LayerId) -> Result<()> {
         match self {
             Place::Selection => {}
             Place::Above(target, inside) => s.doc.project.move_above(top, Some(target), inside)?,
@@ -924,7 +935,6 @@ impl Place {
             Place::Top => s.doc.project.move_above(top, None, false)?,
             Place::TopOnPart(index) => {
                 // A linked material may finish cooking after the artist selects a different set
-                let (ts, _, _) = s.doc.project.locate(top).ok_or_else(|| EngineError::Other("missing material layer".into()))?;
                 let material = s.doc.project.texture_set(ts)?.material;
                 let part = s
                     .mesh
@@ -933,9 +943,14 @@ impl Place {
                     .filter(|part| part.material == material)
                     .ok_or_else(|| EngineError::Other("the material drop target changed".into()))?;
                 s.doc.project.layer_mut(top)?.geometry_mask = Some(vec![part.name.clone()]);
-                s.doc.project.move_above(top, None, false)?;
             }
         }
+
+        if ts == s.ts() {
+            s.select_one(ts, top);
+            s.target = crate::session::StackTarget::Content;
+        }
+
         Ok(())
     }
 }

@@ -11,7 +11,7 @@ use texturecraft_core::{EffectKind, Fill, LayerId, LayerKind, Project, Source, T
 
 use crate::commands::{CommandSpec, always, has_layer};
 use crate::materials::Place;
-use crate::session::{Document, StackTarget};
+use crate::session::Document;
 use crate::{EngineError, Result, Session, cmd};
 
 /// Smart material file extension.
@@ -34,7 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add smart material from file to a mesh part",
             [],
             None,
-            "{path: .tcmat, .mcmat or .mcraft file, part: mesh part name} — masked top layer on the active texture set",
+            "{path: .tcmat, .mcmat or .mcraft file, part: mesh part name} — add at the top of the active set, replacing the root geometry mask with this part and keeping child masks",
             always,
             |s, p| load(s, p, "material.loadToPart")
         ),
@@ -179,12 +179,9 @@ impl Session {
             }
 
             let ts = s.ts();
-            let sel = s.selected_layer();
-            let inside = sel.and_then(|l| s.doc.project.layer(l).ok()).is_some_and(|l| l.is_group());
-            let id = crate::layer_ops::copy_tree(&source, root, &mut s.doc, ts, sel, inside, 0)?;
-            place.apply(s, id)?;
-            s.select_one(ts, id);
-            s.target = StackTarget::Content;
+            let (above, inside) = place.insertion(s, ts);
+            let id = crate::layer_ops::copy_tree(&source, root, &mut s.doc, ts, above, inside, 0)?;
+            place.apply(s, ts, id)?;
             Ok(id)
         })?;
 

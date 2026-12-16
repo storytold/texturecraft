@@ -567,12 +567,9 @@ impl Session {
             let lid = s.doc.project.alloc_id();
             let name = s.doc.project.next_layer_name(ts, &m.interface.name);
             let layer = Layer::new(lid, name, LayerKind::Fill(fill), &channels);
-            let lid = if ts == s.ts() { crate::layer_cmds::insert_selected(s, layer)? } else { s.doc.project.insert_layer(ts, layer, None, false)? };
-            place.apply(s, lid)?;
-            if ts == s.ts() {
-                s.select_one(ts, lid);
-                s.target = crate::session::StackTarget::Content;
-            }
+            let (above, inside) = place.insertion(s, ts);
+            let lid = s.doc.project.insert_layer(ts, layer, above, inside)?;
+            place.apply(s, ts, lid)?;
             Ok((lid, names))
         })?;
         self.cache_decoded(names, &m.maps);
