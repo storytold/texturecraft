@@ -946,12 +946,6 @@ impl GpuLink {
         self.cpu_padding_pending || self.seam_padding_pending
     }
 
-    /// Whether a set the GPU composites waits for its padding map across UV seams: the worker
-    /// does not wake the window when it finishes, so the viewport polls meanwhile
-    pub(crate) fn seam_padding_pending(&self) -> bool {
-        self.seam_padding_pending
-    }
-
     pub(crate) fn compositor_status(&self) -> (&'static str, &'static str) {
         if let Some(preview) = &self.mask_preview {
             let compositor = &preview.compositor;
@@ -1421,11 +1415,17 @@ impl GpuLink {
             // Start at most one dense map at a time, with the active material first; one the GPU planning started counts
             let mut building = texturecraft_engine::session::DisplayPadding::any_building();
             let first = active.min(count);
+            let scaled = matches!(aux_map, Some(AuxView::Scaled(_))) && !session.stroke_active();
+            let sets = &session.doc.project.texture_sets;
             let (before, from_active) = session.caches.split_at_mut(first);
             let candidates = (first..count)
                 .zip(from_active)
                 .chain((0..first).zip(before))
-                .filter(|(ts, cache)| uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()));
+                .filter(|(ts, cache)| {
+                    // Inspection samples the dense map even if the material is already on the GPU
+                    let inspection = scaled && (*ts == active || sets.get(*ts).is_some_and(|set| set.visible));
+                    inspection || (uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()))
+                });
             for (ts, cache) in candidates {
                 if !cache.dilation.is_ready() {
                     if !building {
@@ -1688,7 +1688,7 @@ impl GpuLink {
                         continue;
                     }
                     let key = (format!("scaled-{channel:?}-{divisor}-{extent:?}-{:?}", session.solo), cache.material_revision);
-                    if session.stroke_active() {
+                    if session.stroke_active() || padding_pending.contains(&ts) {
                         self.aux.remove(&ts);
                         out.deferred_scaled.push(ts);
                     } else if self.aux.get(&ts) != Some(&key) {
@@ -2482,6 +2482,69 @@ pub(crate) mod tests {
             execute(&mut s, "layer.fill.set", &json!({"channel": "emissive", "color": [1.0, 0.5, 0.0]})).unwrap();
         }
         s
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inspection_defers_mixed_sets_and_starts_the_next_padding_map_when_free() {
+        let (mut session, mut link, worker) = seam_padded_sets_and_one_worker(["2d", "2d"]);
+        session.doc.project.display.inspection.divisor = 4.0;
+        let view = Some(AuxView::Scaled(Channel::Height));
+
+        // The worker stays occupied until this frame ends, so neither map can finish
+        worker.install(|| {
+            session.caches[0].dilation.prepare_on_worker();
+            let frame = link.sync(&mut session, view, None, 0, 0.0);
+            assert!(link.cpu_padding_pending());
+            for ts in [0, 1] {
+                assert!(frame.deferred_scaled.contains(&ts));
+                assert!(!session.caches[ts].dilation.is_ready());
+            }
+            assert!(!session.caches[1].dilation.is_building());
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut uploaded = BTreeSet::new();
+        loop {
+            let frame = link.sync(&mut session, view, None, 0, 0.0);
+            for (ts, ..) in frame.scaled {
+                assert!(session.caches[ts].dilation.is_ready());
+                uploaded.insert(ts);
+            }
+            if !link.cpu_padding_pending() {
+                break;
+            }
+
+            assert!(std::time::Instant::now() < deadline, "inspection never finished padding");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(uploaded.contains(&0) && uploaded.contains(&1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inspection_retains_the_uploaded_texture_across_unchanged_frames() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let mut link = link();
+        link.prefer_gpu_layers = false;
+        let mut s = session(true);
+        s.doc.project.display.inspection.divisor = 4.0;
+        s.update();
+
+        for channel in [Channel::Height, Channel::Emissive] {
+            let view = Some(AuxView::Scaled(channel));
+            let first = link.sync(&mut s, view, None, 0, 0.0);
+            let (_, errors, _) = first.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            let texture = gpu.renderer.aux_texture(0).unwrap().clone();
+
+            let next = link.sync(&mut s, view, None, 0, 0.0);
+            assert!(next.scaled.is_empty(), "the CPU key still matches");
+            let (_, errors, _) = next.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert!(gpu.renderer.scaled_ready(0, channel, 4.0));
+            assert_eq!(gpu.renderer.aux_texture(0), Some(&texture));
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

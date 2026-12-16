@@ -34,8 +34,8 @@ use crate::keymap::{Hold, Mouse};
 pub const VIEW_3D: u64 = 1;
 pub const VIEW_2D: u64 = 2;
 
-/// How often the viewport checks whether the padding map across UV seams is ready: its worker does not request a frame
-const SEAM_PADDING_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// How often the viewport checks whether padding for compositing or inspection is ready, as its worker does not request a frame
+const PADDING_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// While on, a click in the 3D view focuses the depth of field there (a transient UI mode kept in
 /// egui's memory).
@@ -561,8 +561,8 @@ impl PendingSync {
         if scene.compositor_changed || display_pending || composite_pending || bake_busy {
             ui.ctx().request_repaint();
         }
-        if gpu.seam_padding_pending() {
-            ui.ctx().request_repaint_after(SEAM_PADDING_POLL);
+        if gpu.cpu_padding_pending() {
+            ui.ctx().request_repaint_after(PADDING_POLL);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let cache_poll = gpu.material_cache_poll_after();

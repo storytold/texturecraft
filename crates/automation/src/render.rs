@@ -162,12 +162,15 @@ impl Gpu {
                 ViewMode::MeshMap(map) => {
                     Some(texturecraft_render::mesh_maps::mesh_map_rgba(session.doc.baked.get(&set_index), map, extent, cache.size, &composite.block_scales))
                 }
-                ViewMode::Mask(id) if session.doc.project.locate(id).is_some_and(|(set, _, _)| set == set_index) => {
-                    if self.gpu_compositing && composite_mask(headless, session, set_index, id)? { None } else { session.mask_view_rgba(id, extent) }
-                }
-                ViewMode::Mask(_) => {
+                ViewMode::Mask(id) => {
+                    // A disabled mask returns no CPU pixels, even for the set that owns it
                     headless.renderer.invalidate_scaled(&headless.device, &headless.queue, set_index);
-                    None
+                    let owner = session.doc.project.locate(id).is_some_and(|(set, _, _)| set == set_index);
+                    if !owner || (self.gpu_compositing && composite_mask(headless, session, set_index, id)?) {
+                        None
+                    } else {
+                        session.mask_view_rgba(id, extent)
+                    }
                 }
                 _ => None,
             };
@@ -523,6 +526,37 @@ mod tests {
         session.view = mask;
         assert!(draw(&mut gpu, &mut session) == fresh);
         assert_eq!(gpu.h.renderer.aux_extent(other), Some((1, 1)));
+    }
+
+    #[test]
+    fn inspection_does_not_bleed_into_a_disabled_mask_on_the_same_set() {
+        let _turn = TestGpuTurn::take();
+        let Ok(mut gpu) = Gpu::new() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        gpu.set_gpu_compositing(false);
+        let mut session = texturecraft_engine::sample_session(128, 64).unwrap();
+        let layer = execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].as_u64().unwrap();
+        execute(&mut session, "mask.add.white", &json!({})).unwrap();
+        execute(&mut session, "mask.toggle", &json!({"layer": layer, "enabled": false})).unwrap();
+        let camera = session.camera;
+        let ts = session.ts();
+        let uv = ViewKind::Uv { ts, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
+        let draw = |gpu: &mut Gpu, session: &mut Session| gpu.render(session, uv, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap().2;
+        let mask = json!({"mode": "mask", "layer": layer});
+        execute(&mut session, "viewport.view", &mask).unwrap();
+        let fresh = draw(&mut gpu, &mut session);
+
+        let channel = texturecraft_engine::core::Channel::Emissive;
+        session.view = ViewMode::Channel(channel);
+        session.doc.project.display.inspection.divisor = 4.0;
+        draw(&mut gpu, &mut session);
+        assert!(gpu.h.renderer.scaled_ready(ts, channel, 4.0));
+        execute(&mut session, "viewport.view", &mask).unwrap();
+
+        assert!(draw(&mut gpu, &mut session) == fresh, "a disabled mask must show the same pixels as a fresh render");
+        assert!(!gpu.h.renderer.scaled_ready(ts, channel, 4.0));
     }
 
     #[test]
