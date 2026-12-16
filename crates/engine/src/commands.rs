@@ -187,6 +187,7 @@ fn works_without_project(id: &str) -> bool {
             | "brush.preset.list"
             | "alpha.list"
             | "filter.list"
+            | "color.convert"
             | "material.list"
             | "mask.smart.list"
             | "text.fonts"
