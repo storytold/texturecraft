@@ -62,6 +62,29 @@ fn stack_sizes(harness: &Harness<'_, TextureCraftApp>) -> Vec<usize> {
 }
 
 #[test]
+fn material_part_drop_tracks_ctrl_until_release_and_undo_removes_the_layer() {
+    let mut h = sample_app();
+    let before = stack_sizes(&h);
+    let base = point_over(&h, Some(1));
+    egui::DragAndDrop::set_payload(&h.ctx, ShelfDrag { asset: Asset::Material("copper"), label: "Copper".into(), thumb: None });
+    h.hover_at(base);
+    for modifiers in [Modifiers::NONE, Modifiers::CTRL, Modifiers::NONE, Modifiers::CTRL] {
+        h.input_mut().modifiers = modifiers;
+        h.run_steps(2);
+        assert_eq!(h.query_by_label("Material on Base").is_some(), modifiers.ctrl);
+        assert_eq!(stack_sizes(&h), before);
+    }
+    h.event(Event::PointerButton { pos: base, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::CTRL });
+    h.run_steps(2);
+    let s = &mut h.state_mut().session;
+    assert_eq!(s.ts(), 1);
+    let top = *s.doc.project.texture_sets[1].stack.last().unwrap();
+    assert_eq!(s.doc.project.layer(top).unwrap().geometry_mask, Some(vec!["Base".to_owned()]));
+    s.undo().unwrap();
+    assert_eq!(stack_sizes(&h), before);
+}
+
+#[test]
 fn a_material_dropped_on_another_set_goes_to_that_set_and_selects_it() {
     let mut harness = sample_app();
     let before = stack_sizes(&harness);

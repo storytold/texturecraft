@@ -56,6 +56,7 @@ use crate::gpu_trace::{Checked, checked};
 use crate::high_poly_gpu::HighPolyGpu;
 use crate::mips_dirty::MipsDirty;
 use crate::missing_seam_gpu::MissingSeamGpu;
+use crate::part_highlight::PartHighlight;
 use crate::overlay_quad::OverlayQuad;
 use crate::set_highlight::SetHighlight;
 use crate::subdivide::{self, Vertex};
@@ -223,6 +224,8 @@ pub struct Shade {
     pub wireframe_opacity: f32,
     /// One texture set's mesh edges in a highlight color over the 3D view (the set under a shelf drag)
     pub highlight: Option<SetHighlight>,
+    /// For a material drop on one part, the submesh index supplied to [`Renderer::set_highlight_part`]
+    pub highlight_part: Option<usize>,
     /// The texture set whose visible surfaces are tinted in the 3D view.
     pub set_hover: Option<SetHighlight>,
     /// Specular/glossiness shading: base color is the diffuse color and the Specular channel the
@@ -346,6 +349,7 @@ impl Default for Shade {
             wireframe_3d: false,
             wireframe_opacity: 0.4,
             highlight: None,
+            highlight_part: None,
             set_hover: None,
             spec_gloss: false,
             parallax: false,
@@ -651,6 +655,7 @@ struct MeshGpu {
     /// Unique UV edges as a line list, per material: (first index, count, material).
     lines: wgpu::Buffer,
     line_draws: Vec<(u32, u32, usize)>,
+    part_highlight: Option<PartHighlight>,
     /// Bounding sphere (center, radius) for fitting the shadow map.
     center: Vec3,
     radius: f32,
@@ -1707,8 +1712,21 @@ impl Renderer {
         let world_per_uv = subdivide::world_per_uv(&vertices, &mesh.indices).unwrap_or(radius);
         let coarse = (subdivide::level_for(triangles) > 0).then(|| (vertices, mesh.indices.clone()));
         let geo = Geometry { vb, ib, draws, triangles };
-        self.mesh = Some(MeshGpu { id, geo, coarse, dense: None, world_per_uv, lines, line_draws, center, radius });
+        self.mesh = Some(MeshGpu { id, geo, coarse, dense: None, world_per_uv, lines, line_draws, part_highlight: None, center, radius });
         self.content_rev += 1;
+    }
+
+    /// Cache one part's polygon edges on demand, reusing the mesh vertices and the set highlight pipeline
+    pub fn set_highlight_part(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh, id: u64, index: usize) {
+        let Some(gpu) = self.mesh.as_mut().filter(|gpu| gpu.id == id) else { return };
+        if gpu.part_highlight.as_ref().is_some_and(|part| part.index == index) {
+            return;
+        }
+
+        let Some(part) = mesh.submeshes.get(index) else { return };
+        let edges: Vec<[u32; 2]> = mesh.part_wire_edges(index).into_iter().map(|(a, b)| [a, b]).collect();
+        let lines = upload_buffer(device, queue, "tc_part_edges", bytemuck::cast_slice(&edges), wgpu::BufferUsages::INDEX);
+        gpu.part_highlight = Some(PartHighlight { index, lines, draw: [(0, edges.len() as u32 * 2, part.material)] });
     }
 
     /// Upload the high poly when `id` changes; remove it on `None` or when its buffers exceed the device limit
@@ -4253,11 +4271,19 @@ impl Renderer {
         let (highlight, highlight_set) = highlight.filter(|(_, set)| low_poly_shown && uv_set.is_none_or(|only| only == *set)).unzip();
         let hover_set = frame.shade.set_hover.filter(|_| uv_set.is_none()).map(|hover| hover.set);
 
+        let (highlight_lines, highlight_draws) = match frame.shade.highlight_part {
+            None => (&mesh.lines, mesh.line_draws.as_slice()),
+            Some(index) => match mesh.part_highlight.as_ref().filter(|part| part.index == index) {
+                Some(part) => (&part.lines, part.draw.as_slice()),
+                None => (&mesh.lines, &mesh.line_draws[..0]),
+            },
+        };
+
         // The wireframe and the highlight draw the mesh's own edges (displaced in the vertex shader too)
         let passes = [
-            (low_poly_shown.then_some(mesh_pipeline), &geometry.vb, &geometry.ib, &geometry.draws, uv_set, 1, hover_set),
+            (low_poly_shown.then_some(mesh_pipeline), &geometry.vb, &geometry.ib, geometry.draws.as_slice(), uv_set, 1, hover_set),
             (wire.filter(|_| low_poly_shown), &mesh.geo.vb, &mesh.lines, &mesh.line_draws, uv_set, 1, None),
-            (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None),
+            (highlight, &mesh.geo.vb, highlight_lines, highlight_draws, highlight_set, HIGHLIGHT_SHIFTS, None),
         ];
         for (pipeline, vertices, indices, ranges, only_set, instances, hover_set) in passes {
             let Some(pipeline) = pipeline else { continue };

@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add smart material from file",
             [],
             None,
-            "{path: .tcmat smart material, .mcmat MaterialCraft material or .mcraft package, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n} — above the selection by default, or placed like material.apply",
+            "{path: .tcmat smart material, .mcmat MaterialCraft material or .mcraft package, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n, part?: mesh part name for a masked top layer} — above the selection by default, or placed like material.apply",
             always,
             load
         ),
@@ -208,7 +208,7 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
 fn load(s: &mut Session, p: &Value) -> Result<Value> {
     let path = strp(p, "path").ok_or_else(|| bad("material.load", "`path` is required"))?;
     let source = std::path::Path::new(path);
-    let place = Place::from_params(p);
+    let place = Place::for_command(s, p, "material.load")?;
     let project = if crate::link_cmds::is_link_file(source) {
         None
     } else {

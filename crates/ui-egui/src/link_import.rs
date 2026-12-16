@@ -55,7 +55,14 @@ impl TextureCraftApp {
         };
 
         // The artist can select a different layer while this import cooks
-        let place = match Place::from_params(params) {
+        let place = match Place::for_command(&self.session, params, "material.load") {
+            Ok(place) => place,
+            Err(error) => {
+                self.toast(error.to_string(), true);
+                return None;
+            }
+        };
+        let place = match place {
             Place::Selection => self.session.selected_layer().map_or_else(
                 || texture_set.stack.last().map_or(Place::Index(0), |target| Place::Above(*target, false)),
                 |target| Place::Above(target, self.session.doc.project.layer(target).is_ok_and(|layer| layer.is_group())),

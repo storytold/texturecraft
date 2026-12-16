@@ -148,16 +148,16 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
 
 /// Apply `asset` the way a drop on a view does: a material becomes a new fill layer (a smart
 /// material a folder) at the top of the stack; everything else as a click
-fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset) {
-    match asset {
-        Asset::Material(id) => {
-            app.run("material.apply", json!({"material": id, "top": true}));
-        }
-        Asset::Library(path) => {
-            app.run("material.load", json!({"path": path, "top": true}));
-        }
-        _ => apply(app, asset),
+fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset, part: Option<String>) {
+    let (command, mut params) = match asset {
+        Asset::Material(id) => ("material.apply", json!({"material": id, "top": true})),
+        Asset::Library(path) => ("material.load", json!({"path": path, "top": true})),
+        _ => return apply(app, asset),
+    };
+    if let Some(name) = part {
+        params["part"] = name.into();
     }
+    app.run(command, params);
 }
 
 /// The selected layer's name when it is a paint layer with nothing painted (in itself or in its
@@ -186,23 +186,32 @@ pub enum DropZone {
     View3d,
 }
 
-/// The texture set under the pointer while a shelf material or image is dragged over the 3D view `response`: the set a drop there goes to
-pub fn drop_set(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) -> Option<usize> {
+/// The texture set and optional submesh index to highlight for a 3D drop
+pub(crate) fn drop_surface(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) -> Option<(usize, Option<usize>)> {
     if app.ui.mode != crate::state::Mode::Painting {
         return None;
     }
 
-    response.dnd_hover_payload::<ShelfDrag>().filter(|drag| drag.asset.goes_onto_set())?;
-    set_under_pointer(app, ui, response)
+    let drag = response.dnd_hover_payload::<ShelfDrag>().filter(|drag| drag.asset.goes_onto_set())?;
+    surface_under_pointer(app, ui, response, &drag.asset)
 }
 
-/// The texture set of the surface under the pointer in the 3D view `response`
-fn set_under_pointer(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) -> Option<usize> {
-    let local_position = ui.input(|input| input.pointer.interact_pos())? - response.rect.min;
-    app.session.texture_set_at(Vec2::new(local_position.x, local_position.y), app.session.viewport)
+/// Resolve the modifier for both preview and release so the highlight follows Ctrl during the drag
+fn surface_under_pointer(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, asset: &Asset) -> Option<(usize, Option<usize>)> {
+    let local = ui.input(|input| input.pointer.interact_pos())? - response.rect.min;
+    let hit = app.session.pick(Vec2::new(local.x, local.y), app.session.viewport)?;
+    let set = app.session.texture_set_of_material(hit.material)?;
+    if asset.is_material() && ui.input(|input| input.modifiers.ctrl) {
+        let first = hit.tri.saturating_mul(3);
+        let index = app.session.mesh.submeshes.iter().position(|part| {
+            part.material == hit.material && part.start <= first && first < part.start.saturating_add(part.count)
+        })?;
+        return Some((set, Some(index)));
+    }
+    Some((set, None))
 }
 
-/// Highlight accepted shelf assets on hover and apply them on drop. In the 3D view a material or image goes to the texture set under the pointer, highlighted by the view itself ([`drop_set`])
+/// Highlight accepted shelf assets on hover and apply them on drop. In the 3D view a material or image goes to the texture set under the pointer, highlighted by the view itself ([`drop_surface`])
 pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response, zone: DropZone) {
     if app.ui.mode != crate::state::Mode::Painting {
         return;
@@ -223,7 +232,7 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
         // The 3D view outlines the set under the pointer itself; its background takes nothing
         if !onto_set(&drag.asset) {
             crate::shelf_drag_ghost::outline_target(ui, response.rect);
-        } else if set_under_pointer(app, ui, response).is_some() {
+        } else if surface_under_pointer(app, ui, response, &drag.asset).is_some() {
             crate::shelf_drag_ghost::accept(ui.ctx());
         }
     }
@@ -234,7 +243,7 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
     match (&drag.asset, pointer) {
         // The background takes nothing
         (Asset::Texture(name), Some(position)) => {
-            let Some(texture_set) = set_under_pointer(app, ui, response) else { return };
+            let Some((texture_set, _)) = surface_under_pointer(app, ui, response, &drag.asset) else { return };
 
             let drop = DecalDrop {
                 image: name.clone(),
@@ -247,13 +256,14 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
             drop.open(ui);
         }
         (asset, _) if onto_set(asset) => {
-            let Some(ts) = set_under_pointer(app, ui, response) else { return };
+            let Some((ts, part)) = surface_under_pointer(app, ui, response, &drag.asset) else { return };
 
+            let name = part.map(|index| app.session.mesh.submeshes[index].name.clone());
             if app.run("textureSet.select", json!({"ts": ts})).is_some() {
-                apply_dropped(app, asset);
+                apply_dropped(app, asset, name);
             }
         }
-        (asset, _) => apply_dropped(app, asset),
+        (asset, _) => apply_dropped(app, asset, None),
     }
 }
 

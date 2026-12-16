@@ -804,6 +804,8 @@ pub enum Place {
     Below(LayerId),
     /// At the top of the top-level stack (a shelf drop on the 3D or 2D view).
     Top,
+    /// Top of the stack, limited to the named part at this submesh index
+    TopOnPart(usize),
 }
 
 /// Add material `id` above the selection: a single fill layer, or a folder for multi-layer
@@ -859,6 +861,22 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
 }
 
 impl Place {
+    /// A part drop always adds to the top of the selected set, even if a folder is selected
+    pub fn for_command(s: &Session, p: &serde_json::Value, cmd: &str) -> Result<Self> {
+        use crate::commands::bad;
+
+        let Some(value) = p.get("part") else { return Ok(Self::from_params(p)) };
+        let name = value.as_str().ok_or_else(|| bad(cmd, "expected a mesh part name"))?;
+        if ["above", "below", "inside", "index"].iter().any(|key| p.get(key).is_some()) || p.get("top").is_some_and(|top| top != true) {
+            return Err(bad(cmd, "a part drop goes at the top of the stack"));
+        }
+
+        let material = s.doc.project.texture_set(s.ts())?.material;
+        s.mesh.submeshes.iter().position(|part| part.material == material && part.name == name)
+            .map(Self::TopOnPart)
+            .ok_or_else(|| bad(cmd, format!("mesh part `{name}` is not in the active texture set")))
+    }
+
     /// Parse a drop position from the command parameters, defaulting to the selection.
     pub fn from_params(p: &serde_json::Value) -> Place {
         match (crate::commands::u64p(p, "above"), crate::commands::u64p(p, "below"), crate::commands::u64p(p, "index")) {
@@ -886,6 +904,15 @@ impl Place {
                 }
             }
             Place::Top => s.doc.project.move_above(top, None, false)?,
+            Place::TopOnPart(index) => {
+                // A linked material may finish cooking after the artist selects a different set
+                let (ts, _, _) = s.doc.project.locate(top).ok_or_else(|| EngineError::Other("missing material layer".into()))?;
+                let material = s.doc.project.texture_set(ts)?.material;
+                let part = s.mesh.submeshes.get(index).filter(|part| part.material == material)
+                    .ok_or_else(|| EngineError::Other("the material drop target changed".into()))?;
+                s.doc.project.layer_mut(top)?.geometry_mask = Some(vec![part.name.clone()]);
+                s.doc.project.move_above(top, None, false)?;
+            }
         }
         Ok(())
     }

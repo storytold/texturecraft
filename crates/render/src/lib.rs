@@ -55,6 +55,7 @@ pub mod material_underlay;
 pub mod mesh_maps;
 mod mips_dirty;
 mod missing_seam_gpu;
+mod part_highlight;
 pub mod neutral_material;
 pub mod overlay_quad;
 mod paint_window;

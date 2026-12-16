@@ -1012,7 +1012,8 @@ operation returns a busy error and can be retried.
 
 | Command | Params |
 |---|---|
-| `material.load` | `{path, above?, inside?, index?}`: `.tcmat`, `.mcmat` or `.mcraft` (cooked first) |
+| `material.apply` | `{material, above?, inside?, below?, top?, index?, part?}` adds a built-in material by ID or label. For either material command, `part` names a part from `textureSet.parts` on the active set. It places the layer or folder at the top with a geometry mask for just that name in one undo step. Only `top: true` can accompany it as a placement option. |
+| `material.load` | `{path, above?, inside?, below?, top?, index?, part?}`: `.tcmat`, `.mcmat` or `.mcraft` (cooked first) |
 | `material.link.set` | `{layer?, id, value, cook?: true}`: a number, `[..]`, a bool, `"#rrggbb"` or a typed `{"t", "v"}`; re-cooks unless `cook: false` |
 | `material.link.preset` | `{layer?, name, cook?: true}` |
 | `material.link.map` | `{layer?, channel, output}`: the channel reads another output of the material |

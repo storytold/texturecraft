@@ -438,13 +438,6 @@ fn shade_for_view(app: &TextureCraftApp, texture_set_index: Option<usize>) -> Sh
     }
 }
 
-/// The texture set a shelf material or image dragged over the 3D view `response` would drop on, its edges drawn in the accent color
-fn drop_highlight(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) -> Option<SetHighlight> {
-    let set = crate::shelf::drop_set(app, ui, response)?;
-
-    Some(set_highlight(ui, set))
-}
-
 fn set_highlight(ui: &Ui, texture_set: usize) -> SetHighlight {
     let accent = egui::Rgba::from(Tokens::get(ui.ctx()).viewport_accent);
 
@@ -641,7 +634,8 @@ fn add_callback(app: &mut TextureCraftApp, ui: &Ui, rect: Rect, mut frame: Frame
     }
 
     let set_heights = if frame.kind == ViewKind::Scene { app.session.doc.project.texture_sets.iter().map(ViewportHeight::from).collect() } else { Vec::new() };
-    let callback = ViewCallback { frame, set_heights, sync: Mutex::new(None), rect, lost: gpu.lost.clone() };
+    let part_mesh = frame.shade.highlight_part.map(|_| (Arc::clone(&app.session.mesh), app.session.mesh_id));
+    let callback = ViewCallback { frame, part_mesh, set_heights, sync: Mutex::new(None), rect, lost: gpu.lost.clone() };
     if sync.first.is_none() {
         let painter = ui.painter().clone();
         let slot = painter.add(egui::Shape::Noop);
@@ -1293,12 +1287,14 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         .hovered_texture_set
         .filter(|&(project_id, _)| project_id == app.session.project_id && !app.ui.hide_ui && !crate::docking::input_blocked(app, ui.ctx()))
         .map(|(_, texture_set)| set_highlight(ui, texture_set));
+    let drop = crate::shelf::drop_surface(app, ui, &response);
+    let highlight_part = drop.and_then(|(_, part)| part);
     let frame = Frame {
         view_id: crate::viewport::VIEW_3D,
         size: frame_size_in_pixels(ui, rect),
         kind: ViewKind::Scene,
         camera: app.session.camera,
-        shade: Shade { highlight: drop_highlight(app, ui, &response), set_hover, ..shade_for_view(app, None) },
+        shade: Shade { highlight: drop.map(|(set, _)| set_highlight(ui, set)), highlight_part, set_hover, ..shade_for_view(app, None) },
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
         overlay: crate::symmetry::scene_overlay(app, ui, rect),
     };
@@ -1306,12 +1302,16 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     polygon_fill_box_overlay(ui, rect, fill_box);
 
     // Announce the contributing layer while the pick key is held
-    if pick_held
+    if let Some(index) = highlight_part {
+        let part = &app.session.mesh.submeshes[index].name;
+        view_hint(ui, rect, rect.left_top(), &trf("Material on {part}", &[("part", part)]));
+    } else if pick_held
         && app.layer_pick_list.is_none()
         && let Some(hover) = response.hover_pos()
         && let Some(label) = crate::layer_pick_list::hover_label(app, ui, local(hover))
     {
-        layer_pick_hint(ui, rect, hover, &label);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        view_hint(ui, rect, hover, &label);
     }
 
     // Route shelf drops by asset type to a layer, decal, or brush
@@ -1982,8 +1982,7 @@ fn layer_pick_key(app: &TextureCraftApp, ui: &Ui) -> bool {
 }
 
 /// The pointing hand and a label beside it naming the layer under it while the layer pick key is held, announced as it changes
-fn layer_pick_hint(ui: &Ui, rect: Rect, hover: Pos2, label: &str) {
-    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+fn view_hint(ui: &Ui, rect: Rect, hover: Pos2, label: &str) {
     let tokens = Tokens::get(ui.ctx());
     let painter = ui.painter_at(rect);
     let font = egui::TextStyle::Small.resolve(ui.style());

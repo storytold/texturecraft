@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add smart material",
             [],
             None,
-            "{material: id or label, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n} — above the selection by default; `above` (+ `inside` for a folder), `below`, `top` or `index` in the top-level stack (0 = bottom) place it",
+            "{material: id or label, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n, part?: mesh part name for a masked top layer} — above the selection by default; `above` (+ `inside` for a folder), `below`, `top` or `index` in the top-level stack (0 = bottom) place it",
             always,
             material
         ),
@@ -90,7 +90,7 @@ fn rename(session: &mut Session, params: &Value) -> Result<Value> {
 
 fn material(s: &mut Session, p: &Value) -> Result<Value> {
     let id = strp(p, "material").ok_or_else(|| bad("material.apply", "`material` is required"))?;
-    let l = crate::materials::apply_at(s, id, Place::from_params(p))?;
+    let l = crate::materials::apply_at(s, id, Place::for_command(s, p, "material.apply")?)?;
     Ok(json!({ "layer": l.0 }))
 }
 

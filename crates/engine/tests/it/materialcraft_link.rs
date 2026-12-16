@@ -47,6 +47,19 @@ fn cooked(roughness: f32, wear: f32) -> CookedMaterial {
     CookedMaterial::new(serde_json::from_value(interface).unwrap(), maps, 4)
 }
 
+#[test]
+fn material_part_drop_keeps_the_cooked_layers_original_set_and_mask() {
+    let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let place = Place::for_command(&s, &json!({"part":"Ball", "top":true}), "material.load").unwrap();
+    execute(&mut s, "textureSet.select", &json!({"ts":1})).unwrap();
+    let id = s.add_cooked_material_to_set(&cooked(0.25, 0.5), Arc::new(b"package bytes".to_vec()), "mcmat", 0, place).unwrap();
+    assert_eq!(s.ts(), 1);
+    assert_eq!(s.doc.project.texture_sets[0].stack.last(), Some(&id));
+    assert_eq!(s.doc.project.layer(id).unwrap().geometry_mask, Some(vec!["Ball".to_owned()]));
+    s.undo().unwrap();
+    assert!(!s.doc.project.layers.contains_key(&id));
+}
+
 pub(crate) fn install(session: &mut Session) -> LayerId {
     session.add_cooked_material(&cooked(0.25, 0.5), Arc::new(b"package bytes".to_vec()), "mcmat", Place::Selection).unwrap()
 }

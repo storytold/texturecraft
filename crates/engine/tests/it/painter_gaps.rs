@@ -138,6 +138,45 @@ fn filter_library_adds_every_filter_and_edits_its_parameters() {
     assert!(at(&mut s, Channel::BaseColor, 200.0, 200.0).iter().all(|v| v.is_finite()));
 }
 
+#[test]
+fn material_part_drop_limits_the_fill_or_folder_in_one_undo_step() {
+    let mut mesh = primitives::material_ball();
+    mesh.submeshes[1].material = 0;
+    mesh.materials.truncate(1);
+    let mut s = Session::new_project("parts", mesh, "parts.obj", None, 128).unwrap();
+    let before = s.doc.project.texture_sets[0].stack.clone();
+    let edits = s.history_labels().len();
+    for (material, folder) in [("copper", false), ("steel_painted_worn", true)] {
+        let placed = execute(&mut s, "material.apply", &json!({"material":material, "part":"Base"})).unwrap();
+        let top = id(placed, "layer");
+        let layer = s.doc.project.layer(top).unwrap();
+        assert_eq!(layer.geometry_mask, Some(vec!["Base".to_owned()]));
+        assert_eq!(layer.is_group(), folder);
+        assert_eq!(s.doc.project.texture_sets[0].stack.last(), Some(&top));
+        assert_eq!(s.history_labels().len(), edits + 1);
+        s.undo().unwrap();
+        assert_eq!(s.doc.project.texture_sets[0].stack, before);
+        s.redo().unwrap();
+        assert_eq!(s.doc.project.layer(top).unwrap().geometry_mask, Some(vec!["Base".to_owned()]));
+        s.undo().unwrap();
+    }
+}
+
+#[test]
+fn material_part_drop_rejects_an_invalid_target_before_editing() {
+    let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let before = s.history_labels();
+    for params in [
+        json!({"material":"copper","part":"Base"}),
+        json!({"material":"copper","part":32}),
+        json!({"material":"copper","part":"Ball","index":0}),
+        json!({"material":"copper","part":"Ball","top":false}),
+    ] {
+        assert!(execute(&mut s, "material.apply", &params).is_err());
+        assert_eq!(s.history_labels(), before);
+    }
+}
+
 /// Two OBJ objects in one texture set: a fill shows on the parts its geometry mask names.
 #[test]
 fn geometry_masks_limit_layers_to_mesh_parts() {
@@ -436,6 +475,11 @@ fn saved_smart_materials_load_where_they_are_dropped() {
     assert_eq!(st.last(), Some(&b));
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     assert!(!stack(&s).contains(&above), "one undo step");
+    let part = s.mesh.submeshes[0].name.clone();
+    let masked = id(execute(&mut s, "material.load", &json!({"path": path, "part":part})).unwrap(), "layer");
+    assert_eq!(s.doc.project.layer(masked).unwrap().geometry_mask, Some(vec![part]));
+    s.undo().unwrap();
+    assert!(!stack(&s).contains(&masked));
     std::fs::remove_dir_all(dir).ok();
 }
 
