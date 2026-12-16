@@ -14,10 +14,7 @@ fn old_projects_keep_the_original_view_quality() {
 
 #[test]
 fn loading_out_of_range_sample_counts_keeps_the_view_editable() {
-    for (taa, sss, expected_taa, expected_sss) in [
-        (0, 16_777_217, 1, DisplaySettings::MAX_SSS_SAMPLES),
-        (u32::MAX, 0, DisplaySettings::MAX_TAA_SAMPLES, 1),
-    ] {
+    for (taa, sss, expected_taa, expected_sss) in [(0, 16_777_217, 1, DisplaySettings::MAX_SSS_SAMPLES), (u32::MAX, 0, DisplaySettings::MAX_TAA_SAMPLES, 1)] {
         let mut session = sample_session(128, 32).unwrap();
         session.doc.project.display.taa_samples = taa;
         session.doc.project.display.sss_samples = sss;
