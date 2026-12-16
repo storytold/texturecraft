@@ -175,11 +175,13 @@ impl Session {
 
     /// Finish the drag, recording a document edit at most once. Returns the selected triangle count.
     pub fn end_polygon_fill_box(&mut self) -> usize {
-        let Some(drag) = self.polygon_fill_drag.take() else { return 0 };
+        let Some(mut drag) = self.polygon_fill_drag.take() else { return 0 };
 
         let filled = drag.selected.len();
         // Quick mask edits keep no history, as with its strokes
         if drag.changed && drag.quick_mask_before.is_none() {
+            // A display edit after the last preview also belongs outside this paint undo step.
+            drag.before.project.display.clone_from(&self.doc.project.display);
             self.push_history("Polygon fill", drag.before);
         }
         filled
@@ -432,6 +434,8 @@ impl Session {
         }
 
         let texture_set = drag.ts;
+        // Display controls can edit the project without ending a live fill.
+        drag.before.project.display.clone_from(&self.doc.project.display);
         let previous = std::mem::replace(&mut self.doc, drag.before.clone());
         if drag.changed && let Some(masks) = &drag.quick_mask_before {
             self.quick_mask.masks = masks.clone();
