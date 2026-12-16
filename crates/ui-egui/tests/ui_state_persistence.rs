@@ -243,6 +243,31 @@ fn shared_swatches_conflicting_removal_preserves_the_saved_palette_and_warns() {
 }
 
 #[test]
+fn shared_swatches_survive_repeated_saves_of_an_unchanged_snapshot() {
+    use texturecraft_ui_egui::ui_state_store::UiStateStore;
+
+    for rejected_key in [None, Some("ui.swatches.json")] {
+        let mut storage = MemoryStorage::default();
+        storage.rejected_key = rejected_key;
+        let mut first = UiStateStore::default();
+        let mut other = UiStateStore::default();
+        let mut a = first.load(Some(&storage)).unwrap_or_default();
+        let mut b = other.load(Some(&storage)).unwrap_or_default();
+        a.shared_swatches.push([1.0, 0.0, 0.0]);
+        first.save(&a, &mut storage);
+
+        b.split_ratio = 0.35;
+        other.save(&b, &mut storage);
+        other.save(&b, &mut storage);
+
+        let restored = UiStateStore::default().load(Some(&storage)).unwrap();
+        assert_eq!(restored.shared_swatches, a.shared_swatches);
+        assert_eq!(restored.split_ratio, b.split_ratio);
+        assert!(other.take_warning().unwrap().contains("another tab"));
+    }
+}
+
+#[test]
 fn shared_swatches_survive_another_tabs_save_while_only_embedded() {
     let mut storage = MemoryStorage::default();
     let mut first = app(&storage, false);

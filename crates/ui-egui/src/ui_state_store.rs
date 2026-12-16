@@ -140,12 +140,13 @@ impl UiStateStore {
 
     /// Adopt concurrent additions in the live palette before saving, including when a write needs a retry
     pub(crate) fn save_live(&mut self, ui: &mut UiState, storage: &mut dyn eframe::Storage) {
-        self.save_with_limit(ui, storage, MAX_FILE_BYTES);
+        self.save_with_limit(ui, storage, MAX_FILE_BYTES, true);
     }
 
     /// Return the embedded colours to protect if another tab made a conflicting edit.
-    fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage) -> Option<Vec<[f32; 3]>> {
-        let added = local.strip_prefix(self.browser_base.as_slice());
+    fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage, live: bool) -> Option<Vec<[f32; 3]>> {
+        // A snapshot cannot show the caller merged colours to use as its next editing base
+        let added = local.strip_prefix(self.browser_base.as_slice()).filter(|_| live);
         if self.saved_swatches.is_some() && added.is_none_or(|colors| colors.is_empty()) {
             return None;
         }
@@ -155,6 +156,10 @@ impl UiStateStore {
                 let fingerprint = fingerprint(text.as_bytes());
                 if self.saved_swatches == Some(fingerprint) {
                     return None;
+                }
+                if !live {
+                    self.warn_swatches_changed();
+                    return Some(Vec::new());
                 }
 
                 (serde_json::from_str::<Vec<[f32; 3]>>(&text).ok()?, Some(fingerprint))
@@ -186,15 +191,15 @@ impl UiStateStore {
 
     /// Save `ui` as JSON once an unreadable saved state is kept, and drop the RON copy of earlier builds
     pub fn save(&mut self, ui: &UiState, storage: &mut dyn eframe::Storage) {
-        self.save_with_limit(&mut ui.clone(), storage, MAX_FILE_BYTES);
+        self.save_with_limit(&mut ui.clone(), storage, MAX_FILE_BYTES, false);
     }
 
-    fn save_with_limit(&mut self, ui: &mut UiState, storage: &mut dyn eframe::Storage, limit: u64) {
+    fn save_with_limit(&mut self, ui: &mut UiState, storage: &mut dyn eframe::Storage, limit: u64, live: bool) {
         if self.frozen {
             return;
         }
 
-        let protected = if self.file.is_none() && !self.swatches_unreadable { self.merge_additions(&mut ui.shared_swatches, storage) } else { None };
+        let protected = if self.file.is_none() && !self.swatches_unreadable { self.merge_additions(&mut ui.shared_swatches, storage, live) } else { None };
         let palette_saved = protected.is_none() && !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage, limit);
         let embedded = !palette_saved && self.saved_swatches.is_none();
         let update_base = embedded && protected.is_none() && self.file.is_none();
@@ -813,7 +818,7 @@ pub(crate) mod tests {
         ui.hide_ui = true;
         assert!(serde_json::to_vec_pretty(&ui).unwrap().len() as u64 > limit);
 
-        store.save_with_limit(&mut ui, &mut storage, limit);
+        store.save_with_limit(&mut ui, &mut storage, limit, true);
 
         assert!(store.take_warning().is_none());
         let restored = UiStateStore::new(Some(file)).load(None).unwrap();
@@ -833,7 +838,7 @@ pub(crate) mod tests {
         let mut ui = store.load(Some(&storage)).unwrap();
         ui.shared_swatches.push([0.6; 3]);
 
-        store.save_with_limit(&mut ui, &mut storage, limit);
+        store.save_with_limit(&mut ui, &mut storage, limit, true);
         assert_eq!(storage.values[STORAGE_KEY], original);
         assert!(!storage.values.contains_key(SWATCHES_KEY));
         assert!(store.take_warning().is_some());
