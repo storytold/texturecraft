@@ -1086,6 +1086,7 @@ fn project_folder(app: &mut TextureCraftApp, ui: &mut Ui, place: PagePlace, y: f
         } else {
             app.toast(tr("The project folder is unavailable. Choose an output folder or use the default."), true);
         }
+        app.announce_latest_toast();
     }
 
     GLOBAL_ROW_PITCH + (shown.rect.height() - path.height()).max(0.0)
@@ -1762,6 +1763,7 @@ fn save_export_settings(app: &mut TextureCraftApp) -> bool {
     let before = export.opened_with.as_deref().unwrap_or(export);
     if before.loaded_settings != app.session.doc.project.export_settings {
         app.toast(tr("The project's export settings changed. Cancel and reopen Export textures to load them."), true);
+        app.announce_latest_toast();
         return false;
     }
 
@@ -1787,8 +1789,12 @@ fn save_export_settings(app: &mut TextureCraftApp) -> bool {
     if app.run("export.settings", json!({"settings": settings})).is_none() {
         return false;
     }
-    load_project_templates(&app.session, &mut app.ui.export, &settings);
-    app.ui.export.loaded_settings = Some(settings);
+    let export = &mut app.ui.export;
+    if export.app_defaults.is_none() {
+        export.app_defaults = Some(Box::new(export.global_settings()));
+    }
+    load_project_templates(&app.session, export, &settings);
+    export.loaded_settings = Some(settings);
     true
 }
 
@@ -1856,6 +1862,11 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
 
     let settings = app.session.doc.project.export_settings.as_ref();
     if !changed && app.ui.export.owner_id.is_some() && settings.is_some() && app.ui.export.loaded_settings.as_ref() == settings {
+        // The active folder was chosen locally. Never probe a pending project proposal
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.ui.export.proposed_dir.is_none() {
+            check_project_folder(&mut app.ui.export, true);
+        }
         return;
     }
 
@@ -1898,12 +1909,17 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
     {
         let approved = project_file(app).and_then(|path| app.ui.export_folders.get(path));
         let known = saved.dir == app.ui.export.dir || approved == Some(&saved.dir);
-        let default = ExportUi::default().dir;
-        if saved.dir != default && (!known || !local_export_folder(&saved.dir)) {
-            saved.proposed_dir = Some(std::mem::replace(&mut saved.dir, default));
-        }
+        check_project_folder(&mut saved, known);
     }
     app.ui.export = saved;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_project_folder(export: &mut ExportUi, approved: bool) {
+    let default = ExportUi::default().dir;
+    if export.dir != default && (!approved || !local_export_folder(&export.dir)) {
+        export.proposed_dir = Some(std::mem::replace(&mut export.dir, default));
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2162,7 +2178,7 @@ fn footer(app: &mut TextureCraftApp, ui: &mut Ui, window: egui::Rect, y: f32, do
 
     // Saving closes the window without starting an export
     let save = drawn::button(ui, slot(1.0), tr("Save settings"), false, draft_valid);
-    if save.on_hover_text(tr("Keep these settings for the next export and close the window")).clicked() {
+    if save.on_hover_text(tr("Save the output folder and used custom templates with the project and close the window")).clicked() {
         app.ui.windows.export = !save_export_settings(app);
     }
     let cancel = drawn::button(ui, slot(2.0), tr("Cancel"), false, true);

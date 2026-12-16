@@ -187,6 +187,10 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
                 return err(UNSAVED);
             }
 
+            if id == "export.settings" {
+                return agent_export_settings(app, ctx, params);
+            }
+
             handle(app, ctx, method, params)
         }
         "ui.menu.invoke" if WRITES_LIBRARY.contains(&id) => library_refusal(id),
@@ -194,7 +198,19 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
         "ui.menu.invoke" if WRITES_OWN_FILE.contains(&id) => {
             err(format!("`{id}` writes the project's own file, which may be outside the agent folders: use project_save (agent_folders names the folders)"))
         }
-        "ui.set" if params.get("prefs").is_some() => err("agents can't change preferences: they name folders on this computer (data folder, libraries, cache)"),
+        "ui.set" if ["prefs", "export", "export_folders"].iter().any(|key| params.get(*key).is_some()) => {
+            err("agents can't change local preferences or export folders: use export.settings for project options")
+        }
+        "ui.inspect" => {
+            let mut reply = handle(app, ctx, method, params);
+            if let Some(state) = reply["result"]["state"].as_object_mut() {
+                state.remove("export_folders");
+                if let Some(export) = state.get_mut("export").and_then(Value::as_object_mut) {
+                    export.remove("dir");
+                }
+            }
+            reply
+        }
         "viewport.screenshot" => {
             let view = if params.get("view").and_then(Value::as_str) == Some("2d") { crate::viewport::VIEW_2D } else { crate::viewport::VIEW_3D };
             match screenshot(app, view) {
@@ -204,6 +220,39 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
         }
         _ => handle(app, ctx, method, params),
     }
+}
+
+/// Window agents can edit project options without receiving the desktop path or template copies
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_export_settings(app: &mut TextureCraftApp, ctx: &egui::Context, request: &Value) -> Value {
+    const LOCAL_FIELDS: [&str; 2] = ["dir", "templates"];
+    let Some(settings) = request["params"].get("settings") else {
+        let mut reply = handle(app, ctx, "command.run", request);
+        if let Some(fields) = reply["result"].as_object_mut() {
+            for field in LOCAL_FIELDS {
+                fields.remove(field);
+            }
+        }
+        return reply;
+    };
+
+    let Some(patch) = settings.as_object() else { return err("export.settings requires a settings object") };
+    if LOCAL_FIELDS.iter().any(|key| patch.contains_key(*key)) {
+        return err("agents can't set the desktop export folder or embedded templates");
+    }
+
+    // An empty object explicitly clears the setup. Other edits keep fields omitted from the reply
+    if !patch.is_empty()
+        && let Some(previous) = app.session.doc.project.export_settings.as_ref().and_then(Value::as_object)
+    {
+        let mut fields = previous.clone();
+        fields.extend(patch.clone());
+        let mut updated = request.clone();
+        updated["params"]["settings"] = Value::Object(fields);
+        return handle(app, ctx, "command.run", &updated);
+    }
+
+    handle(app, ctx, "command.run", request)
 }
 
 /// A file tool's method on the window's project, with file access only below the agent folders:
@@ -496,6 +545,9 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                         if ui.windows.settings {
                             ui.windows.settings_draft = app.ui.windows.settings_draft.take();
                         }
+                    }
+                    if params.get("export").is_none() {
+                        ui.export = std::mem::take(&mut app.ui.export);
                     }
                     ui.bake_preset_name = std::mem::take(&mut app.ui.bake_preset_name);
 

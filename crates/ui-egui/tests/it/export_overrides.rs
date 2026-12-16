@@ -462,15 +462,21 @@ fn a_project_folder_is_preserved_without_becoming_the_export_destination() {
     let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
     assert_eq!(saved["dir"], serde_json::json!(&folder));
 
-    std::fs::create_dir(&folder).unwrap();
     h.state_mut().ui.windows.export = true;
     h.run_steps(4);
+    click(&mut h, "Use project folder");
+    let error = h.get_by_label("The project folder is unavailable. Choose an output folder or use the default.");
+    assert_eq!(error.accesskit_node().live(), egui::accesskit::Live::Polite);
+
+    std::fs::create_dir(&folder).unwrap();
     assert_ne!(h.state().ui.export.dir, folder.display().to_string());
     h.get_by_role_and_label(egui::Role::Button, "Use project folder").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Space);
     h.run_steps(4);
     assert_eq!(h.state().ui.export.dir, folder.display().to_string());
+    let notice = h.get_by_label("The project folder is now the output directory.");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
     assert!(serde_json::to_value(&h.state().ui).unwrap()["export_folders"].as_object().is_none_or(|entries| entries.is_empty()));
 }
 
@@ -549,6 +555,30 @@ fn project_sidecars_and_file_options_do_not_replace_global_preferences() {
 }
 
 #[test]
+fn reopening_the_same_project_rechecks_only_the_active_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("textures");
+    std::fs::create_dir(&output).unwrap();
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+    settings["dir"] = serde_json::json!(&output);
+    session.doc.project.export_settings = Some(settings);
+    let mut h = harness_with_session(session);
+    click(&mut h, "Global settings");
+    click(&mut h, "Use project folder");
+    assert_eq!(h.state().ui.export.dir, output.display().to_string());
+    click(&mut h, "Save settings");
+
+    std::fs::remove_dir(&output).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+
+    assert_eq!(h.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    assert_eq!(h.state().ui.export.proposed_dir, Some(output.display().to_string()));
+    assert!(!output.exists());
+}
+
+#[test]
 fn an_unavailable_approved_folder_stays_in_the_saved_project() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("textures");
@@ -575,6 +605,48 @@ fn an_unavailable_approved_folder_stays_in_the_saved_project() {
     click(&mut h, "Save settings");
     let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
     assert_eq!(saved["dir"], serde_json::json!(&output));
+}
+
+#[test]
+fn saving_the_first_project_copy_keeps_the_local_template_for_other_projects() {
+    let mut h = harness();
+    let mut preset = h.state().session.export_preset("Separate maps").unwrap();
+    preset.name = "Studio".into();
+    h.state_mut().session.export_presets.list.push(preset.clone());
+    h.state_mut().ui.export.preset = preset.name.clone();
+    click(&mut h, "Save settings");
+
+    assert_ne!(h.state().ui.export.preset, preset.name);
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["preset"], preset.name);
+    let mut other = texturecraft_engine::sample_session(256, 64).unwrap();
+    other.export_presets.list.push(preset.clone());
+    h.state_mut().session = other;
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.preset, preset.name);
+    assert!(h.state().ui.export.project_templates.is_empty());
+}
+
+#[test]
+fn an_unrelated_ui_patch_keeps_the_open_export_draft() {
+    let mut h = harness();
+    h.state_mut().ui.export.size = 1024;
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(&h.state().ui.export).unwrap();
+    settings["size"] = serde_json::json!(4096);
+    session.doc.project.export_settings = Some(settings);
+    h.state_mut().session = session;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.size, 4096);
+    h.state_mut().ui.export.size = 2048;
+
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.set", &serde_json::json!({"hide_ui": true}));
+    assert_eq!(reply["ok"], true);
+    assert!(h.state().ui.hide_ui);
+    assert_eq!(h.state().ui.export.size, 2048);
+    assert_eq!(h.state().ui.export.opened_with.as_ref().unwrap().size, 4096);
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["size"], 1024);
 }
 
 #[test]
@@ -613,6 +685,8 @@ fn saving_an_open_window_preserves_newer_client_settings() {
 
     click(&mut h, "Save settings");
 
+    let error = h.get_by_label("The project's export settings changed. Cancel and reopen Export textures to load them.");
+    assert_eq!(error.accesskit_node().live(), egui::accesskit::Live::Polite);
     assert_eq!(h.state().session.doc.project.export_settings.as_ref(), Some(&newer));
     assert!(h.state().ui.windows.export);
     click(&mut h, "Cancel");

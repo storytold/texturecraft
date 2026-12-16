@@ -77,7 +77,9 @@ For a partial UV tile selection, the selected images are still written. A USD as
 that set untextured and MaterialX skips the set and its dedicated maps. Both report a warning.
 Select every tile of a set to publish a material that uses its UDIM patterns.
 
-Save settings in the Export textures window records the setup in the project. Save the
+Save settings in the Export textures window records the setup in the project. This includes
+the output folder path and copies of the custom templates in use. Anyone receiving the
+project, including a copy made with `project_save`, can read that data. Save the
 project to keep it on disk. `export.settings {}` reads the saved setup, or null when absent.
 Passing the returned object as `settings` replaces the setup in one undo step. These settings
 initialize the window. An explicit export command continues to use its own parameters.
@@ -652,10 +654,16 @@ empty one; `agent_folders` names them. In the window:
   forward-slash paths relative to those folders, as without a window. `project_save` without a path
   saves the project's own file only when it is in the save folder.
 - The window itself refuses host paths in `command_run` (the same rules as above), File › Save and
-  Save and Reduce File Size through `ui_menu_invoke`, `ui.set` of `prefs` (they name folders), and
+  Save and Reduce File Size through `ui_menu_invoke`, `ui.set` of `prefs`, `export` and `export_folders`
+  (they include local folder choices), and
   the commands that change files in the person's libraries (`brush.preset.store`, `.rename`,
   `.delete`, `export.preset.save`, `.remove`, `project.template.save`). Nothing in the settings
   folder is opened or written, even when an agent folder holds it.
+- On the window agent link, `ui.inspect` omits export folder approvals and the local export
+  directory. `export.settings` omits `dir` and `templates` and refuses edits to those fields.
+  A nonempty `settings` object updates only the supplied fields. An empty object clears the
+  setup, including the saved folder and templates. This restriction applies to these replies
+  and edits. It does not remove metadata from a saved project.
 - An agent doesn't replace or close a project with unsaved changes (`project_open`, `mesh_import`,
   `file.close`, `project.new`, `project.sample`): it saves first, or asks the person.
 - Screenshots are downscaled to 2048 px a side, so a reply stays within the agent server's 8 MiB.

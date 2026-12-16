@@ -413,6 +413,7 @@ pub const SIZE_OF_LARGEST_SET: u32 = u32::MAX;
 /// The export dialog's settings (remembered between sessions).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportUi {
+    #[serde(default = "default_export_dir")]
     pub dir: String,
     /// Local settings to return to when the next project supplies no setup
     #[serde(skip)]
@@ -908,6 +909,7 @@ impl UiState {
         }
 
         self.export = keep.export;
+        self.export_folders = keep.export_folders;
         self.mesh_recompute_normals = keep.mesh_recompute_normals;
         self.recent = keep.recent;
         self.last_template = keep.last_template;
