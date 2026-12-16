@@ -63,7 +63,16 @@ file runs it; Copy mask to clipboard puts the same mask on the system clipboard 
 grayscale image (the whole tile atlas for a UV-tiled set).
 
 `file.exportTextures`, `export.plan`, the automation `textures.export` method and the MCP
-`textures_export` tool accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.
+`textures_export` tool accept `tiles: [1001, 1003]` to select UV tiles by UDIM number.
+Omitting the list exports all tiles. An empty list skips all tiled outputs. Untiled sets are
+unaffected. The plan includes each file's `colorSpace` and the names of its PSD layers.
+
+Save settings in the Export textures window records the setup in the project. Save the
+project to keep it on disk. `export.settings {}` reads the saved setup, or null when absent.
+Passing the returned object as `settings` replaces the setup in one undo step. These settings
+initialize the window. An explicit export command continues to use its own parameters.
+
+The same export commands accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.
 Each entry overrides that map's export settings. The `map` field is its index in the selected
 template. A map's `size` in pixels overrides the export size. `enabled: false` leaves out a PSD layer
 or suppresses a raster file while reserving its name. When several texture sets produce the same

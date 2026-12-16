@@ -421,7 +421,14 @@ fn largest_set(app: &TextureCraftApp) -> u32 {
 
 /// Texture sets ticked in the export dialog.
 fn export_selection(app: &TextureCraftApp) -> Vec<usize> {
-    (0..app.session.set_count()).filter(|i| !app.ui.export.skip.contains(i)).collect()
+    (0..app.session.set_count()).filter(|i| {
+        if app.ui.export.skip.contains(i) {
+            return false;
+        }
+        let Some(settings) = app.ui.export.sets.get(i) else { return true };
+        let tiles = &app.session.doc.project.texture_sets[*i].uv_tiles;
+        tiles.is_empty() || tiles.iter().any(|tile| !settings.excluded_tiles.contains(tile))
+    }).collect()
 }
 
 /// Start exporting the selected texture sets: the window shows LIST OF EXPORTS, the console and
@@ -673,6 +680,12 @@ pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json:
     params["ts"] = json!(set_index);
     let Some(overrides) = app.ui.export.sets.get(&set_index) else { return params };
 
+    if !overrides.excluded_tiles.is_empty()
+        && let Some(set) = app.session.doc.project.texture_sets.get(set_index)
+        && !set.uv_tiles.is_empty()
+    {
+        params["tiles"] = json!(set.uv_tiles.iter().filter(|tile| !overrides.excluded_tiles.contains(*tile)).collect::<Vec<_>>());
+    }
     if let Some(preset) = &overrides.preset {
         params["preset"] = json!(preset);
     }
@@ -780,6 +793,45 @@ fn map_rows(app: &TextureCraftApp, ts: usize) -> Vec<MapRow> {
     rows
 }
 
+/// Tile checks share the output maps' scroll area and follow the set's UDIM order
+fn tile_rows_ui(ui: &mut Ui, place: PagePlace, y: f32, set: &texturecraft_engine::core::TextureSet, settings: &mut SetExport) {
+    let look = ExportLook::get(ui.ctx());
+    let excluded = &mut settings.excluded_tiles;
+    drawn::label_at(ui, place.x(LABEL_LEFT), y, tr("UV tiles"), look.text, true);
+    let menu = egui::pos2(place.right - PAGE_ICON_FROM_RIGHT, y);
+    list_menu(ui, menu, tr("UV tiles menu"), |ui| {
+        if ui.button(tr("Check all")).clicked() {
+            excluded.clear();
+        }
+        if ui.button(tr("Uncheck all")).clicked() {
+            excluded.extend(&set.uv_tiles);
+        }
+        if ui.button(tr("Invert all")).clicked() {
+            *excluded = set.uv_tiles.iter().copied().filter(|tile| !excluded.contains(tile)).collect();
+        }
+    });
+
+    for (index, &tile) in set.uv_tiles.iter().enumerate() {
+        let y = y + (index + 1) as f32 * MAP_ROW_PITCH;
+        let left = place.x(MAP_CHECK_LEFT);
+        let hit = egui::Rect::from_center_size(egui::pos2(left + CHECK_HIT_SIZE / 2.0 - CHECK_HIT_OVERHANG, y), vec2(CHECK_HIT_SIZE, CHECK_HIT_SIZE));
+        let size = set.tile_resolution(tile);
+        let mut label = trf("UV tile {tile}", &[("tile", &tile)]);
+        if size != set.resolution {
+            label.push_str(&format!(" ({size}x{size})"));
+        }
+        let mut enabled = !excluded.contains(&tile);
+        if drawn::check(ui, ui.scope_id().with(("exp_tile", tile)), hit, egui::pos2(left, y), &mut enabled, None, &label).changed() {
+            if enabled {
+                excluded.remove(&tile);
+            } else {
+                excluded.insert(tile);
+            }
+        }
+        drawn::label_at(ui, place.x(MAP_NAME_LEFT), y, &label, if enabled { look.text } else { look.text_dim }, false);
+    }
+}
+
 /// The Output maps section of texture set `ts`'s page: its header, then its rows scrolling in `area`
 fn output_maps(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize, place: PagePlace, area: egui::Rect) {
     let look = ExportLook::get(ui.ctx());
@@ -810,14 +862,31 @@ fn output_maps(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize, place: PagePla
         ui.separator();
     });
 
+    let psd = rows.iter().any(|row| {
+        let own = overrides.maps.get(&row.map);
+        let file = own.and_then(|m| m.file_type.as_ref()).unwrap_or(&row.inherited);
+        own.is_none_or(|m| m.enabled) && FileFormat::from_extension(&file.format) == Some(FileFormat::Psd)
+    });
+
     // The rows scroll under the header, the scroll bar in its strip at the window's right edge
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         egui::ScrollArea::vertical().id_salt(("exp_maps_scroll", ts)).auto_shrink([false; 2]).show(ui, |ui| {
-            let height = rows.len() as f32 * MAP_ROW_PITCH;
+            let tile_rows = if set.uv_tiles.is_empty() { 0 } else { set.uv_tiles.len() + 1 };
+            let height = (rows.len() + tile_rows + usize::from(psd)) as f32 * MAP_ROW_PITCH;
             let (rows_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
             for (index, row) in rows.iter().enumerate() {
                 let y = rows_rect.top() + (index as f32 + 0.5) * MAP_ROW_PITCH;
                 map_row(ui, place, y, ts, native, row, overrides.maps.entry(row.map).or_default());
+            }
+
+            let mut y = rows_rect.top() + (rows.len() as f32 + 0.5) * MAP_ROW_PITCH;
+            if psd {
+                let note = if set.uv_tiles.is_empty() { tr("All PSD maps are layers in one file.") } else { tr("All PSD maps are layers in one file per UV tile.") };
+                drawn::label_at(ui, place.x(LABEL_LEFT), y, note, look.text_dim, false);
+                y += MAP_ROW_PITCH;
+            }
+            if !set.uv_tiles.is_empty() {
+                tile_rows_ui(ui, place, y, set, overrides);
             }
         });
     });
@@ -1462,7 +1531,10 @@ fn export_tree(app: &mut TextureCraftApp, ui: &mut Ui, tokens: &Tokens, idle_pla
     let columns = {
         let size = TREE_FILE_INDENT + longest(|f| &f.name) + TREE_COLUMN_GAP;
         let format = size + longest(|f| &f.size) + TREE_COLUMN_GAP;
-        [size, format, format + longest(|f| &f.format) + TREE_BITS_GAP]
+        let bits = format + longest(|f| &f.format) + TREE_BITS_GAP;
+        let color = bits + longest(|f| &f.bits) + TREE_COLUMN_GAP;
+        let layers = color + longest(|f| &f.color_space) + TREE_COLUMN_GAP;
+        [size, format, bits, color, layers]
     };
 
     // Each set takes its header row, its files when open and a blank row
@@ -1484,7 +1556,7 @@ fn export_tree(app: &mut TextureCraftApp, ui: &mut Ui, tokens: &Tokens, idle_pla
         .zip(&disclosure)
         .map(|((set, files), (_, open))| 2 + if *open { files.len().max(usize::from(set.files.is_err())) } else { 0 })
         .sum();
-    let width = ui.available_width().max(columns[2] + longest(|file| &file.bits) + TREE_BITS_GAP);
+    let width = ui.available_width().max(columns[4] + longest(|file| &file.layers) + TREE_BITS_GAP);
     let height = TREE_TOP_PADDING + row_count as f32 * TREE_ROW_HEIGHT;
     let (area, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
 
@@ -1545,6 +1617,8 @@ fn tree_files(set: &ExportSetPlan, directory: &str) -> Vec<TreeFile> {
             size: set_size_label(size, source_size),
             format: format.map_or("", FileFormat::name).to_string(),
             bits: depth_label(format, depth, dithering),
+            color_space: output["colorSpace"].as_str().unwrap_or_default().to_owned(),
+            layers: output["layers"].as_array().into_iter().flatten().filter_map(|layer| layer["name"].as_str()).collect::<Vec<_>>().join(", "),
             path: std::path::Path::new(directory).join(file).display().to_string(),
         }
     };
@@ -1587,12 +1661,14 @@ fn tree_header(ui: &mut Ui, rect: egui::Rect, name: &str, open: bool, id: egui::
     response.clicked()
 }
 
-/// A file's row at `y`: its name, then size, file type and bit depth in `columns`, each with the whole path as tooltip
-fn tree_file(ui: &mut Ui, left: f32, y: f32, columns: [f32; 3], file: &TreeFile) {
+/// A file's row at `y`: its name, then size, file type, bit depth, color space and PSD layers in `columns`, each with the whole path as tooltip
+fn tree_file(ui: &mut Ui, left: f32, y: f32, columns: [f32; 5], file: &TreeFile) {
     let look = ExportLook::get(ui.ctx());
-    let texts = [(TREE_FILE_INDENT, &file.name), (columns[0], &file.size), (columns[1], &file.format), (columns[2], &file.bits)];
+    let texts = [(TREE_FILE_INDENT, &file.name), (columns[0], &file.size), (columns[1], &file.format), (columns[2], &file.bits), (columns[3], &file.color_space), (columns[4], &file.layers)];
     for (x, text) in texts {
-        drawn::label_at(ui, left + x, y, text, look.text, false).on_hover_text(&file.path);
+        if !text.is_empty() {
+            drawn::label_at(ui, left + x, y, text, look.text, false).on_hover_text(&file.path);
+        }
     }
 }
 
@@ -1605,6 +1681,45 @@ fn open_output_directory(app: &mut TextureCraftApp) {
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| app.file_dialogs.show_folder(&dir)) {
         app.toast(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]), true);
     }
+}
+
+/// Restore only the persistent settings, before taking the snapshot used by Cancel
+fn restore_export_settings(app: &mut TextureCraftApp) {
+    let changed = app.ui.export.owner_id.is_some_and(|id| id != app.session.project_id);
+    if app.ui.export.opened_with.is_some() && !changed {
+        return;
+    }
+    if changed {
+        // Finish bookkeeping for the old project before replacing the window settings
+        follow_texture_sets(app);
+        app.ui.export.opened_with = None;
+    }
+
+    let Some(settings) = &app.session.doc.project.export_settings else { return };
+    let Ok(mut saved) = serde_json::from_value::<ExportUi>(settings.clone()) else { return };
+    saved.owner_id = Some(app.session.project_id);
+    saved.tab = 0;
+    saved.console = std::mem::take(&mut app.ui.export.console);
+    saved.console_width = app.ui.export.console_width;
+    saved.console_hidden = app.ui.export.console_hidden;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if !local_export_folder(&saved.dir) {
+        saved.dir = ExportUi::default().dir;
+    }
+    app.ui.export = saved;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_export_folder(folder: &str) -> bool {
+    let path = std::path::Path::new(folder);
+
+    // Opening a shared project must not probe a network share or a device path
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_))) {
+        return false;
+    }
+    path.is_absolute() && path.is_dir()
 }
 
 /// Keep the texture set ticks and overrides with their texture sets: dropped for another project,
@@ -1812,7 +1927,11 @@ fn footer(app: &mut TextureCraftApp, ui: &mut Ui, window: egui::Rect, y: f32, do
     // Saving closes the window without starting an export
     let save = drawn::button(ui, slot(1.0), tr("Save settings"), false, draft_valid);
     if save.on_hover_text(tr("Keep these settings for the next export and close the window")).clicked() {
-        app.ui.windows.export = false;
+        let mut settings = json!(app.ui.export);
+        settings["tab"] = json!(0);
+        if app.run("export.settings", json!({"settings": settings})).is_some() {
+            app.ui.windows.export = false;
+        }
     }
     let cancel = drawn::button(ui, slot(2.0), tr("Cancel"), false, true);
     if cancel.on_hover_text(tr("Close the window and go back to the settings it opened with")).clicked() {
@@ -1897,6 +2016,8 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         return;
     }
 
+    restore_export_settings(app);
+
     // Settings saved under the default template's old name
     if !app.session.has_user_export_preset(&app.ui.export.preset)
         && let Some(b) = texturecraft_engine::formats::builtin_preset(&app.ui.export.preset)
@@ -1973,6 +2094,7 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
                 if drawn::button(ui, rect, tr("Include all"), false, true).on_hover_text(tr("Select every texture set, UV tile and output map")).clicked() {
                     app.ui.export.skip.clear();
                     for o in app.ui.export.sets.values_mut() {
+                        o.excluded_tiles.clear();
                         o.maps.values_mut().for_each(|m| m.enabled = true);
                     }
                     app.ui.export.sets.retain(|_, o| !o.is_default());

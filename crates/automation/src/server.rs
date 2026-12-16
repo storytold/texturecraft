@@ -194,6 +194,9 @@ pub struct ExportParams {
     /// Output size in pixels (power of two).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u32>,
+    /// UDIM numbers to write for tiled sets (omitted for all, empty for none)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<Vec<u32>>,
     /// Settings for individual maps in the selected template.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maps: Option<Vec<ExportMapParams>>,

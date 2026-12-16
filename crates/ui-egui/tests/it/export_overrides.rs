@@ -338,3 +338,131 @@ fn keyboard_size_override_changes_only_the_size_row() {
     assert_eq!(settings.size, Some(size));
     assert!(settings.preset.is_none() && settings.file_type.is_none() && settings.padding.is_none() && settings.maps.is_empty());
 }
+
+fn tiled_session() -> texturecraft_engine::Session {
+    texturecraft_engine::Session::new_project("Tiles", texturecraft_engine::geom::primitives::udim_plane(), "builtin:udim_plane", None, 256).unwrap()
+}
+
+#[test]
+fn export_tile_numbers_filter_both_the_plan_and_written_files() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+
+    let mut session = tiled_session();
+    let dir = folder("tiles");
+    let params = json!({"dir": dir, "ts": 0, "tiles": [1002], "size": 64});
+    let plan = execute(&mut session, "export.plan", &params).unwrap();
+    let files = plan.as_array().unwrap();
+    assert!(!files.is_empty());
+    assert!(files.iter().all(|file| file["tile"] == 1002));
+    execute(&mut session, "file.exportTextures", &params).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), files.len());
+    for file in files {
+        assert!(dir.join(file["file"].as_str().unwrap()).is_file());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(execute(&mut session, "export.plan", &json!({"tiles": []})).unwrap(), json!([]));
+    assert!(execute(&mut session, "export.plan", &json!({"tiles": [1001, -1]})).is_err());
+    let psd = execute(&mut session, "export.plan", &json!({"format": "psd", "tiles": [1001]})).unwrap();
+    assert_eq!(psd.as_array().unwrap().len(), 1);
+    assert_eq!(psd[0]["tile"], 1001);
+}
+
+#[test]
+fn tile_checks_drive_the_export_count_list_and_saved_selection() {
+    use texturecraft_engine::{Session, execute};
+
+    let mut session = tiled_session();
+    execute(&mut session, "textureSet.tile.resolution", &serde_json::json!({"tile": 1002, "resolution": 512})).unwrap();
+    let plan = execute(&mut session, "export.plan", &serde_json::json!({"tiles": [1001]})).unwrap();
+    let files = plan.as_array().unwrap();
+    let mut h = harness_with_session(session);
+    click(&mut h, "UV tiles menu");
+    click(&mut h, "Uncheck all");
+    assert!(h.query_by_label("0 textures selected for export").is_some());
+    click(&mut h, "UV tiles menu");
+    click(&mut h, "Invert all");
+    let label = "UV tile 1002 (512x512)";
+    h.get_by_role_and_label(egui::Role::CheckBox, label).click();
+    h.run_steps(4);
+    let count = format!("{} textures selected for export", files.len());
+    assert!(h.query_by_label(&count).is_some());
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    assert!(h.query_by_label(&count).is_some());
+    for file in files {
+        assert!(h.query_by_label(file["file"].as_str().unwrap()).is_some());
+    }
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+    let mut reopened = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
+    assert!(reopened.query_by_label(&count).is_some());
+    click(&mut reopened, "Include all");
+    assert!(reopened.query_by_label(&format!("{} textures selected for export", files.len() * 2)).is_some());
+}
+
+#[test]
+fn saved_export_settings_follow_each_project_and_fall_back_when_the_folder_disappears() {
+    use texturecraft_engine::Session;
+
+    let mut h = harness();
+    let dir = folder("settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = &mut h.state_mut().ui.export;
+    settings.dir = dir.display().to_string();
+    settings.preset = "glTF PBR Metal Roughness".into();
+    settings.format = "targa".into();
+    settings.size = 1024;
+    settings.padding = "none".into();
+    settings.skip = vec![1];
+    settings.sets.insert(0, SetExport { size: Some(128), ..Default::default() });
+    click(&mut h, "Save settings");
+    let first = h.state().session.to_project_bytes().unwrap();
+
+    h.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.size, 1024, "a project without settings starts from the last global values");
+    assert!(h.state().ui.export.skip.is_empty());
+    h.state_mut().ui.export.size = 512;
+    click(&mut h, "Save settings");
+    let second = h.state().session.to_project_bytes().unwrap();
+
+    h.state_mut().session = Session::from_project_bytes(&first).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    let settings = &h.state().ui.export;
+    assert_eq!(settings.size, 1024);
+    assert_eq!(settings.dir, dir.display().to_string());
+    assert_eq!(settings.skip, vec![1]);
+    assert_eq!(overrides(&h).size, Some(128));
+    assert_eq!(settings.preset, "glTF PBR Metal Roughness");
+    assert_eq!(settings.format, "targa");
+    assert_eq!(settings.padding, "none");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let fresh = harness_with_session(Session::from_project_bytes(&first).unwrap());
+    assert_eq!(fresh.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    assert_eq!(fresh.state().ui.export.skip, vec![1]);
+    let other = harness_with_session(Session::from_project_bytes(&second).unwrap());
+    assert_eq!(other.state().ui.export.size, 512);
+    assert!(other.state().ui.export.skip.is_empty());
+}
+
+#[test]
+fn psd_exports_show_the_file_color_space_and_layer_names() {
+    let mut h = harness();
+    h.state_mut().ui.export.format = "psd".into();
+    h.run_steps(4);
+    assert!(h.query_by_label("All PSD maps are layers in one file.").is_some());
+    let plan = texturecraft_engine::execute(&mut h.state_mut().session, "export.plan", &serde_json::json!({"ts": 0, "format": "psd"})).unwrap();
+    let layers = plan[0]["layers"].as_array().unwrap().iter().map(|layer| layer["name"].as_str().unwrap()).collect::<Vec<_>>().join(", ");
+    assert!(!layers.is_empty());
+    let space = plan[0]["colorSpace"].as_str().unwrap();
+    assert!(space.contains("sRGB"));
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    assert!(h.query_all_by_label(&layers).next().is_some());
+    assert!(h.query_all_by_label(space).next().is_some());
+}

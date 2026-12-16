@@ -456,6 +456,9 @@ pub struct ExportOptions {
     /// UV-tiled sets: one image of the whole tile atlas per map instead of a file per tile
     /// (for formats without UDIM support, with the mesh's UVs in atlas space).
     pub atlas: bool,
+    /// Optional selection of UV tile numbers for per-tile outputs
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<BTreeSet<u32>>,
     /// The colour space of the colour maps (data maps are never converted); None writes sRGB
     /// into integer files and linear Rec.709 into float files.
     #[serde(skip)]
@@ -523,6 +526,7 @@ impl ExportOptions {
             size: None,
             normal_format: None,
             atlas: false,
+            tiles: None,
             color_space: None,
             maps: Default::default(),
             dither: false,
@@ -878,7 +882,16 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
     let project_stem = project.name.replace('/', "_");
     let mesh_stem = mesh_name.replace('/', "_");
     let set_stem = set.name.replace('/', "_");
-    let tiles: Vec<Option<u32>> = if set.uv_tiles.is_empty() || opts.atlas { vec![None] } else { set.uv_tiles.iter().copied().map(Some).collect() };
+    let tiles: Vec<Option<u32>> = if set.uv_tiles.is_empty() || opts.atlas {
+        vec![None]
+    } else {
+        set.uv_tiles.iter().filter(|tile| opts.tiles.as_ref().is_none_or(|selected| selected.contains(*tile))).copied().map(Some).collect()
+    };
+    if tiles.is_empty() {
+        return Ok(out);
+    }
+
+
     let (block_width, block_height) = set.block_size();
     for (map_index, map) in opts.preset.maps.iter().enumerate() {
         if !map.is_available_for(set) {

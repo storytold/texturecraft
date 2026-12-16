@@ -640,6 +640,9 @@ pub struct Project {
     /// The project's colour swatches (linear RGB), in the order they were added; projects without any save none
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub swatches: Vec<[f32; 3]>,
+    /// Optional export window settings, kept opaque so headless saves preserve them too
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_settings: Option<serde_json::Value>,
     /// The files image resources were imported from, by resource name (the Resources Updater
     /// reads them again). Resources made in the app or imported without a file path have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -662,6 +665,7 @@ impl Project {
             display: DisplaySettings::default(),
             cameras: Vec::new(),
             swatches: Vec::new(),
+            export_settings: None,
             resource_sources: BTreeMap::new(),
         }
     }

@@ -101,7 +101,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export textures",
             ["File"],
             None,
-            "{dir, preset?: built-in or user preset name, or a preset object {name, maps}, ts?: index|[indexes]|\"all\", format?: bmp|jpeg|jng|pgm|png|targa|tiff|hdr|exr|webp|psd (or the extension; the maps written as psd are the layers of one <mesh>_<texture set>.psd per texture set and UV tile, which the USD asset and MaterialX don't read), bitDepth?: 8|16|32 (32 is float for tiff, hdr and exr; 16 is half float for exr), dithering?: bool (8-bit files), padding?: none|dilation|dilationDefault|diffusion|infinite, dilation?: px, size?: px, normalFormat?: openGl|directX, maps?: [{map: index into the preset's maps, enabled?: bool (false leaves the map out), format?, bitDepth?, dithering?, size?: px (wins over `size`)}] (per map file type, bit depth and size), colorSpace?: sRGB (default for 8/16-bit files)|Linear Rec.709 (default for exr, hdr)|ACEScg|ACES2065-1 (colour maps are converted, data maps never are; 8/16-bit files clamp to 0-1; a chosen space is also recorded in the colour maps: an ICC profile in PNG, JPEG, TIFF and WebP, the chromaticities in EXR; TGA, BMP, HDR, JNG, PGM and PSD exports warn about missing metadata), reservedNames?: [file names or UDIM patterns] (from earlier commands of the same export, compared ignoring case), materialX?: bool (also write an OpenPBR .mtlx per texture set, reusing compatible OpenPBR maps and writing dedicated textures for the remaining inputs), usdAsset?: true|[export params, one object per texture set (not empty)] (also write <mesh>.usd, a binary USD file, next to the textures: the whole mesh, a UsdPreviewSurface material per texture set whose inputs read the files the export wrote with its output template (base color, roughness, metallic, normal, emissive, opacity, clear coat; packed maps read their own channels); a texture set outside the export has none; true takes this command's ts, options and reservedNames, a list gives each texture set's own `ts`, options and `reservedNames`, a file the texture export skipped is not read, the export window sends it with the last command; a failure is a warning), shaderParameters?: true|[texture set indexes] (also write <project>_shaders.json: the shader's model and settings and the texture sets using it; true lists this command's ts, the export window sends every set of the export with the last command; a failure is a warning)} → {files, warnings, materialUdimPatterns?}",
+            "{dir, preset?: built-in or user preset name, or a preset object {name, maps}, ts?: index|[indexes]|\"all\", tiles?: [UDIM numbers] (per-tile outputs only), format?: bmp|jpeg|jng|pgm|png|targa|tiff|hdr|exr|webp|psd (or the extension; the maps written as psd are the layers of one <mesh>_<texture set>.psd per texture set and UV tile, which the USD asset and MaterialX don't read), bitDepth?: 8|16|32 (32 is float for tiff, hdr and exr; 16 is half float for exr), dithering?: bool (8-bit files), padding?: none|dilation|dilationDefault|diffusion|infinite, dilation?: px, size?: px, normalFormat?: openGl|directX, maps?: [{map: index into the preset's maps, enabled?: bool (false leaves the map out), format?, bitDepth?, dithering?, size?: px (wins over `size`)}] (per map file type, bit depth and size), colorSpace?: sRGB (default for 8/16-bit files)|Linear Rec.709 (default for exr, hdr)|ACEScg|ACES2065-1 (colour maps are converted, data maps never are; 8/16-bit files clamp to 0-1; a chosen space is also recorded in the colour maps: an ICC profile in PNG, JPEG, TIFF and WebP, the chromaticities in EXR; TGA, BMP, HDR, JNG, PGM and PSD exports warn about missing metadata), reservedNames?: [file names or UDIM patterns] (from earlier commands of the same export, compared ignoring case), materialX?: bool (also write an OpenPBR .mtlx per texture set, reusing compatible OpenPBR maps and writing dedicated textures for the remaining inputs), usdAsset?: true|[export params, one object per texture set (not empty)] (also write <mesh>.usd, a binary USD file, next to the textures: the whole mesh, a UsdPreviewSurface material per texture set whose inputs read the files the export wrote with its output template (base color, roughness, metallic, normal, emissive, opacity, clear coat; packed maps read their own channels); a texture set outside the export has none; true takes this command's ts, options and reservedNames, a list gives each texture set's own `ts`, options and `reservedNames`, a file the texture export skipped is not read, the export window sends it with the last command; a failure is a warning), shaderParameters?: true|[texture set indexes] (also write <project>_shaders.json: the shader's model and settings and the texture sets using it; true lists this command's ts, the export window sends every set of the export with the last command; a failure is a warning)} → {files, warnings, materialUdimPatterns?}",
             always,
             export_textures
         ),
@@ -115,11 +115,20 @@ pub fn specs() -> Vec<CommandSpec> {
             export_mesh
         ),
         cmd!(
+            "export.settings",
+            "Save export settings",
+            [],
+            None,
+            "{settings?: object} — read or replace the project's export window settings without writing any files",
+            always,
+            export_settings
+        ),
+        cmd!(
             "export.plan",
             "List export outputs",
             [],
             None,
-            "{preset?: name or preset object, ts?, format?, bitDepth?, dithering?, size?, colorSpace?, maps?} → [{ts, map, file, tile: UV tile number or null, udimPattern: file pattern with <UDIM> or null, format, bitDepth, dithering, size (width), height, sourceSize, sourceHeight, warnings, layers: [{map, name}] (a PSD's maps, top first)}] (keeps the first file per case-insensitive name, warns about later duplicates, and rejects file and folder conflicts)",
+            "{preset?: name or preset object, ts?, tiles?: [UDIM numbers], format?, bitDepth?, dithering?, size?, colorSpace?, maps?} → [{ts, map, file, tile: UV tile number or null, udimPattern: file pattern with <UDIM> or null, format, bitDepth, dithering, size (width), height, sourceSize, sourceHeight, colorSpace, warnings, layers: [{map, name}] (a PSD's maps, top first)}] (keeps the first file per case-insensitive name, warns about later duplicates, and rejects file and folder conflicts)",
             always,
             plan
         ),
@@ -611,6 +620,16 @@ pub fn export_options(session: &Session, params: &Value, cmd: &str) -> Result<Ex
 
     let preset = preset.ok_or_else(|| bad(cmd, format!("unknown export preset {}", params.get("preset").unwrap_or(&Value::Null))))?;
     let mut options = ExportOptions::new(preset);
+    if let Some(tiles) = params.get("tiles") {
+        let tiles = tiles.as_array().ok_or_else(|| bad(cmd, "`tiles` must be a list of UV tile numbers"))?;
+        let number = |tile: &Value| {
+            tile.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n >= 1001)
+                .ok_or_else(|| bad(cmd, "each UV tile number must be an integer starting at 1001"))
+        };
+        options.tiles = Some(tiles.iter().map(number).collect::<Result<_>>()?);
+    }
     if let Some(f) = strp(params, "format") {
         options.format_override = Some(FileFormat::from_extension(f).ok_or_else(|| bad(cmd, format!("unknown format `{f}`")))?);
     }
@@ -723,6 +742,23 @@ fn preview(session: &mut Session, params: &Value) -> Result<Value> {
     })
 }
 
+fn export_settings(session: &mut Session, params: &Value) -> Result<Value> {
+    let Some(settings) = params.get("settings") else {
+        return Ok(session.doc.project.export_settings.clone().unwrap_or(Value::Null));
+    };
+    if !settings.is_object() {
+        return Err(bad("export.settings", "`settings` must be an object"));
+    }
+    if session.doc.project.export_settings.as_ref() == Some(settings) {
+        return Ok(Value::Null);
+    }
+
+    session.edit("Save export settings", |session| {
+        session.doc.project.export_settings = Some(settings.clone());
+        Ok(Value::Null)
+    })
+}
+
 fn plan(session: &mut Session, params: &Value) -> Result<Value> {
     use texturecraft_formats::export::{list_set_outputs, output_dimensions};
 
@@ -760,6 +796,9 @@ fn plan(session: &mut Session, params: &Value) -> Result<Value> {
                 "height": height,
                 "sourceSize": source.0,
                 "sourceHeight": source.1,
+                "colorSpace": output.maps().filter_map(|index| options.preset.maps.get(index))
+                    .map(|map| options.space_for_map(map, output.format, output.bit_depth).name())
+                    .collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "),
                 "warnings": output.warnings,
                 "layers": output.layers.iter().map(|layer| json!({ "map": layer.map, "name": layer.name })).collect::<Vec<_>>(),
             }));
@@ -1280,6 +1319,7 @@ fn material_map_options(options: &ExportOptions, project_normal: NormalFormat) -
     fallback.size = options.size;
     fallback.normal_format = Some(NormalFormat::OpenGl);
     fallback.atlas = options.atlas;
+    fallback.tiles.clone_from(&options.tiles);
     fallback.color_space = options.color_space;
     fallback.dither = options.dither;
     let mut reusable = BTreeMap::new();
