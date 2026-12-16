@@ -331,6 +331,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
+    let fov_before = settings.fov;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
     if let Some(picked) = environment {
@@ -396,8 +397,9 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    let saved_settings_changed = settings.fov != fov_before
+        || settings.ior_specular != ior_specular_before
+        || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {

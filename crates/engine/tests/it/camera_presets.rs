@@ -34,8 +34,8 @@ fn live_and_display_fov_changes_leave_the_selected_presets_working_lens_alone() 
     let selected = execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
     execute(&mut s, "camera.options", &json!({"fov": 30, "expectedSelection": selected["selectionToken"]})).unwrap();
 
-    execute(&mut s, "camera.set", &json!({"fov": 40})).unwrap();
-    assert_eq!(s.camera.fov, 40.0);
+    execute(&mut s, "camera.set", &json!({"fov": 45})).unwrap();
+    assert_eq!(s.camera.fov, 45.0);
     assert_eq!(s.doc.project.display.fov, default);
     assert_eq!(s.doc.project.cameras[0].edited_fov, Some(30.0));
 
@@ -47,6 +47,26 @@ fn live_and_display_fov_changes_leave_the_selected_presets_working_lens_alone() 
     assert_eq!(s.camera.fov, 60.0);
     execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
     assert_eq!(s.camera.fov, 30.0);
+}
+
+#[test]
+fn display_fov_marks_only_a_changed_project_default_for_saving() {
+    let mut s = session();
+    execute(&mut s, "camera.add", &json!({})).unwrap();
+    for selection in [json!({}), json!({"index": 0})] {
+        execute(&mut s, "camera.select", &selection).unwrap();
+        let next = json!({"fov": s.doc.project.display.fov + 5.0});
+        s.modified = false;
+        execute(&mut s, "display.set", &next).unwrap();
+        assert!(s.modified);
+
+        s.modified = false;
+        execute(&mut s, "camera.set", &json!({"fov": 30})).unwrap();
+        assert!(!s.modified);
+        execute(&mut s, "display.set", &next).unwrap();
+        assert!(!s.modified);
+        assert_eq!(s.camera.fov, s.doc.project.display.fov);
+    }
 }
 
 #[test]
