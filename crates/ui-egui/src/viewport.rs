@@ -780,10 +780,10 @@ fn mask_view_layer(app: &TextureCraftApp) -> Option<texturecraft_engine::core::L
 }
 
 /// Identify the destination independently of the view mode. A mask-only preview already
-/// names its layer, and the quick mask temporarily replaces the selected target.
+/// names its layer. Quick mask redirects brush strokes but leaves geometry edits on the layer.
 fn edit_label(app: &TextureCraftApp) -> Option<String> {
     let session = &app.session;
-    if app.ui.mode != crate::state::Mode::Painting || session.quick_mask.editing {
+    if app.ui.mode != crate::state::Mode::Painting {
         return None;
     }
 
@@ -793,6 +793,11 @@ fn edit_label(app: &TextureCraftApp) -> Option<String> {
         let layer = project.layers.get(&id)?;
         return Some(trf("Geometry mask: {layer}", &[("layer", &layer.name)]));
     }
+
+    if session.quick_mask.editing {
+        return None;
+    }
+
     let owner = match session.target {
         StackTarget::Mask => project.mask_owner(id),
         StackTarget::Effect(effect) if session.paints_mask() => project.effect(effect)?.0,

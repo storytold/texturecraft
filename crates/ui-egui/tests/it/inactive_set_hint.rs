@@ -16,6 +16,7 @@ fn sample_app() -> Harness<'static, TextureCraftApp> {
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(4);
     assert_eq!(harness.state().session.ts(), 0);
     assert_eq!(harness.state().session.tool.tool, Tool::Paint);
@@ -157,6 +158,32 @@ fn inherited_mask_labels_name_the_source_but_geometry_stays_on_the_instance() {
             for view in [view_2d_id(), view_3d_id()] {
                 assert!(label_in(&h, h.ctx.read_response(view).unwrap().rect, label).is_some(), "{target}: {label}");
             }
+        }
+    }
+}
+
+#[test]
+fn quick_mask_redirects_the_brush_but_geometry_stays_on_the_layer_in_both_views() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+    use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
+
+    let mut h = sample_app();
+    h.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Split;
+    let session = &mut h.state_mut().session;
+    execute(session, "layer.add.paint", &json!({"name":"Trim"})).unwrap();
+    execute(session, "mask.add.black", &json!({})).unwrap();
+    execute(session, "viewport.quickMask.edit", &json!({"editing":true})).unwrap();
+
+    for (command, geometry) in [("tool.geometryMask", true), ("tool.paint", false)] {
+        execute(&mut h.state_mut().session, command, &json!({})).unwrap();
+        h.run_steps(3);
+
+        assert!(h.state().session.quick_mask.editing);
+        for view in [view_2d_id(), view_3d_id()] {
+            let rect = h.ctx.read_response(view).unwrap().rect;
+            assert_eq!(label_in(&h, rect, "Geometry mask: Trim").is_some(), geometry);
+            assert!(label_in(&h, rect, "Mask: Trim").is_none());
         }
     }
 }
