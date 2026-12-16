@@ -32,10 +32,13 @@ impl Draw {
             }
         }
 
-        let opacity = modes.keys().map(|&channel| {
-            let weight = layer.blend(channel).filter(|b| b.mode != BlendMode::Disable).map_or(0.0, |b| b.opacity.clamp(0.0, 1.0));
-            (channel, weight)
-        }).collect();
+        let opacity = modes
+            .keys()
+            .map(|&channel| {
+                let weight = layer.blend(channel).filter(|b| b.mode != BlendMode::Disable).map_or(0.0, |b| b.opacity.clamp(0.0, 1.0));
+                (channel, weight)
+            })
+            .collect();
 
         Some(Self { id, children, masked, height_mask: layer.height_mask, opacity, hidden, mask: 1.0, weight: 1.0 })
     }

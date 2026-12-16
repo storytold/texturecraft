@@ -12,7 +12,13 @@ pub struct ClonePlan {
 
 impl ClonePlan {
     /// Check folder fan-out before building the composite source or allocating masks
-    pub fn new(project: &Project, ts: usize, target: LayerId, destination: LayerId, channels: impl Iterator<Item = Channel>) -> Result<Option<Self>, &'static str> {
+    pub fn new(
+        project: &Project,
+        ts: usize,
+        target: LayerId,
+        destination: LayerId,
+        channels: impl Iterator<Item = Channel>,
+    ) -> Result<Option<Self>, &'static str> {
         // Count visible instance expansion even in branches that never reach the selected paint
         const MAX_VISITS: usize = 4096;
         let Some(layer) = project.content_layer(target) else { return Ok(None) };
@@ -41,7 +47,15 @@ impl ClonePlan {
         Ok((!plan.rows.is_empty()).then_some(plan))
     }
 
-    fn visit(&mut self, project: &Project, rows: &[LayerId], source: LayerId, depth: usize, instanced: bool, remaining: &mut usize) -> Result<(), &'static str> {
+    fn visit(
+        &mut self,
+        project: &Project,
+        rows: &[LayerId],
+        source: LayerId,
+        depth: usize,
+        instanced: bool,
+        remaining: &mut usize,
+    ) -> Result<(), &'static str> {
         // Each candidate in the inverse replays these draws and their enclosing folders
         const MAX_STEPS: usize = 128;
         const TOO_COMPLEX: &str = "Too many linked rows for composite Clone. Hide some instances before cloning.";

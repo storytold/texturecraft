@@ -5,8 +5,8 @@ use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, LayerKind, Pro
 use texturecraft_geom::{UvGBuffer, glam::Vec3};
 use texturecraft_texel::{TILE, TileImage, from_u16};
 
-use super::{ClonePlan, Pickup, PickupSnapshot};
 use super::draw::Draw;
+use super::{ClonePlan, Pickup, PickupSnapshot};
 
 /// The frozen background under a composite clone, evaluated once per touched tile
 #[derive(Clone, Debug)]
@@ -126,8 +126,21 @@ impl CloneBase {
 
         let output = Composite::with_size(&channels, width, height);
         Some(Self {
-            snapshot, mask_project, modes, draws, masks, output, inner, loaded: BTreeSet::new(),
-            source, effect, effect_blends, content_project, content: BTreeMap::new(), height_adjusted, height: 0.0,
+            snapshot,
+            mask_project,
+            modes,
+            draws,
+            masks,
+            output,
+            inner,
+            loaded: BTreeSet::new(),
+            source,
+            effect,
+            effect_blends,
+            content_project,
+            content: BTreeMap::new(),
+            height_adjusted,
+            height: 0.0,
         })
     }
 
@@ -306,11 +319,14 @@ impl CloneBase {
             return detail(input, goal);
         }
 
-        std::array::from_fn(|i| match effect.mode {
-            BlendMode::LinearDodge => goal[i] - input[i],
-            BlendMode::Multiply if input[i].abs() > f32::EPSILON => goal[i] / input[i],
-            _ => goal[i],
-        }.clamp(min, 1.0))
+        std::array::from_fn(|i| {
+            match effect.mode {
+                BlendMode::LinearDodge => goal[i] - input[i],
+                BlendMode::Multiply if input[i].abs() > f32::EPSILON => goal[i] / input[i],
+                _ => goal[i],
+            }
+            .clamp(min, 1.0)
+        })
     }
 }
 

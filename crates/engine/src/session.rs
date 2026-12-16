@@ -928,7 +928,9 @@ impl Session {
                 return Err(EngineError::Other(format!("instance layer {} would draw itself", id.0)));
             }
 
-            if changed && self.stroke.as_ref().and_then(|stroke| stroke.canvas.pickup.as_ref()).is_some_and(|pickup| pickup.clone_blend_changed(&self.doc.project)) {
+            if changed
+                && self.stroke.as_ref().and_then(|stroke| stroke.canvas.pickup.as_ref()).is_some_and(|pickup| pickup.clone_blend_changed(&self.doc.project))
+            {
                 return Err(EngineError::Other("Finish the composite Clone stroke before changing its blend.".into()));
             }
 
