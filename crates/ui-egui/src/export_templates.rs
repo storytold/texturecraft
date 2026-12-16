@@ -876,15 +876,22 @@ pub fn load_library(app: &mut TextureCraftApp, storage: Option<&dyn eframe::Stor
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 const STORAGE_KEY: &str = "export_presets";
 
-/// Keep the user's templates in the app storage (the web has no library folder).
-pub fn save_library(app: &TextureCraftApp, storage: &mut dyn eframe::Storage) {
-    #[cfg(target_arch = "wasm32")]
-    eframe::set_value(storage, STORAGE_KEY, &app.session.export_presets.list);
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = (app, storage);
+/// Browser storage reports a refused write only in the log, so verify the templates before leaving.
+pub fn save_library(app: &TextureCraftApp, storage: &mut dyn eframe::Storage) -> bool {
+    #[cfg(any(target_arch = "wasm32", test))]
+    {
+        let presets = &app.session.export_presets.list;
+        eframe::set_value(storage, STORAGE_KEY, presets);
+        eframe::get_value::<Vec<ExportPreset>>(storage, STORAGE_KEY).as_ref() == Some(presets)
+    }
+    #[cfg(not(any(target_arch = "wasm32", test)))]
+    {
+        let _ = (app, storage);
+        true
+    }
 }
 
 /// The selected template's output maps in `column`, editable for user templates

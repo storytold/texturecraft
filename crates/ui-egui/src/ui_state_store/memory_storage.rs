@@ -3,6 +3,7 @@
 pub(crate) struct MemoryStorage {
     pub(crate) values: std::collections::HashMap<String, String>,
     pub(crate) rejected_key: Option<&'static str>,
+    pub(crate) quota: Option<usize>,
 }
 
 impl eframe::Storage for MemoryStorage {
@@ -11,9 +12,17 @@ impl eframe::Storage for MemoryStorage {
     }
 
     fn set_string(&mut self, key: &str, value: String) {
-        if self.rejected_key != Some(key) {
-            self.values.insert(key.to_owned(), value);
+        if self.rejected_key == Some(key) {
+            return;
         }
+        if let Some(limit) = self.quota {
+            let used: usize = self.values.iter().filter(|(other, _)| other.as_str() != key).map(|(_, text)| text.len()).sum();
+            if used + value.len() > limit {
+                return;
+            }
+        }
+
+        self.values.insert(key.to_owned(), value);
     }
 
     fn remove_string(&mut self, key: &str) {

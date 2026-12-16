@@ -42,8 +42,8 @@ pub struct UiStateStore {
     /// Fingerprint of the separate palette, including an explicit empty list after removal
     saved_swatches: Option<u64>,
     swatches_unreadable: bool,
-    /// Common prefix for merging additions by other tabs without guessing which colours were removed
-    browser_base: Vec<[f32; 3]>,
+    /// Common prefix for merging additions without guessing which colours were removed
+    palette_base: Vec<[f32; 3]>,
     warning: Option<String>,
     last_warning: Option<String>,
 }
@@ -54,25 +54,26 @@ impl UiStateStore {
         UiStateStore { file, ..Self::default() }
     }
 
-    /// The saved UI state, else the one an earlier build saved; a state not fully read is kept for the next save
-    pub fn load(&mut self, storage: Option<&dyn eframe::Storage>) -> Option<UiState> {
-        let mut ui = self.load_settings(storage);
-        let saved = match &self.file {
+    fn read_swatches(&self, storage: Option<&dyn eframe::Storage>) -> std::io::Result<Option<Vec<u8>>> {
+        match &self.file {
             Some(file) => match read_bytes(&file.with_extension("swatches.json")) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error),
             },
             None => Ok(storage.and_then(|storage| storage.get_string(SWATCHES_KEY)).map(String::into_bytes)),
-        };
+        }
+    }
+
+    /// The saved UI state, else the one an earlier build saved; a state not fully read is kept for the next save
+    pub fn load(&mut self, storage: Option<&dyn eframe::Storage>) -> Option<UiState> {
+        let mut ui = self.load_settings(storage);
 
         // Until the first save, keep the palette embedded by earlier versions
-        let parsed = match saved {
+        let parsed = match self.read_swatches(storage) {
             Ok(None) => {
-                if self.file.is_none()
-                    && let Some(ui) = &ui
-                {
-                    self.browser_base.clone_from(&ui.shared_swatches);
+                if let Some(ui) = &ui {
+                    self.palette_base.clone_from(&ui.shared_swatches);
                 }
                 return ui;
             }
@@ -81,9 +82,7 @@ impl UiStateStore {
         };
         if let Some((colors, fingerprint)) = parsed {
             self.saved_swatches = Some(fingerprint);
-            if self.file.is_none() {
-                self.browser_base.clone_from(&colors);
-            }
+            self.palette_base.clone_from(&colors);
             ui.get_or_insert_with(UiState::default).shared_swatches = colors;
         } else {
             self.swatches_unreadable = true;
@@ -143,17 +142,17 @@ impl UiStateStore {
         self.save_with_limit(ui, storage, MAX_FILE_BYTES, true);
     }
 
-    /// Return the embedded colours to protect if another tab made a conflicting edit.
+    /// Return the embedded colours to protect if another window made a conflicting edit.
     fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage, live: bool) -> Option<Vec<[f32; 3]>> {
         // A snapshot cannot show the caller merged colours to use as its next editing base
-        let added = local.strip_prefix(self.browser_base.as_slice()).filter(|_| live);
+        let added = local.strip_prefix(self.palette_base.as_slice()).filter(|_| live);
         if self.saved_swatches.is_some() && added.is_none_or(|colors| colors.is_empty()) {
             return None;
         }
 
-        let (mut latest, current) = match storage.get_string(SWATCHES_KEY) {
-            Some(text) if text.len() as u64 <= MAX_FILE_BYTES => {
-                let fingerprint = fingerprint(text.as_bytes());
+        let (mut latest, current) = match self.read_swatches(Some(storage)).ok()? {
+            Some(bytes) if bytes.len() as u64 <= MAX_FILE_BYTES => {
+                let fingerprint = fingerprint(&bytes);
                 if self.saved_swatches == Some(fingerprint) {
                     return None;
                 }
@@ -162,13 +161,19 @@ impl UiStateStore {
                     return Some(Vec::new());
                 }
 
-                (serde_json::from_str::<Vec<[f32; 3]>>(&text).ok()?, Some(fingerprint))
+                (serde_json::from_slice::<Vec<[f32; 3]>>(&bytes).ok()?, Some(fingerprint))
             }
             None if self.saved_swatches.is_none() => {
-                // A failed first write in another tab can leave the only copy in ui.json
-                let text = storage.get_string(STORAGE_KEY).filter(|text| text.len() as u64 <= MAX_FILE_BYTES)?;
-                let colors = decode_json_ui(text.as_bytes())?.shared_swatches;
-                if colors == self.browser_base {
+                // A failed first write in another window can leave the only copy in ui.json
+                let colors = match &self.file {
+                    Some(file) => read(file)?,
+                    None => {
+                        let text = storage.get_string(STORAGE_KEY).filter(|text| text.len() as u64 <= MAX_FILE_BYTES)?;
+                        decode_json_ui(text.as_bytes())?
+                    }
+                }
+                .shared_swatches;
+                if colors == self.palette_base {
                     return None;
                 }
 
@@ -176,9 +181,9 @@ impl UiStateStore {
             }
             _ => return None,
         };
-        if let Some(added) = added.filter(|colors| colors.is_empty() || latest.starts_with(&self.browser_base)) {
+        if let Some(added) = added.filter(|colors| colors.is_empty() || latest.starts_with(&self.palette_base)) {
             self.saved_swatches = current;
-            self.browser_base.clone_from(&latest);
+            self.palette_base.clone_from(&latest);
             latest.extend_from_slice(added);
             *local = latest;
         } else if current.is_none() {
@@ -199,10 +204,10 @@ impl UiStateStore {
             return;
         }
 
-        let protected = if self.file.is_none() && !self.swatches_unreadable { self.merge_additions(&mut ui.shared_swatches, storage, live) } else { None };
+        let protected = if self.swatches_unreadable { None } else { self.merge_additions(&mut ui.shared_swatches, storage, live) };
         let palette_saved = protected.is_none() && !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage, limit);
         let embedded = !palette_saved && self.saved_swatches.is_none();
-        let update_base = embedded && protected.is_none() && self.file.is_none();
+        let update_base = embedded && protected.is_none();
 
         // Keep only an untransferred palette in settings without cloning the live colours
         let replacement = if embedded { protected } else { Some(Vec::new()) };
@@ -247,7 +252,7 @@ impl UiStateStore {
         if saved {
             storage.remove_string(RON_STORAGE_KEY);
             if update_base {
-                self.browser_base.clone_from(&ui.shared_swatches);
+                self.palette_base.clone_from(&ui.shared_swatches);
             }
             if palette_saved {
                 self.warning = None;
@@ -259,10 +264,10 @@ impl UiStateStore {
     }
 
     fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage, limit: u64) -> bool {
-        if colors.is_empty() && self.saved_swatches.is_none() && self.browser_base.is_empty() {
+        if colors.is_empty() && self.saved_swatches.is_none() && self.palette_base.is_empty() {
             return true;
         }
-        if self.file.is_none() && self.saved_swatches.is_some() && self.browser_base == colors {
+        if self.saved_swatches.is_some() && self.palette_base == colors {
             return true;
         }
 
@@ -282,23 +287,29 @@ impl UiStateStore {
             return true;
         }
 
+        // Lock a stable sibling because atomic replacement changes the palette file itself
+        #[cfg(not(target_arch = "wasm32"))]
+        let _lock = match self.file.as_deref().map(lock_swatches).transpose() {
+            Ok(lock) => lock,
+            Err(_) => {
+                self.warn_swatches(crate::i18n::tr("Shared swatches could not be locked. Check write access. Saving will be retried."));
+                return false;
+            }
+        };
+        let current = self.read_swatches(Some(storage)).map(|bytes| bytes.map(|bytes| fingerprint(&bytes)));
+        if !current.is_ok_and(|fingerprint| fingerprint == self.saved_swatches) {
+            self.warn_swatches_changed();
+            return false;
+        }
+
         let saved = match &self.file {
             Some(file) => write_file(&file.with_extension("swatches.json"), json.as_bytes()),
-            None => {
-                let current = storage.get_string(SWATCHES_KEY).map(|text| fingerprint(text.as_bytes()));
-                if current != self.saved_swatches {
-                    self.warn_swatches_changed();
-                    return false;
-                }
-                write_storage(storage, SWATCHES_KEY, json)
-            }
+            None => write_storage(storage, SWATCHES_KEY, json),
         };
         if saved {
             self.saved_swatches = Some(next);
-            if self.file.is_none() {
-                self.browser_base.clear();
-                self.browser_base.extend_from_slice(colors);
-            }
+            self.palette_base.clear();
+            self.palette_base.extend_from_slice(colors);
         } else {
             self.warn_swatches(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. The palette will be retried."));
         }
@@ -321,9 +332,12 @@ impl UiStateStore {
     }
 
     fn warn_swatches_changed(&mut self) {
-        self.warn_swatches(crate::i18n::tr(
-            "Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading.",
-        ));
+        let warning = if self.file.is_some() {
+            crate::i18n::tr("Shared swatches changed in another window. The saved palette was not replaced. Copy your unsaved colours before restarting.")
+        } else {
+            crate::i18n::tr("Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading.")
+        };
+        self.warn_swatches(warning);
     }
 
     fn warn_at(&mut self, location: &str, detail: &str) {
@@ -439,6 +453,17 @@ pub(crate) fn fully_read(ui: &UiState) -> bool {
 /// The `n`th copy name of an unreadable state: `<stem>.unreadable.<extension>`, then `<stem>.unreadable-N.<extension>`
 fn unreadable_name(stem: &str, n: u32, extension: &str) -> String {
     if n == 1 { format!("{stem}.unreadable.{extension}") } else { format!("{stem}.unreadable-{n}.{extension}") }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lock_swatches(file: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(file.with_extension("swatches.lock"))?;
+    lock.try_lock().map_err(std::io::Error::from)?;
+    Ok(lock)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -799,6 +824,109 @@ pub(crate) mod tests {
             assert_eq!(backup, Some(original), "{file:?}");
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn desktop_windows_merge_palette_additions_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("ui.json");
+        let mut storage = MemoryStorage::default();
+        let mut first = UiStateStore::new(Some(file.clone()));
+        let mut a = UiState { shared_swatches: vec![[0.1; 3]], ..UiState::default() };
+        first.save_live(&mut a, &mut storage);
+        let mut second = UiStateStore::new(Some(file.clone()));
+        let mut b = second.load(None).unwrap();
+
+        a.shared_swatches.push([0.3; 3]);
+        b.shared_swatches.push([0.6; 3]);
+        first.save_live(&mut a, &mut storage);
+        second.save_live(&mut b, &mut storage);
+        second.save_live(&mut b, &mut storage);
+
+        let expected = [[0.1; 3], [0.3; 3], [0.6; 3]];
+        assert_eq!(UiStateStore::new(Some(file)).load(None).unwrap().shared_swatches, expected);
+        assert_eq!(b.shared_swatches, expected);
+        assert!(second.take_warning().is_none());
+    }
+
+    #[test]
+    fn desktop_palette_conflict_keeps_the_other_edit_and_saves_preferences() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("ui.json");
+        let mut storage = MemoryStorage::default();
+        let mut first = UiStateStore::new(Some(file.clone()));
+        let mut a = UiState { shared_swatches: vec![[0.1; 3]], ..UiState::default() };
+        first.save_live(&mut a, &mut storage);
+        let mut second = UiStateStore::new(Some(file.clone()));
+        let mut b = second.load(None).unwrap();
+
+        a.shared_swatches.push([0.3; 3]);
+        first.save_live(&mut a, &mut storage);
+        b.shared_swatches.clear();
+        b.hide_ui = !a.hide_ui;
+        second.save_live(&mut b, &mut storage);
+
+        let restored = UiStateStore::new(Some(file)).load(None).unwrap();
+        assert_eq!(restored.shared_swatches, a.shared_swatches);
+        assert_eq!(restored.hide_ui, b.hide_ui);
+        assert!(second.take_warning().unwrap().contains("another window"));
+    }
+
+    #[test]
+    fn browser_palette_growth_leaves_room_for_the_updated_export_templates() {
+        use eframe::App as _;
+        use texturecraft_engine::formats::ExportPreset;
+
+        let session = texturecraft_engine::sample_session(128, 16).unwrap();
+        let mut app = crate::TextureCraftApp::new(&eframe::CreationContext::_new_kittest(egui::Context::default()), session);
+        let mut storage = MemoryStorage::default();
+        app.session.export_presets.list = vec![ExportPreset { name: "Original".into(), maps: Vec::new() }];
+        app.ui.shared_swatches.push([0.1; 3]);
+        app.save(&mut storage);
+
+        // Either edit fits alone, but the quota cannot hold both together
+        let previous = storage.values.values().map(String::len).sum::<usize>();
+        let growth = serde_json::to_string(&app.ui.shared_swatches).unwrap().len();
+        storage.quota = Some(previous + growth);
+        app.session.export_presets.list[0].name.push_str(&"X".repeat(growth));
+        app.ui.shared_swatches.push([0.2; 3]);
+        app.save(&mut storage);
+
+        let templates = eframe::get_value::<Vec<ExportPreset>>(&storage, "export_presets").unwrap();
+        assert_eq!(templates, app.session.export_presets.list);
+        assert_eq!(UiStateStore::default().load(Some(&storage)).unwrap().shared_swatches, [[0.1; 3]]);
+        assert!(app.toasts.iter().any(|toast| toast.error && toast.text.contains(SWATCHES_KEY)));
+
+        storage.quota = None;
+        app.save(&mut storage);
+        assert_eq!(UiStateStore::default().load(Some(&storage)).unwrap().shared_swatches, app.ui.shared_swatches);
+    }
+
+    #[test]
+    fn a_refused_browser_template_edit_is_announced_and_retried() {
+        use eframe::App as _;
+        use texturecraft_engine::formats::ExportPreset;
+
+        let session = texturecraft_engine::sample_session(128, 16).unwrap();
+        let mut app = crate::TextureCraftApp::new(&eframe::CreationContext::_new_kittest(egui::Context::default()), session);
+        let mut storage = MemoryStorage::default();
+        app.session.export_presets.list = vec![ExportPreset { name: "Original".into(), maps: Vec::new() }];
+        app.save(&mut storage);
+
+        storage.rejected_key = Some("export_presets");
+        app.session.export_presets.list[0].name = "Edited".into();
+        app.save(&mut storage);
+        app.save(&mut storage);
+
+        let warnings = app.toasts.iter().filter(|toast| toast.error && toast.announce && toast.text.contains("Export templates"));
+        assert_eq!(warnings.count(), 1);
+        let previous = eframe::get_value::<Vec<ExportPreset>>(&storage, "export_presets").unwrap();
+        assert_eq!(previous[0].name, "Original");
+
+        storage.rejected_key = None;
+        app.save(&mut storage);
+        let templates = eframe::get_value::<Vec<ExportPreset>>(&storage, "export_presets").unwrap();
+        assert_eq!(templates, app.session.export_presets.list);
     }
 
     #[test]

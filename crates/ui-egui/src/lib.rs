@@ -1552,9 +1552,22 @@ impl eframe::App for TextureCraftApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
+        // Give edited templates first use of the shared browser quota before growing the palette
+        let templates_saved = export_templates::save_library(self, storage);
         self.ui_store.save_live(&mut self.ui, storage);
         self.report_ui_storage_warning();
-        export_templates::save_library(self, storage);
+
+        // Settings may have shrunk or dropped a legacy entry
+        if !templates_saved && !export_templates::save_library(self, storage) {
+            let warning = i18n::tr(
+                "Export templates could not be saved. Check browser storage permissions and free space before closing this tab. Saving will be retried.",
+            );
+            if !self.toasts.iter().any(|toast| toast.text == warning) {
+                self.session.log.warn("UI", warning);
+                self.toast_sticky(warning);
+                self.announce_latest_toast();
+            }
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

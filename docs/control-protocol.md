@@ -958,10 +958,13 @@ when moving or backing up the profile. Each file has its own 16 MiB limit. Once 
 separate palette exists, preferences can still be saved if a palette edit fails.
 If the first palette write fails, the app keeps the colours in settings until it can
 retry. If that combined copy is too large, the previous settings stay intact.
-In the browser, saving combines additions made in two tabs since
-they last shared a palette. If either tab removed colours, a stale save leaves the saved
-palette alone and warns you to copy your unsaved colours before reloading. Browser storage
-has no atomic compare-and-set, so avoid saving in both tabs at exactly the same time.
+Saving combines additions made in two desktop windows or browser tabs since they last
+shared a palette. If removals conflict, a stale save leaves the saved palette alone and
+warns you to copy your unsaved colours before restarting. Desktop writers lock
+`ui.swatches.lock` while checking and replacing the palette. Browser storage has no atomic
+compare-and-set, so avoid saving in both tabs at exactly the same time. In the browser,
+export templates save before the palette grows. A failed template save shows a warning
+and is retried on the next save.
 
 ## A fill's whole material
 
