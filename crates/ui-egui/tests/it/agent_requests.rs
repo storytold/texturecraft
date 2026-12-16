@@ -127,11 +127,12 @@ fn agent_reload_only_interrupts_a_camera_glide_when_it_reframes_the_mesh() {
     let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     h.state_mut().session = texturecraft_engine::Session::from_mesh_bytes("mesh.obj", mesh, 128, "scene").unwrap();
 
+    h.run_steps(3);
     for (method, params) in [("mesh.reimport", json!({})), ("mesh.reimportWithCameras", json!({"importCameras": true}))] {
         for failure in [true, false] {
             h.state_mut().run("camera.set", json!({"yaw": 70, "pitch": 30})).unwrap();
-            h.state_mut().run("camera.view.front", json!({})).unwrap();
-            h.run_steps(2);
+            // Issue the reload before the next frame, while the glide is still pending
+            h.state_mut().run("camera.view.back", json!({})).unwrap();
             let before = h.state().session.camera;
             let mut request = params.clone();
             if failure {
@@ -145,7 +146,7 @@ fn agent_reload_only_interrupts_a_camera_glide_when_it_reframes_the_mesh() {
             if failure {
                 assert_eq!(after, before);
                 assert_ne!(final_view, before);
-                assert!((final_view.eye() - final_view.target).normalize().z > 0.999);
+                assert!((final_view.eye() - final_view.target).normalize().z < -0.999);
             } else {
                 assert_ne!(after, before);
                 assert_eq!(final_view, after, "{method} resumed the previous glide");
