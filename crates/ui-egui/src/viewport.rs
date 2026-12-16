@@ -2308,8 +2308,13 @@ pub(crate) fn brush_cursor(
         BrushCursor::FullStamp => {
             let camera = &app.session.camera;
             let size = brush.world_stamp_radius(radius, camera, source, pen_pressure(ui));
-            let (normal, tangent) = brush.stamp_frame(normal, camera.forward(), None, false);
-            let tangent = map * (Quat::from_axis_angle(normal, brush.angle.to_radians()) * tangent);
+            let (normal, tangent) = if let Some(dab) = app.session.world_brush_cursor_dab() {
+                (dab.normal, dab.tangent)
+            } else {
+                let (normal, tangent) = brush.stamp_frame(normal, camera.forward(), None, false);
+                (normal, Quat::from_axis_angle(normal, brush.angle.to_radians()) * tangent)
+            };
+            let tangent = map * tangent;
             let bitangent = (map * normal).cross(tangent);
             brush_cursor::full_stamp(app, &painter, |x, y| to_screen(position + (tangent * x + bitangent * y) * size));
             return;
@@ -2737,7 +2742,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             BrushCursor::FullStamp => {
                 // The UV rasterizer uses the texture width for both axes of the stamp in texels
                 let up = view_map.to_screen(0.0, -radius * set_size.0 as f32 / set_size.1.max(1) as f32) - origin;
-                let (sin, cos) = brush.angle.to_radians().sin_cos();
+                let angle = app.session.uv_brush_cursor_angle().unwrap_or(brush.angle);
+                let (sin, cos) = angle.to_radians().sin_cos();
                 brush_cursor::full_stamp(app, &painter, |x, y| Some(cursor_center + across * (x * cos - y * sin) + up * (x * sin + y * cos)));
             }
             BrushCursor::Outline => brush_cursor_2d(&painter, cursor_center, across.length().max(BRUSH_CURSOR_MIN_RADIUS_POINTS), brush),

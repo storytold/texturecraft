@@ -9,7 +9,7 @@ use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelS
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
-use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
+use texturecraft_paint::{BrushSettings, EyeDepth, Stamp, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
 
 use crate::brush_dynamics::BrushDynamics;
@@ -530,6 +530,7 @@ pub(crate) struct ActiveStroke {
     /// None: the stroke edits the quick mask.
     pub target: Option<PaintTarget>,
     pub stroke: Stroke,
+    pub last_world_dab: Option<Stamp>,
     pub image_alpha: Option<Arc<texturecraft_compose::ImageRes>>,
     pub library_alpha: Option<Arc<texturecraft_paint::alphas::AlphaImage>>,
     pub canvas: StrokeCanvas,
