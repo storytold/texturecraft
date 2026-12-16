@@ -62,11 +62,7 @@ pub(crate) fn tile_under(map: UvViewMap, set: &TextureSet, grid: TileGrid, point
     let uv = map.to_uv(pointer);
     let (column, row) = (uv.x * grid.cols as f32, uv.y * grid.rows as f32);
     let (block_x, block_y) = (column.floor() as i32, row.floor() as i32);
-    let udim = udim_of(grid, block_x, block_y).filter(|udim| set.uv_tiles.contains(udim))?;
-
-    // A tile smaller than its block fills the block's top-left corner
-    let scale = set.tile_scale(udim);
-    (column - block_x as f32 <= scale && row - block_y as f32 <= scale).then_some(udim)
+    udim_of(grid, block_x, block_y).filter(|udim| set.uv_tiles.contains(udim))
 }
 
 /// Draws the grid lines, the axis lines and, with `numbers`, the tile numbers of `set` over the view
@@ -105,11 +101,9 @@ pub(crate) fn draw(ui: &egui::Ui, map: UvViewMap, set: &TextureSet, grid: TileGr
             let Some(udim) = udim_of(grid, block_x, block_y) else { continue };
             let painted = set.uv_tiles.contains(&udim);
 
-            // A tile smaller than its block fills the block's top-left corner
-            let scale = if painted { set.tile_scale(udim) } else { 1.0 };
-            let corner = map.to_screen(block_x as f32 / columns, (block_y as f32 + scale) / rows);
+            let corner = map.to_screen(block_x as f32 / columns, (block_y as f32 + 1.0) / rows);
             if view.contains(corner) {
-                let bounds = number_box(&painter, corner, set, udim, painted, block_on_screen * scale, text).intersect(painter.clip_rect());
+                let bounds = number_box(&painter, corner, set, udim, painted, block_on_screen, text).intersect(painter.clip_rect());
                 if bounds.is_positive() {
                     let notice = ui.interact(bounds, ui.scope_id().with(("uv_tile_number", udim)), egui::Sense::empty());
                     notice.widget_info(|| {
@@ -223,8 +217,9 @@ mod tests {
         set.tile_resolutions.insert(1002, 128);
         let labels = |scale| numbers_of(&drawn_set(&set, true, scale));
 
-        assert!(labels(0.6).iter().any(|(label, _)| label == "1002"));
-        assert!(labels(1.4).iter().any(|(label, _)| label == &tile_label(&set, 1002)));
+        // Each tile fills a grid square even when it stores fewer pixels
+        assert!(labels(0.3).iter().any(|(label, _)| label == "1002"));
+        assert!(labels(0.6).iter().any(|(label, _)| label == &tile_label(&set, 1002)));
     }
 
     #[test]
@@ -299,6 +294,10 @@ mod tests {
         assert_eq!(tile_under(map, &set, grid, pos2(150.0, 150.0)), Some(1011));
         assert_eq!(tile_under(map, &set, grid, pos2(250.0, 150.0)), None, "1012 is empty");
         assert_eq!(tile_under(map, &set, grid, pos2(20.0, 20.0)), None, "outside the atlas");
+        set.tile_resolutions.insert(1002, 64);
+        assert_eq!(tile_under(map, &set, grid, pos2(290.0, 290.0)), Some(1002));
+        set.tile_resolutions.insert(1002, 256);
+        assert_eq!(tile_under(map, &set, grid, pos2(190.0, 290.0)), Some(1001));
     }
 
     #[test]
