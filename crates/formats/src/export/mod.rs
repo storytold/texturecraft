@@ -66,12 +66,13 @@ pub(crate) const MAX_STEM: usize = 200;
 pub const MAX_PRESET_NAME: usize = 64;
 
 /// File name template variables with what they become (see [`list_outputs`]).
-pub const FILE_TOKENS: [(&str, &str); 6] = [
+pub const FILE_TOKENS: [(&str, &str); 7] = [
     ("$mesh", "Mesh file name"),
     ("$textureSet", "Texture set name"),
     ("$project", "Project name"),
     ("$channel", "Channel or map id"),
     ("$colorSpace", "Colour maps: sRGB, linear, ACEScg or ACES2065-1; data maps: linear"),
+    ("$uvTileName", "UV tile name or its number if unnamed"),
     ("$udim", "UV tile number (1001 for sets without UV tiles)"),
 ];
 
@@ -920,11 +921,12 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
             std::borrow::Cow::Borrowed(map.file.as_str())
         };
         let channel = channel_label(map);
-        let expand_stem = |udim: &str| {
+        let expand_stem = |udim: &str, tile_name: &str| {
             let expanded = expand_file_template(
                 &template,
                 &[
                     ("$udim", udim),
+                    ("$uvTileName", tile_name),
                     ("$project", &project_stem),
                     ("$mesh", &mesh_stem),
                     ("$textureSet", &set_stem),
@@ -936,10 +938,14 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
         };
 
         // A tiled raster's name with a placeholder for its tile, the same for every tile
-        let udim_template = (format != FileFormat::Psd && tiles[0].is_some()).then(|| expand_stem("UDIMTOKEN"));
+        // A named tile can change more than the UDIM digits, so a shared <UDIM> pattern would point at missing files
+        let uses_names = template.contains("$uvTileName") && set.tile_details.values().any(|details| !details.name.is_empty());
+        let udim_template = (format != FileFormat::Psd && tiles[0].is_some() && !uses_names).then(|| expand_stem("UDIMTOKEN", "UDIMTOKEN"));
         for (tile_index, &tile) in tiles.iter().enumerate() {
             let tile_number = tile.unwrap_or(1001).to_string();
-            let stem = expand_stem(&tile_number);
+            let name = tile.and_then(|tile| set.tile_details.get(&tile)).map(|details| details.name.as_str()).filter(|name| !name.is_empty());
+            let tile_name = name.unwrap_or(&tile_number).replace(['/', '\\'], "_");
+            let stem = expand_stem(&tile_number, &tile_name);
             let ext = format.extension();
             let mut warnings = Vec::new();
             if color_map

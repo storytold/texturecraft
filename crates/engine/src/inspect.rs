@@ -262,7 +262,15 @@ pub fn texture_set(session: &Session, index: usize) -> Value {
         .iter()
         .filter_map(|tile| {
             grid?.block(*tile).map(|(x, y)| {
-                json!({"udim": tile, "block": [x, y], "resolution": texture_set.tile_resolution(*tile), "bakeEnabled": !texture_set.bake_excluded_tiles.contains(tile)})
+                let mut info = json!({"udim": tile, "block": [x, y], "resolution": texture_set.tile_resolution(*tile), "bakeEnabled": !texture_set.bake_excluded_tiles.contains(tile)});
+                if let Some(details) = texture_set.tile_details.get(tile) {
+                    info["name"] = json!(details.name);
+                    info["description"] = json!(details.description);
+                }
+                if texture_set.tile_resolutions.contains_key(tile) {
+                    info["resolutionOverride"] = json!(true);
+                }
+                info
             })
         })
         .collect();

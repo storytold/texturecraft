@@ -32,6 +32,44 @@ fn tiled_app() -> Harness<'static, TextureCraftApp> {
 }
 
 #[test]
+fn tile_details_edit_and_cancel_on_the_selected_tile() {
+    let mut h = tiled_app();
+    let row = h.get_by_role_and_label(Role::ListItem, "UV tile 1001").rect();
+    crate::filter_support::click_at(&mut h, egui::pos2(row.left() + row.width() * 0.25, row.center().y));
+    h.run_steps(4);
+    let before = h.state().session.history_labels().len();
+    for (field, text, key) in [("Name", "Sleeve", egui::Key::Enter), ("Description", "Draft", egui::Key::Escape), ("Description", "Left arm", egui::Key::Enter)] {
+        h.get_by_role_and_label(Role::TextInput, field).click();
+        h.run_steps(2);
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+        h.key_press(key);
+        h.run_steps(3);
+    }
+    assert_eq!(h.state().session.history_labels().len(), before + 2);
+    assert!(h.query_by_role_and_label(Role::ListItem, "1001  Sleeve").is_some());
+    let set = h.state_mut().run("textureSet.inspect", serde_json::Value::Null).unwrap();
+    assert_eq!(set["tiles"][0]["description"], "Left arm");
+    assert!(set["tiles"][1].get("name").is_none());
+}
+
+#[test]
+fn tile_details_mark_and_clear_an_override_matching_the_set_size() {
+    let mut h = tiled_app();
+    h.state_mut().session.doc.project.texture_sets[0].tile_resolutions.insert(1002, 128);
+    h.run_steps(3);
+    let before = h.state().session.history_labels().len();
+    h.get_by_role_and_label(Role::ComboBox, "128*, Size of UV tile 1002").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ListBoxOption, "Remove resolution override").click();
+    h.run_steps(3);
+    assert!(h.state().session.doc.project.texture_sets[0].tile_resolutions.is_empty());
+    assert_eq!(h.state().session.history_labels().len(), before + 1);
+    h.state_mut().session.undo().unwrap();
+    assert_eq!(h.state().session.doc.project.texture_sets[0].tile_resolutions[&1002], 128);
+}
+
+#[test]
 fn the_tile_info_button_exists_only_in_uv_tile_projects_and_toggles_the_numbers() {
     let plain = app_with(texturecraft_engine::sample_session(256, 64).unwrap());
     assert!(plain.query_by_label(BUTTON).is_none(), "no UV tiles, no button");

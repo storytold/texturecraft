@@ -47,6 +47,43 @@ fn paint_red_at(s: &mut Session, p: Vec3) {
 }
 
 #[test]
+fn tile_details_survive_save_undo_and_template_export() {
+    let mut s = session();
+    let cmd = "textureSet.tile.details";
+    let params = json!({"tile": 1002, "name": " Arm/Left ", "description": "Outer sleeve"});
+    let before = s.history_labels().len();
+    for bad in [json!({"tile": 1003, "name": "X"}), json!({"tile": 1001, "name": 42}), json!({"tile": 1002, "name": "x".repeat(129)})] {
+        assert!(execute(&mut s, cmd, &bad).is_err());
+    }
+    execute(&mut s, cmd, &params).unwrap();
+    execute(&mut s, cmd, &params).unwrap();
+    assert_eq!(s.history_labels().len(), before + 1);
+    let mut reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    let tiles = &execute(&mut reopened, "textureSet.inspect", &Value::Null).unwrap()["tiles"];
+    assert_eq!(tiles[1]["name"], "Arm/Left");
+    assert_eq!(tiles[1]["description"], "Outer sleeve");
+    assert!(tiles[0].get("name").is_none());
+    s.undo().unwrap();
+    assert!(execute(&mut s, "textureSet.inspect", &Value::Null).unwrap()["tiles"][1].get("name").is_none());
+
+    let dir = tempfile::tempdir().unwrap();
+    let export = json!({"ts": 0, "dir": dir.path(), "preset": {"name": "Tiles", "maps": [
+        {"file": "Part_$uvTileName.$udim", "format": "Png", "bit_depth": 8, "channels": [["L", {"Channel": {"channel": "Roughness"}}]]}
+    ]}});
+    let plan = execute(&mut reopened, "export.plan", &export).unwrap();
+    assert_eq!(plan[0]["file"], "Part_1001.1001.png");
+    assert_eq!(plan[1]["file"], "Part_Arm_Left.1002.png");
+    assert!(plan.as_array().unwrap().iter().all(|entry| entry["udimPattern"].is_null()));
+    execute(&mut reopened, "file.exportTextures", &export).unwrap();
+    assert!(dir.path().join("Part_Arm_Left.1002.png").is_file());
+    let cleared = execute(&mut reopened, cmd, &json!({"tile": 1002, "name": ""})).unwrap();
+    assert_eq!(cleared["description"], "Outer sleeve");
+    execute(&mut reopened, "textureSet.uvTiles", &json!({"enabled": false})).unwrap();
+    execute(&mut reopened, "textureSet.uvTiles", &json!({"enabled": true})).unwrap();
+    assert!(execute(&mut reopened, "textureSet.inspect", &Value::Null).unwrap()["tiles"][1].get("description").is_none());
+}
+
+#[test]
 fn uv_tiles_are_detected_and_inspected() {
     let mut session = session();
     let set = execute(&mut session, "textureSet.inspect", &Value::Null).unwrap();

@@ -258,6 +258,18 @@ inherited tile resolutions appear only on hover or while their menu is open. Rem
 override hides the number and restores inheritance from the set, including when their current
 sizes happen to match.
 
+`textureSet.tile.details {ts?, tile, name?, description?}` edits the selected fields of one
+UV tile in a single undo step. Give a UDIM number and at least one string. Names allow 128
+characters and descriptions 4096. Empty strings clear a field. `textureSet.inspect` lists these
+fields on labeled tiles and `resolutionOverride: true` on tiles with their own size. Setting
+`textureSet.tile.resolution` to the set size removes an override even when the sizes match.
+Removing a tile from a set removes its labels. Older builds can discard labels on save.
+
+The export template token `$uvTileName` expands to the tile name or its number if unnamed
+(1001 for an atlas or untiled set). Slashes in names stay inside a single path component.
+The usual UDIM suffix still applies. Templates using different names per tile have no common
+`<UDIM>` file pattern.
+
 `textureSet.resolution` returns `{ts, resolution, height}`. Paint with a complete stroke history
 is redrawn at the new size on texture sets without a UV tile layout. Other paint is resampled.
 

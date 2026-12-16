@@ -14,6 +14,8 @@ pub(crate) struct ListState {
     pub(crate) folded: BTreeSet<usize>,
     /// Set and UDIM of the selected UV tile row
     pub(crate) tile: Option<(usize, u32)>,
+    /// Field id, original value and uncommitted text, discarded if the project changes
+    pub(crate) tile_edit: Option<(egui::Id, String, String)>,
     /// The last pass that drew the list with the pointer over it
     pub(crate) hovered: Option<u64>,
     /// F2 or the menu key came while the pointer was over the list: the selected row takes it in this pass

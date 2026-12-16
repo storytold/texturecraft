@@ -135,6 +135,9 @@ pub struct TextureSet {
     /// than the atlas block fills the block's top-left corner (see [`TextureSet::to_atlas`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tile_resolutions: BTreeMap<u32, u32>,
+    /// Names and descriptions of UV tiles, keyed by UDIM
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tile_details: BTreeMap<u32, crate::TileDetails>,
 }
 
 /// Smallest and largest texture set (and UV tile) resolutions.
@@ -234,6 +237,7 @@ impl TextureSet {
             uv_tiles: Vec::new(),
             bake_excluded_tiles: BTreeSet::new(),
             tile_resolutions: BTreeMap::new(),
+            tile_details: BTreeMap::new(),
         }
     }
 
@@ -957,6 +961,12 @@ impl Project {
 
         if let Some(t) = self.texture_sets.iter().find(|t| !t.uv_tiles.is_empty() && (t.tile_grid().is_none() || !t.uv_tiles.is_sorted_by(|a, b| a < b))) {
             return Err(CoreError::Invalid(format!("texture set \"{}\" has invalid UV tiles {:?}", t.name, t.uv_tiles)));
+        }
+
+        for set in &self.texture_sets {
+            if set.tile_details.iter().any(|(tile, details)| set.uv_tiles.binary_search(tile).is_err() || !details.valid()) {
+                return Err(CoreError::Invalid(format!("invalid UV tile details in texture set {}", set.name)));
+            }
         }
 
         let bad_tile_res = |t: &TextureSet| {

@@ -5,6 +5,8 @@ use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::core::project::{MAX_RESOLUTION, MIN_RESOLUTION};
 
+use texturecraft_engine::core::{TextureSet, TileDetails};
+
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
 use crate::layer_toolbar::{AddItem, ItemIcon, MENU_PADDING, MenuIcon, Pick, menu_button, menu_frame, menu_row, menu_width};
@@ -99,34 +101,39 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 width: set.resolution,
                 height: set.height(),
                 visible: set.visible,
-                tiles: set.uv_tiles.iter().map(|tile| (*tile, set.tile_resolution(*tile))).collect(),
+                tiles: set.uv_tiles.clone(),
             })
         })
         .collect();
 
     // A picked UV tile only stays picked while its set is the active one
     let active = app.session.ts();
-    if state.tile.is_some_and(|(set, tile)| set != active || !rows.get(set).is_some_and(|row| row.tiles.iter().any(|(udim, _)| *udim == tile))) {
+    if state.tile.is_some_and(|(set, tile)| set != active || !rows.get(set).is_some_and(|row| row.tiles.contains(&tile))) {
         state.tile = None;
     }
 
+    let selected_tile = state.tile;
     toolbar(app, ui, &mut state, &rows, active, &tokens);
     egui::ScrollArea::vertical().id_salt("ts_scroll").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, ROW_GAP);
         for (index, row) in rows.iter().enumerate() {
             let action = set_row(app, ui, &mut state, index, row, index == active, &tokens);
             if !row.tiles.is_empty() && !state.folded.contains(&index) {
-                for (udim, resolution) in &row.tiles {
-                    let selected = state.tile == Some((index, *udim));
-                    match tile_row(ui, index, *udim, *resolution, row.width, selected, &tokens) {
+                for &udim in &row.tiles {
+                    let selected = selected_tile == Some((index, udim));
+                    let set = &app.session.doc.project.texture_sets[index];
+                    match tile_row(ui, index, udim, set, selected, &tokens) {
                         Some(TileAction::Select) => {
                             app.run("textureSet.select", json!({"ts": index}));
-                            state.tile = Some((index, *udim));
+                            state.tile = Some((index, udim));
                         }
                         Some(TileAction::Resize(size)) => {
                             app.run("textureSet.tile.resolution", json!({"ts": index, "tile": udim, "resolution": size}));
                         }
                         None => {}
+                    }
+                    if selected {
+                        tile_fields(app, ui, &mut state, index, udim);
                     }
                 }
             }
@@ -160,6 +167,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     });
     state.hovered = ui.ui_contains_pointer().then(|| ui.ctx().cumulative_pass_nr());
+    if state.tile != selected_tile || state.folded.contains(&active) {
+        state.tile_edit = None;
+    }
     state.store(ui.ctx());
 }
 
@@ -410,9 +420,14 @@ fn context_menu(ui: &Ui, response: &Response, row: &SetRow, menu_key: bool, toke
 }
 
 /// A UV tile under its set: a branch from the set's fold caret, its UDIM and its own size dropdown
-fn tile_row(ui: &mut Ui, set: usize, udim: u32, resolution: u32, set_width: u32, selected: bool, tokens: &Tokens) -> Option<TileAction> {
+fn tile_row(ui: &mut Ui, set: usize, udim: u32, texture_set: &TextureSet, selected: bool, tokens: &Tokens) -> Option<TileAction> {
+    let resolution = texture_set.tile_resolution(udim);
+    let overridden = texture_set.tile_resolutions.contains_key(&udim);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), TILE_ROW_HEIGHT), Sense::click());
-    let label = trf("UV tile {udim}", &[("udim", &udim)]);
+    let mut label = trf("UV tile {udim}", &[("udim", &udim)]);
+    if let Some(details) = texture_set.tile_details.get(&udim).filter(|details| !details.name.is_empty()) {
+        label = format!("{udim}  {}", details.name);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &label));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(selected));
     let face = rect.with_min_x(rect.left() + TILE_INDENT - ROW_INSET);
@@ -430,22 +445,58 @@ fn tile_row(ui: &mut Ui, set: usize, udim: u32, resolution: u32, set_width: u32,
     painter.hline(branch_x..=branch_x + TILE_BRANCH, rect.center().y, Stroke::new(1.0, tokens.separator));
     let color = if selected { tokens.text_strong } else { tokens.text };
     let font = if selected { semibold(NAME_SIZE) } else { FontId::proportional(NAME_SIZE) };
-    painter.text(pos2(rect.left() + TILE_INDENT, rect.center().y), Align2::LEFT_CENTER, &label, font, color);
 
     // An overridden tile shows its size in full text colour, one that follows the set dims it
     let mut picked = None;
-    let text = resolution.to_string();
+    let text = if overridden { format!("{resolution}*") } else { resolution.to_string() };
     let name = trf("Size of UV tile {udim}", &[("udim", &udim)]);
     let size_right = rect.right() - ROW_INSET - shader_column_width(ui, rect.width());
-    let dim = resolution == set_width;
-    row_dropdown(ui, ("ts_tile_size", set, udim), pos2(size_right, rect.center().y), (&text, &name), dim, tokens, |ui| {
-        picked = size_list(ui, resolution);
+    let dropdown = row_dropdown(ui, ("ts_tile_size", set, udim), pos2(size_right, rect.center().y), (&text, &name), !overridden, tokens, |ui| {
+        if overridden && option_row(ui, tr("Remove resolution override"), false).clicked() {
+            picked = Some(texture_set.resolution);
+        } else {
+            picked = size_list(ui, resolution);
+        }
     });
+    let x = rect.left() + TILE_INDENT;
+    let mut job = egui::text::LayoutJob::simple_singleline(label, font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((dropdown.left() - DROPDOWN_GAP - x).max(0.0));
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y * 0.5), galley, color);
     if let Some(size) = picked {
         return Some(TileAction::Resize(size));
     }
 
     (response.clicked() || response.secondary_clicked()).then_some(TileAction::Select)
+}
+
+/// A selected tile edits one field at a time. A draft belongs to this project, set, tile and original value
+fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, set: usize, tile: u32) {
+    let details = app.session.doc.project.texture_sets[set].tile_details.get(&tile).cloned().unwrap_or_default();
+    for (field, label, original, limit) in [
+        ("name", tr("Name"), details.name, TileDetails::NAME_LIMIT),
+        ("description", tr("Description"), details.description, TileDetails::DESCRIPTION_LIMIT),
+    ] {
+        let id = ui.make_persistent_id((app.session.project_id, app.session.mesh_id, set, tile, field));
+        let draft = state.tile_edit.as_ref().filter(|(owner, before, _)| *owner == id && before == &original);
+        let mut text = draft.map_or_else(|| original.clone(), |(_, _, text)| text.clone());
+        let response = ui.horizontal(|ui| {
+            ui.add_space(TILE_INDENT);
+            let name = ui.label(label);
+            ui.add(egui::TextEdit::singleline(&mut text).id(id).char_limit(limit).desired_width(ui.available_width())).labelled_by(name.id)
+        }).inner;
+        if response.lost_focus() {
+            let escaped = ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })));
+            if !escaped && text != original {
+                app.run("textureSet.tile.details", json!({"ts": set, "tile": tile, (field): text}));
+            }
+            if state.tile_edit.as_ref().is_some_and(|(owner, ..)| *owner == id) {
+                state.tile_edit = None;
+            }
+        } else if response.has_focus() && response.changed() {
+            state.tile_edit = Some((id, original, text));
+        }
+    }
 }
 
 /// The shader dropdown's width on set rows, so tile sizes line up under set sizes

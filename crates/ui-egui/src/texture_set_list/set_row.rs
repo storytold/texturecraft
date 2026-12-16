@@ -7,6 +7,6 @@ pub(crate) struct SetRow {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) visible: bool,
-    /// UDIM and resolution of each UV tile, in UDIM order
-    pub(crate) tiles: Vec<(u32, u32)>,
+    /// UDIM numbers in ascending order
+    pub(crate) tiles: Vec<u32>,
 }
