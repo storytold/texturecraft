@@ -1323,11 +1323,17 @@ impl Session {
         Ok(())
     }
 
-    /// Material picker: copy the material under the cursor into the tool's paint values
-    pub fn color_pick(&mut self, screen: Vec2, viewport: Vec2) -> Result<BTreeMap<Channel, [f32; 3]>> {
+    /// Copy the material under the cursor into the brush without switching tools.
+    pub(crate) fn sample_material_into_brush(&mut self, screen: Vec2, viewport: Vec2) -> Result<BTreeMap<Channel, [f32; 3]>> {
         let picked = self.color_at(screen, viewport)?;
         self.tool.values.extend(&picked);
         self.tool.material = None;
+        Ok(picked)
+    }
+
+    /// A successful one-shot pick returns to the previous tool.
+    pub fn color_pick(&mut self, screen: Vec2, viewport: Vec2) -> Result<BTreeMap<Channel, [f32; 3]>> {
+        let picked = self.sample_material_into_brush(screen, viewport)?;
         if self.tool.tool == Tool::ColorPicker {
             let previous = self.tool.picker_return.filter(|tool| *tool != Tool::ColorPicker).unwrap_or_default();
             crate::tool_cmds::set_tool(self, previous)?;

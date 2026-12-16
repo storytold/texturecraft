@@ -697,12 +697,35 @@ fn brush_controls_pick_returns_only_after_a_hit() {
         execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
         assert!(execute(&mut s, "tool.click", &json!({"x": 0, "y": 0})).is_err());
         assert_eq!(s.tool.tool, Tool::ColorPicker);
-        execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
-        let picked = execute(&mut s, "tool.click", &json!({"x": 200, "y": 200})).unwrap();
+        let armed = execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+        let picked = execute(&mut s, "tool.click", &json!({"x": 200, "y": 200, "expectedPickerActivation": armed["pickerActivation"]})).unwrap();
         assert!(picked["baseColor"].is_array());
         assert_eq!(s.tool.tool, previous);
         assert!(!s.stroke_active());
     }
+}
+
+#[test]
+fn brush_controls_repeated_unguarded_picks_keep_sampling_without_painting() {
+    let mut s = session();
+    paint_red(&mut s, 12.0);
+    let before = s.history_labels();
+    let armed = execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    let click = json!({"x": 200, "y": 200});
+
+    let first = execute(&mut s, "tool.click", &click).unwrap();
+    let retry = execute(&mut s, "tool.click", &click).unwrap();
+
+    assert!(first["baseColor"].is_array());
+    assert_eq!(retry, first);
+    assert_eq!(s.tool.values[&Channel::BaseColor], color_at(&s, 200.0, 200.0));
+    assert_eq!(s.history_labels(), before);
+    assert!(s.doc.pixels.layers.is_empty());
+    assert_eq!(execute(&mut s, "tool.state", &Value::Null).unwrap()["pickerActivation"], armed["pickerActivation"]);
+
+    let guarded = json!({"x": 200, "y": 200, "expectedPickerActivation": armed["pickerActivation"]});
+    assert_eq!(execute(&mut s, "tool.click", &guarded).unwrap(), first);
+    assert_eq!(s.tool.tool, texturecraft_engine::Tool::Paint);
 }
 
 #[test]

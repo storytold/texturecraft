@@ -128,7 +128,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool click",
             [],
             None,
-            "{x, y, viewport?: [w,h], expectedTool?: tool id, expectedPickerActivation?: string} — polygon fill / material picker / single dab. All forms check the supplied guards before dispatch. Reuse the pickerActivation returned by tool.colorPicker for retries. Polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
+            "{x, y, viewport?: [w,h], expectedTool?: tool id, expectedPickerActivation?: string} — polygon fill / material picker / single dab. All forms check the supplied guards before dispatch. Unguarded picks keep the picker active. With either guard a hit restores the previous tool. Reuse the pickerActivation returned by tool.colorPicker for retries. Polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
             always,
             click
         ),
@@ -658,8 +658,9 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn click(session: &mut Session, params: &Value) -> Result<Value> {
-    // A successful material pick restores the previous tool before a retry can arrive
-    if let Some(expected) = params.get("expectedTool") {
+    let expected_tool = params.get("expectedTool");
+    let expected_activation = params.get("expectedPickerActivation");
+    if let Some(expected) = expected_tool {
         let tool = expected.as_str().and_then(Tool::parse).ok_or_else(|| bad("tool.click", "`expectedTool` must name a tool"))?;
         if tool != session.tool.tool {
             return Err(bad("tool.click", format!("expected {}, but {} is active", tool.id(), session.tool.tool.id())));
@@ -667,7 +668,7 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     // A delayed click must not finish a later pick, even if the same tool is active again
-    if let Some(expected) = params.get("expectedPickerActivation") {
+    if let Some(expected) = expected_activation {
         let activation = expected.as_str().ok_or_else(|| bad("tool.click", "`expectedPickerActivation` must be a string"))?;
         if session.tool.tool != Tool::ColorPicker || session.tool.picker_activation.as_deref() != Some(activation) {
             return Err(bad("tool.click", "the requested material picker activation is no longer active"));
@@ -688,7 +689,12 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
     let out = match session.tool.tool {
         Tool::PolygonFill => json!({ "triangles": session.polygon_fill(point, viewport)? }),
         Tool::ColorPicker => {
-            let picked = session.color_pick(point, viewport)?;
+            // Legacy clients repeat unguarded picks and would otherwise paint on retry
+            let picked = if expected_tool.is_some() || expected_activation.is_some() {
+                session.color_pick(point, viewport)?
+            } else {
+                session.sample_material_into_brush(point, viewport)?
+            };
             json!(picked.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>())
         }
         Tool::GeometryMask => crate::instance_cmds::toggle_part_at(session, point, viewport)?,

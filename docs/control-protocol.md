@@ -179,7 +179,7 @@ For a colour selection, `effect.set` accepts only linear `[r, g, b]` arrays in i
 `tool.clone.relative` keeps a source offset across strokes. `tool.clone.absolute` starts each
 stroke at the selected source. See the [platform shortcuts](keyboard-shortcuts.md).
 
-For each material sample, select `tool.colorPicker` or `tool.select {"tool":"colorPicker"}`.
+For a one-shot material sample, select `tool.colorPicker` or `tool.select {"tool":"colorPicker"}`.
 Keep the returned `pickerActivation` string. For example, if it is `"42"`, send `tool.click`
 with `{"x":200,"y":200,"expectedTool":"colorPicker","expectedPickerActivation":"42"}`.
 Retry with the original string. A miss leaves it active. A hit restores the previous tool.
@@ -190,10 +190,15 @@ While the material picker is active, `tool.stroke` and `tool.strokeUv` reject th
 and leave the picker armed. Sample with the guarded `tool.click` above. A stroke sent
 after the picker closes uses the restored tool, so never retry a stroke to sample material.
 
-All forms of `tool.click` check both optional guards before dispatch. `expectedTool` alone
-checks the tool and can still sample during a later activation. Without guards a retry can
-paint or fill. Check that `command.list` advertises both guards for `tool.click` and the
-picker returned a string before relying on them. Older versions can ignore unknown fields.
+All forms of `tool.click` check the supplied guards before dispatch. Either guard makes a
+successful material pick return to the previous tool. Only `expectedPickerActivation` ties
+the request to a specific selection. Check that `command.list` advertises both guards for
+`tool.click` and the picker returned a string before relying on them. Older versions can
+ignore unknown fields.
+
+For compatibility, a `tool.click` with neither guard samples material and leaves the picker
+active for repeated picks. An unguarded click always uses the current tool, so it can still
+paint or fill if another action switched tools between requests.
 
 `tool.cloneSource {uv: [u, v]}` (or `{x, y}` for a point on the mesh, or `{clear: true}`) sets the
 Clone tool's source. The source belongs to the active texture set: selecting another texture set
