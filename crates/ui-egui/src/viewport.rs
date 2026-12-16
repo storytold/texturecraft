@@ -752,11 +752,9 @@ pub(crate) fn view_mode_picker(app: &mut TextureCraftApp, child: &mut Ui, id_sal
     crate::view_mode_picker::show(app, child, id_salt, width);
 }
 
-/// Height above a view's bottom edge of the "Mask" label, clear of the axis gizmo
-const MASK_BADGE_RAISE: f32 = 70.0;
-
-/// Left inset of the "Mask" label
-const MASK_BADGE_INSET: f32 = 14.0;
+/// Leave the lower-left corner free for the world axes and their letters.
+const SCENE_AXIS_SPACE: f32 = 70.0;
+const VIEW_LABEL_PADDING: f32 = 2.0;
 
 /// Text size of the "Mask" label
 const MASK_BADGE_TEXT_SIZE: f32 = 15.0;
@@ -772,21 +770,6 @@ fn mask_view_layer(app: &TextureCraftApp) -> Option<texturecraft_engine::core::L
         ViewMode::Mask(layer) if !quick_mask_shown(app) => Some(layer),
         _ => None,
     }
-}
-
-/// The label that says a view shows one layer's mask alone and how to leave it
-fn mask_view_badge(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
-    let Some(layer) = mask_view_layer(app) else { return };
-    let tk = Tokens::get(ui.ctx());
-    let name = app.session.doc.project.layers.get(&layer).map(|layer| layer.name.as_str()).unwrap_or_default();
-    let text = trf("MASK: {layer}", &[("layer", &name)]);
-    ui.painter_at(rect).text(
-        pos2(rect.left() + MASK_BADGE_INSET, rect.bottom() - MASK_BADGE_RAISE),
-        egui::Align2::LEFT_BOTTOM,
-        text,
-        egui::FontId::proportional(MASK_BADGE_TEXT_SIZE),
-        tk.viewport_accent,
-    );
 }
 
 /// Identify the destination independently of the view mode. A mask-only preview already
@@ -815,7 +798,7 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
     if uv {
         area.max.x = response.rect.right() - 2.0 * UV_GIZMO_INSET;
     } else if app.ui.prefs.show_world_axes {
-        area.min.x = response.rect.left() + MASK_BADGE_RAISE;
+        area.min.x = response.rect.left() + SCENE_AXIS_SPACE;
     }
     if !area.is_positive() {
         return;
@@ -824,18 +807,35 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
     let tokens = Tokens::get(ui.ctx());
     let painter = ui.painter_at(area);
     let edit = edit_label(app);
+    let preview = mask_view_layer(app).and_then(|id| app.session.doc.project.layers.get(&id)).map(|layer| trf("MASK: {layer}", &[("layer", &layer.name)]));
     let mut bottom = area.bottom();
-    for (id, label, color) in [("target", edit.as_deref(), tokens.viewport_accent), ("set", set, tokens.viewport_text)] {
+    let announce_target = !uv || app.ui.layout == ViewLayout::Only2D;
+    for (id, label, size, announce) in [
+        ("target", edit.as_deref(), SET_NAME_TEXT_SIZE, announce_target),
+        ("set", set, SET_NAME_TEXT_SIZE, true),
+        ("preview", preview.as_deref(), MASK_BADGE_TEXT_SIZE, announce_target),
+    ] {
         let Some(label) = label else { continue };
-        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(SET_NAME_TEXT_SIZE), color);
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(size), tokens.text);
         job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
         let galley = painter.layout_job(job);
         let at = pos2(area.left(), bottom - galley.size().y);
         let bounds = Rect::from_min_size(at, galley.size());
-        painter.galley(at, galley, color);
+        ui.painter_at(response.rect).rect_filled(bounds.expand(VIEW_LABEL_PADDING), VIEW_LABEL_PADDING, tokens.panel);
+        painter.galley(at, galley, tokens.text);
         let notice = ui.interact(bounds, response.id.with(id), Sense::empty());
         notice.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
-        bottom = at.y - ui.spacing().item_spacing.y;
+        if announce {
+            ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+        bottom = at.y - ui.spacing().item_spacing.y - VIEW_LABEL_PADDING * 2.0;
+    }
+
+    // Wrap the path hint above the labels and clear of either axis gizmo.
+    if app.session.tool.tool == Tool::Path && tool_acts(app) {
+        let hint = tr("Path: click adds a point, click the curve inserts one, drag moves it, Enter applies, Esc cancels");
+        let hint = painter.layout(hint.to_string(), egui::FontId::proportional(PATH_HINT_FONT_SIZE), tokens.viewport_text, area.width());
+        painter.galley(pos2(area.left(), bottom - hint.size().y), hint, tokens.viewport_text);
     }
 }
 
@@ -1424,7 +1424,6 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
     solo_notice(app, ui, rect);
     view_header(app, ui, rect, "v3d");
-    mask_view_badge(app, ui, rect);
     if app.ui.prefs.show_world_axes {
         axis_gizmo(ui, rect, app, None);
     }
@@ -1509,17 +1508,13 @@ const PATH_CURSOR_SIZE: f32 = 18.0;
 /// A path's line and the dark outline under it (points)
 const PATH_LINE_WIDTH: f32 = 1.4;
 const PATH_OUTLINE_WIDTH: f32 = 3.0;
-/// Where the view hint sits from the view's bottom left corner, and its text size (points)
-const PATH_HINT_OFFSET: egui::Vec2 = vec2(56.0, -12.0);
+/// Text size of the path hint, in points
 const PATH_HINT_FONT_SIZE: f32 = 12.0;
 /// The pen pointer's drop shadow, and the space before its insert plus (points)
 const PATH_CURSOR_SHADOW_OFFSET: egui::Vec2 = vec2(1.0, 1.0);
 const PATH_CURSOR_PLUS_GAP: f32 = 1.0;
 /// The insert plus beside the pen pointer, relative to the pen's size
 const PATH_CURSOR_PLUS_SCALE: f32 = 0.6;
-/// Space kept right of the view hint, and its narrowest wrap width (points)
-const PATH_HINT_MARGIN: f32 = 8.0;
-const PATH_HINT_MIN_WIDTH: f32 = 80.0;
 /// How much a control point marker grows under the pointer, and when selected (points)
 const PATH_POINT_HOVER_GROWTH: f32 = 1.5;
 const PATH_POINT_SELECTED_GROWTH: f32 = 0.5;
@@ -1775,14 +1770,6 @@ fn draw_path_curve(painter: &egui::Painter, curve: &ScreenCurve, color: Color32)
 fn path_overlay(app: &TextureCraftApp, ui: &Ui, rect: Rect, resp: &egui::Response, uv: bool, show: impl Fn(&TextureCraftApp, Vec3) -> Option<Pos2>) {
     let tk = Tokens::get(ui.ctx());
     let painter = ui.painter_at(rect);
-    let hint = tr("Path: click adds a point, click the curve inserts one, drag moves it, Enter applies, Esc cancels");
-
-    // Wrapped to the view: the hint is longer than a narrow split view
-    let at = rect.left_bottom() + PATH_HINT_OFFSET;
-    let wrap = (rect.right() - at.x - PATH_HINT_MARGIN).max(PATH_HINT_MIN_WIDTH);
-    let hint = painter.layout(hint.to_string(), egui::FontId::proportional(PATH_HINT_FONT_SIZE), tk.viewport_text, wrap);
-    painter.galley(at - vec2(0.0, hint.size().y), hint, tk.viewport_text);
-
     let hover = resp.hover_pos();
     let hit = hover.map(|at| (at, path_hit(app, ui, (rect, uv), at, &show)));
     for (eid, i, other) in other_paths(app).iter().filter(|(_, _, other)| other.uv == uv) {
@@ -2755,7 +2742,6 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     brush_readout(app, ui, &response, adjusting);
     solo_notice(app, ui, rect);
     view_header(app, ui, rect, "v2d");
-    mask_view_badge(app, ui, rect);
     axis_gizmo(ui, rect, app, Some(app.ui.uv_rotation));
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Uv);
     let label = hover_label(&app.session, app.ui.uv_tile_info, view_map, response.hover_pos());

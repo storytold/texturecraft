@@ -108,7 +108,7 @@ pub(crate) fn draw(painter: &Painter, map: UvViewMap, set: &TextureSet, grid: Ti
             let scale = if painted { set.tile_scale(udim) } else { 1.0 };
             let corner = map.to_screen(block_x as f32 / columns, (block_y as f32 + scale) / rows);
             if view.contains(corner) {
-                number_box(painter, corner, tile_label(set, udim), painted, text);
+                number_box(painter, corner, set, udim, painted, block_on_screen, text);
             }
         }
     }
@@ -123,9 +123,14 @@ pub(crate) fn tile_label(set: &TextureSet, udim: u32) -> String {
 }
 
 /// A tile label inset from the tile's lower-left corner
-fn number_box(painter: &Painter, corner: egui::Pos2, label: String, painted: bool, text: Color32) {
+fn number_box(painter: &Painter, corner: egui::Pos2, set: &TextureSet, udim: u32, painted: bool, side: f32, text: Color32) {
     let color = if painted { text } else { text.gamma_multiply(EMPTY_NUMBER_STRENGTH) };
-    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(NUMBER_TEXT_SIZE), color);
+    let layout = |label| painter.layout_no_wrap(label, egui::FontId::proportional(NUMBER_TEXT_SIZE), color);
+    let mut galley = layout(tile_label(set, udim));
+    // Keep numbers legible when zoomed out. The hover label still includes the full size.
+    if galley.size().x + 2.0 * NUMBER_PADDING.x + NUMBER_INSET > side && set.tile_resolutions.contains_key(&udim) {
+        galley = layout(udim.to_string());
+    }
     let box_size = galley.size() + NUMBER_PADDING * 2.0;
     let rect = Rect::from_min_size(pos2(corner.x + NUMBER_INSET, corner.y - NUMBER_INSET - box_size.y), box_size);
     painter.rect_filled(rect, 2.0, Color32::from_black_alpha(if painted { NUMBER_BOX_ALPHA } else { EMPTY_NUMBER_BOX_ALPHA }));
