@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use texturecraft_core::Channel;
 use texturecraft_geom::glam::Vec2;
-use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, StampBlending, alphas};
+use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, PressureCurve, StampBlending, alphas};
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
 use crate::fill_hit_test::FillHitTest;
@@ -45,7 +45,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Brush settings",
             [],
             None,
-            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: tangent|camera, lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
+            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: tangent|camera, lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, pressureCurve?: linear|softStart|softEnds, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
             always,
             brush
         ),
@@ -133,6 +133,11 @@ pub(crate) fn set_tool(session: &mut Session, tool: Tool) -> Result<Value> {
 
     // A box fill under way keeps what it filled as one undo step
     session.end_polygon_fill_box();
+    if tool != Tool::ColorPicker {
+        session.tool.picker_return = None;
+    } else if session.tool.tool != Tool::ColorPicker {
+        session.tool.picker_return = Some(session.tool.tool);
+    }
     session.tool.tool = tool;
     session.revision = session.revision.wrapping_add(1);
     Ok(json!({ "tool": tool.id() }))
@@ -177,6 +182,9 @@ fn brush(session: &mut Session, params: &Value) -> Result<Value> {
     }
     if let Some(value) = boolp(params, "sizePressure") {
         settings.size_pressure = value;
+    }
+    if let Some(value) = params.get("pressureCurve") {
+        settings.pressure_curve = PressureCurve::deserialize(value).map_err(|_| bad("tool.brush", "`pressureCurve` must be linear, softStart or softEnds"))?;
     }
 
     if let Some(value) = percent("flow") {
@@ -365,7 +373,8 @@ fn set_library_alpha_parameters(settings: &mut texturecraft_paint::BrushSettings
 pub(crate) fn brush_json(session: &Session) -> Value {
     let settings = &session.tool.brush;
     json!({
-        "size": settings.size / MAX_BRUSH_SIZE * PERCENT, "minSize": settings.min_size * PERCENT, "sizePressure": settings.size_pressure, "flow": settings.flow * PERCENT, "opacity": settings.opacity * PERCENT,
+        "size": settings.size / MAX_BRUSH_SIZE * PERCENT, "minSize": settings.min_size * PERCENT, "sizePressure": settings.size_pressure,
+        "pressureCurve": settings.pressure_curve, "flow": settings.flow * PERCENT, "opacity": settings.opacity * PERCENT,
         "spacing": settings.spacing * PERCENT, "hardness": settings.hardness * PERCENT, "angle": settings.angle, "followPath": settings.follow_path,
         "stampBlending": settings.stamp_blending,
         "alignment": format!("{:?}", settings.alignment).to_lowercase(), "lazy": settings.lazy,

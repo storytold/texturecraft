@@ -1328,6 +1328,10 @@ impl Session {
         let picked = self.color_at(screen, viewport)?;
         self.tool.values.extend(&picked);
         self.tool.material = None;
+        if self.tool.tool == Tool::ColorPicker {
+            let previous = self.tool.picker_return.filter(|tool| *tool != Tool::ColorPicker).unwrap_or_default();
+            crate::tool_cmds::set_tool(self, previous)?;
+        }
         Ok(picked)
     }
 

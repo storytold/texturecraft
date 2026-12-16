@@ -20,6 +20,7 @@ pub mod commit;
 pub mod path;
 pub mod pickup;
 pub mod presets;
+mod pressure_curve;
 pub mod raster;
 mod stamp_blending;
 pub mod stamp_source;
@@ -32,6 +33,7 @@ pub use brush::{Alignment, BrushAlpha, BrushSettings, FULL_TURN_DEGREES, MAX_RAD
 pub use commit::{CommitSource, Staging, TexelFn, commit_coverage, commit_layer, commit_mask};
 pub use path::{Lasso, spline, spline_segments, spline_segments_3d_stream, spline_segments_stream, spline_segments_with_corners, spline_with_corners};
 pub use pickup::{CloneSource, PICKUP_SOURCE_REFUSED, Pickup, PickupMode, SmudgeLane, SmudgeSource};
+pub use pressure_curve::PressureCurve;
 pub use raster::{
     RasterCtx, StrokeCanvas, UvStamp, fill_coverage, fill_coverage_surfaces, fill_triangle_surfaces, fill_triangles, non_owner_covers, rasterize, rasterize_uv,
 };

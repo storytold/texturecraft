@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::{Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::json;
 use texturecraft_engine::compose::ImageRes;
-use texturecraft_engine::paint::{Alignment, BrushSettings, StampBlending};
+use texturecraft_engine::paint::{Alignment, BrushSettings, PressureCurve, StampBlending};
 
 use crate::TextureCraftApp;
 use crate::brush_pictures::{alignment_picture, dial_ring, jitter_image, stamp_image};
@@ -62,13 +62,14 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     let defaults = BrushSettings::default();
 
     // Each band's reset puts back only the fields it shows
-    let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.min_size, settings.spacing);
+    let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.pressure_curve, settings.min_size, settings.spacing);
     let band = sheet.band(tr("Size"), true, Some(size_fields(brush) != size_fields(&defaults)), None);
     if band.reset {
-        (brush.size, brush.size_pressure, brush.min_size, brush.spacing) = size_fields(&defaults);
+        (brush.size, brush.size_pressure, brush.pressure_curve, brush.min_size, brush.spacing) = size_fields(&defaults);
     }
+    let mut pressure_curve = None;
     if band.open {
-        // Every row keeps the pen button's slot, so the three values line up
+        // The size sliders share a column beside the pen button
         let mut size_percent = brush.size / MAX_BRUSH_SIZE * 100.0;
         if sheet.pen_slider(tr("Size"), &mut size_percent, SIZE_PERCENT_RANGE, 1, Some(&mut brush.size_pressure)).0.is_some() {
             brush.size = (size_percent / 100.0 * MAX_BRUSH_SIZE).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
@@ -76,6 +77,16 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
         let pressure = brush.size_pressure;
         sheet.greyed(pressure, Some(tr("Applies only while pen pressure on Size is on")), |sheet| {
             pen_percent_slider(sheet, tr("Minimum Size (%)"), &mut brush.min_size, PERCENT_RANGE);
+            let curves = [PressureCurve::Linear, PressureCurve::SoftStart, PressureCurve::SoftEnds];
+            let name = |curve| {
+                match curve {
+                    PressureCurve::Linear => tr("Linear"),
+                    PressureCurve::SoftStart => tr("Soft start"),
+                    PressureCurve::SoftEnds => tr("Soft ends"),
+                }
+                .to_owned()
+            };
+            pressure_curve = sheet.dropdown(tr("Pressure curve"), brush.pressure_curve, &curves, name, None).0;
         });
         pen_percent_slider(sheet, tr("Spacing"), &mut brush.spacing, SPACING_PERCENT_RANGE);
     }
@@ -157,6 +168,9 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
     }
 
     *brush = brush.sanitized();
+    if let Some(curve) = pressure_curve {
+        app.run("tool.brush", json!({"pressureCurve": curve}));
+    }
     if let Some(stamp_blending) = stamp_blending {
         app.run("tool.brush", json!({"stampBlending": stamp_blending}));
     }

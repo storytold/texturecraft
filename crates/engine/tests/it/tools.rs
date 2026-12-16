@@ -686,3 +686,47 @@ fn a_channel_the_set_dropped_does_not_stop_a_pass_through_smudge() {
     let pass = color_at(&s, 205.0, 200.0);
     assert!(pass[0] - below[0] > 0.2 && pass[1] < below[1], "the smudge drags the red below: {below:?} -> {pass:?}");
 }
+
+#[test]
+fn brush_controls_pick_returns_only_after_a_hit() {
+    use texturecraft_engine::Tool;
+
+    let mut s = session();
+    for (command, previous) in [("tool.paint", Tool::Paint), ("tool.eraser", Tool::Eraser)] {
+        execute(&mut s, command, &Value::Null).unwrap();
+        execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+        assert!(execute(&mut s, "tool.click", &json!({"x": 0, "y": 0})).is_err());
+        assert_eq!(s.tool.tool, Tool::ColorPicker);
+        execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+        let picked = execute(&mut s, "tool.click", &json!({"x": 200, "y": 200})).unwrap();
+        assert!(picked["baseColor"].is_array());
+        assert_eq!(s.tool.tool, previous);
+        assert!(!s.stroke_active());
+    }
+}
+
+#[test]
+fn brush_controls_curves_scale_size_above_the_minimum() {
+    use texturecraft_engine::paint::BrushSettings;
+
+    let mut s = session();
+    for (curve, expected) in [("linear", 0.4), ("softStart", 0.25), ("softEnds", 0.325)] {
+        let reply = execute(&mut s, "tool.brush", &json!({"pressureCurve": curve, "minSize": 20})).unwrap();
+        assert_eq!(reply["pressureCurve"], curve);
+        let brush = &s.tool.brush;
+        assert!((brush.pressure_size(0.25) - expected).abs() < 1e-6);
+        assert!((brush.uv_stamp_radius(0.25) - brush.size * 2.0 * expected).abs() < 1e-6);
+        assert_eq!(brush.pressure_size(-1.0), 0.2);
+        assert_eq!(brush.pressure_size(2.0), 1.0);
+    }
+    let mut saved = serde_json::to_value(&s.tool.brush).unwrap();
+    let restored: BrushSettings = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(restored, s.tool.brush);
+    saved.as_object_mut().unwrap().remove("pressure_curve");
+    let legacy: BrushSettings = serde_json::from_value(saved).unwrap();
+    assert!((legacy.pressure_size(0.25) - 0.4).abs() < 1e-6);
+    assert!(execute(&mut s, "tool.brush", &json!({"pressureCurve": "unknown", "minSize": 70})).is_err());
+    assert_eq!(s.tool.brush, restored);
+    execute(&mut s, "tool.brush", &json!({"sizePressure": false})).unwrap();
+    assert_eq!(s.tool.brush.pressure_size(0.25), 1.0);
+}

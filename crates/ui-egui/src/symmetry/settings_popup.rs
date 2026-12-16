@@ -7,7 +7,7 @@ use super::{DEFAULT_RADIAL_COUNT, movable_axes};
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::theme::AXIS_NAMES;
-use crate::widgets::{color_swatch, section, slider};
+use crate::widgets::{color_swatch, section, section_with_reset, slider};
 
 /// The popup's width (points)
 const POPUP_WIDTH: f32 = 340.0;
@@ -98,7 +98,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     });
 
-    section(ui, "symmetry_display", tr("Display"), true, |ui| {
+    if section_with_reset(ui, "symmetry_display", tr("Display"), true, *display == Default::default(), |ui| {
         ui.horizontal(|ui| {
             ui.label(tr("Symmetry color display"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| color_swatch(ui, "symmetry_color", &mut display.color, COLOR_SWATCH_WIDTH));
@@ -116,7 +116,9 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         });
         ui.checkbox(&mut display.show_manipulator, tr("Show axis position manipulator"));
         ui.add_enabled_ui(display.show_manipulator, |ui| slider(ui, tr("Manipulator size"), &mut display.manipulator_size, MANIPULATOR_SIZES, 1));
-    });
+    }) {
+        *display = Default::default();
+    }
 
     super::apply(app, edited);
 }

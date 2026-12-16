@@ -311,6 +311,13 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
                 brush.size = (size / PERCENT * MAX_BRUSH_SIZE).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
             }
 
+            let pressure_label = tr("Use pen pressure for size");
+            let pen = icon_button(ui, ic::PEN, pressure_label, brush.size_pressure, button_size);
+            pen.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), brush.size_pressure, pressure_label));
+            if pen.clicked() {
+                brush.size_pressure = !brush.size_pressure;
+            }
+
             let mut flow = brush.flow * PERCENT;
             if bar_slider(ui, tr("Flow"), &mut flow, 0.0..=PERCENT, SLIDER_WIDTH).changed() {
                 brush.flow = flow / PERCENT;
@@ -331,12 +338,14 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             if icon_button(ui, ic::SCRIBBLE, tr("Lazy mouse"), lazy_on, button_size).clicked() {
                 brush.lazy = toggled_lazy_distance(brush.lazy);
             }
-            if lazy_on {
-                let mut distance = brush.lazy;
-                if bar_slider(ui, tr("Distance"), &mut distance, LAZY_DISTANCE_RANGE_PX, NARROW_SLIDER_WIDTH).changed() {
+            ui.add_enabled_ui(lazy_on, |ui| {
+                let mut distance = if lazy_on { brush.lazy } else { toggled_lazy_distance(0.0) };
+                let response = bar_slider(ui, tr("Distance"), &mut distance, LAZY_DISTANCE_RANGE_PX, NARROW_SLIDER_WIDTH);
+                response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(distance), tr("Lazy mouse distance")));
+                if response.changed() {
                     brush.lazy = distance;
                 }
-            }
+            });
 
             if crate::symmetry::applies_to(tool) {
                 ui.separator();

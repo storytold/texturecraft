@@ -379,6 +379,9 @@ impl StencilState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolState {
     pub tool: Tool,
+    /// Tool to resume after a successful material pick
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picker_return: Option<Tool>,
     pub brush: BrushSettings,
     /// Material painted per channel (linear values) and whether each channel is painted.
     pub values: BTreeMap<Channel, [f32; 3]>,
@@ -461,6 +464,7 @@ impl Default for ToolState {
         let values = Channel::ALL.iter().map(|c| (*c, c.default_value())).collect();
         let mut t = ToolState {
             tool: Tool::Paint,
+            picker_return: None,
             brush: BrushSettings::default(),
             values,
             enabled: [Channel::BaseColor, Channel::Metallic, Channel::Roughness, Channel::Height, Channel::Normal].into_iter().collect(),

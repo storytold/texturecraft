@@ -424,3 +424,21 @@ fn escape_cancels_picking_the_symmetry_point() {
     assert!(!harness.state().picking_symmetry_plane);
     assert_eq!(harness.state().session.tool.brush.symmetry.offset, [0.0; 3]);
 }
+
+#[test]
+fn brush_controls_display_reset_leaves_symmetry_in_place() {
+    let mut harness = app_harness();
+    harness.get_by_label("Symmetry").click();
+    harness.run_steps(2);
+    let before = brush(&mut harness);
+    let display = &mut harness.state_mut().ui.symmetry;
+    display.show_cursor = !display.show_cursor;
+    display.show_axis = !display.show_axis;
+    display.color = [0.2, 0.4, 0.6];
+    harness.get_by_label("Symmetry settings").click();
+    harness.run_steps(2);
+    harness.get_by_label("Display: Reset to defaults").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.symmetry, Default::default());
+    assert_eq!(brush(&mut harness), before);
+}

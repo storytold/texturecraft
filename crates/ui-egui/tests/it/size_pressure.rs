@@ -45,3 +45,34 @@ fn the_pen_button_turns_size_pressure_off_and_greys_minimum_size() {
     assert_eq!(pen_toggled(&harness), Some(Toggled::False));
     assert!(minimum_size_greyed(&harness), "Minimum Size does nothing without pen pressure");
 }
+
+#[test]
+fn brush_controls_pen_buttons_and_curve_share_the_brush() {
+    let mut harness = paint_harness();
+    let label = "Use pen pressure for size";
+    harness.get_by_role_and_label(Role::CheckBox, label).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(pen_toggled(&harness), Some(Toggled::False));
+    assert!(harness.get_by_role_and_label(Role::ComboBox, "Linear").accesskit_node().is_disabled());
+    harness.get_by_role_and_label(Role::CheckBox, "Size pen pressure").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.get_by_role_and_label(Role::CheckBox, label).accesskit_node().toggled(), Some(Toggled::True));
+    harness.get_by_role_and_label(Role::ComboBox, "Linear").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Soft start").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let response = texturecraft_engine::execute(&mut harness.state_mut().session, "tool.brush", &serde_json::json!({})).unwrap();
+    assert_eq!(response["pressureCurve"], "softStart");
+}
+
+#[test]
+fn brush_controls_distance_stays_visible_when_lazy_mouse_is_off() {
+    let mut harness = paint_harness();
+    let label = "Lazy mouse distance";
+    assert!(harness.get_by_role_and_label(Role::Slider, label).accesskit_node().is_disabled());
+    assert_eq!(harness.state().session.tool.brush.lazy, 0.0);
+    harness.get_by_label("Lazy mouse").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!harness.get_by_role_and_label(Role::Slider, label).accesskit_node().is_disabled());
+    assert!(harness.state().session.tool.brush.lazy > 0.0);
+}
