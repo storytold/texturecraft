@@ -1171,8 +1171,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && touch.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
     let gizmo = ShownGizmo::of(app, rect);
-    let began_on_handle =
-        handle_press(ui.ctx(), egui::Id::unique(HANDLE_PRESS_ID), |at| gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(rect, at)));
+    let began_on_handle = handle_press(ui.ctx(), egui::Id::unique(HANDLE_PRESS_ID), |at| gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(rect, at)));
     let frame_drag = gizmo_free && began_on_handle && ShownGizmo::input(app, ui, &response, rect, gizmo.as_ref());
 
     // End the gizmo drag when navigation takes over because the camera may have moved
@@ -2578,9 +2577,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // A selected fill can be transformed even when the active paint tool cannot paint it.
     // A gesture already painting keeps its release, even if the pointer crosses a handle.
     let gizmo_input = view_input && !app.session.stroke_active() && gizmo.is_some() && ui.input(|input| input.multi_touch().is_none());
-    let began_on_uv_handle = handle_press(ui.ctx(), egui::Id::unique(UV_HANDLE_PRESS_ID), |at| {
-        gizmo_input && gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(at))
-    });
+    let began_on_uv_handle =
+        handle_press(ui.ctx(), egui::Id::unique(UV_HANDLE_PRESS_ID), |at| gizmo_input && gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(at)));
     let moving_fill = if gizmo_input && began_on_uv_handle {
         UvFillGizmo::input(app, ui, &response, rect, gizmo.as_ref())
     } else {

@@ -1148,20 +1148,8 @@ mod tests {
             ("UV enlarged", plane(), Projection::uv([0.3, 0.4], -40.0, [0.3, 0.2]), hq, 0),
             ("UV tile", plane(), Projection::UvTile, hq, 0),
             ("UV wrap none", plane(), Projection::uv([2.6, 1.2], 5.0, [0.2, 0.1]), Sampling { wrap: UvWrap::None, ..hq }, FLIPS),
-            (
-                "UV repeating across",
-                plane(),
-                Projection::uv([2.2, 1.7], -8.0, [0.1, 0.3]),
-                Sampling { wrap: UvWrap::RepeatHorizontally, ..hq },
-                FLIPS,
-            ),
-            (
-                "UV repeating down",
-                plane(),
-                Projection::uv([1.9, 2.4], 12.0, [0.25, 0.05]),
-                Sampling { wrap: UvWrap::RepeatVertically, ..hq },
-                FLIPS,
-            ),
+            ("UV repeating across", plane(), Projection::uv([2.2, 1.7], -8.0, [0.1, 0.3]), Sampling { wrap: UvWrap::RepeatHorizontally, ..hq }, FLIPS),
+            ("UV repeating down", plane(), Projection::uv([1.9, 2.4], 12.0, [0.25, 0.05]), Sampling { wrap: UvWrap::RepeatVertically, ..hq }, FLIPS),
             (
                 "tri-planar",
                 sphere(),

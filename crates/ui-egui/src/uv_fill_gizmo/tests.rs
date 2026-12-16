@@ -120,9 +120,8 @@ fn uv_frame_edits_selected_content_and_mask_fills_independently() {
     let before = projection(&harness, layer);
     let mut effects = Vec::new();
     for target in ["content", "mask"] {
-        let effect = harness.state_mut().run("effect.add.fill", json!({"layer": layer.0, "target": target, "projection": "uv"})).unwrap()["effect"]
-            .as_u64()
-            .unwrap();
+        let effect =
+            harness.state_mut().run("effect.add.fill", json!({"layer": layer.0, "target": target, "projection": "uv"})).unwrap()["effect"].as_u64().unwrap();
         effects.push(effect);
         harness.state_mut().run("layer.select", json!({"layer": layer.0, "target": effect})).unwrap();
         harness.run_steps(2);
