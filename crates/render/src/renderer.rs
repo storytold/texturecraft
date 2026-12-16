@@ -3420,7 +3420,14 @@ impl Renderer {
         Ok(())
     }
 
-    fn upload_complete_view(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, scaled: Option<(Channel, f32)>, rgba: &[u8]) -> Result<(), String> {
+    fn upload_complete_view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ts: usize,
+        scaled: Option<(Channel, f32)>,
+        rgba: &[u8],
+    ) -> Result<(), String> {
         let set = self.sets.get_mut(ts).ok_or("Missing preview texture set")?;
         let slot = DisplayKind::ALL.len();
         let old = set.tex.get(slot).ok_or("Missing preview texture")?;
