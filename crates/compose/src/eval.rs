@@ -350,6 +350,11 @@ struct EffectPlan<'a> {
 
 impl EffectPlan<'_> {
     fn point(&self, filter: &Filter, kind: ChannelKind, value: [f32; 3]) -> Option<[f32; 3]> {
+        // The scalar sampler falls back to its input, which must not be blended with itself
+        if matches!(filter, Filter::GradientMap { colors, .. } if colors.is_empty()) {
+            return None;
+        }
+
         match &self.gradient {
             Some(gradient) => gradient.point(kind, value),
             None => filter.point(kind, value),
@@ -7210,12 +7215,12 @@ mod tests {
 
     #[test]
     fn gradient_blending_requires_a_sample_even_after_blur_or_in_mask_debug_view() {
-        for mask in [false, true] {
+        for (mask, debug_view) in [(true, false), (true, true), (false, false)] {
             for colors in [Vec::new(), vec![[0.25; 3]]] {
                 let mut gradient = Filter::even_gradient(colors.clone());
                 if let Filter::GradientMap { input, debug, .. } = &mut gradient {
                     input.blur = 8.0;
-                    *debug = mask;
+                    *debug = debug_view;
                 }
 
                 let mut f = fixture();
@@ -7233,9 +7238,13 @@ mod tests {
                     f.project.layer_mut(id).unwrap().content_effects.push(effect);
                 }
 
-                let actual = run(&f, None).value(Channel::BaseColor, 32, 32);
+                let out = run(&f, None);
+                let actual = out.value(Channel::BaseColor, 32, 32);
                 let expected = if colors.is_empty() { 0.25 } else { 0.25 * 0.25 };
-                assert!(close(actual, [expected; 3]), "mask={mask}, {colors:?}: {actual:?} expected {expected}");
+                assert!(close(actual, [expected; 3]), "mask={mask}, debug={debug_view}, {colors:?}: {actual:?} expected {expected}");
+                if !mask {
+                    assert!((out.value(Channel::Roughness, 32, 32)[0] - expected).abs() < 2e-4);
+                }
             }
         }
     }
