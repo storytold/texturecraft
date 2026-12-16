@@ -1,5 +1,5 @@
 /// Stop at either limit after the minimum time-limited sample count.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Budget {
     pub samples: u32,
     pub seconds: f64,

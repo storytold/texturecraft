@@ -197,6 +197,7 @@ struct GpuStatus {
     error: Option<(Output, String)>,
     paused: bool,
     time_blocked: bool,
+    budget: Budget,
     time: GpuTime,
 }
 
@@ -261,8 +262,8 @@ impl GpuView {
         *read = Read::Wanted;
         drop(read);
 
-        // Releasing the hold can change the output before the next frame services the save
-        if self.status.lock().unwrap_or_else(PoisonError::into_inner).held() {
+        // Any retained frame can disappear before the next callback services the save
+        if self.held.is_some() || self.status.lock().unwrap_or_else(PoisonError::into_inner).held() {
             self.copy_requested_image(render);
         }
     }
@@ -626,8 +627,12 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
 fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     let ctx = ui.ctx();
     let request = request(app);
-    if request.paused {
-        // A worker may finish its current pass after Pause. Leave that result for Resume.
+    if request.paused || gpu_time_blocked(app) {
+        // Keep the shown CPU frame and let the worker retain its accumulation until CPU sampling resumes
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(job) = &app.render.job {
+            job.notify(Request { paused: true, ..request });
+        }
         paint(ui, rect, app.render.texture.as_ref().map(TextureHandle::id));
         return;
     }
@@ -750,7 +755,7 @@ fn gpu_timing_available(app: &TextureCraftApp, render: &egui_wgpu::RenderState) 
     app.render
         .gpu
         .as_ref()
-        .map_or_else(|| GpuTime::supported(&render.device, &render.queue), |view| view.status.lock().unwrap_or_else(PoisonError::into_inner).time.available())
+        .map_or_else(|| GpuTime::supported(&render.device, &render.queue), |view| view.status.lock().unwrap_or_else(PoisonError::into_inner).time.can_measure())
 }
 
 /// Whether the selected GPU must hold this render because it cannot measure active time.
@@ -762,7 +767,7 @@ fn gpu_time_blocked(app: &TextureCraftApp) -> bool {
 }
 
 /// A control can set the limit after the view has already queued its paint callback.
-pub(crate) fn refresh_gpu_time_limit(app: &TextureCraftApp) {
+pub(crate) fn refresh_gpu_budget(app: &TextureCraftApp) {
     if !app.session.project_open || app.render.project_id.is_some_and(|id| id != app.session.project_id) {
         return;
     }
@@ -770,7 +775,8 @@ pub(crate) fn refresh_gpu_time_limit(app: &TextureCraftApp) {
     let (Some(view), Some(render)) = (&app.render.gpu, &app.render_state) else { return };
     let capture = {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
-        let blocked = !status.time.available() && budget(app).seconds > 0.0;
+        status.budget = budget(app);
+        let blocked = status.time.blocked(status.budget);
         let capture = blocked && !status.time_blocked && show_image(view.has_image, status.samples);
         status.time_blocked = blocked;
         capture
@@ -791,7 +797,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     {
         ui.ctx().request_repaint();
     }
-    refresh_gpu_time_limit(app);
+    refresh_gpu_budget(app);
 
     if app.render.is_paused() && show_still_gpu(app, ui, rect, &render_state) {
         return true;
@@ -799,14 +805,8 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     if app.render.gpu_error.as_ref().is_some_and(|(failed_key, _)| *failed_key == gpu_scene_key(&app.session)) {
         return false;
     }
-    if gpu_time_blocked(app) {
-        if !show_still_gpu(app, ui, rect, &render_state) {
-            app.render.job = None;
-            app.render.samples = 0;
-            app.render.elapsed = 0.0;
-            paint(ui, rect, None);
-        }
-        return true;
+    if gpu_time_blocked(app) && app.render.gpu.as_ref().is_none_or(|view| !view.status.lock().unwrap_or_else(PoisonError::into_inner).time.available()) {
+        return show_still_gpu(app, ui, rect, &render_state);
     }
     if app.render.is_paused() {
         return false;
@@ -932,6 +932,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
     let (samples, elapsed, sampling, error) = {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
         status.paused = false;
+        status.budget = budget;
         if view.key != key {
             status.samples = 0;
         }
@@ -982,7 +983,6 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         camera: app.session.camera,
         settings: settings(app),
         display,
-        budget,
         spp: view.spp,
         loading,
         now,
@@ -1098,7 +1098,6 @@ struct TraceCallback {
     camera: OrbitCamera,
     settings: TraceSettings,
     display: TraceDisplay,
-    budget: Budget,
     spp: u32,
     /// Textures are still loading (see [`LOADING_RESTART_S`]) and the egui time of this frame.
     loading: bool,
@@ -1141,32 +1140,35 @@ impl TraceCallback {
             state.key.clone_from(&self.key);
             state.resolved = None;
             status.time.reset();
+            status.time_blocked = status.time.blocked(status.budget);
         }
 
-        let samples = tracer.samples();
-        let spp = self.spp.min(status.time.remaining(self.budget, samples));
-        let traced = spp > 0 && tracer.pass_with_timestamps(device, queue, encoder, &self.camera, &self.settings, (spp, status.time.writes(0)));
-        if traced {
-            self.ctx.request_repaint();
-            #[cfg(test)]
-            {
-                state.sampling_passes += 1;
-            }
-        }
-
-        if tracer.samples() == 0 && status.time.pending() {
-            // A reset is still waiting for the previous generation's query. Keep the shown pixels
+        if status.time_blocked {
             return Ok(());
         }
 
+        let samples = tracer.samples();
+        let spp = self.spp.min(status.time.remaining(status.budget, samples));
+        let traced = spp > 0 && tracer.pass_with_timestamps(device, queue, encoder, &self.camera, &self.settings, (spp, status.time.writes(0)));
+        #[cfg(test)]
+        if traced {
+            state.sampling_passes += 1;
+        }
+
         let output = (tracer.samples(), (self.display.denoise, self.display.effects));
-        let resolved = state.resolved != Some(output)
-            && tracer.resolve_with_timestamps(device, queue, encoder, &self.display, &self.out_view, if traced { status.time.writes(2) } else { None });
+        let needs_resolve = state.resolved != Some(output);
+        if needs_resolve && status.time.pending() {
+            // A display-only update also needs the timestamp slot. A current display can still be saved.
+            return Ok(());
+        }
+        let resolved = needs_resolve
+            && tracer.resolve_with_timestamps(device, queue, encoder, &self.display, &self.out_view, status.time.writes(if traced { 2 } else { 0 }));
         if resolved {
             state.resolved = Some(output);
         }
-        if traced {
-            status.time.submit(encoder, resolved);
+        if traced || resolved {
+            status.time.submit(encoder, traced && resolved);
+            self.ctx.request_repaint();
         }
 
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1189,7 +1191,8 @@ impl CallbackTrait for TraceCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        if status.held() {
+        // A capable device may recover an unknown duration when scene synchronization starts a new accumulation
+        if status.paused || (status.time_blocked && !status.time.available()) {
             return Vec::new();
         }
 
@@ -1351,7 +1354,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         let max = budget.samples;
         let running = budget.remaining(app.render.samples, app.render.elapsed) > 0;
         let paused = app.render.is_paused();
-        let blocked = on_gpu && gpu_time_blocked(app);
+        let blocked = gpu_time_blocked(app);
         let untimed_gpu = on_gpu && app.render_state.as_ref().is_some_and(|r| !gpu_timing_available(app, r));
         ui.label(RichText::new(tr("RENDERING")).size(STATUS_FONT_PT).strong());
         let template = match (running, on_gpu) {
@@ -1371,7 +1374,12 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         let cpu_has_error = cpu_error.is_some();
         let elapsed = format!("{:.1}", app.render.elapsed);
         let progress: &[(&str, &dyn std::fmt::Display)] = &[("n", &app.render.samples), ("max", &max), ("s", &elapsed)];
-        let timing_help = n_("GPU time limit unavailable. Select Render on the CPU or set Maximum time to zero.");
+        let timing_unknown = blocked && app.render.gpu.as_ref().is_some_and(|view| view.status.lock().unwrap_or_else(PoisonError::into_inner).time.available());
+        let timing_help = if timing_unknown {
+            n_("GPU render time is unknown. Change the scene to restart, select Render on the CPU, or set Maximum time to zero.")
+        } else {
+            n_("GPU time limit unavailable. Select Render on the CPU or set Maximum time to zero.")
+        };
         let status = match cpu_error {
             _ if paused && untimed_gpu => trf("Paused: {n} / {max} samples", progress),
             _ if paused => trf("Paused: {n} / {max} samples, {s} s", progress),
@@ -1402,6 +1410,9 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
             ui.label(tr("Samples"));
             let samples = ui.add(egui::DragValue::new(&mut app.ui.render.max_samples).range(1..=texturecraft_render::trace::MAX_TRACE_SAMPLES));
             ui.ctx().accesskit_node_builder(samples.id, |node| node.set_label(tr("Samples")));
+            if samples.changed() {
+                refresh_gpu_budget(app);
+            }
             ui.label(tr("Bounces"));
             let bounces = ui.add(egui::DragValue::new(&mut app.ui.render.bounces).range(1..=texturecraft_render::trace::MAX_BOUNCES));
             ui.ctx().accesskit_node_builder(bounces.id, |node| node.set_label(tr("Bounces")));
@@ -1422,8 +1433,8 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
                         && matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle)
                 })
             } else {
-                // Pausing holds the shown pixels, even when output settings change for Resume.
-                app.render.shown.is_some() && (app.render.is_paused() || (!cpu_has_error && app.render.shown_output == Some(output(app))))
+                // A held CPU frame stays savable when the user changes output settings
+                app.render.shown.is_some() && (paused || blocked || (!cpu_has_error && app.render.shown_output == Some(output(app))))
             };
             if ui.add_enabled(ready && app.render.retired_save.is_none(), egui::Button::new(tr("Save render..."))).clicked() {
                 match app.render.gpu.as_ref().filter(|_| on_gpu) {
@@ -1463,7 +1474,7 @@ fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, budget: Budget) {
         ui.ctx().accesskit_node_builder(time.id, |node| node.set_label(tr("Maximum time")));
         if time.changed() {
             app.ui.render.max_seconds = amount * seconds_per_unit;
-            refresh_gpu_time_limit(app);
+            refresh_gpu_budget(app);
         }
         egui::ComboBox::from_label(tr("Time unit")).selected_text(app.render.time_unit.label()).show_ui(ui, |ui| {
             for unit in TimeUnit::ALL {

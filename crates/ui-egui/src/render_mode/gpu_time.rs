@@ -48,6 +48,14 @@ impl GpuTime {
         self.query.is_some()
     }
 
+    pub(super) fn can_measure(&self) -> bool {
+        self.available() && !self.clock.invalid
+    }
+
+    pub(super) fn blocked(&self, budget: Budget) -> bool {
+        budget.seconds > 0.0 && !self.can_measure()
+    }
+
     pub(super) fn elapsed(&self) -> f64 {
         self.clock.elapsed
     }
@@ -62,7 +70,7 @@ impl GpuTime {
     }
 
     pub(super) fn remaining(&self, budget: Budget, samples: u32) -> u32 {
-        if self.pending() || (!self.available() && budget.seconds > 0.0) {
+        if self.pending() || self.blocked(budget) {
             return 0;
         }
 
@@ -70,16 +78,16 @@ impl GpuTime {
     }
 
     pub(super) fn writes(&self, start: u32) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
-        self.query.as_ref().map(|query| wgpu::ComputePassTimestampWrites {
+        self.query.as_ref().filter(|_| !self.clock.invalid).map(|query| wgpu::ComputePassTimestampWrites {
             query_set: &query.set,
             beginning_of_pass_write_index: Some(start),
             end_of_pass_write_index: Some(start + 1),
         })
     }
 
-    pub(super) fn submit(&mut self, encoder: &mut wgpu::CommandEncoder, resolved: bool) {
-        let Some(query) = &self.query else { return };
-        let count = if resolved { QUERY_COUNT } else { 2 };
+    pub(super) fn submit(&mut self, encoder: &mut wgpu::CommandEncoder, traced_and_resolved: bool) {
+        let Some(query) = self.query.as_ref().filter(|_| !self.clock.invalid) else { return };
+        let count = if traced_and_resolved { QUERY_COUNT } else { 2 };
         let bytes = u64::from(count) * u64::from(wgpu::QUERY_SIZE);
         encoder.resolve_query_set(&query.set, 0..count, &query.resolve, 0);
         encoder.copy_buffer_to_buffer(&query.resolve, 0, &query.read, 0, Some(bytes));
@@ -90,6 +98,11 @@ impl GpuTime {
             *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(result.is_ok());
         });
         self.pending = Some(Pending { generation: self.clock.generation, count, mapped });
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn record_test_ticks(&mut self, ticks: &[u64]) {
+        self.clock.record(self.clock.generation, Some(ticks), 1e9);
     }
 
     /// Poll without waiting. The caller keeps repainting only while a result is outstanding.
@@ -108,10 +121,9 @@ impl GpuTime {
                 None
             };
             let measured = ticks.as_ref().and_then(|ticks| ticks.get(..pending.count as usize));
-            if !self.clock.record(pending.generation, measured, query.period_ns) {
-                self.query = None;
-            } else if !mapped {
-                // A stale failure doesn't affect the current clock, but wgpu still tracks the failed mapping
+            self.clock.record(pending.generation, measured, query.period_ns);
+            if !mapped {
+                // wgpu still tracks a failed mapping, so replace its buffer before another generation uses it
                 query.read = timestamp_buffer(device, "tc_render_time_read", wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
             }
         }
@@ -141,12 +153,14 @@ fn read_ticks(data: &[u8], count: u32) -> Option<[u64; QUERY_COUNT as usize]> {
 struct Clock {
     generation: u64,
     elapsed: f64,
+    invalid: bool,
 }
 
 impl Clock {
     fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.elapsed = 0.0;
+        self.invalid = false;
     }
 
     /// An unreadable or reversed timestamp in the current accumulation makes its limit unknown.
@@ -155,14 +169,19 @@ impl Clock {
             return true;
         }
 
-        let Some(ticks) = ticks else { return false };
-        let (passes, remainder) = ticks.as_chunks::<2>();
-        if !remainder.is_empty() {
-            return false;
-        }
+        let elapsed = ticks.and_then(|ticks| {
+            let (passes, remainder) = ticks.as_chunks::<2>();
+            if !remainder.is_empty() {
+                return None;
+            }
 
-        let elapsed = passes.iter().try_fold(0.0, |sum, &[start, end]| end.checked_sub(start).map(|delta| sum + delta as f64 * period_ns / 1e9));
-        let Some(elapsed) = elapsed else { return false };
+            // wgpu exposes the tick period, but not the counter width needed to interpret a backwards pair
+            passes.iter().try_fold(0.0, |sum, &[start, end]| end.checked_sub(start).map(|delta| sum + delta as f64 * period_ns / 1e9))
+        });
+        let Some(elapsed) = elapsed else {
+            self.invalid = true;
+            return false;
+        };
 
         self.elapsed += elapsed;
         true
@@ -196,7 +215,14 @@ mod tests {
         assert_eq!(clock.elapsed, 0.0);
         assert!(clock.record(clock.generation, Some(&[0, 1]), 1e9));
         assert_eq!(clock.elapsed, 1.0);
+        assert!(!clock.record(clock.generation, Some(&[(1 << 36) - 1, 1]), 1e9), "an unknown wrap width cannot be counted");
+        assert_eq!(clock.elapsed, 1.0);
+        assert!(clock.invalid);
         assert!(!clock.record(clock.generation, None, 1e9), "the current limit cannot rely on a failed readback");
+        clock.reset();
+        assert!(!clock.invalid, "a fresh accumulation can use the same GPU queries");
+        assert!(clock.record(clock.generation, Some(&[0, 3]), 1e9));
+        assert_eq!(clock.elapsed, 3.0);
     }
 
     #[test]

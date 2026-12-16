@@ -288,6 +288,7 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
     use egui_kittest::kittest::{AccessKitNode, Queryable};
@@ -786,6 +787,39 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn saving_while_an_active_resize_holds_the_previous_frame_uses_the_shown_pixels() {
+    use texturecraft_render::wgpu::PollType;
+
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    draw_settled_gpu_frame(&mut app, &context, &render);
+    let original = super::Readback::blocking(&render.device, &render.queue, app.render.gpu.as_ref().unwrap().shown_texture()).unwrap();
+
+    let larger = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160.0, 120.0));
+    let draw_larger = |app: &mut crate::TextureCraftApp, time| {
+        context.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| assert!(super::show_gpu(app, ui, larger)))
+    };
+    submit_gpu_frame(&render, &context, draw_larger(&mut app, MOTION_SETTLE_S + 0.2));
+    let queued = draw_larger(&mut app, MOTION_SETTLE_S + 0.21);
+
+    let view = app.render.gpu.as_ref().unwrap();
+    assert_eq!(view.size, (160, 120));
+    assert_eq!(app.render.samples, 1);
+    assert!(view.held.is_some() && !app.render.is_paused());
+    view.request_save(&render);
+    let super::Read::Copied(readback) = std::mem::take(&mut *view.read.lock().unwrap()) else {
+        panic!("Save must copy the displayed frame before the active callback can replace it");
+    };
+
+    submit_gpu_frame(&render, &context, queued);
+    readback.map();
+    render.device.poll(PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    assert_eq!(readback.take().flatten().unwrap(), original);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn pausing_before_a_shrunk_view_resolves_keeps_the_previous_picture_for_save() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
@@ -1027,7 +1061,7 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     app.ui.render.max_samples = 128;
     let queued = draw_gpu(&mut app, &context, 0.33);
     app.ui.render.max_seconds = 10.0;
-    super::refresh_gpu_time_limit(&app);
+    super::refresh_gpu_budget(&app);
     submit_gpu_frame(&render, &context, queued);
     draw(&mut app, 10.34);
     let status = crate::control::handle(&mut app, &context, "ui.inspect", &serde_json::Value::Null);
@@ -1081,6 +1115,48 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn selecting_an_untimed_gpu_keeps_the_cpu_job_and_displayed_image() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.render.cpu = true;
+    app.ui.render.max_seconds = 10.0;
+    super::prepare_viewport(&mut app, &context);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
+    let draw = |app: &mut crate::TextureCraftApp| {
+        context.run_ui(egui::RawInput::default(), |ui| super::show(app, ui, rect)).drop_without_applying_deltas();
+    };
+    draw(&mut app);
+    let job = app.render.job.as_ref().unwrap().latest.clone();
+    let texture = context.load_texture("retained CPU frame", egui::ColorImage::filled([1, 1], egui::Color32::BLUE), egui::TextureOptions::LINEAR);
+    let texture_id = texture.id();
+    app.render.texture = Some(texture);
+    let pixels = (1, 1, vec![0, 0, 255, 255]);
+    app.render.shown = Some(pixels.clone());
+
+    super::set_paused(&mut app, &context, true);
+    app.ui.render.cpu = false;
+    draw(&mut app);
+    super::set_paused(&mut app, &context, false);
+    draw(&mut app);
+
+    let retained = app.render.job.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&job, &retained.latest));
+    assert!(retained.requested.lock().unwrap().paused, "the CPU worker must remain idle until selected again");
+    assert_eq!(app.render.texture.as_ref().unwrap().id(), texture_id);
+    assert_eq!(app.render.shown.as_ref(), Some(&pixels));
+    assert!(app.render.gpu.is_none());
+    assert_eq!(app.render.status(&app)["timeLimitBlocked"], true);
+
+    app.ui.render.cpu = true;
+    draw(&mut app);
+    let resumed = app.render.job.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&job, &resumed.latest));
+    assert!(!resumed.requested.lock().unwrap().paused);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     use texturecraft_render::wgpu::PollType;
 
@@ -1105,13 +1181,45 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     render.device.poll(PollType::Wait { submission_index: None, timeout: None }).unwrap();
     draw_gpu(&mut app, &context, 1000.0).drop_without_applying_deltas();
     let elapsed = app.render.elapsed;
-    assert!(status.lock().unwrap().time.available(), "the supported timestamp copy maps successfully");
+    assert!(status.lock().unwrap().time.can_measure(), "the supported timestamp copy maps successfully");
     assert!(!status.lock().unwrap().time.pending(), "the paused view drains its submitted query");
     assert_eq!(app.render.samples, 1);
     assert!((0.0..1000.0).contains(&elapsed), "the synthetic idle time must never enter the GPU budget");
 
     draw_gpu(&mut app, &context, 2000.0).drop_without_applying_deltas();
     assert_eq!(app.render.elapsed, elapsed, "the paused readback contributes only once");
+
+    super::set_paused(&mut app, &context, false);
+    app.ui.render.denoise = !app.ui.render.denoise;
+    let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
+    draw(&mut app, 2000.01);
+    {
+        let status = status.lock().unwrap();
+        assert_eq!(status.samples, 1);
+        assert!(status.time.pending(), "a display-only resolve submits a timestamp copy");
+    }
+
+    app.ui.render.max_samples = 4;
+    for frame in 2..=6 {
+        render.device.poll(PollType::Wait { submission_index: None, timeout: None }).unwrap();
+        draw(&mut app, 2000.0 + f64::from(frame) * 0.01);
+    }
+    assert_eq!(status.lock().unwrap().samples, 4);
+    status.lock().unwrap().time.record_test_ticks(&[0, 2]);
+    app.ui.render.max_samples = 8;
+    let queued = draw_gpu(&mut app, &context, 2000.07);
+    app.ui.render.max_seconds = 1.0;
+    super::refresh_gpu_budget(&app);
+    submit_gpu_frame(&render, &context, queued);
+    assert_eq!(status.lock().unwrap().samples, 4, "lowering the limit takes effect before the queued pass samples");
+
+    status.lock().unwrap().time.record_test_ticks(&[(1 << 36) - 1, 1]);
+    draw(&mut app, 2000.08);
+    assert!(super::gpu_time_blocked(&app), "the unknown duration holds this accumulation");
+    app.ui.render.bounces += 1;
+    draw(&mut app, 2000.09);
+    let status = status.lock().unwrap();
+    assert!(status.time.can_measure() && status.time.pending(), "a scene reset restores timing on the same device");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

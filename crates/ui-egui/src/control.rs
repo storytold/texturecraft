@@ -521,7 +521,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
 
                     ui.trim_recent();
                     app.ui = ui;
-                    crate::render_mode::refresh_gpu_time_limit(app);
+                    crate::render_mode::refresh_gpu_budget(app);
                     if let Some(paused) = render_paused {
                         crate::render_mode::set_paused(app, ctx, paused);
                     }
