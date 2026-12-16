@@ -670,6 +670,65 @@ fn saving_a_paused_gpu_frame_keeps_its_pixels_across_resume() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
+    use std::{cell::Cell, rc::Rc};
+
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    draw_settled_gpu_frame(&mut app, &context, &render);
+    super::set_paused(&mut app, &context, true);
+
+    let view = app.render.gpu.as_ref().unwrap();
+    let (width, height, pixels) = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
+    view.request_save(&render);
+
+    let resized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96.0, 80.0));
+    let draw_resized = |app: &mut crate::TextureCraftApp, time| {
+        let output = context.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+            assert!(super::show_gpu(app, ui, resized));
+        });
+        submit_gpu_frame(&render, &context, output);
+    };
+    let settled = MOTION_SETTLE_S + 0.1;
+    draw_resized(&mut app, settled + 0.01);
+    let view = app.render.gpu.as_ref().unwrap();
+    assert_eq!(view.size, (width, height), "the size change stays deferred during Pause");
+    assert!(matches!(*view.read.lock().unwrap(), super::Read::Mapping(_)));
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("paused.png");
+    let answer = path.clone();
+    let deliveries = Rc::new(Cell::new(0));
+    let delivered = deliveries.clone();
+    app.file_dialogs.set_override(Some(Box::new(move |_| {
+        delivered.set(delivered.get() + 1);
+        crate::file_dialogs::Answer::Paths(vec![answer.clone()])
+    })));
+
+    super::set_paused(&mut app, &context, false);
+    draw_resized(&mut app, settled + 0.02);
+    assert_ne!(app.render.gpu.as_ref().unwrap().size, (width, height), "Resume actually replaces the output texture");
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    draw_resized(&mut app, settled + 0.03);
+    assert_eq!(app.file_dialogs.pending(), 1, "the old frame reaches Save after Resume");
+    let frame = eframe::Frame::_new_kittest();
+    app.file_dialogs.show_pending(&frame);
+    app.run_file_dialog_answers();
+
+    let decoded = craft_image_codecs::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(decoded.dimensions(), (width, height));
+    assert_eq!(decoded.to_rgba8(), pixels);
+
+    draw_resized(&mut app, settled + 0.04);
+    app.file_dialogs.show_pending(&frame);
+    app.run_file_dialog_answers();
+    assert_eq!(deliveries.get(), 1, "the paused save is delivered exactly once");
+    assert_eq!(app.file_dialogs.pending(), 0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn pausing_captures_an_active_save_before_the_queued_callback() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();

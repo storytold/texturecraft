@@ -814,6 +814,14 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
             let out = GpuTracer::output_texture(&render_state.device, size.0, size.1);
             let out_view = out.create_view(&Default::default());
 
+            // Resume can replace the paused texture before its submitted save finishes.
+            let read = old
+                .as_ref()
+                .filter(|view| view.status.lock().unwrap_or_else(PoisonError::into_inner).paused)
+                .filter(|view| matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Copied(_) | Read::Mapping(_)))
+                .map(|view| view.read.clone())
+                .unwrap_or_default();
+
             // A resized view keeps its scene and egui texture id
             let old_has_image = old.as_ref().is_some_and(|previous| previous.has_image);
             let old_spp = old.as_ref().map_or(1, |previous| rescale_spp(previous.spp, previous.size, size));
@@ -862,7 +870,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
                 status: Arc::default(),
                 spp: old_spp,
                 spp_control,
-                read: Arc::default(),
+                read,
                 has_image: old_has_image,
                 held,
                 held_out,
