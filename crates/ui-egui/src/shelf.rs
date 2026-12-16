@@ -149,14 +149,13 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
 /// Apply `asset` the way a drop on a view does: a material becomes a new fill layer (a smart
 /// material a folder) at the top of the stack; everything else as a click
 fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset, part: Option<String>) {
-    let (command, mut params) = match asset {
-        Asset::Material(id) => ("material.apply", json!({"material": id, "top": true})),
-        Asset::Library(path) => ("material.load", json!({"path": path, "top": true})),
+    let (command, params) = match (asset, part) {
+        (Asset::Material(id), Some(name)) => ("material.applyToPart", json!({"material":id, "part":name})),
+        (Asset::Library(path), Some(name)) => ("material.loadToPart", json!({"path":path, "part":name})),
+        (Asset::Material(id), None) => ("material.apply", json!({"material":id, "top":true})),
+        (Asset::Library(path), None) => ("material.load", json!({"path":path, "top":true})),
         _ => return apply(app, asset),
     };
-    if let Some(name) = part {
-        params["part"] = name.into();
-    }
     app.run(command, params);
 }
 

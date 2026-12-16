@@ -766,12 +766,12 @@ impl TextureCraftApp {
     pub fn run(&mut self, id: &str, params: Value) -> Option<Value> {
         self.ui.prefs.apply_resource_limits();
         #[cfg(not(target_arch = "wasm32"))]
-        if id == "material.load"
+        if matches!(id, "material.load" | "material.loadToPart")
             && self.session.project_open
             && let Some(path) = params.get("path").and_then(Value::as_str)
             && texturecraft_engine::link_cmds::is_link_file(std::path::Path::new(path))
         {
-            return self.start_link_import(path, &params);
+            return self.start_link_import(id, path, &params);
         }
 
         // Going to a saved camera or a fixed view glides there; the control channel and CLI jump straight away

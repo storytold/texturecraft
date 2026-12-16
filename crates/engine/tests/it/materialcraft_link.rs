@@ -50,7 +50,7 @@ fn cooked(roughness: f32, wear: f32) -> CookedMaterial {
 #[test]
 fn material_part_drop_keeps_the_cooked_layers_original_set_and_mask() {
     let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
-    let place = Place::for_command(&s, &json!({"part":"Ball", "top":true}), "material.load").unwrap();
+    let place = Place::for_command(&s, &json!({"part":"Ball", "top":true}), "material.loadToPart").unwrap();
     execute(&mut s, "textureSet.select", &json!({"ts":1})).unwrap();
     let id = s.add_cooked_material_to_set(&cooked(0.25, 0.5), Arc::new(b"package bytes".to_vec()), "mcmat", 0, place).unwrap();
     assert_eq!(s.ts(), 1);

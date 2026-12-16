@@ -76,7 +76,7 @@ fn ext_of(path: &str) -> String {
 /// libraries, as a click on the shelf's row does; a built-in smart mask keeps its name
 fn name_library_file(folders: &[PathBuf], id: &str, params: &mut Value) {
     let masks = match id {
-        "material.load" => false,
+        "material.load" | "material.loadToPart" => false,
         "mask.smart.apply" => true,
         _ => return,
     };

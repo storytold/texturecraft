@@ -27,6 +27,10 @@ fn folder(tag: &str) -> PathBuf {
 /// A stand-in for the window's agent server (`craft_automation::server`): the challenge handshake
 /// with `token`, then every request answered with `{"window": true}`. Every line is recorded.
 fn agent_server(token: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
+    server_with_commands(token, json!({"window": true}))
+}
+
+fn server_with_commands(token: &'static str, commands: Value) -> (u16, Arc<Mutex<Vec<Value>>>) {
     use craft_automation::security::{AuthStep, ServerHandshake};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -36,6 +40,7 @@ fn agent_server(token: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
             let log = log.clone();
+            let commands = commands.clone();
             std::thread::spawn(move || {
                 let mut out = stream.try_clone().unwrap();
                 let mut handshake = ServerHandshake::new();
@@ -44,7 +49,9 @@ fn agent_server(token: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
                     let Ok(line) = line else { return };
                     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                     log.lock().unwrap().push(request.clone());
-                    let reply = if signed_in {
+                    let reply = if signed_in && request["method"] == "command.list" {
+                        json!({"id": request["id"], "ok": true, "result": commands})
+                    } else if signed_in {
                         json!({"id": request["id"], "ok": true, "result": {"window": true}})
                     } else {
                         let (reply, step) = handshake.reply(&line, token);
@@ -64,6 +71,36 @@ fn agent_server(token: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
         }
     });
     (port, seen)
+}
+
+#[tokio::test]
+async fn material_part_drops_check_the_receivers_exact_command_before_dispatch() {
+    let (port, seen) = server_with_commands(
+        TOKEN,
+        json!([
+            {"id":"material.apply","enabled":true},
+            {"id":"material.load","enabled":true},
+            {"id":"material.loadToPart","enabled":false}
+        ]),
+    );
+    let old = BridgeClient::signed_in(port, TOKEN.to_string());
+    let builtin = json!({"material":"copper","part":"Ball"});
+    let file = json!({"path":"Plate.tcmat","part":"Ball"});
+    for (id, params) in [("material.applyToPart", &builtin), ("material.loadToPart", &file), ("material.apply", &builtin), ("material.load", &file)] {
+        assert!(old.call("command.run", json!({"id":id,"params":params})).await.is_err(), "{id}");
+    }
+    assert!(old.call("material.load", file).await.is_err());
+    assert!(seen.lock().unwrap().iter().all(|message| message["method"] != "command.run" && message["method"] != "material.load"));
+
+    let (port, seen) = server_with_commands(TOKEN, json!([{"id":"material.applyToPart","enabled":true}]));
+    let current = BridgeClient::signed_in(port, TOKEN.to_string());
+    let request = json!({"id":"material.applyToPart","params":builtin});
+    current.call("command.run", request.clone()).await.unwrap();
+
+    let messages = seen.lock().unwrap();
+    let calls: Vec<_> = messages.iter().filter(|message| message["method"] == "command.run").collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["params"], request);
 }
 
 /// Publishes a window on `port` in `dir`, as the app's agent link does: the token file and the

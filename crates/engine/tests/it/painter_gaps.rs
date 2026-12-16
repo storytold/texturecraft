@@ -147,7 +147,7 @@ fn material_part_drop_limits_the_fill_or_folder_in_one_undo_step() {
     let before = s.doc.project.texture_sets[0].stack.clone();
     let edits = s.history_labels().len();
     for (material, folder) in [("copper", false), ("steel_painted_worn", true)] {
-        let placed = execute(&mut s, "material.apply", &json!({"material":material, "part":"Base"})).unwrap();
+        let placed = execute(&mut s, "material.applyToPart", &json!({"material":material, "part":"Base"})).unwrap();
         let top = id(placed, "layer");
         let layer = s.doc.project.layer(top).unwrap();
         assert_eq!(layer.geometry_mask, Some(vec!["Base".to_owned()]));
@@ -170,11 +170,22 @@ fn material_part_drop_waits_for_the_paint_stroke_to_end() {
     let before = s.history_labels();
     assert!(!s.begin_stroke(-s.viewport, s.viewport, 1.0).unwrap());
     assert!(s.stroke_active());
-    assert!(execute(&mut s, "material.apply", &params).is_err());
+    assert!(execute(&mut s, "material.applyToPart", &params).is_err());
     s.end_stroke().unwrap();
     assert_eq!(s.history_labels(), before);
-    execute(&mut s, "material.apply", &params).unwrap();
+    execute(&mut s, "material.applyToPart", &params).unwrap();
     assert_eq!(s.history_labels().len(), before.len() + 1);
+}
+
+#[test]
+fn material_part_drop_never_sends_a_masked_request_through_the_plain_command() {
+    let mut s = session();
+    let part = s.mesh.submeshes[0].name.clone();
+    let before = s.history_labels();
+
+    assert!(execute(&mut s, "material.apply", &json!({"material":"copper","part":part})).is_err());
+    assert_eq!(s.history_labels(), before);
+    execute(&mut s, "material.apply", &json!({"material":"copper"})).unwrap();
 }
 
 #[test]
@@ -182,12 +193,13 @@ fn material_part_drop_rejects_an_invalid_target_before_editing() {
     let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
     let before = s.history_labels();
     for params in [
+        json!({"material":"copper"}),
         json!({"material":"copper","part":"Base"}),
         json!({"material":"copper","part":32}),
         json!({"material":"copper","part":"Ball","index":0}),
         json!({"material":"copper","part":"Ball","top":false}),
     ] {
-        assert!(execute(&mut s, "material.apply", &params).is_err());
+        assert!(execute(&mut s, "material.applyToPart", &params).is_err());
         assert_eq!(s.history_labels(), before);
     }
 }
@@ -491,7 +503,11 @@ fn saved_smart_materials_load_where_they_are_dropped() {
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     assert!(!stack(&s).contains(&above), "one undo step");
     let part = s.mesh.submeshes[0].name.clone();
-    let masked = id(execute(&mut s, "material.load", &json!({"path": path, "part":part})).unwrap(), "layer");
+    let before = s.history_labels();
+    assert!(execute(&mut s, "material.load", &json!({"path":path,"part":part})).is_err());
+    assert!(execute(&mut s, "material.loadToPart", &json!({"path":path})).is_err());
+    assert_eq!(s.history_labels(), before);
+    let masked = id(execute(&mut s, "material.loadToPart", &json!({"path": path, "part":part})).unwrap(), "layer");
     assert_eq!(s.doc.project.layer(masked).unwrap().geometry_mask, Some(vec![part]));
     s.undo().unwrap();
     assert!(!stack(&s).contains(&masked));

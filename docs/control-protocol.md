@@ -1010,10 +1010,21 @@ Saving and linked cooks share one reservation for the configured RAM allowance. 
 until a cook releases the reservation. An explicit save or cook that conflicts with the other
 operation returns a busy error and can be retried.
 
+For a part drop, finish any paint stroke and choose a name from `textureSet.parts`
+on the active set. Check the receiver's `command.list` for the exact enabled
+`material.applyToPart` or `material.loadToPart` ID before calling `command.run`.
+Stop if it is unavailable. Never send `part` to `material.apply` or `material.load`.
+Older receivers can ignore the extra field and add a layer over the whole set.
+The scoped commands add a masked layer or folder at the top in one undo step.
+The workspace `material.load` method and MCP `material_load` tool are unscoped.
+The usual restrictions on host paths apply to `material.loadToPart`.
+
 | Command | Params |
 |---|---|
-| `material.apply` | `{material, above?, inside?, below?, top?, index?, part?}` adds a built-in material by ID or label. For either material command, `part` names a part from `textureSet.parts` on the active set. It places the layer or folder at the top with a geometry mask for just that name in one undo step. Finish any paint stroke first. Only `top: true` can accompany it as a placement option. |
-| `material.load` | `{path, above?, inside?, below?, top?, index?, part?}`: `.tcmat`, `.mcmat` or `.mcraft` (cooked first) |
+| `material.apply` | `{material, above?, inside?, below?, top?, index?}` adds a built-in material by ID or label. |
+| `material.load` | `{path, above?, inside?, below?, top?, index?}` loads a `.tcmat`, `.mcmat` or `.mcraft` file (cooked first). |
+| `material.applyToPart` | `{material, part}` adds a built-in material to one mesh part. |
+| `material.loadToPart` | `{path, part}` loads a material on one mesh part where host file paths are permitted. |
 | `material.link.set` | `{layer?, id, value, cook?: true}`: a number, `[..]`, a bool, `"#rrggbb"` or a typed `{"t", "v"}`; re-cooks unless `cook: false` |
 | `material.link.preset` | `{layer?, name, cook?: true}` |
 | `material.link.map` | `{layer?, channel, output}`: the channel reads another output of the material |

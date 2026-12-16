@@ -860,16 +860,28 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
     })
 }
 
+/// Part-scoped placement has its own command IDs so an older receiver cannot ignore the scope
+pub fn command_part<'a>(cmd: &str, params: &'a serde_json::Value) -> Result<Option<&'a str>> {
+    use crate::commands::{bad, strp};
+
+    match cmd {
+        "material.apply" | "material.load" if params.get("part").is_some() => Err(bad(cmd, format!("use {cmd}ToPart to target one mesh part"))),
+        "material.applyToPart" | "material.loadToPart" => strp(params, "part").map(Some).ok_or_else(|| bad(cmd, "a mesh part name is required")),
+        _ => Ok(None),
+    }
+}
+
 impl Place {
     /// A part drop always adds to the top of the selected set, even if a folder is selected
     pub fn for_command(s: &Session, p: &serde_json::Value, cmd: &str) -> Result<Self> {
         use crate::commands::bad;
 
-        let Some(value) = p.get("part") else { return Ok(Self::from_params(p)) };
+        let Some(name) = command_part(cmd, p)? else { return Ok(Self::from_params(p)) };
+
         if s.stroke_active() {
             return Err(bad(cmd, "finish the paint stroke before dropping a material on a part"));
         }
-        let name = value.as_str().ok_or_else(|| bad(cmd, "expected a mesh part name"))?;
+
         if ["above", "below", "inside", "index"].iter().any(|key| p.get(key).is_some()) || p.get("top").is_some_and(|top| top != true) {
             return Err(bad(cmd, "a part drop goes at the top of the stack"));
         }

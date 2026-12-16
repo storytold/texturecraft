@@ -25,9 +25,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add smart material from file",
             [],
             None,
-            "{path: .tcmat smart material, .mcmat MaterialCraft material or .mcraft package, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n, part?: mesh part name for a masked top layer} — above the selection by default, or placed like material.apply",
+            "{path: .tcmat smart material, .mcmat MaterialCraft material or .mcraft package, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n} — above the selection by default, or placed like material.apply",
             always,
-            load
+            |s, p| load(s, p, "material.load")
+        ),
+        cmd!(
+            "material.loadToPart",
+            "Add smart material from file to a mesh part",
+            [],
+            None,
+            "{path: .tcmat, .mcmat or .mcraft file, part: mesh part name} — masked top layer on the active texture set",
+            always,
+            |s, p| load(s, p, "material.loadToPart")
         ),
     ]
 }
@@ -205,14 +214,14 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load(s: &mut Session, p: &Value) -> Result<Value> {
-    let path = strp(p, "path").ok_or_else(|| bad("material.load", "`path` is required"))?;
+fn load(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
+    let path = strp(p, "path").ok_or_else(|| bad(cmd, "`path` is required"))?;
     let source = std::path::Path::new(path);
-    let place = Place::for_command(s, p, "material.load")?;
+    let place = Place::for_command(s, p, cmd)?;
     let project = if crate::link_cmds::is_link_file(source) {
         None
     } else {
-        let file = crate::resource_cmds::open_resource_file("material.load", source)?;
+        let file = crate::resource_cmds::open_resource_file(cmd, source)?;
         texturecraft_formats::project_file::load_smart_material_project(file).map_err(fe)?
     };
 
@@ -233,6 +242,6 @@ fn save(_: &mut Session, _: &Value) -> Result<Value> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn load(_: &mut Session, _: &Value) -> Result<Value> {
+fn load(_: &mut Session, _: &Value, _: &str) -> Result<Value> {
     Err(EngineError::Other("file paths are not available in the browser".into()))
 }

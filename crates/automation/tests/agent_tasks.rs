@@ -86,6 +86,26 @@ async fn inspect(c: &Conn) -> Value {
     tool(c, "session_inspect", json!({})).await
 }
 
+#[tokio::test]
+async fn material_part_drops_do_not_fall_back_to_the_workspace_loader() {
+    let temp = tempfile::tempdir().unwrap();
+    let (client, server) = connect(workspace(temp.path())).await;
+    run(&client, "layer.add.fill", json!({"roughness":0.5})).await;
+    let file = tool(&client, "material_save", json!({"path":"Plate.tcmat"})).await;
+    let parts = run(&client, "textureSet.parts", json!({})).await;
+    let request = json!({"path":file["path"], "part":parts[0]});
+    let before = inspect(&client).await;
+
+    tool_err(&client, "material_load", request.clone()).await;
+    let error = tool_err(&client, "command_run", json!({"id":"material.loadToPart","params":request})).await;
+    assert!(error.contains("disabled for automation"));
+    assert_eq!(inspect(&client).await["layers"], before["layers"]);
+
+    let loaded = tool(&client, "material_load", json!({"path":file["path"]})).await;
+    assert!(loaded["layer"].is_number());
+    shutdown(client, server).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn textures_export_accepts_per_map_settings() {
     let temp = tempfile::tempdir().unwrap();

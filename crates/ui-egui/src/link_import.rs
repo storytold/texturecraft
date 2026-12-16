@@ -39,7 +39,7 @@ impl LinkImport {
 }
 
 impl TextureCraftApp {
-    pub(super) fn start_link_import(&mut self, path: &str, params: &Value) -> Option<Value> {
+    pub(super) fn start_link_import(&mut self, command: &str, path: &str, params: &Value) -> Option<Value> {
         if !self.link_imports.is_empty() || !self.link_cooks.is_empty() {
             self.toast("Another MaterialCraft cook is still running", true);
             return None;
@@ -55,7 +55,7 @@ impl TextureCraftApp {
         };
 
         // The artist can select a different layer while this import cooks
-        let place = match Place::for_command(&self.session, params, "material.load") {
+        let place = match Place::for_command(&self.session, params, command) {
             Ok(place) => place,
             Err(error) => {
                 self.toast(error.to_string(), true);
@@ -154,7 +154,7 @@ mod tests {
         let baked = texturecraft_engine::compose::BakedMaps { resolution: 128, maps: [(texturecraft_engine::core::BakedMap::Curvature, pixels)].into() };
         app.session.doc.baked.insert(0, baked);
 
-        app.start_link_import(path.to_str().unwrap(), &Value::Null).unwrap();
+        app.start_link_import("material.load", path.to_str().unwrap(), &Value::Null).unwrap();
         app.session.doc.baked.remove(&0);
         execute(&mut app.session, "layer.add.paint", &json!({"name":"Later selection"})).unwrap();
         let later = app.session.selected_layer().unwrap();
