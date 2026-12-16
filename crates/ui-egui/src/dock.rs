@@ -2100,19 +2100,21 @@ fn polygon_fill_properties(app: &mut TextureCraftApp, ui: &mut Ui) {
             ),
         ] {
             if icon_button(ui, icon, tooltip, app.session.tool.polygon_fill.hit_test == hit_test, button_size).clicked() {
-                app.run("tool.fillSelection", json!({"hitTest": name}));
+                app.run("tool.fillSelection", json!({"target": "polygonFill", "hitTest": name}));
             }
         }
     });
     ui.horizontal(|ui| {
         let mut visible_only = app.session.tool.polygon_fill.visible_only;
         if ui.checkbox(&mut visible_only, tr("Visible polygons only")).changed() {
-            app.run("tool.fillSelection", json!({"visibleOnly": visible_only}));
+            app.run("tool.fillSelection", json!({"target": "polygonFill", "visibleOnly": visible_only}));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| info_icon(ui, tr("Fill only polygons the camera sees (3D view)")));
     });
     section(ui, "sec_polygon_fill_blending", tr("Blending"), false, |ui| {
-        crate::polygon_fill_controls::blend_menu(app, ui);
+        if !app.session.quick_mask.editing {
+            crate::polygon_fill_controls::blend_menu(app, ui);
+        }
         let mut opacity = app.session.tool.polygon_fill.opacity * 100.0;
         if slider(ui, tr("Opacity"), &mut opacity, 0.0..=100.0, 0).changed() {
             app.run("tool.fillBlending", json!({"opacity": opacity / 100.0}));
@@ -2193,7 +2195,11 @@ fn material_channel_chips(app: &mut TextureCraftApp, ui: &mut Ui) -> Vec<Channel
             let on = enabled.contains(channel);
             if chip(ui, tr(channel.short()), on).on_hover_text(tr(SOLO_HINT)).clicked() {
                 let solo = ui.input(|input| input.modifiers.alt);
-                app.run("tool.material", json!({"channel": channel.id(), "enabled": solo || !on, "solo": solo}));
+                if app.session.tool.tool == Tool::PolygonFill {
+                    app.run("tool.material", json!({"target": "polygonFill", "channel": channel.id(), "enabled": solo || !on, "solo": solo}));
+                } else {
+                    app.run("tool.material", json!({"channel": channel.id(), "enabled": solo || !on, "solo": solo}));
+                }
             }
         }
     });

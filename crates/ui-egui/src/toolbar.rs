@@ -411,7 +411,7 @@ pub fn fill_mode_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         (FillMode::UvIsland, "uvIsland", ic::CHECKERBOARD, tr("UV island fill")),
     ] {
         if icon_button(ui, icon, tooltip, app.session.tool.polygon_fill.mode == fill_mode, button_size).clicked() {
-            app.run("tool.fillMode", json!({"mode": name}));
+            app.run("tool.fillMode", json!({"target": "polygonFill", "mode": name}));
         }
     }
 }

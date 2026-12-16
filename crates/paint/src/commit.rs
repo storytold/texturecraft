@@ -37,7 +37,7 @@ struct Blend<'a> {
 /// per-texel source, its alpha factor scales the stroke and, when `stencil_color`, its color
 /// replaces `value`; `carried` (clone, smudge) replaces `value` per texel. `staged` holds the
 /// destination tiles prepared while the stroke was drawn.
-fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<StagedImage>) {
+fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<StagedImage>, skip_unchanged: bool) -> bool {
     let comps = img.comps();
     let empty = empty_texel(b.kind, comps);
     let key = BlendKey::new(b, src);
@@ -72,9 +72,15 @@ fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<S
             Some(((tx, ty), dst))
         })
         .collect();
+    let mut changed = false;
     for ((tx, ty), data) in updated {
+        if skip_unchanged && img.tile(tx, ty).map_or_else(|| data.chunks_exact(comps).all(|texel| texel == empty.as_slice()), |old| old == data.as_slice()) {
+            continue;
+        }
         img.set_tile(tx, ty, Some(Arc::new(data)));
+        changed = true;
     }
+    changed
 }
 
 /// Blend the stroke's alpha tile `stroke_alpha` into tile `(tile_x, tile_y)` of an image (`dst`, `components` per texel)
@@ -414,7 +420,7 @@ pub struct CommitSource<'a> {
 /// channel of the layer, or only those in `values` when it is not empty). `staging` holds the
 /// tiles prepared while the stroke was drawn (empty for one-shot fills).
 pub fn commit_layer(pixels: &mut PixelStore, layer: LayerId, size: (u32, u32), values: &BTreeMap<Channel, [f32; 3]>, src: CommitSource, staging: &mut Staging) {
-    commit_layer_blended(pixels, layer, size, values, src, staging, BlendMode::Normal);
+    commit_layer_with_blend(pixels, layer, size, values, src, staging, None);
 }
 
 /// Apply a one-shot paint blend to a layer's stored pixels without changing its layer blend.
@@ -426,25 +432,51 @@ pub fn commit_layer_blended(
     src: CommitSource,
     staging: &mut Staging,
     mode: BlendMode,
-) {
+) -> bool {
+    commit_layer_with_blend(pixels, layer, size, values, src, staging, Some(mode))
+}
+
+fn commit_layer_with_blend(
+    pixels: &mut PixelStore,
+    layer: LayerId,
+    size: (u32, u32),
+    values: &BTreeMap<Channel, [f32; 3]>,
+    src: CommitSource,
+    staging: &mut Staging,
+    blend: Option<BlendMode>,
+) -> bool {
     let mut channels = commit_channels(pixels, layer, values, src.erase);
     if let Some(alphas) = src.carried_alpha {
         channels.retain(|channel| alphas.get(channel).is_none_or(|alpha| src.tiles.iter().any(|&(x, y)| alpha.is_allocated(x, y))));
     }
 
+    let mut created = Vec::new();
     for &c in &channels {
+        if blend.is_some() && !pixels.layers.contains_key(&(layer, c)) {
+            created.push(c);
+        }
         pixels.layer_mut(layer, c, size);
     }
 
     // The channels blend in parallel too: an 8K stroke touches hundreds of tiles per channel
     let images: Vec<(Channel, &mut TileImage, Option<StagedImage>)> =
         pixels.layers.iter_mut().filter(|((id, c), _)| *id == layer && channels.contains(c)).map(|((_, c), img)| (*c, img, staging.take(Some(*c)))).collect();
-    images.into_par_iter().for_each(|(c, img, staged)| over(img, &Blend { mode, ..layer_blend(c, values, &src) }, &src, staged));
+    let mode = blend.unwrap_or(BlendMode::Normal);
+    let changed = images
+        .into_par_iter()
+        .map(|(c, img, staged)| over(img, &Blend { mode, ..layer_blend(c, values, &src) }, &src, staged, blend.is_some()))
+        .reduce(|| false, |left, right| left || right);
+    for channel in created {
+        if pixels.layers.get(&(layer, channel)).is_some_and(|image| image.allocated_count() == 0) {
+            pixels.layers.remove(&(layer, channel));
+        }
+    }
+    changed
 }
 
 /// Commit a stroke into the paint effect `effect` of a mask, painting `gray`
 pub fn commit_mask(pixels: &mut PixelStore, effect: LayerId, size: (u32, u32), gray: &MaskGray, src: CommitSource, staging: &mut Staging) {
-    commit_mask_blended(pixels, effect, size, gray, src, staging, BlendMode::Normal);
+    commit_mask_with_blend(pixels, effect, size, gray, src, staging, None);
 }
 
 /// Apply a one-shot paint blend to an existing mask paint effect.
@@ -456,20 +488,48 @@ pub fn commit_mask_blended(
     src: CommitSource,
     staging: &mut Staging,
     mode: BlendMode,
-) {
+) -> bool {
+    commit_mask_with_blend(pixels, effect, size, gray, src, staging, Some(mode))
+}
+
+fn commit_mask_with_blend(
+    pixels: &mut PixelStore,
+    effect: LayerId,
+    size: (u32, u32),
+    gray: &MaskGray,
+    src: CommitSource,
+    staging: &mut Staging,
+    blend: Option<BlendMode>,
+) -> bool {
+    let created = blend.is_some() && !pixels.masks.contains_key(&effect);
     let img = pixels.mask_mut(effect, size);
     let value = mask_value(gray);
-    over(img, &Blend { mode, carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None));
+    let mode = blend.unwrap_or(BlendMode::Normal);
+    let changed = over(img, &Blend { mode, carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None), blend.is_some());
+    if created && !changed {
+        pixels.masks.remove(&effect);
+    }
+    changed
 }
 
 /// Commit a stroke into a coverage-only image (1 component), e.g. the quick mask
 pub fn commit_coverage(img: &mut TileImage, src: CommitSource) {
+    commit_coverage_inner(img, src, false);
+}
+
+/// Commit coverage and report whether any texel changed.
+pub fn commit_coverage_changed(img: &mut TileImage, src: CommitSource) -> bool {
+    commit_coverage_inner(img, src, true)
+}
+
+fn commit_coverage_inner(img: &mut TileImage, src: CommitSource, skip_unchanged: bool) -> bool {
     over(
         img,
         &Blend { kind: ChannelKind::Scalar, mode: BlendMode::Normal, value: &[], stencil_color: false, carried: None, alpha: None, gray: None },
         &src,
         None,
-    );
+        skip_unchanged,
+    )
 }
 
 #[cfg(test)]

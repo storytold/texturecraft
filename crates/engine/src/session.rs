@@ -604,6 +604,8 @@ pub struct Session {
     /// undo step with the same label (a slider drag is one step however many values it applies).
     pub(crate) merge_edits: bool,
     pub tool: ToolState,
+    /// Geometry configured for the original tool.click protocol.
+    pub(crate) legacy_fill_geometry: crate::polygon_fill_settings::FillGeometry,
     pub active_set: usize,
     /// Last material composited as active and the previous one whose bands may still be warm.
     cache_active: usize,
@@ -732,6 +734,7 @@ impl Session {
             steps_added: 0,
             merge_edits: false,
             tool: ToolState::default(),
+            legacy_fill_geometry: Default::default(),
             active_set: 0,
             cache_active: 0,
             cache_previous: None,

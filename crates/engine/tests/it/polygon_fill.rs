@@ -12,7 +12,7 @@ fn the_first_fill_paints_one_polygon_and_only_base_color() {
     let mut session = Session::new_project("t", primitives::plane(2.0, 1), "test", None, 128).unwrap();
     let layer = session.selected_layer().unwrap();
     execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
-    assert_eq!(execute(&mut session, "tool.click", &json!({"uv": [0.25, 0.25]})).unwrap()["triangles"], 2);
+    assert_eq!(execute(&mut session, "tool.fill", &json!({"uv": [0.25, 0.25]})).unwrap()["triangles"], 2);
     assert!(session.doc.pixels.layer(layer, Channel::BaseColor).is_some());
     for channel in [Channel::Roughness, Channel::Metallic, Channel::Normal, Channel::Height] {
         assert!(session.doc.pixels.layer(layer, channel).is_none());
@@ -29,9 +29,9 @@ fn fill_controls_refuse_a_layer_only_blend_and_a_point_in_partial_loop_mode() {
     }
     execute(&mut session, "tool.fillSelection", &json!({"shape": "partialLoop"})).unwrap();
     let history = session.history_labels().len();
-    assert!(execute(&mut session, "tool.click", &json!({"x": 100, "y": 100})).is_err());
+    assert!(execute(&mut session, "tool.fill", &json!({"x": 100, "y": 100})).is_err());
     assert_eq!(session.history_labels().len(), history);
-    assert_eq!(execute(&mut session, "tool.click", &json!({"uv": [0.25, 0.25]})).unwrap()["triangles"], 2, "UV still fills a polygon");
+    assert_eq!(execute(&mut session, "tool.fill", &json!({"uv": [0.25, 0.25]})).unwrap()["triangles"], 2, "UV still fills a polygon");
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn the_inherited_mask_eyedropper_reads_the_source_at_the_hit_uv() {
         assert_eq!(session.caches[1].size, (instance_resolution * uv_span as u32, instance_resolution));
         execute(&mut session, "mask.add.black", &json!({"layer": source.0})).unwrap();
         execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
-        execute(&mut session, "tool.fillSelection", &json!({"hitTest": "containedCenter"})).unwrap();
+        execute(&mut session, "tool.fillSelection", &json!({"target": "polygonFill", "hitTest": "containedCenter"})).unwrap();
         session.polygon_fill_box_uv(Vec2::new(0.5, 0.0), Vec2::ONE).unwrap();
         let instance = execute(&mut session, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap()["layer"].as_u64().unwrap();
         execute(&mut session, "layer.select", &json!({"layer": instance, "target": "mask"})).unwrap();
@@ -85,20 +85,20 @@ fn a_resized_drag_keeps_its_initial_paint_and_the_next_drag_uses_the_edits() {
     let mut session = Session::new_project("t", primitives::plane(2.0, 4), "test", None, 128).unwrap();
     let layer = session.selected_layer().unwrap();
     execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
-    execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [0.8, 0.8, 0.8]})).unwrap();
-    execute(&mut session, "tool.fillSelection", &json!({"hitTest": "containedCenter"})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "baseColor", "color": [0.8, 0.8, 0.8]})).unwrap();
+    execute(&mut session, "tool.fillSelection", &json!({"target": "polygonFill", "hitTest": "containedCenter"})).unwrap();
     session.polygon_fill_box_uv(Vec2::ZERO, Vec2::ONE).unwrap();
     let history = session.history_labels().len();
     let value = |session: &Session, x| from_u16(session.doc.pixels.layer(layer, Channel::BaseColor).unwrap().get(x, 16)[0]);
 
     execute(&mut session, "tool.fillBlending", &json!({"mode": "multiply", "opacity": 0.5})).unwrap();
-    execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [0.5, 0.5, 0.5]})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "baseColor", "color": [0.5, 0.5, 0.5]})).unwrap();
     session.drag_polygon_fill_box_uv(Vec2::ZERO, Vec2::new(0.25, 1.0)).unwrap();
     let first_preview = value(&session, 16);
     assert!((first_preview - 0.6).abs() < 0.01);
     execute(&mut session, "tool.fillBlending", &json!({"mode": "normal", "opacity": 1.0})).unwrap();
-    execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [0.2, 0.2, 0.2]})).unwrap();
-    execute(&mut session, "tool.material", &json!({"channel": "roughness", "value": 0.4})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "baseColor", "color": [0.2, 0.2, 0.2]})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "roughness", "value": 0.4})).unwrap();
     session.drag_polygon_fill_box_uv(Vec2::ZERO, Vec2::new(0.25, 1.0)).unwrap();
     assert!((value(&session, 16) - first_preview).abs() < 0.01, "an unchanged endpoint keeps that same preview");
     session.drag_polygon_fill_box_uv(Vec2::ZERO, Vec2::new(0.5, 1.0)).unwrap();
@@ -123,13 +123,13 @@ fn mask_drags_capture_gray_and_restore_quick_mask_coverage_when_shrunk() {
     let layer = session.selected_layer().unwrap();
     execute(&mut session, "mask.add.black", &json!({})).unwrap();
     execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
-    execute(&mut session, "tool.fillSelection", &json!({"hitTest": "containedCenter"})).unwrap();
-    execute(&mut session, "tool.material", &json!({"maskValue": 0.75})).unwrap();
+    execute(&mut session, "tool.fillSelection", &json!({"target": "polygonFill", "hitTest": "containedCenter"})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "maskValue": 0.75})).unwrap();
 
     let half = Vec2::new(0.5, 1.0);
     let quarter = Vec2::new(0.25, 1.0);
     session.drag_polygon_fill_box_uv(Vec2::ZERO, quarter).unwrap();
-    execute(&mut session, "tool.material", &json!({"maskValue": 0.25})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "maskValue": 0.25})).unwrap();
     session.drag_polygon_fill_box_uv(Vec2::ZERO, half).unwrap();
     session.end_polygon_fill_box();
     assert!(session.mask_at(layer, &[(16, 16), (48, 16)]).unwrap().iter().all(|gray| (gray - 0.75).abs() < 0.01));
@@ -138,7 +138,7 @@ fn mask_drags_capture_gray_and_restore_quick_mask_coverage_when_shrunk() {
     assert!((session.mask_at(layer, &[(80, 16)]).unwrap()[0] - 0.25).abs() < 0.01);
 
     execute(&mut session, "viewport.quickMask.toggleEdit", &json!({})).unwrap();
-    execute(&mut session, "tool.fillBlending", &json!({"opacity": 0.5})).unwrap();
+    execute(&mut session, "tool.fillBlending", &json!({"mode": "multiply", "opacity": 0.5})).unwrap();
     let history = session.history_labels().len();
     session.drag_polygon_fill_box_uv(Vec2::ZERO, half).unwrap();
     execute(&mut session, "tool.fillBlending", &json!({"opacity": 1.0})).unwrap();
@@ -148,6 +148,8 @@ fn mask_drags_capture_gray_and_restore_quick_mask_coverage_when_shrunk() {
     assert!((from_u16(mask.get(16, 16)[0]) - 0.5).abs() < 0.01);
     assert_eq!(mask.get(48, 16)[0], 0, "the abandoned polygon restores its previous coverage");
     assert_eq!(session.history_labels().len(), history, "quick mask fills do not enter undo history");
+    execute(&mut session, "viewport.quickMask.toggleEdit", &json!({})).unwrap();
+    assert_eq!(session.tool.polygon_fill.blend, texturecraft_engine::core::BlendMode::Multiply);
 }
 
 #[test]
@@ -230,4 +232,109 @@ fn benchmark_live_box_fill() {
             times[6], times[11], memory.pixels, memory.composites, memory.cache
         );
     }
+}
+
+#[test]
+fn a_legacy_click_uses_explicit_shared_opacity_channels_and_mask_gray() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 1), "test", None, 128).unwrap();
+    let layer = session.selected_layer().unwrap();
+    let independent = session.tool.polygon_fill.clone();
+    execute(&mut session, "tool.brush", &json!({"opacity": 50})).unwrap();
+    execute(&mut session, "tool.material", &json!({"channel": "roughness", "value": 0.8, "solo": true, "maskValue": 0.0})).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+
+    let at = json!({"uv": [0.125, 0.375]});
+    assert_eq!(execute(&mut session, "tool.click", &at).unwrap(), json!({"triangles": 1}));
+    assert!(session.doc.pixels.layer(layer, Channel::BaseColor).is_none());
+    let rough = session.doc.pixels.layer(layer, Channel::Roughness).unwrap().get(16, 48);
+    assert!((from_u16(rough[0]) - 0.4).abs() < 0.01);
+    assert!((from_u16(rough[1]) - 0.5).abs() < 0.01);
+
+    execute(&mut session, "mask.add.white", &json!({})).unwrap();
+    execute(&mut session, "tool.click", &at).unwrap();
+    let gray = |session: &Session| session.mask_at(layer, &[(16, 48)]).unwrap()[0];
+    assert!((gray(&session) - 0.5).abs() < 0.01);
+
+    session.undo().unwrap();
+    execute(&mut session, "tool.material", &json!({"maskValue": 0.25})).unwrap();
+    execute(&mut session, "tool.click", &at).unwrap();
+    assert!((gray(&session) - 0.625).abs() < 0.01);
+    assert_eq!(session.tool.polygon_fill, independent);
+    for params in [json!({"target": "polygonFill", "material": "copper"}), json!({"target": "polygonFill", "maskImage": null})] {
+        assert!(execute(&mut session, "tool.material", &params).is_err());
+    }
+
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "maskValue": 0.75})).unwrap();
+    assert_eq!(execute(&mut session, "tool.fill", &at).unwrap(), json!({"triangles": 2, "changed": true}));
+    assert!((gray(&session) - 0.75).abs() < 0.01);
+    assert_eq!(session.tool.mask_value, 0.25);
+    assert_eq!(session.tool.brush.opacity, 0.5);
+    assert_eq!(session.tool.enabled, [Channel::Roughness].into_iter().collect());
+}
+
+#[test]
+fn a_legacy_point_and_box_ignore_the_polygon_fill_loop_setting() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 4), "test", None, 128).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    session.camera.set_angles(0.0, 1.55);
+    session.camera.ortho = true;
+    session.viewport = Vec2::splat(400.0);
+    let project = session.camera.view_proj(1.0);
+    let screen = |x| texturecraft_paint::screen_point(project, Vec3::new(x, 0.0, -0.7), Vec2::splat(400.0)).unwrap();
+    let start = screen(-0.92);
+    let end = screen(0.06);
+    let point = json!({"x": start.x, "y": start.y});
+    let span = json!({"x0": start.x, "y0": start.y - 1.0, "x1": end.x, "y1": end.y + 1.0});
+    let layer = session.selected_layer().unwrap();
+    let far_coverage = |session: &Session| {
+        session.doc.pixels.layer(layer, Channel::BaseColor).map_or(0, |image| image.get(112, 16)[3])
+    };
+
+    execute(&mut session, "tool.fillSelection", &json!({"shape": "wholeLoop"})).unwrap();
+    execute(&mut session, "tool.fillMode", &json!({"mode": "mesh"})).unwrap();
+    execute(&mut session, "tool.fillMode", &json!({})).unwrap();
+    assert_eq!(execute(&mut session, "tool.click", &point).unwrap(), json!({"triangles": 1}));
+    assert_eq!(far_coverage(&session), 0);
+
+    session.undo().unwrap();
+    execute(&mut session, "tool.fillSelection", &json!({"shape": "partialLoop"})).unwrap();
+    let selected = execute(&mut session, "tool.click", &span).unwrap();
+    assert!(selected["triangles"].as_u64().unwrap() > 1);
+    assert!(selected.get("polygons").is_none());
+    assert_eq!(far_coverage(&session), 0);
+    session.undo().unwrap();
+
+    let explicit = json!({"shape": "wholeLoop", "x": start.x, "y": start.y});
+    assert_eq!(execute(&mut session, "tool.fill", &explicit).unwrap(), json!({"triangles": 8, "polygons": 4, "changed": true}));
+    assert!(far_coverage(&session) > 0);
+}
+
+#[test]
+fn an_unchanged_fill_reports_selection_without_creating_paint_or_history() {
+    let mut session = Session::new_project("t", primitives::plane(2.0, 4), "test", None, 128).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    session.camera.set_angles(0.0, 1.55);
+    session.camera.ortho = true;
+    session.viewport = Vec2::splat(400.0);
+    let start = texturecraft_paint::screen_point(session.camera.view_proj(1.0), Vec3::new(-0.92, 0.0, -0.7), session.viewport).unwrap();
+    let fill = json!({"shape": "wholeLoop", "x": start.x, "y": start.y});
+    let layer = session.selected_layer().unwrap();
+    let history = session.history_labels().len();
+
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "baseColor", "enabled": false})).unwrap();
+    assert_eq!(execute(&mut session, "tool.fill", &fill).unwrap(), json!({"triangles": 8, "polygons": 4, "changed": false}));
+    assert!(!session.doc.project.texture_set(0).unwrap().has_channel(Channel::SheenColor));
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "sheenColor", "color": [0.4, 0.4, 0.4], "solo": true})).unwrap();
+    assert_eq!(execute(&mut session, "tool.fill", &fill).unwrap()["changed"], false);
+
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "channel": "baseColor", "solo": true})).unwrap();
+    execute(&mut session, "tool.fillBlending", &json!({"opacity": 0.0})).unwrap();
+    assert_eq!(execute(&mut session, "tool.fill", &fill).unwrap()["changed"], false);
+    assert_eq!(session.history_labels().len(), history);
+    assert!(session.doc.pixels.layer(layer, Channel::BaseColor).is_none());
+
+    execute(&mut session, "tool.fillBlending", &json!({"opacity": 1.0})).unwrap();
+    assert_eq!(execute(&mut session, "tool.fill", &fill).unwrap()["changed"], true);
+    assert_eq!(execute(&mut session, "tool.fill", &fill).unwrap()["changed"], false);
+    assert_eq!(session.history_labels().len(), history + 1);
 }

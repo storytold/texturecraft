@@ -7,7 +7,7 @@ use std::sync::Arc;
 use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
 use texturecraft_geom::glam::Vec2;
-use texturecraft_paint::commit::{commit_layer_blended, commit_mask_blended};
+use texturecraft_paint::commit::{commit_coverage_changed, commit_layer_blended, commit_mask_blended};
 use texturecraft_paint::{
     CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
     pick_filtered,
@@ -28,6 +28,10 @@ mod fill_paint;
 mod released_paint;
 pub(crate) use fill_paint::FillPaint;
 pub use released_paint::{PreparePaint, PreparedPaint};
+
+fn fill_source(canvas: &StrokeCanvas, opacity: f32) -> CommitSource<'_> {
+    CommitSource { alpha: &canvas.alpha, tiles: &canvas.dirty, opacity, erase: false, per_texel: None, carried: None, carried_alpha: None, carried_mask: None }
+}
 
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
@@ -1299,29 +1303,62 @@ impl Session {
 
     /// Capture the paint applied during a fill, even when the tool settings change before it finishes.
     pub(crate) fn fill_paint(&self, gray: MaskGray, tool: Tool) -> FillPaint {
-        let (opacity, blend, enabled) = if tool == Tool::PolygonFill {
-            let fill = &self.tool.polygon_fill;
-            (fill.opacity, fill.blend, &fill.enabled)
-        } else {
-            (self.tool.brush.opacity, BlendMode::Normal, &self.tool.enabled)
-        };
+        if tool != Tool::PolygonFill {
+            return self.shared_fill_paint(gray);
+        }
+
+        let fill = &self.tool.polygon_fill;
+        self.collect_fill_paint(gray, fill.opacity, fill.blend, &fill.enabled)
+    }
+
+    pub(crate) fn shared_fill_paint(&self, gray: MaskGray) -> FillPaint {
+        self.collect_fill_paint(gray, self.tool.brush.opacity, BlendMode::Normal, &self.tool.enabled)
+    }
+
+    fn collect_fill_paint(&self, gray: MaskGray, opacity: f32, blend: BlendMode, enabled: &BTreeSet<Channel>) -> FillPaint {
         let values = self.tool.values.iter().filter(|(channel, _)| enabled.contains(channel)).map(|(channel, value)| (*channel, *value)).collect();
         FillPaint { opacity, blend, values, gray }
     }
 
-    /// Apply captured paint to the target or quick mask without recording history.
-    pub(crate) fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, paint: &FillPaint) -> Result<()> {
+    /// Apply captured Polygon Fill paint and report whether any stored pixels changed.
+    pub(crate) fn paint_polygon_fill(&mut self, ts: usize, canvas: &StrokeCanvas, paint: &FillPaint) -> Result<bool> {
+        if canvas.dirty.is_empty() || paint.opacity <= 0.0 {
+            return Ok(false);
+        }
+
         let size = (canvas.alpha.width(), canvas.alpha.height());
-        let source = CommitSource {
-            alpha: &canvas.alpha,
-            tiles: &canvas.dirty,
-            opacity: paint.opacity,
-            erase: false,
-            per_texel: None,
-            carried: None,
-            carried_alpha: None,
-            carried_mask: None,
-        };
+        let source = fill_source(canvas, paint.opacity);
+        if self.quick_mask.editing {
+            let mut mask = self.quick_mask_image(ts, size);
+            let changed = commit_coverage_changed(&mut mask, source);
+            if changed {
+                self.quick_mask.masks.insert(ts, mask);
+                self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
+            }
+            return Ok(changed);
+        }
+
+        // Resolving a mask can create a paint effect. Keep it only when it receives paint.
+        let project_before = (self.target != StackTarget::Content).then(|| self.doc.project.clone());
+        let changed = self.paint_target().map(|target| match target {
+            PaintTarget::Layer(id) => {
+                let values = self.paint_values(target, paint.values.iter());
+                commit_layer_blended(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default(), paint.blend)
+            }
+            PaintTarget::Mask(effect) => commit_mask_blended(&mut self.doc.pixels, effect, size, &paint.gray, source, &mut Staging::default(), paint.blend),
+        });
+        if !matches!(changed, Ok(true))
+            && let Some(project) = project_before
+        {
+            self.doc.project = project;
+        }
+        changed
+    }
+
+    /// Apply the existing Path fill and preserve its paint and history behavior.
+    fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, paint: &FillPaint) -> Result<()> {
+        let size = (canvas.alpha.width(), canvas.alpha.height());
+        let source = fill_source(canvas, paint.opacity);
         if self.quick_mask.editing {
             self.commit_quick_mask(ts, size, source);
             return Ok(());
@@ -1330,8 +1367,8 @@ impl Session {
         let target = self.paint_target()?;
         let values = self.paint_values(target, paint.values.iter());
         match target {
-            PaintTarget::Layer(id) => commit_layer_blended(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default(), paint.blend),
-            PaintTarget::Mask(effect) => commit_mask_blended(&mut self.doc.pixels, effect, size, &paint.gray, source, &mut Staging::default(), paint.blend),
+            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default()),
+            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, &paint.gray, source, &mut Staging::default()),
         }
 
         Ok(())

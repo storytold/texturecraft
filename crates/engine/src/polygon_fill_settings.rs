@@ -34,7 +34,26 @@ impl Default for PolygonFillSettings {
     }
 }
 
+/// Inputs that govern which geometry a fill selects.
+#[derive(Clone, Copy)]
+pub(crate) struct FillGeometry {
+    pub mode: FillMode,
+    pub hit_test: FillHitTest,
+    pub visible_only: bool,
+}
+
+impl Default for FillGeometry {
+    fn default() -> Self {
+        // Defaults of the original tool.click protocol.
+        Self { mode: FillMode::Triangle, hit_test: FillHitTest::Intersection, visible_only: true }
+    }
+}
+
 impl PolygonFillSettings {
+    pub(crate) fn geometry(&self) -> FillGeometry {
+        FillGeometry { mode: self.mode, hit_test: self.hit_test, visible_only: self.visible_only }
+    }
+
     /// A fill can use paint blend modes. Layer pass-through and disabling are layer operations.
     pub fn supports_blend(mode: BlendMode) -> bool {
         !matches!(mode, BlendMode::Passthrough | BlendMode::Disable)

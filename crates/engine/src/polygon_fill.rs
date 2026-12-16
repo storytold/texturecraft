@@ -10,25 +10,56 @@ use texturecraft_geom::{Mesh, NO_TRI, TrianglePartition};
 use texturecraft_paint::{EyeDepth, fill_triangle_surfaces, screen_point};
 
 use crate::fill_mode::FillMode;
+use crate::painting::FillPaint;
 use crate::polygon_fill_drag::PolygonFillDrag;
 use crate::polygon_fill_loops::QuadLoops;
+use crate::polygon_fill_settings::FillGeometry;
 use crate::session::{Session, Tool};
 use crate::{EngineError, FillSelection, Result};
 
+/// Scope of the settings used by this fill.
+#[derive(Clone, Copy)]
+pub(crate) enum FillScope {
+    LegacyClick,
+    PolygonFill,
+}
+
 impl Session {
+    fn fill_geometry(&self, scope: FillScope) -> FillGeometry {
+        match scope {
+            FillScope::LegacyClick => self.legacy_fill_geometry,
+            FillScope::PolygonFill => self.tool.polygon_fill.geometry(),
+        }
+    }
+
+    fn polygon_paint(&self, scope: FillScope) -> FillPaint {
+        match scope {
+            FillScope::LegacyClick => self.shared_fill_paint(MaskGray::Value(self.tool.mask_value)),
+            FillScope::PolygonFill => self.fill_paint(MaskGray::Value(self.tool.polygon_fill.mask_value), Tool::PolygonFill),
+        }
+    }
+
     /// Fill the triangle / polygon / UV island / connected mesh under viewport pixel `screen`
     pub fn polygon_fill(&mut self, screen: Vec2, viewport: Vec2) -> Result<usize> {
+        self.fill_screen_point(screen, viewport, FillScope::PolygonFill).map(|(triangles, _)| triangles)
+    }
+
+    pub(crate) fn fill_screen_point(&mut self, screen: Vec2, viewport: Vec2, scope: FillScope) -> Result<(usize, bool)> {
         self.refuse_while_baking()?;
         let hit = self.pick(screen, viewport).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
         if hit.material != self.fill_material()? {
             return Err(EngineError::Other("that surface belongs to another texture set".into()));
         }
 
-        self.fill_group_of(hit.tri)
+        self.fill_group_of(hit.tri, scope)
     }
 
     /// Fill like [`Session::polygon_fill`] at texture coordinate `uv` (the 2D view): the triangle covering that texel's center, so slivers thinner than a texel can't be clicked
     pub fn polygon_fill_uv(&mut self, uv: Vec2) -> Result<usize> {
+        self.fill_uv_point(uv, FillScope::PolygonFill).map(|(triangles, _)| triangles)
+    }
+
+    pub(crate) fn fill_uv_point(&mut self, uv: Vec2, scope: FillScope) -> Result<(usize, bool)> {
         self.refuse_while_baking()?;
         let gbuf = self.caches.get(self.ts()).map(|cache| cache.gbuf.clone()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
         let size = Vec2::new(gbuf.width as f32, gbuf.height as f32);
@@ -39,51 +70,56 @@ impl Session {
             .filter(|triangle| *triangle != NO_TRI)
             .ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
 
-        self.fill_group_of(triangle)
+        self.fill_group_of(triangle, scope)
     }
 
     /// Fill what the box between viewport pixels `corner` and `opposite` selects (one undo step)
     pub fn polygon_fill_box(&mut self, corner: Vec2, opposite: Vec2, viewport: Vec2) -> Result<usize> {
-        self.refuse_while_baking()?;
-
-        // A scripted box stands alone: it finishes any drag under way, and ends even when it fails
-        self.end_polygon_fill_box();
-        let shown = self.drag_polygon_fill_box(corner, opposite, viewport);
-        let filled = self.end_polygon_fill_box();
-        shown.map(|_| filled)
+        self.fill_box_once(corner, opposite, Some(viewport), FillScope::PolygonFill).map(|(triangles, _)| triangles)
     }
 
-    /// Fill what the box between texture coordinates `corner` and `opposite` selects (the 2D view, one undo step)
+    /// Fill what the UV box selects in one undo step.
     pub fn polygon_fill_box_uv(&mut self, corner: Vec2, opposite: Vec2) -> Result<usize> {
-        self.refuse_while_baking()?;
+        self.fill_box_once(corner, opposite, None, FillScope::PolygonFill).map(|(triangles, _)| triangles)
+    }
 
+    pub(crate) fn fill_box_once(&mut self, corner: Vec2, opposite: Vec2, viewport: Option<Vec2>, scope: FillScope) -> Result<(usize, bool)> {
+        self.refuse_while_baking()?;
+        // A scripted box finishes any preceding drag, and ends even when it fails.
         self.end_polygon_fill_box();
-        let shown = self.drag_polygon_fill_box_uv(corner, opposite);
-        let filled = self.end_polygon_fill_box();
-        shown.map(|_| filled)
+        let viewport = viewport.map(|size| size.round().max(Vec2::ONE));
+        let shown = self.drag_polygon_fill(corner, opposite, viewport, scope);
+        let changed = self.polygon_fill_drag.as_ref().is_some_and(|drag| drag.changed);
+        self.end_polygon_fill_box();
+        shown.map(|triangles| (triangles, changed))
     }
 
     /// Show the fill of a box being dragged between viewport pixels `corner` and `opposite`
     pub fn drag_polygon_fill_box(&mut self, corner: Vec2, opposite: Vec2, viewport: Vec2) -> Result<usize> {
         // Whole pixels, as the visibility buffer is rendered at
-        self.drag_polygon_fill(corner, opposite, Some(viewport.round().max(Vec2::ONE)))
+        self.drag_polygon_fill(corner, opposite, Some(viewport.round().max(Vec2::ONE)), FillScope::PolygonFill)
     }
 
     /// Show the fill of a box being dragged between texture coordinates `corner` and `opposite` (the 2D view)
     pub fn drag_polygon_fill_box_uv(&mut self, corner: Vec2, opposite: Vec2) -> Result<usize> {
-        self.drag_polygon_fill(corner, opposite, None)
+        self.drag_polygon_fill(corner, opposite, None, FillScope::PolygonFill)
     }
 
-    /// Fill one quad loop in screen pixels and return the number of painted triangles and polygons.
+    /// Fill one quad loop in screen pixels and return the selected triangle and polygon counts.
     pub fn polygon_fill_loop(&mut self, start: Vec2, end: Vec2, viewport: Vec2, selection: FillSelection) -> Result<(usize, usize)> {
+        self.fill_loop_once(start, end, viewport, selection).map(|(triangles, polygons, _)| (triangles, polygons))
+    }
+
+    pub(crate) fn fill_loop_once(&mut self, start: Vec2, end: Vec2, viewport: Vec2, selection: FillSelection) -> Result<(usize, usize, bool)> {
         self.refuse_while_baking()?;
         self.end_polygon_fill_box();
-        let filled = self.drag_polygon_fill_loop(start, end, viewport, selection);
+        let shown = self.drag_polygon_fill_loop(start, end, viewport, selection);
+        let changed = self.polygon_fill_drag.as_ref().is_some_and(|drag| drag.changed);
         self.end_polygon_fill_box();
-        filled
+        shown.map(|(triangles, polygons)| (triangles, polygons, changed))
     }
 
-    /// Preview a loop in the 3D view. Returns the painted triangle and polygon counts.
+    /// Preview a loop in the 3D view. Returns the selected triangle and polygon counts.
     pub fn drag_polygon_fill_loop(&mut self, start: Vec2, end: Vec2, viewport: Vec2, selection: FillSelection) -> Result<(usize, usize)> {
         self.refuse_while_baking()?;
         if selection == FillSelection::Rectangle || !start.is_finite() || !end.is_finite() || !viewport.is_finite() {
@@ -91,10 +127,10 @@ impl Session {
         }
 
         let viewport = viewport.round().max(Vec2::ONE);
-        self.start_polygon_fill_drag(Some(viewport), selection)?;
+        self.start_polygon_fill_drag(Some(viewport), selection, FillScope::PolygonFill)?;
         let Some(drag) = self.polygon_fill_drag.as_mut() else { return Ok((0, 0)) };
         if drag.failed || drag.last_box == Some((start, end)) {
-            return Ok((drag.filled.len(), loop_polygon_count(&drag.fill_groups, &drag.filled)));
+            return Ok((drag.selected.len(), loop_polygon_count(&drag.fill_groups, &drag.selected)));
         }
 
         drag.last_box = Some((start, end));
@@ -103,31 +139,31 @@ impl Session {
         self.show_box_fill(selected).map(|triangles| (triangles, polygons))
     }
 
-    /// Finish the dragged fill: what it filled becomes one undo step. Returns the filled triangle count.
+    /// Finish the drag, recording a document edit at most once. Returns the selected triangle count.
     pub fn end_polygon_fill_box(&mut self) -> usize {
         let Some(drag) = self.polygon_fill_drag.take() else { return 0 };
 
-        let filled = drag.filled.len();
+        let filled = drag.selected.len();
         // Quick mask edits keep no history, as with its strokes
-        if filled > 0 && drag.quick_mask_before.is_none() {
+        if drag.changed && drag.quick_mask_before.is_none() {
             self.push_history("Polygon fill", drag.before);
         }
         filled
     }
 
     /// Show the fill of a box from `corner` to `opposite` in the 3D view of size `viewport`, or in the 2D view when None
-    fn drag_polygon_fill(&mut self, corner: Vec2, opposite: Vec2, viewport: Option<Vec2>) -> Result<usize> {
+    fn drag_polygon_fill(&mut self, corner: Vec2, opposite: Vec2, viewport: Option<Vec2>, scope: FillScope) -> Result<usize> {
         self.refuse_while_baking()?;
         if !corner.is_finite() || !opposite.is_finite() {
             return Err(EngineError::Other("the box corners must be finite".into()));
         }
 
         let (low, high) = (corner.min(opposite), corner.max(opposite));
-        self.start_polygon_fill_drag(viewport, FillSelection::Rectangle)?;
+        self.start_polygon_fill_drag(viewport, FillSelection::Rectangle, scope)?;
         let Some(drag) = self.polygon_fill_drag.as_mut() else { return Ok(0) };
 
         if drag.failed || drag.last_box == Some((low, high)) {
-            return Ok(drag.filled.len());
+            return Ok(drag.selected.len());
         }
 
         drag.last_box = Some((low, high));
@@ -140,7 +176,7 @@ impl Session {
     }
 
     /// Continue a drag only while its view, selection shape, paint target and quick mask state still match.
-    fn start_polygon_fill_drag(&mut self, viewport: Option<Vec2>, selection: FillSelection) -> Result<()> {
+    fn start_polygon_fill_drag(&mut self, viewport: Option<Vec2>, selection: FillSelection, scope: FillScope) -> Result<()> {
         let ts = self.ts();
         let target = (self.selected_layer(), self.target);
         let quick_mask = self.quick_mask.editing;
@@ -155,7 +191,7 @@ impl Session {
             {
                 // A camera move (a wheel zoom mid-drag) keeps the drag, which then sees the mesh from the new camera
                 if drag.camera != self.camera {
-                    let (points, depth) = self.box_space(viewport)?;
+                    let (points, depth) = self.box_space(viewport, drag.geometry.visible_only)?;
                     if let Some(drag) = self.polygon_fill_drag.as_mut() {
                         drag.visible_loop_triangles = visible_loop_triangles(selection, depth.as_ref());
                         (drag.points, drag.depth, drag.camera, drag.last_box) = (points, depth, self.camera, None);
@@ -169,25 +205,27 @@ impl Session {
         }
 
         let material = self.fill_material()?;
-        let (points, depth) = self.box_space(viewport)?;
+        let geometry = self.fill_geometry(scope);
+        let (points, depth) = self.box_space(viewport, geometry.visible_only)?;
         let (fill_groups, polygons, quad_loops) = if selection == FillSelection::Rectangle {
-            let polygons = match self.tool.polygon_fill.mode {
+            let polygons = match geometry.mode {
                 FillMode::Triangle | FillMode::Polygon => None,
                 FillMode::UvIsland | FillMode::Mesh => Some(TrianglePartition::new(&self.mesh, material, polygon_edges)),
             };
-            (self.fill_partition(material), polygons, None)
+            (self.fill_partition(material, geometry.mode), polygons, None)
         } else {
             let groups = TrianglePartition::new(&self.mesh, material, polygon_edges);
             let loops = QuadLoops::new(&self.mesh, &groups);
             (groups, None, Some(loops))
         };
         let visible_loop_triangles = visible_loop_triangles(selection, depth.as_ref());
-        let paint = self.fill_paint(MaskGray::Value(self.tool.polygon_fill.mask_value), Tool::PolygonFill);
+        let paint = self.polygon_paint(scope);
         self.polygon_fill_drag = Some(PolygonFillDrag {
             ts,
             target,
             viewport,
             selection,
+            geometry,
             camera: self.camera,
             before: self.doc.clone(),
             paint,
@@ -198,7 +236,8 @@ impl Session {
             polygons,
             quad_loops,
             visible_loop_triangles,
-            filled: BTreeSet::new(),
+            selected: BTreeSet::new(),
+            changed: false,
             last_box: None,
             failed: false,
         });
@@ -216,7 +255,7 @@ impl Session {
             let point = |vertex: usize| drag.points.get(vertex).copied().flatten();
             Some([point(a)?, point(b)?, point(c)?])
         };
-        let selected = loops.select(seed, &drag.points, [start, end], selection, self.tool.polygon_fill.hit_test, |polygon| {
+        let selected = loops.select(seed, &drag.points, [start, end], selection, drag.geometry.hit_test, |polygon| {
             let &[a, b] = drag.fill_groups.groups.get(polygon)?.as_slice() else { return None };
             Some([corners(a)?, corners(b)?])
         });
@@ -236,15 +275,12 @@ impl Session {
     }
 
     /// Each vertex where a box sees it (viewport pixels for a 3D view of size `viewport`, else texture coordinates) and, for visible polygons only in 3D, what the camera sees
-    fn box_space(&self, viewport: Option<Vec2>) -> Result<(Vec<Option<Vec2>>, Option<EyeDepth>)> {
+    fn box_space(&self, viewport: Option<Vec2>, visible_only: bool) -> Result<(Vec<Option<Vec2>>, Option<EyeDepth>)> {
         let Some(size) = viewport else { return Ok((self.mesh.uvs.iter().copied().map(Some).collect(), None)) };
 
         let view_proj = self.camera.view_proj(size.x / size.y);
         let points = self.mesh.positions.iter().map(|position| screen_point(view_proj, *position, size)).collect();
-        let depth = self
-            .tool
-            .polygon_fill
-            .visible_only
+        let depth = visible_only
             .then(|| {
                 crate::depth_device::eye_depth(self.depth_device.as_deref(), &self.shown_mesh(), &self.camera, (size.x as u32, size.y as u32), true, &|_| true)
             })
@@ -259,8 +295,8 @@ impl Session {
     }
 
     /// The triangles the current fill mode fills together, for `material`
-    fn fill_partition(&self, material: usize) -> TrianglePartition {
-        match self.tool.polygon_fill.mode {
+    fn fill_partition(&self, material: usize, mode: FillMode) -> TrianglePartition {
+        match mode {
             FillMode::Triangle => TrianglePartition::new(&self.mesh, material, |_, _| Vec::<u32>::new()),
             FillMode::Polygon => TrianglePartition::new(&self.mesh, material, polygon_edges),
             FillMode::UvIsland => TrianglePartition::uv_islands(&self.mesh, material),
@@ -269,18 +305,25 @@ impl Session {
     }
 
     /// Fill the fill-mode group holding `triangle` and its symmetry copies (one undo step)
-    fn fill_group_of(&mut self, triangle: u32) -> Result<usize> {
+    fn fill_group_of(&mut self, triangle: u32, scope: FillScope) -> Result<(usize, bool)> {
         let texture_set = self.ts();
         let material = self.fill_material()?;
-        let groups = self.fill_partition(material);
+        let groups = self.fill_partition(material, self.fill_geometry(scope).mode);
         let triangles: BTreeSet<u32> = groups.group(triangle).unwrap_or_default().iter().copied().collect();
         let triangles = self.with_symmetry_copies(&groups, triangles);
 
         let (uv_buffer, mut canvas) = self.fill_canvas(texture_set)?;
         fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &triangles);
-        self.commit_fill("Polygon fill", texture_set, &canvas, &MaskGray::Value(self.tool.polygon_fill.mask_value), Tool::PolygonFill)?;
+        let paint = self.polygon_paint(scope);
+        let changed = if self.quick_mask.editing {
+            self.paint_polygon_fill(texture_set, &canvas, &paint)?
+        } else {
+            self.edit_if_changed("Polygon fill", false, |session| {
+                session.paint_polygon_fill(texture_set, &canvas, &paint).map(|changed| (changed, changed))
+            })?
+        };
 
-        Ok(triangles.len())
+        Ok((triangles.len(), changed))
     }
 
     /// The mesh as the 3D view shows it: hidden texture sets' triangles collapse to a point, so nothing behind them counts as hidden
@@ -312,7 +355,7 @@ impl Session {
             let [first, second, third] = self.mesh.tri(triangle as usize)?;
             Some([point(first)?, point(second)?, point(third)?])
         };
-        let hit_test = self.tool.polygon_fill.hit_test;
+        let hit_test = drag.geometry.hit_test;
         let mut polygon_corners = Vec::new();
         let mut groups = BTreeSet::new();
         for polygon in &drag.polygons.as_ref().unwrap_or(&drag.fill_groups).groups {
@@ -334,32 +377,33 @@ impl Session {
     /// Show the box drag's fill of `selected`: the document before the drag, refilled when the selection changed
     fn show_box_fill(&mut self, selected: BTreeSet<u32>) -> Result<usize> {
         let Some(mut drag) = self.polygon_fill_drag.take() else { return Ok(0) };
-        if drag.filled == selected {
+        if drag.selected == selected {
             self.polygon_fill_drag = Some(drag);
             return Ok(selected.len());
         }
 
         let texture_set = drag.ts;
         let previous = std::mem::replace(&mut self.doc, drag.before.clone());
-        if let Some(masks) = &drag.quick_mask_before {
+        if drag.changed && let Some(masks) = &drag.quick_mask_before {
             self.quick_mask.masks = masks.clone();
             self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
         }
 
         let painted = if selected.is_empty() {
-            Ok(())
+            Ok(false)
         } else {
             self.fill_canvas(texture_set).and_then(|(uv_buffer, mut canvas)| {
                 let material = self.doc.project.texture_set(texture_set)?.material;
                 fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &selected);
-                self.paint_fill(texture_set, &canvas, &drag.paint)
+                self.paint_polygon_fill(texture_set, &canvas, &drag.paint)
             })
         };
 
         // A failed fill is reported once and leaves the document as before the drag; the rest of the drag fills nothing
         let selected_count = selected.len();
         drag.failed = painted.is_err();
-        drag.filled = if drag.failed { BTreeSet::new() } else { selected };
+        drag.selected = if drag.failed { BTreeSet::new() } else { selected };
+        drag.changed = painted.as_ref().is_ok_and(|changed| *changed);
         self.polygon_fill_drag = Some(drag);
         self.invalidate_changed(&previous);
 
@@ -474,7 +518,7 @@ mod tests {
 
         for fill_mode in [FillMode::UvIsland, FillMode::Mesh] {
             session.tool.polygon_fill.mode = fill_mode;
-            let groups = session.fill_partition(0);
+            let groups = session.fill_partition(0, session.tool.polygon_fill.mode);
             assert_eq!(groups.group(0).map(<[u32]>::len), Some(per_plane), "{fill_mode:?}: the whole first plane");
             assert_eq!(groups.group(per_plane as u32).map(<[u32]>::len), Some(per_plane), "{fill_mode:?}: only the second plane");
         }
@@ -485,10 +529,10 @@ mod tests {
         let mut session = fill_session(primitives::plane(2.0, 2));
 
         session.tool.polygon_fill.mode = FillMode::Triangle;
-        assert_eq!(session.fill_partition(0).group(0), Some(&[0][..]));
+        assert_eq!(session.fill_partition(0, session.tool.polygon_fill.mode).group(0), Some(&[0][..]));
 
         session.tool.polygon_fill.mode = FillMode::Polygon;
-        let mut quad = session.fill_partition(0).group(0).unwrap().to_vec();
+        let mut quad = session.fill_partition(0, session.tool.polygon_fill.mode).group(0).unwrap().to_vec();
         quad.sort_unstable();
         assert_eq!(quad, [0, 1], "the quad's two triangles and no other quad");
     }

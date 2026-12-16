@@ -68,9 +68,9 @@ pub(crate) fn swatch(app: &mut TextureCraftApp, ui: &mut Ui, mask: bool) {
         if mask {
             // Model mask samples have equal components. External screen colors use luminance.
             let gray = texturecraft_engine::core::lum(color);
-            app.run("tool.material", json!({"maskValue": gray}));
+            app.run("tool.material", json!({"target": "polygonFill", "maskValue": gray}));
         } else {
-            app.run("tool.material", json!({"channel": channel.id(), "color": color}));
+            app.run("tool.material", json!({"target": "polygonFill", "channel": channel.id(), "color": color}));
         }
     }
 }

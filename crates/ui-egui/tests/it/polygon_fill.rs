@@ -178,21 +178,27 @@ fn shift_at_press_applies_only_to_one_fill_even_when_released_before_the_pointer
     assert_eq!(history(&harness).len(), before + 1);
     assert_eq!(harness.state().session.tool.polygon_fill.selection, FillSelection::Rectangle);
     let target = harness.state().session.selected_layer().unwrap();
-    let painted = |h: &Harness<'_, TextureCraftApp>| {
-        let pixels = h.state().session.doc.pixels.layer(target, Channel::BaseColor).unwrap();
-        pixels.get(pixels.width() * 7 / 8, pixels.height() / 8)[3] > 0
+    let painted = |h: &Harness<'_, TextureCraftApp>, eighths| {
+        h.state()
+            .session
+            .doc
+            .pixels
+            .layer(target, Channel::BaseColor)
+            .is_some_and(|pixels| pixels.get(pixels.width() * eighths / 8, pixels.height() / 8)[3] > 0)
     };
-    assert!(painted(&harness), "the far end of the quad row was part of the temporary loop");
+    assert!(painted(&harness, 7), "the far end of the quad row was part of the temporary loop");
     harness.state_mut().session.undo().unwrap();
     click(&mut harness, start);
-    assert!(!painted(&harness), "the next plain click is back to one polygon");
+    assert_eq!(history(&harness).len(), before + 1);
+    assert!(painted(&harness, 1), "the next plain click fills the polygon under the pointer");
+    assert!(!painted(&harness, 7), "the next plain click is back to one polygon");
 }
 
 #[test]
 fn the_top_bar_eyedropper_samples_the_selected_mask_without_painting() {
     let mut harness = quad_loop_app();
     harness.state_mut().run("mask.add.white", json!({}));
-    harness.state_mut().run("tool.material", json!({"maskValue": 0.25}));
+    harness.state_mut().run("tool.material", json!({"target": "polygonFill", "maskValue": 0.25}));
     harness.run_steps(3);
     assert!(harness.query_all_by_label("Fill gray").next().is_some());
     let picker = harness.get_all_by_label("Pick fill gray").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();

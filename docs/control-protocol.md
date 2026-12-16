@@ -203,17 +203,27 @@ still varies stamp size independently.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
 
-Polygon Fill starts with Rectangle selection, Polygon granularity and Base Color enabled.
-`tool.fillSelection` sets the 3D selection shape (`rectangle`, `wholeLoop`, or `partialLoop`),
-the `hitTest` (`intersection` or `containedCenter`), and `visibleOnly`. With Polygon Fill selected,
-`tool.click` accepts a 3D point for a whole loop, or `x0`, `y0`, `x1`, `y1` for a drag. A partial
-loop requires distinct start and end points. Loop results include `triangles` and `polygons`.
-UV points and boxes continue to use `tool.fillMode`. Use one batch or one control session for
-tool setup and the fill so they affect the same project session.
+Polygon Fill starts with Rectangle selection, Polygon granularity, and only Base Color enabled.
+Equip it with `tool.polygonFill`, then use `tool.fill` with a 3D point (`x`, `y`), a 3D drag
+(`x0`, `y0`, `x1`, `y1`), a UV point (`uv`), or a UV box (`uv0`, `uv1`). A 3D request can supply
+`shape` (`rectangle`, `wholeLoop`, or `partialLoop`) or use the current selection. A partial loop
+needs distinct drag endpoints. UV requests always use point or box selection. The returned
+`triangles` and, for loops, `polygons` count selected geometry. `changed` reports whether any
+target texels changed.
 
-`tool.fillBlending` sets the Polygon Fill mode and opacity. With that tool selected, `tool.material`
-sets its channel switches and mask value. `tool.fillColorPick` takes `x`, `y` and optional
-`viewport`, then sets the fill color or selected-mask gray without painting.
+`tool.fillMode {target: "polygonFill", mode}` sets the granularity. `tool.fillSelection` accepts
+`target: "polygonFill"`, `shape`, `hitTest` (`intersection` or `containedCenter`), and
+`visibleOnly`. Supplying `shape` also selects the Polygon Fill settings. `tool.fillBlending`
+sets document fill blend and opacity. Quick Mask uses coverage and opacity.
+`tool.material {target: "polygonFill", ...}` sets fill channel switches and document-mask gray.
+Channel colors are shared with the other tools. `tool.fillColorPick` takes `x`, `y` and optional
+`viewport` and sets the shared color or fill mask gray without painting.
+
+Unqualified `tool.click` uses point, rectangle, and UV selection with the shared `tool.brush`
+opacity and `tool.material` channels and mask gray. Configure its granularity with unscoped
+`tool.fillMode` and its rectangle hit test and visibility with unscoped `tool.fillSelection`.
+`tool.fillMode {}` resets its granularity to Triangle. Its `triangles` response counts selected
+geometry. Use one batch or control session for tool setup and the fill.
 
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets

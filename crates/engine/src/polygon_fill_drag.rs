@@ -11,6 +11,7 @@ use texturecraft_texel::TileImage;
 use crate::FillSelection;
 use crate::painting::FillPaint;
 use crate::polygon_fill_loops::QuadLoops;
+use crate::polygon_fill_settings::FillGeometry;
 use crate::session::{Document, StackTarget};
 use texturecraft_geom::TrianglePartition;
 
@@ -23,6 +24,7 @@ pub(crate) struct PolygonFillDrag {
     /// The 3D view's size in pixels, or None for a drag in the 2D view
     pub viewport: Option<Vec2>,
     pub selection: FillSelection,
+    pub geometry: FillGeometry,
     /// The camera [`PolygonFillDrag::points`] and [`PolygonFillDrag::depth`] were made with
     pub camera: OrbitCamera,
     /// The document before the drag, refilled each time the selection changes
@@ -41,8 +43,10 @@ pub(crate) struct PolygonFillDrag {
     pub polygons: Option<TrianglePartition>,
     pub quad_loops: Option<QuadLoops>,
     pub visible_loop_triangles: Option<HashSet<u32>>,
-    /// The triangles filled so far
-    pub filled: BTreeSet<u32>,
+    /// Geometry selected in the latest preview.
+    pub selected: BTreeSet<u32>,
+    /// Whether that preview changed the paint target.
+    pub changed: bool,
     /// The box last shown, lowest corner first: an unmoved box isn't selected again
     pub last_box: Option<(Vec2, Vec2)>,
     /// The fill failed (reported once): the rest of the drag fills nothing
