@@ -115,6 +115,68 @@ fn check_clone(target: &str) {
 }
 
 #[test]
+fn composite_clone_accounts_for_the_draws_using_the_painted_pixels() {
+    for case in ["instance", "opacity", "mask", "folder", "short normal"] {
+        let mut s = Session::new_project("Clone", primitives::plane(2.0, 4), "builtin:plane", None, 128).unwrap();
+        add(&mut s, "layer.add.fill", json!({"height":0.2,"color":[0.8,0.6,0.4]}));
+        execute(&mut s, "layer.fill.set", &json!({"channel":"normal","value":[0.9,0.5,0.8]})).unwrap();
+        if case == "short normal" {
+            execute(&mut s, "layer.blend", &json!({"channel":"normal","opacity":0.5})).unwrap();
+        }
+        if case == "folder" {
+            add(&mut s, "layer.add.group", Value::Null);
+            execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();
+        }
+        let paint = add(&mut s, "layer.add.paint", Value::Null);
+        execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+        match case {
+            "instance" => {
+                add(&mut s, "layer.instance", json!({"layer":paint.0}));
+            }
+            "opacity" => {
+                execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();
+            }
+            "mask" => {
+                execute(&mut s, "effect.add.fill", &json!({"target":"mask","value":0.5})).unwrap();
+                execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+            }
+            _ => {}
+        }
+
+        execute(&mut s, "tool.brush", &json!({"size":10, "hardness":100})).unwrap();
+        let channels = [Channel::Height, Channel::BaseColor, Channel::Normal];
+        s.tool.enabled = channels.into_iter().collect();
+        s.tool.values.insert(Channel::Height, [0.125; 3]);
+        s.tool.values.insert(Channel::BaseColor, [0.9, 0.6, 0.7]);
+        s.tool.values.insert(Channel::Normal, [0.5, 0.56, 1.0]);
+        execute(&mut s, "tool.strokeUv", &json!({"points":[[0.75,0.5]]})).unwrap();
+        s.tool.values.insert(Channel::Height, [0.25; 3]);
+        s.tool.values.insert(Channel::BaseColor, [0.7, 0.8, 0.9]);
+        s.tool.values.insert(Channel::Normal, [0.5, 0.5, 1.0]);
+        execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5]]})).unwrap();
+        s.update();
+
+        let read = |s: &Session, x| channels.map(|channel| s.caches[0].composite.value(channel, x, 64));
+        let sample = read(&s, 32);
+        assert!(sample[0][0] > read(&s, 96)[0][0], "{case}");
+        let check = |s: &Session| {
+            let cloned = read(s, 96);
+            for (channel, (actual, expected)) in channels.into_iter().zip(cloned.into_iter().zip(sample)) {
+                assert!(actual.iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.002), "{case} {channel:?}: {actual:?} vs {expected:?}");
+            }
+        };
+        execute(&mut s, "tool.clone", &Value::Null).unwrap();
+        execute(&mut s, "tool.cloneSource", &json!({"uv":[0.25,0.5]})).unwrap();
+        s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+        s.update();
+        check(&s);
+        s.end_stroke().unwrap();
+        s.update();
+        check(&s);
+    }
+}
+
+#[test]
 fn image_and_material_drops_use_the_supplied_channels() {
     let mut s = session();
     let mut png = Vec::new();

@@ -1,17 +1,50 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use texturecraft_compose::Composite;
-use texturecraft_core::{BlendMode, Channel, LayerId, LayerKind, blend::rnm};
-use texturecraft_geom::UvGBuffer;
-use texturecraft_texel::TILE;
+use texturecraft_core::{BlendMode, Channel, ChannelKind, LayerId, LayerKind, Project, blend::rnm};
+use texturecraft_geom::{UvGBuffer, glam::Vec3};
+use texturecraft_texel::{TILE, TileImage, from_u16};
 
 use super::{Pickup, PickupSnapshot};
 
-/// The frozen stack under a composite clone's destination, evaluated once per touched tile
+/// One visible use of the shared paint, including the folders through which it draws
+#[derive(Clone, Debug)]
+struct Draw {
+    masks: Vec<LayerId>,
+    opacity: BTreeMap<Channel, f32>,
+}
+
+impl Draw {
+    fn new(project: &Project, row: LayerId, modes: &BTreeMap<Channel, BlendMode>) -> Option<Self> {
+        let mut masks = Vec::new();
+        let mut opacity: BTreeMap<_, _> = modes.keys().map(|&channel| (channel, 1.0)).collect();
+        let mut current = Some(row);
+        let mut visited = BTreeSet::new();
+        while let Some(id) = current {
+            if !visited.insert(id) || !project.layers.get(&id)?.visible {
+                return None;
+            }
+
+            let layer = project.content_layer(id)?;
+            for (&channel, weight) in &mut opacity {
+                *weight *= layer.blend(channel).filter(|b| b.mode != BlendMode::Disable).map_or(0.0, |b| b.opacity.clamp(0.0, 1.0));
+            }
+            if project.layers.get(&project.mask_owner(id))?.mask.as_ref().is_some_and(|mask| mask.enabled) {
+                masks.push(id);
+            }
+            current = project.locate(id)?.1;
+        }
+        Some(Self { masks, opacity })
+    }
+}
+
+/// The frozen background under a composite clone, evaluated once per touched tile
 #[derive(Clone, Debug)]
 pub(super) struct CloneBase {
     snapshot: PickupSnapshot,
     modes: BTreeMap<Channel, BlendMode>,
+    draws: Vec<Draw>,
+    masks: BTreeMap<LayerId, TileImage>,
     loaded: BTreeSet<(u32, u32)>,
     output: Composite,
 }
@@ -19,22 +52,45 @@ pub(super) struct CloneBase {
 impl CloneBase {
     pub(super) fn below(mut snapshot: PickupSnapshot, target: LayerId, pickup: &Pickup) -> Option<Self> {
         let project = &mut snapshot.project;
-
-        // An instance draws its source's blends at the selected row's position
         let layer = project.content_layer(target)?;
+        let source = layer.id;
         let mut modes = BTreeMap::new();
         for &channel in pickup.values.keys() {
             let mode = layer.blend(channel)?.mode;
-            match (channel, mode) {
-                (Channel::Height, BlendMode::LinearDodge)
-                | (Channel::AmbientOcclusion, BlendMode::Multiply)
-                | (Channel::Normal, BlendMode::NormalMapDetail) => {
-                    modes.insert(channel, mode);
-                }
-                _ => {}
+            if matches!(mode, BlendMode::LinearDodge | BlendMode::Multiply)
+                || (mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap)
+            {
+                modes.insert(channel, mode);
             }
         }
         if modes.is_empty() {
+            return None;
+        }
+
+        // Every instance writes the same pixels as its source. Exclude all those draws
+        // from the background and keep their individual mask and opacity contributions
+        let mut draws = Vec::new();
+        let stack = &project.texture_sets.get(snapshot.ts)?.stack;
+        let mut rows = stack.clone();
+        let mut shared = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        while let Some(id) = rows.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+
+            let row = project.layers.get(&id)?;
+            if !row.visible {
+                continue;
+            }
+
+            rows.extend_from_slice(row.children());
+            if project.content_layer(id).is_some_and(|layer| layer.id == source) && let Some(draw) = Draw::new(project, id, &modes) {
+                shared.insert(id);
+                draws.push(draw);
+            }
+        }
+        if draws.is_empty() {
             return None;
         }
 
@@ -52,23 +108,39 @@ impl CloneBase {
                 break;
             }
         }
+        for id in shared {
+            project.layers.get_mut(&id)?.visible = false;
+        }
 
-        // An empty stack has neutral channel defaults and needs no second lookup
+        let (width, height) = (pickup.gbuf.width, pickup.gbuf.height);
+        let mut masks = BTreeMap::new();
+        for &id in draws.iter().flat_map(|draw| &draw.masks) {
+            masks.entry(id).or_insert_with(|| TileImage::new(width, height, 1));
+        }
+
+        // A single unmasked draw over neutral defaults can still take the GPU path
         let stack = &project.texture_sets.get(snapshot.ts)?.stack;
-        if stack.iter().all(|id| {
-            project.layers.get(id).is_none_or(|layer| {
-                !layer.visible
-                    || (matches!(layer.kind, LayerKind::Paint)
-                        && layer.content_effects.is_empty()
-                        && modes.keys().all(|&channel| snapshot.pixels.layer(*id, channel).is_none()))
+        if let [draw] = &draws[..]
+            && masks.is_empty()
+            && modes.iter().all(|(channel, mode)| {
+                let neutral = if *mode == BlendMode::Multiply { [1.0; 3] } else { [0.0; 3] };
+                draw.opacity.get(channel) == Some(&1.0) && (*mode == BlendMode::NormalMapDetail || channel.default_value() == neutral)
             })
-        }) {
+            && stack.iter().all(|id| {
+                project.layers.get(id).is_none_or(|layer| {
+                    !layer.visible
+                        || (matches!(layer.kind, LayerKind::Paint)
+                            && layer.content_effects.is_empty()
+                            && modes.keys().all(|&channel| snapshot.pixels.layer(*id, channel).is_none()))
+                })
+            })
+        {
             return None;
         }
 
         let channels = modes.keys().copied().collect::<Vec<_>>();
-        let output = Composite::with_size(&channels, pickup.gbuf.width, pickup.gbuf.height);
-        Some(Self { snapshot, modes, output, loaded: BTreeSet::new() })
+        let output = Composite::with_size(&channels, width, height);
+        Some(Self { snapshot, modes, draws, masks, output, loaded: BTreeSet::new() })
     }
 
     pub(super) fn load(&mut self, gbuf: &UvGBuffer, texels: &[(u32, u32, f32)]) {
@@ -83,20 +155,81 @@ impl CloneBase {
             && let Some(inputs) = self.snapshot.inputs(gbuf)
         {
             texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
+            for (&id, image) in &mut self.masks {
+                texturecraft_compose::eval::mask_values_into(&inputs, id, &missing, image);
+            }
         }
     }
 
     pub(super) fn paint(&self, channel: Channel, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
         let Some(mode) = self.modes.get(&channel) else { return sample };
         let under = self.output.value(channel, x, y);
-        match mode {
-            BlendMode::LinearDodge => [(sample[0] - under[0]).clamp(-1.0, 1.0); 3],
-            BlendMode::Multiply if under[0] > 0.0 => [(sample[0] / under[0]).min(1.0); 3],
-            BlendMode::Multiply => [1.0; 3],
+        let weights = self.draws.iter().map(|draw| {
+            let opacity = draw.opacity.get(&channel).copied().unwrap_or_default();
+            draw.masks.iter().filter_map(|id| self.masks.get(id)).fold(opacity, |w, mask| w * from_u16(mask.get(x, y)[0]))
+        });
+        let weight = weights.clone().sum::<f32>();
+        if weight <= f32::EPSILON {
+            return sample;
+        }
 
-            // Undo the base normal's rotation by reversing its tangent components
-            BlendMode::NormalMapDetail => rnm([1.0 - under[0], 1.0 - under[1], under[2]], sample),
+        let min = if channel.kind() == ChannelKind::Signed { -1.0 } else { 0.0 };
+        let delta = |i: usize| (sample[i] - under[i]) / weight;
+        match mode {
+            BlendMode::LinearDodge => std::array::from_fn(|i| delta(i).clamp(min, 1.0)),
+            BlendMode::Multiply => std::array::from_fn(|i| {
+                if under[i].abs() <= f32::EPSILON {
+                    return 1.0;
+                }
+                if self.draws.len() == 1 {
+                    return (1.0 + delta(i) / under[i]).clamp(min, 1.0);
+                }
+
+                // Repeated Multiply draws each scale the previous result by 1 + w * (paint - 1)
+                let ratio = (sample[i] / under[i]).clamp(0.0, 1.0);
+                let (mut low, mut high) = (0.0, 1.0);
+                for _ in 0..16 {
+                    let mid = (low + high) * 0.5;
+                    if weights.clone().map(|w| 1.0 + w * (mid - 1.0)).product::<f32>() < ratio {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                (low + high) * 0.5
+            }),
+            BlendMode::NormalMapDetail => {
+                let mut goal = std::array::from_fn(|i| under[i] + delta(i));
+                let mut paint = detail(under, goal);
+                if self.draws.len() > 1 {
+                    // Replay shared draws to refine the direction after successive rotations
+                    for _ in 0..6 {
+                        let result = weights.clone().fold(under, |base, w| {
+                            let blended = rnm(base, paint);
+                            std::array::from_fn(|i| base[i] + w * (blended[i] - base[i]))
+                        });
+                        goal = std::array::from_fn(|i| goal[i] + (sample[i] - result[i]) / weight);
+                        paint = detail(under, goal);
+                    }
+                }
+                paint
+            }
             _ => sample,
         }
     }
+}
+
+/// Invert the RNM matrix t * tᵀ - t.z * I before normalizing the recovered detail
+/// Opacity can leave the decoded base shorter than a unit normal
+fn detail(base: [f32; 3], result: [f32; 3]) -> [f32; 3] {
+    let unpack = |packed| Vec3::from_array(packed) * 2.0 - Vec3::ONE;
+    let t = unpack(base) + Vec3::Z;
+    let n = unpack(result);
+    let divisor = t.length_squared() - t.z;
+    if divisor.abs() <= f32::EPSILON || t.z <= f32::EPSILON {
+        return result;
+    }
+
+    let u = (t * (t.dot(n) / divisor) - n).normalize_or_zero();
+    (Vec3::new(-u.x, -u.y, u.z) * 0.5 + Vec3::splat(0.5)).to_array()
 }

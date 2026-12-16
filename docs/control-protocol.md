@@ -191,10 +191,12 @@ Clone tool's source. The source belongs to the active texture set: selecting ano
 {cloneAligned}` (default `true`) chooses how later strokes use it: aligned keeps the offset the
 first stroke fixed, so the source moves along with the brush; `false` makes every stroke start
 sampling at the source point. Changing `cloneAligned` forgets the offset of earlier strokes.
-On a paint layer, composite Clone accounts for the destination stack when adding height,
-multiplying ambient occlusion or applying normal detail. The stored paint stays within the
-channel range. Multiply cannot lighten a darker background, and a height difference is
-limited to the signed paint range. Layer Clone copies the layer values directly.
+On a paint layer, composite Clone accounts for Add, Multiply and normal detail, including
+channel opacity, layer and folder masks, and visible instances of the same paint layer.
+The stored paint stays within the channel range. Multiply cannot lighten a darker background,
+and a height difference is limited to the signed paint range. Overlapping instances with
+intervening effects or repeated normal rotations may only approximate the sampled appearance.
+Layer Clone copies the layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values
