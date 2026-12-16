@@ -74,6 +74,25 @@ fn undo_of_a_different_camera_keeps_the_working_lens_and_lock() {
 }
 
 #[test]
+fn undo_of_removal_distinguishes_identical_presets() {
+    let mut s = session();
+    for name in ["Shot", "Other"] {
+        execute(&mut s, "camera.add", &json!({"name": name})).unwrap();
+    }
+    // Imported cameras can share the same name and pose
+    s.doc.project.cameras[1].name = "Shot".into();
+    execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    execute(&mut s, "camera.options", &json!({"locked": true})).unwrap();
+    execute(&mut s, "camera.select", &json!({"index": 1})).unwrap();
+    execute(&mut s, "camera.remove", &json!({"index": 0})).unwrap();
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+    let list = execute(&mut s, "camera.list", &json!({})).unwrap();
+    assert_eq!(list["selected"], 1);
+    assert_eq!(list["cameras"][0]["locked"], true);
+    assert_eq!(list["cameras"][1]["locked"], false);
+}
+
+#[test]
 fn two_imported_cameras_keep_distinct_frames_and_lenses_after_reopening() {
     let mut s = session();
     let dir = tempfile::tempdir().unwrap();

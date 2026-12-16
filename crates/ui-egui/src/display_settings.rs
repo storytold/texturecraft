@@ -356,12 +356,13 @@ mod tests {
         app.run("camera.select", json!({"index": 0})).unwrap();
         let ctx = egui::Context::default();
         for width in [240.0, 360.0] {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_max_width(width);
                 let mut display = app.session.doc.project.display.clone();
                 camera(app, ui, &mut display);
                 assert!(ui.min_rect().width() <= width + 1.0, "panel width {width}, controls {:?}", ui.min_rect());
             });
+            output.textures_delta.clear();
         }
     }
 
