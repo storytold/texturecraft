@@ -122,9 +122,8 @@ fn replacing_a_paused_project_starts_a_fresh_render_in_the_same_mode() {
             .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui))
             .drop_without_applying_deltas();
     };
-    let inspect = |app: &mut crate::TextureCraftApp| {
-        crate::control::handle(app, &context, "ui.inspect", &serde_json::Value::Null)["result"]["renderStatus"].clone()
-    };
+    let inspect =
+        |app: &mut crate::TextureCraftApp| crate::control::handle(app, &context, "ui.inspect", &serde_json::Value::Null)["result"]["renderStatus"].clone();
 
     draw(&mut app);
     let previous_job = app.render.job.as_ref().unwrap().latest.clone();
@@ -191,11 +190,8 @@ fn saving_a_paused_cpu_frame_uses_its_pixels_after_denoise_changes() {
     app.render.shown = Some((2, 1, pixels.clone()));
     app.render.shown_output = Some(shown_output);
     app.render.samples = 1;
-    app.render.texture = Some(context.load_texture(
-        "paused CPU frame",
-        egui::ColorImage::from_rgba_unmultiplied([2, 1], &pixels),
-        egui::TextureOptions::LINEAR,
-    ));
+    app.render.texture =
+        Some(context.load_texture("paused CPU frame", egui::ColorImage::from_rgba_unmultiplied([2, 1], &pixels), egui::TextureOptions::LINEAR));
     app.ui.render.denoise = !app.ui.render.denoise;
     assert_ne!(super::output(app), shown_output, "resume will request a different output");
 
@@ -413,17 +409,11 @@ fn a_late_cpu_pass_keeps_the_paused_picture_until_resume() {
     ));
     let latest = Arc::new(Mutex::new(None));
     let (wake, _receiver) = mpsc::sync_channel(1);
-    app.render.job = Some(super::Job {
-        key: render_key,
-        latest: latest.clone(),
-        cancel: Arc::new(AtomicBool::new(false)),
-        requested: Arc::new(Mutex::new(request)),
-        wake,
-    });
+    app.render.job =
+        Some(super::Job { key: render_key, latest: latest.clone(), cancel: Arc::new(AtomicBool::new(false)), requested: Arc::new(Mutex::new(request)), wake });
 
     super::set_paused(&mut app, &context, true);
-    *latest.lock().unwrap() =
-        Some(Ok(super::Frame { width: size.0, height: size.1, rgba: later.clone(), samples: 2, output: request.output, elapsed: 1.0 }));
+    *latest.lock().unwrap() = Some(Ok(super::Frame { width: size.0, height: size.1, rgba: later.clone(), samples: 2, output: request.output, elapsed: 1.0 }));
     let draw = |app: &mut crate::TextureCraftApp| {
         context.run_ui(Default::default(), |ui| super::show_cpu(app, ui, rect)).drop_without_applying_deltas();
     };
@@ -899,9 +889,7 @@ fn queue_gpu_save(app: &mut crate::TextureCraftApp, context: &egui::Context) -> 
 fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
     app.ui.hide_ui = true;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
-    context
-        .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui))
-        .drop_without_applying_deltas();
+    context.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui)).drop_without_applying_deltas();
 }
 
 #[cfg(not(target_arch = "wasm32"))]

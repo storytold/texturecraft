@@ -35,9 +35,9 @@ mod frame_floor;
 mod motion;
 mod request;
 mod spp_control;
-mod time_unit;
 #[cfg(test)]
 mod tests;
+mod time_unit;
 
 use budget::Budget;
 use motion::Motion;
@@ -762,12 +762,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
 
     let display = display(app);
     let output = (display.denoise, display.effects);
-    if app
-        .render
-        .gpu_failure
-        .as_ref()
-        .is_some_and(|((failed_key, failed_output), _)| *failed_output == output && *failed_key == gpu_scene_key(&app.session))
-    {
+    if app.render.gpu_failure.as_ref().is_some_and(|((failed_key, failed_output), _)| *failed_output == output && *failed_key == gpu_scene_key(&app.session)) {
         return show_still_gpu(app, ui, rect, &render_state);
     }
 
@@ -1337,8 +1332,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
             }
             let ready = if on_gpu {
                 app.render.gpu.as_ref().is_some_and(|view| {
-                    (app.render.samples > 0 || (paused && view.has_image))
-                        && matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle)
+                    (app.render.samples > 0 || (paused && view.has_image)) && matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle)
                 })
             } else {
                 // Pausing holds the shown pixels, even when output settings change for Resume.
