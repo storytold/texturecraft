@@ -89,7 +89,7 @@ pub(crate) fn scene_picker_color(app: &TextureCraftApp, bar: Id, point: Vec2, vi
 }
 
 fn picker_id(mask: bool) -> Id {
-    Id::new(("polygon_fill_eyedropper", mask))
+    Id::unique(("polygon_fill_eyedropper", mask))
 }
 
 #[derive(Clone, Copy)]
@@ -200,7 +200,7 @@ pub(crate) fn paint_loop_preview(ui: &Ui, rect: Rect, preview: Option<LoopPrevie
     let background = Rect::from_min_size(anchor, label_size);
     painter.rect_filled(background, 4.0, tokens.viewport);
     painter.galley(anchor + egui::vec2(6.0, 4.0), label_box, tokens.viewport_text);
-    let notice = ui.interact(background, Id::new("polygon_fill_preview_count"), Sense::empty());
+    let notice = ui.interact(background, Id::unique("polygon_fill_preview_count"), Sense::empty());
     notice.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, label.as_str()));
     ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
 }
