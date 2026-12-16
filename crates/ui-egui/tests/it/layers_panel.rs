@@ -57,6 +57,48 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
     h.run_steps(3);
 }
 
+#[test]
+fn painting_on_fill_content_offers_one_undoable_paint_layer_in_both_views() {
+    use texturecraft_ui_egui::{state::ViewLayout, viewport};
+
+    const ACTION: &str = "Add paint layer above the selected fill";
+    for (layout, view_id) in [(ViewLayout::Only3D, viewport::view_3d_id()), (ViewLayout::Only2D, viewport::view_2d_id())] {
+        let (mut h, fill) = harness();
+        h.state_mut().ui.layout = layout;
+        h.state_mut().session.tool.tool = texturecraft_engine::Tool::Paint;
+        execute(&mut h.state_mut().session, "layer.select", &json!({"layer": fill.0, "target": "content"})).unwrap();
+        h.run_steps(4);
+        let at = h.ctx.read_response(view_id).unwrap().rect.center();
+        let before = h.state().session.history_labels().len();
+
+        click(&mut h, at);
+        assert_eq!(h.state().session.history_labels().len(), before, "a refused stroke does not edit the project");
+        h.get_by_role_and_label(egui::Role::Button, ACTION).click();
+        h.run_steps(3);
+
+        let session = &h.state().session;
+        let paint = session.selected_layer().unwrap();
+        let project = &session.doc.project;
+        assert!(matches!(project.layer(paint).unwrap().kind, LayerKind::Paint));
+        let (set, parent, index) = project.locate(fill).unwrap();
+        assert_eq!(project.locate(paint), Some((set, parent, index + 1)));
+        assert_eq!(session.history_labels().len(), before + 1);
+        execute(&mut h.state_mut().session, "edit.undo", &Value::Null).unwrap();
+        assert!(!h.state().session.doc.project.layers.contains_key(&paint));
+        assert_eq!(h.state().session.history_labels().len(), before);
+
+        execute(&mut h.state_mut().session, "layer.select", &json!({"layer": fill.0, "target": "content"})).unwrap();
+        h.run_steps(3);
+        click(&mut h, at);
+        execute(&mut h.state_mut().session, "layer.select", &json!({"layer": fill.0, "target": "mask"})).unwrap();
+        h.run_steps(3);
+        h.get_by_role_and_label(egui::Role::Button, ACTION).click();
+        h.run_steps(3);
+        assert_eq!(h.state().session.target, StackTarget::Mask);
+        assert_eq!(h.state().session.history_labels().len(), before, "the old prompt does not act after the paint target changes");
+    }
+}
+
 /// An instance without a mask of its own shows its source's mask thumbnail with the effect badge, so
 /// that thumbnail opens the source mask's effects and each of those rows can be selected from the instance.
 #[test]

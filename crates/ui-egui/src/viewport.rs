@@ -1216,8 +1216,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     let gizmo_handle = gizmo_free && !app.session.stroke_active() && began_on_handle;
 
-    let painting = tool_acts(app)
-        && !popup
+    let view_paint_input = !popup
         && !navigating_left
         && !adjusting
         && !stencil_held
@@ -1232,6 +1231,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !symmetry_handle
         && !gizmo_handle
         && !DecalDrop::blocks_input(ui.ctx());
+    let painting = tool_acts(app) && view_paint_input;
     let path_tool = app.session.tool.tool == Tool::Path;
     let viewport = app.session.viewport;
     let show = |app: &TextureCraftApp, point: Vec3| project(app, rect, point);
@@ -1279,6 +1279,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             app.session.continue_stroke(local(pointer), pressure);
             remember_line_anchor(app, local(pointer));
         }
+    } else if view_paint_input {
+        fill_paint_hint(app, &response, false);
     }
 
     // Finish a stroke even if a later keypress blocks painting
@@ -2051,6 +2053,25 @@ fn tool_acts(app: &TextureCraftApp) -> bool {
     app.ui.mode == crate::state::Mode::Painting && app.session.tool_usable(app.session.tool.tool)
 }
 
+/// A fill cannot receive paint on its content, but a deliberate paint gesture can offer a new layer.
+fn fill_paint_hint(app: &mut TextureCraftApp, response: &egui::Response, uv_view: bool) {
+    let tool = app.session.tool.tool;
+    if !(response.clicked_by(PointerButton::Primary) || response.drag_started_by(PointerButton::Primary))
+        || matches!(tool, Tool::ColorPicker | Tool::GeometryMask)
+        || (uv_view && tool == Tool::Projection)
+    {
+        return;
+    }
+    let Some(action) = crate::toast_action::ToastAction::for_fill_paint(app) else { return };
+    if app.toasts.iter().any(|toast| toast.action == Some(action)) {
+        return;
+    }
+    app.toast(tr("Paint strokes need a paint layer."), true);
+    if let Some(toast) = app.toasts.last_mut() {
+        toast.action = Some(action);
+    }
+}
+
 /// Whether the 2D view says that the equipped Projection tool paints in the 3D view only (the quick mask is painted like with a brush)
 fn projection_hint_shown(app: &TextureCraftApp) -> bool {
     tool_acts(app) && app.session.tool.tool == Tool::Projection && !app.session.quick_mask.editing
@@ -2560,8 +2581,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     // Painting in UV space; the Projection tool only paints in the 3D view, with or without a stencil
     let projection_hint = projection_hint_shown(app);
-    let painting = tool_acts(app)
-        && !projection_hint
+    let view_paint_input = !projection_hint
         && app.properties_popup.is_none()
         && !crate::layer_pick_list::blocks_view_input(app)
         && !crate::rail_popup::blocks_paint_input(app, ui.ctx())
@@ -2573,6 +2593,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !app.picking_symmetry_plane
         && app.picking_color.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
+    let painting = tool_acts(app) && view_paint_input;
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, true), |_, pointer| Some(to_uv(pointer).extend(0.0)), show);
@@ -2586,6 +2607,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         );
     } else if painting {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
+    } else if view_paint_input {
+        fill_paint_hint(app, &response, true);
     }
     if response.double_clicked() && !(painting && path_tool) {
         app.ui.uv_zoom = 1.0;
