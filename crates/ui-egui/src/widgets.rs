@@ -184,7 +184,8 @@ fn adjust_slider(ui: &Ui, response: &Response, value: &mut f32, range: std::ops:
                     if step == 1.0 { requested.round() } else { requested }
                 }
                 _ => return false,
-            }.clamp(min, max);
+            }
+            .clamp(min, max);
             true
         });
     });

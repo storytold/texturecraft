@@ -224,11 +224,7 @@ fn viewport_quality_tracks_follow_arrow_keys_and_ordered_accessibility_requests(
     assert_eq!(track.numeric_value_step(), Some(1.0));
     let max = track.max_numeric_value().unwrap();
     let (target_node, target_tree) = track.locate();
-    let requests = [
-        (Action::Increment, None),
-        (Action::SetValue, Some(ActionData::NumericValue(max + 1.0))),
-        (Action::Decrement, None),
-    ];
+    let requests = [(Action::Increment, None), (Action::SetValue, Some(ActionData::NumericValue(max + 1.0))), (Action::Decrement, None)];
     h.input_mut().events.extend(requests.map(|(action, data)| Event::AccessKitActionRequest(ActionRequest { target_node, target_tree, action, data })));
     h.run_steps(2);
     assert_eq!(count(&h), max as u32 - 1, "clamp each action in order");
