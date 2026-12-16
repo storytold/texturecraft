@@ -582,6 +582,8 @@ mod tests {
             ("Blur", vec![(blur.clone(), 1.0, normal)]),
             ("Bevel", vec![(bevel.clone(), 1.0, normal)]),
             ("Drop Shadow", vec![(shadow, 1.0, normal)]),
+            // The small halo leaves the partial field below row zero
+            ("Blur with Screen", vec![(Filter::Blur { radius: 16.0, wrap: false }, 0.6, BlendMode::Screen)]),
             ("Bevel under Multiply", vec![(bevel.clone(), 0.7, BlendMode::Multiply)]),
             ("Bevel disabled", vec![(bevel.clone(), 1.0, BlendMode::Disable)]),
             ("Bevel after a blur", vec![(blur.clone(), 1.0, normal), (bevel, 0.85, normal), (Filter::Invert, 1.0, normal)]),
