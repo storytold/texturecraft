@@ -369,7 +369,8 @@ fn deleted_anchor_warns_on_each_reader_row_until_restored() {
             let row = h.get_by_role_and_label(Role::ListItem, name);
             assert_eq!(row.accesskit_node().description().as_deref(), expected, "{name}");
             if expected.is_some() {
-                let status = h.get_by_label(&format!("Missing anchor point in {name}"));
+                let warning_label = format!("Missing anchor point in {name}");
+                let status = h.get_by_label(&warning_label);
                 assert_eq!(status.accesskit_node().live(), egui::accesskit::Live::Polite);
                 assert!(row.rect().contains_rect(status.rect()), "the warning is on the reader row");
             }
