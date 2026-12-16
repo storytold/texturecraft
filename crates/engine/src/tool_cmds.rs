@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Geometry mask",
             ["Tools"],
             None,
-            "{} — then tool.click toggles the selected layer on the mesh part under the point",
+            "{} — then tool.click toggles the selected layer on mesh parts under a point or inside a 3D box",
             always,
             |s, _| { set_tool(s, Tool::GeometryMask) }
         ),
@@ -120,7 +120,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool click",
             [],
             None,
-            "{x, y, viewport?: [w,h]} — polygon fill / material picker / single dab; polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
+            "{x, y, viewport?: [w,h]} — polygon fill / material picker / geometry mask / single dab; polygon fill and geometry mask take a 3D box {x0, y0, x1, y1, viewport?}; polygon fill also takes {uv: [u,v]} or {uv0: [u,v], uv1: [u,v]}; geometry mask takes {viewUv: [u,v]} in the full 2D tile grid",
             always,
             click
         ),
@@ -625,6 +625,12 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn click(session: &mut Session, params: &Value) -> Result<Value> {
+    if session.tool.tool == Tool::GeometryMask {
+        let out = geometry_mask_click(session, params)?;
+        session.update();
+        return Ok(out);
+    }
+
     if session.tool.tool == Tool::PolygonFill
         && let Some(triangles) = polygon_fill_click(session, params)?
     {
@@ -642,11 +648,37 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
             let picked = session.color_pick(point, viewport)?;
             json!(picked.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>())
         }
-        Tool::GeometryMask => crate::instance_cmds::toggle_part_at(session, point, viewport)?,
         _ => json!({ "stamps": session.stroke_points(&[point], viewport)? }),
     };
     session.update();
     Ok(out)
+}
+
+fn geometry_mask_click(session: &mut Session, params: &Value) -> Result<Value> {
+    let box_keys = ["x0", "y0", "x1", "y1"];
+    let has_box = box_keys.iter().any(|key| params.get(*key).is_some());
+    let has_point = params.get("x").is_some() || params.get("y").is_some();
+    if params.get("viewUv").is_some() {
+        if has_box || has_point {
+            return Err(bad("tool.click", "give one geometry mask point or box"));
+        }
+        let uv = pair(params, "viewUv").ok_or_else(|| bad("tool.click", "a 2D geometry mask point needs `viewUv` as [u, v]"))?;
+        return crate::instance_cmds::toggle_part_at_view_uv(session, uv.into());
+    }
+
+    let viewport = viewport_of(session, params);
+    if has_box {
+        if has_point {
+            return Err(bad("tool.click", "give one geometry mask point or box"));
+        }
+        let [Some(x0), Some(y0), Some(x1), Some(y1)] = box_keys.map(|key| f32p(params, key)) else {
+            return Err(bad("tool.click", "a screen box needs numbers `x0`, `y0`, `x1` and `y1`"));
+        };
+        return crate::instance_cmds::toggle_parts_in_box(session, Vec2::new(x0, y0), Vec2::new(x1, y1), viewport);
+    }
+
+    let (Some(x), Some(y)) = (f32p(params, "x"), f32p(params, "y")) else { return Err(bad("tool.click", "`x` and `y` are required")) };
+    crate::instance_cmds::toggle_part_at(session, Vec2::new(x, y), viewport)
 }
 
 /// The polygon fill forms of `tool.click` besides a plain `{x, y}` point: None for that point

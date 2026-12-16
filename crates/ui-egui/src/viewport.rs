@@ -1234,8 +1234,23 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !gizmo_handle
         && !DecalDrop::blocks_input(ui.ctx());
     let path_tool = app.session.tool.tool == Tool::Path;
+    let geometry_mask_tool = app.session.tool.tool == Tool::GeometryMask;
     let viewport = app.session.viewport;
     let show = |app: &TextureCraftApp, point: Vec3| project(app, rect, point);
+    let geometry_box = match geometry_mask_input(app, ui, &response, painting && geometry_mask_tool) {
+        Some(GeometryMaskGesture::Click(point)) => {
+            let point = local(point);
+            app.run("tool.click", json!({"x": point.x, "y": point.y}));
+            None
+        }
+        Some(GeometryMaskGesture::Box([origin, opposite])) => {
+            let (origin, opposite) = (local(origin), local(opposite));
+            app.run("tool.click", json!({"x0": origin.x, "y0": origin.y, "x1": opposite.x, "y1": opposite.y}));
+            None
+        }
+        Some(GeometryMaskGesture::Preview(bounds)) => Some(bounds),
+        None => None,
+    };
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, false), |app, pointer| app.session.pick(local(pointer), viewport).map(|hit| hit.pos), show);
@@ -1247,7 +1262,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             |session, point| session.polygon_fill(local(point), viewport),
             |session, corner, opposite| session.drag_polygon_fill_box(local(corner), local(opposite), viewport),
         );
-    } else if painting {
+    } else if painting && !geometry_mask_tool {
         let pressure = pen_pressure(ui);
         if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
             // Straight lines and resumed strokes share the last endpoint on the model
@@ -1305,7 +1320,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         geometry_mask: None,
     };
     add_callback(app, ui, rect, frame, sync);
-    polygon_fill_box_overlay(ui, rect, fill_box);
+    polygon_fill_box_overlay(ui, rect, geometry_box.or(fill_box));
 
     // Announce the contributing layer while the pick key is held
     if pick_held
@@ -1946,7 +1961,71 @@ fn polygon_fill_input(
     dragged_box
 }
 
-/// How strongly the polygon fill box tints what it covers (0..1)
+#[derive(Clone, Copy)]
+struct GeometryMaskPress {
+    origin: Pos2,
+    rect: Rect,
+    layer: texturecraft_engine::core::LayerId,
+    project: u64,
+    mesh: u64,
+}
+
+enum GeometryMaskGesture {
+    Click(Pos2),
+    Preview([Pos2; 2]),
+    Box([Pos2; 2]),
+}
+
+/// Track a view-owned press. A box only edits on release, so an interruption can discard it.
+fn geometry_mask_input(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, enabled: bool) -> Option<GeometryMaskGesture> {
+    let id = response.id.with("geometry_mask_press");
+    let layer = app.session.selected_layer().filter(|_| enabled && !focus_lost(ui.ctx()) && !crate::framework::escape_pressed(ui.ctx()));
+    let Some(layer) = layer else {
+        ui.data_mut(|data| data.remove::<GeometryMaskPress>(id));
+        return None;
+    };
+
+    let clicked = response.clicked_by(PointerButton::Primary);
+    let (origin, held, pointer) = ui.input(|input| {
+        let origin = input.events.iter().find_map(|event| match event {
+            egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some(*pos),
+            _ => None,
+        });
+        (origin, input.pointer.primary_down(), input.pointer.latest_pos())
+    });
+    let project = app.session.project_id;
+    let mesh = app.session.mesh_id;
+    if let Some(origin) = origin {
+        ui.data_mut(|data| {
+            data.remove::<GeometryMaskPress>(id);
+            if response.rect.contains(origin) && (response.is_pointer_button_down_on() || clicked) {
+                data.insert_temp(id, GeometryMaskPress { origin, rect: response.rect, layer, project, mesh });
+            }
+        });
+    }
+
+    let press = ui.data(|data| data.get_temp::<GeometryMaskPress>(id))?;
+    let same_target = press.layer == layer && press.project == project && press.mesh == mesh && press.rect == response.rect;
+    let released = response.drag_stopped_by(PointerButton::Primary);
+    if !same_target || !held || released || clicked {
+        ui.data_mut(|data| data.remove::<GeometryMaskPress>(id));
+    }
+    if !same_target {
+        return None;
+    }
+
+    if clicked {
+        response.interact_pointer_pos().map(GeometryMaskGesture::Click)
+    } else if released {
+        pointer.map(|pointer| GeometryMaskGesture::Box([press.origin, pointer]))
+    } else if held && response.dragged_by(PointerButton::Primary) {
+        pointer.map(|pointer| GeometryMaskGesture::Preview([press.origin, pointer]))
+    } else {
+        None
+    }
+}
+
+/// How strongly the selection box tints what it covers (0..1)
 const FILL_BOX_TINT: f32 = 0.15;
 
 /// The polygon fill box being dragged, over view `rect`
@@ -2606,6 +2685,11 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !app.picking_symmetry_plane
         && app.picking_color.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
+    let geometry_mask_tool = app.session.tool.tool == Tool::GeometryMask;
+    if let Some(GeometryMaskGesture::Click(point)) = geometry_mask_input(app, ui, &response, painting && geometry_mask_tool) {
+        let uv = view_map.to_uv(point);
+        app.run("tool.click", json!({"viewUv": [uv.x, uv.y]}));
+    }
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, true), |_, pointer| Some(to_uv(pointer).extend(0.0)), show);
@@ -2617,10 +2701,10 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             |session, point| session.polygon_fill_view_uv(view_map.to_uv(point)),
             |session, corner, opposite| session.drag_polygon_fill_box_uv(to_uv(corner), to_uv(opposite)),
         );
-    } else if painting {
+    } else if painting && !geometry_mask_tool {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
     }
-    if response.double_clicked() && !(painting && path_tool) {
+    if response.double_clicked() && !(painting && (path_tool || geometry_mask_tool)) {
         app.ui.uv_zoom = 1.0;
         app.ui.uv_pan = [0.0, 0.0];
         app.ui.uv_rotation = 0.0;

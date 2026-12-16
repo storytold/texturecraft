@@ -38,6 +38,12 @@ impl Session {
     /// Fill the triangle at a position in the full-size 2D view grid.
     pub fn polygon_fill_view_uv(&mut self, uv: Vec2) -> Result<usize> {
         self.refuse_while_baking()?;
+        let triangle = self.triangle_at_view_uv(uv)?;
+        self.fill_group_of(triangle)
+    }
+
+    /// Pick a triangle in the active set's full-size 2D view grid.
+    pub(crate) fn triangle_at_view_uv(&self, uv: Vec2) -> Result<u32> {
         let set = self.doc.project.texture_set(self.ts())?;
         let cache = self.caches.get(self.ts()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
         let layout = &cache.composite.block_scales;
@@ -70,9 +76,7 @@ impl Session {
         } else {
             hit
         };
-        let triangle = triangle.ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
-
-        self.fill_group_of(triangle)
+        triangle.ok_or_else(|| EngineError::Other("nothing under the cursor".into()))
     }
 
     /// Fill what the box between viewport pixels `corner` and `opposite` selects (one undo step)
@@ -370,7 +374,7 @@ fn adjacent_uv_triangles([a, b, c]: [Vec2; 3], other: [Vec2; 3]) -> bool {
 }
 
 /// Triangles `depth` (rendered for a `viewport` pixel view) shows in the viewport pixels from `low` to `high`, both edges included
-fn visible_triangles(depth: &EyeDepth, viewport: Vec2, low: Vec2, high: Vec2) -> HashSet<u32> {
+pub(crate) fn visible_triangles(depth: &EyeDepth, viewport: Vec2, low: Vec2, high: Vec2) -> HashSet<u32> {
     let depth_pixels_per_viewport_pixel = Vec2::new(depth.width as f32, depth.height as f32) / viewport;
     let (low, high) = (low * depth_pixels_per_viewport_pixel, high * depth_pixels_per_viewport_pixel);
     let columns = pixel_span(low.x, high.x, depth.width);
