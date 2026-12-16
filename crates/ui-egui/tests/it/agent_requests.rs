@@ -212,13 +212,54 @@ fn export_agent_patches_open_as_complete_settings_even_after_clear() {
 }
 
 #[test]
+fn export_agent_selects_the_current_texture_set_after_a_rename() {
+    use egui_kittest::kittest::Queryable as _;
+
+    let folder = TempDir::new("agent-export-rename");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let patch = |app: &mut TextureCraftApp, settings| {
+        let request = json!({"id": "export.settings", "params": {"settings": settings}});
+        handle_agent(app, &ctx, "command.run", &request, &scope)
+    };
+    h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    h.get_all_by_label("Save settings").last().unwrap().click();
+    h.run_steps(4);
+    assert!(!h.state().ui.windows.export);
+
+    h.state_mut().run("textureSet.rename", json!({"ts": 0, "name": "First rename"})).unwrap();
+    assert_eq!(patch(h.state_mut(), json!({"skip": [0]}))["ok"], true);
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.skip, [0]);
+    h.state_mut().ui.windows.export = false;
+    h.run_steps(2);
+
+    let app = h.state_mut();
+    app.run("textureSet.rename", json!({"ts": 0, "name": "Second rename"})).unwrap();
+    let before = app.session.doc.project.export_settings.clone();
+    let sets = json!({"0": {"size": 512}});
+    assert_eq!(patch(app, json!({"sets": sets}))["ok"], false);
+    assert_eq!(app.session.doc.project.export_settings, before);
+    assert_eq!(patch(app, json!({"sets": sets, "skip": []}))["ok"], true);
+    app.ui.windows.export = true;
+    h.run_steps(4);
+    assert!(h.state().ui.export.skip.is_empty());
+    assert_eq!(h.state().ui.export.sets[&0].size, Some(512));
+}
+
+#[test]
 fn export_agent_repairs_an_incomplete_setup_without_replacing_hidden_fields() {
     let folder = TempDir::new("agent-export-repair");
     let scope = scope(&folder);
     let mut h = harness(false);
     let ctx = h.ctx.clone();
     let app = h.state_mut();
-    let saved = json!({"dir": path_text(&folder.join("private")), "templates": {"Studio": app.session.export_preset("Separate maps").unwrap()}, "materialx": true});
+    let saved =
+        json!({"dir": path_text(&folder.join("private")), "templates": {"Studio": app.session.export_preset("Separate maps").unwrap()}, "materialx": true});
     app.session.doc.project.export_settings = Some(saved.clone());
     let request = json!({"id": "export.settings", "params": {"settings": {"size": 512}}});
     let reply = handle_agent(app, &ctx, "command.run", &request, &scope);

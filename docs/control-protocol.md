@@ -664,8 +664,10 @@ empty one; `agent_folders` names them. In the window:
   It omits export folder approvals, the local directory and export errors that may name it.
   `export.settings` omits `dir` and `templates` and refuses edits to those fields.
   A nonempty `settings` object updates only the supplied fields. Missing fields start from
-  built-in defaults without copying the desktop path. The window rejects settings it
-  cannot decode without changing the saved setup. An empty object clears the
+  built-in defaults without copying the desktop path. If the texture sets changed, send
+  both `sets` and `skip` with current indices when editing the selection. Omit `owner`
+  to use current names. The window rejects ambiguous or unreadable changes before saving.
+  An empty object clears the
   setup, including the saved folder and templates. This restriction applies to these replies
   and edits. It does not remove metadata from a saved project.
 - An agent doesn't replace or close a project with unsaved changes (`project_open`, `mesh_import`,

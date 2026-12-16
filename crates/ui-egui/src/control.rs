@@ -242,22 +242,37 @@ fn agent_export_settings(app: &mut TextureCraftApp, ctx: &egui::Context, request
     let mut settings = json!(crate::state::ExportUi::default());
     let Some(fields) = settings.as_object_mut() else { return err("cannot initialize export settings") };
     fields.remove("dir");
-    if let Some(previous) = app.session.doc.project.export_settings.as_ref().and_then(Value::as_object) {
+    let previous = app.session.doc.project.export_settings.as_ref().and_then(Value::as_object);
+    if let Some(previous) = previous {
         fields.extend(previous.clone());
     }
     fields.extend(patch.clone());
 
-    // Restore matches per-set overrides and exclusions against these names
-    let per_set = fields.get("sets").and_then(Value::as_object).is_some_and(|sets| !sets.is_empty())
-        || fields.get("skip").and_then(Value::as_array).is_some_and(|skip| !skip.is_empty());
-    if per_set && fields.get("owner").and_then(Value::as_array).is_some_and(Vec::is_empty) {
+    let Ok(options) = crate::state::ExportUi::deserialize(&settings) else {
+        return err("the desktop cannot read these export settings");
+    };
+
+    // A new selection uses current indices. Never move an omitted selection onto a different set
+    let has_selection = !options.sets.is_empty() || !options.skip.is_empty();
+    let edits_selection = ["sets", "skip", "owner"].iter().any(|key| patch.contains_key(*key));
+    if has_selection && (options.owner.is_empty() || edits_selection) {
         let project = &app.session.doc.project;
         let names = std::iter::once(&project.name).chain(project.texture_sets.iter().map(|set| &set.name));
-        fields.insert("owner".into(), json!(names.collect::<Vec<_>>()));
-    }
-
-    if crate::state::ExportUi::deserialize(&settings).is_err() {
-        return err("the desktop cannot read these export settings");
+        let current = json!(names.collect::<Vec<_>>());
+        let saved_owner = previous.and_then(|fields| fields.get("owner"));
+        let stale = saved_owner.is_some_and(|owner| owner.as_array().is_some_and(|names| !names.is_empty()) && owner != &current);
+        let retains_sets = !patch.contains_key("sets") && !options.sets.is_empty();
+        let retains_skip = !patch.contains_key("skip") && !options.skip.is_empty();
+        if stale && (retains_sets || retains_skip) {
+            return err("the texture sets changed: supply both sets and skip using the current indices");
+        }
+        if patch.get("owner").is_some_and(|owner| owner != &current) {
+            return err("owner does not match the current project and texture set names");
+        }
+        if options.sets.keys().chain(&options.skip).any(|&index| index >= project.texture_sets.len()) {
+            return err("export selection refers to a missing texture set");
+        }
+        settings["owner"] = current;
     }
 
     let mut updated = request.clone();
