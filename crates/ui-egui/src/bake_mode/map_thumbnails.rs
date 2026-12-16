@@ -37,7 +37,14 @@ impl MapThumbnails {
         self.thumbnail(context, session, texture_set, map, session.doc.baked.get(&texture_set))
     }
 
-    fn thumbnail(&mut self, context: &egui::Context, session: &Session, texture_set: usize, map: BakedMap, baked: Option<&texturecraft_engine::compose::BakedMaps>) -> Option<TextureHandle> {
+    fn thumbnail(
+        &mut self,
+        context: &egui::Context,
+        session: &Session,
+        texture_set: usize,
+        map: BakedMap,
+        baked: Option<&texturecraft_engine::compose::BakedMaps>,
+    ) -> Option<TextureHandle> {
         self.retain_mesh(session.mesh_id);
         let key = (texture_set, map);
         let (Some(data), Some(cache)) = (baked.and_then(|baked| baked.maps.get(&map)), session.caches.get(texture_set)) else {

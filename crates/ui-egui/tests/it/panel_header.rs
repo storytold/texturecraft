@@ -120,6 +120,9 @@ fn texture_set_settings_draws_the_assigned_mesh_map_pictures() {
     click_at(&mut harness, settings.center());
     harness.run_steps(SETTLE_FRAMES);
 
+    // The dock can keep a short group even in a tall window
+    harness.get_by_role_and_label(Role::ComboBox, "Opacity").scroll_to_me();
+    harness.run_steps(crate::REDRAW_FRAMES);
     let set = harness.state().session.ts();
     let baked = &harness.state().session.doc.baked[&set];
     assert!(!baked.maps.is_empty());

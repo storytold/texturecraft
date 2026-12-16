@@ -921,9 +921,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let pick_held = layer_pick_key(app, ui);
     let clone_held = !pick_held && clone_source_key(app, ui);
     let reset_area = ui.scope_id().with("stencil_reset");
-    let reset_focused = crate::framework::focused_widget(ui.ctx())
-        .and_then(|id| ui.ctx().read_response(id))
-        .is_some_and(|widget| widget.layer_id.id == reset_area);
+    let reset_focused =
+        crate::framework::focused_widget(ui.ctx()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|widget| widget.layer_id.id == reset_area);
     let stencil_held = !pick_held
         && !clone_held
         && app.ui.mode == crate::state::Mode::Painting
@@ -1386,7 +1385,12 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Scene);
 
     // Keep the reset button above the stencil and out of the viewport's drag gesture
-    if stencil_held && stencil_moves && app.session.tool.stencil.is_some() && !crate::docking::input_blocked(app, ui.ctx()) && !egui::Popup::is_any_open(ui.ctx()) {
+    if stencil_held
+        && stencil_moves
+        && app.session.tool.stencil.is_some()
+        && !crate::docking::input_blocked(app, ui.ctx())
+        && !egui::Popup::is_any_open(ui.ctx())
+    {
         let enter = ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         egui::Area::new(reset_area)
             .order(egui::Order::Middle)

@@ -275,7 +275,7 @@ fn holding_the_stencil_key_offers_a_keyboard_reset_in_the_view() {
     let hold = |pressed| Event::Key { key: Key::S, physical_key: Some(Key::S), pressed, repeat: false, modifiers: Modifiers::NONE };
     harness.event(hold(true));
     harness.run_steps(REDRAW_FRAMES);
-    let button = harness.get_by_role_and_label(Role::Button, "Reset stencil");
+    let button = harness.get_by_role_and_label(Role::Button, "Reset stencil Enter");
     assert!(harness.state().viewport_rect.contains(button.rect().center()));
     harness.key_press(Key::Enter);
     harness.run_steps(REDRAW_FRAMES);
@@ -285,5 +285,5 @@ fn holding_the_stencil_key_offers_a_keyboard_reset_in_the_view() {
     assert_eq!(history(&harness), before);
     harness.event(hold(false));
     harness.run_steps(REDRAW_FRAMES);
-    assert!(harness.query_by_label("Reset stencil").is_none());
+    assert!(harness.query_by_label("Reset stencil Enter").is_none());
 }
