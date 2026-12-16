@@ -135,8 +135,7 @@ impl BrushStrokePreview {
         // The docked panel and the right-click popup draw the same picture at their own widths: one cache each
         let id = Id::unique(key).with(painter.layer_id()).with(stroke.map(|(id, _)| id));
         let stroke_revision = stroke.map(|(_, revision)| revision);
-        let previous = ctx.data(|data| data.get_temp::<Arc<BrushStrokePreview>>(id));
-        let cached = previous.as_ref().filter(|preview| {
+        let cached = ctx.data(|data| data.get_temp::<Arc<BrushStrokePreview>>(id)).filter(|preview| {
             preview.brush == *brush
                 && preview.stroke_revision == stroke_revision
                 && preview.size == size
@@ -150,13 +149,7 @@ impl BrushStrokePreview {
             None => {
                 let tints: Vec<[u8; 3]> = (0..size[0]).map(column_tint).collect();
                 let picture = render(brush, image.map(|image| &**image), size, pixels_per_point, &tints);
-                let texture = if let Some(preview) = previous.as_ref().filter(|preview| preview.size == size) {
-                    let mut texture = preview.texture.clone();
-                    texture.set(picture, TextureOptions::LINEAR);
-                    texture
-                } else {
-                    ctx.load_texture(key, picture, TextureOptions::LINEAR)
-                };
+                let texture = ctx.load_texture(key, picture, TextureOptions::LINEAR);
                 let texture_id = texture.id();
                 let preview =
                     BrushStrokePreview { brush: brush.clone(), stroke_revision, image: image.map(Arc::downgrade), tints, size, pixels_per_point, texture };
@@ -289,22 +282,17 @@ mod tests {
             input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
             let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32) / scale);
             let mut frame = ctx.run_ui(input, |ui| BrushStrokePreview::paint(&ctx, ui.painter(), rect, &brush, None, |_| [255; 3]));
-            let upload = frame
-                .textures_delta
-                .set
-                .iter()
-                .find_map(|(id, deltas)| deltas.iter().find(|delta| delta.image.size() == SIZE).map(|delta| (*id, delta.image.clone())));
+            let upload = frame.textures_delta.set.values().flatten().find(|delta| delta.image.size() == SIZE).map(|delta| delta.image.clone());
             frame.textures_delta.clear();
             upload
         };
 
-        let (first_id, first) = draw(1.0).expect("first picture");
-        let (scaled_id, scaled) = draw(2.0).expect("redrawn picture");
+        let first = draw(1.0).expect("first picture");
+        let scaled = draw(2.0).expect("redrawn picture");
         let reused = draw(2.0);
 
         let (egui::ImageData::Color(first), egui::ImageData::Color(scaled)) = (first, scaled);
         assert_ne!(first.pixels, scaled.pixels, "stroke width and margins follow the display scale");
-        assert_eq!(first_id, scaled_id, "a redraw of the same dimensions updates the existing texture");
         assert!(reused.is_none(), "an unchanged display reuses the picture");
     }
 
