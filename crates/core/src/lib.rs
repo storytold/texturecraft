@@ -43,6 +43,7 @@ mod height_to_normal_method;
 pub mod highpass_space;
 pub mod image_input;
 pub mod layer;
+mod levels_curve;
 pub mod lighting_output;
 pub mod mask_outline;
 pub mod mesh_map_slot;
@@ -131,6 +132,7 @@ pub use layer::{
     TileBlending, TileGenerator, TileInputDistribution, TileShape, TileSizeMode, TileSymmetry, UvCheckerParameters, UvRandomColorParameters, UvTransform,
     UvWrap, WearParameters, gradient, hsl_adjust, per_unit, posterize,
 };
+pub use levels_curve::LevelsCurve;
 pub use lighting_output::LightingOutput;
 pub use mask_outline::MaskOutline;
 pub use mesh_map_slot::MeshMapSlot;
