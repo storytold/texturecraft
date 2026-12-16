@@ -175,6 +175,15 @@ impl GpuView {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
 
+    fn request_save(&self, render_state: &egui_wgpu::RenderState) {
+        *self.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted;
+
+        // A panel drawn after the viewport must capture the preview before the callback runs
+        if self.held.is_some() {
+            self.copy_requested_image(render_state);
+        }
+    }
+
     /// Copy the displayed frame when the next trace callback won't have that image
     fn copy_requested_image(&self, render_state: &egui_wgpu::RenderState) {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
@@ -655,7 +664,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         view.has_image |= view.status.lock().unwrap_or_else(PoisonError::into_inner).samples > 0;
 
         // Renderer Settings can request a save before the viewport replaces the visible texture
-        if view.size != size || view.held.is_some() {
+        if view.size != size {
             view.copy_requested_image(&render_state);
         }
     }
@@ -1050,8 +1059,8 @@ fn render_controls(app: &mut TextureCraftApp, ui: &mut Ui, on_gpu: bool) {
         let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
         let ready = if on_gpu { app.render.samples > 0 && !saving } else { app.render.cpu_error.is_none() && app.render.shown.is_some() };
         if ui.add_enabled(ready, egui::Button::new(tr("Save render..."))).clicked() {
-            match app.render.gpu.as_ref().filter(|_| on_gpu) {
-                Some(g) => *g.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted,
+            match app.render.gpu.as_ref().zip(app.render_state.as_ref()).filter(|_| on_gpu) {
+                Some((view, render_state)) => view.request_save(render_state),
                 None => {
                     let png = app.render.encode_shown_png();
                     save(app, png);

@@ -234,13 +234,21 @@ fn resizing_the_gpu_view_saves_the_image_the_panel_requested() {
     let preview = app.render.gpu.as_ref().unwrap().size;
 
     // First grow to full resolution, then shrink while the preview is still on screen
-    for size in [egui::vec2(128.0, 96.0), egui::vec2(96.0, 72.0)] {
+    let settled = MOTION_SETTLE_S + 0.1;
+    for (time, size) in [(0.01, egui::vec2(128.0, 96.0)), (settled + 0.01, egui::vec2(96.0, 72.0))] {
+        app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples = 1;
+        draw_gpu(&mut app, &context, time).drop_without_applying_deltas();
+        assert!(app.render.samples > 0);
+
         let view = app.render.gpu.as_ref().unwrap();
         let previous = view.size;
-        view.status.lock().unwrap().samples = 1;
-        *view.read.lock().unwrap() = super::Read::Wanted;
+        view.request_save(app.render_state.as_ref().unwrap());
+        if previous != preview {
+            assert!(view.held.is_some());
+            assert!(matches!(*view.read.lock().unwrap(), super::Read::Copied(_)), "a click after drawing the preview must copy it before the callback");
+        }
 
-        let input = egui::RawInput { time: Some(MOTION_SETTLE_S + 0.1), ..Default::default() };
+        let input = egui::RawInput { time: Some(settled.max(time + 0.01)), ..Default::default() };
         context
             .run_ui(input, |ui| {
                 assert!(super::show_gpu(&mut app, ui, egui::Rect::from_min_size(egui::Pos2::ZERO, size)));
@@ -256,6 +264,7 @@ fn resizing_the_gpu_view_saves_the_image_the_panel_requested() {
         let device = &app.render_state.as_ref().unwrap().device;
         device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
         let (width, height, _) = readback.take().flatten().expect("the copy maps");
+        eprintln!("GPU resize {previous:?} to {:?} saved {width} x {height}", view.size);
         assert_eq!((width, height), preview, "both saves must copy the visible preview");
     }
 }
