@@ -103,6 +103,25 @@ async fn material_part_drops_check_the_receivers_exact_command_before_dispatch()
     assert_eq!(calls[0]["params"], request);
 }
 
+#[tokio::test]
+async fn material_part_drops_check_every_batch_step_before_sending_the_batch() {
+    let (port, seen) = server_with_commands(TOKEN, json!([{"id":"material.applyToPart","enabled":true}]));
+    let bridge = BridgeClient::signed_in(port, TOKEN.to_string());
+    let builtin = json!({"id":"material.applyToPart","params":{"material":"copper","part":"Ball"}});
+    for id in ["material.load", "material.loadToPart"] {
+        let file = json!({"id":id,"params":{"path":"Plate.tcmat","part":"Ball"}});
+        assert!(bridge.call("command.batch", json!({"steps":[builtin,file]})).await.is_err(), "{id}");
+    }
+    assert!(seen.lock().unwrap().iter().all(|message| message["method"] != "command.batch"));
+
+    let batch = json!({"steps":[builtin,builtin]});
+    bridge.call("command.batch", batch.clone()).await.unwrap();
+    let messages = seen.lock().unwrap();
+    let calls: Vec<_> = messages.iter().filter(|message| message["method"] == "command.batch").collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["params"], batch);
+}
+
 /// Publishes a window on `port` in `dir`, as the app's agent link does: the token file and the
 /// connection file naming it.
 fn publish(dir: &Path, port: u16) {

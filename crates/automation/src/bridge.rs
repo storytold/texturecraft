@@ -137,17 +137,31 @@ impl BridgeClient {
 
     /// Call a control method; returns its `result` or the app's error.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, AutomationError> {
-        if method == "command.run" {
-            let cmd = params["id"].as_str().unwrap_or_default();
-            if texturecraft_engine::materials::command_part(cmd, &params["params"])?.is_some() {
-                // Older windows accept unknown placement parameters and can edit the whole set
-                let list = self.request("command.list", json!({"filter":cmd})).await?;
+        let steps = match method {
+            "command.run" => std::slice::from_ref(&params),
+            "command.batch" => params["steps"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            "material.load" => {
+                texturecraft_engine::materials::command_part(method, &params)?;
+                &[]
+            }
+            _ => &[],
+        };
+
+        // Older windows accept unknown placement parameters and can edit the whole set
+        let mut scoped = std::collections::BTreeSet::new();
+        for step in steps {
+            let cmd = step["id"].as_str().unwrap_or_default();
+            if texturecraft_engine::materials::command_part(cmd, &step["params"])?.is_some() {
+                scoped.insert(cmd);
+            }
+        }
+        if !scoped.is_empty() {
+            let list = self.request("command.list", json!({"filter":"material."})).await?;
+            for cmd in scoped {
                 if !list.as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == cmd && row["enabled"] == true)) {
                     return Err(crate::bad(format!("the connected window does not offer `{cmd}` for this project")));
                 }
             }
-        } else if method == "material.load" {
-            texturecraft_engine::materials::command_part(method, &params)?;
         }
 
         self.request(method, params).await
