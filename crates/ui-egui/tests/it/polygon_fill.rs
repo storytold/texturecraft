@@ -102,14 +102,67 @@ fn a_partial_loop_announces_the_number_of_polygons_during_the_drag() {
     assert!(harness.query_by_label("3 polygons").is_none());
 }
 
-#[test]
-fn dismissing_the_toolbar_fill_picker_leaves_the_mesh_alone() {
-    let mut harness = quad_loop_app();
+fn open_toolbar_fill_picker(harness: &mut Harness<'_, TextureCraftApp>) {
     let swatch = harness.query_all_by_role_and_label(egui::Role::Button, "Fill color").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
     swatch.click();
     harness.run_steps(3);
     assert!(egui::Popup::is_any_open(&harness.ctx), "the toolbar's color popup opened");
     harness.get_by_label("Copy RGB values");
+}
+
+#[test]
+fn a_toolbar_srgb_color_is_painted_as_linear_base_color() {
+    use texturecraft_engine::geom::glam::Vec2;
+    use texturecraft_engine::texel::from_u16;
+
+    let mut harness = quad_loop_app();
+    open_toolbar_fill_picker(&mut harness);
+
+    let copy = harness.get_by_label("Copy RGB values").rect();
+    let mut fields: Vec<_> = harness
+        .get_all_by_role(egui::Role::SpinButton)
+        .filter(|field| copy.y_range().contains(field.rect().center().y) && field.rect().right() < copy.left())
+        .collect();
+    fields.sort_by(|a, b| b.rect().right().total_cmp(&a.rect().right()));
+    assert!(fields.len() >= 3, "the picker has three RGB fields");
+    for (field, byte) in fields.into_iter().take(3).zip([192.0, 128.0, 64.0]) {
+        field.set_value_accesskit(byte);
+    }
+    harness.run_steps(2);
+
+    // sRGB bytes 64, 128 and 192 decoded independently with the standard transfer function.
+    let expected = [0.051_269_46, 0.215_860_5, 0.527_115_1];
+    let selected = harness.state().session.tool.values[&Channel::BaseColor];
+    for (value, expected) in selected.into_iter().zip(expected) {
+        assert!((value - expected).abs() < 1e-5, "picker stored {selected:?}");
+    }
+
+    let before = history(&harness).len();
+    let point = quad_point(&harness, 0.45, 0.75);
+    click(&mut harness, point);
+    assert_eq!(history(&harness).len(), before, "closing the picker does not paint");
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    click(&mut harness, point);
+    assert_eq!(history(&harness).len(), before + 1);
+
+    let app = harness.state();
+    let session = &app.session;
+    let local = point - app.viewport_rect.min;
+    let hit = session.pick(Vec2::new(local.x, local.y), session.viewport).unwrap();
+    let image = session.doc.pixels.layer(session.selected_layer().unwrap(), Channel::BaseColor).unwrap();
+    let x = (hit.uv.x * image.width() as f32) as u32;
+    let y = (hit.uv.y * image.height() as f32) as u32;
+    let [r, g, b, alpha] = image.get(x, y);
+    assert_eq!(alpha, u16::MAX);
+    for (value, expected) in [r, g, b].map(from_u16).into_iter().zip(expected) {
+        assert!((value - expected).abs() < 1e-4, "painted sample at ({x}, {y}) was {r}, {g}, {b}");
+    }
+}
+
+#[test]
+fn dismissing_the_toolbar_fill_picker_leaves_the_mesh_alone() {
+    let mut harness = quad_loop_app();
+    open_toolbar_fill_picker(&mut harness);
     let before = history(&harness).len();
     let point = quad_point(&harness, 0.45, 0.75);
     harness.hover_at(point);
