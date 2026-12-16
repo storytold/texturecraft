@@ -289,6 +289,45 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
 }
 
 #[test]
+fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
+    use egui_kittest::kittest::Queryable;
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::i18n::set_language("en");
+    let creation = eframe::CreationContext::_new_kittest(egui::Context::default());
+    let mut app = crate::TextureCraftApp::new(&creation, session());
+    app.ui.render.max_seconds = 1.0;
+    app.render.time_unit = super::TimeUnit::Hours;
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_ui_state(
+            |ui, app| {
+                let budget = super::budget(app);
+                super::time_limit(app, ui, budget);
+                let _ = ui.button("Other control");
+            },
+            app,
+        );
+    let time_field = |node: &egui_kittest::Node<'_>| node.label().as_deref() == Some("Maximum time") && node.value().is_some();
+
+    let field = harness.get_by(time_field);
+    assert!(field.value().unwrap().parse::<f64>().unwrap() > 0.0);
+    field.click();
+    harness.run();
+    harness.get_by_role_and_label(egui::Role::Button, "Other control").click();
+    harness.run();
+    assert_eq!(harness.state().ui.render.max_seconds, 1.0);
+
+    harness.get_by(time_field).click();
+    harness.run();
+    harness.event(egui::Event::Text("0".into()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().ui.render.max_seconds, 0.0);
+}
+
+#[test]
 fn render_limits_stop_at_the_first_target_after_the_sample_floor() {
     let budget = super::Budget { samples: 256, seconds: 10.0 };
     assert_eq!(budget.remaining(1, 10.0), 3, "a timed render must still build a minimally sampled picture");
@@ -673,20 +712,21 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
 
     let view = app.render.gpu.as_ref().unwrap();
     let (width, height, pixels) = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
-    view.request_save(&render);
-
-    let resized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96.0, 80.0));
-    let draw_resized = |app: &mut crate::TextureCraftApp, time| {
+    let draw_resized = |app: &mut crate::TextureCraftApp, time, size| {
+        let resized = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let output = context.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
             assert!(super::show_gpu(app, ui, resized));
         });
         submit_gpu_frame(&render, &context, output);
     };
     let settled = MOTION_SETTLE_S + 0.1;
-    draw_resized(&mut app, settled + 0.01);
+    let first_size = egui::vec2(96.0, 80.0);
+    let second_size = egui::vec2(80.0, 64.0);
+    draw_resized(&mut app, settled + 0.01, first_size);
     let view = app.render.gpu.as_ref().unwrap();
     assert_eq!(view.size, (width, height), "the size change stays deferred during Pause");
-    assert!(matches!(*view.read.lock().unwrap(), super::Read::Mapping(_)));
+    view.request_save(&render);
+    assert!(matches!(*view.read.lock().unwrap(), super::Read::Copied(_)));
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("paused.png");
@@ -699,10 +739,13 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
     })));
 
     super::set_paused(&mut app, &context, false);
-    draw_resized(&mut app, settled + 0.02);
-    assert_ne!(app.render.gpu.as_ref().unwrap().size, (width, height), "Resume actually replaces the output texture");
+    draw_resized(&mut app, settled + 0.02, first_size);
+    let view = app.render.gpu.as_ref().unwrap();
+    assert_eq!(view.size, (96, 80), "Resume actually replaces the output texture");
+    assert!(matches!(*view.read.lock().unwrap(), super::Read::Mapping(_)));
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
-    draw_resized(&mut app, settled + 0.03);
+    draw_resized(&mut app, settled + 0.03, second_size);
+    assert_eq!(app.render.gpu.as_ref().unwrap().size, (80, 64));
     assert_eq!(app.file_dialogs.pending(), 1, "the old frame reaches Save after Resume");
     let frame = eframe::Frame::_new_kittest();
     app.file_dialogs.show_pending(&frame);
@@ -712,11 +755,44 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
     assert_eq!(decoded.dimensions(), (width, height));
     assert_eq!(decoded.to_rgba8(), pixels);
 
-    draw_resized(&mut app, settled + 0.04);
+    draw_resized(&mut app, settled + 0.04, second_size);
     app.file_dialogs.show_pending(&frame);
     app.run_file_dialog_answers();
     assert_eq!(deliveries.get(), 1, "the paused save is delivered exactly once");
     assert_eq!(app.file_dialogs.pending(), 0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pausing_before_a_shrunk_view_resolves_keeps_the_previous_picture_for_save() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    draw_settled_gpu_frame(&mut app, &context, &render);
+    let view = app.render.gpu.as_ref().unwrap();
+    let original = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
+    let shown = view.texture;
+
+    let smaller = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96.0, 80.0));
+    let output = context.run_ui(egui::RawInput { time: Some(MOTION_SETTLE_S + 0.2), ..Default::default() }, |ui| {
+        assert!(super::show_gpu(&mut app, ui, smaller));
+    });
+    super::set_paused(&mut app, &context, true);
+    submit_gpu_frame(&render, &context, output);
+    draw_gpu(&mut app, &context, 1.0).drop_without_applying_deltas();
+
+    let view = app.render.gpu.as_ref().unwrap();
+    assert_eq!(view.size, (96, 80));
+    assert_eq!(view.status.lock().unwrap().samples, 0, "Pause skipped the callback for the new texture");
+    assert_eq!(view.held, Some(shown));
+    view.request_save(&render);
+    draw_gpu(&mut app, &context, 1.01).drop_without_applying_deltas();
+
+    let view = app.render.gpu.as_ref().unwrap();
+    let read = view.read.lock().unwrap();
+    let super::Read::Mapping(readback) = &*read else { panic!("the paused view must map the retained image") };
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    assert_eq!(readback.take().flatten().unwrap(), original);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

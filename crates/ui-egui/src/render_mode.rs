@@ -237,10 +237,9 @@ struct GpuView {
     /// An image of this render was resolved into `texture` at least once, so a restart keeps
     /// showing it (the previous camera's frame) until the new samples replace it.
     has_image: bool,
-    /// The egui texture of the last image traced at the smaller moving size, shown instead of
-    /// `texture` while the full-size render is too grainy (see [`holds_previous`]).
+    /// The previous visible texture, kept until its replacement has an image.
     held: Option<egui::TextureId>,
-    /// The texture behind `held` (the previous smaller `out`), which a save copies while `held` is shown.
+    /// The texture behind `held`, which a save copies while `held` is shown.
     held_out: Option<wgpu::Texture>,
     /// When `held` started being shown, in egui seconds excluding time paused.
     held_since: f64,
@@ -809,32 +808,31 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
             let out = GpuTracer::output_texture(&render_state.device, size.0, size.1);
             let out_view = out.create_view(&Default::default());
 
-            // Resume can replace the paused texture before its submitted save finishes.
+            // A submitted readback owns its pixels across successive resizes
             let read = old
                 .as_ref()
-                .filter(|view| view.status.lock().unwrap_or_else(PoisonError::into_inner).paused)
                 .filter(|view| matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Copied(_) | Read::Mapping(_)))
                 .map(|view| view.read.clone())
                 .unwrap_or_default();
 
-            // A resized view keeps its scene and egui texture id
+            // A resized view keeps its scene and the last picture until the new texture resolves
             let old_has_image = old.as_ref().is_some_and(|previous| previous.has_image);
             let old_spp = old.as_ref().map_or(1, |previous| rescale_spp(previous.spp, previous.size, size));
             let mut held_since = old.as_ref().map_or(now, |previous| previous.held_since);
-            let growing = old.as_ref().is_some_and(|previous| u64::from(previous.size.0) * u64::from(previous.size.1) < u64::from(size.0) * u64::from(size.1));
             let mut held = None;
             let mut held_out = None;
             let (texture, scene_key, scene, spp_control) = match old {
-                // Returning to full size: the old image stays up under its own texture id
-                Some(old) if growing && old.has_image => {
+                Some(old) if old.has_image => {
                     let mut renderer = render_state.renderer.write();
-                    if let Some(texture) = old.held {
-                        renderer.free_texture(&texture);
+                    if old.held.is_some() {
+                        renderer.free_texture(&old.texture);
+                        held = old.held;
+                        held_out = old.held_out;
+                    } else {
+                        held = Some(old.texture);
+                        held_out = Some(old.out);
+                        held_since = now;
                     }
-
-                    held = Some(old.texture);
-                    held_out = Some(old.out);
-                    held_since = now;
                     (renderer.register_native_texture(&render_state.device, &out_view, wgpu::FilterMode::Linear), old.scene_key, old.scene, old.spp_control)
                 }
                 Some(old) => {
@@ -940,9 +938,15 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &Ui, rect: Rect) -> bool {
         ctx: ctx.clone(),
     };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, callback));
-    if let Some(held) = view.held {
+    if let Some(held) = view.held
+        && samples > 0
+    {
+        let smaller = view
+            .held_out
+            .as_ref()
+            .is_some_and(|image| u64::from(image.width()) * u64::from(image.height()) < u64::from(size.0) * u64::from(size.1));
         let elapsed = now - view.held_since;
-        if holds_previous(samples, elapsed) {
+        if smaller && holds_previous(samples, elapsed) {
             // A render capped below the hold threshold still needs a frame to release the image
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((SETTLE_HOLD_MAX_S - elapsed).max(0.0)));
         } else {
@@ -1365,7 +1369,13 @@ fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, budget: Budget) {
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("Maximum time"));
         let time = ui
-            .add(egui::DragValue::new(&mut amount).range(0.0..=f64::from(u32::MAX) / seconds_per_unit).max_decimals(3))
+            .add(
+                egui::DragValue::new(&mut amount)
+                    .range(0.0..=f64::from(u32::MAX) / seconds_per_unit)
+                    .max_decimals(3)
+                    // Blur parses this text back into the value, so format it without rounding
+                    .custom_formatter(|value, _| if value > 0.0 && value < 0.001 { format!("{value:e}") } else { value.to_string() }),
+            )
             .on_hover_text(tr("Use zero for no time limit"));
         ui.ctx().accesskit_node_builder(time.id, |node| node.set_label(tr("Maximum time")));
         if time.changed() {
