@@ -3,7 +3,7 @@
 use serde_json::json;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
-use texturecraft_engine::geom::primitives;
+use texturecraft_engine::geom::{Mesh, primitives};
 use texturecraft_engine::texel::from_u16;
 use texturecraft_engine::{Session, execute};
 
@@ -78,6 +78,66 @@ fn the_inherited_mask_eyedropper_reads_the_source_at_the_hit_uv() {
             assert!(pick(&mut session, 1.5).is_err(), "the instance's second UV tile has no inherited source texel");
         }
     }
+}
+
+#[test]
+fn an_inherited_mask_pick_follows_the_original_uv_across_a_packed_tile_border() {
+    let mut source_mesh = primitives::plane(2.0, 4);
+    for position in &mut source_mesh.positions {
+        position.x -= 2.5;
+    }
+    for uv in &mut source_mesh.uvs {
+        uv.x *= 2.0;
+    }
+    let instance_mesh = Mesh::from_parts(
+        vec![
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(2.5, 0.0, 0.0),
+            Vec3::new(3.5, 0.0, 0.0),
+            Vec3::new(2.5, 0.0, 1.0),
+        ],
+        None,
+        [[0.8, 0.2], [1.2, 0.2], [0.8, 0.8], [1.6, 0.6], [1.9, 0.6], [1.6, 0.9]].map(Vec2::from_array).to_vec(),
+        vec![0, 2, 1, 3, 5, 4],
+        "Instance",
+    )
+    .unwrap();
+    source_mesh.append(&instance_mesh);
+
+    let mut session = Session::new_project("Crossing mask", source_mesh, "test", None, 256).unwrap();
+    let source = session.selected_layer().unwrap();
+    execute(&mut session, "textureSet.tile.resolution", &json!({"ts": 1, "tile": 1001, "resolution": 128})).unwrap();
+    assert_eq!(session.ts(), 0);
+    execute(&mut session, "mask.add.black", &json!({"layer": source.0})).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    execute(&mut session, "tool.fillSelection", &json!({"target": "polygonFill", "hitTest": "containedCenter"})).unwrap();
+    session.polygon_fill_box_uv(Vec2::new(0.5, 0.0), Vec2::ONE).unwrap();
+
+    session.viewport = Vec2::splat(400.0);
+    session.camera.set_angles(0.0, 1.55);
+    session.camera.ortho = true;
+    let view_proj = session.camera.view_proj(1.0);
+    let viewport = session.viewport;
+    let screen = |point| texturecraft_paint::screen_point(view_proj, point, viewport).unwrap();
+    let owner_point = screen(Vec3::new(-2.4, 0.0, -0.5));
+    let left = screen(Vec3::new(1.25, 0.0, 1.0 / 12.0));
+    let right = screen(Vec3::new(1.75, 0.0, 1.0 / 12.0));
+    let value = |session: &mut Session, point: Vec2| {
+        execute(session, "tool.fillColorPick", &json!({"x": point.x, "y": point.y, "viewport": [400, 400]})).unwrap()["maskValue"].as_f64().unwrap()
+    };
+    assert!(value(&mut session, owner_point) > 0.95, "same-set sampling still uses packed UV");
+
+    let instance = execute(&mut session, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap()["layer"].as_u64().unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": instance, "target": "mask"})).unwrap();
+    let history = session.history_labels();
+    let hit = session.pick(right, session.viewport).unwrap();
+    assert_eq!(session.pick(left, session.viewport).unwrap().tri, hit.tri, "both points are on the same triangle");
+    assert!((hit.uv.x - 0.275).abs() < 0.001 && (hit.uv.y - 0.125).abs() < 0.001);
+    assert!(value(&mut session, left) < 0.05, "original UV on the left of the border reads the black tile");
+    assert!(value(&mut session, right) > 0.95, "original UV on the right reads the white owner tile");
+    assert_eq!(session.history_labels(), history);
 }
 
 #[test]

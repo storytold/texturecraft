@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_geom::{Mesh, glam::Vec2};
 use texturecraft_paint::commit::{commit_coverage_changed, commit_layer_blended, commit_mask_blended};
 use texturecraft_paint::{
     CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
@@ -44,7 +44,12 @@ const PROJECTION_READBACK_BATCH: usize = 128;
 
 impl Session {
     pub fn pick(&self, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
-        let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport };
+        self.pick_with_uv_mesh(&self.mesh, screen, viewport)
+    }
+
+    /// Cast on the working geometry and interpolate the hit on a mesh with the same triangles.
+    fn pick_with_uv_mesh(&self, mesh: &Mesh, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
+        let ctx = PickCtx { mesh, bvh: &self.bvh, camera: &self.camera, viewport };
         let sets = &self.doc.project.texture_sets;
         if sets.iter().all(|set| set.visible) {
             pick(&ctx, screen)
@@ -1400,13 +1405,8 @@ impl Session {
             return self.color_at(screen, viewport)?.get(&Channel::BaseColor).copied().ok_or_else(|| EngineError::Other("no base color here".into()));
         }
 
-        let hit = self.pick(screen, viewport).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
         let project = &self.doc.project;
         let set = project.texture_set(self.ts())?;
-        if hit.material != set.material {
-            return Err(EngineError::Other("that surface belongs to another texture set".into()));
-        }
-
         let layer = self.selected_layer().ok_or_else(|| EngineError::Other("select a mask to sample".into()))?;
         let owner = match self.target {
             StackTarget::Effect(effect) => project.effect(effect).map_or(layer, |(owner, _)| owner),
@@ -1414,14 +1414,20 @@ impl Session {
         };
         let (owner_ts, _, _) = project.locate(owner).ok_or_else(|| EngineError::Other("no mask to sample".into()))?;
         let owner_set = project.texture_set(owner_ts)?;
-        let atlas_uv = hit.uv.to_array();
-        let [u, v] = if owner_ts == self.ts() {
-            atlas_uv
-        } else {
-            let mesh_uv = crate::uv_tile_cmds::from_layout(set, set.tile_grid().as_ref(), atlas_uv);
-            mesh_uv
-                .and_then(|uv| crate::uv_tile_cmds::to_layout(owner_set, owner_set.tile_grid().as_ref(), uv))
+        let inherited = owner_ts != self.ts();
+        // Packing preserves triangle order. For inherited masks, sample the original UV using
+        // the hit's barycentrics: a triangle can cross a tile boundary under one packing transform.
+        let mesh = if inherited { &self.source } else { &self.mesh };
+        let hit = self.pick_with_uv_mesh(mesh, screen, viewport).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
+        if hit.material != set.material {
+            return Err(EngineError::Other("that surface belongs to another texture set".into()));
+        }
+
+        let [u, v] = if inherited {
+            crate::uv_tile_cmds::to_layout(owner_set, owner_set.tile_grid().as_ref(), hit.uv.to_array())
                 .ok_or_else(|| EngineError::Other("the mask source has no texel at that UV".into()))?
+        } else {
+            hit.uv.to_array()
         };
         let cache = self.caches.get(owner_ts).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
         let (width, height) = (cache.gbuf.width, cache.gbuf.height);
