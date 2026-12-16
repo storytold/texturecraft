@@ -526,6 +526,7 @@ fn the_height_y_factor_steepens_slopes_down_the_texture_only() {
         shade: Shade { view_mode: 4, ..Shade::default() },
         visible: vec![true],
         overlay: Vec::new(),
+        geometry_mask: None,
     };
     let doubled = shaded(&normal_view, |shade| shade.height_y_factor = 2.0);
     let center = resolution / 2;
