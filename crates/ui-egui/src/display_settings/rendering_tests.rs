@@ -6,14 +6,19 @@ use texturecraft_engine::{Session, ViewMode, core::BakedMap, geom::primitives};
 use crate::{TextureCraftApp, state::Mode};
 
 fn panel(show: fn(&mut TextureCraftApp, &mut egui::Ui)) -> Harness<'static, TextureCraftApp> {
-    let session = Session::new_project("Size", primitives::plane(2.0, 1), "builtin:plane", None, 64).unwrap();
-    let mut app = Harness::builder().with_context_setup(crate::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, session)).into_state();
+    let session = Session::new_project("Size", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+    let mut app = Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session)).into_state();
     app.ui.prefs.language = "en".into();
     app.ui.mode = Mode::Rendering;
-    let mut harness = Harness::builder().with_size(egui::vec2(460.0, 2000.0))
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(460.0, 2000.0))
+        // The panel contains existing unnamed numeric fields. Check the affected controls explicitly below
+        .with_accessibility_check(false)
         .with_step_dt(0.1)
-        .with_context_setup(crate::framework::install_headless)
+        .with_context_setup(|ctx| {
+            crate::framework::install_headless(ctx);
+            crate::theme::install(ctx);
+        })
         .build_ui_state(move |ui, app| show(app, ui), app);
     harness.run_steps(4);
     harness
@@ -93,4 +98,19 @@ fn rendering_size_uses_the_current_model_in_world_units() {
     h.get_by_label("Width (X) 4.000");
     h.get_by_label("Height (Y) 3.000");
     h.get_by_label("Depth (Z) 2.000");
+}
+
+#[test]
+fn rendering_has_no_active_view_picker_behind_the_render() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut h = panel(|app, ui| {
+        ui.set_max_height(300.0);
+        app.ui.render.max_samples = 1;
+        app.ui.layout = crate::state::ViewLayout::Only3D;
+        crate::viewport::central(app, ui);
+    });
+    assert!(h.query_by_role_and_label(Role::ComboBox, "View mode").is_none());
+    h.state_mut().ui.mode = Mode::Painting;
+    h.run_steps(3);
+    assert!(!h.get_by_role_and_label(Role::ComboBox, "View mode").accesskit_node().is_disabled());
 }

@@ -687,6 +687,10 @@ fn solo_notice(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
 
 /// The camera and view pickers at the top of a view, left out when the view is too narrow to hold them
 fn view_header(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, id: &str) {
+    // The path tracer covers this header. Leave no invisible controls behind its image
+    if app.session.project_open && app.ui.mode == crate::state::Mode::Rendering {
+        return;
+    }
     let Some(header) = view_header_rect(rect) else { return };
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
 

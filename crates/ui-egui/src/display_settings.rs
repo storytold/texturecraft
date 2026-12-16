@@ -134,20 +134,20 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
         });
 
         viewport_only(ui, rendering, |ui| {
-        sub_heading(ui, tr("Cast shadows"));
-        indented(ui, |ui| {
-            ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
+            sub_heading(ui, tr("Cast shadows"));
+            indented(ui, |ui| {
+                ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
 
-            // The shadow settings work only while shadows are on
-            ui.add_enabled_ui(display.shadows, |ui| {
-                combo(ui, tr("Computation mode"), tr(display.shadow_mode.label()), |ui| {
-                    for mode in ShadowMode::ALL {
-                        ui.selectable_value(&mut display.shadow_mode, mode, tr(mode.label()));
-                    }
+                // The shadow settings work only while shadows are on
+                ui.add_enabled_ui(display.shadows, |ui| {
+                    combo(ui, tr("Computation mode"), tr(display.shadow_mode.label()), |ui| {
+                        for mode in ShadowMode::ALL {
+                            ui.selectable_value(&mut display.shadow_mode, mode, tr(mode.label()));
+                        }
+                    });
+                    percent_slider(ui, tr("Shadows opacity"), &mut display.shadow_opacity);
                 });
-                percent_slider(ui, tr("Shadows opacity"), &mut display.shadow_opacity);
             });
-        });
         });
         import_hdr
     })
