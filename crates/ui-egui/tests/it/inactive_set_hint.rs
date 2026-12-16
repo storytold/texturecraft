@@ -58,8 +58,8 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: Pos2, by: egui::Vec2) 
 /// The text of the toast that says the sample project's second set is not active
 fn hint_text(harness: &Harness<'_, TextureCraftApp>) -> String {
     let name = &harness.state().session.doc.project.texture_sets[1].name;
-    let (shortcut, _) = texturecraft_ui_egui::keymap::fixed_gestures().into_iter()
-        .find(|(_, action)| action == "Select the texture set under the cursor").unwrap();
+    let (shortcut, _) =
+        texturecraft_ui_egui::keymap::fixed_gestures().into_iter().find(|(_, action)| action == "Select the texture set under the cursor").unwrap();
     format!("Texture set '{name}' is not active for painting. Use {shortcut} over the model or select it in the Texture Sets list.")
 }
 

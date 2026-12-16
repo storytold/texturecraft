@@ -1430,7 +1430,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     if app.ui.mode == crate::state::Mode::Painting {
-        let hovered = response.hover_pos()
+        let hovered = response
+            .hover_pos()
             .and_then(|pos| app.session.texture_set_at(local(pos), app.session.viewport))
             .and_then(|index| app.session.doc.project.texture_sets.get(index))
             .map(|set| set.name.as_str());
