@@ -90,7 +90,7 @@ fn view_widget(ui: &Ui, rect: Rect, id: egui::Id, sense: Sense) -> egui::Respons
 
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays
 pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
-    crate::render_mode::sync_project(app);
+    crate::render_mode::prepare_viewport(app, ui.ctx());
     let mode = app.ui.mode;
     let bake_painting = mode == crate::state::Mode::Baking
         && app.ui.bake_paint_brush.on
@@ -198,6 +198,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
         crate::render_mode::show(app, ui, full);
     } else if app.render.is_active() {
         crate::render_mode::stop(app);
+        ui.ctx().request_repaint();
     }
     if mode == crate::state::Mode::Baking {
         crate::bake_mode::bake_bar(app, ui.ctx(), full);

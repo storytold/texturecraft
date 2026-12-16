@@ -627,6 +627,125 @@ fn pausing_captures_an_active_save_before_the_queued_callback() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn a_submitted_gpu_save_finishes_once_after_render_retirement() {
+    use crate::state::Mode;
+
+    for mode in [Mode::Rendering, Mode::Painting] {
+        let Some(mut app) = gpu_app() else { return };
+        let context = egui::Context::default();
+        let render = app.render_state.clone().unwrap();
+        draw_settled_gpu_frame(&mut app, &context, &render);
+        let view = app.render.gpu.as_ref().unwrap();
+        let original = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
+        let queued = queue_gpu_save(&mut app, &context);
+        submit_gpu_frame(&render, &context, queued);
+
+        // Leaving Rendering exercises an already-mapping save, while selecting CPU exercises a submitted copy
+        if mode == Mode::Painting {
+            draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.3).drop_without_applying_deltas();
+        }
+        app.ui.mode = mode;
+        app.ui.render.cpu = mode == Mode::Rendering;
+        draw_viewport(&mut app, &context);
+        assert!(app.render.gpu.is_none(), "retirement releases the GPU view before readback finishes");
+        let awaiting = app.render.retired_save.as_ref().unwrap().clone();
+        if mode == Mode::Rendering {
+            assert!(matches!(*awaiting.lock().unwrap(), super::Read::Copied(_)));
+            draw_viewport(&mut app, &context);
+        }
+
+        let read = awaiting.lock().unwrap();
+        let super::Read::Mapping(readback) = &*read else { panic!("the same-project viewport must map the accepted copy") };
+        render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+        assert_eq!(readback.take().flatten().unwrap(), original);
+        drop(read);
+        drop(awaiting);
+
+        let dialogs = app.file_dialogs.pending();
+        draw_viewport(&mut app, &context);
+        assert_eq!(app.file_dialogs.pending(), dialogs + 1, "the retired view's result is handed to Save");
+        assert!(app.render.retired_save.is_none());
+        draw_viewport(&mut app, &context);
+        assert_eq!(app.file_dialogs.pending(), dialogs + 1, "later viewport updates cannot complete the same save again");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_gpu_save_awaiting_output_reports_failure_on_retirement() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    draw_settled_gpu_frame(&mut app, &context, &render);
+    let queued = queue_gpu_save(&mut app, &context);
+
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.render.cpu = true;
+    let dialogs = app.file_dialogs.pending();
+    draw_viewport(&mut app, &context);
+    queued.drop_without_applying_deltas();
+
+    assert!(app.render.gpu.is_none() && app.render.retired_save.is_none());
+    assert_eq!(app.file_dialogs.pending(), dialogs);
+    let message = crate::i18n::tr("Couldn't read the render back from the GPU");
+    assert_eq!(app.toasts.iter().filter(|toast| toast.error && toast.text == message).count(), 1);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_retired_gpu_save_cannot_complete_for_a_replacement_project() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    draw_settled_gpu_frame(&mut app, &context, &render);
+    let queued = queue_gpu_save(&mut app, &context);
+    submit_gpu_frame(&render, &context, queued);
+    app.ui.mode = crate::state::Mode::Painting;
+    draw_viewport(&mut app, &context);
+    draw_viewport(&mut app, &context);
+    assert!(matches!(*app.render.retired_save.as_ref().unwrap().lock().unwrap(), super::Read::Mapping(_)));
+
+    let dialogs = app.file_dialogs.pending();
+    let project = app.session.project_id;
+    app.session = session();
+    assert_ne!(app.session.project_id, project);
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    draw_viewport(&mut app, &context);
+
+    assert!(app.render.retired_save.is_none());
+    assert_eq!(app.file_dialogs.pending(), dialogs, "the replacement project never receives the earlier readback");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn draw_settled_gpu_frame(app: &mut crate::TextureCraftApp, context: &egui::Context, render: &eframe::egui_wgpu::RenderState) {
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.render.max_samples = 1;
+    app.ui.render.denoise = false;
+    draw_gpu(app, context, 0.0).drop_without_applying_deltas();
+    submit_gpu_frame(render, context, draw_gpu(app, context, MOTION_SETTLE_S + 0.1));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn queue_gpu_save(app: &mut crate::TextureCraftApp, context: &egui::Context) -> egui::FullOutput {
+    let queued = draw_gpu(app, context, MOTION_SETTLE_S + 0.2);
+    let view = app.render.gpu.as_ref().unwrap();
+    view.request_save(app.render_state.as_ref().unwrap());
+    assert!(matches!(*view.read.lock().unwrap(), super::Read::Wanted));
+    queued
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
+    app.ui.hide_ui = true;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
+    context
+        .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui))
+        .drop_without_applying_deltas();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
