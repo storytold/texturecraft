@@ -460,6 +460,12 @@ fn saving_an_open_window_preserves_newer_client_settings() {
     h.state_mut().ui.windows.export = true;
     h.run_steps(4);
     assert_eq!(h.state().ui.export.size, 512);
+
+    click(&mut h, "Reset all");
+    let reset_size = h.state().ui.export.size;
+    click(&mut h, "Save settings");
+    assert!(!h.state().ui.windows.export);
+    assert_eq!(h.state().session.doc.project.export_settings.as_ref().unwrap()["size"], reset_size);
 }
 
 #[test]
@@ -593,6 +599,14 @@ fn an_incomplete_setup_drops_the_previous_projects_embedded_template() {
     let mut h = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
     assert!(h.state().ui.export.project_templates.contains_key("Studio"));
     assert_eq!(h.state().ui.export.preset, "Studio");
+
+    let mut same = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
+    execute(&mut same.state_mut().session, "export.settings", &json!({"settings": {}})).unwrap();
+    click(&mut same, "Cancel");
+    same.state_mut().ui.windows.export = true;
+    same.run_steps(4);
+    assert!(same.state().ui.export.project_templates.is_empty());
+    assert_eq!(same.state().ui.export.preset, ExportUi::default().preset);
 
     let mut other = texturecraft_engine::sample_session(256, 64).unwrap();
     execute(&mut other, "export.settings", &json!({"settings": {}})).unwrap();

@@ -1715,7 +1715,9 @@ pub(crate) fn preset_by_name(app: &TextureCraftApp, name: &str) -> Option<Export
 
 fn save_export_settings(app: &mut TextureCraftApp) -> bool {
     let export = &app.ui.export;
-    if export.loaded_settings != app.session.doc.project.export_settings {
+    // Reset all replaces the editable fields. Compare against the snapshot from when the window opened.
+    let before = export.opened_with.as_deref().unwrap_or(export);
+    if before.loaded_settings != app.session.doc.project.export_settings {
         app.toast(tr("The project's export settings changed. Cancel and reopen Export textures to load them."), true);
         return false;
     }
@@ -1816,12 +1818,12 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
         app.ui.export.dir = dir;
     }
 
-    // An incomplete setup from another project must not retain this project's embedded templates
+    // An incomplete or cleared setup must not retain templates from the previous setup.
     let decoded = settings.and_then(|value| serde_json::from_value::<ExportUi>(value.clone()).ok());
     let (Some(settings), Some(mut saved)) = (settings, decoded) else {
         app.ui.export.loaded_settings = settings.cloned();
-        if changed {
-            app.ui.export.project_templates.clear();
+        for name in std::mem::take(&mut app.ui.export.project_templates).into_keys() {
+            template_renamed(&mut app.ui.export, &name, None);
         }
         if preset_by_name(app, &app.ui.export.preset).is_none() {
             app.ui.export.preset = ExportUi::default().preset;
