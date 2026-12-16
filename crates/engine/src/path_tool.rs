@@ -603,8 +603,17 @@ impl Session {
     /// The Path tool's curve with the current brush and material, as painted from `camera`.
     fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> PathShape {
         let (t, path) = (&self.tool, &self.tool.path);
+        let mut brush = t.brush.clone();
+
+        // A pending path still uses the general brush if Smudge became active before commit
+        if t.tool == Tool::Smudge
+            && let Some(general) = t.inactive_brush_dynamics
+        {
+            general.apply(&mut brush);
+        }
+
         let paint = PathPaint {
-            brush: t.brush.clone(),
+            brush,
             values: t.values.clone(),
             enabled: t.enabled.clone(),
             mask_value: t.mask_value,

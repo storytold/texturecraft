@@ -432,6 +432,37 @@ fn switching_texture_sets_applies_the_path_being_placed() {
 }
 
 #[test]
+fn switching_texture_sets_with_smudge_active_preserves_the_previewed_path() {
+    let mut s = texturecraft_engine::sample_session(256, 64).unwrap();
+    texturecraft_engine::ToolSettings::initialize_first_launch(&mut s.tool);
+    let general_dynamics = (s.tool.brush.flow, s.tool.brush.spacing);
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+    let steps = s.history_labels().len();
+    execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.5, 0.45], [0.8, 0.5]]})).unwrap();
+    let (effect, index) = s.tool.path.editing.unwrap();
+    let preview = s.paths(effect).unwrap()[index].clone();
+    let preview_pixels = s.doc.pixels.layers.clone();
+
+    execute(&mut s, "tool.smudge", &Value::Null).unwrap();
+    let smudge_dynamics = (s.tool.brush.flow, s.tool.brush.spacing);
+    assert_ne!(smudge_dynamics, general_dynamics);
+    assert_eq!(s.history_labels().len(), steps, "changing tools leaves the path pending");
+
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+    assert_eq!(s.history_labels().len(), steps + 1);
+    assert_eq!(s.paths(effect).unwrap()[index], preview);
+    assert_eq!(s.doc.pixels.layers, preview_pixels);
+    assert_eq!(s.tool.tool, texturecraft_engine::Tool::Smudge);
+    assert_eq!((s.tool.brush.flow, s.tool.brush.spacing), smudge_dynamics);
+
+    execute(&mut s, "textureSet.select", &json!({"ts": 0})).unwrap();
+    execute(&mut s, "path.edit", &json!({"effect": effect.0, "index": index})).unwrap();
+    assert_eq!((s.tool.brush.flow, s.tool.brush.spacing), general_dynamics);
+    execute(&mut s, "tool.smudge", &Value::Null).unwrap();
+    assert_eq!((s.tool.brush.flow, s.tool.brush.spacing), smudge_dynamics);
+}
+
+#[test]
 fn applying_after_orbit_preserves_preview_pixels_and_storage() {
     let mut session = session(primitives::sphere(1.0, 48, 24));
     execute(&mut session, "tool.path", &json!({"points": [[140, 210], [200, 180], [260, 210]]})).unwrap();

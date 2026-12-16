@@ -3196,6 +3196,7 @@ mod tests {
                 BrushCursor::Outline => assert!(!meshes && outlines),
                 BrushCursor::Crosshair => assert!(!meshes && !outlines && lines == 4),
             }
+            output.drop_without_applying_deltas();
         }
     }
 

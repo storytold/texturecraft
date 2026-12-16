@@ -1572,7 +1572,7 @@ mod tests {
             session.tool.brush.size = 0.05;
             session.tool.brush.spacing = 0.5;
             session.tool.brush.follow_path = follow_path;
-            session.camera.pitch = 1.1;
+            session.camera.set_angles(0.0, 1.1);
             let viewport = Vec2::splat(400.0);
             let camera = session.camera;
             let screen = |point| {
@@ -1586,14 +1586,16 @@ mod tests {
             let across = session.world_brush_cursor_dab();
             assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.005)), 1.0));
             let short_move = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.2)), 1.0));
+            let turned = session.world_brush_cursor_dab();
 
             if follow_path {
-                let (initial, across, short_move) = (initial.unwrap(), across.unwrap(), short_move.unwrap());
-                assert!(initial.tangent.dot(across.tangent).abs() < 1e-4);
-                assert_eq!(short_move.center, across.center);
-                assert_eq!(short_move.tangent, across.tangent);
+                assert!(initial.unwrap().tangent.abs_diff_eq(Vec3::X, 1e-4));
+                assert!(across.unwrap().tangent.abs_diff_eq(Vec3::Z, 1e-4));
+                assert_eq!(short_move, across);
+                assert!(turned.unwrap().tangent.abs_diff_eq(Vec3::NEG_X, 1e-4));
             } else {
-                assert!(initial.is_none() && across.is_none() && short_move.is_none());
+                assert!(initial.is_none() && across.is_none() && short_move.is_none() && turned.is_none());
             }
 
             session.cancel_stroke();
@@ -1604,6 +1606,8 @@ mod tests {
             assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
             session.continue_stroke_uv(Vec2::new(0.4, 0.255), 1.0);
             assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
+            session.continue_stroke_uv(Vec2::splat(0.4), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-180.0));
             session.cancel_stroke();
             assert!(session.uv_brush_cursor_angle().is_none());
         }
