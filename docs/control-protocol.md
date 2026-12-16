@@ -83,6 +83,14 @@ material's inputs read the texture files the export planned for that set with it
 (`usdAsset: true`: the sets, options and `reservedNames` of this command; a list of export params such as
 `[{"ts": 0, "preset": "..."}, {"ts": 1}]`, not empty, every entry an object: each entry's sets, options and `reservedNames`, the way the export window,
 which runs one command per texture set, passes the params of all its commands with the last one).
+For templates using `$uvTileName`, a successful export returns an opaque `usdTilePlan` string.
+Copy that string into the corresponding earlier entry in the final `usdAsset` list, alongside
+its original parameters. The window does this automatically. If that entry's plan is missing
+or differs from the current plan, the final command still writes its textures and reports a
+warning without writing a USD asset. This check compares planned paths and reservations.
+It cannot detect edits to the files after publication. The command's own textures, including
+`usdAsset: true`, need no earlier plan.
+
 Bound inputs: `diffuseColor`, `roughness`, `metallic`, `normal`, `emissiveColor`, `opacity`,
 `clearcoat` and `clearcoatRoughness`, each reading the `rgb`, `r`, `g`, `b` or `a` output of the
 file that holds it; other maps (ambient occlusion, height, specular...) are not bound, a UDIM map that lost a tile to an earlier

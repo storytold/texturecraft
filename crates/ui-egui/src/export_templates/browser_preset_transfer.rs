@@ -4,6 +4,9 @@ pub(super) struct BrowserPresetTransfer<T> {
     pub(super) named: T,
     pub(super) outgoing: T,
     pub(super) legacy: u64,
+    /// The legacy key can be edited again while cleanup is pending
+    #[serde(default)]
+    pub(super) destinations: Vec<u64>,
 }
 
 /// Identify the destination without duplicating its entire library in browser storage.

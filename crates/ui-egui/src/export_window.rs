@@ -642,6 +642,11 @@ fn export_step(app: &mut TextureCraftApp, frame: u64) {
     lines.extend([set(), ConsoleLine::Step(tr("Finished writing this texture set").into())]);
     app.ui.export.console.extend(lines);
     if let Some(job) = app.ui.export.job.as_mut() {
+        if let Some(plan) = response.get("usdTilePlan")
+            && let Some(sent) = job.sent.last_mut()
+        {
+            sent["usdTilePlan"] = plan.clone();
+        }
         job.written.extend(files);
         job.material_udim_patterns.extend(response_strings(&response, "materialUdimPatterns").map(str::to_owned));
     }

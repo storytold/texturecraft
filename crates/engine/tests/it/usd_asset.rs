@@ -390,6 +390,46 @@ fn a_udim_map_that_lost_a_tile_to_a_name_clash_is_not_bound_but_the_other_maps_a
 }
 
 #[test]
+fn usd_rejects_an_earlier_tile_plan_even_if_the_replanned_file_exists() {
+    let mut session = two_udim_sets(2.0);
+    let dir = temp("changed-tile");
+    let mut preset = shared_name_template();
+    preset["maps"][0]["file"] = json!("$uvTileName_colour");
+    let mut first = json!({"ts": 0, "preset": preset});
+    let mut last = json!({"ts": 1, "preset": preset});
+
+    // A previous run left the numeric files in place
+    export(&mut session, &dir, first.clone());
+    execute(&mut session, "textureSet.tile.details", &json!({"ts": 0, "tile": 1001, "name": "Sleeve"})).unwrap();
+    let written = export(&mut session, &dir, first.clone());
+    assert!(dir.join("Sleeve_colour.1001.png").is_file());
+    execute(&mut session, "textureSet.tile.details", &json!({"ts": 0, "tile": 1001, "name": ""})).unwrap();
+    assert!(dir.join("1001_colour.1001.png").is_file());
+
+    let current = last.clone();
+    let missing = first.clone();
+    first["usdTilePlan"] = written["usdTilePlan"].clone();
+    for earlier in [missing, first.clone()] {
+        last["usdAsset"] = json!([earlier, current]);
+        let result = export(&mut session, &dir, last.clone());
+        assert!(!dir.join("udim_plane.usd").exists(), "{result}");
+        assert!(dir.join("1003_colour.1003.png").is_file());
+        assert!(result["warnings"].as_array().unwrap().iter().any(|message| message.as_str().unwrap().contains("usdTilePlan")), "{result}");
+    }
+
+    first["usdTilePlan"] = export(&mut session, &dir, first.clone())["usdTilePlan"].clone();
+    last["usdAsset"] = json!([first, current]);
+    export(&mut session, &dir, last);
+    let materials = materials(&std::fs::read(dir.join("udim_plane.usd")).unwrap(), &session.mesh.materials);
+    for set in 0..2 {
+        let binding = &materials[material_of(&session, set)].0["diffuseColor"];
+        for tile in &session.doc.project.texture_sets[set].uv_tiles {
+            assert!(dir.join(binding.file.replace("<UDIM>", &tile.to_string())).is_file());
+        }
+    }
+}
+
+#[test]
 fn a_udim_map_whose_tiles_the_window_reserved_for_an_earlier_command_is_not_bound() {
     let mut session = two_udim_sets(2.0);
     assert_eq!(session.doc.project.texture_sets[1].uv_tiles, [1003, 1004]);

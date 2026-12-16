@@ -20,6 +20,8 @@ pub struct UserPresets {
     pub list: Vec<ExportPreset>,
     /// Folder mirroring `list` as `<name>.json` files (desktop); None keeps them in memory.
     pub dir: Option<std::path::PathBuf>,
+    /// Current name to last saved name while a browser library awaits its next storage write
+    browser_sources: std::collections::HashMap<String, String>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -70,6 +72,18 @@ fn file_key(name: &str) -> String {
 }
 
 impl UserPresets {
+    /// Remember the tile presets whose storage key can change before the next browser save
+    pub fn remember_browser_sources(&mut self) {
+        self.browser_sources = self.list.iter()
+            .filter(|preset| preset.maps.iter().any(|map| map.file.contains("$uvTileName")))
+            .map(|preset| (preset.name.clone(), preset.name.clone()))
+            .collect();
+    }
+
+    pub fn browser_source(&self, name: &str) -> Option<&str> {
+        self.browser_sources.get(name).map(String::as_str)
+    }
+
     fn find(&self, name: &str) -> Option<usize> {
         self.list.iter().position(|p| same_name(&p.name, name))
     }
@@ -130,6 +144,7 @@ impl UserPresets {
             }
         }
 
+        self.remember_browser_sources();
         skipped
     }
 
@@ -212,7 +227,7 @@ impl Session {
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).collect())
             .unwrap_or_default();
         files.sort();
-        let mut lib = UserPresets { list: Vec::new(), dir: Some(dir) };
+        let mut lib = UserPresets { dir: Some(dir), ..Default::default() };
         let mut taken = TakenNames::default();
         for path in files {
             if let Err(error) = texturecraft_formats::load_preset(&path).map_err(|error| error.to_string()).and_then(|preset| lib.restore(preset, &mut taken)) {
@@ -281,6 +296,11 @@ fn save(session: &mut Session, params: &Value) -> Result<Value> {
 
     let previous_name = target_index.and_then(|index| library.list.get(index)).map(|previous| previous.name.as_str());
     library.write(&preset, previous_name).map_err(|error| bad(CMD, error))?;
+    if let Some(previous) = previous_name.filter(|old| *old != preset.name)
+        && let Some(source) = library.browser_sources.remove(previous)
+    {
+        library.browser_sources.insert(preset.name.clone(), source);
+    }
 
     let response = json!({ "name": preset.name });
     match target_index.and_then(|index| library.list.get_mut(index)) {
@@ -304,6 +324,7 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     let removed = s.export_presets.list.remove(index);
+    s.export_presets.browser_sources.remove(&removed.name);
     s.export_presets.delete(&removed.name);
     Ok(Value::Null)
 }
