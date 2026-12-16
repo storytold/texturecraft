@@ -17,7 +17,7 @@ impl LitEnvironment {
 
     pub(super) fn image(session: &Session) -> usize {
         let display = &session.doc.project.display;
-        display.environment_resource().and_then(|name| session.images.get(name)).map_or(0, |image| Arc::as_ptr(image) as usize)
+        texturecraft_engine::compose::environment_image::resolve(display, &session.images).map_or(0, |image| Arc::as_ptr(&image) as usize)
     }
 
     pub(super) fn matches(&self, session: &Session) -> bool {

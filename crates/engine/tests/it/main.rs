@@ -82,6 +82,7 @@ mod sample;
 mod set_allocation;
 mod shared_uv_parts;
 mod solo;
+mod starter_environments;
 mod swatches;
 mod symmetry;
 mod thumbs;

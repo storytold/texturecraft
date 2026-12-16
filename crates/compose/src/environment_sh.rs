@@ -40,7 +40,7 @@ impl EnvironmentSh {
 
     /// The diffuse light of the environment `display` shows (an imported image from `images`), worked out once per environment
     pub fn of(display: &DisplaySettings, images: &ImageStore) -> EnvironmentSh {
-        let image = display.environment_resource().and_then(|name| images.get(name));
+        let image = crate::environment_image::resolve(display, images);
         let same = |entry: &CacheEntry| match (&entry.1, &image) {
             (Some(identity), Some(image)) => std::ptr::eq(identity.as_ptr(), Arc::as_ptr(image)),
             (None, None) => entry.0 == display.environment,
@@ -54,11 +54,11 @@ impl EnvironmentSh {
         }
 
         // Average outside the lock so a Rayon worker can take another tile that needs the cache
-        let coefficients = match image {
+        let coefficients = match &image {
             Some(image) => image_sh(image),
             None => built_in_sh(&display.environment),
         };
-        *CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((display.environment.clone(), image.map(Arc::downgrade), coefficients));
+        *CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((display.environment.clone(), image.as_ref().map(Arc::downgrade), coefficients));
         EnvironmentSh { coefficients, rotation }
     }
 

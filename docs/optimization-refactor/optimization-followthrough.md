@@ -102,7 +102,7 @@ cargo test --release --locked -p texturecraft-ui-egui --lib bench_mixed_tile_pic
 
 ## Environment lighting
 
-Five release processes measured source conversion, diffuse coefficients, GGX filtering, upload, and a wait for GPU completion. Each process already owned a viewport device. A fresh pipeline means a new application filter object. The driver could reuse its disk shader cache. The resident case also reused the application's compute pipelines. Every requested GPU run reported that compute actually ran. Mip zero matched the CPU half-float conversion exactly. The filtered mips were compared channel by channel with an absolute-plus-relative tolerance, including a bright seam and pole. [Benchmark and pixel comparison](../../crates/render/src/renderer/environment_filter.rs)
+Five release processes measured source conversion, diffuse coefficients, GGX filtering, upload, and a wait for GPU completion. Each process already owned a viewport device. A fresh pipeline means a new application filter object. The driver could reuse its disk shader cache. The resident case also reused the application's compute pipelines. Every requested GPU run reported that compute actually ran. Mip zero matched the CPU half-float conversion exactly. The filtered mips were compared channel by channel with an absolute-plus-relative tolerance, including a bright seam and pole. The benchmark and pixel comparison lived in `crates/render/src/renderer/environment_filter.rs` until that route was removed (see below).
 
 | HDR dimensions | CPU | GPU, fresh pipeline | GPU, resident pipeline |
 | --- | ---: | ---: | ---: |
@@ -113,6 +113,8 @@ Five release processes measured source conversion, diffuse coefficients, GGX fil
 | 2,048 × 1,024 | 508.40 ms | 13.28 ms | 12.31 ms |
 
 At 2K, resident compute reduced preparation time by 97.6%. The native policy starts a new compute pipeline at 131,072 imported texels and reuses it from 8,192 texels. The cold default leaves room for an empty driver cache and slower adapters. These are application thresholds with measurements on one physical GPU. Capability and allocation failures retain the CPU route. The background worker handles both native routes.
+
+Environment images later got their own filter: more levels on a perceptual roughness curve, unclamped light with smoothed rough levels, an extracted key light and a 4K backdrop level. The compute route above filters the older way, so it was removed and images filter on the CPU [background worker](../../crates/ui-egui/src/gpu/environment_job.rs), which stops a filter as soon as another environment is picked. The [image filter](../../crates/render/src/ibl.rs) is the reference a future compute route must match.
 
 ## Large projects and mesh import
 

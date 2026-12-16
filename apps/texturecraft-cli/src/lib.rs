@@ -132,7 +132,7 @@ where
 
 fn dispatch(command: Command, prefs: &DesktopPrefs, window: &dyn Fn() -> bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     match command {
-        Command::Info(args) => info(&args, prefs, out),
+        Command::Info(args) => info(&args, prefs, out, err),
         Command::Commands(args) => commands(&args, prefs, out),
         Command::Run(args) => run_command(&args, prefs, out, err),
         Command::Batch(args) => batch(&args, prefs, out, err),
@@ -149,8 +149,8 @@ fn print(out: &mut dyn Write, v: &Value) {
     outln!(out, "{}", serde_json::to_string_pretty(v).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}")));
 }
 
-/// A trusted local session on `input`: a project, a mesh file or `builtin:<id>`.
-fn open(input: &Path, resolution: Option<u32>, prefs: &DesktopPrefs) -> Result<Headless, CliError> {
+/// A trusted local session on a project, mesh file or `builtin:<id>`; a missing starter file's warning goes to `err`
+fn open(input: &Path, resolution: Option<u32>, prefs: &DesktopPrefs, err: &mut dyn Write) -> Result<Headless, CliError> {
     const DEFAULT_BUILTIN_RESOLUTION: u32 = 1024;
 
     let mut headless = Headless::with_prefs(Headless::default_session()?, Filesystem::TrustedLocal, prefs);
@@ -158,7 +158,12 @@ fn open(input: &Path, resolution: Option<u32>, prefs: &DesktopPrefs) -> Result<H
         Some(id) => {
             headless.command_run("project.new", json!({"mesh": id, "resolution": resolution.unwrap_or(DEFAULT_BUILTIN_RESOLUTION), "name": id})).map(|_| ())?
         }
-        None if is_project(input) => headless.open(unicode(input)?).map(|_| ())?,
+        None if is_project(input) => {
+            let reply = headless.open(unicode(input)?)?;
+            if let Some(warning) = reply["warning"].as_str() {
+                outln!(err, "warning: {warning}");
+            }
+        }
         None => headless.import_mesh(unicode(input)?, resolution, None).map(|_| ())?,
     }
 
@@ -182,7 +187,7 @@ fn report_json(r: &MeshReport) -> Value {
     })
 }
 
-fn info(args: &InfoArgs, prefs: &DesktopPrefs, out: &mut dyn Write) -> Result<(), CliError> {
+fn info(args: &InfoArgs, prefs: &DesktopPrefs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     let file = unicode(&args.input)?;
     if let Some(id) = file.strip_prefix("builtin:") {
         let mesh = texturecraft_engine::geom::primitives::builtin(id).ok_or_else(|| CliError::UnknownBuiltin(id.to_string()))?;
@@ -209,7 +214,7 @@ fn info(args: &InfoArgs, prefs: &DesktopPrefs, out: &mut dyn Write) -> Result<()
         return Ok(());
     }
 
-    let headless = open(&args.input, None, prefs)?;
+    let headless = open(&args.input, None, prefs, err)?;
     let mut inspection = headless.inspect();
     inspection["file"] = json!(file);
     inspection["kind"] = json!("project");
@@ -228,7 +233,7 @@ fn info(args: &InfoArgs, prefs: &DesktopPrefs, out: &mut dyn Write) -> Result<()
 }
 
 fn commands(args: &CommandsArgs, prefs: &DesktopPrefs, out: &mut dyn Write) -> Result<(), CliError> {
-    let headless = open(Path::new("builtin:cube"), Some(128), prefs)?;
+    let headless = open(Path::new("builtin:cube"), Some(128), prefs, &mut std::io::sink())?;
     let list = headless.command_list(args.filter.as_deref());
     if args.json {
         print(out, &list);
@@ -244,7 +249,7 @@ fn commands(args: &CommandsArgs, prefs: &DesktopPrefs, out: &mut dyn Write) -> R
 }
 
 fn run_command(args: &RunArgs, prefs: &DesktopPrefs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
-    let mut headless = open(&args.input, None, prefs)?;
+    let mut headless = open(&args.input, None, prefs, err)?;
     print(out, &headless.command_run(&args.id, args.params.clone().unwrap_or_else(|| json!({})))?);
     match &args.output {
         Some(path) => save(&mut headless, path, err),
@@ -266,7 +271,7 @@ fn batch(args: &BatchArgs, prefs: &DesktopPrefs, out: &mut dyn Write, err: &mut 
     let input = path_field("open")?.unwrap_or("builtin:material_ball");
     let output = path_field("save")?;
 
-    let mut headless = open(Path::new(input), None, prefs)?;
+    let mut headless = open(Path::new(input), None, prefs, err)?;
     let reply = headless.batch(steps);
     print(out, &reply);
     if let Some(failure) = reply.get("failed").filter(|failure| !failure.is_null()) {
@@ -293,7 +298,7 @@ fn bake(args: &BakeArgs, prefs: &DesktopPrefs, out: &mut dyn Write, err: &mut dy
     if !args.maps.is_empty() {
         params["maps"] = json!(args.maps.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).collect::<Vec<_>>());
     }
-    let mut headless = open(&args.input, None, prefs)?;
+    let mut headless = open(&args.input, None, prefs, err)?;
     headless.command_run("bake.run", params)?;
     save(&mut headless, target, err)?;
     print(out, &headless.inspect()["textureSets"]);
@@ -311,7 +316,7 @@ fn export(args: &ExportArgs, prefs: &DesktopPrefs, out: &mut dyn Write, err: &mu
     if let Some(v) = args.size {
         params["size"] = json!(v);
     }
-    let mut headless = open(&args.input, None, prefs)?;
+    let mut headless = open(&args.input, None, prefs, err)?;
     let reply = headless.export(&params)?;
     for w in reply["warnings"].as_array().into_iter().flatten() {
         outln!(err, "warning: {}", w.as_str().unwrap_or_default());
@@ -334,7 +339,7 @@ fn render(args: &RenderArgs, prefs: &DesktopPrefs, err: &mut dyn Write) -> Resul
         bounces: args.bounces,
         cpu: args.cpu,
     };
-    let mut headless = open(&args.input, None, prefs)?;
+    let mut headless = open(&args.input, None, prefs, err)?;
     if let Some(name) = &args.camera {
         headless.command_run("camera.select", json!({ "name": name }))?;
     }
@@ -352,7 +357,7 @@ fn new(args: &NewArgs, prefs: &DesktopPrefs, err: &mut dyn Write) -> Result<(), 
         return Err(CliError::AlreadyProject(args.input.clone()));
     }
 
-    let mut headless = open(&args.input, args.resolution, prefs)?;
+    let mut headless = open(&args.input, args.resolution, prefs, err)?;
     if args.sample {
         const SAMPLE_BAKE_RESOLUTION: u32 = 1024;
         let bake_resolution =
@@ -390,7 +395,7 @@ fn mcp(args: &McpArgs, prefs: &DesktopPrefs, window: bool, err: &mut dyn Write) 
             TexturecraftMcp::bridge(BridgeClient::new(port, client_token(port, args.token.clone())?))
         }
         None if args.live(window) => TexturecraftMcp::live(live_config(args, prefs)?),
-        None => TexturecraftMcp::headless(Headless::with_prefs(Headless::default_session()?, workspace(&args.roots)?, prefs)),
+        None => TexturecraftMcp::headless(Headless::with_prefs(Headless::default_session()?, workspace(&args.roots)?, prefs).with_starter_environment()),
     };
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(CliError::Serve)?;
     rt.block_on(server.serve_stdio()).map_err(|e| CliError::Automation(texturecraft_automation::AutomationError::Other(e.to_string())))
@@ -420,7 +425,7 @@ fn live_config(args: &McpArgs, prefs: &DesktopPrefs) -> Result<texturecraft_auto
 }
 
 fn serve(args: &ServeArgs, prefs: &DesktopPrefs, err: &mut dyn Write) -> Result<(), CliError> {
-    let h = Arc::new(Mutex::new(Headless::with_prefs(Headless::default_session()?, workspace(&args.roots)?, prefs)));
+    let h = Arc::new(Mutex::new(Headless::with_prefs(Headless::default_session()?, workspace(&args.roots)?, prefs).with_starter_environment()));
     match args.port {
         None => rpc::serve_lines(&h, std::io::stdin().lock(), std::io::stdout().lock()).map_err(CliError::Serve)?,
         Some(port) => {

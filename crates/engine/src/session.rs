@@ -647,6 +647,8 @@ pub struct Session {
     pub mask_clipboard: Option<crate::copied_mask::CopiedMask>,
     /// Decoded image resources (rebuilt from `doc.resources` by `Session::sync_images`).
     pub images: texturecraft_compose::ImageStore,
+    /// The install's starter folder, read for built-in environments that ship as files (None: none installed)
+    pub starter_dir: Option<std::path::PathBuf>,
     /// Resource names whose decoded pixels match a library alpha.
     pub(crate) library_alphas: BTreeSet<String>,
     /// Resources whose file was read for the Resources Updater, by name: the verdict stays while the file's size and time do
@@ -762,6 +764,7 @@ impl Session {
             blending_clipboard: None,
             mask_clipboard: None,
             images: Default::default(),
+            starter_dir: None,
             library_alphas: BTreeSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
             resource_checks: std::collections::HashMap::new(),
@@ -810,6 +813,7 @@ impl Session {
         next.save_revision = self.save_revision.wrapping_add(1);
 
         next.viewport = self.viewport;
+        next.starter_dir = self.starter_dir.take();
         next.flatten_device = self.flatten_device.take();
         next.export_presets = std::mem::take(&mut self.export_presets);
         next.brush_presets = std::mem::take(&mut self.brush_presets);
@@ -1474,6 +1478,13 @@ impl Session {
         }
 
         self.settle_mask_target(other);
+
+        // A restored starter environment may have left the registry, which keeps only the last few
+        if self.doc.project.display.environment != other.project.display.environment
+            && let Some(warning) = self.load_starter_environment()
+        {
+            self.log.warn("Project", warning);
+        }
 
         Ok(())
     }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use rayon::prelude::*;
-use texturecraft_engine::compose::{Composite, DisplayKind, ImageRes, all_tiles, tile_bytes};
+use texturecraft_engine::compose::{Composite, DisplayKind, ImageRes, all_tiles, environment_image, tile_bytes};
 use texturecraft_engine::core::AoMixing;
 use texturecraft_engine::{Session, ViewMode};
 use texturecraft_render::displace::trace_geometry;
@@ -100,10 +100,10 @@ impl Gpu {
         }
 
         let display = &session.doc.project.display;
-        let image = display.environment_resource().and_then(|name| session.images.get(name));
-        if display.environment != self.env.0 || self.env.1.as_ref().map(Weak::as_ptr) != image.map(Arc::as_ptr) {
-            headless.renderer.set_environment(&headless.device, &headless.queue, &display.environment, image.map(Arc::as_ref));
-            self.env = (display.environment.clone(), image.map(Arc::downgrade));
+        let image = environment_image::resolve(display, &session.images);
+        if display.environment != self.env.0 || self.env.1.as_ref().map(Weak::as_ptr) != image.as_ref().map(Arc::as_ptr) {
+            headless.renderer.set_environment(&headless.device, &headless.queue, &display.environment, image.as_deref());
+            self.env = (display.environment.clone(), image.as_ref().map(Arc::downgrade));
         }
 
         // Uploaded view sources stay only while a view drawn from them is shown
@@ -373,9 +373,9 @@ fn trace_inputs(session: &mut Session, background: [[f32; 3]; 2], cpu_shading: b
         })
         .collect();
     let display = &session.doc.project.display;
-    let env_image = display.environment_resource().and_then(|n| session.images.get(n));
+    let env_image = environment_image::resolve(display, &session.images);
     let (mesh, bvh) = trace_geometry(&session.mesh, &session.bvh, &sets, display);
-    let scene = TraceScene::for_display(mesh, bvh, sets, display, env_image.map(|i| i.as_ref()));
+    let scene = TraceScene::for_display(mesh, bvh, sets, display, env_image.as_deref());
     (scene, TraceDisplay { denoise: true, background, ..TraceDisplay::from_display(display) })
 }
 

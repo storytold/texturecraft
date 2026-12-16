@@ -4,6 +4,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::brush_preset_cmds::UserBrush;
 use texturecraft_engine::core::project::ENVIRONMENTS;
+use texturecraft_engine::core::starter_environment::STARTER_ENVIRONMENTS;
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
 use texturecraft_engine::smart_masks::SMART_MASKS;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -23,6 +24,8 @@ const ENVIRONMENTS_TYPE: usize = 7;
 const EVERY_TYPE: usize = 8;
 /// How far the saved brush's spacing differs from the current brush's, so loading it shows
 const SAVED_SPACING_CHANGE: f32 = 0.25;
+/// Frames to wait for the preview worker's thumbnail of a starter environment
+const THUMBNAIL_POLLS: usize = 300;
 /// Tile columns the reference shows at its panel width
 const REFERENCE_COLUMNS: usize = 4;
 
@@ -282,6 +285,34 @@ fn an_environment_tile_switches_the_lighting() {
     harness.run_steps(2);
 
     assert_eq!(harness.state().session.doc.project.display.environment, *other);
+}
+
+#[test]
+fn shelf_lists_starter_environments_with_thumbnails() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    let folder = tempfile::tempdir().unwrap();
+    let installed = &STARTER_ENVIRONMENTS[0];
+    std::fs::create_dir_all(folder.path().join("environments")).unwrap();
+    let sky = image::Rgb32FImage::from_fn(8, 4, |_, y| image::Rgb([if y < 2 { 10.0 } else { 0.5 }; 3]));
+    image::DynamicImage::ImageRgb32F(sky).save_with_format(folder.path().join("environments").join(installed.file_name), image::ImageFormat::Hdr).unwrap();
+    harness.state_mut().session.starter_dir = Some(folder.path().to_path_buf());
+    harness.state_mut().ui.shelf_tab = ENVIRONMENTS_TYPE;
+    harness.run_steps(3);
+
+    assert!(harness.query_by_label(STARTER_ENVIRONMENTS[1].name).is_none(), "a starter environment without its file is not listed");
+    assert!(harness.query_by_label("Studio Soft").is_none(), "the drawn environments make way for the installed ones");
+    button(&harness, installed.name).click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.doc.project.display.environment, installed.name);
+
+    // The shelf asked the preview worker for the tile's thumbnail; it arrives once the worker has read the file
+    let ctx = harness.ctx.clone();
+    let thumbnail = (0..THUMBNAIL_POLLS).find_map(|_| {
+        harness.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.state_mut().thumbs.starter_environment(&ctx, installed, folder.path())
+    });
+    assert!(thumbnail.is_some_and(|texture| texture.size()[0] > 1), "the tile gets a thumbnail read from the file");
 }
 
 #[test]

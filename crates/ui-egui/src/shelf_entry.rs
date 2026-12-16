@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::ProceduralKind;
-use texturecraft_engine::core::project::ENVIRONMENTS;
+use texturecraft_engine::core::starter_environment::StarterEnvironment;
 use texturecraft_engine::filter_lib::{FILTERS, FilterDef};
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
 use texturecraft_engine::paint::alphas::{self, LibraryAlpha};
@@ -17,6 +17,7 @@ use crate::i18n::{n_, tr};
 use crate::shelf::{Asset, Tab, apply};
 use crate::shelf_preview::ShelfPreview;
 use crate::thumbs::Thumbs;
+use crate::tile_label::TileLabel;
 
 /// Probes per side of the grid that compares a procedural under two seeds, off the pattern's grid lines
 const SEED_PROBES: usize = 4;
@@ -47,6 +48,8 @@ pub(crate) enum ShelfEntry {
     Procedural(ProceduralKind),
     /// A built-in lighting environment, by name
     Environment(&'static str),
+    /// A starter environment whose file is in the starter folder
+    StarterEnvironment(&'static StarterEnvironment),
     /// An image resource of the project, by name
     Image(String),
 }
@@ -54,6 +57,7 @@ pub(crate) enum ShelfEntry {
 impl ShelfEntry {
     /// Every built-in asset, the user's saved brushes and the project's images
     pub(crate) fn all(app: &TextureCraftApp) -> Vec<ShelfEntry> {
+        let installed = app.starter_environments.in_folder(app.session.starter_dir.as_deref());
         let built_in = MATERIALS
             .iter()
             .map(ShelfEntry::Material)
@@ -62,7 +66,8 @@ impl ShelfEntry {
             .chain(PRESETS.iter().map(ShelfEntry::Brush))
             .chain(alphas::library().iter().map(ShelfEntry::Alpha))
             .chain(ProceduralKind::ALL.into_iter().map(ShelfEntry::Procedural))
-            .chain(ENVIRONMENTS.into_iter().map(ShelfEntry::Environment));
+            .chain(crate::installed_starter_environments::InstalledStarterEnvironments::drawn_listed(&installed).iter().copied().map(ShelfEntry::Environment))
+            .chain(installed.iter().copied().map(ShelfEntry::StarterEnvironment));
         let saved = app.session.brush_presets.list.iter().enumerate().map(|(index, preset)| ShelfEntry::SavedBrush {
             path: preset.file.clone(),
             name: preset.name.clone(),
@@ -82,7 +87,7 @@ impl ShelfEntry {
             ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } => Tab::Brushes,
             ShelfEntry::Alpha(_) => Tab::Alphas,
             ShelfEntry::Procedural(_) => Tab::Textures,
-            ShelfEntry::Environment(_) => Tab::Environments,
+            ShelfEntry::Environment(_) | ShelfEntry::StarterEnvironment(_) => Tab::Environments,
             ShelfEntry::Image(_) => Tab::Textures,
         }
     }
@@ -98,6 +103,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => ("alpha", &alpha.id),
             ShelfEntry::Procedural(kind) => ("procedural", kind.label()),
             ShelfEntry::Environment(name) => ("environment", name),
+            ShelfEntry::StarterEnvironment(entry) => ("environment", entry.name),
             ShelfEntry::Image(name) => ("image", name),
         }
     }
@@ -113,7 +119,7 @@ impl ShelfEntry {
             ShelfEntry::SavedBrush { .. } => (USER, "Brushes", None),
             ShelfEntry::Alpha(alpha) => (STARTER, "Alphas", Some(alpha.category)),
             ShelfEntry::Procedural(_) => (STARTER, "Procedurals", None),
-            ShelfEntry::Environment(_) => (STARTER, "Environments", None),
+            ShelfEntry::Environment(_) | ShelfEntry::StarterEnvironment(_) => (STARTER, "Environments", None),
             ShelfEntry::Image(_) => (PROJECT, "Textures", None),
         };
         [library, folder].into_iter().chain(category).collect()
@@ -135,7 +141,7 @@ impl ShelfEntry {
             ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } => n_("brush"),
             ShelfEntry::Alpha(_) => n_("alpha"),
             ShelfEntry::Procedural(_) => n_("procedural"),
-            ShelfEntry::Environment(_) => n_("environment"),
+            ShelfEntry::Environment(_) | ShelfEntry::StarterEnvironment(_) => n_("environment"),
             ShelfEntry::Image(_) => n_("texture"),
         }
     }
@@ -151,7 +157,16 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => &alpha.label,
             ShelfEntry::Procedural(kind) => tr(kind.label()),
             ShelfEntry::Environment(name) => name,
+            ShelfEntry::StarterEnvironment(entry) => tr(entry.name),
             ShelfEntry::Image(name) => name,
+        }
+    }
+
+    /// The name under the tile: an environment's may wrap onto two lines, since several differ only at the end
+    pub(crate) fn tile_label(&self) -> TileLabel<'_> {
+        match self {
+            ShelfEntry::Environment(_) | ShelfEntry::StarterEnvironment(_) => TileLabel::two_lines(self.label()),
+            _ => TileLabel::one_line(self.label()),
         }
     }
 
@@ -166,6 +181,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => &[&alpha.label, alpha.category, &alpha.id],
             ShelfEntry::Procedural(kind) => &[kind.label(), tr(kind.label())],
             ShelfEntry::Environment(name) => &[name],
+            ShelfEntry::StarterEnvironment(entry) => &[entry.name, tr(entry.name)],
             ShelfEntry::Image(name) => &[name],
         };
         crate::shelf::matches(filter, texts)
@@ -186,6 +202,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => thumbs.alpha(ctx, alpha),
             ShelfEntry::Procedural(kind) => thumbs.procedural(ctx, *kind),
             ShelfEntry::Environment(name) => thumbs.environment(ctx, name),
+            ShelfEntry::StarterEnvironment(entry) => thumbs.starter_environment(ctx, entry, session.starter_dir.as_deref()?),
             ShelfEntry::Image(name) => {
                 let image = session.images.get(name)?;
                 Some(thumbs.image(ctx, name, image))
@@ -208,6 +225,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => ShelfPreview::Alpha(alpha),
             ShelfEntry::Procedural(kind) => ShelfPreview::Procedural(*kind),
             ShelfEntry::Environment(name) => ShelfPreview::Environment(name),
+            ShelfEntry::StarterEnvironment(entry) => ShelfPreview::StarterEnvironment { entry, dir: session.starter_dir.clone()? },
             ShelfEntry::Image(name) => ShelfPreview::Image(name.clone(), session.images.get(name).cloned()?),
         })
     }
@@ -220,7 +238,11 @@ impl ShelfEntry {
             ShelfEntry::Filter(filter) => Some(Asset::Filter(filter.id)),
             ShelfEntry::Alpha(alpha) => Some(Asset::Alpha(&alpha.id)),
             ShelfEntry::Image(name) => Some(Asset::Texture(name.clone())),
-            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) | ShelfEntry::Environment(_) => None,
+            ShelfEntry::Brush(_)
+            | ShelfEntry::SavedBrush { .. }
+            | ShelfEntry::Procedural(_)
+            | ShelfEntry::Environment(_)
+            | ShelfEntry::StarterEnvironment(_) => None,
         }
     }
 
@@ -232,6 +254,7 @@ impl ShelfEntry {
                 brush.alpha_image.is_none() && brush.alpha_library.as_deref() == Some(alpha.id.as_str())
             }
             ShelfEntry::Environment(name) => app.session.doc.project.display.environment == *name,
+            ShelfEntry::StarterEnvironment(entry) => app.session.doc.project.display.environment == entry.name,
             _ => false,
         }
     }
@@ -259,6 +282,9 @@ impl ShelfEntry {
             }
             ShelfEntry::Environment(name) => {
                 app.run("display.set", json!({"environment": name}));
+            }
+            ShelfEntry::StarterEnvironment(entry) => {
+                app.run("display.set", json!({"environment": entry.name}));
             }
             entry => {
                 if let Some(asset) = entry.asset() {

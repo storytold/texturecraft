@@ -5,8 +5,8 @@ use texturecraft_geom::glam::Vec3;
 /// Widest imported environment kept (2K equirect: about 5.6 texels per degree).
 pub const MAX_IMPORT_WIDTH: u32 = 2048;
 /// Smallest imported environment: its prefiltered mip chain still ends at 4×2 texels
-const MIN_IMPORT_WIDTH: u32 = 128;
-const MIN_IMPORT_HEIGHT: u32 = 64;
+pub(super) const MIN_IMPORT_WIDTH: u32 = 128;
+pub(super) const MIN_IMPORT_HEIGHT: u32 = 64;
 
 /// An equirect HDR image (linear RGB).
 #[derive(Clone, Debug)]
@@ -44,33 +44,31 @@ impl EnvImage {
         Self { width, height, data: data.into_iter().map(|rgb| rgb.to_array()).collect() }
     }
 
-    /// An imported equirect image (`rgba` row-major, top row first, sRGB-encoded when `srgb`) as
-    /// linear radiance: non-finite and negative values become 0, values are capped to the f16
-    /// range, and images larger than [`MAX_IMPORT_WIDTH`] are box-downsampled. None when the
-    /// pixel count does not match the size.
+    /// An imported equirect image (`rgba` row-major, top row first, sRGB when `srgb`) as linear radiance (non-finite and negative values 0, capped to f16), box-downsampled to [`MAX_IMPORT_WIDTH`]; None when the pixel count does not match
     pub fn from_rgba(width: u32, height: u32, rgba: &[[f32; 4]], srgb: bool) -> Option<EnvImage> {
-        Self::from_pixels(width, height, rgba, srgb)
+        Self::from_pixels(width, height, rgba, srgb, MAX_IMPORT_WIDTH)
     }
 
-    /// An equirectangular linear RGB image with the same radiance and size limits as an RGBA import.
+    /// An equirectangular linear RGB image with the same radiance and size limits as an RGBA import
     pub fn from_linear_rgb(width: u32, height: u32, rgb: &[[f32; 3]]) -> Option<EnvImage> {
-        Self::from_pixels(width, height, rgb, false)
+        Self::from_pixels(width, height, rgb, false, MAX_IMPORT_WIDTH)
     }
 
-    fn from_pixels<const COMPONENTS: usize>(width: u32, height: u32, pixels: &[[f32; COMPONENTS]], srgb: bool) -> Option<EnvImage> {
+    /// `pixels` as linear radiance, box-halved until no wider or taller than `max_width`
+    pub(super) fn from_pixels<const COMPONENTS: usize>(width: u32, height: u32, pixels: &[[f32; COMPONENTS]], srgb: bool, max_width: u32) -> Option<EnvImage> {
         if width == 0 || height == 0 || pixels.len() as u64 != u64::from(width) * u64::from(height) {
             return None;
         }
 
         let linear_rgb = |pixel: &[f32; COMPONENTS]| std::array::from_fn(|component| environment_sky::environment_linear(pixel[component], srgb));
-        let mut img = if width > MAX_IMPORT_WIDTH || height > MAX_IMPORT_WIDTH {
+        let mut img = if width > max_width || height > max_width {
             // Linearize only the texels that contribute to the first reduced level
             Self::half_from(width, height, |x, y| Vec3::from(linear_rgb(&pixels[y as usize * width as usize + x as usize])))
         } else {
             Self { width, height, data: pixels.par_iter().map(linear_rgb).collect() }
         };
 
-        while img.width > MAX_IMPORT_WIDTH || img.height > MAX_IMPORT_WIDTH {
+        while img.width > max_width || img.height > max_width {
             img = img.half();
         }
 

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use rayon::prelude::*;
 use texturecraft_engine::Session;
-use texturecraft_engine::compose::{DisplayKind, ImageRes, display_tile_bytes, kinds_for};
+use texturecraft_engine::compose::{DisplayKind, ImageRes, display_tile_bytes, environment_image, kinds_for};
 use texturecraft_engine::core::{AoMixing, BakedMap, Channel, LayerId};
 use texturecraft_engine::geom::{Mesh, glam::Vec2};
 use texturecraft_engine::session::ReleasedDab;
@@ -52,8 +52,6 @@ pub(crate) use diagnostics::ViewportWake;
 #[cfg(not(target_arch = "wasm32"))]
 use material_warmup::{MaterialWarmup, WarmDemand, WarmSelection, WarmSubmission};
 #[cfg(not(target_arch = "wasm32"))]
-mod environment_job;
-#[cfg(not(target_arch = "wasm32"))]
 use shelf_pipeline_warmup::ShelfPipelineWarmup;
 
 /// Content shown through the aux texture.
@@ -76,6 +74,10 @@ mod composite_key;
 mod composite_work;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_stroke;
+mod environment_job;
+mod environment_key;
+mod environment_worker;
+mod environment_worker_state;
 mod lit_environment;
 mod mask_preview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,6 +94,7 @@ use composite_key::CompositeKey;
 use composite_work::CompositeWork;
 #[cfg(not(target_arch = "wasm32"))]
 use device_stroke::DeviceStroke;
+use environment_job::EnvironmentJob;
 use lit_environment::LitEnvironment;
 use mask_preview::MaskPreview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -116,8 +119,8 @@ pub struct SceneSync {
     /// (texels across and down, material) per texture set, the mesh material count and the
     /// viewport texture resolution (display shift).
     pub sets: Option<(Vec<SetLayout>, usize, u32)>,
-    /// The environment name and, for `resource:<name>`, its decoded image.
-    pub env: Option<(String, Option<Arc<ImageRes>>)>,
+    /// The environment to show, filtered by [`environment_job`]
+    pub env: Option<Arc<texturecraft_render::ibl::PreparedEnvironment>>,
     /// Reduction applied when preparing each display tile.
     pub tile_shift: u32,
     pub overview: Option<(usize, texturecraft_engine::MaterialOverview)>,
@@ -369,8 +372,6 @@ impl SceneSync {
 
 /// Lives in egui's callback resources.
 pub struct GpuState {
-    #[cfg(not(target_arch = "wasm32"))]
-    environment_job: Mutex<environment_job::EnvironmentJob>,
     pub renderer: Renderer,
     /// Recreated sets and the display kinds uploaded since recreation, for [`GpuLink`].
     pub recreated: Arc<Mutex<BTreeMap<usize, BTreeSet<DisplayKind>>>>,
@@ -428,8 +429,8 @@ pub struct GpuLink {
     sets: Vec<SetLayout>,
     /// The display shift the GPU has (`Prefs::viewport_texture`).
     shift: u32,
-    /// The environment the GPU has: name and image identity (a re-imported resource differs).
-    env: (String, Option<Weak<ImageRes>>),
+    /// Filters the environment the project shows and keeps the last few
+    env: EnvironmentJob,
     /// What each set's aux texture holds: (view key, revision).
     aux: BTreeMap<usize, (String, u64)>,
     /// Sets whose GPU aux view failed to draw, reported by the GPU side
@@ -646,8 +647,6 @@ pub(crate) fn init(
     let diagnostics = texturecraft_engine::log::gpu_diagnostics_enabled().then(Arc::default);
     rs.renderer.write().callback_resources.insert(GpuState {
         renderer,
-        #[cfg(not(target_arch = "wasm32"))]
-        environment_job: Default::default(),
         recreated: recreated.clone(),
         reports: reports.clone(),
         viewport_cache_bytes: viewport_cache_bytes.clone(),
@@ -671,7 +670,10 @@ pub(crate) fn init(
         mesh_id: 0,
         sets: Vec::new(),
         shift: 0,
-        env: Default::default(),
+        env: EnvironmentJob::new(Arc::new({
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        })),
         aux: BTreeMap::new(),
         aux_failed: Arc::default(),
         aux_retried: BTreeMap::new(),
@@ -1262,7 +1264,7 @@ impl GpuLink {
             }
             self.mesh_id = 0;
             self.sets.clear();
-            self.env = Default::default();
+            self.env.forget_shown();
             self.bake_scene.resend();
             self.reset.store(true, Ordering::Release);
         }
@@ -1331,11 +1333,8 @@ impl GpuLink {
         }
 
         let display = &session.doc.project.display;
-        let image = display.environment_resource().and_then(|name| session.images.get(name));
-        if self.env.0 != display.environment || self.env.1.as_ref().map(Weak::as_ptr) != image.map(Arc::as_ptr) {
-            self.env = (display.environment.clone(), image.map(Arc::downgrade));
-            out.env = Some((display.environment.clone(), image.cloned()));
-        }
+        let image = environment_image::resolve(display, &session.images);
+        out.env = self.env.poll(&display.environment, image);
 
         for (texture_set, kinds) in std::mem::take(&mut *self.recreated.lock().unwrap_or_else(PoisonError::into_inner)) {
             if texture_set < self.sets.len() {
@@ -1933,16 +1932,12 @@ impl CallbackTrait for ViewCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(gpu) = resources.get_mut::<GpuState>() else { return Vec::new() };
-        let mut sync = self.sync.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let environment = sync.as_mut().and_then(|sync| sync.env.take());
-        #[cfg(not(target_arch = "wasm32"))]
-        gpu.environment_job.get_mut().unwrap_or_else(PoisonError::into_inner).update(&mut gpu.renderer, device, queue, &gpu.ctx, environment);
-        #[cfg(target_arch = "wasm32")]
-        if let Some((name, image)) = environment {
-            gpu.renderer.set_environment(device, queue, &name, image.as_deref());
-        }
+        let sync = self.sync.lock().unwrap_or_else(PoisonError::into_inner).take();
         let mut composite_waiting = false;
         if let Some(mut sync) = sync {
+            if let Some(prepared) = &sync.env {
+                gpu.renderer.upload_environment(device, queue, prepared);
+            }
             if let Some((mesh, id)) = &sync.mesh {
                 gpu.renderer.set_mesh_with_uv_view(device, queue, mesh, *id, sync.uv_vertices.as_deref());
             }
@@ -2313,7 +2308,6 @@ pub(crate) mod tests {
         let link = link();
         let mut state = GpuState {
             renderer: gpu.renderer,
-            environment_job: Default::default(),
             recreated: link.recreated.clone(),
             reports: link.reports.clone(),
             viewport_cache_bytes: link.viewport_cache_bytes.clone(),

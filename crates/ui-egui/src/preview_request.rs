@@ -10,6 +10,7 @@ use texturecraft_engine::composite_device::CompositeDevice;
 use crate::mask_preview_image::mask_preview_image;
 use crate::material_preview_image::material_preview_image;
 use crate::orb_shape::OrbShape;
+use crate::preview_image::image_environment_image;
 use crate::shelf_preview::ShelfPreview;
 
 /// Render `preview` at `size_px²`; the answer comes back under `key`
@@ -24,7 +25,7 @@ pub struct PreviewRequest {
 }
 
 impl PreviewRequest {
-    /// Render the asset, baking the orb on first use for smart masks, generators and smart materials
+    /// Render the asset, baking the orb on first use for smart masks, generators and smart materials, reading a starter environment's file
     /// Unknown assets and failed bakes return None
     pub(super) fn render(
         &self,
@@ -57,7 +58,43 @@ impl PreviewRequest {
                     }
                 }
             }
+            ShelfPreview::StarterEnvironment { entry, dir } => {
+                let image = texturecraft_engine::starter_environment_loader::load(dir, entry).ok()?;
+                Some(image_environment_image(&image, self.size_px))
+            }
             preview => preview.image(self.size_px),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use texturecraft_engine::core::starter_environment::STARTER_ENVIRONMENTS;
+
+    use super::*;
+
+    /// Swatch size of the test's renders: the 2:1 panorama fills rows 4 to 12
+    const SIZE: usize = 16;
+
+    #[test]
+    fn a_starter_environment_preview_shows_its_file_and_none_without_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let entry = &STARTER_ENVIRONMENTS[0];
+        let request = PreviewRequest {
+            key: "starter".into(),
+            preview: ShelfPreview::StarterEnvironment { entry, dir: folder.path().into() },
+            size_px: SIZE,
+            hover: false,
+        };
+        assert!(request.render(&mut OrbShape::default(), || None, None).is_none(), "no file, no picture");
+
+        std::fs::create_dir_all(folder.path().join("environments")).unwrap();
+        let sky = image::Rgb32FImage::from_fn(64, 32, |_, y| image::Rgb([if y < 16 { 10.0 } else { 0.05 }; 3]));
+        image::DynamicImage::ImageRgb32F(sky).save_with_format(folder.path().join("environments").join(entry.file_name), image::ImageFormat::Hdr).unwrap();
+        let picture = request.render(&mut OrbShape::default(), || None, None).unwrap();
+
+        let red = |row: usize| picture.pixels[row * SIZE + SIZE / 2].r();
+        assert!(red(5) > red(10), "the bright upper half of the file is the bright half of the swatch: {} vs {}", red(5), red(10));
+        assert_eq!(picture.pixels[0].a(), 0, "above the panorama stays transparent");
     }
 }

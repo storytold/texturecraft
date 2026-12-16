@@ -1,9 +1,10 @@
 //! Workspace tooling: `cargo xtask <command>`.
 //!
-//! Pure Rust (std + serde_json). `cargo` itself is invoked through `std::process::Command`.
+//! Pure Rust (std, serde_json, and image for the studio rigs' maps); `cargo` itself is invoked through `std::process::Command`
 
 mod ico;
 mod layers;
+mod studio_rigs;
 mod version;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ commands:
                   pack square PNGs (<= 256 px) into a Windows .ico (see packaging/icons.sh)
   icns <out.icns> <in.png>...
                   pack square PNGs (16-1024 px) into a macOS .icns (see packaging/icons.sh)
+  studio-rigs <dir> [rig ...]
+                  generate our own studio light rigs as <dir>/<rig>_4k.hdr (xtask/src/studio_rigs/rigs.json)
 ";
 
 fn main() -> ExitCode {
@@ -34,6 +37,7 @@ fn main() -> ExitCode {
         Some("version") => version::run(&root(), &rest),
         Some("ico") => ico::run_ico(&rest),
         Some("icns") => ico::run_icns(&rest),
+        Some("studio-rigs") => studio_rigs::run(&rest),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(())

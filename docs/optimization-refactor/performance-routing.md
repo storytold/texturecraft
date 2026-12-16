@@ -8,7 +8,7 @@ On the measured RTX 3070 with eight CPU workers, resident closest-hit batches fa
 
 On the 8K clone and smudge fixture with a 96-pixel brush and an active GPU compositor, CPU won for 13–193 inputs and GPU for 577–1,025. The 289- and 385-input samples were inconclusive. A recorded stroke has a known length. At pointer-down the live tool has no such information, so that table cannot select its initial route. [End-to-end stroke timings](optimization-performance-targets.md#where-a-longer-stroke-crosses-over)
 
-The native lighting and regional repaint gates do run in the application. Lighting accounts for whether the compute pipelines already exist. Regional repaint compares the area saved after expanding and clipping the affected regions. [Lighting thresholds](optimization-followthrough.md#environment-lighting) · [Regional repaint](optimization-performance-targets.md#regional-filter-dispatch)
+The regional repaint gate runs in the application; environment lighting runs on the CPU since images got their own filter. Regional repaint compares the area saved after expanding and clipping the affected regions. [Environment lighting](optimization-followthrough.md#environment-lighting) · [Regional repaint](optimization-performance-targets.md#regional-filter-dispatch)
 
 ## Measure another feature
 
