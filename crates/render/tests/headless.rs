@@ -839,11 +839,11 @@ fn material_part_drop_outlines_only_the_named_part_of_a_shared_set() {
         h.renderer.set_highlight_part(&h.device, &h.queue, &mesh, MESH_ID + 1, index);
         let one = shaded(&all, |s| s.highlight_part = Some(index));
         let part = render(&mut h, &one, "drop_part");
-        assert_ne!(part.px, plain.px, "the selected part has an outline");
-        assert_ne!(part.px, both.px, "the other part stays clear");
+        assert!(part.px != plain.px, "the selected part has an outline");
+        assert!(part.px != both.px, "the other part stays clear");
         parts.push(part);
     }
-    assert_ne!(parts[0].px, parts[1].px);
+    assert!(parts[0].px != parts[1].px);
     assert_same(&render(&mut h, &all, "drop_after_ctrl"), &both, "releasing Ctrl restores the whole set");
 }
 

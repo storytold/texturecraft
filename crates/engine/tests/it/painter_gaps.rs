@@ -163,6 +163,21 @@ fn material_part_drop_limits_the_fill_or_folder_in_one_undo_step() {
 }
 
 #[test]
+fn material_part_drop_waits_for_the_paint_stroke_to_end() {
+    let mut s = session();
+    let part = s.mesh.submeshes[0].name.clone();
+    let params = json!({"material":"copper","part":part});
+    let before = s.history_labels();
+    assert!(!s.begin_stroke(-s.viewport, s.viewport, 1.0).unwrap());
+    assert!(s.stroke_active());
+    assert!(execute(&mut s, "material.apply", &params).is_err());
+    s.end_stroke().unwrap();
+    assert_eq!(s.history_labels(), before);
+    execute(&mut s, "material.apply", &params).unwrap();
+    assert_eq!(s.history_labels().len(), before.len() + 1);
+}
+
+#[test]
 fn material_part_drop_rejects_an_invalid_target_before_editing() {
     let mut s = Session::new_project("parts", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
     let before = s.history_labels();

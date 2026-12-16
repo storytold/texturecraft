@@ -69,12 +69,17 @@ fn material_part_drop_tracks_ctrl_until_release_and_undo_removes_the_layer() {
     egui::DragAndDrop::set_payload(&h.ctx, ShelfDrag { asset: Asset::Material("copper"), label: "Copper".into(), thumb: None });
     h.hover_at(base);
     for modifiers in [Modifiers::NONE, Modifiers::CTRL, Modifiers::NONE, Modifiers::CTRL] {
-        h.input_mut().modifiers = modifiers;
+        h.event(Event::ModifiersChanged(modifiers));
         h.run_steps(2);
         assert_eq!(h.query_by_label("Material on Base").is_some(), modifiers.ctrl);
+        if modifiers.ctrl {
+            let hint = h.get_by_label("Material on Base").rect();
+            assert!(hint.top() >= h.state().viewport_rect.top() + 30.0, "clear of Solo and the view pickers");
+        }
         assert_eq!(stack_sizes(&h), before);
     }
     h.event(Event::PointerButton { pos: base, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::CTRL });
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
     h.run_steps(2);
     let s = &mut h.state_mut().session;
     assert_eq!(s.ts(), 1);
