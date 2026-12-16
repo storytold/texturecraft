@@ -528,6 +528,79 @@ fn removing_the_selected_camera_before_the_first_glide_step_drops_its_frame() {
 }
 
 #[test]
+fn history_redirects_a_glide_when_the_selected_camera_changes_pose() {
+    let mut h = slow_glide_harness();
+    let context = h.ctx.clone();
+    let app = h.state_mut();
+    app.run("camera.set", json!({"yaw": 20})).unwrap();
+    app.run("camera.add", json!({"name": "Shot"})).unwrap();
+    app.session.doc.project.cameras[0].frame_aspect = Some(1.5);
+    texturecraft_engine::execute(&mut app.session, "camera.select", &json!({"index": 0})).unwrap();
+    app.run("camera.set", json!({"yaw": 70})).unwrap();
+    app.run("camera.update", json!({})).unwrap();
+
+    for (command, yaw) in [("edit.undo", 20.0), ("edit.redo", 70.0)] {
+        let app = h.state_mut();
+        app.run("camera.set", json!({"yaw": -30})).unwrap();
+        let selected = app.run("camera.select", json!({"index": 0})).unwrap();
+        h.run_steps(4);
+        let app = h.state_mut();
+        let moving = app.session.camera;
+        if command == "edit.undo" {
+            app.run(command, json!({})).unwrap();
+        } else {
+            app.run("camera.orthographic", json!({})).unwrap();
+            let reply = texturecraft_ui_egui::control::handle(app, &context, "command.run", &json!({"id": command}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+
+        assert_eq!(app.session.camera.yaw, moving.yaw);
+        assert_eq!(app.run("camera.list", json!({})).unwrap()["selectionToken"], selected["selectionToken"]);
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        assert!((camera.yaw.to_degrees() - yaw).abs() < 0.001, "{command}: {camera:?}");
+        assert_eq!(camera.ortho, command == "edit.redo");
+    }
+
+    // The same preset stays selected during a move to a fixed view
+    let app = h.state_mut();
+    app.run("camera.view.front", json!({})).unwrap();
+    app.run("edit.undo", json!({})).unwrap();
+    h.run_steps(60);
+    assert!(h.state().session.camera.yaw.abs() < 0.001);
+}
+
+#[test]
+fn history_keeps_a_framed_preset_glide_before_its_first_step() {
+    let mut h = slow_glide_harness();
+    let context = h.ctx.clone();
+    let app = h.state_mut();
+    app.run("camera.set", json!({"yaw": 50})).unwrap();
+    app.run("camera.add", json!({"name": "Framed"})).unwrap();
+    app.session.doc.project.cameras[0].frame_aspect = Some(1.5);
+    app.run("layer.add.fill", json!({})).unwrap();
+
+    for command in ["edit.undo", "edit.redo"] {
+        let app = h.state_mut();
+        texturecraft_engine::execute(&mut app.session, "camera.select", &json!({})).unwrap();
+        app.run("camera.set", json!({"yaw": -20})).unwrap();
+        app.run("camera.bookmark1", json!({})).unwrap();
+        assert_eq!(app.session.camera.frame_aspect, None);
+        if command == "edit.undo" {
+            let reply = texturecraft_ui_egui::control::handle(app, &context, "command.run", &json!({"id": command}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        } else {
+            app.run(command, json!({})).unwrap();
+        }
+
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        assert_eq!(camera.frame_aspect, Some(1.5));
+        assert!((camera.yaw.to_degrees() - 50.0).abs() < 0.001, "{command}: {camera:?}");
+    }
+}
+
+#[test]
 fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
     for (command, control) in [("display.set", true), ("camera.options", false), ("camera.options", true)] {
         let mut h = slow_glide_harness();

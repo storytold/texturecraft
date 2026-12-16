@@ -882,6 +882,8 @@ The desktop may still be moving to a selected camera when its token becomes avai
 During that glide, `camera.add` and `camera.update` fail. Even a matching selection token
 does not allow an update until the view settles. Check the intended pose and lens with
 `camera.get` before retrying. Removing the destination camera cancels the glide.
+Undoing or redoing an update to the destination redirects the glide from the displayed
+view to the revised pose. Unrelated history steps leave the glide running.
 
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
