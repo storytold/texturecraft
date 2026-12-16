@@ -879,7 +879,8 @@ Saved cameras (`Project.cameras`, stored in the `.tcraft` file) are the camera b
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
 `camera.remove {index? | name?}` edit them. `camera.bookmark1` … `camera.bookmark9`
 go to the first nine. Selecting a bookmark returns its zero-based `cameraIndex` with the view,
-even when two cameras share the same name and pose. Commands jump straight to the view.
+even when two cameras share the same name and pose. Removal returns the previous slot
+as `removedIndex` together with the removed name. Commands jump straight to the view.
 The desktop glides there over about a third of a second. If a successful mesh reload replaces
 the destination, the glide stops at the reload view. Select the bookmark again for its new pose.
 

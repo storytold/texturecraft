@@ -336,7 +336,7 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
             s.selected_camera_name = None;
         }
 
-        Ok(json!({ "removed": c.name }))
+        Ok(json!({ "removed": c.name, "removedIndex": i }))
     })
 }
 

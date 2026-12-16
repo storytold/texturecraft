@@ -826,7 +826,7 @@ impl TextureCraftApp {
 
                     // Already at the destination: drop a glide an earlier command in the same frame started
                     Some(_) => self.camera_glide = None,
-                    None => self.settle_camera_glide(id, before),
+                    None => self.settle_camera_glide(id, before, &value),
                 }
 
                 #[cfg(not(target_arch = "wasm32"))]
@@ -852,7 +852,7 @@ impl TextureCraftApp {
     /// carries over into a running glide, which would otherwise put back the projection it recorded;
     /// any other command that moved the camera, or named where it should be, ends the glide, which
     /// would put the camera back or carry it on to the glide's old destination.
-    pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
+    pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera, result: &Value) {
         if matches!(id, "camera.perspective" | "camera.orthographic") {
             if let Some(glide) = &mut self.camera_glide {
                 glide.from.ortho = self.session.camera.ortho;
@@ -860,6 +860,16 @@ impl TextureCraftApp {
             }
         } else if self.session.camera != before || sets_camera(id) || self.replaced_glide_target(id) {
             self.camera_glide = None;
+        } else if id == "camera.remove"
+            && let Some((index, _)) = self.camera_glide.as_mut().and_then(|glide| glide.imported.as_mut())
+            && let Some(removed) = result.get("removedIndex").and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok())
+        {
+            // Removing an earlier bookmark moves the destination one slot to the left
+            match removed.cmp(index) {
+                std::cmp::Ordering::Less => *index -= 1,
+                std::cmp::Ordering::Equal => self.camera_glide = None,
+                std::cmp::Ordering::Greater => {}
+            }
         }
     }
 
@@ -867,9 +877,11 @@ impl TextureCraftApp {
     fn replaced_glide_target(&self, id: &str) -> bool {
         matches!(id, "file.reimportMesh" | "file.changeMesh")
             && self.session.doc.project.mesh_import_cameras
-            && self.camera_glide.as_ref().and_then(|glide| glide.imported.as_ref()).is_some_and(|(index, previous)| {
-                self.session.doc.project.cameras.get(*index) != Some(previous)
-            })
+            && self
+                .camera_glide
+                .as_ref()
+                .and_then(|glide| glide.imported.as_ref())
+                .is_some_and(|(index, previous)| self.session.doc.project.cameras.get(*index) != Some(previous))
     }
 
     fn report_ui_storage_warning(&mut self) {

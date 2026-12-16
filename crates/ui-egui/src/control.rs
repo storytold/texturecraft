@@ -245,11 +245,11 @@ fn agent_files(app: &mut TextureCraftApp, method: &str, params: &Value, scope: &
         let folder = if method == "project.save" { workspace.write_folder() } else { workspace.read_folder() };
         app.session.path = folder.map(|f| f.join(&rel).display().to_string());
     }
-    if result.is_ok() {
+    if let Ok(value) = &result {
         if replaces {
             project_replaced(app);
         } else if matches!(method, "mesh.reimport" | texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS) {
-            app.settle_camera_glide("file.reimportMesh", camera_before);
+            app.settle_camera_glide("file.reimportMesh", camera_before, value);
         }
     }
     result.map_err(|e| e.to_string())
@@ -394,7 +394,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     }
 
                     // A command that moved the camera takes over from a glide in progress; a projection switch joins it
-                    app.settle_camera_glide(id, before);
+                    app.settle_camera_glide(id, before, &value);
 
                     #[cfg(not(target_arch = "wasm32"))]
                     let value = app.recover_file_open(id, value);
