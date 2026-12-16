@@ -2065,6 +2065,40 @@ mod tests {
     }
 
     #[test]
+    fn browser_preset_migration_keeps_a_renamed_source_after_a_second_failure() {
+        use texturecraft_engine::execute;
+
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let original = browser_preset("Sleeves", "$uvTileName_color");
+        let body = browser_preset("Body", "normal");
+        let replacement = browser_preset("Sleeves", "$uvTileName_normal");
+        assert!(save_browser_presets(&mut storage, &[original.clone(), body.clone()]));
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        assert!(session.export_presets.restore_all(browser_presets(&storage)).is_empty());
+        execute(&mut session, "export.preset.remove", &json!({"name": "Body"})).unwrap();
+        execute(&mut session, "export.preset.save", &json!({"preset": browser_preset("Body", "color"), "rename": original.name})).unwrap();
+        execute(&mut session, "export.preset.save", &json!({"preset": replacement})).unwrap();
+        storage.rejected_key = Some(STORAGE_KEY);
+        assert!(!save_browser_library(&mut storage, &mut session.export_presets));
+
+        session.export_presets = UserPresets::default();
+        assert!(session.export_presets.restore_all(browser_presets(&storage)).is_empty());
+        let recovered = session.export_presets.list.iter().find(|preset| preset.maps == original.maps).unwrap();
+        assert_ne!(recovered.name, original.name);
+        let plain = browser_preset(&recovered.name, "color");
+        execute(&mut session, "export.preset.save", &json!({"preset": plain})).unwrap();
+        assert!(!save_browser_library(&mut storage, &mut session.export_presets));
+
+        let restored = browser_presets(&storage);
+        assert!(restored.contains(&original) && restored.contains(&replacement) && restored.contains(&body));
+        storage.rejected_key = None;
+        assert!(save_browser_library(&mut storage, &mut session.export_presets));
+        let saved = browser_presets(&storage);
+        assert_eq!(saved.len(), 3);
+        assert!(saved.contains(&plain) && saved.contains(&replacement) && saved.contains(&body));
+    }
+
+    #[test]
     fn browser_preset_cleanup_survives_an_unrelated_legacy_edit() {
         let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
         let original = browser_preset("Sleeves", "$uvTileName_color");

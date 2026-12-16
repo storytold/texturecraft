@@ -107,13 +107,33 @@ fn a_named_tile_folder_does_not_abort_the_materialx_export() {
     preset.maps.truncate(1);
     preset.maps[0].file = "$uvTileName/custom".into();
     let dir = tempfile::tempdir().unwrap();
-    let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true});
+    let mut export = |reserved: &[&str]| {
+        let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": reserved});
+        let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+        assert!(dir.path().join(folder).join("custom.1001.png").is_file());
+        let files = result["files"].as_array().unwrap().iter().filter_map(Value::as_str);
+        let documents: Vec<_> = files.filter(|file| file.ends_with(".mtlx")).map(std::path::Path::new).collect();
+        assert_eq!(documents.len(), 1, "{result}");
+        let path = documents[0];
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(!name.eq_ignore_ascii_case(folder));
+        assert_eq!(path.parent(), Some(dir.path()));
+        let material = std::fs::read_to_string(path).unwrap();
+        assert!(material.contains("nodename=\"image_base_color\""));
+        let mut warnings = result["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+        assert!(warnings.any(|text| text.contains(folder) && text.contains(name)));
+        path.to_owned()
+    };
 
-    let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+    let occupied = export(&[]);
+    std::fs::write(&occupied, "existing").unwrap();
+    let next = export(&[]);
+    assert_eq!(std::fs::read_to_string(&occupied).unwrap(), "existing");
 
-    assert!(dir.path().join(folder).join("custom.1001.png").is_file());
-    assert!(result["warnings"].as_array().unwrap().iter().any(|warning| warning.as_str().is_some_and(|text| text.contains(folder))));
-    assert!(result["files"].as_array().unwrap().iter().all(|file| !file.as_str().unwrap().ends_with(".mtlx")));
+    std::fs::remove_file(&next).unwrap();
+    let reserved = next.file_name().unwrap().to_str().unwrap().to_uppercase();
+    let last = export(&[&reserved]);
+    assert!(!last.file_name().unwrap().to_str().unwrap().eq_ignore_ascii_case(&reserved));
 }
 
 #[test]

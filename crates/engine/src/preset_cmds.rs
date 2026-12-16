@@ -79,11 +79,17 @@ impl UserPresets {
         }
 
         for preset in &self.list {
-            if preset.maps.iter().any(|map| map.file.contains("$uvTileName"))
-                && let Some(id) = Self::browser_id(preset)
-            {
+            if let Some(id) = Self::browser_tile_id(preset) {
                 self.browser_sources.insert(preset.name.clone(), id);
             }
+        }
+    }
+
+    fn browser_tile_id(preset: &ExportPreset) -> Option<u64> {
+        if preset.maps.iter().any(|map| map.file.contains("$uvTileName")) {
+            Self::browser_id(preset)
+        } else {
+            None
         }
     }
 
@@ -141,21 +147,25 @@ impl UserPresets {
             }
         }
 
+        self.remember_browser_sources(false);
         for mut preset in conflicts {
             if let Err(error) = preset.validate() {
                 skipped.push(error.to_string());
                 continue;
             }
 
+            // The transfer record still identifies this copy by its name in storage
+            let source = Self::browser_tile_id(&preset);
             if let Some(name) = self.unique_name(&preset.name, None) {
                 preset.name = name;
             }
             if let Err(error) = self.restore(preset, &mut taken) {
                 skipped.push(error);
+            } else if let (Some(restored), Some(id)) = (self.list.last(), source) {
+                self.browser_sources.insert(restored.name.clone(), id);
             }
         }
 
-        self.remember_browser_sources(false);
         skipped
     }
 

@@ -1509,6 +1509,33 @@ fn collect_material_maps(
     }
 }
 
+/// A template folder owns the regular document path. Publish a sibling without replacing
+/// an unrelated file. Names without an underscore cannot displace another set's document
+#[cfg(not(target_arch = "wasm32"))]
+fn write_alternate_material(dir: &std::path::Path, set: usize, taken: &HashMap<String, Option<usize>>, document: &str) -> std::io::Result<String> {
+    use std::io::Write;
+
+    let roots: HashSet<_> = taken.keys().map(|path| export_root(path)).collect();
+    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    temporary.write_all(document.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    for number in 1..=usize::MAX {
+        let name = format!("material-{set}-{number}.mtlx");
+        let path = dir.join(&name);
+        if roots.contains(name.as_str()) || path.is_dir() {
+            continue;
+        }
+
+        match temporary.persist_noclobber(path) {
+            Ok(_) => return Ok(name),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => temporary = error.file,
+            Err(error) => return Err(error.error),
+        }
+    }
+
+    Err(std::io::Error::other("no available MaterialX document name"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn write_materialx(
     session: &Session,
@@ -1554,27 +1581,28 @@ fn write_materialx(
         let stem = texturecraft_formats::export::sanitize_file_stem(&material_name);
         let filename = format!("{stem}.mtlx");
         let key = texturecraft_formats::export::file_name_key(&filename);
+        let document = materialx::write(&material_name, inputs, None);
         if taken_names.keys().any(|path| path.len() > key.len() && export_root(path) == key) {
-            warnings.push(format!("MaterialX: \"{filename}\" was not written. An export folder has that name. Rename the folder or texture set"));
-            continue;
-        }
-
-        let Entry::Vacant(entry) = taken_names.entry(key) else {
+            let alternate = write_alternate_material(dir, index, taken_names, &document).map_err(|error| fe(error.into()))?;
+            warnings.push(format!("MaterialX: an export folder is named \"{filename}\". Wrote the material to \"{alternate}\" instead"));
+            taken_names.insert(alternate.clone(), Some(index));
+            paths.push(dir.join(alternate));
+        } else if let Entry::Vacant(entry) = taken_names.entry(key) {
+            entry.insert(Some(index));
+            let path = dir.join(filename);
+            texturecraft_formats::write_atomic(&path, document.as_bytes()).map_err(fe)?;
+            paths.push(path);
+        } else {
             warnings.push(format!(
                 "MaterialX: texture set \"{}\" exports as \"{filename}\" like an earlier file of this export, so its .mtlx was not written. Rename one of the texture sets",
                 set.name
             ));
             continue;
-        };
+        }
 
-        entry.insert(Some(index));
-
-        let path = dir.join(filename);
-        texturecraft_formats::write_atomic(&path, materialx::write(&material_name, inputs, None).as_bytes()).map_err(fe)?;
         udim_patterns.extend(inputs.iter().filter(|texture| texture.file.contains("<UDIM>")).map(|texture| texture.file.clone()));
         aces2065_written |=
             inputs.iter().any(|texture| texture.colorspace == aces2065_tag && materialx::INPUTS.contains(&(texture.input.as_str(), Kind::Color)));
-        paths.push(path);
     }
 
     if aces2065_written {

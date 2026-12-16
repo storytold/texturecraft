@@ -103,7 +103,8 @@ set's maps. It reuses compatible maps with OpenPBR names and writes dedicated ma
 inputs with data. A named OpenPBR map explicitly disabled in `maps` stays disabled. Dedicated maps
 use the effective size, padding and color space. A dedicated replacement for a named map keeps
 its file settings where supported. PSD, JNG, PGM and WebP fall back to the OpenPBR template's PNG
-format and bit depth. MaterialX uses OpenGL normals.
+format and bit depth. MaterialX uses OpenGL normals. If an export folder takes the document's
+name, the document gets an unused sibling name. Both `warnings` and `files` report the new name.
 
 `reservedNames: [file names]` takes the basenames and `materialUdimPatterns` returned by earlier
 `file.exportTextures` calls in the same export. The desktop window passes both when exporting
