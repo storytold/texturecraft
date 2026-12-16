@@ -140,26 +140,48 @@ impl UiStateStore {
 
     /// Adopt concurrent additions in the live palette before saving, including when a write needs a retry
     pub(crate) fn save_live(&mut self, ui: &mut UiState, storage: &mut dyn eframe::Storage) {
-        if self.file.is_none() && !self.swatches_unreadable {
-            self.merge_additions(&mut ui.shared_swatches, storage);
-        }
         self.save_with_limit(ui, storage, MAX_FILE_BYTES);
     }
 
-    fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage) {
-        let Some(added) = local.strip_prefix(self.browser_base.as_slice()).filter(|added| !added.is_empty()) else { return };
-        let Some(text) = storage.get_string(SWATCHES_KEY).filter(|text| text.len() as u64 <= MAX_FILE_BYTES) else { return };
-        let current = fingerprint(text.as_bytes());
-        if self.saved_swatches == Some(current) {
-            return;
+    /// Return the embedded colours to protect if another tab made a conflicting edit.
+    fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage) -> Option<Vec<[f32; 3]>> {
+        let added = local.strip_prefix(self.browser_base.as_slice());
+        if self.saved_swatches.is_some() && added.is_none_or(|colors| colors.is_empty()) {
+            return None;
         }
-        let Ok(mut latest) = serde_json::from_str::<Vec<[f32; 3]>>(&text) else { return };
-        if latest.starts_with(&self.browser_base) {
-            self.saved_swatches = Some(current);
+
+        let (mut latest, current) = match storage.get_string(SWATCHES_KEY) {
+            Some(text) if text.len() as u64 <= MAX_FILE_BYTES => {
+                let fingerprint = fingerprint(text.as_bytes());
+                if self.saved_swatches == Some(fingerprint) {
+                    return None;
+                }
+
+                (serde_json::from_str::<Vec<[f32; 3]>>(&text).ok()?, Some(fingerprint))
+            }
+            None if self.saved_swatches.is_none() => {
+                // A failed first write in another tab can leave the only copy in ui.json
+                let text = storage.get_string(STORAGE_KEY).filter(|text| text.len() as u64 <= MAX_FILE_BYTES)?;
+                let colors = decode_json_ui(text.as_bytes())?.shared_swatches;
+                if colors == self.browser_base {
+                    return None;
+                }
+
+                (colors, None)
+            }
+            _ => return None,
+        };
+        if let Some(added) = added.filter(|colors| colors.is_empty() || latest.starts_with(&self.browser_base)) {
+            self.saved_swatches = current;
             self.browser_base.clone_from(&latest);
             latest.extend_from_slice(added);
             *local = latest;
+        } else if current.is_none() {
+            self.warn_swatches_changed();
+            return Some(latest);
         }
+
+        None
     }
 
     /// Save `ui` as JSON once an unreadable saved state is kept, and drop the RON copy of earlier builds
@@ -172,17 +194,19 @@ impl UiStateStore {
             return;
         }
 
-        let palette_saved = !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage, limit);
-        let encoded = if !palette_saved && self.saved_swatches.is_none() {
-            // Until the first successful transfer, keep the only copy in settings
-            serde_json::to_string(ui)
-        } else {
-            // Keep the palette out of the settings budget without copying it on autosave
-            let colors = std::mem::take(&mut ui.shared_swatches);
-            let settings = serde_json::to_string_pretty(ui);
-            ui.shared_swatches = colors;
-            settings
-        };
+        let protected = if self.file.is_none() && !self.swatches_unreadable { self.merge_additions(&mut ui.shared_swatches, storage) } else { None };
+        let palette_saved = protected.is_none() && !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage, limit);
+        let embedded = !palette_saved && self.saved_swatches.is_none();
+        let update_base = embedded && protected.is_none() && self.file.is_none();
+
+        // Keep only an untransferred palette in settings without cloning the live colours
+        let replacement = if embedded { protected } else { Some(Vec::new()) };
+        let local = replacement.map(|colors| std::mem::replace(&mut ui.shared_swatches, colors));
+        let encoded = if embedded { serde_json::to_string(ui) } else { serde_json::to_string_pretty(ui) };
+        if let Some(local) = local {
+            ui.shared_swatches = local;
+        }
+
         let json = match encoded {
             Ok(json) => json,
             Err(error) => {
@@ -217,6 +241,9 @@ impl UiStateStore {
         };
         if saved {
             storage.remove_string(RON_STORAGE_KEY);
+            if update_base {
+                self.browser_base.clone_from(&ui.shared_swatches);
+            }
             if palette_saved {
                 self.warning = None;
                 self.last_warning = None;
@@ -255,9 +282,7 @@ impl UiStateStore {
             None => {
                 let current = storage.get_string(SWATCHES_KEY).map(|text| fingerprint(text.as_bytes()));
                 if current != self.saved_swatches {
-                    self.warn_swatches(crate::i18n::tr(
-                        "Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading.",
-                    ));
+                    self.warn_swatches_changed();
                     return false;
                 }
                 write_storage(storage, SWATCHES_KEY, json)
@@ -288,6 +313,12 @@ impl UiStateStore {
     fn warn_swatches(&mut self, detail: &str) {
         let location = self.file.as_ref().map_or_else(|| SWATCHES_KEY.to_owned(), |file| file.with_extension("swatches.json").display().to_string());
         self.warn_at(&location, detail);
+    }
+
+    fn warn_swatches_changed(&mut self) {
+        self.warn_swatches(crate::i18n::tr(
+            "Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading.",
+        ));
     }
 
     fn warn_at(&mut self, location: &str, detail: &str) {
