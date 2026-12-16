@@ -155,6 +155,11 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     };
     let disabled = super::display(&app).effects;
 
+    texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"glow": {"threshold": 2.0, "falloff": 0.5}})).unwrap();
+    frame(&mut app);
+    assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "viewport Glow settings keep the CPU samples");
+    assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
+
     inject_failure(disabled);
     context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
     assert!(app.render.effect_error(disabled).is_some(), "even the default resolve can fail recoverably");
@@ -363,6 +368,13 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
     assert_eq!(view.status.lock().unwrap().samples, 1);
     let (_, _, before) = super::Readback::blocking(&render.device, &render.queue, &view.out).unwrap();
     let key = view.key.clone();
+
+    let correction = serde_json::json!({"postEffects": true, "colorCorrection": {"enabled": true, "brightness": 0.5}});
+    texturecraft_engine::execute(&mut app.session, "display.set", &correction).unwrap();
+    draw(&mut app, MOTION_SETTLE_S + 0.15);
+    assert_eq!(trace_work(), before_edit, "viewport color correction keeps the GPU samples");
+    let view = app.render.gpu.as_ref().unwrap();
+    assert_eq!(super::Readback::blocking(&render.device, &render.queue, &view.out).unwrap().2, before);
     *view.read.lock().unwrap() = super::Read::Wanted;
 
     texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"postEffects": true, "vignette": 1.0})).unwrap();
