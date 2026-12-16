@@ -129,9 +129,10 @@ fn read_ticks(data: &[u8], count: u32) -> Option<[u64; QUERY_COUNT as usize]> {
         return None;
     }
 
+    let (words, _) = data.as_chunks::<{ size_of::<u64>() }>();
     let mut ticks = [0; QUERY_COUNT as usize];
-    for (tick, bytes) in ticks.iter_mut().zip(data.chunks_exact(size_of::<u64>())) {
-        *tick = u64::from_le_bytes(bytes.try_into().ok()?);
+    for (tick, &bytes) in ticks.iter_mut().zip(words) {
+        *tick = u64::from_le_bytes(bytes);
     }
     Some(ticks)
 }
@@ -155,8 +156,13 @@ impl Clock {
         }
 
         let Some(ticks) = ticks else { return false };
-        let duration = |pair: &[u64]| pair[1].checked_sub(pair[0]).map(|delta| delta as f64 * period_ns / 1e9);
-        let Some(elapsed) = ticks.chunks_exact(2).try_fold(0.0, |sum, pair| duration(pair).map(|elapsed| sum + elapsed)) else { return false };
+        let (passes, remainder) = ticks.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return false;
+        }
+
+        let elapsed = passes.iter().try_fold(0.0, |sum, &[start, end]| end.checked_sub(start).map(|delta| sum + delta as f64 * period_ns / 1e9));
+        let Some(elapsed) = elapsed else { return false };
 
         self.elapsed += elapsed;
         true
