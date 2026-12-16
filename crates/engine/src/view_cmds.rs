@@ -319,9 +319,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
-    let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
+    let before = s.doc.project.display.clone();
     let settings = &mut s.doc.project.display;
-    let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
     if let Some(picked) = environment {
         settings.environment = picked;
@@ -386,15 +385,14 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    let saved_settings_changed = *settings != before;
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
         s.camera.fov = s.doc.project.display.fov;
     }
 
-    relight_environment(s, &environment_before, rotation_before_degrees);
+    relight_environment(s, &before.environment, before.env_rotation);
     if saved_settings_changed {
         s.mark_modified();
     } else {
@@ -431,6 +429,28 @@ mod tests {
 
     fn sphere_session() -> Session {
         Session::new_project("t", texturecraft_geom::primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap()
+    }
+
+    #[test]
+    fn display_command_marks_only_changed_settings_for_save() {
+        let mut s = sphere_session();
+        s.modified = false;
+        let save_revision = s.save_revision;
+        let history = s.history_labels();
+        let mut expected = s.doc.project.display.clone();
+
+        execute(&mut s, "display.set", &json!({"opacity": expected.env_opacity})).unwrap();
+        assert!(!s.modified);
+        assert_eq!(s.save_revision, save_revision);
+
+        expected.env_opacity = if expected.env_opacity == 0.0 { 1.0 } else { 0.0 };
+        execute(&mut s, "display.set", &json!({"opacity": expected.env_opacity})).unwrap();
+        assert!(s.modified);
+        assert_eq!(s.save_revision, save_revision.wrapping_add(1));
+        assert_eq!(s.history_labels(), history);
+
+        let reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.doc.project.display, expected);
     }
 
     /// The environment relights the layers Baked Lighting Environment lights, only when it turned
