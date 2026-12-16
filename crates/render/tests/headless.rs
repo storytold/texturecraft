@@ -150,7 +150,7 @@ fn two_parts_on_one_material() -> Mesh {
 
 #[test]
 fn geometry_mask_stripes_follow_the_uv_surface_at_each_tile_size() {
-    let Some((mut h, mut frame)) = setup() else { return };
+    let Some((mut h, mut frame)) = Headless::for_required_tests().map(setup_scene) else { return };
     frame.kind = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
 
     let mesh = two_parts_on_one_material();
@@ -192,7 +192,7 @@ fn geometry_mask_stripes_follow_the_uv_surface_at_each_tile_size() {
 
 #[test]
 fn geometry_mask_stripes_in_3d_respect_depth_and_set_visibility() {
-    let Some((mut h, mut frame)) = setup() else { return };
+    let Some((mut h, mut frame)) = Headless::for_required_tests().map(setup_scene) else { return };
     let mut mesh = two_parts_on_one_material();
     let right_start = mesh.positions.len() / 2;
     for position in &mut mesh.positions[right_start..] {
