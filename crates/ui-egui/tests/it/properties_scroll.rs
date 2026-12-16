@@ -46,6 +46,7 @@ fn harness_sized(size: egui::Vec2) -> Harness<'static, TextureCraftApp> {
     execute(&mut session, "layer.add.group", &json!({"name": "Folder"})).unwrap();
     for name in ["Fill B", "Fill A"] {
         let layer = execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].as_u64().unwrap();
+        execute(&mut session, "layer.blend", &json!({"layer": layer, "channel": "all", "enabled": true})).unwrap();
         execute(&mut session, "layer.rename", &json!({"layer": layer, "name": name})).unwrap();
         execute(&mut session, "layer.fill.projection", &json!({"layer": layer, "projection": "uv"})).unwrap();
     }
@@ -129,7 +130,7 @@ fn combo_top(harness: &Harness<'_, TextureCraftApp>, label: &str) -> f32 {
     harness.get_by_role_and_label(Role::ComboBox, label).rect().top()
 }
 
-/// Bottom of a new fill's last row: the Height source card's slider
+/// Bottom of a fill's last row with all its channels enabled: the Height source card's slider
 fn last_row_bottom(harness: &Harness<'_, TextureCraftApp>) -> f32 {
     harness.get_by_role_and_label(Role::Slider, "Height").rect().bottom()
 }

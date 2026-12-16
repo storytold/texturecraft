@@ -26,11 +26,17 @@ const HOVER_FRAMES: usize = 8;
 /// A wheel turn down over the grid, enough to scroll it past its first row
 const GRID_WHEEL: egui::Vec2 = egui::vec2(0.0, -400.0);
 
+/// Show every channel so the Roughness and Height slots sit at their usual positions in a full Material card
+fn add_fill(session: &mut texturecraft_engine::Session) -> LayerId {
+    let added = texturecraft_engine::execute(session, "layer.add.fill", &json!({})).unwrap();
+    texturecraft_engine::execute(session, "layer.blend", &json!({"channel": "all", "enabled": true})).unwrap();
+    LayerId(added["layer"].as_u64().unwrap())
+}
+
 /// The app with a new fill layer selected on its Material tab, the layer's id; `prepare` runs on the session first
 fn app_with_fill(prepare: impl FnOnce(&mut texturecraft_engine::Session, LayerId)) -> (Harness<'static, TextureCraftApp>, LayerId) {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
-    let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({})).unwrap();
-    let layer = LayerId(added["layer"].as_u64().unwrap());
+    let layer = add_fill(&mut session);
     prepare(&mut session, layer);
     let mut harness = Harness::builder()
         .with_size(WINDOW_SIZE)
@@ -133,7 +139,7 @@ fn the_anchor_points_tab_lists_the_stacks_anchors() {
     // An anchor on the first fill, then a second fill above it reads the anchor
     let (mut harness, _) = app_with_fill(|session, layer| {
         texturecraft_engine::execute(session, "effect.add.anchor", &json!({"layer": layer.0, "name": "Edge wear"})).unwrap();
-        texturecraft_engine::execute(session, "layer.add.fill", &json!({})).unwrap();
+        add_fill(session);
     });
     let reader = harness.state().session.selected_layer().unwrap();
     click_slot(&mut harness, "Roughness");
@@ -151,7 +157,7 @@ fn the_anchor_points_tab_lists_the_stacks_anchors() {
 fn the_anchor_points_tab_lists_mask_anchor_points_by_name() {
     let (mut harness, _) = app_with_fill(|session, layer| {
         texturecraft_engine::execute(session, "effect.add.anchor", &json!({"layer": layer.0, "target": "mask", "name": "Dirt mask"})).unwrap();
-        texturecraft_engine::execute(session, "layer.add.fill", &json!({})).unwrap();
+        add_fill(session);
     });
     let reader = harness.state().session.selected_layer().unwrap();
     click_slot(&mut harness, "Roughness");
@@ -227,7 +233,7 @@ fn near_the_windows_bottom_the_picker_opens_above_its_slot_at_full_size() {
 #[ignore = "requires a GPU adapter; set TC_UI_SNAPSHOTS to save the rendered view"]
 fn picker_above_its_slot_snapshot() {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
-    texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({})).unwrap();
+    add_fill(&mut session);
     let mut harness = Harness::builder()
         .with_size(SNAPSHOT_WINDOW_SIZE)
         .with_pixels_per_point(2.0)
