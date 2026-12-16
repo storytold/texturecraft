@@ -414,9 +414,12 @@ pub const SIZE_OF_LARGEST_SET: u32 = u32::MAX;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportUi {
     pub dir: String,
-    /// The user's output folder while a project supplies its own destination
+    /// Local settings to return to when the next project supplies no setup
     #[serde(skip)]
-    pub app_dir: Option<String>,
+    pub app_defaults: Option<Box<ExportUi>>,
+    /// A project path awaiting desktop consent, never the active output folder
+    #[serde(skip)]
+    pub proposed_dir: Option<String>,
     pub preset: String,
     /// File extension override ("" = the preset's formats).
     pub format: String,
@@ -514,19 +517,39 @@ pub struct ExportUi {
     pub console_hidden: bool,
 }
 
-/// Saving preferences must not promote a project-supplied path to the next project's destination.
+/// Project options and embedded templates belong only to their project
 fn serialize_app_export<S: serde::Serializer>(export: &ExportUi, serializer: S) -> Result<S::Ok, S::Error> {
-    let Some(dir) = &export.app_dir else { return export.serialize(serializer) };
-    let mut defaults = export.clone();
-    defaults.dir.clone_from(dir);
-    defaults.serialize(serializer)
+    export.app_defaults.as_deref().unwrap_or(export).serialize(serializer)
+}
+
+impl ExportUi {
+    /// Retain the last local choices without copying jobs, window snapshots or texture set overrides
+    pub(crate) fn global_settings(&self) -> Self {
+        Self {
+            dir: self.dir.clone(),
+            preset: self.preset.clone(),
+            format: self.format.clone(),
+            bit_depth: self.bit_depth,
+            dithering: self.dithering,
+            padding: self.padding.clone(),
+            dilation: self.dilation,
+            size: self.size,
+            normal_format: self.normal_format.clone(),
+            color_space: self.color_space.clone(),
+            usd_asset: self.usd_asset,
+            materialx: self.materialx,
+            shader_parameters: self.shader_parameters,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for ExportUi {
     fn default() -> Self {
         ExportUi {
             dir: default_export_dir(),
-            app_dir: None,
+            app_defaults: None,
+            proposed_dir: None,
             preset: texturecraft_engine::formats::DEFAULT_PRESET.into(),
             format: String::new(),
             bit_depth: 0,
@@ -745,6 +768,9 @@ pub struct UiState {
     pub prefs: Prefs,
     #[serde(default, serialize_with = "serialize_app_export")]
     pub export: ExportUi,
+    /// Desktop-confirmed output folder for each local project file, outside project settings
+    #[serde(default)]
+    pub export_folders: std::collections::BTreeMap<String, String>,
     /// Recently opened or saved projects (desktop).
     #[serde(default)]
     pub recent: Vec<String>,
@@ -958,6 +984,7 @@ impl Default for UiState {
             render: RenderUi::default(),
             prefs: Prefs::default(),
             export: ExportUi::default(),
+            export_folders: Default::default(),
             recent: Vec::new(),
             keymap: Keymap::new(),
             bake_paint_brush: crate::bake_mode::BakePaintBrush::default(),

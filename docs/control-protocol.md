@@ -81,8 +81,14 @@ Save settings in the Export textures window records the setup in the project. Sa
 project to keep it on disk. `export.settings {}` reads the saved setup, or null when absent.
 Passing the returned object as `settings` replaces the setup in one undo step. These settings
 initialize the window. An explicit export command continues to use its own parameters.
-The folder supplied by a project applies only to that project. If another client replaces
-the setup while the window is open, cancel and reopen the window to load its changes.
+The desktop shows a new project folder separately and keeps the default output directory
+active until you select **Use project folder** or choose a folder yourself. It checks a
+project path only after approval. It remembers the approved folder locally for that project
+file and also recognizes the current app folder. Missing folders fall back to the default.
+Saving other settings preserves a pending folder in the project. Project settings, including
+extra output files, do not replace the local defaults for projects without a setup.
+If another client replaces the setup while the window is open, cancel and reopen the
+window to load its changes.
 
 Older versions discard the setup when saving. Keep a separate project copy or save the JSON
 object returned by `export.settings {}` before using an older writer. After reopening the

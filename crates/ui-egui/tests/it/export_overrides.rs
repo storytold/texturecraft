@@ -434,6 +434,8 @@ fn a_project_supplied_folder_never_becomes_an_app_default() {
     project.doc.project.export_settings = Some(settings);
     h.state_mut().session = project;
     h.run_steps(4);
+    assert_ne!(h.state().ui.export.dir, dir.path().display().to_string());
+    click(&mut h, "Use project folder");
     assert_eq!(h.state().ui.export.dir, dir.path().display().to_string());
     let preferences = serde_json::to_value(&h.state().ui).unwrap();
 
@@ -442,6 +444,108 @@ fn a_project_supplied_folder_never_becomes_an_app_default() {
 
     assert_eq!(h.state().ui.export.dir, preferred);
     assert_eq!(preferences["export"]["dir"], preferred);
+}
+
+#[test]
+fn a_project_folder_is_preserved_without_becoming_the_export_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("not-mounted-yet");
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+    settings["dir"] = serde_json::json!(&folder);
+    texturecraft_engine::execute(&mut session, "export.settings", &serde_json::json!({"settings": settings})).unwrap();
+    let mut h = harness_with_session(session);
+    click(&mut h, "Global settings");
+    assert_eq!(h.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    h.state_mut().ui.export.size = 512;
+    click(&mut h, "Save settings");
+    let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
+    assert_eq!(saved["dir"], serde_json::json!(&folder));
+
+    std::fs::create_dir(&folder).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_ne!(h.state().ui.export.dir, folder.display().to_string());
+    h.get_by_role_and_label(egui::Role::Button, "Use project folder").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.dir, folder.display().to_string());
+    assert!(serde_json::to_value(&h.state().ui).unwrap()["export_folders"].as_object().is_none_or(|entries| entries.is_empty()));
+}
+
+#[test]
+fn approval_of_a_project_folder_is_local_to_the_project_file_and_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("first.tcraft").display().to_string();
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.path = Some(file.clone());
+    let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+    settings["dir"] = serde_json::json!(dir.path());
+    session.doc.project.export_settings = Some(settings.clone());
+    let mut h = harness_with_session(session);
+    click(&mut h, "Global settings");
+    assert_ne!(h.state().ui.export.dir, dir.path().display().to_string());
+    click(&mut h, "Use project folder");
+    let preferences = serde_json::to_value(&h.state().ui).unwrap();
+    let mut restarted = harness();
+    restarted.state_mut().ui = serde_json::from_value(preferences).unwrap();
+    let load = |path: String, settings: &serde_json::Value| {
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        session.path = Some(path);
+        session.doc.project.export_settings = Some(settings.clone());
+        session
+    };
+
+    restarted.state_mut().session = load(file.clone(), &settings);
+    restarted.state_mut().ui.windows.export = true;
+    restarted.run_steps(4);
+    assert_eq!(restarted.state().ui.export.dir, dir.path().display().to_string());
+
+    restarted.state_mut().session = load(dir.path().join("other.tcraft").display().to_string(), &settings);
+    restarted.run_steps(4);
+    assert_ne!(restarted.state().ui.export.dir, dir.path().display().to_string());
+    let changed = dir.path().join("changed");
+    std::fs::create_dir(&changed).unwrap();
+    settings["dir"] = serde_json::json!(&changed);
+    restarted.state_mut().session = load(file, &settings);
+    restarted.run_steps(4);
+    assert_ne!(restarted.state().ui.export.dir, changed.display().to_string());
+}
+
+#[test]
+fn project_sidecars_and_file_options_do_not_replace_global_preferences() {
+    let mut h = harness();
+    let local = &mut h.state_mut().ui.export;
+    local.size = 512;
+    local.format = "png".into();
+    local.padding = "none".into();
+    let mut settings = serde_json::to_value(local).unwrap();
+    settings["size"] = serde_json::json!(1024);
+    settings["format"] = serde_json::json!("targa");
+    settings["padding"] = serde_json::json!("infinite");
+    settings["materialx"] = serde_json::json!(true);
+    settings["shader_parameters"] = serde_json::json!(true);
+    settings["usd_asset"] = serde_json::json!(true);
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.doc.project.export_settings = Some(settings);
+    h.state_mut().session = session;
+    h.run_steps(4);
+    let active = &h.state().ui.export;
+    assert!(active.materialx && active.shader_parameters && active.usd_asset);
+    let saved = &serde_json::to_value(&h.state().ui).unwrap()["export"];
+    assert_eq!(saved["size"], 512);
+    assert_eq!(saved["materialx"], false);
+    assert_eq!(saved["shader_parameters"], false);
+    assert_eq!(saved["usd_asset"], false);
+
+    h.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
+    h.run_steps(4);
+    let restored = &h.state().ui.export;
+    assert!(!restored.materialx && !restored.shader_parameters && !restored.usd_asset);
+    assert_eq!(restored.size, 512);
+    assert_eq!(restored.padding, "none");
+    assert_eq!(restored.format, "png");
 }
 
 #[test]
