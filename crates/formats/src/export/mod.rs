@@ -882,15 +882,11 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
     let project_stem = project.name.replace('/', "_");
     let mesh_stem = mesh_name.replace('/', "_");
     let set_stem = set.name.replace('/', "_");
-    let tiles: Vec<Option<u32>> = if set.uv_tiles.is_empty() || opts.atlas {
-        vec![None]
-    } else {
-        set.uv_tiles.iter().filter(|tile| opts.tiles.as_ref().is_none_or(|selected| selected.contains(*tile))).copied().map(Some).collect()
-    };
-    if tiles.is_empty() {
+    let tiles: Vec<Option<u32>> = if set.uv_tiles.is_empty() || opts.atlas { vec![None] } else { set.uv_tiles.iter().copied().map(Some).collect() };
+    let selected = |tile: Option<u32>| tile.is_none_or(|tile| opts.tiles.as_ref().is_none_or(|numbers| numbers.contains(&tile)));
+    if !tiles.iter().copied().any(selected) {
         return Ok(out);
     }
-
 
     let (block_width, block_height) = set.block_size();
     for (map_index, map) in opts.preset.maps.iter().enumerate() {
@@ -979,7 +975,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
             };
 
             if format == FileFormat::Psd {
-                if enabled {
+                if enabled && selected(tile) {
                     warnings.extend(packs_colour(&stem));
                     if psd_layers.is_empty() {
                         psd_layers.resize_with(tiles.len(), Vec::new);
@@ -989,8 +985,9 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                 continue;
             }
 
+            // Reserve unselected tile names too, keeping disambiguating suffixes stable in partial exports
             let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, &mut warnings);
-            if !enabled {
+            if !enabled || !selected(tile) {
                 continue;
             }
 

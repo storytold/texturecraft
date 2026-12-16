@@ -350,7 +350,7 @@ fn export_tile_numbers_filter_both_the_plan_and_written_files() {
 
     let mut session = tiled_session();
     let dir = folder("tiles");
-    let params = json!({"dir": dir, "ts": 0, "tiles": [1002], "size": 64});
+    let params = json!({"dir": dir, "ts": 0, "tiles": [1002], "size": 128});
     let plan = execute(&mut session, "export.plan", &params).unwrap();
     let files = plan.as_array().unwrap();
     assert!(!files.is_empty());
@@ -465,4 +465,46 @@ fn psd_exports_show_the_file_color_space_and_layer_names() {
     h.run_steps(4);
     assert!(h.query_all_by_label(&layers).next().is_some());
     assert!(h.query_all_by_label(space).next().is_some());
+}
+
+#[test]
+fn the_project_keeps_custom_export_maps_without_replacing_a_local_template() {
+    let mut h = harness();
+    let mut template = h.state().session.export_preset("Separate maps").unwrap();
+    template.name = "Studio".into();
+    template.maps.truncate(1);
+    template.maps[0].format = texturecraft_engine::formats::FileFormat::Png;
+    template.maps[0].file = "$textureSet_project".into();
+    h.state_mut().session.export_presets.list.push(template.clone());
+    h.state_mut().ui.export.preset = template.name.clone();
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+
+    let mut session = texturecraft_engine::Session::from_project_bytes(&bytes).unwrap();
+    template.maps[0].file = "$textureSet_local".into();
+    session.export_presets.list.push(template.clone());
+    let mut h = harness_with_session(session);
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    let set = &h.state().session.doc.project.texture_sets[0].name;
+    assert!(h.query_by_label(&format!("{set}_project.png")).is_some());
+    assert_eq!(h.state().session.export_preset("Studio").unwrap(), template);
+}
+
+#[test]
+fn a_partial_export_keeps_the_same_file_names_when_the_udim_suffix_is_truncated() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+
+    let mut session = tiled_session();
+    let mut template = session.export_preset("Separate maps").unwrap();
+    template.maps.truncate(1);
+
+    // At the stem limit the automatically appended tile number no longer fits
+    template.maps[0].file = "a".repeat(200);
+    let all = execute(&mut session, "export.plan", &json!({"preset": template})).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    let single = execute(&mut session, "export.plan", &json!({"preset": template, "tiles": [1002]})).unwrap();
+    assert_eq!(single.as_array().unwrap().len(), 1);
+    assert_eq!(single[0]["file"], all[1]["file"]);
 }

@@ -455,6 +455,12 @@ pub struct ExportUi {
     /// The session's project id `owner` was taken in (None after a restart: the name decides).
     #[serde(skip)]
     pub owner_id: Option<u64>,
+    /// Project copies of templates missing from the local library or different from it
+    #[serde(skip)]
+    pub project_templates: std::collections::BTreeMap<String, texturecraft_engine::formats::ExportPreset>,
+    /// Last setup applied to this window, so reopening keeps changes made in this session
+    #[serde(skip)]
+    pub loaded_settings: Option<serde_json::Value>,
     pub tab: u8,
     /// SETTINGS tab: the texture set whose page shows (None: Global settings).
     #[serde(skip)]
@@ -525,6 +531,8 @@ impl Default for ExportUi {
             sets: Default::default(),
             owner: Vec::new(),
             owner_id: None,
+            project_templates: Default::default(),
+            loaded_settings: None,
             tab: 0,
             page: None,
             draft: None,

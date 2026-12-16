@@ -362,6 +362,7 @@ pub(crate) fn template_groups(app: &TextureCraftApp, builtins: &[ExportPreset]) 
         .map(|preset| app.session.builtin_export_preset_id(&preset.name).into_owned())
         .collect();
     rest.extend(app.session.export_presets.list.iter().map(|p| p.name.clone()));
+    rest.extend(app.ui.export.project_templates.keys().cloned());
     rest.sort_by(|left, right| template_label(&app.session, left).cmp(template_label(&app.session, right)).then_with(|| left.cmp(right)));
     rest.dedup();
     (first, rest)
@@ -678,6 +679,10 @@ pub(crate) fn export_params(app: &TextureCraftApp) -> serde_json::Value {
 pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json::Value {
     let mut params = export_params(app);
     params["ts"] = json!(set_index);
+    let selector = set_template(app, set_index);
+    if let Some(template) = app.ui.export.project_templates.get(&selector) {
+        params["preset"] = json!(template);
+    }
     let Some(overrides) = app.ui.export.sets.get(&set_index) else { return params };
 
     if !overrides.excluded_tiles.is_empty()
@@ -686,8 +691,8 @@ pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json:
     {
         params["tiles"] = json!(set.uv_tiles.iter().filter(|tile| !overrides.excluded_tiles.contains(*tile)).collect::<Vec<_>>());
     }
-    if let Some(preset) = &overrides.preset {
-        params["preset"] = json!(preset);
+    if overrides.preset.is_some() && params["preset"].is_string() {
+        params["preset"] = json!(selector);
     }
 
     // An empty override inherits the template's file type
@@ -715,8 +720,8 @@ pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json:
     }
 
     // Ignore stale indices when a template loses maps
-    if !overrides.maps.is_empty() && params.get("preset").and_then(serde_json::Value::as_str) == Some(overrides.maps_template.as_str()) {
-        let map_count = app.session.export_preset(&overrides.maps_template).map_or(0, |preset| preset.maps.len());
+    if !overrides.maps.is_empty() && selector == overrides.maps_template {
+        let map_count = preset_by_name(app, &selector).map_or(0, |preset| preset.maps.len());
         params["maps"] = overrides
             .maps
             .iter()
@@ -739,7 +744,7 @@ pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json:
 }
 
 /// The template texture set `ts` exports with
-fn set_template(app: &TextureCraftApp, ts: usize) -> String {
+pub(crate) fn set_template(app: &TextureCraftApp, ts: usize) -> String {
     app.ui.export.sets.get(&ts).and_then(|o| o.preset.clone()).unwrap_or_else(|| app.ui.export.preset.clone())
 }
 
@@ -1683,6 +1688,59 @@ fn open_output_directory(app: &mut TextureCraftApp) {
     }
 }
 
+pub(crate) fn preset_by_name(app: &TextureCraftApp, name: &str) -> Option<ExportPreset> {
+    app.ui.export.project_templates.get(name).cloned().or_else(|| app.session.export_preset(name))
+}
+
+fn save_export_settings(app: &mut TextureCraftApp) -> bool {
+    let export = &app.ui.export;
+    let mut settings = json!(export);
+    settings["tab"] = json!(0);
+    let used = std::iter::once(&export.preset).chain(export.sets.values().filter_map(|set| set.preset.as_ref()));
+    let mut templates = serde_json::Map::new();
+    for name in used {
+        if !templates.contains_key(name)
+            && (export.project_templates.contains_key(name) || app.session.has_user_export_preset(name))
+            && let Some(preset) = preset_by_name(app, name)
+        {
+            templates.insert(name.clone(), json!(preset));
+        }
+    }
+    if !templates.is_empty() {
+        settings["templates"] = templates.into();
+    }
+
+    if app.run("export.settings", json!({"settings": settings})).is_none() {
+        return false;
+    }
+    app.ui.export.loaded_settings = Some(settings);
+    true
+}
+
+/// Keep a project's templates read-only and distinct from a local template with the same name
+fn load_project_templates(app: &TextureCraftApp, saved: &mut ExportUi, settings: &serde_json::Value) {
+    let Some(templates) = settings["templates"].as_object() else { return };
+    for (name, value) in templates {
+        let Ok(preset) = texturecraft_engine::preset_cmds::preset_param(value, "export.settings") else { continue };
+        let local = app.session.export_preset(name);
+        if local.as_ref() == Some(&preset) {
+            continue;
+        }
+
+        let mut selector = name.clone();
+        if local.is_some() {
+            selector = trf("{name} (project)", &[("name", name)]);
+            let mut index = 2;
+            while app.session.export_preset(&selector).is_some() || templates.contains_key(&selector) || saved.project_templates.contains_key(&selector) {
+                selector = format!("{name} ({index})");
+                index += 1;
+            }
+            template_renamed(saved, name, Some(&selector));
+        }
+        saved.project_templates.insert(selector, preset);
+    }
+}
+
 /// Restore only the persistent settings, before taking the snapshot used by Cancel
 fn restore_export_settings(app: &mut TextureCraftApp) {
     let changed = app.ui.export.owner_id.is_some_and(|id| id != app.session.project_id);
@@ -1695,8 +1753,22 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
         app.ui.export.opened_with = None;
     }
 
-    let Some(settings) = &app.session.doc.project.export_settings else { return };
+    let Some(settings) = &app.session.doc.project.export_settings else {
+        app.ui.export.loaded_settings = None;
+        return;
+    };
+    if !changed && app.ui.export.owner_id.is_some() && app.ui.export.loaded_settings.as_ref() == Some(settings) {
+        return;
+    }
+
     let Ok(mut saved) = serde_json::from_value::<ExportUi>(settings.clone()) else { return };
+    let count = saved.owner.len().saturating_sub(1);
+    saved.skip.retain(|i| *i < count);
+    saved.skip.sort_unstable();
+    saved.skip.dedup();
+    saved.sets.retain(|i, _| *i < count);
+    load_project_templates(app, &mut saved, settings);
+    saved.loaded_settings = Some(settings.clone());
     saved.owner_id = Some(app.session.project_id);
     saved.tab = 0;
     saved.console = std::mem::take(&mut app.ui.export.console);
@@ -1749,24 +1821,25 @@ fn follow_texture_sets(app: &mut TextureCraftApp) {
     };
     let names = owner.get(1..).unwrap_or_default();
     let old = e.owner.get(1..).unwrap_or_default();
-    let new_indices: Vec<Option<usize>> = old
-        .iter()
-        .enumerate()
-        .map(|(index, name)| {
-            if !same_project {
-                return None;
-            }
-
-            // When names repeat, a name alone cannot identify a moved set
-            if old.iter().filter(|other| *other == name).nth(1).is_some() {
-                return (names.get(index) == Some(name)).then_some(index);
-            }
-
-            let mut matches = names.iter().enumerate().filter(|(_, other)| *other == name);
-            let (new_index, _) = matches.next()?;
-            if matches.next().is_none() { Some(new_index) } else { (names.get(index) == Some(name)).then_some(index) }
-        })
-        .collect();
+    // A repeated name can only be matched in place. Index names once, including those from a project file
+    fn unique_indices(names: &[String]) -> std::collections::BTreeMap<&str, Option<usize>> {
+        let mut indices = std::collections::BTreeMap::new();
+        for (index, name) in names.iter().enumerate() {
+            indices.entry(name.as_str()).and_modify(|slot| *slot = None).or_insert(Some(index));
+        }
+        indices
+    }
+    let previous = unique_indices(old);
+    let current = unique_indices(names);
+    let new_indices: Vec<Option<usize>> = old.iter().enumerate().map(|(index, name)| {
+        if !same_project {
+            return None;
+        }
+        if previous[name.as_str()].is_some() && let Some(&Some(next)) = current.get(name.as_str()) {
+            return Some(next);
+        }
+        (names.get(index) == Some(name)).then_some(index)
+    }).collect();
     let moved = |index: usize| new_indices.get(index).copied().flatten();
     let follow = |e: &mut ExportUi| {
         e.sets = std::mem::take(&mut e.sets).into_iter().filter_map(|(i, o)| moved(i).map(|j| (j, o))).collect();
@@ -1875,11 +1948,11 @@ fn cancel(app: &mut TextureCraftApp) {
         before.pending_drop = None;
 
         // A template deleted since keeps the default instead
-        if app.session.export_preset(&before.preset).is_none() {
+        if !before.project_templates.contains_key(&before.preset) && app.session.export_preset(&before.preset).is_none() {
             before.preset = ExportUi::default().preset;
         }
         for o in before.sets.values_mut() {
-            if o.preset.as_deref().is_some_and(|p| app.session.export_preset(p).is_none()) {
+            if o.preset.as_deref().is_some_and(|p| !before.project_templates.contains_key(p) && app.session.export_preset(p).is_none()) {
                 o.preset = None;
             }
         }
@@ -1927,11 +2000,7 @@ fn footer(app: &mut TextureCraftApp, ui: &mut Ui, window: egui::Rect, y: f32, do
     // Saving closes the window without starting an export
     let save = drawn::button(ui, slot(1.0), tr("Save settings"), false, draft_valid);
     if save.on_hover_text(tr("Keep these settings for the next export and close the window")).clicked() {
-        let mut settings = json!(app.ui.export);
-        settings["tab"] = json!(0);
-        if app.run("export.settings", json!({"settings": settings})).is_some() {
-            app.ui.windows.export = false;
-        }
+        app.ui.windows.export = !save_export_settings(app);
     }
     let cancel = drawn::button(ui, slot(2.0), tr("Cancel"), false, true);
     if cancel.on_hover_text(tr("Close the window and go back to the settings it opened with")).clicked() {

@@ -398,7 +398,7 @@ fn drop_input(map: &mut MapSpec, dest: Dest, input: &SourceRef) {
 
 /// The saved (built-in or user) preset selected in the dialog.
 fn selected(app: &TextureCraftApp) -> Option<ExportPreset> {
-    app.session.export_preset(&app.ui.export.preset)
+    crate::export_window::preset_by_name(app, &app.ui.export.preset)
 }
 
 /// Keep the draft on the selected user preset; a valid draft that differs from the saved preset
@@ -684,7 +684,7 @@ fn perform(app: &mut TextureCraftApp, ctx: &egui::Context, act: ListAction) {
             save_new(app, &ExportPreset { name: NEW_PRESET.into(), maps: Vec::new() });
         }
         ListAction::Duplicate(name) => {
-            if let Some(p) = app.session.export_preset(&name) {
+            if let Some(p) = crate::export_window::preset_by_name(app, &name) {
                 let name = format!("{}_copy", template_label(&app.session, &name)).chars().take(MAX_PRESET_NAME).collect();
                 save_new(app, &ExportPreset { name, ..p });
             }
@@ -1071,7 +1071,7 @@ fn commit(app: &mut TextureCraftApp, preset: ExportPreset, mut origin: Vec<Optio
 fn plan_params(app: &TextureCraftApp, preset: &ExportPreset) -> Result<Value, String> {
     let mut params = crate::export_window::set_params(app, app.session.ts());
     let export = &app.ui.export;
-    let same_template = params.get("preset").and_then(Value::as_str) == Some(export.preset.as_str());
+    let same_template = crate::export_window::set_template(app, app.session.ts()) == export.preset;
 
     if !same_template && let Some(params) = params.as_object_mut() {
         params.remove("maps");
