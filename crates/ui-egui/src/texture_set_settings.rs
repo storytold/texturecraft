@@ -435,6 +435,61 @@ mod tests {
     }
 
     #[test]
+    fn channel_group_actions_stage_both_user_columns_and_apply_as_one_edit() {
+        use texturecraft_engine::core::ChannelGroup;
+
+        let mut harness = harness("material_ball");
+        let channels = |h: &Harness<'_, TextureCraftApp>| {
+            let set = &h.state().session.doc.project.texture_sets[0];
+            Channel::ALL.into_iter().filter(|&channel| set.has_channel(channel)).collect::<Vec<_>>()
+        };
+        let checked = |h: &Harness<'_, TextureCraftApp>, channel: Channel| {
+            h.get_by_role_and_label(egui::Role::CheckBox, channel.label()).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        };
+        let open = |h: &mut Harness<'_, TextureCraftApp>| {
+            click(h, egui::Role::Button, "Add or remove channels");
+            h.run_steps(4);
+        };
+        let before = channels(&harness);
+        let history = harness.state().session.history_labels();
+        open(&mut harness);
+        click(&mut harness, egui::Role::Button, "All channels in User");
+        assert!(checked(&harness, Channel::User0) && checked(&harness, Channel::User31));
+        click(&mut harness, egui::Role::Button, "None in User");
+        assert!(!checked(&harness, Channel::User0) && !checked(&harness, Channel::User31));
+        click(&mut harness, egui::Role::Button, "All channels in User");
+        assert_eq!(channels(&harness), before, "group actions stage ticks without changing the project");
+        click(&mut harness, egui::Role::Button, "Cancel");
+        assert_eq!(harness.state().session.history_labels(), history);
+
+        open(&mut harness);
+        assert!(!checked(&harness, Channel::User31), "Cancel discarded the draft");
+        for label in ["All channels in Base", "None in Base"] {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(2);
+            assert!(harness.get_by_role_and_label(egui::Role::Button, label).is_focused());
+        }
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(2);
+        assert!(checked(&harness, Channel::BaseColor));
+        assert!(!checked(&harness, Channel::Metallic));
+        click(&mut harness, egui::Role::Button, "All channels in User");
+        click(&mut harness, egui::Role::Button, "Apply");
+
+        let after = channels(&harness);
+        for channel in Channel::ALL {
+            let expected = channel == Channel::BaseColor
+                || ChannelGroup::User.channels().contains(&channel)
+                || (!ChannelGroup::Base.channels().contains(&channel) && before.contains(&channel));
+            assert_eq!(after.contains(&channel), expected, "{}", channel.label());
+        }
+        assert_eq!(harness.state().session.history_labels().len(), history.len() + 1);
+        harness.state_mut().run("edit.undo", serde_json::Value::Null).unwrap();
+        assert_eq!(channels(&harness), before);
+        assert_eq!(harness.state().session.history_labels(), history);
+    }
+
+    #[test]
     fn a_narrow_window_can_apply_its_channel_selection() {
         let mut harness = harness("material_ball");
         click(&mut harness, egui::Role::Button, "Add or remove channels");
@@ -442,8 +497,11 @@ mod tests {
         harness.run_steps(5);
         let viewport = harness.ctx.content_rect();
         let apply = harness.get_by_role_and_label(egui::Role::Button, "Apply").rect();
+        let all = harness.get_by_role_and_label(egui::Role::Button, "All channels in Base").rect();
+        let none = harness.get_by_role_and_label(egui::Role::Button, "None in Base").rect();
 
         assert!(viewport.contains_rect(apply), "Apply must fit on screen");
+        assert!(viewport.contains_rect(all.union(none)) && all.right() < none.left(), "the group actions must fit without overlapping");
         click(&mut harness, egui::Role::CheckBox, "Base weight");
         click(&mut harness, egui::Role::Button, "Apply");
 

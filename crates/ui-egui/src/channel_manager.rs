@@ -9,8 +9,8 @@ use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
 
 use self::footer_layout::FooterLayout;
 use crate::TextureCraftApp;
-use crate::i18n::tr;
-use crate::property_sheet::{CHECK_SIZE, PropertySheet, paint_check, paint_keyboard_focus};
+use crate::i18n::{n_, tr, trf};
+use crate::property_sheet::{CHECK_SIZE, PropertySheet, SIDE_PADDING_POINTS, paint_check, paint_keyboard_focus};
 use crate::theme::{Tokens, semibold};
 
 /// The columns, left to right: which groups each lists, and how wide it is; the User group runs on into the last column
@@ -160,6 +160,7 @@ impl ChannelManager {
                     PropertySheet::show(ui, ("channel_manager", column), |sheet| {
                         for group in *groups {
                             sheet.section(tr(group.label()), false);
+                            self.group_actions(sheet.ui, *group);
                             let channels = group.channels();
                             let shown = if *group == ChannelGroup::User { &channels[..USER_ROWS_PER_COLUMN] } else { channels };
                             for (row, channel) in shown.iter().enumerate() {
@@ -185,6 +186,25 @@ impl ChannelManager {
                     }
                 });
             });
+        });
+    }
+
+    fn group_actions(&mut self, ui: &mut Ui, group: ChannelGroup) {
+        let width = (ui.available_width() - 2.0 * SIDE_PADDING_POINTS - BUTTON_GAP) / 2.0;
+        let tokens = Tokens::get(ui.ctx());
+        ui.horizontal_top(|ui| {
+            ui.add_space(SIDE_PADDING_POINTS);
+            ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+            for (on, text, label) in [(true, tr("All"), n_("All channels in {group}")), (false, tr("None"), n_("None in {group}"))] {
+                let response = ui.add_sized(vec2(width, BUTTON_SIZE.y), egui::Button::new(text).wrap());
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(trf(label, &[("group", &tr(group.label()))])));
+                paint_keyboard_focus(ui, &response, &tokens);
+                if response.clicked() {
+                    for &channel in group.channels() {
+                        self.ticked[channel.index()] = on || channel == Channel::BaseColor;
+                    }
+                }
+            }
         });
     }
 
