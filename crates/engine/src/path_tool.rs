@@ -606,11 +606,7 @@ impl Session {
         let mut brush = t.brush.clone();
 
         // A pending path still uses the general brush if Smudge became active before commit
-        if t.tool == Tool::Smudge
-            && let Some(general) = t.inactive_brush_dynamics
-        {
-            general.apply(&mut brush);
-        }
+        t.general_brush_dynamics().apply(&mut brush);
 
         let paint = PathPaint {
             brush,

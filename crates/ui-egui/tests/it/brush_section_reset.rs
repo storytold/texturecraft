@@ -34,6 +34,11 @@ const SECTIONS: [(&str, &str, bool, SectionReset); 5] = [
     }),
 ];
 
+/// The harness starts with no saved app profile
+fn first_launch_brush() -> BrushSettings {
+    BrushSettings { spacing: 0.20, ..BrushSettings::default() }
+}
+
 /// A valid brush with every section field changed and a custom alpha that resets must preserve
 fn changed_brush() -> BrushSettings {
     BrushSettings {
@@ -114,7 +119,7 @@ fn the_lazy_mouse_is_set_only_in_the_top_bar() {
 
 #[test]
 fn each_reset_puts_back_only_its_own_section() {
-    let defaults = BrushSettings::default();
+    let defaults = first_launch_brush();
 
     for (title, _, _, reset_section) in SECTIONS {
         let mut harness = app_with_brush(changed_brush());
@@ -184,7 +189,8 @@ fn clicking_the_reset_icon_does_not_fold_or_unfold_the_section() {
 
 #[test]
 fn at_the_defaults_the_reset_icons_are_inert() {
-    let mut harness = app_with_brush(BrushSettings::default());
+    let defaults = first_launch_brush();
+    let mut harness = app_with_brush(defaults.clone());
 
     for (title, body_label, starts_open, _) in SECTIONS {
         assert!(reset_icon(&harness, title).accesskit_node().is_disabled(), "the {title} reset is disabled at the defaults");
@@ -192,7 +198,7 @@ fn at_the_defaults_the_reset_icons_are_inert() {
         click_reset(&mut harness, title);
 
         assert_eq!(harness.query_by_label(body_label).is_some(), !starts_open, "an inert reset folds the {title} band like the rest of it");
-        assert_eq!(harness.state().session.tool.brush, BrushSettings::default(), "the {title} reset is inert");
+        assert_eq!(harness.state().session.tool.brush, defaults, "the {title} reset is inert");
     }
 }
 
@@ -208,7 +214,7 @@ fn enter_and_space_on_the_focused_reset_icon_reset_only_its_section() {
         harness.key_press(key);
         harness.run_steps(SETTLE_FRAMES);
 
-        let defaults = BrushSettings::default();
+        let defaults = first_launch_brush();
         let mut expected = changed_brush();
         (expected.size, expected.size_pressure, expected.min_size, expected.spacing) =
             (defaults.size, defaults.size_pressure, defaults.min_size, defaults.spacing);

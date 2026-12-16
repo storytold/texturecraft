@@ -439,6 +439,17 @@ impl ToolState {
         self.tool = tool;
     }
 
+    /// The general brush's flow and spacing, even when Smudge is active.
+    pub(crate) fn general_brush_dynamics(&self) -> BrushDynamics {
+        if self.tool == Tool::Smudge
+            && let Some(general) = self.inactive_brush_dynamics
+        {
+            return general;
+        }
+
+        BrushDynamics::of(&self.brush)
+    }
+
     /// Defaults for the active brush's reset controls, following the profile it started with.
     pub fn brush_defaults(&self) -> BrushSettings {
         let mut brush = BrushSettings::default();

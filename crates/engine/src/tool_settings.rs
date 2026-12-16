@@ -39,10 +39,16 @@ impl Default for ToolSettings {
 impl ToolSettings {
     /// Seed a first-launch brush without changing the defaults used by saved data and headless sessions.
     pub fn initialize_first_launch(tool: &mut ToolState) {
-        let (active, inactive) = if tool.tool == Tool::Smudge {
-            (BrushDynamics::FIRST_LAUNCH_SMUDGE, BrushDynamics::FIRST_LAUNCH_GENERAL)
+        // Opening a window around a session with a pending path must keep its paint settings
+        let general = if tool.path.editing.is_some() || !tool.path.points.is_empty() {
+            tool.general_brush_dynamics()
         } else {
-            (BrushDynamics::FIRST_LAUNCH_GENERAL, BrushDynamics::FIRST_LAUNCH_SMUDGE)
+            BrushDynamics::FIRST_LAUNCH_GENERAL
+        };
+        let (active, inactive) = if tool.tool == Tool::Smudge {
+            (BrushDynamics::FIRST_LAUNCH_SMUDGE, general)
+        } else {
+            (general, BrushDynamics::FIRST_LAUNCH_SMUDGE)
         };
         active.apply(&mut tool.brush);
         tool.inactive_brush_dynamics = Some(inactive);
