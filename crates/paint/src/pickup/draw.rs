@@ -48,11 +48,11 @@ impl Draw {
         Some(Self { id, children, masked, height_mask: layer.height_mask, fixed, blends, sample: None, hidden, mask: 1.0, weight: 1.0 })
     }
 
-    pub fn prepare(&mut self, masks: &BTreeMap<LayerId, TileImage>, index: Option<u32>, x: u32, y: u32) {
+    pub fn prepare(&mut self, mask: Option<&TileImage>, index: Option<u32>, x: u32, y: u32) {
         self.mask = if index.is_some_and(|i| self.hidden.iter().any(|part| part.contains(&i))) {
             0.0
         } else {
-            masks.get(&self.id).map_or(1.0, |mask| from_u16(mask.get(x, y)[0]))
+            mask.map_or(1.0, |mask| from_u16(mask.get(x, y)[0]))
         };
     }
 

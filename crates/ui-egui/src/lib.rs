@@ -1060,8 +1060,8 @@ impl TextureCraftApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
 
-            // Keep the worker's result queued while installing it would change the Clone source
-            if self.session.composite_clone_set() == Some(set_index) {
+            // The stroke's history snapshot covers every set, including the finished bake's maps
+            if self.session.composite_clone_set().is_some() {
                 return;
             }
 

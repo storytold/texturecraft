@@ -510,12 +510,15 @@ fn composite_clone_ignores_empty_paint_rows_above_the_target() {
 fn composite_clone_replays_replace_independently_of_paint_coverage() {
     let mut s = clone_session(0.25);
     let paint = add(&mut s, "layer.add.paint", Value::Null);
-    add(&mut s, "layer.add.paint", Value::Null);
+    let upper = add(&mut s, "layer.add.paint", Value::Null);
     execute(&mut s, "layer.blend", &json!({"channel":"height","mode":"Replace","opacity":0.5})).unwrap();
-    execute(&mut s, "tool.brush", &json!({"opacity":0.5})).unwrap();
-    s.tool.values.insert(Channel::Height, [0.75; 3]);
-    execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5],[0.75,0.5]]})).unwrap();
-    execute(&mut s, "tool.brush", &json!({"opacity":1.0})).unwrap();
+
+    // Half-covered paint stores its Height premultiplied by coverage
+    let image = s.doc.pixels.layer_mut(upper, Channel::Height, (128, 128));
+    for x in [32, 96] {
+        image.set(x, 64, &[texturecraft_engine::texel::to_u16_signed(0.75 * 0.5), texturecraft_engine::texel::to_u16(0.5)]);
+    }
+    s.caches[0].invalidate_all();
 
     execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
     paint_and_prepare_clone(&mut s, 0.25);
@@ -524,12 +527,27 @@ fn composite_clone_replays_replace_independently_of_paint_coverage() {
 
 #[test]
 fn composite_clone_replays_each_instanced_fill_at_its_own_scale() {
+    replay_instanced_pattern(false);
+}
+
+#[test]
+fn composite_clone_replays_each_instanced_mask_at_its_own_scale() {
+    replay_instanced_pattern(true);
+}
+
+fn replay_instanced_pattern(mask: bool) {
     let mut s = clone_session(0.0);
     let bottom = s.selected_layer().unwrap();
     let folder = add(&mut s, "layer.add.group", Value::Null);
-    add(&mut s, "layer.add.fill", json!({"height":0.1}));
-    execute(&mut s, "layer.fill.set", &json!({"channel":"height","procedural":"Clouds","seed":7,"low":[0.1,0.1,0.1],"high":[0.3,0.3,0.3]})).unwrap();
+    if !mask {
+        add(&mut s, "layer.add.fill", json!({"height":0.1}));
+        execute(&mut s, "layer.fill.set", &json!({"channel":"height","procedural":"Clouds","seed":7,"low":[0.1,0.1,0.1],"high":[0.3,0.3,0.3]})).unwrap();
+    }
     let paint = add(&mut s, "layer.add.paint", Value::Null);
+    if mask {
+        let effect = execute(&mut s, "effect.add.fill", &json!({"target":"mask"})).unwrap();
+        execute(&mut s, "layer.fill.set", &json!({"effect":effect["effect"],"procedural":"Clouds","seed":7,"scale":8.0})).unwrap();
+    }
 
     execute(&mut s, "layer.select", &json!({"layer":bottom.0})).unwrap();
     let scaled = add(&mut s, "layer.add.group", Value::Null);
@@ -706,6 +724,7 @@ fn saved_normal_blending_and_channel_switches_survive_reopening() {
     execute(&mut s, "layer.blend", &json!({"channel":"height","enabled":true,"mode":"Normal","opacity":0.4})).unwrap();
     execute(&mut s, "layer.fill.set", &json!({"channel":"height","value":0.2})).unwrap();
     assert_eq!(mode(&s, fill, Channel::Height), Some(BlendMode::Normal));
+    assert_eq!(s.doc.project.layers[&fill].blend(Channel::Height).unwrap().opacity, 0.4);
     let reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
     assert_eq!(reopened.doc.project.layers[&fill].channels, s.doc.project.layers[&fill].channels);
 }

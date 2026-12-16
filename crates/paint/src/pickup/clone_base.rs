@@ -28,7 +28,7 @@ pub(super) struct CloneBase {
     pub(super) height_adjusted: bool,
     height: f32,
     draws: Vec<Draw>,
-    masks: BTreeMap<LayerId, TileImage>,
+    masks: BTreeMap<usize, TileImage>,
     loaded: BTreeSet<(u32, u32)>,
     tile_limit: usize,
     output: Tiles<f32>,
@@ -72,8 +72,8 @@ impl CloneBase {
 
         let (width, height) = (pickup.gbuf.width, pickup.gbuf.height);
         let mut masks = BTreeMap::new();
-        for draw in draws.iter().filter(|draw| draw.masked) {
-            masks.entry(draw.id).or_insert_with(|| TileImage::new(width, height, 1));
+        for (index, _) in draws.iter().enumerate().filter(|(_, draw)| draw.masked) {
+            masks.insert(index, TileImage::new(width, height, 1));
         }
 
         // A single unmasked draw over neutral defaults can still take the GPU path
@@ -203,17 +203,12 @@ impl CloneBase {
 
             if let Some(project) = &self.mask_project {
                 inputs.project = project;
-                if !self.fixed.is_empty() {
-                    let rows: Vec<_> = self.draws.iter().map(|draw| (draw.id, draw.children, draw.fixed)).collect();
-                    texturecraft_compose::eval::flatten_visible_layers(&inputs, &rows, &missing, |index, tiles| {
-                        if let Some(content) = self.fixed.get_mut(&index) {
-                            store(content, tiles, &carried);
-                        }
-                    });
-                }
-            }
-            for (&id, image) in &mut self.masks {
-                texturecraft_compose::eval::mask_values_into(&inputs, id, &missing, image);
+                let rows: Vec<_> = self.draws.iter().map(|draw| (draw.id, draw.children, draw.fixed)).collect();
+                texturecraft_compose::eval::flatten_visible_layers(&inputs, &rows, &missing, &mut self.masks, |index, tiles| {
+                    if let Some(content) = self.fixed.get_mut(&index) {
+                        store(content, tiles, &carried);
+                    }
+                });
             }
         }
 
@@ -241,8 +236,8 @@ impl CloneBase {
     /// Cache geometry and mask lookups once for all channels and search candidates
     pub(super) fn prepare(&mut self, gbuf: &UvGBuffer, x: u32, y: u32) {
         let index = gbuf.tri.get((y * gbuf.width + x) as usize).map(|tri| tri.saturating_mul(3));
-        for draw in &mut self.draws {
-            draw.prepare(&self.masks, index, x, y);
+        for (row, draw) in self.draws.iter_mut().enumerate() {
+            draw.prepare(self.masks.get(&row), index, x, y);
         }
 
         if self.height_adjusted {
@@ -478,7 +473,7 @@ fn invert(goal: f32, signed: bool, knots: impl Iterator<Item = f32>, evaluate: i
     best.1
 }
 
-/// Invert the RNM matrix t * táµ€ - t.z * I before normalizing the recovered detail
+/// Invert the RNM matrix t * tᵀ - t.z * I before normalizing the recovered detail
 /// Opacity can leave the decoded base shorter than a unit normal
 fn detail(base: [f32; 3], result: [f32; 3]) -> [f32; 3] {
     let unpack = |packed| Vec3::from_array(packed) * 2.0 - Vec3::ONE;

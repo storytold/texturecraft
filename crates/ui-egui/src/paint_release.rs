@@ -611,23 +611,32 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_background_bake_waits_for_the_paint_result() {
-        check_finished_bake(false);
+        check_finished_bake(false, 0);
     }
 
     #[test]
     fn a_finished_background_bake_waits_for_composite_clone() {
-        check_finished_bake(true);
+        check_finished_bake(true, 0);
     }
 
-    fn check_finished_bake(clone_active: bool) {
+    #[test]
+    fn a_finished_background_bake_waits_for_composite_clone_on_another_set() {
+        check_finished_bake(true, 1);
+    }
+
+    fn check_finished_bake(clone_active: bool, set_index: usize) {
         use texturecraft_engine::bake::Progress;
         use texturecraft_engine::core::{BakeResolution, BakedMap};
 
-        let mut session =
-            texturecraft_engine::Session::new_project("Paint and bake", texturecraft_engine::geom::primitives::plane(1.0, 1), "builtin:plane", None, 128)
-                .unwrap();
-        session.doc.project.texture_sets[0].bake.common.resolution = BakeResolution::R16;
-        let task = session.bake_task_only(0, BakedMap::Normal).unwrap();
+        let mut mesh = texturecraft_engine::geom::primitives::plane(1.0, 1);
+        if set_index != 0 {
+            let mut other = mesh.clone();
+            other.materials[0] = "Second".into();
+            mesh.append(&other);
+        }
+        let mut session = texturecraft_engine::Session::new_project("Paint and bake", mesh, "builtin:plane", None, 128).unwrap();
+        session.doc.project.texture_sets[set_index].bake.common.resolution = BakeResolution::R16;
+        let task = session.bake_task_only(set_index, BakedMap::Normal).unwrap();
         let progress = std::sync::Arc::new(Progress::new());
         let output = task.run_streaming(&progress, &mut |_| {}).unwrap();
         let (send, receiver) = mpsc::channel();
@@ -640,7 +649,7 @@ pub(crate) mod tests {
         app.bake = Some(crate::BakeJob {
             queue: Vec::new(),
             current: Some(crate::RunningBake {
-                set_index: 0,
+                set_index,
                 progress,
                 receiver,
                 maps,
@@ -667,7 +676,7 @@ pub(crate) mod tests {
             app.run("tool.cloneSource", json!({"uv":[0.25,0.5]})).unwrap();
             app.session.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
             app.poll_bake(&ctx);
-            assert!(app.session.baked(0).is_none());
+            assert!(app.session.baked(set_index).is_none());
             assert!(app.bake.as_ref().is_some_and(|job| job.current.is_some()), "the result must stay queued");
             app.session.end_stroke().unwrap();
         }
@@ -677,13 +686,13 @@ pub(crate) mod tests {
 
         app.poll_bake(&ctx);
 
-        assert!(app.session.baked(0).is_none(), "baking created an undo step before paint was ready");
+        assert!(app.session.baked(set_index).is_none(), "baking created an undo step before paint was ready");
 
         drop(worker);
         app.poll_paint_release(&ctx);
         app.poll_bake(&ctx);
 
-        assert!(app.session.baked(0).is_some_and(|baked| baked.maps.contains_key(&BakedMap::Normal)));
+        assert!(app.session.baked(set_index).is_some_and(|baked| baked.maps.contains_key(&BakedMap::Normal)));
     }
 
     #[test]
