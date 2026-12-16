@@ -281,6 +281,31 @@ fn the_tiles_of_a_uv_tiled_set_are_read_through_one_udim_name() {
     }
 }
 
+#[test]
+fn a_tile_name_collision_never_binds_another_maps_pixels() {
+    let mut s = Session::new_project("t", primitives::udim_plane(), "builtin:udim_plane", None, 128).unwrap();
+    let dir = temp("partial-name-clash");
+    for (tile, name) in [(1001, "Sleeve"), (1002, "Body")] {
+        execute(&mut s, "textureSet.tile.details", &json!({"tile": tile, "name": name})).unwrap();
+    }
+
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(3);
+    preset.maps.rotate_right(1);
+    preset.maps[0].file = "$uvTileName".into();
+    preset.maps[1].file = "Body".into();
+    preset.maps[2].file = "metal".into();
+    let result = export(&mut s, &dir, json!({"preset": preset, "usdAsset": true}));
+
+    assert!(dir.join("Body.1001.png").is_file() && dir.join("Body.1002_2.png").is_file());
+    let saved = materials(&std::fs::read(dir.join("udim_plane.usd")).unwrap(), &s.mesh.materials);
+    let inputs = &saved[0].0;
+    assert!(!inputs.contains_key("diffuseColor") && !inputs.contains_key("roughness"), "{inputs:?}");
+    assert_eq!(inputs["metallic"].file, "metal.<UDIM>.png");
+    let warnings = result["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+    assert_eq!(warnings.filter(|text| text.contains("USD asset") && text.contains("<UDIM>")).count(), 2, "{result}");
+}
+
 /// A template with one map, the base colour, whose name does not tell texture sets apart
 fn shared_name_template() -> Value {
     let rgb: Vec<Value> = (0..3)

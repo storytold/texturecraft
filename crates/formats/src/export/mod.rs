@@ -566,8 +566,7 @@ pub struct PlannedFile {
     pub dither: bool,
     /// UDIM number of the tile written (None: the whole set).
     pub tile: Option<u32>,
-    /// For a tiled file, `name` with the tile number written as `<UDIM>` (what a material that
-    /// covers every tile refers to); None when the file isn't tiled.
+    /// The shared name with the tile number written as `<UDIM>`, only when it matches every tile of the map
     pub udim_name: Option<String>,
     pub warnings: Vec<String>,
     /// A PSD's output maps, top layer first (`map` is the first); empty for a file of one map
@@ -938,6 +937,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
         // A named tile can change more than the UDIM digits, so a shared <UDIM> pattern would point at missing files
         let uses_names = map.file.contains("$uvTileName") && set.tile_details.values().any(|details| !details.name.is_empty());
         let udim_template = (format != FileFormat::Psd && tiles[0].is_some() && !uses_names).then(|| expand_stem("UDIMTOKEN", "UDIMTOKEN"));
+        let map_start = out.len();
         for (tile_index, &tile) in tiles.iter().enumerate() {
             let tile_number = tile.unwrap_or(1001).to_string();
             let name = tile.and_then(|tile| set.tile_details.get(&tile)).map(|details| details.name.as_str()).filter(|name| !name.is_empty());
@@ -993,6 +993,14 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                     .then(|| format!("{template}{suffix}.{ext}").replace("UDIMTOKEN", "<UDIM>"))
             });
             out.push(PlannedFile { name, map: map_index, format, bit_depth, dither, tile, udim_name, warnings, layers: Vec::new() });
+        }
+
+        // A collision may have numbered just one tile, so the first tile's pattern could read another map
+        let files = &mut out[map_start..];
+        if files.windows(2).any(|pair| pair[0].udim_name != pair[1].udim_name) {
+            for file in files {
+                file.udim_name = None;
+            }
         }
     }
 
