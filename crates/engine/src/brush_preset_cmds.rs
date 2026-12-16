@@ -100,7 +100,21 @@ impl Session {
                     preset.brush = preset.brush.sanitized();
                     preset.file = Some(path.clone());
                     if preset.name.is_empty() || preset.name.chars().any(char::is_control) || library.taken(&preset.name, None) {
-                        warnings.push(format!("{}: the name \"{}\" is empty or taken", path.display(), preset.name));
+                        // An older build can reuse a wrapped export's embedded name. Keep the
+                        // usual file order and identify both files without changing either.
+                        if let Some(loaded) = library.find(&preset.name).and_then(|i| library.list.get(i))
+                            && loaded.brush.pressure_curve != preset.brush.pressure_curve
+                            && let Some(active) = loaded.file.as_ref().and_then(|file| file.file_name())
+                            && let Some(skipped) = path.file_name()
+                        {
+                            warnings.push(format!(
+                                "Skipped {skipped:?}. Brush {:?} from {active:?} has the same name but a different pressure curve. \
+                                 Back up both files, rename the loaded preset in TextureCraft and reload the library.",
+                                loaded.name
+                            ));
+                        } else {
+                            warnings.push(format!("{}: the name \"{}\" is empty or taken", path.display(), preset.name));
+                        }
                     } else {
                         library.list.push(preset);
                     }

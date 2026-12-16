@@ -805,6 +805,42 @@ fn brush_controls_curved_presets_survive_rename_and_skip_legacy_readers() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn brush_controls_recover_a_curved_export_shadowed_by_a_legacy_preset() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = folder.path();
+    let curved = library.join("Z-export.tcbrush");
+    let linear = library.join("Ink.tcbrush");
+    let mut source = session();
+    execute(&mut source, "tool.brush", &json!({"pressureCurve": "softEnds"})).unwrap();
+    execute(&mut source, "brush.preset.store", &json!({"name": "Ink"})).unwrap();
+    execute(&mut source, "brush.preset.export", &json!({"name": "Ink", "path": curved})).unwrap();
+    let exported = std::fs::read(&curved).unwrap();
+
+    // Earlier readers skip the wrapper and can store a second Ink without a curve.
+    let mut old = serde_json::to_value(texturecraft_engine::paint::BrushSettings::default()).unwrap();
+    old.as_object_mut().unwrap().remove("pressure_curve");
+    let legacy = serde_json::to_vec(&json!({"name": "Ink", "brush": old})).unwrap();
+    std::fs::write(&linear, &legacy).unwrap();
+
+    let mut current = session();
+    let warnings = current.load_brush_presets(library.to_owned());
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("Ink.tcbrush") && warnings[0].contains("Z-export.tcbrush"));
+    assert!(!warnings[0].contains(library.to_string_lossy().as_ref()));
+    assert_eq!(std::fs::read(&curved).unwrap(), exported);
+    assert_eq!(std::fs::read(&linear).unwrap(), legacy);
+    let apply = |s: &mut Session, name: &str| execute(s, "brush.preset.apply", &json!({"preset": name})).unwrap()["pressureCurve"].clone();
+    assert_eq!(apply(&mut current, "Ink"), "linear");
+
+    execute(&mut current, "brush.preset.rename", &json!({"name":"Ink", "to":"Straight ink"})).unwrap();
+    assert!(current.load_brush_presets(library.to_owned()).is_empty());
+    assert_eq!(apply(&mut current, "Ink"), "softEnds");
+    assert_eq!(apply(&mut current, "Straight ink"), "linear");
+    assert_eq!(std::fs::read(&curved).unwrap(), exported);
+}
+
 #[test]
 fn brush_controls_curves_scale_size_above_the_minimum() {
     use texturecraft_engine::paint::BrushSettings;

@@ -222,6 +222,16 @@ Newly written `.tcbrush` files with a nonlinear curve wrap the named or loose pr
 An older build can still drop a curve by renaming a preset saved without that wrapper or
 by writing directly to an existing path. To recover, close the app, keep any newer edits
 separately, and restore the original preset files before restarting the current build.
+
+A named export keeps its preset name even if the filename changes. An older build can
+reuse that name while it skips the wrapped file. The library loads files in filename
+order, so restoring the backup alone can leave a different curve active under that name.
+The warning identifies the loaded and skipped files. Back up both outside `brushes`.
+In the current build, use `brush.preset.rename` to give the loaded preset a unique name,
+then restart to load both. Alternatively, close the app and move the conflicting file
+out of `brushes` before restoring the backup. Check `pressureCurve` in the reply from
+`brush.preset.apply` to verify which curve you recovered.
+
 `brush.preset.apply` restores a user preset's full settings, including the curve.
 `brush.preset.load` imports the stroke while retaining the current size and pressure response.
 
