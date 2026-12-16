@@ -159,16 +159,50 @@ pub fn selected(s: &Session) -> Option<usize> {
     s.selected_camera.filter(|&index| index < s.doc.project.cameras.len())
 }
 
-/// Undo and redo can insert or remove a camera before the chosen one. Renames keep its slot.
+/// Keep working lens and frame edits across unrelated history steps. Each camera
+/// command inserts or removes at most one entry. Renames and pose edits keep the slot.
 pub(crate) fn follow_history(s: &mut Session, previous: &[Camera]) {
-    let Some(index) = s.selected_camera else { return };
-    let cameras = &s.doc.project.cameras;
-    if previous.len() != cameras.len() {
-        s.selected_camera = previous
-            .get(index)
-            .and_then(|camera| if cameras.get(index) == Some(camera) { Some(index) } else { cameras.iter().position(|entry| entry == camera) });
+    let cameras = &mut s.doc.project.cameras;
+    let (old_len, new_len) = (previous.len(), cameras.len());
+    let prefix = if old_len == new_len {
+        old_len
+    } else {
+        previous
+            .iter()
+            .zip(cameras.iter())
+            .take_while(|(a, b)| {
+                a.name == b.name
+                    && a.target == b.target
+                    && a.yaw == b.yaw
+                    && a.pitch == b.pitch
+                    && a.distance == b.distance
+                    && a.fov == b.fov
+                    && a.ortho == b.ortho
+                    && a.frame_aspect == b.frame_aspect
+                    && a.orientation == b.orientation
+            })
+            .count()
+    };
+    let slot = |i: usize| {
+        if i < prefix {
+            Some(i)
+        } else if new_len > old_len {
+            Some(i + (new_len - old_len))
+        } else {
+            i.checked_sub(old_len - new_len).filter(|&j| j >= prefix)
+        }
+    };
+    for (i, old) in previous.iter().enumerate() {
+        if let Some(camera) = slot(i).and_then(|j| cameras.get_mut(j)) {
+            camera.locked = old.locked;
+            camera.frame_opacity = old.frame_opacity;
+            if old.fov == camera.fov {
+                camera.edited_fov = old.edited_fov;
+            }
+        }
     }
-    s.camera.frame_aspect = selected(s).and_then(|i| cameras[i].aspect());
+    s.selected_camera = s.selected_camera.and_then(slot);
+    s.camera.frame_aspect = selected(s).and_then(|i| s.doc.project.cameras[i].aspect());
 }
 
 pub fn changed(s: &Session) -> bool {

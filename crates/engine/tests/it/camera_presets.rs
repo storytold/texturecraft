@@ -54,6 +54,26 @@ fn changes_belong_to_one_camera_and_the_lock_protects_its_lens_and_pose() {
 }
 
 #[test]
+fn undo_of_a_different_camera_keeps_the_working_lens_and_lock() {
+    let mut s = session();
+    execute(&mut s, "camera.add", &json!({"name": "A"})).unwrap();
+    execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    execute(&mut s, "camera.add", &json!({"name": "B"})).unwrap();
+    execute(&mut s, "camera.options", &json!({"fov": 30})).unwrap();
+    execute(&mut s, "camera.options", &json!({"locked": true, "frameOpacity": 0.25})).unwrap();
+    for (cmd, count) in [("edit.undo", 1), ("edit.redo", 2)] {
+        execute(&mut s, cmd, &json!({})).unwrap();
+        let list = execute(&mut s, "camera.list", &json!({})).unwrap();
+        assert_eq!(list["cameras"].as_array().unwrap().len(), count);
+        assert_eq!(list["selected"], 0);
+        let camera = &list["cameras"][0];
+        assert_eq!(camera["editedFov"], 30.0);
+        assert_eq!(camera["locked"], true);
+        assert_eq!(camera["frameOpacity"], 0.25);
+    }
+}
+
+#[test]
 fn two_imported_cameras_keep_distinct_frames_and_lenses_after_reopening() {
     let mut s = session();
     let dir = tempfile::tempdir().unwrap();

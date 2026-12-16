@@ -241,7 +241,8 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
             // Keep an in-progress name in egui memory until focus leaves the field
             let id = ui.scope_id().with(("camera_name", index));
             let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| name.clone());
-            let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width() - 26.0));
+            let width = (ui.available_width() - ui.spacing().item_spacing.x - 20.0).max(0.0);
+            let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(width));
             if icon_button(ui, ic::TRASH, tr("Delete this camera"), false, 20.0).clicked() && remove_index.is_none() {
                 remove_index = Some(index);
             }
