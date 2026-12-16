@@ -186,9 +186,9 @@ impl UiStateStore {
             self.palette_base.clone_from(&latest);
             latest.extend_from_slice(added);
             *local = latest;
-        } else if current.is_none() {
+        } else {
             self.warn_swatches_changed();
-            return Some(latest);
+            return Some(if current.is_none() { latest } else { Vec::new() });
         }
 
         None
@@ -204,8 +204,18 @@ impl UiStateStore {
             return;
         }
 
-        let protected = if self.swatches_unreadable { None } else { self.merge_additions(&mut ui.shared_swatches, storage, live) };
-        let palette_saved = protected.is_none() && !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage, limit);
+        let mut protected = if self.swatches_unreadable { None } else { self.merge_additions(&mut ui.shared_swatches, storage, live) };
+        let palette_saved = if protected.is_some() || self.swatches_unreadable {
+            false
+        } else {
+            self.save_swatches(&ui.shared_swatches, storage, limit).unwrap_or_else(|()| {
+                // A competing first writer may still publish its palette before the next retry
+                if self.saved_swatches.is_none() {
+                    protected = Some(self.palette_base.clone());
+                }
+                false
+            })
+        };
         let embedded = !palette_saved && self.saved_swatches.is_none();
         let update_base = embedded && protected.is_none();
 
@@ -263,43 +273,48 @@ impl UiStateStore {
         }
     }
 
-    fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage, limit: u64) -> bool {
+    /// An ordinary write failure permits an embedded fallback. A competing writer must keep the original merge base.
+    fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage, limit: u64) -> Result<bool, ()> {
         if colors.is_empty() && self.saved_swatches.is_none() && self.palette_base.is_empty() {
-            return true;
+            return Ok(true);
         }
         if self.saved_swatches.is_some() && self.palette_base == colors {
-            return true;
+            return Ok(true);
         }
 
         let Ok(json) = serde_json::to_string(colors) else {
             self.warn_swatches(crate::i18n::tr("Shared swatches could not be encoded. The saved palette was not replaced."));
-            return false;
+            return Ok(false);
         };
 
         // The separate file must still pass the reader's size and JSON checks
         if json.len() as u64 > limit || colors.iter().flatten().any(|v| !v.is_finite()) {
             self.warn_swatches(crate::i18n::tr("Shared swatches exceed the 16 MiB limit or contain invalid colours. The saved palette was not replaced."));
-            return false;
+            return Ok(false);
         }
 
         let next = fingerprint(json.as_bytes());
         if self.saved_swatches == Some(next) {
-            return true;
+            return Ok(true);
         }
 
         // Lock a stable sibling because atomic replacement changes the palette file itself
         #[cfg(not(target_arch = "wasm32"))]
         let _lock = match self.file.as_deref().map(lock_swatches).transpose() {
             Ok(lock) => lock,
-            Err(_) => {
+            Err(std::fs::TryLockError::WouldBlock) => {
+                self.warn_swatches(crate::i18n::tr("Another window is saving shared swatches. Saving will be retried."));
+                return Err(());
+            }
+            Err(std::fs::TryLockError::Error(_)) => {
                 self.warn_swatches(crate::i18n::tr("Shared swatches could not be locked. Check write access. Saving will be retried."));
-                return false;
+                return Ok(false);
             }
         };
         let current = self.read_swatches(Some(storage)).map(|bytes| bytes.map(|bytes| fingerprint(&bytes)));
         if !current.is_ok_and(|fingerprint| fingerprint == self.saved_swatches) {
             self.warn_swatches_changed();
-            return false;
+            return Err(());
         }
 
         let saved = match &self.file {
@@ -313,7 +328,7 @@ impl UiStateStore {
         } else {
             self.warn_swatches(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. The palette will be retried."));
         }
-        saved
+        Ok(saved)
     }
 
     /// A new storage warning for the app to show once, until saving succeeds again
@@ -456,13 +471,19 @@ fn unreadable_name(stem: &str, n: u32, extension: &str) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn lock_swatches(file: &Path) -> std::io::Result<std::fs::File> {
+fn lock_swatches(file: &Path) -> Result<std::fs::File, std::fs::TryLockError> {
     if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
+        std::fs::create_dir_all(folder).map_err(std::fs::TryLockError::Error)?;
     }
 
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(file.with_extension("swatches.lock"))?;
-    lock.try_lock().map_err(std::io::Error::from)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(file.with_extension("swatches.lock"))
+        .map_err(std::fs::TryLockError::Error)?;
+    lock.try_lock()?;
     Ok(lock)
 }
 
@@ -824,6 +845,66 @@ pub(crate) mod tests {
             assert_eq!(backup, Some(original), "{file:?}");
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_busy_desktop_palette_retries_its_first_addition_against_the_winning_write() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("ui.json");
+        let mut storage = MemoryStorage::default();
+        let mut store = UiStateStore::new(Some(file.clone()));
+        let mut ui = store.load(None).unwrap_or_default();
+        ui.shared_swatches.push([0.6; 3]);
+
+        let competing_writer = lock_swatches(&file).unwrap();
+        store.save_live(&mut ui, &mut storage);
+        assert!(store.take_warning().is_some());
+        std::fs::write(file.with_extension("swatches.json"), "[[0.3,0.3,0.3]]").unwrap();
+        drop(competing_writer);
+        store.save_live(&mut ui, &mut storage);
+
+        assert_eq!(ui.shared_swatches, [[0.3; 3], [0.6; 3]]);
+        assert_eq!(UiStateStore::new(Some(file)).load(None).unwrap().shared_swatches, ui.shared_swatches);
+        assert!(store.take_warning().is_none());
+    }
+
+    #[test]
+    fn desktop_keeps_unsaved_edits_after_a_conflicting_first_migration() {
+        let folder = tempfile::tempdir().unwrap();
+        conflicting_first_migration(Some(folder.path().join("ui.json")));
+    }
+
+    #[test]
+    fn browser_keeps_unsaved_edits_after_a_conflicting_first_migration() {
+        conflicting_first_migration(None);
+    }
+
+    fn conflicting_first_migration(file: Option<PathBuf>) {
+        let mut storage = MemoryStorage::default();
+        let original = UiState { shared_swatches: vec![[0.1; 3]], ..UiState::default() };
+        let json = serde_json::to_string(&original).unwrap();
+        if let Some(path) = &file {
+            std::fs::write(path, json).unwrap();
+        } else {
+            storage.values.insert(STORAGE_KEY.into(), json);
+        }
+        let mut first = UiStateStore::new(file.clone());
+        let mut second = UiStateStore::new(file.clone());
+        let mut a = first.load(Some(&storage)).unwrap();
+        let mut b = second.load(Some(&storage)).unwrap();
+
+        a.shared_swatches = vec![[0.3; 3]];
+        b.shared_swatches.push([0.6; 3]);
+        first.save_live(&mut a, &mut storage);
+        second.save_live(&mut b, &mut storage);
+        assert!(second.take_warning().is_some());
+        b.hide_ui = !a.hide_ui;
+        second.save_live(&mut b, &mut storage);
+
+        let restored = UiStateStore::new(file).load(Some(&storage)).unwrap();
+        assert_eq!(restored.shared_swatches, a.shared_swatches);
+        assert_eq!(restored.hide_ui, b.hide_ui);
+        assert_eq!(b.shared_swatches, [[0.1; 3], [0.6; 3]]);
     }
 
     #[test]

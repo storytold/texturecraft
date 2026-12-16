@@ -956,8 +956,9 @@ The Shared swatches row belongs to this installation. The app keeps a separate p
 builds can save their own UI settings without removing these colours. Include the palette
 when moving or backing up the profile. Each file has its own 16 MiB limit. Once the
 separate palette exists, preferences can still be saved if a palette edit fails.
-If the first palette write fails, the app keeps the colours in settings until it can
-retry. If that combined copy is too large, the previous settings stay intact.
+If the first palette write fails for lack of space or access, the app keeps the colours
+in settings until it can retry. If that combined copy is too large, the previous settings
+stay intact. While another window holds the palette lock, edits stay in memory pending a retry.
 Saving combines additions made in two desktop windows or browser tabs since they last
 shared a palette. If removals conflict, a stale save leaves the saved palette alone and
 warns you to copy your unsaved colours before restarting. Desktop writers lock
