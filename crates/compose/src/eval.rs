@@ -5771,13 +5771,40 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
     let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
     let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
 
+    Some(flatten_prepared(&visible_inputs, id, tiles, &channels, &planned_channels, &fields))
+}
+
+/// Flatten visible non-folder rows with one set of generator and neighbourhood fields.
+/// Deliver one row at a time so callers can retain just the channels they need.
+pub fn flatten_visible_layers(inputs: &Inputs, ids: impl Iterator<Item = LayerId>, tiles: &[(u32, u32)], mut receive: impl FnMut(LayerId, Vec<FlatTile>)) {
+    let Ok(set) = inputs.project.texture_set(inputs.ts) else { return };
+    let channels = set.channel_list();
+    let projectors = ProjectorDepthCache::default();
+    let mut visible_inputs = EvaluationInputs::new(inputs, &projectors);
+    prepare_generators(&mut visible_inputs, None);
+    let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
+    let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
+
+    for id in ids {
+        receive(id, flatten_prepared(&visible_inputs, id, tiles, &channels, &planned_channels, &fields));
+    }
+}
+
+fn flatten_prepared(
+    visible_inputs: &EvaluationInputs,
+    id: LayerId,
+    tiles: &[(u32, u32)],
+    channels: &[Channel],
+    planned_channels: &[Channel],
+    fields: &Fields,
+) -> Vec<FlatTile> {
     let out: Vec<Vec<FlatTile>> = tiles
         .par_iter()
         .map(|&(tx, ty)| {
-            let nodes = plan(&visible_inputs, &[id], &channels, tx, ty, 0, Some(&fields));
+            let nodes = plan(visible_inputs, &[id], channels, tx, ty, 0, Some(fields));
             let Some(n) = nodes.first() else { return Vec::new() };
 
-            let full = below_plan(&visible_inputs, (id, 0), &planned_channels, (tx, ty), Some(&fields), n.lights);
+            let full = below_plan(visible_inputs, (id, 0), planned_channels, (tx, ty), Some(fields), n.lights);
             let mut buffers: Vec<(Channel, Vec<u16>, bool)> =
                 n.chans.iter().filter_map(|c| Channel::ALL.get(c.ch).map(|ch| (*ch, vec![0u16; TILE_AREA * (c.comps + 1)], false))).collect();
             for (ch, buffer, _) in &mut buffers {
@@ -5788,8 +5815,8 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
                 }
             }
 
-            for (x, y, o) in tile_texels(inputs.gbuf, tx, ty) {
-                let mut tex = Texel::new(&visible_inputs, x, y, o, 0.0);
+            for (x, y, o) in tile_texels(visible_inputs.gbuf, tx, ty) {
+                let mut tex = Texel::new(visible_inputs, x, y, o, 0.0);
                 if !full.is_empty() {
                     tex.anchors_below(&full, (id, 0));
                 }
@@ -5820,7 +5847,7 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
         })
         .collect();
 
-    Some(out.into_iter().flatten().collect())
+    out.into_iter().flatten().collect()
 }
 
 /// Whether texture set `texture_set_index` lights a visible layer with the viewport environment

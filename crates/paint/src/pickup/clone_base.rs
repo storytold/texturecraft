@@ -129,28 +129,31 @@ impl CloneBase {
             && let Some(mut inputs) = self.snapshot.inputs(gbuf)
         {
             texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
-            let store = |layer: LayerId, content: &mut Content, project: &Project, channels: &dyn Fn(Channel) -> bool| {
-                let input = texturecraft_compose::Inputs { project, block_scales: inputs.block_scales.clone(), ..inputs };
-                if let Some(tiles) = texturecraft_compose::eval::flatten_layer(&input, layer, &missing) {
-                    for (channel, (tx, ty), data) in tiles {
-                        if channels(channel) {
-                            let image = content.entry(channel).or_insert_with(|| TileImage::new(gbuf.width, gbuf.height, channel.components() + 1));
-                            image.set_tile(tx, ty, Some(std::sync::Arc::new(data)));
-                        }
+            let store = |content: &mut Content, tiles: Vec<texturecraft_compose::eval::FlatTile>, channels: &dyn Fn(Channel) -> bool| {
+                for (channel, (tx, ty), data) in tiles {
+                    if channels(channel) {
+                        let image = content.entry(channel).or_insert_with(|| TileImage::new(gbuf.width, gbuf.height, channel.components() + 1));
+                        image.set_tile(tx, ty, Some(std::sync::Arc::new(data)));
                     }
                 }
             };
+            let carried = |channel| self.modes.contains_key(&channel);
             if let Some(project) = &mut self.content_project {
+                let flatten = |project: &Project| {
+                    let input = texturecraft_compose::Inputs { project, block_scales: inputs.block_scales.clone(), ..inputs };
+                    texturecraft_compose::eval::flatten_layer(&input, self.source, &missing).unwrap_or_default()
+                };
+
                 // An unpainted Height channel still drives the mask after all content effects
                 let full_height = self.height_adjusted && !self.modes.contains_key(&Channel::Height);
                 if full_height {
-                    store(self.source, &mut self.content, project, &|channel| channel == Channel::Height);
+                    store(&mut self.content, flatten(project), &|channel| channel == Channel::Height);
                 }
                 if let Some(index) = self.effect_index
                     && let Some(layer) = project.layers.get_mut(&self.source)
                 {
                     let later = layer.content_effects.split_off(index);
-                    store(self.source, &mut self.content, project, &|channel| self.modes.contains_key(&channel));
+                    store(&mut self.content, flatten(project), &carried);
                     if let Some(layer) = project.layers.get_mut(&self.source) {
                         layer.content_effects.extend(later);
                     }
@@ -158,10 +161,15 @@ impl CloneBase {
             }
 
             if let Some(project) = &self.mask_project {
-                for (&id, content) in &mut self.fixed {
-                    store(id, content, project, &|channel| self.modes.contains_key(&channel));
-                }
                 inputs.project = project;
+                if !self.fixed.is_empty() {
+                    let ids: Vec<_> = self.fixed.keys().copied().collect();
+                    texturecraft_compose::eval::flatten_visible_layers(&inputs, ids.into_iter(), &missing, |id, tiles| {
+                        if let Some(content) = self.fixed.get_mut(&id) {
+                            store(content, tiles, &carried);
+                        }
+                    });
+                }
             }
             for (&id, image) in &mut self.masks {
                 texturecraft_compose::eval::mask_values_into(&inputs, id, &missing, image);
@@ -224,6 +232,29 @@ impl CloneBase {
         let weight = Draw::apply(draws, 0.0, height, &|a, draw| if draw.fixed { a } else { a + 1.0 }, &mix);
         if !variable_height && weight <= f32::EPSILON {
             return sample;
+        }
+
+        // A Tint or similar upper blend depends on the whole candidate color
+        if channel.components() == 3
+            && mode != BlendMode::NormalMapDetail
+            && draws.iter().any(|draw| draw.sample.is_some_and(|(blend, _)| blend.is_non_separable()))
+        {
+            return fit_color(sample, |paint| {
+                let content = match effect {
+                    Some(blend) if alpha > 0.0 => mix3(input, texturecraft_core::blend3(blend.mode, input, paint), opacity / coverage),
+                    _ => paint,
+                };
+                Draw::apply(
+                    draws,
+                    under,
+                    height,
+                    &|base, draw| {
+                        let (blend, value) = draw.sample.unwrap_or((mode, content));
+                        texturecraft_core::blend3(blend, base, value)
+                    },
+                    &mix3,
+                )
+            });
         }
 
         let signed = channel.kind() == ChannelKind::Signed;
@@ -329,6 +360,35 @@ impl CloneBase {
             .clamp(min, 1.0)
         })
     }
+}
+
+/// Search brightness and individual components together when an upper blend couples RGB
+fn fit_color(goal: [f32; 3], evaluate: impl Fn([f32; 3]) -> [f32; 3]) -> [f32; 3] {
+    const SEARCH_BITS: usize = 12;
+    let error = |paint: Vec3| Vec3::from_array(evaluate(paint.to_array())).distance_squared(Vec3::from_array(goal));
+    let mut best = Vec3::splat(0.5);
+    let mut residual = error(best);
+    let mut step = 0.5;
+    for _ in 0..SEARCH_BITS {
+        if residual < 1e-9 {
+            break;
+        }
+
+        for direction in [Vec3::ONE, Vec3::X, Vec3::Y, Vec3::Z] {
+            let origin = best;
+            for delta in [-step, step] {
+                let candidate = (origin + direction * delta).clamp(Vec3::ZERO, Vec3::ONE);
+                let next = error(candidate);
+                if next < residual {
+                    best = candidate;
+                    residual = next;
+                }
+            }
+        }
+        step *= 0.5;
+    }
+
+    best.to_array()
 }
 
 /// Signed products and height masks can reverse direction. Locate a crossing before refining it

@@ -982,7 +982,7 @@ impl Session {
 
             if changed
                 && let Some((ts, active, selected, target)) = clone_selection
-                && stack_key(&before, ts) != stack_key(&self.doc, ts)
+                && (stack_key(&before, ts) != stack_key(&self.doc, ts) || stack_resource_changed(&before, &self.doc, ts))
             {
                 self.active_set = active;
                 self.selected = selected;
@@ -1142,25 +1142,6 @@ impl Session {
         let added_resource_names: BTreeSet<&str> =
             self.doc.resources.keys().filter(|name| !previous_document.resources.contains_key(*name)).map(String::as_str).collect();
         let is_added = |name: &str| added_resource_names.contains(name);
-        let added_environment = self.doc.project.display.environment_resource().is_some_and(is_added);
-        let uses_added_resource = |texture_set_index: usize| {
-            use texturecraft_core::{EffectKind, Fill, Filter};
-
-            let uses_link = |fill: &Fill| fill.link.as_ref().is_some_and(|link| is_added(&link.package));
-            let uses_fill = |fill: &Fill| fill.sources.values().any(|source| source.images().into_iter().any(is_added)) || uses_link(fill);
-            let project = &self.doc.project;
-            !added_resource_names.is_empty()
-                && project.texture_sets.get(texture_set_index).is_some_and(|set| {
-                    project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| {
-                        matches!(&layer.kind, LayerKind::Fill(fill) if uses_fill(fill))
-                            || layer.mask.iter().flat_map(|mask| &mask.effects).chain(&layer.content_effects).any(|effect| {
-                                effect.images_read().any(is_added)
-                                    || matches!(&effect.kind, EffectKind::Material(fill) if uses_link(fill))
-                                    || (added_environment && matches!(effect.kind, EffectKind::Filter(Filter::EnvironmentLighting { .. })))
-                            })
-                    })
-                })
-        };
         for (texture_set_index, cache) in self.caches.iter_mut().enumerate() {
             // AO mixing changes the packed display tiles and the GPU program
             let ao_mixing = |document: &Document| document.project.texture_sets.get(texture_set_index).map(|set| set.ao_mixing);
@@ -1169,7 +1150,7 @@ impl Session {
                 cache.upload.extend(texturecraft_compose::all_tiles(cache.size.0, cache.size.1));
             }
 
-            if uses_added_resource(texture_set_index) {
+            if !added_resource_names.is_empty() && stack_uses_resource(&self.doc.project, texture_set_index, is_added) {
                 cache.invalidate_all();
                 continue;
             }
@@ -2101,6 +2082,36 @@ pub(crate) fn detect_uv_tiles(mesh: &Mesh, m: usize, mode: Option<bool>, log: &m
 fn stack_key(document: &Document, ts: usize) -> Option<StackKey> {
     let roots = &document.project.texture_sets.get(ts)?.stack;
     StackKey::new(&document.project, &document.pixels, document.baked.get(&ts).unwrap_or(&BakedMaps::default()), &Default::default(), ts, roots)
+}
+
+// A resource command updates the decoded image cache only after the edit succeeds
+fn stack_resource_changed(before: &Document, after: &Document, ts: usize) -> bool {
+    let changed = |name: &str| match (before.resources.get(name), after.resources.get(name)) {
+        (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
+        (previous, current) => previous.is_some() != current.is_some(),
+    };
+
+    let resources_changed = before.resources.len() != after.resources.len() || before.resources.keys().any(|name| changed(name));
+    resources_changed && stack_uses_resource(&before.project, ts, changed)
+}
+
+fn stack_uses_resource(project: &Project, ts: usize, matches: impl Fn(&str) -> bool + Copy) -> bool {
+    use texturecraft_core::{EffectKind, Fill, Filter};
+
+    let uses_link = |fill: &Fill| fill.link.as_ref().is_some_and(|link| matches(&link.package));
+    let uses_fill = |fill: &Fill| fill.sources.values().any(|source| source.images().into_iter().any(matches)) || uses_link(fill);
+    let environment = project.display.environment_resource().is_some_and(matches);
+
+    project.texture_sets.get(ts).is_some_and(|set| {
+        project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| {
+            matches!(&layer.kind, LayerKind::Fill(fill) if uses_fill(fill))
+                || layer.mask.iter().flat_map(|mask| &mask.effects).chain(&layer.content_effects).any(|effect| {
+                    effect.images_read().any(matches)
+                        || matches!(&effect.kind, EffectKind::Material(fill) if uses_link(fill))
+                        || (environment && matches!(effect.kind, EffectKind::Filter(Filter::EnvironmentLighting { .. })))
+                })
+        })
+    })
 }
 
 /// Whether the mesh can keep its packed UV coordinates after a texture set edit.

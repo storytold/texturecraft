@@ -445,6 +445,44 @@ fn composite_clone_counts_the_height_above_the_destination_once() {
 }
 
 #[test]
+fn composite_clone_accounts_for_the_tint_of_an_upper_fill() {
+    let mut s = clone_session(0.0);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+    add(&mut s, "layer.add.fill", json!({"color":[0.5,0.5,0.5]}));
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Tint"})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    s.tool.enabled = [Channel::BaseColor].into_iter().collect();
+    s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+
+    paint_and_prepare_clone(&mut s, 0.0);
+    assert_clone_sample(&mut s, Channel::BaseColor);
+}
+
+#[test]
+fn composite_clone_keeps_the_image_read_by_a_lower_fill() {
+    let mut s = clone_session(0.0);
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([196, 128, 128, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let used = s.import_resource_bytes("lower.png", png.clone()).unwrap();
+    let unused = s.import_resource_bytes("unused.png", png).unwrap();
+    add(&mut s, "layer.add.image", json!({"name":used,"channel":"baseColor"}));
+    add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+    s.tool.enabled = [Channel::BaseColor].into_iter().collect();
+    s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+    paint_and_prepare_clone(&mut s, 0.0);
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    execute(&mut s, "resource.remove", &json!({"name":unused})).unwrap();
+    assert!(execute(&mut s, "resource.remove", &json!({"name":used})).is_err());
+    assert!(s.doc.resources.contains_key(&used));
+    s.end_stroke().unwrap();
+
+    execute(&mut s, "resource.remove", &json!({"name":used})).unwrap();
+}
+
+#[test]
 fn composite_clone_finds_negative_height_between_the_mask_clamps() {
     let mut s = masked_clone(16.0);
     paint_and_prepare_clone(&mut s, -1.0 / 64.0);
