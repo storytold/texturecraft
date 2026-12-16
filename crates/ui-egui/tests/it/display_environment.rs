@@ -172,6 +172,25 @@ fn dropdown<'a>(h: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittes
 }
 
 #[test]
+fn dome_controls_follow_the_projection() {
+    let mut h = app();
+    assert!(h.query_by_label("Dome radius").is_none());
+    for (from, to) in [("Infinite sphere", "Finite sphere"), ("Finite sphere", "Sphere with flat ground")] {
+        dropdown(&h, from).scroll_to_me();
+        h.run_steps(SETTLE);
+        dropdown(&h, from).click();
+        h.run_steps(SETTLE);
+        h.get_by_label(to).click();
+        h.run_steps(SETTLE);
+        dropdown(&h, to);
+        let slider = |name| h.get_all_by_role(Role::Slider).any(|node| node.label().as_deref() == Some(name));
+        assert!(slider("Dome radius"));
+        assert_eq!(slider("Ground scale"), to == "Sphere with flat ground");
+    }
+    assert_eq!(serde_json::to_value(display(&h)).unwrap()["dome"], "Flat");
+}
+
+#[test]
 fn environment_alignment_offers_world_and_camera_and_applies() {
     let mut h = app();
     assert!(!dropdown(&h, "World").accesskit_node().is_disabled(), "the alignment works now");

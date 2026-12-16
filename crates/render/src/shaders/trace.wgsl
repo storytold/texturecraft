@@ -13,7 +13,8 @@ struct Params {
     forward: vec4<f32>, // xyz camera forward, w ray offset (eps)
     size: vec4<u32>,    // width, height, first sample index, samples this dispatch
     cfg: vec4<u32>,     // bounces, specular/glossiness, environment light sampling, texture sets
-    env: vec4<f32>,     // sin and cos of the environment rotation
+    env: vec4<f32>,     // sin and cos of the environment rotation, flat ground scale
+    dome: vec4<f32>,    // center and radius (zero for the infinite environment)
     sigma: vec4<f32>,   // subsurface extinction per color channel
     eye: vec4<f32>,     // camera position
     lens: vec4<f32>,    // focus depth along the view axis, lens radius (0: pinhole), transmission IOR, dielectric F0 scale
@@ -127,6 +128,33 @@ fn env_local(d: vec3<f32>) -> vec3<f32> {
     let a = mix(env_texel(xi, yi), env_texel(xi + 1, yi), t.x);
     let b = mix(env_texel(xi, yi + 1), env_texel(xi + 1, yi + 1), t.x);
     return mix(a, b, t.y);
+}
+
+// Primary misses only, matching Dome::direction
+fn dome_direction(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let radius = P.dome.w;
+    if (radius == 0.0) {
+        return dir;
+    }
+    let offset = origin - P.dome.xyz;
+    let closest = offset - dir * dot(offset, dir);
+    let half_chord_sq = radius * radius - dot(closest, closest);
+    if (half_chord_sq <= 0.0 || sqrt(half_chord_sq) <= dot(offset, dir)) {
+        return dir;
+    }
+    let point = closest + dir * sqrt(half_chord_sq);
+    if (P.env.z > 0.0 && point.y < 0.0) {
+        if (offset.y < 0.0 || dir.y >= 0.0) {
+            return dir;
+        }
+        let ground = offset.xz - dir.xz * (offset.y / dir.y);
+        let depth = radius - length(ground);
+        if (depth < 0.0) {
+            return dir;
+        }
+        return normalize(vec3<f32>(ground.x, -depth * P.env.z, ground.y));
+    }
+    return normalize(point);
 }
 
 fn env(d: vec3<f32>) -> vec3<f32> {
@@ -872,7 +900,7 @@ fn trace_main(@builtin(global_invocation_id) id: vec3<u32>) {
             alb += vec4<f32>(s.albedo, 1.0);
             nrm += vec4<f32>(s.normal, s.depth);
         } else {
-            bg += vec4<f32>(env(dir), 0.0);
+            bg += vec4<f32>(env(dome_direction(origin, dir)), 0.0);
         }
     }
     acc_hit[i] = hit;

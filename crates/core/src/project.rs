@@ -9,6 +9,7 @@ use crate::{
     LayerKind, Result, UvPaddingMode,
 };
 
+pub use crate::dome_type::DomeType;
 pub use crate::env_alignment::EnvAlignment;
 pub use crate::shadow_mode::ShadowMode;
 
@@ -447,6 +448,11 @@ pub struct DisplaySettings {
     pub shadows: bool,
     /// What the environment turns with.
     pub env_alignment: EnvAlignment,
+    pub dome: DomeType,
+    /// Radius in multiples of the mesh bounds' half diagonal
+    pub dome_radius: f32,
+    /// Magnification of the picture on the flat floor
+    pub dome_scale: f32,
     /// The shadow map's quality (shadows only).
     pub shadow_mode: ShadowMode,
     /// How dark the shadows are, 0..1 (1 = the key light is fully blocked).
@@ -585,6 +591,9 @@ impl Default for DisplaySettings {
             env_rotation: 0.0,
             shadows: false,
             env_alignment: EnvAlignment::World,
+            dome: DomeType::Infinite,
+            dome_radius: 5.0,
+            dome_scale: 1.0,
             shadow_mode: ShadowMode::Lightweight,
             shadow_opacity: 1.0,
             solo_unlit: true,

@@ -6,7 +6,7 @@ use serde_json::json;
 use texturecraft_engine::ViewMode;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::ToneMapping;
-use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
+use texturecraft_engine::core::project::{DisplaySettings, DomeType, EnvAlignment, ShadowMode};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -117,6 +117,22 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
                     ui.selectable_value(&mut display.env_alignment, alignment, tr(alignment.label()));
                 }
             });
+        });
+
+        sub_heading(ui, tr("Dome (Rendering mode)"));
+        indented(ui, |ui| {
+            combo(ui, tr("Dome type"), tr(display.dome.label()), |ui| {
+                for dome in DomeType::ALL {
+                    ui.selectable_value(&mut display.dome, dome, tr(dome.label()));
+                }
+            });
+            if display.dome != DomeType::Infinite {
+                ui.add(egui::Slider::new(&mut display.dome_radius, DomeType::RADIUS).logarithmic(true).text(tr("Dome radius")))
+                    .on_hover_text(tr("In mesh radii. Raise Environment Opacity to see the dome."));
+            }
+            if display.dome == DomeType::Flat {
+                ui.add(egui::Slider::new(&mut display.dome_scale, DomeType::SCALE).logarithmic(true).text(tr("Ground scale")));
+            }
         });
 
         sub_heading(ui, tr("Cast shadows"));
