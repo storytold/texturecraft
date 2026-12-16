@@ -1023,12 +1023,20 @@ Use `material.load` to keep the saved root mask as well.
 The workspace `material.load` method and MCP `material_load` tool are unscoped.
 The usual restrictions on host paths apply to `material.loadToPart`.
 
+**Shared UVs.** `material.applyToPart` and `material.loadToPart` use the same geometry
+mask as holding Ctrl while dropping a material in the 3D view.
+When two parts share a texel in one texture set,
+the mask checks just one triangle for that texel. If the triangle belongs to the
+chosen part, both parts can show the material there. If it belongs to the other part,
+the chosen part can have a gap. For independent coverage, give the parts non-overlapping
+UV islands or put them in separate texture sets.
+
 | Command | Params |
 |---|---|
 | `material.apply` | `{material, above?, inside?, below?, top?, index?}` adds a built-in material by ID or label. |
 | `material.load` | `{path, above?, inside?, below?, top?, index?}` loads a `.tcmat`, `.mcmat` or `.mcraft` file (cooked first). |
-| `material.applyToPart` | `{material, part}` adds a built-in material to one mesh part. |
-| `material.loadToPart` | `{path, part}` loads a material on one mesh part where host file paths are permitted. |
+| `material.applyToPart` | `{material, part}` adds a built-in material with a geometry mask for the named part. |
+| `material.loadToPart` | `{path, part}` loads a material with a geometry mask for the named part. Requires permission to read the host path. |
 | `material.link.set` | `{layer?, id, value, cook?: true}`: a number, `[..]`, a bool, `"#rrggbb"` or a typed `{"t", "v"}`; re-cooks unless `cook: false` |
 | `material.link.preset` | `{layer?, name, cook?: true}` |
 | `material.link.map` | `{layer?, channel, output}`: the channel reads another output of the material |
