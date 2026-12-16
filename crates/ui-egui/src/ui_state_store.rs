@@ -143,7 +143,7 @@ impl UiStateStore {
         if self.file.is_none() && !self.swatches_unreadable {
             self.merge_additions(&mut ui.shared_swatches, storage);
         }
-        self.save(ui, storage);
+        self.save_with_limit(ui, storage, MAX_FILE_BYTES);
     }
 
     fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage) {
@@ -164,18 +164,33 @@ impl UiStateStore {
 
     /// Save `ui` as JSON once an unreadable saved state is kept, and drop the RON copy of earlier builds
     pub fn save(&mut self, ui: &UiState, storage: &mut dyn eframe::Storage) {
+        self.save_with_limit(&mut ui.clone(), storage, MAX_FILE_BYTES);
+    }
+
+    fn save_with_limit(&mut self, ui: &mut UiState, storage: &mut dyn eframe::Storage, limit: u64) {
         if self.frozen {
             return;
         }
 
-        let json = match serde_json::to_string_pretty(ui) {
+        let palette_saved = !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage, limit);
+        let encoded = if !palette_saved && self.saved_swatches.is_none() {
+            // Until the first successful transfer, keep the only copy in settings
+            serde_json::to_string(ui)
+        } else {
+            // Keep the palette out of the settings budget without copying it on autosave
+            let colors = std::mem::take(&mut ui.shared_swatches);
+            let settings = serde_json::to_string_pretty(ui);
+            ui.shared_swatches = colors;
+            settings
+        };
+        let json = match encoded {
             Ok(json) => json,
             Err(error) => {
                 self.warn(&format!("Settings could not be encoded: {error}. The previous settings have been kept."));
                 return;
             }
         };
-        if json.len() as u64 > MAX_FILE_BYTES {
+        if json.len() as u64 > limit {
             self.warn("Settings were not saved because they exceed the 16 MiB limit. Reduce their size and try again. The previous settings have been kept.");
             return;
         }
@@ -196,8 +211,6 @@ impl UiStateStore {
             return;
         }
 
-        let palette_saved = !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage);
-
         let saved = match &self.file {
             Some(file) => write_file(file, json.as_bytes()),
             None => write_storage(storage, STORAGE_KEY, json),
@@ -213,7 +226,7 @@ impl UiStateStore {
         }
     }
 
-    fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage) -> bool {
+    fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage, limit: u64) -> bool {
         if colors.is_empty() && self.saved_swatches.is_none() && self.browser_base.is_empty() {
             return true;
         }
@@ -225,6 +238,13 @@ impl UiStateStore {
             self.warn_swatches(crate::i18n::tr("Shared swatches could not be encoded. The saved palette was not replaced."));
             return false;
         };
+
+        // The separate file must still pass the reader's size and JSON checks
+        if json.len() as u64 > limit || colors.iter().flatten().any(|v| !v.is_finite()) {
+            self.warn_swatches(crate::i18n::tr("Shared swatches exceed the 16 MiB limit or contain invalid colours. The saved palette was not replaced."));
+            return false;
+        }
+
         let next = fingerprint(json.as_bytes());
         if self.saved_swatches == Some(next) {
             return true;
@@ -743,6 +763,54 @@ pub(crate) mod tests {
             assert_eq!(backup, Some(original), "{file:?}");
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_compact_palette_and_the_settings_each_get_the_read_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("ui.json");
+        let mut storage = MemoryStorage::default();
+        let limit = serde_json::to_vec_pretty(&UiState::default()).unwrap().len() as u64;
+        let palette = vec![[0.1, 0.2, 0.3]; 128];
+        let colors = serde_json::to_vec(&palette).unwrap();
+        assert!(colors.len() as u64 <= limit);
+        std::fs::write(file.with_extension("swatches.json"), colors).unwrap();
+        let mut store = UiStateStore::new(Some(file.clone()));
+        let mut ui = store.load(None).unwrap();
+        assert_eq!(ui.shared_swatches, palette);
+        ui.shared_swatches.pop();
+        ui.hide_ui = true;
+        assert!(serde_json::to_vec_pretty(&ui).unwrap().len() as u64 > limit);
+
+        store.save_with_limit(&mut ui, &mut storage, limit);
+
+        assert!(store.take_warning().is_none());
+        let restored = UiStateStore::new(Some(file)).load(None).unwrap();
+        assert_eq!(restored.shared_swatches, ui.shared_swatches);
+        assert!(restored.hide_ui);
+    }
+
+    #[test]
+    fn a_refused_first_palette_write_preserves_the_last_readable_embedded_copy() {
+        let mut storage = MemoryStorage::default();
+        let ui = UiState { shared_swatches: vec![[0.3; 3]], ..UiState::default() };
+        let original = serde_json::to_string(&ui).unwrap();
+        let limit = original.len() as u64;
+        storage.values.insert(STORAGE_KEY.into(), original.clone());
+        storage.rejected_key = Some(SWATCHES_KEY);
+        let mut store = UiStateStore::default();
+        let mut ui = store.load(Some(&storage)).unwrap();
+        ui.shared_swatches.push([0.6; 3]);
+
+        store.save_with_limit(&mut ui, &mut storage, limit);
+        assert_eq!(storage.values[STORAGE_KEY], original);
+        assert!(!storage.values.contains_key(SWATCHES_KEY));
+        assert!(store.take_warning().is_some());
+
+        storage.rejected_key = None;
+        store.save_live(&mut ui, &mut storage);
+        assert!(store.take_warning().is_none());
+        assert_eq!(UiStateStore::default().load(Some(&storage)).unwrap().shared_swatches, ui.shared_swatches);
     }
 
     #[test]

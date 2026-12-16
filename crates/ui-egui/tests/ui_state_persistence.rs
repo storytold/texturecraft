@@ -70,6 +70,37 @@ fn shared_swatches_survive_an_older_build_saving_the_ui_again() {
 }
 
 #[test]
+fn shared_swatches_do_not_grow_the_settings_payload_after_migration() {
+    use texturecraft_ui_egui::state::UiState;
+    use texturecraft_ui_egui::ui_state_store::UiStateStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    for file in [None, Some(dir.path().join("ui.json"))] {
+        let mut storage = MemoryStorage::default();
+        let ui = UiState { shared_swatches: vec![[0.1, 0.2, 0.3]], ..UiState::default() };
+        let embedded = serde_json::to_string(&ui).unwrap();
+        if let Some(path) = &file {
+            std::fs::write(path, embedded).unwrap();
+        } else {
+            storage.values.insert("ui.json".into(), embedded);
+        }
+
+        let mut store = UiStateStore::new(file.clone());
+        let mut loaded = store.load(Some(&storage)).unwrap();
+        assert_eq!(loaded.shared_swatches, ui.shared_swatches);
+        loaded.shared_swatches.extend([[0.5; 3]; 128]);
+        loaded.hide_ui = !ui.hide_ui;
+        store.save(&loaded, &mut storage);
+
+        let settings = file.as_ref().map_or_else(|| storage.values["ui.json"].clone(), |path| std::fs::read_to_string(path).unwrap());
+        assert!(serde_json::from_str::<UiState>(&settings).unwrap().shared_swatches.is_empty());
+        let restored = UiStateStore::new(file).load(Some(&storage)).unwrap();
+        assert_eq!(restored.shared_swatches, loaded.shared_swatches);
+        assert_eq!(restored.hide_ui, loaded.hide_ui);
+    }
+}
+
+#[test]
 fn shared_swatches_alone_do_not_override_startup_preferences() {
     use texturecraft_ui_egui::ui_state_store::{UiStateStore, read};
 

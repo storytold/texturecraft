@@ -954,8 +954,11 @@ ordinary colour edit (`layer.fill.set {color}`).
 The Shared swatches row belongs to this installation. The app keeps a separate palette in
 `ui.swatches.json` beside its desktop settings or under that key in browser storage. Older
 builds can save their own UI settings without removing these colours. Include the palette
-when moving or backing up the profile. Other preferences can still be saved
-if the palette cannot be read or written. In the browser, saving combines additions made in two tabs since
+when moving or backing up the profile. Each file has its own 16 MiB limit. Once the
+separate palette exists, preferences can still be saved if a palette edit fails.
+If the first palette write fails, the app keeps the colours in settings until it can
+retry. If that combined copy is too large, the previous settings stay intact.
+In the browser, saving combines additions made in two tabs since
 they last shared a palette. If either tab removed colours, a stale save leaves the saved
 palette alone and warns you to copy your unsaved colours before reloading. Browser storage
 has no atomic compare-and-set, so avoid saving in both tabs at exactly the same time.
