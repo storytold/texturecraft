@@ -1,5 +1,5 @@
-//! Renaming an effect row and mask anchor points, driven through the interface: the row's Rename action, Undo and Redo,
-//! Save and Open, and the Add effect menu and Source picker that link a fill on a higher layer to an anchor in a mask.
+//! Renaming effect rows and reading mask anchors through the interface, including missing-source warnings,
+//! Undo and Redo, and Save and Open.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, EffectKind, LayerId, Source};
 use texturecraft_engine::geom::primitives;
-use texturecraft_engine::{Session, StackTarget};
+use texturecraft_engine::{Session, StackTarget, execute};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::file_dialogs::Answer;
 
@@ -334,5 +334,83 @@ fn a_fill_on_a_higher_layer_reads_a_mask_anchor_added_in_the_interface() {
     assert_eq!(read.0, anchor, "the reopened fill still reads that anchor");
     assert!(close(base_color(&mut h.state_mut().session), [expected; 3]), "{:?}", base_color(&mut h.state_mut().session));
 
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn deleted_anchor_warns_on_each_reader_row_until_restored() {
+    let mut session = sphere_session();
+    let provider = low_layer(&mut session);
+    let anchor = id(&execute(&mut session, "effect.add.anchor", &json!({"layer": provider, "target": "mask"})).unwrap(), "effect");
+    let fill_layer = |session: &mut Session, name: &str| id(&execute(session, "layer.add.fill", &json!({"name": name})).unwrap(), "layer");
+
+    let fill = fill_layer(&mut session, "Fill reader");
+    execute(&mut session, "layer.fill.set", &json!({"layer": fill, "channel": "roughness", "anchor": anchor})).unwrap();
+    let content = fill_layer(&mut session, "Content effect reader");
+    let effect = id(&execute(&mut session, "effect.add.fill", &json!({"layer": content, "target": "content"})).unwrap(), "effect");
+    execute(&mut session, "layer.fill.set", &json!({"effect": effect, "channel": "roughness", "anchor": anchor})).unwrap();
+    let mask = fill_layer(&mut session, "Mask fill reader");
+    execute(&mut session, "effect.add.fill", &json!({"layer": mask, "target": "mask", "anchor": anchor})).unwrap();
+    let generator = fill_layer(&mut session, "Generator reader");
+    execute(&mut session, "effect.add.generator", &json!({"layer": generator, "generator": "curvature", "microAnchor": anchor})).unwrap();
+    let filter = fill_layer(&mut session, "Filter input reader");
+    let effect = id(&execute(&mut session, "effect.add.filter", &json!({"layer": filter, "target": "content", "filter": "bevelSmooth"})).unwrap(), "effect");
+    execute(&mut session, "layer.fill.set", &json!({"effect": effect, "input": "distanceMap", "anchor": anchor})).unwrap();
+
+    let inherited = id(&execute(&mut session, "layer.instance", &json!({"layer": mask})).unwrap(), "layer");
+    execute(&mut session, "layer.rename", &json!({"layer": inherited, "name": "Inherited mask reader"})).unwrap();
+    let overridden = id(&execute(&mut session, "layer.instance", &json!({"layer": mask})).unwrap(), "layer");
+    execute(&mut session, "layer.rename", &json!({"layer": overridden, "name": "Own mask"})).unwrap();
+    execute(&mut session, "mask.add.white", &json!({"layer": overridden})).unwrap();
+
+    let readers = ["Fill reader", "Content effect reader", "Mask fill reader", "Generator reader", "Filter input reader", "Inherited mask reader"];
+    let check_rows = |h: &Harness<'_, TextureCraftApp>, expected: Option<&str>| {
+        for name in readers {
+            let row = h.get_by_role_and_label(Role::ListItem, name);
+            assert_eq!(row.accesskit_node().description().as_deref(), expected, "{name}");
+            if expected.is_some() {
+                let status = h.get_by_label(&format!("Missing anchor point in {name}"));
+                assert_eq!(status.accesskit_node().live(), egui::accesskit::Live::Polite);
+                assert!(row.rect().contains_rect(status.rect()), "the warning is on the reader row");
+            }
+        }
+        assert_eq!(h.get_by_role_and_label(Role::ListItem, "Own mask").accesskit_node().description(), None);
+        assert_eq!(h.get_by_role_and_label(Role::ListItem, "Low").accesskit_node().description(), None);
+    };
+    let mut h = harness_for(session);
+    let warning = Some("An anchor point used by this layer is missing.");
+    check_rows(&h, None);
+
+    h.state_mut().run("mask.toggle", json!({"layer": provider, "enabled": false})).unwrap();
+    h.run_steps(3);
+    check_rows(&h, None);
+    h.state_mut().run("mask.toggle", json!({"layer": provider, "enabled": true})).unwrap();
+    h.state_mut().run("layer.move", json!({"layer": provider, "above": overridden})).unwrap();
+    h.run_steps(3);
+    check_rows(&h, None);
+
+    let history = h.state().session.history_labels().len();
+    h.state_mut().run("effect.remove", json!({"effect": anchor})).unwrap();
+    h.run_steps(3);
+    check_rows(&h, warning);
+    assert_eq!(h.state().session.history_labels().len(), history + 1);
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+    check_rows(&h, None);
+    assert_eq!(h.state().session.history_labels().len(), history);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    h.run_steps(3);
+    check_rows(&h, warning);
+
+    let file = temp_file("deleted-anchor");
+    save_to(&mut h, &file);
+    h.state_mut().run("edit.undo", Value::Null).unwrap();
+    h.state_mut().session.modified = false;
+    h.run_steps(3);
+    check_rows(&h, None);
+    reopen(&mut h, &file);
+    check_rows(&h, warning);
+    assert_eq!(reader_source(&h, mask).anchor(), Some(LayerId(anchor)), "the missing reference stays available for repair");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }

@@ -1,6 +1,8 @@
 //! Panel bodies of the right column: Texture Sets, Layers, Texture Set Settings, Properties
 //! (hosted as dock tabs by `docking`).
 
+use std::collections::BTreeSet;
+
 use egui::{Color32, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::{Value, json};
@@ -73,10 +75,11 @@ pub(crate) fn layers(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.layer_panel.expanded_effects = None;
     }
 
+    let anchors = project_anchor_ids(&app.session.doc.project);
     egui::ScrollArea::vertical().id_salt("layers_scroll").auto_shrink([false, false]).show(ui, |ui| {
         let mut count = 0;
         for id in stack {
-            layer_tree(app, ui, id, 0, None, &mut count);
+            layer_tree(app, ui, id, 0, None, &mut count, &anchors);
         }
 
         // Empty space keeps the selection and drops below the rows
@@ -208,6 +211,8 @@ const ROW_CONTROL_HEIGHT: f32 = 17.0;
 const ROW_CONTROL_ROUNDING: f32 = 2.0;
 /// Gap between the controls at the right of a stack row, and between them and the row's edge.
 const ROW_CONTROL_GAP: f32 = 4.0;
+/// Width of the status strip at the right edge of a row with a missing anchor
+const MISSING_ANCHOR_WIDTH: f32 = 18.0;
 /// Space before an effect row's eye and after its name.
 const ROW_LEFT_PADDING: f32 = 7.0;
 const ROW_RIGHT_PADDING: f32 = 6.0;
@@ -333,14 +338,42 @@ fn mask_effects(project: &Project, layer: LayerId) -> &[Effect] {
     project.layers.get(&project.mask_owner(layer)).and_then(|owner| owner.mask.as_ref()).map_or(&[], |mask| mask.effects.as_slice())
 }
 
-fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize, folder_tag: Option<Color32>, count: &mut usize) {
+/// Index all providers, including hidden and disabled anchors, without applying stack order
+fn project_anchor_ids(project: &Project) -> BTreeSet<LayerId> {
+    project
+        .layers
+        .values()
+        .flat_map(|layer| layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| mask.effects.iter())))
+        .filter(|effect| matches!(effect.kind, EffectKind::Anchor))
+        .map(|effect| effect.id)
+        .collect()
+}
+
+/// Check the stored sources of the content and mask that this row draws
+fn has_missing_anchor(project: &Project, layer: LayerId, anchors: &BTreeSet<LayerId>) -> bool {
+    let content = project.content_layer(layer);
+    let missing = |anchor| !anchors.contains(&anchor);
+    if let Some(LayerKind::Fill(fill)) = content.map(|layer| &layer.kind)
+        && fill.sources.values().filter_map(Source::anchor).any(missing)
+    {
+        return true;
+    }
+
+    let content_effects = content.into_iter().flat_map(|layer| layer.content_effects.iter());
+    content_effects.chain(mask_effects(project, layer)).any(|effect| {
+        effect.kind.anchors_read().into_iter().any(|(anchor, _)| missing(anchor)) || effect.inputs.values().filter_map(Source::anchor).any(missing)
+    })
+}
+
+fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize, folder_tag: Option<Color32>, count: &mut usize, anchors: &BTreeSet<LayerId>) {
     let Some(layer) = app.session.doc.project.layers.get(&id).cloned() else { return };
 
     let index = *count;
     *count += 1;
     let own_tag = layer.color_tag.and_then(|tag| TAG_COLORS.get(tag as usize)).copied();
     let row_tag = own_tag.or_else(|| folder_tag.map(|tag| tag.lerp_to_gamma(Color32::BLACK, INHERITED_TAG_DARKEN)));
-    layer_row(app, ui, &layer, depth, index, row_tag);
+    let missing_anchor = has_missing_anchor(&app.session.doc.project, id, anchors);
+    layer_row(app, ui, &layer, depth, index, row_tag, missing_anchor);
 
     if let Some((open_layer, in_mask)) = app.layer_panel.expanded_effects
         && open_layer == id
@@ -368,7 +401,7 @@ fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize,
         && depth < MAX_LAYER_TREE_DEPTH
     {
         for child in children.iter().rev() {
-            layer_tree(app, ui, *child, depth + 1, own_tag.or(folder_tag), count);
+            layer_tree(app, ui, *child, depth + 1, own_tag.or(folder_tag), count, anchors);
         }
     }
 }
@@ -401,7 +434,7 @@ fn draw_thumbnail(ui: &Ui, app: &mut TextureCraftApp, rect: Rect, target: ThumbT
 }
 
 /// The row of `layer` at folder depth `depth`, the `index`th row of the stack (rows alternate shades).
-fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize, index: usize, tag: Option<Color32>) {
+fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize, index: usize, tag: Option<Color32>, missing_anchor: bool) {
     let tokens = Tokens::get(ui.ctx());
     let selected = app.session.selected_layer() == Some(layer.id);
 
@@ -435,8 +468,20 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         row_shade(&tokens, index)
     };
     painter.rect_filled(rect, 0.0, background);
+    let mut controls_rect = rect;
+    if missing_anchor {
+        controls_rect.max.x = (rect.right() - MISSING_ANCHOR_WIDTH).max(rect.left());
+        let status_rect = Rect::from_min_max(controls_rect.right_top(), rect.max);
+        let warning = trf("Missing anchor point in {layer}", &[("layer", &layer.name)]);
+        let status = ui.interact(status_rect, row.id.with("missing_anchor"), Sense::hover()).on_hover_text(&warning);
+        status.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &warning));
+        ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        ui.ctx().accesskit_node_builder(row.id, |node| node.set_description(tr("An anchor point used by this layer is missing.")));
+        painter.text(status_rect.center(), egui::Align2::CENTER_CENTER, ic::WARNING, egui::FontId::proportional(LAYER_EYE_FONT_SIZE), tokens.warning);
+    }
+
     let solo = app.session.solo.filter(|solo| solo.layer == layer.id);
-    let (indent, thumbnail_size) = layer_thumbnail_layout(rect.width(), depth, layer.is_group(), preferred_size);
+    let (indent, thumbnail_size) = layer_thumbnail_layout(controls_rect.width(), depth, layer.is_group(), preferred_size);
 
     // Folder contents hang off lines down the left without crossing compact row controls
     let line = Stroke::new(FOLDER_LINE_WIDTH, tokens.button_border.gamma_multiply(FOLDER_LINE_FADE));
@@ -628,7 +673,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     x = mask_rect.right() + THUMBNAIL_GAP;
 
     // Name (or rename editor) with the quieter subtitle under it
-    let (name_rect, show_blend) = layer_name_layout(rect, x);
+    let (name_rect, show_blend) = layer_name_layout(controls_rect, x);
     let show_name = name_rect.width() >= MIN_NAME_WIDTH;
     if !show_name {
         row.clone().on_hover_text(&layer.name);
@@ -686,11 +731,13 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
 
     // Blend mode and opacity of the displayed channel, stacked at the right
     let mode_rect = Rect::from_min_size(
-        pos2(rect.right() - RIGHT_COLUMN - ROW_CONTROL_GAP, rect.center().y - ROW_CONTROL_HEIGHT - ROW_STACK_GAP),
+        pos2(controls_rect.right() - RIGHT_COLUMN - ROW_CONTROL_GAP, rect.center().y - ROW_CONTROL_HEIGHT - ROW_STACK_GAP),
         vec2(RIGHT_COLUMN, ROW_CONTROL_HEIGHT),
     );
-    let opacity_rect =
-        Rect::from_min_size(pos2(rect.right() - RIGHT_COLUMN - ROW_CONTROL_GAP, rect.center().y + ROW_STACK_GAP), vec2(RIGHT_COLUMN, ROW_CONTROL_HEIGHT));
+    let opacity_rect = Rect::from_min_size(
+        pos2(controls_rect.right() - RIGHT_COLUMN - ROW_CONTROL_GAP, rect.center().y + ROW_STACK_GAP),
+        vec2(RIGHT_COLUMN, ROW_CONTROL_HEIGHT),
+    );
     if let Some(channel_blend) = blend.filter(|_| show_blend) {
         let id = ui.scope_id().with(("blend", layer.id.0));
         let (mode, opacity) = blend_controls(
