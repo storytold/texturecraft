@@ -103,6 +103,15 @@ fn rendering_size_uses_the_current_model_in_world_units() {
     h.get_by_label("Width (X) 4.000");
     h.get_by_label("Height (Y) 3.000");
     h.get_by_label("Depth (Z) 2.000");
+
+    for width in [0.0014, 0.01234, 0.09987, 0.0004567] {
+        h.state_mut().session.mesh = std::sync::Arc::new(primitives::plane(width, 1));
+        h.run_steps(2);
+        let row = h.get_by_label_contains("Width (X)");
+        let label = row.accesskit_node().value().unwrap();
+        let shown = label.strip_prefix("Width (X) ").unwrap().parse::<f32>().unwrap();
+        assert!((shown - width).abs() < width * 0.001, "{label} for {width}");
+    }
 }
 
 #[test]
