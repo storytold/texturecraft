@@ -1196,15 +1196,45 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// The layer menu and Properties both edit the clicked layer's own mask
 fn geometry_mask_controls(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, parts: &[String]) -> bool {
-    let shown = |part: &String| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part));
+    let shown = |layer: &Layer, part: &String| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part));
+    let mut toggles = Vec::new();
     for part in parts {
-        let mut on = shown(part);
-        if ui.checkbox(&mut on, part.as_str()).changed() {
-            let next: Vec<_> = parts.iter().filter(|q| if *q == part { on } else { shown(q) }).collect();
-            let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
-            app.run("layer.set", json!({"layer": layer.id.0, "geometryMask": value}));
+        let mut on = shown(layer, part);
+        let response = ui.checkbox(&mut on, part.as_str());
+        if !response.changed() {
+            continue;
+        }
+
+        // egui reports a single change per widget, even for several queued clicks
+        let before = toggles.len();
+        ui.input(|input| {
+            for (index, event) in input.events.iter().enumerate() {
+                if let egui::Event::AccessKitActionRequest(request) = event
+                    && request.action == egui::accesskit::Action::Click
+                    && request.target_tree == egui::accesskit::TreeId::ROOT
+                    && request.target_node == response.id.accesskit_id()
+                {
+                    toggles.push((index, part));
+                }
+            }
+        });
+
+        // Pointer and keyboard activations have no AccessKit event index
+        if toggles.len() == before {
+            toggles.push((usize::MAX, part));
         }
     }
+
+    // Undo follows input order, which can differ from the order of the checkboxes
+    toggles.sort_by_key(|&(index, _)| index);
+    for (_, part) in toggles {
+        let Some(current) = app.session.doc.project.layers.get(&layer.id) else { break };
+        let on = !shown(current, part);
+        let next: Vec<_> = parts.iter().filter(|name| if *name == part { on } else { shown(current, name) }).collect();
+        let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
+        app.run("layer.set", json!({"layer": layer.id.0, "geometryMask": value}));
+    }
+
     ui.separator();
     if ui.add_enabled(!parts.is_empty(), egui::Button::new(tr("Invert geometry mask"))).clicked() {
         app.run("layer.invertGeometryMask", json!({"layer": layer.id.0}));
