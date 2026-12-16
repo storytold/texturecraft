@@ -16,8 +16,7 @@ use crate::dock::info_icon;
 use crate::file_dialogs::{Bound, FileDialog};
 use crate::i18n::{tr, trf};
 use crate::project_form::{
-    FIELD_WIDTH_POINTS, ROW_INDENT_POINTS, auto_unwrap_row, check_row, color_management, note, physical_size, row, sub_title, tangent_space_row,
-    uv_tile_radios,
+    FIELD_WIDTH_POINTS, ROW_INDENT_POINTS, auto_unwrap_row, check_row, color_management, note, physical_size, row, sub_title, tangent_space_row, uv_tile_radios,
 };
 use crate::state::ProjectConfig;
 use crate::theme::{Tokens, caption};

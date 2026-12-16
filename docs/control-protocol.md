@@ -564,7 +564,8 @@ With `rebuildUvs: true`, the project file saves the generated layout. Reopening 
 `file.reimportMesh` without a path reuses it. Reimporting from a mesh file on disk rebuilds its UVs.
 
 On `file.changeMesh`, `file.reimportMesh` and `mesh.reimport`, set `importCameras` to true to add
-new mesh cameras and refresh imported cameras by exact name. Saved views, renamed cameras and
+new mesh cameras and refresh imported cameras by exact name. Repeated names match in source order.
+Saved views, renamed cameras and
 cameras from older projects with no recorded origin take precedence over a matching name.
 Missing cameras remain in the project. A successful reload saves the choice for future reloads.
 Omit it to use the project setting, initially off and independent of New Project. Setting it to

@@ -903,19 +903,25 @@ fn merge_cameras(project: &mut Project, views: Vec<texturecraft_core::Camera>) {
         return;
     }
     let cameras = &mut project.cameras;
-    let mut indices: HashMap<_, _> = cameras.iter().enumerate().map(|(index, camera)| (camera.name.clone(), index)).collect();
+    // A mesh can contain multiple camera nodes with the same name. Match their original order
+    let mut indices: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut protected = HashSet::new();
+    for (index, camera) in cameras.iter().enumerate().rev() {
+        if camera.from_mesh {
+            indices.entry(camera.name.clone()).or_default().push(index);
+        } else {
+            protected.insert(camera.name.clone());
+        }
+    }
+
     for view in views {
-        match indices.entry(view.name.clone()) {
-            Entry::Occupied(entry) => {
-                let current = &mut cameras[*entry.get()];
-                if current.from_mesh {
-                    *current = view;
-                }
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(cameras.len());
-                cameras.push(view);
-            }
+        if protected.contains(&view.name) {
+            continue;
+        }
+        if let Some(index) = indices.get_mut(&view.name).and_then(Vec::pop) {
+            cameras[index] = view;
+        } else {
+            cameras.push(view);
         }
     }
 }

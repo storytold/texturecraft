@@ -14,7 +14,8 @@ fn scene(shot: f64, other: &str) -> Vec<u8> {
         "cameras":[camera("Shot",shot), camera(other,0.6)],
         "nodes":[{"mesh":0},{"camera":0,"translation":[0.5,0.5,4.0]},{"camera":1,"translation":[0.5,0.5,3.0]}],
         "scenes":[{"nodes":[0,1,2]}],"scene":0
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 #[test]
