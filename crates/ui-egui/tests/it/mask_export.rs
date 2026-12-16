@@ -1,7 +1,5 @@
 //! A layer's context menu saves its evaluated mask as an image file or copies it to the clipboard.
 
-use std::path::PathBuf;
-
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
@@ -35,13 +33,6 @@ fn open_menu(h: &mut Harness<'_, TextureCraftApp>) {
     h.run_steps(3);
 }
 
-/// A path in a new temporary folder.
-fn temp_file(test: &str, name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("texturecraft-mask-export-ui-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join(name)
-}
-
 fn copied_images(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::ColorImage> {
     h.output()
         .platform_output
@@ -56,8 +47,9 @@ fn copied_images(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::ColorImage> {
 
 #[test]
 fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
+    let dir = tempfile::tempdir().unwrap();
     let mut h = harness(true);
-    let file = temp_file("file", "picked.png");
+    let file = dir.path().join("picked.png");
     let answer = file.clone();
     h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     open_menu(&mut h);
@@ -70,13 +62,13 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     assert_eq!(gray.dimensions(), (RESOLUTION, RESOLUTION), "the texture set's size");
     assert!(gray.pixels().any(|p| p.0[0] == 32768), "the mask's 0.5 as a 16-bit level");
     assert!(h.state().toasts.iter().any(|t| !t.error && t.text.contains("picked.png")), "{:?}", h.state().toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
-    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
 #[test]
 fn the_mask_export_submenu_selects_another_format_by_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
     let mut h = harness(true);
-    let file = temp_file("tiff-keyboard", "linear mask");
+    let file = dir.path().join("linear mask");
     let answer = file.clone();
     h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     open_menu(&mut h);
@@ -96,7 +88,6 @@ fn the_mask_export_submenu_selects_another_format_by_keyboard() {
     assert_eq!(gray.dimensions(), (RESOLUTION, RESOLUTION));
     assert!(gray.pixels().any(|p| p.0[0] == 32768));
     assert!(!file.with_extension("png").exists());
-    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
 #[test]
