@@ -1069,18 +1069,30 @@ fn export_texture_files(session: &mut Session, params: &Value) -> Result<Value> 
 
     let mut written = if material {
         let (fallback, selected_inputs, fallback_inputs) = material_map_options(&options, session.doc.project.normal_format)?;
+        let mut material_sets = Vec::new();
         let mut textures = BTreeMap::new();
+        for &index in &sets {
+            let set = session.doc.project.texture_set(index).map_err(|error| EngineError::Other(error.to_string()))?;
+            if options.covers_tiles(set) {
+                material_sets.push(index);
+                textures.insert(index, Vec::new());
+            } else {
+                warnings.push(format!("MaterialX: skipped texture set \"{}\" because only some UV tiles were selected", set.name));
+            }
+        }
 
         let (mut written, selected_warnings) = session.export_files_to_dir(&sets, &options, dir, |set, mut plans| {
             let blocked = reserve_export_names(set, &mut plans, &mut taken_names, &reserved_patterns, &mut warnings, false);
-            collect_material_maps(&options, &selected_inputs, &plans, &blocked, textures.entry(set).or_default(), &mut warnings);
+            if let Some(inputs) = textures.get_mut(&set) {
+                collect_material_maps(&options, &selected_inputs, &plans, &blocked, inputs, &mut warnings);
+            }
             plans
         })?;
 
         append_export_warnings(&mut warnings, selected_warnings);
 
-        if !fallback_inputs.is_empty() {
-            let (fallback_written, fallback_warnings) = session.export_files_to_dir(&sets, &fallback, dir, |set, mut plans| {
+        if !material_sets.is_empty() && !fallback_inputs.is_empty() {
+            let (fallback_written, fallback_warnings) = session.export_files_to_dir(&material_sets, &fallback, dir, |set, mut plans| {
                 let blocked = reserve_export_names(set, &mut plans, &mut taken_names, &reserved_patterns, &mut warnings, true);
                 collect_material_maps(&fallback, &fallback_inputs, &plans, &blocked, textures.entry(set).or_default(), &mut warnings);
                 plans
@@ -1101,7 +1113,7 @@ fn export_texture_files(session: &mut Session, params: &Value) -> Result<Value> 
             written.extend(fallback_written);
         }
 
-        written.extend(write_materialx(session, &sets, &mut textures, dir, &mut taken_names, &mut warnings, &mut udim_patterns)?);
+        written.extend(write_materialx(session, &material_sets, &mut textures, dir, &mut taken_names, &mut warnings, &mut udim_patterns)?);
         written
     } else if taken_names.is_empty() {
         let (written, file_warnings) = session.export_files_to_dir(&sets, &options, dir, |_, plans| plans)?;
@@ -1204,6 +1216,10 @@ fn build_usd_asset(session: &Session, dir: &std::path::Path, exports: &[UsdAsset
             let texture_set = project.texture_set(set).map_err(|error| EngineError::Other(error.to_string()))?;
             let mut kept = list_outputs(project, set, &mesh_name, options).map_err(fe)?;
             let skipped_maps = reserve_export_names(set, &mut kept, &mut taken_names, &reserved_patterns, &mut Vec::new(), false);
+            if !options.covers_tiles(texture_set) {
+                warnings.push(format!("The USD asset leaves texture set \"{}\" untextured because only some UV tiles were selected", texture_set.name));
+                continue;
+            }
 
             // A map that lost any file (a tile of a UDIM map) is not bound: its `<UDIM>` name would read a file it does not own
             kept.retain(|file| !skipped_maps.contains(&file.map));

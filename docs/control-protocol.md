@@ -73,6 +73,10 @@ Keep the selection inside `ts`. Older versions reject the object before writing 
 They can silently ignore a separate `tiles` field and export every tile. If an older server
 rejects the request, use a newer server before retrying.
 
+For a partial UV tile selection, the selected images are still written. A USD asset leaves
+that set untextured and MaterialX skips the set and its dedicated maps. Both report a warning.
+Select every tile of a set to publish a material that uses its UDIM patterns.
+
 Save settings in the Export textures window records the setup in the project. Save the
 project to keep it on disk. `export.settings {}` reads the saved setup, or null when absent.
 Passing the returned object as `settings` replaces the setup in one undo step. These settings

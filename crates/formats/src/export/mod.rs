@@ -472,6 +472,11 @@ pub struct ExportOptions {
 }
 
 impl ExportOptions {
+    /// A material's UDIM pattern addresses every tile of the set, including files left by earlier exports.
+    pub fn covers_tiles(&self, set: &TextureSet) -> bool {
+        self.atlas || self.tiles.as_ref().is_none_or(|tiles| set.uv_tiles.iter().all(|tile| tiles.contains(tile)))
+    }
+
     /// The output size of the preset's map `map`: its own, else the export's (None: the texture set's)
     pub fn map_size(&self, map: usize) -> Option<u32> {
         self.maps.get(&map).and_then(|own| own.size).or(self.size)
