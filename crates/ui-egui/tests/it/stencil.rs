@@ -267,6 +267,53 @@ fn picking_another_stencil_releases_the_last_ones_overlay_texture() {
 }
 
 #[test]
+fn enter_resets_during_a_modified_stencil_hold() {
+    let (mut harness, name) = projection_app();
+    texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &json!({"image": name, "rotation": 90.0})).unwrap();
+    harness.state_mut().ui.keymap.insert("ui.hold.stencil".into(), "Ctrl+K".into());
+    harness.run_steps(REDRAW_FRAMES);
+    let modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+    let key = |key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers };
+    harness.event(Event::ModifiersChanged(modifiers));
+    harness.event(key(Key::K));
+    harness.run_steps(REDRAW_FRAMES);
+    assert!(harness.query_by_label("Reset stencil Enter").is_some());
+
+    harness.event(key(Key::Enter));
+    harness.run_steps(REDRAW_FRAMES);
+
+    assert_eq!(harness.state().session.tool.stencil.as_ref().unwrap().rotation, 0.0);
+}
+
+#[test]
+fn resetting_during_a_snapped_drag_discards_the_previous_turn() {
+    let (mut harness, name) = tool_app(Tool::Paint);
+    texturecraft_engine::execute(&mut harness.state_mut().session, "tool.stencil", &json!({"image": name})).unwrap();
+    harness.run_steps(REDRAW_FRAMES);
+    let start = harness.state().viewport_rect.center();
+    let turn = start + vec2(100.0, 0.0);
+    let modifiers = Modifiers::SHIFT;
+    let key = |key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers };
+    harness.event(Event::ModifiersChanged(modifiers));
+    harness.event(key(Key::S));
+    harness.hover_at(start);
+    harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers });
+    harness.run_steps(2);
+    harness.hover_at(turn);
+    harness.run_steps(2);
+    let rotation = |h: &Harness<'_, TextureCraftApp>| h.state().session.tool.stencil.as_ref().unwrap().rotation;
+    assert_ne!(rotation(&harness), 0.0);
+
+    harness.event(key(Key::Enter));
+    harness.run_steps(1);
+    assert_eq!(rotation(&harness), 0.0);
+    harness.hover_at(turn + vec2(1.0, 0.0));
+    harness.run_steps(2);
+
+    assert_eq!(rotation(&harness), 0.0, "a movement below one snap step keeps the reset angle");
+}
+
+#[test]
 fn holding_the_stencil_key_offers_a_keyboard_reset_in_the_view() {
     let (mut harness, name) = projection_app();
     let settings = json!({"image": name, "center": [0.5, -0.25], "scale": 2.0, "rotation": 90.0, "opacity": 0.3, "tile": true});

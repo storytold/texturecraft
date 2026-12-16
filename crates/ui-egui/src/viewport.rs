@@ -1391,7 +1391,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !crate::docking::input_blocked(app, ui.ctx())
         && !egui::Popup::is_any_open(ui.ctx())
     {
-        let enter = ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let enter = ui.input_mut(|input| input.consume_key(modifiers, egui::Key::Enter));
         egui::Area::new(reset_area)
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_BOTTOM)
@@ -1400,6 +1400,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             .show(ui.ctx(), |ui| {
                 if ui.add(egui::Button::new(tr("Reset stencil")).shortcut_text(tr("Enter"))).clicked() || enter {
                     crate::stencil_sheet::reset_placement(app);
+                    ui.data_mut(|data| data.remove::<f32>(raw_id));
                 }
             });
     }
