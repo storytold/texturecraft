@@ -453,6 +453,34 @@ mod tests {
         assert_eq!(reopened.doc.project.display, expected);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_older_save_cannot_clear_an_environment_opacity_change() {
+        let mut s = sphere_session();
+        s.modified = false;
+        let before = s.doc.project.display.env_opacity;
+        let after = if before == 0.0 { 1.0 } else { 0.0 };
+        let save_revision = s.save_revision;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("opacity.tcraft");
+        let path = path.to_str().unwrap();
+        let older_save = s.save_task(path, true);
+
+        execute(&mut s, "display.set", &json!({"opacity": before})).unwrap();
+        assert!(!s.modified);
+        assert_eq!(s.save_revision, save_revision);
+
+        execute(&mut s, "display.set", &json!({"opacity": after})).unwrap();
+        assert_eq!(s.save_revision, save_revision.wrapping_add(1));
+        older_save.run(None).unwrap().apply(&mut s);
+        assert!(s.modified, "the completed save predates the opacity change");
+        assert_eq!(crate::file_cmds::open_path(path).unwrap().doc.project.display.env_opacity, before);
+
+        s.save_task(path, true).run(None).unwrap().apply(&mut s);
+        assert!(!s.modified, "the fresh save includes the opacity change");
+        assert_eq!(crate::file_cmds::open_path(path).unwrap().doc.project.display.env_opacity, after);
+    }
+
     /// The environment relights the layers Baked Lighting Environment lights, only when it turned
     /// or changed: the panel and the viewport's Shift+right-drag call this after `display.set`'s edit
     #[test]
