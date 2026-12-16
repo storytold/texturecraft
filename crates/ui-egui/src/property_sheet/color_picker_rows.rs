@@ -334,6 +334,8 @@ impl PropertySheet<'_> {
             if ui.button(tr("Copy hex color")).clicked() {
                 ui.copy_text(format!("#{}", hex(shown)));
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            copy_aces_values(ui, state.linear);
         });
     }
 
@@ -500,6 +502,28 @@ fn set_part(state: &mut PickerState, index: usize, part: f32) {
             let (hue, saturation, value) = hsv_from_rgb(shown);
             state.linear = state.space.linear(shown);
             state.hsv = [hue, saturation, value];
+        }
+    }
+}
+
+/// Copy scene values directly from the working colour, regardless of the displayed picker model
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_aces_values(ui: &mut egui::Ui, linear: [f32; 3]) {
+    use texturecraft_engine::color_convert_cmds::{WORKING, convert_rgb};
+
+    ui.separator();
+    for (space, label) in [("ACEScg", tr("Copy ACEScg values")), ("ACES2065-1", tr("Copy ACES2065-1 values")), ("ACEScct", tr("Copy ACEScct values"))] {
+        match convert_rgb(linear, WORKING, space) {
+            Ok([r, g, b]) => {
+                let text = format!("{r}, {g}, {b}");
+                if ui.button(label).on_hover_text(&text).clicked() {
+                    ui.copy_text(text);
+                }
+            }
+            Err(error) => {
+                ui.label(tr(&error.to_string()));
+                break;
+            }
         }
     }
 }

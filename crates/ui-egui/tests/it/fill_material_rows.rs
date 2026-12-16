@@ -431,6 +431,29 @@ fn base_color(harness: &Harness<'_, TextureCraftApp>, layer: LayerId) -> [f32; 3
     color
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn ocio_copy_uses_the_working_color_without_changing_the_fill() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.18, 0.18, 0.18]}));
+    let before = base_color(&harness, layer);
+    let steps = undo_depth(&harness);
+    click(&mut harness, Role::Button, "Base color");
+    click(&mut harness, Role::Button, "More");
+    harness.get_by_label("Copy ACEScg values");
+    harness.get_by_label("Copy ACES2065-1 values");
+    harness.get_by_label("Copy ACEScct values").click();
+    harness.step();
+    let text = harness.output().platform_output.commands.iter().find_map(|command| match command {
+        egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+        _ => None,
+    }).expect("copied the color");
+    let values = text.split(", ").map(|part| part.parse::<f32>().unwrap()).collect::<Vec<_>>();
+    assert_eq!(values.len(), 3);
+    assert!(values.iter().all(|v| (v - 0.4135884).abs() < 0.0002), "{text}");
+    assert_eq!(base_color(&harness, layer), before);
+    assert_eq!(undo_depth(&harness), steps);
+}
+
 #[test]
 fn the_colour_bar_opens_the_picker_which_types_restores_and_waits_for_an_eyedropper_click() {
     let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));

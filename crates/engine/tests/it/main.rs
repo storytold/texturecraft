@@ -14,6 +14,8 @@ mod bake_settings;
 mod bake_tiles;
 mod brush_material;
 mod closed_session;
+#[cfg(not(target_arch = "wasm32"))]
+mod color_convert;
 mod color_selection;
 mod compare_mask;
 mod content_effects;

@@ -21,6 +21,8 @@ pub mod bake_preview;
 pub mod brush_device;
 pub mod brush_preset_cmds;
 pub mod camera_cmds;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod color_convert_cmds;
 pub mod color_selection_cmds;
 pub mod commands;
 pub mod composite_device;

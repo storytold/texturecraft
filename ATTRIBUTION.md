@@ -57,6 +57,12 @@ These come from Rust crate dependencies (not files in this repository) and keep 
 Without craft-fonts, Chinese, Japanese, Korean and Arabic UI text uses the operating system's fonts at run
 time (nothing is bundled); see [docs/localization-parity.md](docs/localization-parity.md).
 
+## Native color conversion
+
+| Crate | Use | Upstream | License |
+|---|---|---|---|
+| `ocio` | Single RGB values in the built-in ACES 2.0 CG configuration | https://github.com/doubleailes/ocio-rs | BSD-3-Clause |
+
 ## Native eyedropper dependencies
 
 | Crate | Use | Upstream | License |
