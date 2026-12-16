@@ -25,8 +25,9 @@ index}` reorders an effect within its stack (0 = bottom) and `effect.duplicate {
 one just above itself. `effect.moveUp {effect?}` / `effect.moveDown {effect?}` move the named (or
 selected) effect one place and reply `{moved}` (false at that end). `effect.copy {effect?}` and `effect.cut {effect?}` put an effect on the
 layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's content or mask.
-`layer.add.fill` enables the first texture set channel and the channels supplied through
-`color`, `roughness`, `metallic`, `height` or `opacity`. New paint and fill layers start height on
+`layer.add.fill` enables the first texture set channel. It also enables channels supplied through
+`color`, `roughness`, `metallic`, `height` or `opacity` when the texture set contains them.
+New paint and fill layers start height on
 Linear dodge (Add), normals on Normal map detail, and ambient occlusion on Multiply. Enabling
 a channel later uses the same defaults and keeps any blend already set.
 `layer.select {layers: [id], layer?}` selects several layers of one texture set at once (`layer`
@@ -190,6 +191,10 @@ Clone tool's source. The source belongs to the active texture set: selecting ano
 {cloneAligned}` (default `true`) chooses how later strokes use it: aligned keeps the offset the
 first stroke fixed, so the source moves along with the brush; `false` makes every stroke start
 sampling at the source point. Changing `cloneAligned` forgets the offset of earlier strokes.
+On a paint layer, composite Clone accounts for the destination stack when adding height,
+multiplying ambient occlusion or applying normal detail. The stored paint stays within the
+channel range. Multiply cannot lighten a darker background, and a height difference is
+limited to the signed paint range. Layer Clone copies the layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values

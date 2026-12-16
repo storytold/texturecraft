@@ -415,6 +415,9 @@ fn effect_only_anchor_reads_keep_the_lower_stack() {
 
     for target_kind in ["content", "mask"] {
         let (mut session, anchor, layer) = anchor_stack();
+
+        // The owner needs a roughness channel, but only the effect reads the anchor
+        execute(&mut session, "layer.fill.set", &json!({"channel":"roughness","value":0.8})).unwrap();
         if target_kind == "mask" {
             execute(&mut session, "mask.add.black", &Value::Null).unwrap();
         }

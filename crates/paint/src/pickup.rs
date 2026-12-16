@@ -39,6 +39,9 @@ pub enum PickupMode {
     Smudge { strength: f32 },
 }
 
+mod clone_base;
+use clone_base::CloneBase;
+
 mod clone_source;
 pub use clone_source::CloneSource;
 
@@ -61,6 +64,7 @@ pub struct Pickup {
     coverage: Option<BTreeMap<Channel, TileImage>>,
     mask: bool,
     snapshot: Option<Arc<PickupSnapshot>>,
+    clone_base: Option<Box<CloneBase>>,
     loaded: BTreeSet<(u32, u32)>,
     /// Texels outside the texture set's UV islands are never read.
     gbuf: Arc<UvGBuffer>,
@@ -101,6 +105,7 @@ impl Pickup {
             coverage: None,
             mask: false,
             snapshot: None,
+            clone_base: None,
             loaded: BTreeSet::new(),
             gbuf,
             values,
@@ -112,6 +117,11 @@ impl Pickup {
             read_values: Vec::new(),
             read_alphas: Vec::new(),
         }
+    }
+
+    /// Convert composite clone samples into the target layer's paint values before preview and commit.
+    pub fn clone_over(&mut self, snapshot: PickupSnapshot, target: texturecraft_core::LayerId) {
+        self.clone_base = CloneBase::below(snapshot, target, self).map(Box::new);
     }
 
     fn enable_channel_alphas(&mut self, size: (u32, u32)) {
@@ -347,6 +357,9 @@ impl Pickup {
         }
 
         self.load_tiles(texels, shift);
+        if let Some(base) = &mut self.clone_base {
+            base.load(&self.gbuf, texels);
+        }
         let (w, h) = (i64::from(self.source.resolution), i64::from(self.source.height));
         let per_channel = self.channel_alphas().is_some();
 
@@ -376,6 +389,7 @@ impl Pickup {
                 let deposited_alpha =
                     if smudge && per_channel { seen_alphas.get(&channel).map_or(0.0, |image| from_u16(image.get(sx, sy)[0])) } else { shared_alpha };
                 let (base, source_coverage) = self.sample(channel, sx, sy);
+                let base = self.clone_base.as_ref().map_or(base, |stack| stack.paint(channel, x, y, base));
                 let source_weight = source_coverage * (1.0 - deposited_alpha);
                 let coverage = deposited_alpha + source_weight;
                 let value = match seen_values.get(&channel) {
@@ -416,6 +430,11 @@ impl Pickup {
     /// cloned layer supplies its flattened values and weighs by its coverage.
     pub fn clone_source(&self) -> Option<CloneSource> {
         let PickupMode::Clone { offset } = self.mode else { return None };
+
+        // The GPU clone reads one source map at the offset and cannot also evaluate the destination stack
+        if self.clone_base.is_some() {
+            return None;
+        }
         Some(match &self.snapshot {
             Some(snapshot) => CloneSource { offset, coverage: None, channels: self.channel_names(), composited: Some(snapshot.clone()) },
             None => CloneSource { offset, coverage: self.shared_coverage()?, channels: self.loaded_channels(), composited: None },
@@ -565,7 +584,7 @@ impl Pickup {
 
     /// Whether the pickup evaluates the document's composite lazily from its snapshot
     pub fn composites_lazily(&self) -> bool {
-        self.snapshot.as_ref().is_some_and(|snapshot| snapshot.target.is_none())
+        self.clone_base.is_none() && self.snapshot.as_ref().is_some_and(|snapshot| snapshot.target.is_none())
     }
 
     /// A pickup evaluating the document's composite lazily reads `whole` (the composite of every

@@ -61,6 +61,45 @@ fn plain_color_leaves_other_channels_alone_and_explicit_height_adds() {
 }
 
 #[test]
+fn composite_clone_preserves_the_sample_in_preview_and_after_painting() {
+    let mut s = Session::new_project("Clone", primitives::plane(2.0, 4), "builtin:plane", None, 128).unwrap();
+    execute(&mut s, "textureSet.channel.add", &json!({"channel":"ambientOcclusion"})).unwrap();
+    add(&mut s, "layer.add.fill", json!({"height":0.2}));
+    execute(&mut s, "layer.fill.set", &json!({"channel":"ambientOcclusion","value":0.8})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"channel":"normal","value":[0.8,0.5,0.9]})).unwrap();
+    add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "tool.brush", &json!({"size":10, "hardness":100})).unwrap();
+    s.tool.enabled = [Channel::Height, Channel::AmbientOcclusion, Channel::Normal].into_iter().collect();
+    s.tool.values.insert(Channel::Height, [0.25; 3]);
+    s.tool.values.insert(Channel::AmbientOcclusion, [0.5; 3]);
+    execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5]]})).unwrap();
+    s.update();
+
+    let sample = |s: &Session, x| {
+        let read = |channel| s.caches[0].composite.value(channel, x, 64)[0];
+        [read(Channel::Height), read(Channel::AmbientOcclusion), read(Channel::Normal)]
+    };
+    let source = sample(&s, 32);
+    let background = sample(&s, 96);
+    assert!(source[0] > background[0] && source[1] < background[1], "ordinary paint still adds and multiplies");
+    let check = |s: &Session| {
+        let cloned = sample(s, 96);
+        assert!(cloned.iter().zip(source).all(|(a, b)| (a - b).abs() < 0.002), "{cloned:?} vs {source:?}");
+    };
+
+    execute(&mut s, "tool.clone", &Value::Null).unwrap();
+    execute(&mut s, "tool.cloneSource", &json!({"uv":[0.25,0.5]})).unwrap();
+    for _ in 0..2 {
+        s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+        s.update();
+        check(&s);
+        s.end_stroke().unwrap();
+        s.update();
+        check(&s);
+    }
+}
+
+#[test]
 fn image_and_material_drops_use_the_supplied_channels() {
     let mut s = session();
     let mut png = Vec::new();

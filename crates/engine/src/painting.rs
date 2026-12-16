@@ -346,6 +346,9 @@ impl Session {
                     values.keys().copied(),
                 ),
             };
+            if tool == Tool::Clone && composite_pickup && let Some(PaintTarget::Layer(id)) = target {
+                pickup.clone_over(snapshot(None), id);
+            }
             if tool == Tool::Smudge && stroke.settings.symmetry.any() {
                 // Every mirrored copy of a smudge drags its own trail, in the 3D and the 2D view
                 pickup.isolate_copies();
