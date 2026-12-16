@@ -132,7 +132,7 @@ mod tests {
     fn the_full_stamp_samples_the_imported_alpha_and_its_rotation() {
         let image = ImageRes::new(8, 8, (0..64).map(|index| [1.0, 1.0, 1.0, if index % 8 < 4 { 1.0 } else { 0.0 }]).collect(), false);
         let mut brush = BrushSettings::default();
-        let alpha_at = |picture: &ColorImage, x| picture.pixels[STAMP_TEXTURE_SIDE * (STAMP_TEXTURE_SIDE / 2) + x].a();
+        let alpha_at = |picture: &ColorImage, x: usize| picture.pixels[STAMP_TEXTURE_SIDE * (STAMP_TEXTURE_SIDE / 2) + x].a();
 
         let upright = stamp_image(&brush, Some(&image));
         let left = STAMP_TEXTURE_SIDE / 4;
