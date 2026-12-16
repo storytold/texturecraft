@@ -131,6 +131,7 @@ struct GlobalsRaw {
     bake_bent_normal: [f32; 4],
     uv_rotation: [f32; 4],
     height_slope: [f32; 4],
+    geometry_mask: [f32; 4],
 }
 
 /// The post pass uniform (see `Post` in post.wgsl).
@@ -158,6 +159,10 @@ const HIGHLIGHT_WIDTH_PX: f32 = 1.5;
 
 /// Opacity of the highlighted set's edge lines
 const HIGHLIGHT_OPACITY: f32 = 0.9;
+
+const GEOMETRY_MASK_STRIPE_OPACITY: f32 = 0.68;
+// Must match GEOMETRY_MASK_STRIPE_INSTANCE in mesh.wgsl
+const GEOMETRY_MASK_STRIPE_INSTANCE: u32 = 2;
 
 /// Opacity of the texture-set hover tint over the shaded material.
 const SET_HOVER_OPACITY: f32 = 0.35;
@@ -392,6 +397,18 @@ pub struct Frame {
     pub visible: Vec<bool>,
     /// See-through quads in the 3D view, hidden behind the mesh
     pub overlay: Vec<OverlayQuad>,
+    /// Excluded surfaces to mark in the Geometry mask editor.
+    pub geometry_mask: Option<GeometryMaskOverlay>,
+}
+
+/// A temporary surface marker for the active Geometry mask editor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeometryMaskOverlay {
+    pub texture_set: usize,
+    /// Submesh indices in mesh order.
+    pub excluded_parts: Vec<usize>,
+    /// On-screen stripe color in linear RGB.
+    pub color: [f32; 3],
 }
 
 #[derive(Clone)]
@@ -3753,15 +3770,15 @@ impl Renderer {
         Some(targets)
     }
 
-    /// Index ranges of `ranges` (first, count, material) whose texture set is visible (and is
-    /// `only`, when given), with that set.
+    /// Visible index ranges with their original draw index, texture set index and textures.
     fn drawable<'a>(
         &'a self,
         ranges: &'a [(u32, u32, usize)],
         visible: &'a [bool],
         only: Option<usize>,
-    ) -> impl Iterator<Item = (std::ops::Range<u32>, usize, &'a SetGpu)> + 'a {
-        drawable_ranges(ranges, &self.material_sets, visible, only).filter_map(|(range, texture_set)| Some((range, texture_set, self.sets.get(texture_set)?)))
+    ) -> impl Iterator<Item = (usize, std::ops::Range<u32>, usize, &'a SetGpu)> + 'a {
+        drawable_ranges(ranges, &self.material_sets, visible, only)
+            .filter_map(|(draw, range, texture_set)| Some((draw, range, texture_set, self.sets.get(texture_set)?)))
     }
 
     /// Keep the key-light shadow map current; returns its view-projection. `light` points to
@@ -3823,7 +3840,7 @@ impl Renderer {
             let geo = m.dense.as_ref().filter(|_| displacing).unwrap_or(&m.geo);
             pass.set_vertex_buffer(0, geo.vb.slice(..));
             pass.set_index_buffer(geo.ib.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, _, set) in self.drawable(&geo.draws, visible, None) {
+            for (_, range, _, set) in self.drawable(&geo.draws, visible, None) {
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, 0..1);
             }
@@ -4043,6 +4060,10 @@ impl Renderer {
             highlight: highlight_globals(s.highlight, HIGHLIGHT_OPACITY, s, data),
             highlight_shift: highlight_shift(frame.size),
             set_hover: highlight_globals(s.set_hover, SET_HOVER_OPACITY, s, data),
+            geometry_mask: frame.geometry_mask.as_ref().map_or([0.0; 4], |mask| {
+                let [r, g, b] = if data { mask.color } else { crate::set_highlight::scene_color_showing(mask.color, s.exposure_ev, s.aces) };
+                [r, g, b, GEOMETRY_MASK_STRIPE_OPACITY]
+            }),
             ..bake_globals(s.bake)
         };
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
@@ -4137,7 +4158,7 @@ impl Renderer {
 
         // Instance index 1 lets the G-buffer mark the hovered set for the scattering composite
         let hover_set = frame.shade.set_hover.filter(|_| frame.kind == ViewKind::Scene).map(|hover| hover.set);
-        for (range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None) {
+        for (_, range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None) {
             pass.set_bind_group(1, &set.bind_group, &[]);
             let first_instance = u32::from(hover_set == Some(texture_set));
             pass.draw_indexed(range, 0, first_instance..first_instance + 1);
@@ -4277,15 +4298,23 @@ impl Renderer {
             (wire.filter(|_| low_poly_shown), uv_vertices.unwrap_or(&mesh.geo.vb), &mesh.lines, &mesh.line_draws, uv_set, 1, None),
             (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None),
         ];
-        for (pipeline, vertices, indices, ranges, only_set, instances, hover_set) in passes {
+        for (pass_index, (pipeline, vertices, indices, ranges, only_set, instances, hover_set)) in passes.into_iter().enumerate() {
             let Some(pipeline) = pipeline else { continue };
 
             pass.set_pipeline(pipeline);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, texture_set, set) in self.drawable(ranges, &frame.visible, only_set) {
-                // Instance index 1 lets the mesh shader tint the hovered draw
-                let first_instance = u32::from(hover_set == Some(texture_set));
+            for (draw, range, texture_set, set) in self.drawable(ranges, &frame.visible, only_set) {
+                // Surface draw order is the mesh's submesh order, including on the displaced copy
+                // The instance index carries surface shader flags or offsets the highlight lines
+                let mut first_instance = u32::from(hover_set == Some(texture_set));
+                if pass_index == 0
+                    && frame.geometry_mask.as_ref().is_some_and(|mask| {
+                        mask.texture_set == texture_set && mask.excluded_parts.binary_search(&draw).is_ok()
+                    })
+                {
+                    first_instance |= GEOMETRY_MASK_STRIPE_INSTANCE;
+                }
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, first_instance..first_instance + instances);
             }
@@ -4301,7 +4330,7 @@ impl Renderer {
             pass.set_pipeline(&self.uv_pipelines[usize::from(uv_vertices.is_some())].missing_seam);
             pass.set_vertex_buffer(0, uv_vertices.unwrap_or(&mesh.geo.vb).slice(..));
             pass.set_index_buffer(seams.lines.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, _, set) in self.drawable(&seams.line_draws, &frame.visible, Some(texture_set)) {
+            for (_, range, _, set) in self.drawable(&seams.line_draws, &frame.visible, Some(texture_set)) {
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, 0..1);
             }
@@ -4335,7 +4364,7 @@ impl Renderer {
             pass.set_pipeline(&self.missing_seam_pipeline);
             pass.set_vertex_buffer(0, low_poly.geo.vb.slice(..));
             pass.set_index_buffer(seams.lines.slice(..), wgpu::IndexFormat::Uint32);
-            for (range, _, set) in self.drawable(&seams.line_draws, &frame.visible, None) {
+            for (_, range, _, set) in self.drawable(&seams.line_draws, &frame.visible, None) {
                 pass.set_bind_group(1, &set.bind_group, &[]);
                 pass.draw_indexed(range, 0, 0..1);
             }
@@ -4410,20 +4439,20 @@ impl Renderer {
     }
 }
 
-/// Index ranges of `ranges` (first, count, material) whose texture set (from `material_sets`) is visible and is `only`, when given, with that set's index
+/// Draw indices and index ranges whose texture set is visible and matches `only`, when given.
 fn drawable_ranges<'a>(
     ranges: &'a [(u32, u32, usize)],
     material_sets: &'a [Option<usize>],
     visible: &'a [bool],
     only: Option<usize>,
-) -> impl Iterator<Item = (std::ops::Range<u32>, usize)> + 'a {
-    ranges.iter().filter_map(move |&(start, count, material)| {
+) -> impl Iterator<Item = (usize, std::ops::Range<u32>, usize)> + 'a {
+    ranges.iter().enumerate().filter_map(move |(draw, &(start, count, material))| {
         let ts = material_sets.get(material).copied().flatten()?;
         if only.is_some_and(|o| o != ts) || !visible.get(ts).copied().unwrap_or(true) {
             return None;
         }
 
-        Some((start..start + count, ts))
+        Some((draw, start..start + count, ts))
     })
 }
 
@@ -5114,7 +5143,7 @@ mod tests {
         let material_sets = [Some(0), Some(1), Some(2)];
         let highlighted = |visible: &[bool]| drawable_ranges(&line_draws, &material_sets, visible, Some(1)).collect::<Vec<_>>();
 
-        assert_eq!(highlighted(&[true; 3]), vec![(4..10, 1)]);
+        assert_eq!(highlighted(&[true; 3]), vec![(1, 4..10, 1)]);
         assert_eq!(highlighted(&[true, false, true]), vec![], "a hidden set shows no highlight");
     }
 

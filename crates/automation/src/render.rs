@@ -234,6 +234,7 @@ impl Gpu {
             shade: Shade { background, ..view_shade },
             visible: s.doc.project.texture_sets.iter().map(|t| t.visible).collect(),
             overlay: Vec::new(),
+            geometry_mask: None,
         };
 
         self.h.renderer.submit_view_with_heights(&self.h.device, &self.h.queue, &frame, &set_heights);

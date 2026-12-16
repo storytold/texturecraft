@@ -10,7 +10,7 @@ use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::BakedMap;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
 use texturecraft_engine::{Session, Tool, ViewMode};
-use texturecraft_render::renderer::ViewportHeight;
+use texturecraft_render::renderer::{GeometryMaskOverlay, ViewportHeight};
 use texturecraft_render::{Frame, SetHighlight, Shade, ViewKind};
 
 use crate::TextureCraftApp;
@@ -624,6 +624,7 @@ fn add_callback(app: &mut TextureCraftApp, ui: &Ui, rect: Rect, mut frame: Frame
     let tokens = Tokens::get(ui.ctx());
     let bake = bake_visualization(app);
     frame.shade.bake = bake;
+    frame.geometry_mask = geometry_mask_overlay(app, tokens.viewport_accent);
     let Some(gpu) = &app.gpu else {
         ui.painter().text(
             rect.center(),
@@ -1301,6 +1302,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         shade: Shade { highlight: drop_highlight(app, ui, &response), set_hover, ..shade_for_view(app, None) },
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
         overlay: crate::symmetry::scene_overlay(app, ui, rect),
+        geometry_mask: None,
     };
     add_callback(app, ui, rect, frame, sync);
     polygon_fill_box_overlay(ui, rect, fill_box);
@@ -2051,6 +2053,35 @@ fn tool_acts(app: &TextureCraftApp) -> bool {
     app.ui.mode == crate::state::Mode::Painting && app.session.tool_usable(app.session.tool.tool)
 }
 
+fn geometry_mask_overlay(app: &TextureCraftApp, color: Color32) -> Option<GeometryMaskOverlay> {
+    let session = &app.session;
+    if session.tool.tool != Tool::GeometryMask || !tool_acts(app) {
+        return None;
+    }
+
+    let texture_set = session.ts();
+    let project = session.project();
+    let set = project.texture_sets.get(texture_set).filter(|set| set.visible)?;
+    // The selected instance owns its mask, and each parent folder can restrict its result further
+    let masks: Vec<_> = std::iter::successors(session.selected_layer(), |layer| project.locate(*layer).and_then(|(_, parent, _)| parent))
+        .take(texturecraft_engine::core::project::MAX_DEPTH + 1)
+        .filter_map(|layer| project.layers.get(&layer)?.geometry_mask.as_ref())
+        .collect();
+    if masks.is_empty() {
+        return None;
+    }
+
+    let excluded_parts: Vec<_> = session
+        .mesh
+        .submeshes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, part)| (part.material == set.material && masks.iter().any(|mask| !mask.contains(&part.name))).then_some(index))
+        .collect();
+    let accent = egui::Rgba::from(color);
+    (!excluded_parts.is_empty()).then_some(GeometryMaskOverlay { texture_set, excluded_parts, color: [accent.r(), accent.g(), accent.b()] })
+}
+
 /// Whether the 2D view says that the equipped Projection tool paints in the 3D view only (the quick mask is painted like with a brush)
 fn projection_hint_shown(app: &TextureCraftApp) -> bool {
     tool_acts(app) && app.session.tool.tool == Tool::Projection && !app.session.quick_mask.editing
@@ -2603,6 +2634,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         shade: shade(app),
         visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
         overlay: Vec::new(),
+        geometry_mask: None,
     };
     add_callback(app, ui, rect, frame, sync);
     if let Some(bounds) = fill_box {
@@ -2920,6 +2952,45 @@ fn turn_environment(session: &mut Session, degrees: f32) {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn geometry_mask_stripes_follow_the_current_layer_and_tool() {
+        use egui_kittest::Harness;
+        use texturecraft_engine::execute;
+
+        let _language_guard = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session =
+            Session::new_project("Geometry mask", texturecraft_engine::geom::primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|context| TextureCraftApp::new(context, session));
+        let app = harness.state_mut();
+        let layer = execute(&mut app.session, "layer.add.paint", &json!({})).unwrap()["layer"].clone();
+        let folder = execute(&mut app.session, "layer.add.group", &json!({})).unwrap()["layer"].clone();
+        execute(&mut app.session, "layer.move", &json!({"layer": layer, "above": folder, "inside": true})).unwrap();
+        execute(&mut app.session, "layer.select", &json!({"layer": layer})).unwrap();
+        execute(&mut app.session, "tool.geometryMask", &json!({})).unwrap();
+        let stripes = |app: &TextureCraftApp| geometry_mask_overlay(app, Color32::WHITE);
+        assert!(stripes(app).is_none(), "an unrestricted layer has no stripes");
+
+        execute(&mut app.session, "layer.set", &json!({"layer": folder, "geometryMask": []})).unwrap();
+        let excluded = stripes(app).unwrap();
+        assert_eq!(excluded.texture_set, app.session.ts());
+        assert_eq!(excluded.excluded_parts, vec![0], "the selected layer inherits its folder's part exclusion only in its own set");
+
+        app.session.tool.tool = Tool::Paint;
+        assert!(stripes(app).is_none(), "leaving the Geometry mask tool removes the stripes");
+        execute(&mut app.session, "tool.geometryMask", &json!({})).unwrap();
+        app.ui.mode = crate::state::Mode::Baking;
+        assert!(stripes(app).is_none(), "leaving Painting removes the stripes");
+        app.ui.mode = crate::state::Mode::Painting;
+        execute(&mut app.session, "textureSet.select", &json!({"ts": 1})).unwrap();
+        assert!(stripes(app).is_none(), "switching texture sets removes the old selection's stripes");
+        execute(&mut app.session, "textureSet.select", &json!({"ts": 0})).unwrap();
+        assert_eq!(stripes(app).unwrap(), excluded);
+        execute(&mut app.session, "edit.undo", &json!({})).unwrap();
+        assert!(stripes(app).is_none(), "undoing the geometry mask removes the stripes");
+    }
+
     #[test]
     fn the_layer_pick_label_stays_inside_the_view_at_its_edges() {
         let view = Rect::from_min_size(pos2(100.0, 50.0), vec2(400.0, 300.0));
@@ -3085,6 +3156,7 @@ mod tests {
             shade: Shade::default(),
             visible: vec![true],
             overlay: Vec::new(),
+            geometry_mask: None,
         };
         let output = ctx.run_ui(Default::default(), |ui| {
             let mut sync = PendingSync { uv_size: Some([256, 256]), ..Default::default() };

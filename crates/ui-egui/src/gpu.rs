@@ -2724,6 +2724,7 @@ pub(crate) mod tests {
             shade: Default::default(),
             visible: vec![true],
             overlay: Vec::new(),
+            geometry_mask: None,
         };
         drop(ViewCallback { frame, set_heights: Vec::new(), sync: Mutex::new(Some(out)), rect: egui::Rect::ZERO, lost: gpu.lost.clone() });
         let replay = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
@@ -2813,6 +2814,7 @@ pub(crate) mod tests {
             shade: Shade { view_mode: 1, channel: 0, ..Default::default() },
             visible: vec![true],
             overlay: vec![],
+            geometry_mask: None,
         };
         for size in [1024, 2048] {
             if size != 1024 {
@@ -6225,6 +6227,7 @@ pub(crate) mod tests {
             shade: Shade { view_mode: 1, channel: 0, ..Default::default() },
             visible: vec![true],
             overlay: vec![],
+            geometry_mask: None,
         };
         let mut draw = |s: &mut Session| {
             let scene = gpu.sync(s, None, None, 0, FRAME_BUDGET_MS);
