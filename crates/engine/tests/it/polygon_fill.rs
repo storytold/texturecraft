@@ -438,9 +438,7 @@ fn a_legacy_point_and_box_ignore_the_polygon_fill_loop_setting() {
     let point = json!({"x": start.x, "y": start.y});
     let span = json!({"x0": start.x, "y0": start.y - 1.0, "x1": end.x, "y1": end.y + 1.0});
     let layer = session.selected_layer().unwrap();
-    let far_coverage = |session: &Session| {
-        session.doc.pixels.layer(layer, Channel::BaseColor).map_or(0, |image| image.get(112, 16)[3])
-    };
+    let far_coverage = |session: &Session| session.doc.pixels.layer(layer, Channel::BaseColor).map_or(0, |image| image.get(112, 16)[3]);
 
     execute(&mut session, "tool.fillSelection", &json!({"shape": "wholeLoop"})).unwrap();
     execute(&mut session, "tool.fillMode", &json!({"mode": "mesh"})).unwrap();

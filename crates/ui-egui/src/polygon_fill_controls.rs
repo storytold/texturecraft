@@ -91,9 +91,10 @@ fn fill_color_swatch(ui: &mut Ui, label: &str, linear: &mut [f32; 3]) -> bool {
     let popup_id = response.id.with("fill_color");
     let ctx = ui.ctx();
     let was_open = egui::Popup::is_id_open(ctx, popup_id);
-    let shown = egui::Popup::menu(&response).id(popup_id).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        crate::widgets::color_picker(ui, popup_id.with("picker"), &mut color, PICKER_WIDTH)
-    });
+    let shown = egui::Popup::menu(&response)
+        .id(popup_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| crate::widgets::color_picker(ui, popup_id.with("picker"), &mut color, PICKER_WIDTH));
     if egui::Popup::is_id_open(ctx, popup_id) {
         if let Some(popup) = &shown {
             crate::color_picker::remember_window(ctx, popup.response.rect);

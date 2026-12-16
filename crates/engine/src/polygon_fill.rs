@@ -367,9 +367,7 @@ impl Session {
         let changed = if self.quick_mask.editing {
             self.paint_polygon_fill(texture_set, &canvas, &paint)?
         } else {
-            self.edit_if_changed("Polygon fill", false, |session| {
-                session.paint_polygon_fill(texture_set, &canvas, &paint).map(|changed| (changed, changed))
-            })?
+            self.edit_if_changed("Polygon fill", false, |session| session.paint_polygon_fill(texture_set, &canvas, &paint).map(|changed| (changed, changed)))?
         };
 
         Ok((triangles.len(), changed))
@@ -433,7 +431,9 @@ impl Session {
 
         let texture_set = drag.ts;
         let previous = std::mem::replace(&mut self.doc, drag.before.clone());
-        if drag.changed && let Some(masks) = &drag.quick_mask_before {
+        if drag.changed
+            && let Some(masks) = &drag.quick_mask_before
+        {
             self.quick_mask.masks = masks.clone();
             self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
         }

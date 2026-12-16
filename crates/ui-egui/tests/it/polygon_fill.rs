@@ -217,12 +217,9 @@ fn interrupting_a_loop_never_reuses_the_press_for_a_rectangle() {
 
 #[test]
 fn losing_window_focus_finishes_a_fill_and_blocks_the_old_press() {
-    for (shape, uv_view) in [
-        (FillSelection::Rectangle, false),
-        (FillSelection::PartialLoop, false),
-        (FillSelection::WholeLoop, false),
-        (FillSelection::Rectangle, true),
-    ] {
+    for (shape, uv_view) in
+        [(FillSelection::Rectangle, false), (FillSelection::PartialLoop, false), (FillSelection::WholeLoop, false), (FillSelection::Rectangle, true)]
+    {
         let mut harness = quad_loop_app();
         harness.state_mut().session.tool.polygon_fill.selection = shape;
         let (start, end, other) = if uv_view {
