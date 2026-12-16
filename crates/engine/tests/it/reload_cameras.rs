@@ -78,3 +78,24 @@ fn reload_cameras_change_mesh_keeps_renamed_and_legacy_views() {
     execute(&mut s, "file.changeMesh", &json!({"path":path})).unwrap();
     assert_eq!(s.doc.project.cameras[1..], before[1..]);
 }
+
+#[test]
+fn reload_cameras_matches_repeated_names_in_source_order() {
+    let source = scene(0.9, "Shot");
+    let mut s = Session::from_mesh_bytes("shot.gltf", &source, 128, "scene").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updated.gltf");
+    std::fs::write(&path, scene(0.5, "Shot")).unwrap();
+    for clear in [false, true, false] {
+        if clear {
+            s.doc.project.cameras.clear();
+        }
+        execute(&mut s, "file.reimportMesh", &json!({"path":path,"importCameras":true})).unwrap();
+        let cameras = &s.doc.project.cameras;
+        assert_eq!(cameras.len(), 2);
+        for (camera, fov) in cameras.iter().zip([0.5_f32, 0.6]) {
+            assert_eq!(camera.name, "Shot");
+            assert!((camera.fov - fov.to_degrees()).abs() < 0.001);
+        }
+    }
+}
