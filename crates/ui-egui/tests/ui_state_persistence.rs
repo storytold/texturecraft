@@ -247,8 +247,7 @@ fn shared_swatches_survive_repeated_saves_of_an_unchanged_snapshot() {
     use texturecraft_ui_egui::ui_state_store::UiStateStore;
 
     for rejected_key in [None, Some("ui.swatches.json")] {
-        let mut storage = MemoryStorage::default();
-        storage.rejected_key = rejected_key;
+        let mut storage = MemoryStorage { rejected_key, ..MemoryStorage::default() };
         let mut first = UiStateStore::default();
         let mut other = UiStateStore::default();
         let mut a = first.load(Some(&storage)).unwrap_or_default();
