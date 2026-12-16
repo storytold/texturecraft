@@ -235,7 +235,7 @@ pub(crate) fn camera_json(s: &Session) -> Value {
     json!({
         "yaw": c.yaw.to_degrees(), "pitch": c.pitch.to_degrees(), "distance": c.distance, "fov": c.fov,
         "focalLength": crate::camera_cmds::focal_length(c.fov, crate::camera_cmds::film_height(s)),
-        "frameAspect": c.frame_aspect,
+        "frameAspect": c.frame_aspect, "selectionToken": crate::camera_cmds::selection_token(s),
         "target": c.target.to_array(), "eye": c.eye().to_array(), "ortho": c.ortho,
         "rotation": if c.free { "free" } else { "constrained" },
     })

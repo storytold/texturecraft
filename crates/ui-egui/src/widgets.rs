@@ -97,8 +97,9 @@ pub(crate) fn value_header(ui: &mut Ui, label: &str, value: &mut f32, range: std
                 let id = ui.next_auto_id();
                 let shown = format!("{value:.decimals$}");
 
-                // Keep unfinished input while the document value is re-read each frame
-                let mut text = ui.data(|data| data.get_temp::<String>(id)).unwrap_or_else(|| shown.clone());
+                // Keep the draft only while its source is current, including after camera Restore
+                let source = id.with("draft_source");
+                let mut text = ui.data(|data| data.get_temp::<String>(id).filter(|_| data.get_temp::<f32>(source) == Some(*value))).unwrap_or_else(|| shown.clone());
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .id(id)
@@ -108,9 +109,15 @@ pub(crate) fn value_header(ui: &mut Ui, label: &str, value: &mut f32, range: std
                         .frame(egui::Frame::NONE),
                 );
                 if response.has_focus() {
-                    ui.data_mut(|data| data.insert_temp(id, text));
+                    ui.data_mut(|data| {
+                        data.insert_temp(source, *value);
+                        data.insert_temp(id, text);
+                    });
                 } else {
-                    ui.data_mut(|data| data.remove_temp::<String>(id));
+                    ui.data_mut(|data| {
+                        data.remove_temp::<f32>(source);
+                        data.remove_temp::<String>(id);
+                    });
 
                     // Escape can lose focus before the app consumes the key
                     let escape =

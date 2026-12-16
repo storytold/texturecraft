@@ -53,6 +53,90 @@ fn changes_belong_to_one_camera_and_the_lock_protects_its_lens_and_pose() {
     assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["fov"], lens["fov"]);
 }
 
+fn updated_shot() -> Session {
+    let mut s = session();
+    execute(&mut s, "camera.set", &json!({"fov": 20})).unwrap();
+    execute(&mut s, "camera.add", &json!({"name": "Shot"})).unwrap();
+    execute(&mut s, "camera.select", &json!({"index": 0})).unwrap();
+    execute(&mut s, "camera.set", &json!({"fov": 35, "yaw": 40})).unwrap();
+    execute(&mut s, "camera.update", &json!({})).unwrap();
+    s
+}
+
+#[test]
+fn locked_presets_block_history_replacements_without_losing_the_step() {
+    let mut s = updated_shot();
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+
+    for (command, saved, after) in [("edit.redo", 20.0, 35.0), ("edit.undo", 35.0, 20.0)] {
+        execute(&mut s, "camera.options", &json!({"locked": true})).unwrap();
+        let history = execute(&mut s, "edit.history", &json!({})).unwrap();
+        let before = s.doc.project.cameras.clone();
+        assert!(execute(&mut s, command, &json!({})).is_err());
+        assert_eq!(s.doc.project.cameras, before);
+        assert_eq!(execute(&mut s, "edit.history", &json!({})).unwrap(), history);
+        assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["fov"], saved);
+
+        execute(&mut s, "camera.options", &json!({"locked": false})).unwrap();
+        execute(&mut s, command, &json!({})).unwrap();
+        assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["fov"], after);
+    }
+}
+
+#[test]
+fn working_lens_survives_history_reselection_and_reopening() {
+    let mut s = updated_shot();
+    execute(&mut s, "camera.options", &json!({"fov": 55})).unwrap();
+    for (command, saved) in [("edit.undo", 20.0), ("edit.redo", 35.0), ("edit.undo", 20.0)] {
+        execute(&mut s, command, &json!({})).unwrap();
+        assert_eq!(s.camera.fov, 55.0);
+        let shot = &s.doc.project.cameras[0];
+        assert_eq!(shot.fov, saved);
+        assert_eq!(shot.edited_fov, Some(s.camera.fov));
+        execute(&mut s, "camera.select", &json!({})).unwrap();
+        assert_eq!(execute(&mut s, "camera.select", &json!({"index": 0})).unwrap()["fov"], 55.0);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("working.tcraft");
+    execute(&mut s, "file.saveAs", &json!({"path": path})).unwrap();
+    execute(&mut s, "file.open", &json!({"path": path})).unwrap();
+    assert_eq!(execute(&mut s, "camera.select", &json!({"index": 0})).unwrap()["fov"], 55.0);
+    assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["fov"], 20.0);
+}
+
+#[test]
+fn selection_tokens_protect_update_and_restore_across_selection_and_document_changes() {
+    let mut s = updated_shot();
+    let first = execute(&mut s, "camera.list", &json!({})).unwrap()["selectionToken"].clone();
+    execute(&mut s, "camera.add", &json!({"name": "Other"})).unwrap();
+    s.doc.project.cameras[1].name = "Shot".into();
+    let selected = execute(&mut s, "camera.select", &json!({"index": 1})).unwrap();
+    let token = &selected["selectionToken"];
+    execute(&mut s, "camera.options", &json!({"fov": 60})).unwrap();
+
+    for cmd in ["camera.update", "camera.restore"] {
+        for stale in [first.clone(), json!(null), json!("bad")] {
+            assert!(execute(&mut s, cmd, &json!({"expectedSelection": stale})).is_err());
+        }
+    }
+    assert_eq!(s.doc.project.cameras[1].edited_fov, Some(60.0));
+    assert_ne!(&first, token);
+
+    execute(&mut s, "camera.remove", &json!({"index": 0})).unwrap();
+    let guard = json!({"expectedSelection": token});
+    execute(&mut s, "camera.update", &guard).unwrap();
+    assert_eq!(s.doc.project.cameras[0].fov, 60.0);
+    execute(&mut s, "camera.options", &json!({"fov": 45})).unwrap();
+    execute(&mut s, "camera.options", &json!({"locked": true})).unwrap();
+    assert_eq!(execute(&mut s, "camera.restore", &guard).unwrap()["fov"], 60.0);
+
+    let mut replacement = updated_shot();
+    for cmd in ["camera.update", "camera.restore"] {
+        assert!(execute(&mut replacement, cmd, &json!({"expectedSelection": first})).is_err());
+    }
+}
+
 #[test]
 fn undo_of_a_different_camera_keeps_the_working_lens_and_lock() {
     let mut s = session();

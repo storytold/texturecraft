@@ -30,8 +30,8 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             select
         ),
-        cmd!("camera.restore", "Restore camera", [], None, "{}", always, restore),
-        cmd!("camera.update", "Update camera", [], None, "{}", has_cameras, update),
+        cmd!("camera.restore", "Restore camera", [], None, "{expectedSelection?: selectionToken from camera.list}", always, restore),
+        cmd!("camera.update", "Update camera", [], None, "{expectedSelection?: selectionToken from camera.list}", has_cameras, update),
         cmd!("camera.options", "Camera settings", [], None, "{fov? | focalLength? (mm), locked?, frameOpacity? (0..1)}", always, options),
         cmd!("camera.remove", "Remove camera", [], None, "{index? | name?}", has_cameras, remove),
         cmd!("camera.rename", "Rename camera", [], None, "{index? | name?, to}", has_cameras, rename),
@@ -161,29 +161,45 @@ pub fn selected(s: &Session) -> Option<usize> {
     s.selected_camera.filter(|&index| index < s.doc.project.cameras.len())
 }
 
-/// Keep the selected shot and its working settings across unrelated undo and redo steps.
-/// Most steps keep all the camera slots. Only build an index when the list changed.
-pub(crate) fn follow_history(s: &mut Session, previous: &[Camera]) {
-    let cameras = &mut s.doc.project.cameras;
+pub(crate) type CameraSlots = Option<HashMap<*const (), usize>>;
+
+fn slot(slots: &CameraSlots, previous: &[Camera], index: usize) -> Option<usize> {
+    let old = previous.get(index)?;
+    match slots {
+        Some(by_key) => by_key.get(&Arc::as_ptr(&old.history_key)).copied(),
+        None => Some(index),
+    }
+}
+
+/// Check locked presets before invalidating caches or changing the live selection
+pub(crate) fn history_slots(previous: &[Camera], cameras: &[Camera]) -> Result<CameraSlots> {
     let same_order = cameras.len() == previous.len() && cameras.iter().zip(previous).all(|(a, b)| Arc::ptr_eq(&a.history_key, &b.history_key));
     let slots = (!same_order).then(|| cameras.iter().enumerate().map(|(i, camera)| (Arc::as_ptr(&camera.history_key), i)).collect::<HashMap<_, _>>());
-    let slot = |index: usize| {
-        let old = previous.get(index)?;
-        match &slots {
-            Some(by_key) => by_key.get(&Arc::as_ptr(&old.history_key)).copied(),
-            None => Some(index),
-        }
-    };
-    for (i, old) in previous.iter().enumerate() {
-        if let Some(camera) = slot(i).and_then(|j| cameras.get_mut(j)) {
-            camera.locked = old.locked;
-            camera.frame_opacity = old.frame_opacity;
-            if old.fov == camera.fov {
-                camera.edited_fov = old.edited_fov;
-            }
+
+    for (i, old) in previous.iter().enumerate().filter(|(_, camera)| camera.locked) {
+        let Some(next) = slot(&slots, previous, i).and_then(|j| cameras.get(j)) else { continue };
+        if old.target != next.target || old.yaw != next.yaw || old.pitch != next.pitch || old.distance != next.distance
+            || old.fov != next.fov || old.ortho != next.ortho || old.orientation != next.orientation
+        {
+            return Err(crate::EngineError::Other(format!("Unlock camera '{}' before changing its saved view", old.name)));
         }
     }
-    s.selected_camera = s.selected_camera.and_then(slot);
+
+    Ok(slots)
+}
+
+/// Keep working settings independent of the saved pose and lens being undone or redone
+pub(crate) fn follow_history(s: &mut Session, previous: &[Camera], slots: CameraSlots) {
+    for (i, old) in previous.iter().enumerate() {
+        if let Some(camera) = slot(&slots, previous, i).and_then(|j| s.doc.project.cameras.get_mut(j)) {
+            camera.locked = old.locked;
+            camera.frame_opacity = old.frame_opacity;
+            let working = old.edited_fov.unwrap_or(old.fov);
+            camera.edited_fov = (working != camera.fov).then_some(working);
+        }
+    }
+
+    s.selected_camera = s.selected_camera.and_then(|i| slot(&slots, previous, i));
     s.camera.frame_aspect = selected(s).and_then(|i| s.doc.project.cameras[i].aspect());
 }
 
@@ -256,7 +272,22 @@ fn options(s: &mut Session, params: &Value) -> Result<Value> {
     Ok(crate::view_cmds::camera_json(s))
 }
 
-fn restore(s: &mut Session, _: &Value) -> Result<Value> {
+pub(crate) fn selection_token(s: &Session) -> Option<u64> {
+    selected(s).map(|_| s.camera_selection_token)
+}
+
+fn check_selection(s: &Session, cmd: &str, params: &Value) -> Result<()> {
+    if let Some(expected) = params.get("expectedSelection")
+        && !expected.as_u64().is_some_and(|token| Some(token) == selection_token(s))
+    {
+        return Err(bad(cmd, "camera selection changed or invalid expectedSelection (see camera.list)"));
+    }
+
+    Ok(())
+}
+
+fn restore(s: &mut Session, params: &Value) -> Result<Value> {
+    check_selection(s, "camera.restore", params)?;
     if let Some(index) = selected(s) {
         if s.doc.project.cameras[index].edited_fov.take().is_some() {
             s.mark_modified();
@@ -267,7 +298,8 @@ fn restore(s: &mut Session, _: &Value) -> Result<Value> {
     }
 }
 
-fn update(s: &mut Session, _: &Value) -> Result<Value> {
+fn update(s: &mut Session, params: &Value) -> Result<Value> {
+    check_selection(s, "camera.update", params)?;
     let index = selected(s).ok_or_else(|| bad("camera.update", "choose a saved camera first"))?;
     if lens_locked(s) {
         return Err(bad("camera.update", "unlock the camera first"));
@@ -333,7 +365,7 @@ fn list(s: &Session) -> Value {
             })
         })
         .collect();
-    json!({ "cameras": cams, "current": current(s), "selected": selected(s), "changed": changed(s) })
+    json!({ "cameras": cams, "current": current(s), "selected": selected(s), "selectionToken": selection_token(s), "changed": changed(s) })
 }
 
 /// The camera `index` or `name` of params `p` points at.
@@ -390,7 +422,11 @@ fn select(session: &mut Session, params: &Value) -> Result<Value> {
         // Use the whole mesh radius even after framing a texture set
         session.camera.scene_radius = session.mesh.radius();
         apply(&mut session.camera, camera);
-        session.selected_camera = Some(camera_index);
+        if session.selected_camera != Some(camera_index) {
+            static NEXT_SELECTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            session.camera_selection_token = NEXT_SELECTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            session.selected_camera = Some(camera_index);
+        }
     }
 
     session.revision = session.revision.wrapping_add(1);

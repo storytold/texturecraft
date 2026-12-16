@@ -857,6 +857,18 @@ With no preset selected, the lens belongs to the default camera. The list includ
 (24 mm unless provided by the file), `frameAspect`, saved `fov` and optional `editedFov`.
 The frame, lock and working lens are stored per camera. Selecting the default camera clears the frame.
 
+Undo and Redo keep the working field of view when the saved lens changes. A step that would
+replace a locked preset's saved pose or lens waits until the camera is unlocked. Unrelated
+edits remain available. Older builds can silently drop lock, working lens, frame and sensor
+settings when saving a project. Use a separate copy when editing in an older build.
+
+To update or restore a particular selection in a shared session, read `selectionToken` from
+`camera.select` or `camera.list` and pass it as `expectedSelection` to `camera.update` or
+`camera.restore`. A stale token rejects the command before changing the camera. The token
+tracks the current selection across renames and list shifts, and expires when the selection
+or open document changes. Fetch it again after reconnecting. Stop if the engine omits the
+token or returns null. Omitting `expectedSelection` targets the current selection as before.
+
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
 `camera.remove {index? | name?}` edit them. `camera.bookmark1` … `camera.bookmark9`

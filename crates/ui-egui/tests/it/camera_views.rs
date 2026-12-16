@@ -358,6 +358,39 @@ fn preset_panel() -> Harness<'static, TextureCraftApp> {
 }
 
 #[test]
+fn restoring_the_same_preset_clears_the_previous_fov_draft() {
+    let mut h = preset_panel();
+    h.state_mut().run("camera.options", json!({"fov": 35})).unwrap();
+    h.run_steps(3);
+    let row = h.get_by_label("Field of view (deg)").rect().center().y;
+    h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
+    h.run_steps(2);
+    assert!(h.get_all_by_role(egui::Role::TextInput).any(|field| field.is_focused()));
+
+    let context = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &json!({"id": "camera.restore", "params": {}}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+
+    assert_eq!(h.state().session.camera.fov, 20.0);
+    assert_eq!(h.state().session.doc.project.cameras[0].edited_fov, None);
+
+    // Re-reading an unchanged lens must leave an unfinished draft alone
+    let row = h.get_by_label("Field of view (deg)").rect().center().y;
+    h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("42".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().session.camera.fov, 20.0);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().session.camera.fov, 42.0);
+}
+
+#[test]
 fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
     for label in ["Field of view (deg)", "Outside frame opacity"] {
         let mut h = preset_panel();

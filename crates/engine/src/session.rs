@@ -626,6 +626,7 @@ pub struct Session {
     pub target: StackTarget,
     pub camera: OrbitCamera,
     pub(crate) selected_camera: Option<usize>,
+    pub(crate) camera_selection_token: u64,
     pub view: ViewMode,
     /// The image resource [`ViewMode::Image`] shows
     pub view_image: Option<String>,
@@ -750,6 +751,7 @@ impl Session {
             target: StackTarget::Content,
             camera,
             selected_camera: None,
+            camera_selection_token: 0,
             view: ViewMode::Material,
             view_image: None,
             solo: None,
@@ -1367,9 +1369,10 @@ impl Session {
     /// Bookkeeping after an undo or redo moved the document from `other` to the current one: mark it
     /// modified, invalidate what changed, and keep the paint target valid.
     fn after_history(&mut self, other: &Document) -> Result<()> {
+        let slots = crate::camera_cmds::history_slots(&other.project.cameras, &self.doc.project.cameras)?;
         self.try_invalidate_changed(other)?;
         self.follow_renamed_resources(other);
-        crate::camera_cmds::follow_history(self, &other.project.cameras);
+        crate::camera_cmds::follow_history(self, &other.project.cameras, slots);
 
         // Pending operations may still hold layer IDs from the discarded snapshot
         self.doc.project.next_id = self.doc.project.next_id.max(other.project.next_id);
