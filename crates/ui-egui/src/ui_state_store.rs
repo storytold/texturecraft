@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use texturecraft_engine::core::fingerprint;
+
 use crate::UiState;
 
 /// eframe storage key of the UI state as JSON, where there is no file
@@ -39,6 +41,9 @@ pub struct UiStateStore {
     frozen: bool,
     /// Fingerprint of the separate palette, including an explicit empty list after removal
     saved_swatches: Option<u64>,
+    swatches_unreadable: bool,
+    /// Common prefix for merging additions by other tabs without guessing which colours were removed
+    browser_base: Vec<[f32; 3]>,
     warning: Option<String>,
     last_warning: Option<String>,
 }
@@ -63,19 +68,27 @@ impl UiStateStore {
 
         // Until the first save, keep the palette embedded by earlier versions
         let parsed = match saved {
-            Ok(None) => return ui,
+            Ok(None) => {
+                if self.file.is_none() && let Some(ui) = &ui {
+                    self.browser_base.clone_from(&ui.shared_swatches);
+                }
+                return ui;
+            }
             Ok(Some(bytes)) if bytes.len() as u64 <= MAX_FILE_BYTES => {
-                serde_json::from_slice(&bytes).ok().map(|colors| (colors, texturecraft_engine::core::fingerprint(&bytes)))
+                serde_json::from_slice(&bytes).ok().map(|colors| (colors, fingerprint(&bytes)))
             }
             _ => None,
         };
         if let Some((colors, fingerprint)) = parsed {
             self.saved_swatches = Some(fingerprint);
+            if self.file.is_none() {
+                self.browser_base.clone_from(&colors);
+            }
             ui.get_or_insert_with(UiState::default).shared_swatches = colors;
         } else {
-            self.frozen = true;
+            self.swatches_unreadable = true;
             self.warn_swatches(crate::i18n::tr(
-                "Shared swatches could not be read. Saving is disabled for this session. Back up the palette and check access before restarting.",
+                "Shared swatches could not be read. Only palette saving is disabled for this session. Back up the palette and check access before restarting.",
             ));
         }
 
@@ -125,6 +138,30 @@ impl UiStateStore {
         ui
     }
 
+    /// Adopt concurrent additions in the live palette before saving, including when a write needs a retry
+    pub(crate) fn save_live(&mut self, ui: &mut UiState, storage: &mut dyn eframe::Storage) {
+        if self.file.is_none() && !self.swatches_unreadable {
+            self.merge_additions(&mut ui.shared_swatches, storage);
+        }
+        self.save(ui, storage);
+    }
+
+    fn merge_additions(&mut self, local: &mut Vec<[f32; 3]>, storage: &dyn eframe::Storage) {
+        let Some(added) = local.strip_prefix(self.browser_base.as_slice()).filter(|added| !added.is_empty()) else { return };
+        let Some(text) = storage.get_string(SWATCHES_KEY).filter(|text| text.len() as u64 <= MAX_FILE_BYTES) else { return };
+        let current = fingerprint(text.as_bytes());
+        if self.saved_swatches == Some(current) {
+            return;
+        }
+        let Ok(mut latest) = serde_json::from_str::<Vec<[f32; 3]>>(&text) else { return };
+        if latest.starts_with(&self.browser_base) {
+            self.saved_swatches = Some(current);
+            self.browser_base.clone_from(&latest);
+            latest.extend_from_slice(added);
+            *local = latest;
+        }
+    }
+
     /// Save `ui` as JSON once an unreadable saved state is kept, and drop the RON copy of earlier builds
     pub fn save(&mut self, ui: &UiState, storage: &mut dyn eframe::Storage) {
         if self.frozen {
@@ -159,10 +196,7 @@ impl UiStateStore {
             return;
         }
 
-        if !self.save_swatches(&ui.shared_swatches, storage) {
-            self.warn_swatches(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. Settings will be retried."));
-            return;
-        }
+        let palette_saved = !self.swatches_unreadable && self.save_swatches(&ui.shared_swatches, storage);
 
         let saved = match &self.file {
             Some(file) => write_file(file, json.as_bytes()),
@@ -170,8 +204,10 @@ impl UiStateStore {
         };
         if saved {
             storage.remove_string(RON_STORAGE_KEY);
-            self.warning = None;
-            self.last_warning = None;
+            if palette_saved {
+                self.warning = None;
+                self.last_warning = None;
+            }
         } else {
             self.warn("Settings could not be saved. Check free space and write access, or browser storage permissions and quota. The previous settings have been kept; saving will be retried.");
         }
@@ -181,19 +217,38 @@ impl UiStateStore {
         if colors.is_empty() && self.saved_swatches.is_none() {
             return true;
         }
+        if self.file.is_none() && self.saved_swatches.is_some() && self.browser_base == colors {
+            return true;
+        }
 
-        let Ok(json) = serde_json::to_string(colors) else { return false };
-        let fingerprint = texturecraft_engine::core::fingerprint(json.as_bytes());
-        if self.saved_swatches == Some(fingerprint) {
+        let Ok(json) = serde_json::to_string(colors) else {
+            self.warn_swatches(crate::i18n::tr("Shared swatches could not be encoded. The saved palette was not replaced."));
+            return false;
+        };
+        let next = fingerprint(json.as_bytes());
+        if self.saved_swatches == Some(next) {
             return true;
         }
 
         let saved = match &self.file {
             Some(file) => write_file(&file.with_extension("swatches.json"), json.as_bytes()),
-            None => write_storage(storage, SWATCHES_KEY, json),
+            None => {
+                let current = storage.get_string(SWATCHES_KEY).map(|text| fingerprint(text.as_bytes()));
+                if current != self.saved_swatches {
+                    self.warn_swatches(crate::i18n::tr("Shared swatches changed in another tab. The saved palette was not replaced. Copy your unsaved colours before reloading."));
+                    return false;
+                }
+                write_storage(storage, SWATCHES_KEY, json)
+            }
         };
         if saved {
-            self.saved_swatches = Some(fingerprint);
+            self.saved_swatches = Some(next);
+            if self.file.is_none() {
+                self.browser_base.clear();
+                self.browser_base.extend_from_slice(colors);
+            }
+        } else {
+            self.warn_swatches(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. The palette will be retried."));
         }
         saved
     }

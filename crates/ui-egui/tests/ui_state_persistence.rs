@@ -123,6 +123,94 @@ fn shared_swatches_retry_a_refused_browser_write() {
 }
 
 #[test]
+fn shared_swatches_failures_leave_preferences_writable() {
+    use texturecraft_ui_egui::ui_state_store::{UiStateStore, read};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ui.json");
+    let palette = file.with_extension("swatches.json");
+    std::fs::write(&palette, "interrupted").unwrap();
+    let mut store = UiStateStore::new(Some(file.clone()));
+    let mut ui = store.load(None).unwrap_or_default();
+    ui.split_ratio = 0.35;
+    ui.shared_swatches.push([0.3; 3]);
+    store.save(&ui, &mut MemoryStorage::default());
+
+    assert_eq!(std::fs::read_to_string(palette).unwrap(), "interrupted");
+    assert_eq!(read(&file).unwrap().split_ratio, ui.split_ratio);
+    assert!(store.take_warning().unwrap().contains("ui.swatches.json"));
+}
+
+#[test]
+fn shared_swatches_failed_edits_retry_separately_from_preferences() {
+    use texturecraft_ui_egui::ui_state_store::UiStateStore;
+
+    let mut storage = MemoryStorage::default();
+    storage.values.insert("ui.swatches.json".into(), "[[0.1,0.2,0.3]]".into());
+    let mut store = UiStateStore::default();
+    let mut ui = store.load(Some(&storage)).unwrap();
+    let original = ui.shared_swatches.clone();
+    ui.split_ratio = 0.35;
+    ui.shared_swatches.push([0.7; 3]);
+    storage.rejected_key = Some("ui.swatches.json");
+    store.save(&ui, &mut storage);
+
+    let restored = UiStateStore::default().load(Some(&storage)).unwrap();
+    assert_eq!(restored.shared_swatches, original);
+    assert_eq!(restored.split_ratio, ui.split_ratio);
+    assert!(store.take_warning().unwrap().contains("ui.swatches.json"));
+    store.save(&ui, &mut storage);
+    assert!(store.take_warning().is_none());
+
+    storage.rejected_key = None;
+    store.save(&ui, &mut storage);
+    assert_eq!(UiStateStore::default().load(Some(&storage)).unwrap().shared_swatches, ui.shared_swatches);
+}
+
+#[test]
+fn shared_swatches_merge_two_tabs_additions_once_even_after_a_refused_write() {
+    let mut storage = MemoryStorage::default();
+    storage.values.insert("ui.swatches.json".into(), "[[0.1,0.2,0.3]]".into());
+    let mut first = app(&storage, false);
+    let mut second = app(&storage, false);
+    first.state_mut().ui.shared_swatches.push([0.4; 3]);
+    second.state_mut().ui.shared_swatches.push([0.7; 3]);
+    first.state_mut().save(&mut storage);
+    storage.rejected_key = Some("ui.swatches.json");
+    second.state_mut().save(&mut storage);
+    storage.rejected_key = None;
+    second.state_mut().save(&mut storage);
+    second.state_mut().save(&mut storage);
+
+    let mut expected = vec![[0.1, 0.2, 0.3], [0.4; 3], [0.7; 3]];
+    assert_eq!(second.state().ui.shared_swatches, expected);
+    assert_eq!(app(&storage, false).state().ui.shared_swatches, expected);
+
+    first.state_mut().ui.shared_swatches.push([0.9; 3]);
+    first.state_mut().save(&mut storage);
+    expected.push([0.9; 3]);
+    assert_eq!(app(&storage, false).state().ui.shared_swatches, expected);
+}
+
+#[test]
+fn shared_swatches_conflicting_removal_preserves_the_saved_palette_and_warns() {
+    let mut storage = MemoryStorage::default();
+    storage.values.insert("ui.swatches.json".into(), "[[0.1,0.2,0.3]]".into());
+    let mut first = app(&storage, false);
+    let mut second = app(&storage, false);
+    first.state_mut().ui.shared_swatches.push([0.4; 3]);
+    first.state_mut().save(&mut storage);
+    second.state_mut().ui.shared_swatches.clear();
+    second.state_mut().ui.split_ratio = 0.35;
+    second.state_mut().save(&mut storage);
+
+    let restored = app(&storage, false);
+    assert_eq!(restored.state().ui.shared_swatches, first.state().ui.shared_swatches);
+    assert_eq!(restored.state().ui.split_ratio, second.state().ui.split_ratio);
+    assert!(second.state().toasts.iter().any(|toast| toast.error && toast.text.contains("another tab")));
+}
+
+#[test]
 fn app_save_restores_both_customized_modes() {
     let mut storage = MemoryStorage::default();
     let mut original = app(&storage, false);

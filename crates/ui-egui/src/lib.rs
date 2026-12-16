@@ -1526,7 +1526,6 @@ impl eframe::App for TextureCraftApp {
         raw_input.dropped_files.retain(|file| web_files::accepts_drop(modal, file.path()));
 
         if modal.is_some() {
-            self.picking_color = None;
             self.panel_pick.cancel();
         } else {
             self.panel_pick.input(ctx, raw_input, &mut self.picking_color, self.eyedropper_project_id);
@@ -1553,7 +1552,7 @@ impl eframe::App for TextureCraftApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
-        self.ui_store.save(&self.ui, storage);
+        self.ui_store.save_live(&mut self.ui, storage);
         self.report_ui_storage_warning();
         export_templates::save_library(self, storage);
     }
@@ -1698,6 +1697,11 @@ impl eframe::App for TextureCraftApp {
             }
             let events = std::mem::take(&mut self.fired_clipboard);
             menus::forwarded_shortcuts(self, ctx, events, egui::Modifiers::NONE);
+        }
+
+        // Let the armed pick take Escape before Export, but never sample through a modal
+        if self.picking_color.is_some() && held_dialogs::HeldDialogs::input_layer(ctx, &self.ui.windows).is_some() {
+            self.picking_color = None;
         }
         screen_pick::sync(self, ctx);
         self.panel_pick.update(ctx, self.session.project_id, self.picking_color.is_some());
