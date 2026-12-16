@@ -5,7 +5,7 @@ use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
 use super::{PreviewPointer, preview_width};
-use crate::preview_image::stroke_strip;
+use crate::preview_image::stroke_strip_with_length;
 
 /// A temporary stroke. Coordinates are fractions of the preview rectangle.
 #[derive(Clone, Default)]
@@ -116,7 +116,7 @@ impl TestStroke {
         let preview_radius = preview_width(brush) * 0.5 * scale;
         let full = brush.uv_stamp_radius(1.0).max(f32::MIN_POSITIVE);
         let radius = |t| preview_radius * brush.uv_stamp_radius(sample(t).1) / full;
-        stroke_strip(brush, image, size, radius, curve, |x| tints.get(x).copied().unwrap_or([u8::MAX; 3]))
+        stroke_strip_with_length(brush, image, size, radius, curve, |x| tints.get(x).copied().unwrap_or([u8::MAX; 3]), Some(length))
     }
 }
 
@@ -151,5 +151,27 @@ mod tests {
         assert_eq!(picture.pixels[64 * size[0] + 64].a(), 0, "the picture does not paint outside the stroke");
         stroke.clear();
         assert!(stroke.is_empty(), "reset restores the example gesture");
+    }
+
+    #[test]
+    fn a_long_thin_stroke_stays_connected_at_close_spacing() {
+        let mut stroke = TestStroke::default();
+        let size = [128, 100];
+        let rect = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(128.0, 100.0));
+        for row in 0..28 {
+            let y = 8.5 + 3.0 * row as f32;
+            let (start, end) = if row % 2 == 0 { (8.5, 119.5) } else { (119.5, 8.5) };
+            stroke.sample(rect, pos2(start, y), 1.0);
+            stroke.sample(rect, pos2(end, y), 1.0);
+        }
+
+        let close = BrushSettings { size: 0.0005, hardness: 1.0, ..BrushSettings::default() };
+        let wide = BrushSettings { spacing: 2.5, ..close.clone() };
+        let center_rows = || (0..28).flat_map(|row| (9..119).map(move |x| (8 + row * 3) * size[0] + x));
+        let continuous = stroke.render(&close, None, size, 1.0, &[[255; 3]; 128]);
+        let spaced = stroke.render(&wide, None, size, 1.0, &[[255; 3]; 128]);
+
+        assert!(center_rows().all(|index| continuous.pixels[index].a() > 0), "the tight brush reaches every sweep without gaps");
+        assert!(center_rows().any(|index| spaced.pixels[index].a() == 0), "deliberately wide spacing still leaves gaps");
     }
 }

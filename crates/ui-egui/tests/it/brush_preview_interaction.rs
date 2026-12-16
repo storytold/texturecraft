@@ -97,6 +97,7 @@ fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_lig
     let mut h = harness();
     let control = h.get_by_role_and_label(Role::Button, "Preview light").rect();
     let initial = sphere(&h, control);
+    let initial_orientation = h.get_by_role_and_label(Role::Button, "Preview light").value().expect("the light reports its orientation");
     let project = h.state().session.doc.project.clone();
     let material = h.state().session.tool.clone();
     drag(&mut h, &[control.center(), control.center() + vec2(24.0, 10.0)]);
@@ -105,18 +106,26 @@ fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_lig
     assert!(turned.iter().map(|(pos, _)| pos).eq(initial.iter().map(|(pos, _)| pos)), "the sphere itself does not turn or move");
     assert_ne!(turned, initial, "dragging changes the light");
     assert!(h.get_by_role_and_label(Role::Button, "Preview light").is_focused(), "the drag focuses the light control");
+    let turned_orientation = h.get_by_role_and_label(Role::Button, "Preview light").value().expect("the light reports its orientation after dragging");
+    assert_ne!(turned_orientation, initial_orientation, "dragging updates the accessible light orientation");
 
     button(&mut h, control.center(), PointerButton::Primary, true);
     button(&mut h, control.center(), PointerButton::Primary, false);
     assert_eq!(sphere(&h, control), turned, "a primary click leaves the light unchanged");
-    assert!(h.get_by_role_and_label(Role::Button, "Preview light").is_focused(), "the click keeps focus on the light control");
+    let clicked_light = h.get_by_role_and_label(Role::Button, "Preview light");
+    assert!(clicked_light.is_focused(), "the click keeps focus on the light control");
+    assert_eq!(clicked_light.value().as_deref(), Some(turned_orientation.as_str()), "a primary click leaves the accessible orientation unchanged");
 
     h.key_press(Key::ArrowUp);
     h.step();
     assert_ne!(sphere(&h, control), turned, "the focused light moves with the arrow keys");
+    let keyboard_orientation = h.get_by_role_and_label(Role::Button, "Preview light").value().expect("the light reports its orientation after a key press");
+    assert_ne!(keyboard_orientation, turned_orientation, "an arrow key updates the accessible light orientation");
     h.key_press(Key::Enter);
     h.step();
     assert_eq!(sphere(&h, control), initial, "the keyboard can reset the light");
+    let reset_orientation = h.get_by_role_and_label(Role::Button, "Preview light").value();
+    assert_eq!(reset_orientation.as_deref(), Some(initial_orientation.as_str()), "reset restores the accessible orientation");
     assert_eq!(h.state().session.doc.project, project);
     assert_eq!(h.state().session.tool, material);
 }

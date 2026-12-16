@@ -2,7 +2,7 @@ use egui::{EventFilter, Key, Modifiers, PointerButton, Response, Ui, Vec2, vec2}
 use texturecraft_engine::geom::glam::{Quat, Vec3};
 
 use super::PreviewPointer;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::preview_image::DEFAULT_PREVIEW_LIGHT;
 
 const RADIANS_PER_POINT: f32 = 0.025;
@@ -45,7 +45,17 @@ pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
         }
         *angles
     });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Preview light")));
+    let yaw = (angles.x + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    let horizontal = yaw.to_degrees().round() as i32;
+    let vertical = angles.y.to_degrees().round() as i32;
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), tr("Preview light"));
+        info.current_text_value = Some(trf(
+            "Horizontal rotation {horizontal} degrees, vertical rotation {vertical} degrees",
+            &[("horizontal", &horizontal), ("vertical", &vertical)],
+        ));
+        info
+    });
     response.clone().on_hover_text(tr("Drag or use the arrow keys to turn the preview light. Press Enter to reset it."));
 
     let light = Quat::from_rotation_y(angles.x) * Quat::from_rotation_x(angles.y) * Vec3::from_array(DEFAULT_PREVIEW_LIGHT);
