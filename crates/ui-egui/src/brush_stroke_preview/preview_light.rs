@@ -1,6 +1,7 @@
 use egui::{EventFilter, Key, Modifiers, PointerButton, Response, Ui, Vec2, vec2};
 use texturecraft_engine::geom::glam::{Quat, Vec3};
 
+use super::PreviewPointer;
 use crate::i18n::tr;
 use crate::preview_image::DEFAULT_PREVIEW_LIGHT;
 
@@ -9,11 +10,14 @@ const KEY_STEP_RADIANS: f32 = std::f32::consts::PI / 12.0;
 
 /// Update the studio light of one preview surface, leaving the painted material alone.
 pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
+    let gesture = PreviewPointer::read(ui, response);
     let mut delta = Vec2::ZERO;
-    if response.dragged_by(PointerButton::Primary) {
+    if gesture.held && response.dragged_by(PointerButton::Primary) {
         delta = response.drag_delta() * RADIANS_PER_POINT;
     }
-    if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
+    let captured_drag = gesture.held && response.drag_started_by(PointerButton::Primary);
+    let captured_click = (gesture.started || gesture.finished) && response.clicked_by(PointerButton::Primary);
+    if captured_drag || captured_click {
         response.request_focus();
     }
     if response.has_focus() {

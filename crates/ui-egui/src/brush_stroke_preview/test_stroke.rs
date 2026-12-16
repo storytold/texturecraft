@@ -4,7 +4,7 @@ use egui::{ColorImage, PointerButton, Pos2, Response, Ui, pos2};
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
-use super::preview_width;
+use super::{PreviewPointer, preview_width};
 use crate::preview_image::stroke_strip;
 
 /// A temporary stroke. Coordinates are fractions of the preview rectangle.
@@ -12,7 +12,6 @@ use crate::preview_image::stroke_strip;
 pub(crate) struct TestStroke {
     points: Arc<Vec<(Pos2, f32)>>,
     revision: u64,
-    drawing: bool,
 }
 
 /// Keep the whole gesture while bounding storage and resampling work for long drags.
@@ -21,26 +20,24 @@ const POINT_SPACING: f32 = 1.0;
 
 impl TestStroke {
     pub(crate) fn update(ui: &Ui, response: &Response) -> Self {
-        let held = response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_down());
-        let finished = response.drag_stopped_by(PointerButton::Primary);
+        let gesture = PreviewPointer::read(ui, response);
         let clicked = response.clicked_by(PointerButton::Primary);
-        let pressure = (held || clicked).then(|| preview_pressure(ui)).flatten();
+        let pressure = (gesture.held || clicked).then(|| preview_pressure(ui)).flatten();
         let origin = ui.input(|input| input.pointer.press_origin());
         let pointer = response.interact_pointer_pos();
 
         ui.data_mut(|data| {
             let stroke = data.get_temp_mut_or_default::<Self>(response.id);
-            if (held || clicked) && !stroke.drawing {
+            if gesture.started {
                 stroke.clear();
                 if let Some(origin) = origin.or(pointer) {
                     stroke.sample(response.rect, origin, pressure.unwrap_or(1.0));
                 }
             }
-            if (held || finished || clicked) && let Some(pointer) = pointer {
+            if (gesture.started || gesture.held || gesture.finished) && let Some(pointer) = pointer {
                 let pressure = pressure.or_else(|| stroke.points.last().map(|(_, pressure)| *pressure)).unwrap_or(1.0);
                 stroke.sample(response.rect, pointer, pressure);
             }
-            stroke.drawing = held;
             stroke.clone()
         })
     }

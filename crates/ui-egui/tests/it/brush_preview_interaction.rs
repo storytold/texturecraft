@@ -114,3 +114,70 @@ fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_lig
     assert_eq!(h.state().session.doc.project, project);
     assert_eq!(h.state().session.tool, material);
 }
+
+fn window_focus(harness: &mut Harness<'_, TextureCraftApp>, focused: bool) {
+    harness.input_mut().focused = focused;
+    harness.event(Event::WindowFocused(focused));
+    harness.step();
+}
+
+#[test]
+fn interrupted_preview_gestures_require_a_fresh_press() {
+    let mut h = harness();
+    let stroke = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
+    let light = h.get_by_role_and_label(Role::Button, "Preview light").rect();
+
+    button(&mut h, stroke.center(), PointerButton::Primary, true);
+    h.hover_at(stroke.center() + vec2(20.0, -12.0));
+    h.step();
+    let drawn = stroke_texture(&h, stroke);
+
+    // Alt+Tab can leave egui's primary button down. Return and move before it sees a release
+    window_focus(&mut h, false);
+    window_focus(&mut h, true);
+    h.hover_at(stroke.center() + vec2(-24.0, 14.0));
+    h.step();
+    assert_eq!(stroke_texture(&h, stroke), drawn, "the interrupted stroke does not resume");
+    button(&mut h, stroke.center() + vec2(-24.0, 14.0), PointerButton::Primary, false);
+    assert_eq!(stroke_texture(&h, stroke), drawn, "a late release does not extend the stroke");
+    drag(&mut h, &[stroke.center(), stroke.center() + vec2(-24.0, 14.0)]);
+    assert_ne!(stroke_texture(&h, stroke), drawn, "the next press draws a new stroke");
+
+    button(&mut h, light.center(), PointerButton::Primary, true);
+    h.hover_at(light.center() + vec2(20.0, 10.0));
+    h.step();
+    let turned = sphere(&h, light);
+
+    window_focus(&mut h, false);
+    window_focus(&mut h, true);
+    h.hover_at(light.center() + vec2(-20.0, -10.0));
+    h.step();
+    assert_eq!(sphere(&h, light), turned, "the interrupted light drag does not resume");
+    button(&mut h, light.center() + vec2(-20.0, -10.0), PointerButton::Primary, false);
+    drag(&mut h, &[light.center(), light.center() + vec2(-20.0, -10.0)]);
+    assert_ne!(sphere(&h, light), turned, "the next press can turn the light");
+}
+
+#[test]
+fn a_release_and_a_new_press_on_the_light_do_not_restart_the_stroke() {
+    let mut h = harness();
+    let stroke = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
+    let light = h.get_by_role_and_label(Role::Button, "Preview light").rect();
+    let initial_light = sphere(&h, light);
+
+    button(&mut h, stroke.center(), PointerButton::Primary, true);
+    let drawn = stroke_texture(&h, stroke);
+
+    // Egui reports the old click even though the frame ends with a new press on the light.
+    h.event(Event::PointerButton { pos: stroke.center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.hover_at(light.center());
+    h.event(Event::PointerButton { pos: light.center(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    assert_eq!(stroke_texture(&h, stroke), drawn);
+
+    let end = light.center() + vec2(20.0, 10.0);
+    h.hover_at(end);
+    h.step();
+    button(&mut h, end, PointerButton::Primary, false);
+    assert_ne!(sphere(&h, light), initial_light, "the new press still turns the light");
+}

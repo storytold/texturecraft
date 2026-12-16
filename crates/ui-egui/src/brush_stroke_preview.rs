@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use egui::{Color32, ColorImage, Context, Id, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2};
+use egui::{Color32, ColorImage, Context, Id, Painter, PointerButton, Rect, Response, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
@@ -11,6 +11,46 @@ use crate::preview_image::stroke_strip;
 pub(crate) mod preview_light;
 mod test_stroke;
 pub(crate) use test_stroke::TestStroke;
+
+/// The primary gesture captured by one preview widget.
+#[derive(Default)]
+struct PreviewPointer {
+    started: bool,
+    held: bool,
+    finished: bool,
+}
+
+impl PreviewPointer {
+    fn read(ui: &Ui, response: &Response) -> Self {
+        let id = response.id.with("preview_pointer");
+        let (focused, pressed, down) = ui.input(|input| (input.focused, input.pointer.primary_pressed(), input.pointer.primary_down()));
+        if !focused || crate::viewport::focus_lost(ui.ctx()) || !response.enabled() {
+            ui.data_mut(|data| data.remove::<(u64, bool)>(id));
+            return Self::default();
+        }
+
+        let held_here = down && response.is_pointer_button_down_on();
+        let clicked = response.clicked_by(PointerButton::Primary);
+        let stopped = response.drag_stopped_by(PointerButton::Primary);
+        let frame = ui.ctx().cumulative_frame_nr();
+        ui.data_mut(|data| {
+            // A hidden preview misses input. Egui can still report its old capture when it returns
+            let previous = data.get_temp::<(u64, bool)>(id).filter(|(last, _)| frame.saturating_sub(*last) <= 1);
+            let captured = previous.is_some_and(|(_, held)| held);
+            let pending = previous.is_some_and(|(_, held)| !held);
+            let started = (pressed || pending) && (held_here || (!down && clicked));
+            let held = held_here && (started || captured);
+            let finished = captured && !down && (stopped || clicked);
+            // Egui can defer reporting the new capture when a release and press share a frame
+            if held || (pressed && down) {
+                data.insert_temp(id, (frame, held));
+            } else {
+                data.remove::<(u64, bool)>(id);
+            }
+            Self { started, held, finished }
+        })
+    }
+}
 
 /// The stroke's margin from the edges of its half of the preview, in points
 const STROKE_MARGIN: f32 = 6.0;
