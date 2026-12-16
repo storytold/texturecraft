@@ -153,6 +153,9 @@ pub struct SceneSync {
     released_dabs: Vec<ReleasedDab>,
     /// Aux textures produced on the CPU (layers composite on the CPU): set, extent, RGBA8
     pub aux: Vec<(usize, (u32, u32), Vec<u8>)>,
+    /// The scaled image and the exact channel and divisor its pixels represent
+    scaled: Vec<(usize, Channel, f32, Vec<u8>)>,
+    deferred_scaled: Vec<usize>,
     blank_masks: Vec<(usize, (u32, u32))>,
     /// Aux views the GPU draws from their sources (layers composite on the GPU)
     aux_views: Vec<(usize, AuxSource)>,
@@ -353,6 +356,17 @@ impl SceneSync {
         for (ts, source) in &self.aux_views {
             // No CPU view replaces a failed GPU view: the error is shown
             if let Err(error) = renderer.draw_aux_view(device, queue, *ts, source) {
+                if let Some(failed) = &self.aux_failed {
+                    failed.lock().unwrap_or_else(PoisonError::into_inner).insert(*ts);
+                }
+                errors.push((*ts, error));
+            }
+        }
+        for &ts in &self.deferred_scaled {
+            renderer.invalidate_scaled(ts);
+        }
+        for (ts, channel, divisor, pixels) in &self.scaled {
+            if let Err(error) = renderer.upload_scaled(device, queue, *ts, *channel, *divisor, pixels) {
                 if let Some(failed) = &self.aux_failed {
                     failed.lock().unwrap_or_else(PoisonError::into_inner).insert(*ts);
                 }
@@ -1671,11 +1685,17 @@ impl GpuLink {
                         continue;
                     }
                     let key = (format!("scaled-{channel:?}-{divisor}-{extent:?}-{:?}", session.solo), cache.material_revision);
-                    if self.aux.get(&ts) != Some(&key)
-                        && !session.stroke_active()
-                        && let Some(rgba) = session.scaled_view_rgba(ts, channel, extent)
-                    {
-                        out.aux.push((ts, extent, rgba));
+                    if session.stroke_active() {
+                        self.aux.remove(&ts);
+                        out.deferred_scaled.push(ts);
+                    } else if self.aux.get(&ts) != Some(&key) {
+                        if let Some(rgba) = session.scaled_view_rgba(ts, channel, extent) {
+                            out.scaled.push((ts, channel, divisor, rgba));
+                        } else {
+                            self.aux.remove(&ts);
+                            out.deferred_scaled.push(ts);
+                            continue;
+                        }
                         self.aux.insert(ts, key);
                     }
                 }
@@ -2455,6 +2475,28 @@ pub(crate) mod tests {
             execute(&mut s, "layer.fill.set", &json!({"channel": "emissive", "color": [1.0, 0.5, 0.0]})).unwrap();
         }
         s
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inspection_defers_the_scaled_image_during_a_stroke_and_refreshes_after_release() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let mut link = link();
+        link.prefer_gpu_layers = false;
+        let mut s = session(false);
+        s.doc.project.display.inspection.divisor = 4.0;
+        execute(&mut s, "layer.add.paint", &json!({})).unwrap();
+        let mut ready = |s: &mut Session| {
+            let frame = link.sync(s, Some(AuxView::Scaled(Channel::Height)), None, 0, 0.0);
+            let (_, errors, _) = frame.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            gpu.renderer.scaled_ready(0, Channel::Height, 4.0)
+        };
+        assert!(ready(&mut s));
+        assert!(s.begin_stroke_uv([0.5, 0.5].into(), 1.0).unwrap());
+        assert!(!ready(&mut s));
+        s.end_stroke().unwrap();
+        assert!(ready(&mut s));
     }
 
     #[test]

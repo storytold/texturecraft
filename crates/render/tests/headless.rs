@@ -441,6 +441,54 @@ fn shadows_darken_the_key_light() {
 }
 
 #[test]
+fn inspection_never_uses_an_old_divisor_or_a_mask_for_height() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 4;
+    frame.shade.wireframe = false;
+    upload_height(&mut h, |_, _| [0.8, 0.0, 0.0, 0.0]);
+    for masked in [false, true] {
+        let divisor = if masked { 4.0 } else { 2.0 };
+        frame.shade.inspection.divisor = divisor;
+        for ts in 0..2 {
+            let rgba = [255; 4].repeat(256 * 256);
+            if masked {
+                h.renderer.upload_aux(&h.device, &h.queue, ts, (256, 256), &rgba);
+            } else {
+                h.renderer.upload_scaled(&h.device, &h.queue, ts, texturecraft_core::Channel::Height, 4.0, &rgba).unwrap();
+            }
+        }
+        for kind in [ViewKind::Scene, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }] {
+            frame.kind = kind;
+            let pixel = render(&mut h, &frame, "fallback_height").at(240, 180);
+            let expected = ((0.8 / divisor * 0.5 + 0.5) * 255.0_f32).round() as u8;
+            assert!(pixel.iter().all(|v| v.abs_diff(expected) <= 3), "{kind:?} mask {masked} {pixel:?}");
+        }
+    }
+}
+
+#[test]
+fn inspection_mips_filter_scaled_emission_in_linear_light() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 5;
+    frame.shade.wireframe = false;
+    frame.shade.inspection.divisor = 4.0;
+    frame.size = [48, 48];
+    let encode = |v| (texturecraft_texel::linear_to_srgb(v) * 255.0).round() as u8;
+    let bright = encode(1.0 / 4.0);
+    let checker: Vec<u8> = (0..256 * 256).flat_map(|i| if (i + i / 256) % 2 == 0 { [bright, 0, 0, 255] } else { [0, 0, 0, 255] }).collect();
+    for ts in 0..2 {
+        h.renderer.upload_scaled(&h.device, &h.queue, ts, texturecraft_core::Channel::Emissive, 4.0, &checker).unwrap();
+    }
+    for kind in [ViewKind::Scene, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }] {
+        frame.kind = kind;
+        let pixel = render(&mut h, &frame, "scaled_emission").at(24, 24);
+        assert!(pixel[0].abs_diff(encode(0.5 / 4.0)) <= 4, "{kind:?} {pixel:?}");
+    }
+}
+
+#[test]
 fn inspection_shows_each_component_and_signed_height_in_both_views() {
     use texturecraft_core::ViewComponent;
     let Some((mut h, mut frame)) = setup() else { return };

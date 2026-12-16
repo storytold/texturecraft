@@ -263,11 +263,11 @@ fn raw_out(v: vec3<f32>) -> vec4<f32> {
 }
 
 fn height_view(height: f32, scaled: f32) -> vec4<f32> {
-    let value = select(height, (scaled * 255.0 - 128.0) / 127.0, g.inspect.w > 0.5);
+    let value = select(height / g.inspect.y, (scaled * 255.0 - 128.0) / 127.0, g.inspect.w > 0.5);
     if (g.inspect.z > 0.5) {
         return vec4<f32>(select(g.negative.rgb, g.positive.rgb, value >= 0.0) * min(abs(value), 1.0), 1.0);
     }
-    return raw_out(vec3<f32>(value * 0.5 + 0.5));
+    return vec4<f32>(to_linear(vec3<f32>(clamp(value * 0.5 + 0.5, 0.0, 1.0))), 1.0);
 }
 
 // Key-light visibility from the shadow map: 3x3 hardware-filtered PCF taps.
@@ -548,7 +548,7 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
             // Isolated components read the same map as the UV view, without the height slope or renderer Y convention
             case 3: { return unlit(raw_out(select(n_ts, nrm_s, g.inspect.x > 0.0) * 0.5 + 0.5)); }
             case 4: { return unlit(height_view(hc, aux.r)); }
-            case 5: { return unlit(data_out(select(emis, to_linear(aux.rgb), g.inspect.w > 0.5))); }
+            case 5: { return unlit(data_out(select(emis, aux.rgb, g.inspect.w > 0.5))); }
             case 6: { return unlit(raw_out(vec3<f32>(base_s.a))); }
             case 7: { return unlit(raw_out(vec3<f32>(orm.r))); }
             case 9: { return unlit(data_out(hgt.gba)); }
@@ -751,7 +751,7 @@ fn fs_uv(i: VOut) -> @location(0) vec4<f32> {
             case 2: { return data_out(vec3<f32>(orm.g)); }
             case 3: { return raw_out(textureSample(t_nrm, samp, i.uv).rgb * 0.5 + 0.5); }
             case 4: { return height_view(textureSample(t_height, samp, i.uv).r, textureSample(t_aux, samp, i.uv).r); }
-            case 5: { return data_out(select(textureSample(t_emis, samp, i.uv).rgb, to_linear(textureSample(t_aux, samp, i.uv).rgb), g.inspect.w > 0.5)); }
+            case 5: { return data_out(select(textureSample(t_emis, samp, i.uv).rgb, textureSample(t_aux, samp, i.uv).rgb, g.inspect.w > 0.5)); }
             case 6: { return raw_out(vec3<f32>(base_s.a)); }
             case 7: { return raw_out(vec3<f32>(orm.r)); }
             case 8: { return raw_out(vec3<f32>(orm.a)); }

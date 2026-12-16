@@ -154,9 +154,6 @@ impl Gpu {
             let shift = texturecraft_render::set_shift(cache.size, 0, headless.device.limits().max_texture_dimension_2d);
             let extent = texturecraft_render::aux_extent(cache.size, shift);
             let aux = match session.view {
-                ViewMode::Channel(channel) if session.doc.project.display.inspection.needs_float_view(channel) => {
-                    Some(session.scaled_view_rgba(set_index, channel, extent).ok_or("Could not allocate the scaled channel view")?)
-                }
                 ViewMode::MeshMap(map) if self.gpu_views => {
                     let source = AuxSource::mesh_map(session.doc.baked.get(&set_index), map, &composite.block_scales);
                     headless.renderer.draw_aux_view(&headless.device, &headless.queue, set_index, &source)?;
@@ -172,6 +169,31 @@ impl Gpu {
             };
             if let Some(rgba) = aux {
                 headless.renderer.upload_aux(&headless.device, &headless.queue, set_index, extent, &rgba);
+            }
+        }
+        Ok(())
+    }
+
+    /// Only raster views of a divided channel consume inspection images
+    fn upload_inspection(&mut self, session: &Session, kind: ViewKind) -> Result<(), String> {
+        let ViewMode::Channel(channel) = session.view else { return Ok(()) };
+        let settings = session.doc.project.display.inspection.bounded();
+        if !settings.needs_float_view(channel) {
+            return Ok(());
+        }
+
+        let h = &mut self.h;
+        let max_side = h.device.limits().max_texture_dimension_2d;
+        for (ts, set) in session.doc.project.texture_sets.iter().enumerate() {
+            if !set.visible || matches!(kind, ViewKind::Uv { ts: active, .. } if active != ts) {
+                continue;
+            }
+
+            let extent = texturecraft_render::aux_extent(set.size(), texturecraft_render::set_shift(set.size(), 0, max_side));
+            let rgba = session.scaled_view_rgba(ts, channel, extent).ok_or("Could not allocate the scaled channel view")?;
+            h.renderer.upload_scaled(&h.device, &h.queue, ts, channel, settings.divisor, &rgba)?;
+            if !h.renderer.scaled_ready(ts, channel, settings.divisor) {
+                return Err(format!("The scaled channel for texture set {} is not ready", ts + 1));
             }
         }
         Ok(())
@@ -220,6 +242,7 @@ impl Gpu {
         background: [[f32; 3]; 2],
     ) -> Result<(u32, u32, Vec<u8>), String> {
         self.sync(s)?;
+        self.upload_inspection(s, kind)?;
         if s.view == ViewMode::Image {
             self.upload_view_image(s, kind)?;
         }
@@ -445,6 +468,55 @@ mod tests {
 
     /// A headless render composites the layers on the GPU, leaving every CPU tile dirty, and
     /// shows what the CPU route shows
+    #[test]
+    fn inspection_only_uploads_for_the_raster_sets_being_drawn() {
+        let _turn = TestGpuTurn::take();
+        let Ok(mut gpu) = Gpu::new() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        gpu.set_gpu_compositing(false);
+        let mut session = texturecraft_engine::sample_session(128, 64).unwrap();
+        session.view = ViewMode::Channel(texturecraft_engine::core::Channel::Height);
+        session.doc.project.display.inspection.divisor = 4.0;
+        assert!(session.caches.len() >= 2);
+        let camera = session.camera;
+
+        // Shared setup, also used by the path tracer, needs no inspection textures
+        gpu.sync(&mut session).unwrap();
+        assert_eq!(gpu.h.renderer.aux_extent(0), Some((1, 1)));
+        let uv = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
+        gpu.render(&mut session, uv, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
+        assert_ne!(gpu.h.renderer.aux_extent(0), Some((1, 1)));
+        assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
+        session.doc.project.texture_sets[1].visible = false;
+        gpu.render(&mut session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
+        assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
+    }
+
+    #[test]
+    fn inspection_upload_failure_prevents_a_false_success_and_can_be_retried() {
+        let _turn = TestGpuTurn::take();
+        let Ok(mut gpu) = Gpu::new() else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        gpu.set_gpu_compositing(false);
+        let mut session = texturecraft_engine::sample_session(128, 64).unwrap();
+        session.view = ViewMode::Channel(texturecraft_engine::core::Channel::Height);
+        session.doc.project.display.inspection.divisor = 4.0;
+        let camera = session.camera;
+        let uv = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
+        let draw = |gpu: &mut Gpu, session: &mut Session| gpu.render(session, uv, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND);
+
+        gpu.h.renderer.fail_next_gpu_attempts(2);
+        for _ in 0..2 {
+            assert!(draw(&mut gpu, &mut session).is_err());
+        }
+        draw(&mut gpu, &mut session).unwrap();
+        assert_ne!(gpu.h.renderer.aux_extent(0), Some((1, 1)));
+    }
+
     #[test]
     fn headless_renders_composite_layers_on_the_gpu() {
         let mesh = texturecraft_engine::geom::primitives::material_ball();
