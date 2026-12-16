@@ -259,6 +259,56 @@ fn shapes(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::Shape> {
     out
 }
 
+#[test]
+fn folder_tags_follow_descendants_without_overwriting_their_own_tags() {
+    use egui::Color32;
+
+    let (mut h, outside) = harness();
+    let session = &mut h.state_mut().session;
+    let outer = id(execute(session, "layer.add.group", &json!({"name": "Outer folder"})).unwrap(), "layer");
+    let direct = id(execute(session, "layer.add.paint", &json!({"name": "Direct child"})).unwrap(), "layer");
+    execute(session, "layer.select", &json!({"layer": outer})).unwrap();
+    let inner = id(execute(session, "layer.add.group", &json!({"name": "Inner folder"})).unwrap(), "layer");
+    let leaf = id(execute(session, "layer.add.paint", &json!({"name": "Nested child"})).unwrap(), "layer");
+    execute(session, "layer.colorTag", &json!({"layer": outer, "tag": 0})).unwrap();
+    h.run_steps(4);
+
+    let tag = |h: &Harness<'_, TextureCraftApp>, name: &str| {
+        let row = h.get_by_role_and_label(egui::Role::ListItem, name).rect();
+        let at = egui::pos2(row.left() + 5.5, row.center().y);
+        shapes(h).into_iter().find_map(|shape| match shape {
+            egui::Shape::Rect(shape) if (shape.rect.width() - 3.0).abs() < 0.01 && shape.rect.contains(at) => Some(shape.fill),
+            _ => None,
+        })
+    };
+    let red = Color32::from_rgb(0xc0, 0x40, 0x40);
+    let blue = Color32::from_rgb(0x40, 0x78, 0xd0);
+    let shade = |color: Color32| color.lerp_to_gamma(Color32::BLACK, 0.35);
+
+    assert_eq!(tag(&h, "Outer folder"), Some(red));
+    assert_eq!(tag(&h, "Direct child"), Some(shade(red)));
+    assert_eq!(tag(&h, "Inner folder"), Some(shade(red)));
+    assert_eq!(tag(&h, "Nested child"), Some(shade(red)), "an untagged nested folder does not darken the same color twice");
+    assert_eq!(tag(&h, "Masked fill"), None, "inheritance stays inside the folder");
+
+    execute(&mut h.state_mut().session, "layer.colorTag", &json!({"layer": inner, "tag": 5})).unwrap();
+    execute(&mut h.state_mut().session, "layer.colorTag", &json!({"layer": leaf, "tag": 0})).unwrap();
+    h.run_steps(4);
+    assert_eq!(tag(&h, "Inner folder"), Some(blue));
+    assert_eq!(tag(&h, "Nested child"), Some(red), "an explicit tag keeps its full color");
+    assert_eq!(tag(&h, "Direct child"), Some(shade(red)));
+
+    execute(&mut h.state_mut().session, "layer.colorTag", &json!({"layer": leaf})).unwrap();
+    h.run_steps(4);
+    assert_eq!(tag(&h, "Nested child"), Some(shade(blue)), "clearing the explicit tag restores the nearest folder's color");
+    let session = &mut h.state_mut().session;
+    assert!(session.doc.project.layer(LayerId(direct)).unwrap().color_tag.is_none());
+    assert!(session.doc.project.layer(LayerId(leaf)).unwrap().color_tag.is_none());
+    execute(session, "layer.move", &json!({"layer": leaf, "above": outside.0})).unwrap();
+    h.run_steps(4);
+    assert_eq!(tag(&h, "Nested child"), None, "moving to the root removes the derived color");
+}
+
 fn hidpi_harness() -> (Harness<'static, TextureCraftApp>, LayerId) {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
     let layer = LayerId(id(execute(&mut session, "layer.add.fill", &json!({"color": "#336699"})).unwrap(), "layer"));

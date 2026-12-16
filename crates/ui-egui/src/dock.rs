@@ -76,7 +76,7 @@ pub(crate) fn layers(app: &mut TextureCraftApp, ui: &mut Ui) {
     egui::ScrollArea::vertical().id_salt("layers_scroll").auto_shrink([false, false]).show(ui, |ui| {
         let mut count = 0;
         for id in stack {
-            layer_tree(app, ui, id, 0, &mut count);
+            layer_tree(app, ui, id, 0, None, &mut count);
         }
 
         // Empty space keeps the selection and drops below the rows
@@ -264,6 +264,8 @@ const HIGHLIGHT_OUTSET: f32 = 2.0;
 const ROW_STACK_GAP: f32 = 1.0;
 /// Width of a layer's colour tag beside the accent edge.
 const TAG_WIDTH: f32 = 3.0;
+/// How far a folder's inherited tag darkens on a descendant row.
+const INHERITED_TAG_DARKEN: f32 = 0.35;
 /// Space between a layer's content and mask thumbnails, and the size of the empty mask slot.
 const THUMBNAIL_SPACING: f32 = 4.0;
 const MASK_SLOT_SIZE: f32 = 18.0;
@@ -331,12 +333,14 @@ fn mask_effects(project: &Project, layer: LayerId) -> &[Effect] {
     project.layers.get(&project.mask_owner(layer)).and_then(|owner| owner.mask.as_ref()).map_or(&[], |mask| mask.effects.as_slice())
 }
 
-fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize, count: &mut usize) {
+fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize, folder_tag: Option<Color32>, count: &mut usize) {
     let Some(layer) = app.session.doc.project.layers.get(&id).cloned() else { return };
 
     let index = *count;
     *count += 1;
-    layer_row(app, ui, &layer, depth, index);
+    let own_tag = layer.color_tag.and_then(|tag| TAG_COLORS.get(tag as usize)).copied();
+    let row_tag = own_tag.or_else(|| folder_tag.map(|tag| tag.lerp_to_gamma(Color32::BLACK, INHERITED_TAG_DARKEN)));
+    layer_row(app, ui, &layer, depth, index, row_tag);
 
     if let Some((open_layer, in_mask)) = app.layer_panel.expanded_effects
         && open_layer == id
@@ -364,7 +368,7 @@ fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize,
         && depth < MAX_LAYER_TREE_DEPTH
     {
         for child in children.iter().rev() {
-            layer_tree(app, ui, *child, depth + 1, count);
+            layer_tree(app, ui, *child, depth + 1, own_tag.or(folder_tag), count);
         }
     }
 }
@@ -397,7 +401,7 @@ fn draw_thumbnail(ui: &Ui, app: &mut TextureCraftApp, rect: Rect, target: ThumbT
 }
 
 /// The row of `layer` at folder depth `depth`, the `index`th row of the stack (rows alternate shades).
-fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize, index: usize) {
+fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize, index: usize, tag: Option<Color32>) {
     let tokens = Tokens::get(ui.ctx());
     let selected = app.session.selected_layer() == Some(layer.id);
 
@@ -448,8 +452,8 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     if highlighted {
         painter.rect_filled(Rect::from_min_size(rect.min, vec2(SELECTED_LAYER_EDGE_WIDTH, row_height)), 0.0, tokens.accent);
     }
-    if let Some(tag) = layer.color_tag.and_then(|tag| TAG_COLORS.get(tag as usize)) {
-        painter.rect_filled(Rect::from_min_size(rect.min + vec2(SELECTED_LAYER_EDGE_WIDTH, 0.0), vec2(TAG_WIDTH, row_height)), 0.0, *tag);
+    if let Some(tag) = tag {
+        painter.rect_filled(Rect::from_min_size(rect.min + vec2(SELECTED_LAYER_EDGE_WIDTH, 0.0), vec2(TAG_WIDTH, row_height)), 0.0, tag);
     }
 
     // A soloed layer: an outline round the row and a lit eye
