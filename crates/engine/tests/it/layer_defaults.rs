@@ -116,22 +116,37 @@ fn check_clone(target: &str) {
 
 #[test]
 fn composite_clone_accounts_for_the_draws_using_the_painted_pixels() {
-    for case in ["instance", "opacity", "mask", "folder", "short normal"] {
+    for case in ["instance", "opacity", "mask", "folder", "short normal", "folder instance", "geometry"] {
         let mut s = Session::new_project("Clone", primitives::plane(2.0, 4), "builtin:plane", None, 128).unwrap();
         add(&mut s, "layer.add.fill", json!({"height":0.2,"color":[0.8,0.6,0.4]}));
         execute(&mut s, "layer.fill.set", &json!({"channel":"normal","value":[0.9,0.5,0.8]})).unwrap();
         if case == "short normal" {
             execute(&mut s, "layer.blend", &json!({"channel":"normal","opacity":0.5})).unwrap();
         }
-        if case == "folder" {
-            add(&mut s, "layer.add.group", Value::Null);
-            execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();
-        }
+        let folder = if matches!(case, "folder" | "folder instance") {
+            let folder = add(&mut s, "layer.add.group", Value::Null);
+            if case == "folder" {
+                execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();
+            }
+            Some(folder)
+        } else {
+            None
+        };
         let paint = add(&mut s, "layer.add.paint", Value::Null);
         execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
         match case {
-            "instance" => {
+            "instance" | "geometry" => {
                 add(&mut s, "layer.instance", json!({"layer":paint.0}));
+                if case == "geometry" {
+                    execute(&mut s, "layer.set", &json!({"layer":paint.0,"geometryMask":[]})).unwrap();
+                }
+            }
+            "folder instance" => {
+                let bottom = s.doc.project.texture_sets[0].stack[0];
+                execute(&mut s, "layer.select", &json!({"layer":bottom.0})).unwrap();
+                let instance = add(&mut s, "layer.instance", json!({"layer":folder.unwrap().0}));
+                execute(&mut s, "layer.move", &json!({"layer":instance.0,"above":folder.unwrap().0})).unwrap();
+                execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
             }
             "opacity" => {
                 execute(&mut s, "layer.blend", &json!({"channel":"all","opacity":0.5})).unwrap();

@@ -11,20 +11,38 @@ use super::{Pickup, PickupSnapshot};
 #[derive(Clone, Debug)]
 struct Draw {
     masks: Vec<LayerId>,
+    hidden: Vec<std::ops::Range<u32>>,
     opacity: BTreeMap<Channel, f32>,
 }
 
 impl Draw {
-    fn new(project: &Project, row: LayerId, modes: &BTreeMap<Channel, BlendMode>) -> Option<Self> {
-        let mut masks = Vec::new();
-        let mut opacity: BTreeMap<_, _> = modes.keys().map(|&channel| (channel, 1.0)).collect();
-        let mut current = Some(row);
-        let mut visited = BTreeSet::new();
-        while let Some(id) = current {
-            if !visited.insert(id) || !project.layers.get(&id)?.visible {
-                return None;
+    /// Walk each render path separately: a folder instance draws the source folder's children again
+    fn paths(project: &Project, rows: &[LayerId], source: LayerId, path: &mut Vec<LayerId>, draws: &mut Vec<Vec<LayerId>>) {
+        if path.len() > texturecraft_core::project::MAX_DEPTH {
+            return;
+        }
+        for &id in rows {
+            if !project.layers.get(&id).is_some_and(|row| row.visible) {
+                continue;
             }
 
+            let Some(layer) = project.content_layer(id) else { continue };
+            path.push(id);
+            if layer.id == source {
+                draws.push(path.clone());
+            } else if !layer.children().is_empty() {
+                Self::paths(project, layer.children(), source, path, draws);
+            }
+            path.pop();
+        }
+    }
+
+    fn new(snapshot: &PickupSnapshot, path: &[LayerId], modes: &BTreeMap<Channel, BlendMode>) -> Option<Self> {
+        let project = &snapshot.project;
+        let mut masks = Vec::new();
+        let mut hidden = Vec::new();
+        let mut opacity: BTreeMap<_, _> = modes.keys().map(|&channel| (channel, 1.0)).collect();
+        for &id in path {
             let layer = project.content_layer(id)?;
             for (&channel, weight) in &mut opacity {
                 *weight *= layer.blend(channel).filter(|b| b.mode != BlendMode::Disable).map_or(0.0, |b| b.opacity.clamp(0.0, 1.0));
@@ -32,9 +50,15 @@ impl Draw {
             if project.layers.get(&project.mask_owner(id))?.mask.as_ref().is_some_and(|mask| mask.enabled) {
                 masks.push(id);
             }
-            current = project.locate(id)?.1;
+            if let Some(parts) = &project.layers.get(&id)?.geometry_mask {
+                for part in &snapshot.mesh.submeshes {
+                    if !parts.contains(&part.name) {
+                        hidden.push(part.start..part.start.saturating_add(part.count));
+                    }
+                }
+            }
         }
-        Some(Self { masks, opacity })
+        Some(Self { masks, hidden, opacity })
     }
 }
 
@@ -42,6 +66,7 @@ impl Draw {
 #[derive(Clone, Debug)]
 pub(super) struct CloneBase {
     snapshot: PickupSnapshot,
+    mask_project: Option<Box<Project>>,
     modes: BTreeMap<Channel, BlendMode>,
     draws: Vec<Draw>,
     masks: BTreeMap<LayerId, TileImage>,
@@ -51,14 +76,13 @@ pub(super) struct CloneBase {
 
 impl CloneBase {
     pub(super) fn below(mut snapshot: PickupSnapshot, target: LayerId, pickup: &Pickup) -> Option<Self> {
-        let project = &mut snapshot.project;
+        let project = &snapshot.project;
         let layer = project.content_layer(target)?;
         let source = layer.id;
         let mut modes = BTreeMap::new();
         for &channel in pickup.values.keys() {
             let mode = layer.blend(channel)?.mode;
-            if matches!(mode, BlendMode::LinearDodge | BlendMode::Multiply)
-                || (mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap)
+            if matches!(mode, BlendMode::LinearDodge | BlendMode::Multiply) || (mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap)
             {
                 modes.insert(channel, mode);
             }
@@ -69,30 +93,17 @@ impl CloneBase {
 
         // Every instance writes the same pixels as its source. Exclude all those draws
         // from the background and keep their individual mask and opacity contributions
-        let mut draws = Vec::new();
         let stack = &project.texture_sets.get(snapshot.ts)?.stack;
-        let mut rows = stack.clone();
-        let mut shared = BTreeSet::new();
-        let mut visited = BTreeSet::new();
-        while let Some(id) = rows.pop() {
-            if !visited.insert(id) {
-                continue;
-            }
-
-            let row = project.layers.get(&id)?;
-            if !row.visible {
-                continue;
-            }
-
-            rows.extend_from_slice(row.children());
-            if project.content_layer(id).is_some_and(|layer| layer.id == source) && let Some(draw) = Draw::new(project, id, &modes) {
-                shared.insert(id);
-                draws.push(draw);
-            }
-        }
-        if draws.is_empty() {
+        let mut paths = Vec::new();
+        Draw::paths(project, stack, source, &mut Vec::new(), &mut paths);
+        if paths.is_empty() {
             return None;
         }
+        let draws = paths.iter().map(|path| Draw::new(&snapshot, path, &modes)).collect::<Option<Vec<_>>>()?;
+
+        // Masks need their original stack for anchors, folder placement and neighbourhood filters
+        let project = &mut snapshot.project;
+        let mask_project = draws.iter().any(|draw| !draw.masks.is_empty()).then(|| Box::new(project.clone()));
 
         // Keep only lower siblings and the path through the containing folders
         let mut current = target;
@@ -108,8 +119,8 @@ impl CloneBase {
                 break;
             }
         }
-        for id in shared {
-            project.layers.get_mut(&id)?.visible = false;
+        for path in paths {
+            project.layers.get_mut(path.last()?)?.visible = false;
         }
 
         let (width, height) = (pickup.gbuf.width, pickup.gbuf.height);
@@ -140,7 +151,7 @@ impl CloneBase {
 
         let channels = modes.keys().copied().collect::<Vec<_>>();
         let output = Composite::with_size(&channels, width, height);
-        Some(Self { snapshot, modes, draws, masks, output, loaded: BTreeSet::new() })
+        Some(Self { snapshot, mask_project, modes, draws, masks, output, loaded: BTreeSet::new() })
     }
 
     pub(super) fn load(&mut self, gbuf: &UvGBuffer, texels: &[(u32, u32, f32)]) {
@@ -152,19 +163,28 @@ impl CloneBase {
             }
         }
         if !missing.is_empty()
-            && let Some(inputs) = self.snapshot.inputs(gbuf)
+            && let Some(mut inputs) = self.snapshot.inputs(gbuf)
         {
             texturecraft_compose::composite_tiles(&inputs, &mut self.output, &missing);
+            if let Some(project) = &self.mask_project {
+                inputs.project = project;
+            }
             for (&id, image) in &mut self.masks {
                 texturecraft_compose::eval::mask_values_into(&inputs, id, &missing, image);
             }
         }
     }
 
-    pub(super) fn paint(&self, channel: Channel, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
+    pub(super) fn paint(&self, gbuf: &UvGBuffer, channel: Channel, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
         let Some(mode) = self.modes.get(&channel) else { return sample };
         let under = self.output.value(channel, x, y);
         let weights = self.draws.iter().map(|draw| {
+            if !draw.hidden.is_empty()
+                && let Some(tri) = gbuf.tri.get((y * gbuf.width + x) as usize)
+                && draw.hidden.iter().any(|part| part.contains(&tri.saturating_mul(3)))
+            {
+                return 0.0;
+            }
             let opacity = draw.opacity.get(&channel).copied().unwrap_or_default();
             draw.masks.iter().filter_map(|id| self.masks.get(id)).fold(opacity, |w, mask| w * from_u16(mask.get(x, y)[0]))
         });

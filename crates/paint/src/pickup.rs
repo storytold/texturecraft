@@ -389,7 +389,7 @@ impl Pickup {
                 let deposited_alpha =
                     if smudge && per_channel { seen_alphas.get(&channel).map_or(0.0, |image| from_u16(image.get(sx, sy)[0])) } else { shared_alpha };
                 let (base, source_coverage) = self.sample(channel, sx, sy);
-                let base = self.clone_base.as_ref().map_or(base, |stack| stack.paint(channel, x, y, base));
+                let base = self.clone_base.as_ref().map_or(base, |stack| stack.paint(&self.gbuf, channel, x, y, base));
                 let source_weight = source_coverage * (1.0 - deposited_alpha);
                 let coverage = deposited_alpha + source_weight;
                 let value = match seen_values.get(&channel) {
