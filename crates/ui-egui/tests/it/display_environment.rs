@@ -174,6 +174,9 @@ fn dropdown<'a>(h: &'a Harness<'_, TextureCraftApp>, value: &str) -> egui_kittes
 #[test]
 fn dome_controls_follow_the_projection() {
     let mut h = app();
+    h.state_mut().run("viewport.view", json!({"mode": "map:ambientOcclusion"}));
+    h.run_steps(SETTLE);
+    assert!(!h.get_by_role_and_label(Role::ComboBox, "Dome type").accesskit_node().is_disabled());
     assert!(h.query_by_label("Dome radius").is_none());
     for (from, to) in [("Infinite sphere", "Finite sphere"), ("Finite sphere", "Sphere with flat ground")] {
         dropdown(&h, from).scroll_to_me();
@@ -183,7 +186,7 @@ fn dome_controls_follow_the_projection() {
         h.get_by_label(to).click();
         h.run_steps(SETTLE);
         dropdown(&h, to);
-        let slider = |name| h.get_all_by_role(Role::Slider).any(|node| node.label().as_deref() == Some(name));
+        let slider = |name: &str| h.query_by_role_and_label(Role::Slider, name).is_some();
         assert!(slider("Dome radius"));
         assert_eq!(slider("Ground scale"), to == "Sphere with flat ground");
     }

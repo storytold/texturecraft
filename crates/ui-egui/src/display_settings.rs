@@ -99,7 +99,7 @@ fn percent_slider(ui: &mut Ui, label: &str, fraction: &mut f32) {
 /// Environment and Shadows, greyed while a mesh map shows (it ignores lighting); true when Import HDR was picked
 fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySettings) -> bool {
     let mesh_map_shown = matches!(app.session.view, ViewMode::MeshMap(_));
-    ui.add_enabled_ui(!mesh_map_shown, |ui| {
+    let import_hdr = ui.add_enabled_ui(!mesh_map_shown, |ui| {
         let mut import_hdr = false;
         sub_heading(ui, tr("Environment"));
         indented(ui, |ui| {
@@ -119,22 +119,6 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
             });
         });
 
-        sub_heading(ui, tr("Dome (Rendering mode)"));
-        indented(ui, |ui| {
-            combo(ui, tr("Dome type"), tr(display.dome.label()), |ui| {
-                for dome in DomeType::ALL {
-                    ui.selectable_value(&mut display.dome, dome, tr(dome.label()));
-                }
-            });
-            if display.dome != DomeType::Infinite {
-                ui.add(egui::Slider::new(&mut display.dome_radius, DomeType::RADIUS).logarithmic(true).text(tr("Dome radius")))
-                    .on_hover_text(tr("In mesh radii. Raise Environment Opacity to see the dome."));
-            }
-            if display.dome == DomeType::Flat {
-                ui.add(egui::Slider::new(&mut display.dome_scale, DomeType::SCALE).logarithmic(true).text(tr("Ground scale")));
-            }
-        });
-
         sub_heading(ui, tr("Cast shadows"));
         indented(ui, |ui| {
             ui.checkbox(&mut display.shadows, tr("Cast shadows")).on_hover_text(tr("Key light (shadow-casting light, direct only)"));
@@ -151,7 +135,26 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySett
         });
         import_hdr
     })
-    .inner
+    .inner;
+    ui.add_enabled_ui(!app.session.stroke_active(), |ui| {
+        sub_heading(ui, tr("Dome (Rendering mode)"));
+        indented(ui, |ui| {
+            let label = ui.label(tr("Dome type"));
+            egui::ComboBox::from_id_salt("render_dome").width(ui.available_width()).selected_text(tr(display.dome.label())).show_ui(ui, |ui| {
+                for dome in DomeType::ALL {
+                    ui.selectable_value(&mut display.dome, dome, tr(dome.label()));
+                }
+            }).response.labelled_by(label.id);
+            if display.dome != DomeType::Infinite {
+                ui.add(egui::Slider::new(&mut display.dome_radius, DomeType::RADIUS).logarithmic(true).text(tr("Dome radius")))
+                    .on_hover_text(tr("In mesh radii. Raise Environment Opacity to see the dome."));
+            }
+            if display.dome == DomeType::Flat {
+                ui.add(egui::Slider::new(&mut display.dome_scale, DomeType::SCALE).logarithmic(true).text(tr("Ground scale")));
+            }
+        });
+    });
+    import_hdr
 }
 
 /// The camera preset and its restore, the lens, the saved cameras and depth of field

@@ -1,8 +1,7 @@
 //! Edit, viewport and display commands.
 
 use serde_json::{Value, json};
-use texturecraft_core::project::{ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
-use texturecraft_core::project::DomeType;
+use texturecraft_core::project::{DomeType, ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
 use texturecraft_core::{BakedMap, Channel, EnvAlignment, ShadowMode, ToneMapping};
 
 use crate::commands::{CommandSpec, always, bad, boolp, can_redo, can_undo, color_param, f32p, strp, u64p, vec3};
@@ -306,14 +305,23 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         Some(id) => Some(EnvAlignment::parse(id).ok_or_else(|| bad("display.set", format!("unknown environment alignment `{id}` (world or camera)")))?),
         None => None,
     };
+    let current = &s.doc.project.display;
     let dome = match p.get("dome") {
-        Some(value) => Some(serde_json::from_value::<DomeType>(value.clone()).map_err(|_| bad("display.set", "expected dome to be infinite, sphere or flat"))?),
-        None => None,
+        Some(value) => serde_json::from_value::<DomeType>(value.clone()).map_err(|_| bad("display.set", "expected dome to be infinite, sphere or flat"))?,
+        None => current.dome,
     };
-    for key in ["domeRadius", "domeScale"] {
-        if p.get(key).is_some() && f32p(p, key).is_none() {
-            return Err(bad("display.set", format!("{key} must be a number")));
+    let dimension = |key: &str, previous: f32, range: std::ops::RangeInclusive<f32>| -> Result<f32> {
+        if p.get(key).is_none() {
+            return Ok(previous);
         }
+        let value = f32p(p, key).ok_or_else(|| bad("display.set", format!("{key} must be a finite number")))?;
+        Ok(value.clamp(*range.start(), *range.end()))
+    };
+    let radius = dimension("domeRadius", current.dome_radius, DomeType::RADIUS)?;
+    let scale = dimension("domeScale", current.dome_scale, DomeType::SCALE)?;
+    let dome_changed = (dome, radius, scale) != (current.dome, current.dome_radius, current.dome_scale);
+    if dome_changed && s.stroke_active() {
+        return Err(bad("display.set", "finish the stroke before changing the dome"));
     }
     let environment = strp(p, "environment").map(str::to_string);
     if let Some(name) = environment.as_deref().and_then(|picked| picked.strip_prefix(texturecraft_core::project::ENV_RESOURCE_PREFIX))
@@ -350,8 +358,6 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         ("scatterRadius", &mut settings.scatter_radius, 0.0, 1.0),
         ("ior", &mut settings.ior, MIN_INDEX_OF_REFRACTION, MAX_INDEX_OF_REFRACTION),
         ("shadowOpacity", &mut settings.shadow_opacity, 0.0, 1.0),
-        ("domeRadius", &mut settings.dome_radius, *DomeType::RADIUS.start(), *DomeType::RADIUS.end()),
-        ("domeScale", &mut settings.dome_scale, *DomeType::SCALE.start(), *DomeType::SCALE.end()),
     ] {
         if let Some(value) = f32p(p, key) {
             *slot = value.clamp(lowest, highest);
@@ -369,9 +375,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(mode) = shadow_mode {
         settings.shadow_mode = mode;
     }
-    if let Some(dome) = dome {
-        settings.dome = dome;
-    }
+    (settings.dome, settings.dome_radius, settings.dome_scale) = (dome, radius, scale);
     if let Some(alignment) = alignment {
         settings.env_alignment = alignment;
     }
@@ -401,8 +405,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    let saved_settings_changed = dome_changed
+        || settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
@@ -619,6 +623,29 @@ mod tests {
         let r = execute(&mut s, "display.set", &json!({"soloUnlit": false})).unwrap();
         assert_eq!(r["solo_unlit"], json!(false));
         assert!(!s.doc.project.display.solo_unlit);
+    }
+
+    #[test]
+    fn dome_changes_mark_the_project_and_wait_for_a_stroke() {
+        let mut s = sphere_session();
+        s.modified = false;
+        let before = s.save_revision;
+        let change = json!({"dome": "flat"});
+        execute(&mut s, "display.set", &change).unwrap();
+        assert!(s.modified && s.save_revision != before);
+        let saved = s.save_revision;
+        execute(&mut s, "display.set", &change).unwrap();
+        assert_eq!(s.save_revision, saved);
+        s.begin_stroke_uv(texturecraft_geom::glam::Vec2::splat(0.5), 1.0).unwrap();
+        let during = s.save_revision;
+        let settings = s.doc.project.display.clone();
+        let resize = json!({"domeRadius": 3.0, "opacity": 1.0});
+        assert!(execute(&mut s, "display.set", &resize).is_err());
+        assert_eq!(s.doc.project.display, settings);
+        assert_eq!(s.save_revision, during);
+        s.end_stroke().unwrap();
+        execute(&mut s, "display.set", &resize).unwrap();
+        assert_eq!(s.doc.project.display.dome_radius, 3.0);
     }
 
     #[test]
