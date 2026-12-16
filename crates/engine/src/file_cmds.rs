@@ -1163,6 +1163,16 @@ fn build_usd_asset(session: &Session, dir: &std::path::Path, exports: &[UsdAsset
                     warnings.push(warning);
                 }
             }
+            let mut unbound = HashSet::new();
+            for file in &kept {
+                if file.tile.is_some() && file.udim_name.is_none() && file.format.usable_by_usd_asset() && unbound.insert(file.map) {
+                    warnings.push(format!(
+                        "The USD asset leaves out the tiled map \"{}\" of texture set \"{}\" because the files have no shared <UDIM> pattern",
+                        file.name, texture_set.name
+                    ));
+                }
+            }
+
             by_set.entry(set).or_insert_with(|| usd_texture_bindings(texture_set, options, project.normal_format, &kept));
         }
     }

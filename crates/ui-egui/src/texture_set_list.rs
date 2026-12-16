@@ -95,6 +95,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         .filter_map(|index| {
             let set = app.session.doc.project.texture_sets.get(index)?;
             Some(SetRow {
+                material: set.material,
                 name: set.name.clone(),
                 description: set.description.clone(),
                 renamed: app.session.original_set_name(index).is_some_and(|original| original != set.name),
@@ -121,8 +122,17 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             if !row.tiles.is_empty() && !state.folded.contains(&index) {
                 for &udim in &row.tiles {
                     let selected = selected_tile == Some((index, udim));
-                    let set = &app.session.doc.project.texture_sets[index];
-                    match tile_row(ui, index, udim, set, selected, &tokens) {
+                    let Some(set) = app.session.doc.project.texture_sets.get(index) else { break };
+                    if set.material != row.material || set.uv_tiles.binary_search(&udim).is_err() {
+                        break;
+                    }
+
+                    let action = tile_row(ui, index, udim, set, selected, &tokens);
+                    if selected {
+                        let details = set.tile_details.get(&udim).cloned().unwrap_or_default();
+                        tile_fields(app, ui, &mut state, index, udim, details);
+                    }
+                    match action {
                         Some(TileAction::Select) => {
                             app.run("textureSet.select", json!({"ts": index}));
                             state.tile = Some((index, udim));
@@ -131,9 +141,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                             app.run("textureSet.tile.resolution", json!({"ts": index, "tile": udim, "resolution": size}));
                         }
                         None => {}
-                    }
-                    if selected {
-                        tile_fields(app, ui, &mut state, index, udim);
                     }
                 }
             }
@@ -475,8 +482,7 @@ fn tile_row(ui: &mut Ui, set: usize, udim: u32, texture_set: &TextureSet, select
 }
 
 /// A selected tile edits one field at a time. A draft belongs to this project, set, tile and original value
-fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, set: usize, tile: u32) {
-    let details = app.session.doc.project.texture_sets[set].tile_details.get(&tile).cloned().unwrap_or_default();
+fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, set: usize, tile: u32, details: TileDetails) {
     for (field, label, original, limit) in
         [("name", tr("Name"), details.name, TileDetails::NAME_LIMIT), ("description", tr("Description"), details.description, TileDetails::DESCRIPTION_LIMIT)]
     {

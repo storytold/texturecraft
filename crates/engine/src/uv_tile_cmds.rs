@@ -75,6 +75,10 @@ fn tile_details(session: &mut Session, params: &Value) -> Result<Value> {
 
     let result = json!({"ts": ts, "tile": tile, "name": next.name, "description": next.description});
     if current != next {
+        if session.stroke_active() {
+            session.end_stroke()?;
+        }
+
         session.edit("Edit UV tile details", |session| {
             let details = &mut session.doc.project.texture_set_mut(ts)?.tile_details;
             if next == TileDetails::default() {

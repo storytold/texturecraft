@@ -781,6 +781,30 @@ fn the_udim_name_is_the_file_name_with_its_tile_number_as_placeholder() {
 }
 
 #[test]
+fn long_tile_names_keep_the_automatic_suffix_even_when_numbered() {
+    let mut fx = Fx::new(&default_channels());
+    let set = &mut fx.project.texture_sets[0];
+    set.uv_tiles = vec![1001, 1002];
+    let long = "界".repeat(66);
+    for tile in &set.uv_tiles {
+        set.tile_details.entry(*tile).or_default().name = long.clone();
+    }
+
+    let map = gray_map("folder/$uvTileName", SourceRef::Channel { channel: Channel::Roughness, component: 0 });
+    let options = ExportOptions::new(ExportPreset { name: "named tiles".into(), maps: vec![map.clone(), map] });
+    let planned = list_outputs(&fx.project, 0, "mesh", &options).unwrap();
+
+    assert_eq!(planned.len(), 4);
+    for file in planned {
+        let stem = file.name.strip_prefix("folder/").unwrap().strip_suffix(".png").unwrap();
+        let suffix = if file.map == 0 { "" } else { "_2" };
+        let base = stem.strip_suffix(&format!(".{}{suffix}", file.tile.unwrap())).unwrap();
+        assert!(stem.len() <= MAX_STEM && !base.is_empty() && long.starts_with(base));
+        assert!(file.udim_name.is_none());
+    }
+}
+
+#[test]
 fn numbering_a_full_length_udim_stem_drops_its_pattern() {
     let mut fx = Fx::new(&default_channels());
     let set = &mut fx.project.texture_sets[0];

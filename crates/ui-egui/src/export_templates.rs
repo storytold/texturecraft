@@ -870,19 +870,37 @@ pub fn load_library(app: &mut TextureCraftApp, storage: Option<&dyn eframe::Stor
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let saved = storage.and_then(|s| eframe::get_value::<Vec<ExportPreset>>(s, STORAGE_KEY)).unwrap_or_default();
+        let saved = storage.map(browser_presets).unwrap_or_default();
         let skipped = app.session.export_presets.restore_all(saved);
         app.session.log.warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|error| format!("Export template skipped: {error}")));
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 const STORAGE_KEY: &str = "export_presets";
+
+// Earlier browsers discard an entire preset if one of its maps has an unknown token
+#[cfg(any(test, target_arch = "wasm32"))]
+const TILE_STORAGE_KEY: &str = "export_presets_uv_tile_name";
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn browser_presets(storage: &dyn eframe::Storage) -> Vec<ExportPreset> {
+    let mut presets = eframe::get_value::<Vec<ExportPreset>>(storage, TILE_STORAGE_KEY).unwrap_or_default();
+    presets.extend(eframe::get_value::<Vec<ExportPreset>>(storage, STORAGE_KEY).unwrap_or_default());
+    presets
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn save_browser_presets(storage: &mut dyn eframe::Storage, presets: &[ExportPreset]) {
+    let (named, legacy): (Vec<_>, Vec<_>) = presets.iter().partition(|preset| preset.maps.iter().any(|map| map.file.contains("$uvTileName")));
+    eframe::set_value(storage, TILE_STORAGE_KEY, &named);
+    eframe::set_value(storage, STORAGE_KEY, &legacy);
+}
 
 /// Keep the user's templates in the app storage (the web has no library folder).
 pub fn save_library(app: &TextureCraftApp, storage: &mut dyn eframe::Storage) {
     #[cfg(target_arch = "wasm32")]
-    eframe::set_value(storage, STORAGE_KEY, &app.session.export_presets.list);
+    save_browser_presets(storage, &app.session.export_presets.list);
     #[cfg(not(target_arch = "wasm32"))]
     let _ = (app, storage);
 }
@@ -1886,6 +1904,31 @@ mod tests {
 
     fn ch(channel: Channel, component: u8) -> SourceRef {
         SourceRef::Channel { channel, component }
+    }
+
+    #[test]
+    fn named_tile_presets_survive_an_older_browser_build_saving_the_library() {
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let mut named = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+        named.name = "Sleeves".into();
+        named.maps[0].file = "$uvTileName_base_color".into();
+        let mut plain = named.clone();
+        plain.name = "Plain".into();
+        plain.maps[0].file = "base_color".into();
+        save_browser_presets(&mut storage, &[plain, named.clone()]);
+
+        let mut old = eframe::get_value::<Vec<ExportPreset>>(&storage, STORAGE_KEY).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].name, "Plain");
+        old[0].name = "Edited in older build".into();
+        eframe::set_value(&mut storage, STORAGE_KEY, &old);
+
+        let saved = browser_presets(&storage);
+        assert_eq!(saved.len(), 2);
+        assert!(saved.iter().any(|preset| preset.name == named.name && preset.maps[0].file == named.maps[0].file));
+        assert!(saved.iter().any(|preset| preset.name == old[0].name));
+        save_browser_presets(&mut storage, &old);
+        assert_eq!(browser_presets(&storage).len(), 1);
     }
 
     #[test]

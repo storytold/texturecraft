@@ -502,8 +502,13 @@ fn planned_names(plan: &serde_json::Value) -> impl Iterator<Item = &str> {
     plan.as_array().into_iter().flatten().filter_map(|file| file.get("file").and_then(serde_json::Value::as_str))
 }
 
-fn planned_file_shapes(plan: &serde_json::Value) -> impl Iterator<Item = [&serde_json::Value; 3]> {
-    plan.as_array().into_iter().flatten().map(|file| [&file["file"], &file["size"], &file["height"]])
+fn planned_file_shapes(plan: &serde_json::Value) -> impl Iterator<Item = [&serde_json::Value; 4]> {
+    plan.as_array().into_iter().flatten().map(|file| [&file["file"], &file["size"], &file["height"], &file["udimPattern"]])
+}
+
+fn plan_changed(session: &mut texturecraft_engine::Session, params: &serde_json::Value, initial: &serde_json::Value) -> bool {
+    let current = texturecraft_engine::execute(session, "export.plan", params);
+    !current.is_ok_and(|current| planned_file_shapes(&current).eq(planned_file_shapes(initial)))
 }
 
 /// In the browser the textures download (one zip for several files).
@@ -546,15 +551,14 @@ fn export_step(app: &mut TextureCraftApp, frame: u64) {
 
     // Project edits can invalidate the frozen filenames or output sizes
     params["ts"] = json!(set_index);
-    if let Some(Ok(initial)) = job.preview.iter().find(|plan| plan.index == Some(set_index)).map(|plan| &plan.files) {
-        let current = texturecraft_engine::execute(&mut app.session, "export.plan", &params);
-        if !current.is_ok_and(|current| planned_file_shapes(&current).eq(planned_file_shapes(initial))) {
-            let error = trf("Export stopped: the planned files for {set} changed", &[("set", &name)]);
-            app.ui.export.job = None;
-            app.ui.export.console.push(ConsoleLine::Step(error.clone()));
-            app.toast(error, true);
-            return;
-        }
+    if let Some(Ok(initial)) = job.preview.iter().find(|plan| plan.index == Some(set_index)).map(|plan| &plan.files)
+        && plan_changed(&mut app.session, &params, initial)
+    {
+        let error = trf("Export stopped: the planned files for {set} changed", &[("set", &name)]);
+        app.ui.export.job = None;
+        app.ui.export.console.push(ConsoleLine::Step(error.clone()));
+        app.toast(error, true);
+        return;
     }
 
     let set = || ConsoleLine::Set(name.clone());
@@ -568,9 +572,19 @@ fn export_step(app: &mut TextureCraftApp, frame: u64) {
     let directory = std::path::PathBuf::from(params["dir"].as_str().unwrap_or_default());
 
     // The last command writes the USD asset from the params of every command, so a canceled or failed export writes none
+    let mut usd_warning = None;
     if let Some(job) = app.ui.export.job.as_mut().filter(|job| job.usd_asset) {
+        // The USD writer plans earlier maps again, even if a tile was renamed after writing
+        let changed = job.pending.is_empty() && !job.preview.is_empty() && job.sent.iter().any(|sent| {
+            let index = sent["ts"].as_u64().and_then(|ts| usize::try_from(ts).ok());
+            let Some(Ok(initial)) = job.preview.iter().find(|plan| plan.index == index).map(|plan| &plan.files) else { return true };
+
+            plan_changed(&mut app.session, sent, initial)
+        });
         job.sent.push(params.clone());
-        if job.pending.is_empty() {
+        if changed {
+            usd_warning = Some(tr("The USD asset was not written because the planned files of an earlier texture set changed"));
+        } else if job.pending.is_empty() {
             params["usdAsset"] = json!(job.sent);
         }
     }
@@ -610,7 +624,7 @@ fn export_step(app: &mut TextureCraftApp, frame: u64) {
     }
 
     // The export's warnings go to the console and the log, each once per export
-    let warnings = response_strings(&response, "warnings");
+    let warnings = response_strings(&response, "warnings").chain(usd_warning);
     for warning in warnings {
         let Some(job) = app.ui.export.job.as_mut() else { break };
         if job.shown_warnings.iter().any(|seen| seen == warning) {

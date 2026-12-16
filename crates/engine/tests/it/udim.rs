@@ -47,6 +47,57 @@ fn paint_red_at(s: &mut Session, p: Vec3) {
 }
 
 #[test]
+fn tile_details_end_the_pending_stroke_before_their_undo_step() {
+    let mut s = session();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"size": 10, "hardness": 90})).unwrap();
+    for (field, hit) in [("name", false), ("description", true)] {
+        let before = s.history_labels().len();
+        let start = if hit { screen(&s, Vec3::X) } else { -s.viewport };
+        assert_eq!(s.begin_stroke(start, s.viewport, 1.0).unwrap(), hit);
+        assert!(s.stroke_active());
+
+        execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, (field): "Sleeve"})).unwrap();
+        assert!(!s.stroke_active());
+        s.end_stroke().unwrap();
+
+        assert_eq!(s.history_labels().len(), before + 1 + usize::from(hit));
+        let tile = &execute(&mut s, "textureSet.inspect", &Value::Null).unwrap()["tiles"][0];
+        assert_eq!(tile[field], "Sleeve");
+        s.undo().unwrap();
+        assert!(execute(&mut s, "textureSet.inspect", &Value::Null).unwrap()["tiles"][0].get(field).is_none());
+        if hit {
+            s.update();
+            assert!(red_per_tile(&s)[1] > 0);
+            s.undo().unwrap();
+            s.update();
+            assert_eq!(red_per_tile(&s)[1], 0);
+        }
+    }
+}
+
+#[test]
+fn named_tiles_warn_about_unbound_usd_maps_and_keep_materialx_companions() {
+    let mut s = session();
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "Sleeve"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName_base_color".into();
+    let dir = tempfile::tempdir().unwrap();
+    let export = json!({"ts": 0, "dir": dir.path(), "preset": preset, "usdAsset": true, "materialX": true});
+
+    let result = execute(&mut s, "file.exportTextures", &export).unwrap();
+
+    let files = result["files"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>();
+    assert!(files.iter().any(|file| file.ends_with(".usd")), "{result}");
+    assert!(dir.path().join("Sleeve_base_color.1001.png").is_file());
+    let material = std::fs::read_to_string(files.iter().find(|file| file.ends_with(".mtlx")).unwrap()).unwrap();
+    assert!(material.contains("_base_color.&lt;UDIM&gt;.png"), "{material}");
+    let warnings = result["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+    assert_eq!(warnings.filter(|text| text.contains("USD asset") && text.contains("Sleeve_base_color") && text.contains("<UDIM>")).count(), 1, "{result}");
+}
+
+#[test]
 fn tile_details_survive_save_undo_and_template_export() {
     let mut s = session();
     let cmd = "textureSet.tile.details";

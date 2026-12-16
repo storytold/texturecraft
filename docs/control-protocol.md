@@ -268,7 +268,9 @@ Removing a tile from a set removes its labels. Older builds can discard labels o
 The export template token `$uvTileName` expands to the tile name or its number if unnamed
 (1001 for an atlas or untiled set). Slashes in names stay inside a single path component.
 The usual UDIM suffix still applies. Templates using different names per tile have no common
-`<UDIM>` file pattern.
+`<UDIM>` file pattern. The USD asset omits those maps and reports a warning. MaterialX uses
+separate maps with a shared pattern. In the browser, templates with `$uvTileName` are stored
+separately so an older build can update its library without deleting them.
 
 `textureSet.resolution` returns `{ts, resolution, height}`. Paint with a complete stroke history
 is redrawn at the new size on texture sets without a UV tile layout. Other paint is resampled.

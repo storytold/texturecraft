@@ -97,6 +97,40 @@ fn ticking_export_usd_asset_writes_one_file_that_refers_to_the_exported_textures
 }
 
 #[test]
+fn renaming_a_written_tile_omits_the_stale_asset_but_keeps_exporting_textures() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+    use texturecraft_ui_egui::state::ExportSetPlan;
+
+    let (mut h, dir) = harness("renamed");
+    let app = h.state_mut();
+    let session = &mut app.session;
+    session.doc.project.texture_sets[0].uv_tiles = vec![1001];
+    let details = "textureSet.tile.details";
+    execute(session, details, &json!({"ts": 0, "tile": 1001, "name": "Sleeve"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName_base_color".into();
+    let sent = json!({"dir": dir.display().to_string(), "ts": 0, "preset": preset});
+    let files = execute(session, "export.plan", &sent).unwrap();
+    let preview = vec![ExportSetPlan { index: Some(0), name: session.doc.project.texture_sets[0].name.clone(), files: Ok(files) }];
+    execute(session, "file.exportTextures", &sent).unwrap();
+    assert!(dir.join("Sleeve_base_color.1001.png").is_file());
+
+    execute(session, details, &json!({"ts": 0, "tile": 1001, "name": ""})).unwrap();
+    preset.maps[0].file = "second".into();
+    let pending = vec![(1, json!({"dir": dir.display().to_string(), "ts": 1, "preset": preset}))];
+    app.ui.export.tab = 2;
+    app.ui.export.job = Some(ExportJob { total: 2, pending, preview, sent: vec![sent], usd_asset: true, ..ExportJob::default() });
+    h.run_steps(4);
+
+    assert!(dir.join("second.png").is_file());
+    assert!(!dir.join("material_ball.usd").exists());
+    let console = &h.state().ui.export.console;
+    assert!(console.iter().any(|line| matches!(line, ConsoleLine::Step(text) if text.contains("USD asset was not written"))), "{console:?}");
+}
+
+#[test]
 fn the_file_refers_to_the_textures_each_texture_set_was_exported_with() {
     let (mut h, dir) = harness("overrides");
     h.state_mut().ui.export.sets.entry(1).or_default().preset = Some("Unreal Engine (Packed)".into());

@@ -915,15 +915,11 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
         let clamps = color_map && !format.holds_float(bit_depth) && matches!(space, ColorSpace::AcesCg | ColorSpace::Aces2065);
 
         // A PSD layer needs only explicit tile tokens because its document name already holds the tile number
-        let template = if format != FileFormat::Psd && tiles[0].is_some() && !map.file.contains("$udim") {
-            std::borrow::Cow::Owned(format!("{}.$udim", map.file))
-        } else {
-            std::borrow::Cow::Borrowed(map.file.as_str())
-        };
+        let auto_udim = format != FileFormat::Psd && tiles[0].is_some() && !map.file.contains("$udim");
         let channel = channel_label(map);
         let expand_stem = |udim: &str, tile_name: &str| {
             let expanded = expand_file_template(
-                &template,
+                &map.file,
                 &[
                     ("$udim", udim),
                     ("$uvTileName", tile_name),
@@ -934,12 +930,13 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                     ("$colorSpace", color_space),
                 ],
             );
-            sanitize_file_path(&expanded)
+            let stem = sanitize_file_path(&expanded);
+            if auto_udim { numbered_stem(&stem, &format!(".{udim}")) } else { stem }
         };
 
         // A tiled raster's name with a placeholder for its tile, the same for every tile
         // A named tile can change more than the UDIM digits, so a shared <UDIM> pattern would point at missing files
-        let uses_names = template.contains("$uvTileName") && set.tile_details.values().any(|details| !details.name.is_empty());
+        let uses_names = map.file.contains("$uvTileName") && set.tile_details.values().any(|details| !details.name.is_empty());
         let udim_template = (format != FileFormat::Psd && tiles[0].is_some() && !uses_names).then(|| expand_stem("UDIMTOKEN", "UDIMTOKEN"));
         for (tile_index, &tile) in tiles.iter().enumerate() {
             let tile_number = tile.unwrap_or(1001).to_string();
@@ -982,7 +979,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                 continue;
             }
 
-            let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, &mut warnings);
+            let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, auto_udim, &mut warnings);
             if !enabled {
                 continue;
             }
@@ -1035,7 +1032,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
         } else {
             (untiled_psd_stem(project, mesh_name, ts, set, opts.atlas), None)
         };
-        let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, &mut warnings);
+        let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, tile.is_some(), &mut warnings);
         if let Some(reason) = &psd_too_large {
             psd_failures.push((name, FormatError::Invalid(reason.clone())));
             continue;
@@ -1073,14 +1070,18 @@ pub fn is_set_warning(warning: &str) -> bool {
 }
 
 /// Allocate a distinct name and return its suffix if numbering preserved the whole stem.
-fn unique_name(used: &mut BTreeSet<String>, stem: &str, ext: &str, warnings: &mut Vec<String>) -> (String, Option<String>) {
+fn unique_name(used: &mut BTreeSet<String>, stem: &str, ext: &str, auto_udim: bool, warnings: &mut Vec<String>) -> (String, Option<String>) {
     let mut name = format!("{stem}.{ext}");
     let mut uncut_suffix = Some(String::new());
     let mut suffix_number = 2;
 
     while !used.insert(file_name_key(&name)) {
         let suffix = format!("_{suffix_number}");
-        let numbered = numbered_stem(stem, &suffix);
+        let numbered = if auto_udim && let Some((base, tile)) = stem.rsplit_once('.') {
+            numbered_stem(base, &format!(".{tile}{suffix}"))
+        } else {
+            numbered_stem(stem, &suffix)
+        };
         name = format!("{numbered}.{ext}");
         uncut_suffix = (numbered.len() == stem.len() + suffix.len()).then_some(suffix);
         suffix_number += 1;
