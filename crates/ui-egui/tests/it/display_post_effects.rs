@@ -92,7 +92,7 @@ fn rendering_edits_the_shared_amounts_without_resetting_viewport_effects() {
     h.state_mut().ui.mode = texturecraft_ui_egui::state::Mode::Rendering;
     h.run_steps(SETTLE_FRAMES);
     for label in ["Enable glow", "Reset glow", "Glow threshold", "Glow falloff", "Color correction", "Reset color correction"] {
-        assert!(h.get_all_by_label(label).next().is_none(), "{label} is viewport only");
+        assert!(h.query_by_label(label).is_none(), "{label} is viewport only");
     }
     assert!(h.query_by_label("The glow switch, threshold, falloff and color correction apply only to the 3D material view.").is_some());
     set_switch(&mut h, false);
@@ -100,6 +100,8 @@ fn rendering_edits_the_shared_amounts_without_resetting_viewport_effects() {
     drag(&mut h, "Glow", 120.0);
     assert!(display(&h).bloom > before.bloom, "traced glow is independent of the viewport switch");
 
+    reset_icon(&h).scroll_to_me();
+    h.run_steps(SETTLE_FRAMES);
     reset_icon(&h).focus();
     h.run_steps(SETTLE_FRAMES);
     h.key_press(egui::Key::Enter);
