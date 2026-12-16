@@ -499,6 +499,33 @@ fn the_project_keeps_custom_export_maps_without_replacing_a_local_template() {
 }
 
 #[test]
+fn an_incomplete_setup_drops_the_previous_projects_embedded_template() {
+    use serde_json::json;
+    use texturecraft_engine::{Session, execute};
+    use texturecraft_ui_egui::state::ExportUi;
+
+    let mut h = harness();
+    let mut template = h.state().session.export_preset("Separate maps").unwrap();
+    template.name = "Studio".into();
+    h.state_mut().ui.export.preset = template.name.clone();
+    h.state_mut().session.export_presets.list.push(template);
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+
+    let mut h = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
+    assert!(h.state().ui.export.project_templates.contains_key("Studio"));
+    assert_eq!(h.state().ui.export.preset, "Studio");
+
+    let mut other = texturecraft_engine::sample_session(256, 64).unwrap();
+    execute(&mut other, "export.settings", &json!({"settings": {}})).unwrap();
+    h.state_mut().session = other;
+    h.run_steps(4);
+
+    assert!(h.state().ui.export.project_templates.is_empty());
+    assert_eq!(h.state().ui.export.preset, ExportUi::default().preset);
+}
+
+#[test]
 fn a_partial_export_keeps_the_same_file_names_when_the_udim_suffix_is_truncated() {
     use serde_json::json;
     use texturecraft_engine::execute;

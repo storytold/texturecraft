@@ -1792,7 +1792,14 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
         app.ui.export.opened_with = None;
     }
 
-    let Some(settings) = &app.session.doc.project.export_settings else {
+    let settings = app.session.doc.project.export_settings.as_ref();
+    if !changed && app.ui.export.owner_id.is_some() && settings.is_some() && app.ui.export.loaded_settings.as_ref() == settings {
+        return;
+    }
+
+    // An incomplete setup from another project must not retain this project's embedded templates
+    let decoded = settings.and_then(|value| serde_json::from_value::<ExportUi>(value.clone()).ok());
+    let (Some(settings), Some(mut saved)) = (settings, decoded) else {
         app.ui.export.loaded_settings = None;
         if changed {
             app.ui.export.project_templates.clear();
@@ -1802,11 +1809,7 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
         }
         return;
     };
-    if !changed && app.ui.export.owner_id.is_some() && app.ui.export.loaded_settings.as_ref() == Some(settings) {
-        return;
-    }
 
-    let Ok(mut saved) = serde_json::from_value::<ExportUi>(settings.clone()) else { return };
     let count = saved.owner.len().saturating_sub(1);
     saved.skip.retain(|i| *i < count);
     saved.skip.sort_unstable();
