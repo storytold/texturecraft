@@ -497,8 +497,8 @@ fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, se
             })
             .inner;
         if response.lost_focus() || (response.changed() && !response.has_focus()) {
-            let escaped = response.lost_focus() &&
-                ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })));
+            let escaped = response.lost_focus()
+                && ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })));
             if !escaped && text != original {
                 app.run("textureSet.tile.details", json!({"ts": set, "tile": tile, (field): text}));
             }

@@ -1387,13 +1387,7 @@ fn compatible_material_map(
 /// A tile label can expand to a companion's path. Move the entire input together
 /// so the material still has one pattern and never reads the selected raster
 #[cfg(not(target_arch = "wasm32"))]
-fn separate_tiled_companions(
-    set: usize,
-    plans: &mut [PlannedFile],
-    inputs: &MaterialInputs,
-    taken: &HashMap<String, Option<usize>>,
-    reserved: &[String],
-) {
+fn separate_tiled_companions(set: usize, plans: &mut [PlannedFile], inputs: &MaterialInputs, taken: &HashMap<String, Option<usize>>, reserved: &[String]) {
     use texturecraft_formats::export::file_name_key;
 
     // Previous export commands reserve concrete paths as well as shared patterns
@@ -1416,8 +1410,8 @@ fn separate_tiled_companions(
         // Short, distinct stems leave room for the tile even with long mesh and set names
         let available = (1..=taken.len() + planned.len() + 1).map(|number| format!("mtlx_{set}_{number}_{input}.<UDIM>.{extension}")).find(|pattern| {
             let key = file_name_key(pattern);
-            !taken.keys().chain(planned.iter()).any(|file| udim_matches(&key, file)) &&
-                plans.iter().filter(|plan| plan.map == map).filter_map(|plan| plan.tile).all(|tile| {
+            !taken.keys().chain(planned.iter()).any(|file| udim_matches(&key, file))
+                && plans.iter().filter(|plan| plan.map == map).filter_map(|plan| plan.tile).all(|tile| {
                     let file = key.replace("<udim>", &tile.to_string());
                     !reserved.iter().any(|pattern| udim_matches(pattern, &file))
                 })

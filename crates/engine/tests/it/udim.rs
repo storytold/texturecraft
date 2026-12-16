@@ -92,8 +92,8 @@ fn materialx_companions_avoid_named_tiles_from_earlier_export_commands() {
 
         let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
         assert!(material.contains("nodename=\"image_base_color\""), "{result}");
-        let pattern = result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str)
-            .find(|pattern| pattern.contains("base_color")).unwrap();
+        let pattern =
+            result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str).find(|pattern| pattern.contains("base_color")).unwrap();
         assert_ne!(pattern.replace("<UDIM>", tile), earlier);
         assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
         for written in ["1001", "1002"] {
@@ -121,8 +121,8 @@ fn a_tile_label_cannot_displace_one_tile_of_a_materialx_companion() {
         assert!(dir.path().join("1002.1002.png").is_file());
         let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
         assert!(material.contains("nodename=\"image_base_color\""), "{result}");
-        let pattern = result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str)
-            .find(|pattern| pattern.contains("base_color")).unwrap();
+        let pattern =
+            result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str).find(|pattern| pattern.contains("base_color")).unwrap();
         assert!(!reserved.iter().any(|prior| prior == pattern));
         assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
         for tile in ["1001", "1002"] {
