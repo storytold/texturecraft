@@ -706,6 +706,29 @@ fn brush_controls_pick_returns_only_after_a_hit() {
 }
 
 #[test]
+fn brush_controls_a_retried_pick_cannot_edit_the_document() {
+    let mut s = session();
+    let pick = json!({"expectedTool": "colorPicker", "x": 200, "y": 200});
+    let before = s.history_labels();
+    execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    let picked = execute(&mut s, "tool.click", &pick).unwrap();
+    assert!(picked["baseColor"].is_array());
+
+    assert!(execute(&mut s, "tool.click", &pick).is_err());
+    for invalid in [Value::Null, json!(false), json!("unknown")] {
+        assert!(execute(&mut s, "tool.click", &json!({"expectedTool": invalid, "x": 200, "y": 200})).is_err());
+    }
+
+    execute(&mut s, "tool.polygonFill", &Value::Null).unwrap();
+    let box_pick = json!({"expectedTool": "colorPicker", "uv0": [0.0, 0.0], "uv1": [1.0, 1.0]});
+    assert!(execute(&mut s, "tool.click", &box_pick).is_err());
+    assert_eq!(s.history_labels(), before);
+
+    execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    assert!(execute(&mut s, "tool.click", &pick).unwrap()["baseColor"].is_array());
+}
+
+#[test]
 fn brush_controls_curves_scale_size_above_the_minimum() {
     use texturecraft_engine::paint::BrushSettings;
 

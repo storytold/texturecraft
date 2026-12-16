@@ -63,6 +63,13 @@ fn brush_controls_pen_buttons_and_curve_share_the_brush() {
     harness.run_steps(SETTLE_FRAMES);
     let response = texturecraft_engine::execute(&mut harness.state_mut().session, "tool.brush", &serde_json::json!({})).unwrap();
     assert_eq!(response["pressureCurve"], "softStart");
+
+    harness.get_by_role_and_label(Role::Button, "Size: Reset to defaults").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let restored = &harness.state().session.tool.brush;
+    let defaults = texturecraft_engine::paint::BrushSettings::default();
+    assert_eq!(restored.pressure_curve, defaults.pressure_curve);
+    assert_eq!((restored.size, restored.min_size, restored.spacing), (defaults.size, defaults.min_size, defaults.spacing));
 }
 
 #[test]

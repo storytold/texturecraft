@@ -58,15 +58,25 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, sheet: &mut PropertySheet
 
     let tokens = Tokens::get(sheet.ui.ctx());
     let image = app.session.tool.brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name)).cloned();
-    let brush = &mut app.session.tool.brush;
     let defaults = BrushSettings::default();
 
     // Each band's reset puts back only the fields it shows
     let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.pressure_curve, settings.min_size, settings.spacing);
-    let band = sheet.band(tr("Size"), true, Some(size_fields(brush) != size_fields(&defaults)), None);
+    let band = sheet.band(tr("Size"), true, Some(size_fields(&app.session.tool.brush) != size_fields(&defaults)), None);
     if band.reset {
-        (brush.size, brush.size_pressure, brush.pressure_curve, brush.min_size, brush.spacing) = size_fields(&defaults);
+        app.run(
+            "tool.brush",
+            json!({
+                "size": defaults.size / MAX_BRUSH_SIZE * 100.0,
+                "sizePressure": defaults.size_pressure,
+                "pressureCurve": defaults.pressure_curve,
+                "minSize": defaults.min_size * 100.0,
+                "spacing": defaults.spacing * 100.0,
+            }),
+        );
     }
+
+    let brush = &mut app.session.tool.brush;
     let mut pressure_curve = None;
     if band.open {
         // The size sliders share a column beside the pen button

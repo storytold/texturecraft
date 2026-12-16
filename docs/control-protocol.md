@@ -179,6 +179,12 @@ For a colour selection, `effect.set` accepts only linear `[r, g, b]` arrays in i
 `tool.clone.relative` keeps a source offset across strokes. `tool.clone.absolute` starts each
 stroke at the selected source. See the [platform shortcuts](keyboard-shortcuts.md).
 
+For each material sample, select `tool.colorPicker` and send `tool.click` with
+`{"x": 200, "y": 200, "expectedTool": "colorPicker"}`. A hit restores the previous tool.
+A miss leaves the picker active. Every form of `tool.click` checks `expectedTool` before
+dispatch and rejects an unknown or mismatched tool. Without this optional field a retry
+uses the current tool and could paint or fill. Before relying on the guard, check that
+`command.list` advertises `expectedTool` for `tool.click`. Older versions can ignore it.
 
 `tool.cloneSource {uv: [u, v]}` (or `{x, y}` for a point on the mesh, or `{clear: true}`) sets the
 Clone tool's source. The source belongs to the active texture set: selecting another texture set
@@ -198,6 +204,11 @@ through `tool.brush` too and come back with it: `angleFade` (`[from, to]` in deg
 `stampDepth` (0.05..4). `sizePressure` (default `true`) lets pen pressure shrink the size towards
 `minSize`. Setting `sizePressure` to `false` removes pen-pressure scaling. In 3D, `jitterSize`
 still varies stamp size independently.
+
+`tool.brush` accepts and returns `pressureCurve`. The default `linear` follows pen pressure,
+`softStart` squares it and `softEnds` uses smoothstep. Check the returned value before
+relying on a curve. Older builds use linear pressure and can drop a saved curve when
+rewriting settings. Back up the desktop settings file `ui.json` before downgrading.
 
 `tool.brush {stampBlending}` controls coverage where stamps overlap within a stroke.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest

@@ -1251,8 +1251,12 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
                 let pointer = snapped_end(line_from.filter(|_| snap).map(|from| pos2(rect.left() + from.x, rect.top() + from.y)), pointer);
                 let start = line_from.unwrap_or(local(pointer));
                 match app.session.begin_brush_stroke(start, app.session.viewport, pressure, ignore_stencil) {
-                    // A pick already restored the previous tool, but it did not start a paint stroke
-                    Ok(_) if material_pick => {}
+                    Ok(_) if material_pick => {
+                        // Retire this drag so the restored tool waits for a new press
+                        if response.drag_started_by(PointerButton::Primary) {
+                            ui.ctx().stop_dragging();
+                        }
+                    }
                     Ok(_) => {
                         crate::inactive_set_hint::hint_on_stroke_start(app, start);
                         if line_from.is_some() {

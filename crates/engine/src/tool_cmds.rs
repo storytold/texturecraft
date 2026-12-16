@@ -120,7 +120,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool click",
             [],
             None,
-            "{x, y, viewport?: [w,h]} — polygon fill / material picker / single dab; polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
+            "{x, y, viewport?: [w,h], expectedTool?: tool id} — polygon fill / material picker / single dab. All forms reject a mismatched expectedTool. Set expectedTool to colorPicker to prevent painting on retry. Polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
             always,
             click
         ),
@@ -634,6 +634,14 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn click(session: &mut Session, params: &Value) -> Result<Value> {
+    // A successful material pick restores the previous tool before a retry can arrive
+    if let Some(expected) = params.get("expectedTool") {
+        let tool = expected.as_str().and_then(Tool::parse).ok_or_else(|| bad("tool.click", "`expectedTool` must name a tool"))?;
+        if tool != session.tool.tool {
+            return Err(bad("tool.click", format!("expected {}, but {} is active", tool.id(), session.tool.tool.id())));
+        }
+    }
+
     if session.tool.tool == Tool::PolygonFill
         && let Some(triangles) = polygon_fill_click(session, params)?
     {

@@ -319,9 +319,7 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             let pressure_label = tr("Use pen pressure for size");
             let pen = icon_button(ui, ic::PEN, pressure_label, brush.size_pressure, button_size);
             pen.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), brush.size_pressure, pressure_label));
-            if pen.clicked() {
-                brush.size_pressure = !brush.size_pressure;
-            }
+            let toggle_pressure = pen.clicked().then_some(!brush.size_pressure);
 
             let mut flow = brush.flow * PERCENT;
             if bar_slider(ui, tr("Flow"), &mut flow, 0.0..=PERCENT, SLIDER_WIDTH).changed() {
@@ -343,6 +341,7 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             if icon_button(ui, ic::SCRIBBLE, tr("Lazy mouse"), lazy_on, button_size).clicked() {
                 brush.lazy = toggled_lazy_distance(brush.lazy);
             }
+            let mut keyboard_distance = None;
             ui.add_enabled_ui(lazy_on, |ui| {
                 let mut distance = if lazy_on { brush.lazy } else { toggled_lazy_distance(0.0) };
                 let response = bar_slider(ui, tr("Distance"), &mut distance, LAZY_DISTANCE_RANGE_PX, NARROW_SLIDER_WIDTH);
@@ -353,13 +352,21 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
                     });
                     if step != 0 {
                         distance = (distance + step as f32).clamp(*LAZY_DISTANCE_RANGE_PX.start(), *LAZY_DISTANCE_RANGE_PX.end());
+                        keyboard_distance = (distance != brush.lazy).then_some(distance);
                     }
                 }
                 response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(distance), tr("Distance (Lazy mouse)")));
-                if ui.is_enabled() && distance != brush.lazy {
+                if ui.is_enabled() && distance != brush.lazy && keyboard_distance.is_none() {
                     brush.lazy = distance;
                 }
             });
+
+            if let Some(pressure) = toggle_pressure {
+                app.run("tool.brush", json!({"sizePressure": pressure}));
+            }
+            if let Some(distance) = keyboard_distance {
+                app.run("tool.brush", json!({"lazy": distance}));
+            }
 
             if crate::symmetry::applies_to(tool) {
                 ui.separator();
