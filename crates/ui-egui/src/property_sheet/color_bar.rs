@@ -242,16 +242,16 @@ impl PropertySheet<'_> {
             let scrolled = ui
                 .scope_builder(UiBuilder::new().max_rect(rows), |ui| {
                     egui::ScrollArea::vertical().id_salt(id.with("picker_scroll")).show(ui, |ui| {
-                        let (pick, bottom) = PropertySheet::show(ui, id.with("picker_rows"), |sheet| {
+                        let start = ui.cursor().top();
+                        PropertySheet::show(ui, id.with("picker_rows"), |sheet| {
                             let pick = sheet.color_picker_rows(state, waiting, swatches, field_height, id);
-                            (pick, sheet.drawn_bottom)
-                        });
-                        (pick, bottom)
+                            (pick, sheet.drawn_bottom - start)
+                        })
                     })
                 })
                 .inner;
-            let (pick, bottom) = scrolled.inner;
-            let bottom = (bottom + scrolled.state.offset.y).min(rows.bottom());
+            let (pick, drawn_height) = scrolled.inner;
+            let bottom = rows.top() + drawn_height.min(room);
             let face = Rect::from_min_max(corner, pos2(corner.x + width, bottom + PICKER_BOTTOM));
             let shadow = PICKER_SHADOW.as_shape(face, CornerRadius::same(PICKER_RADIUS));
             let frame =
