@@ -463,6 +463,16 @@ pub struct DisplaySettings {
     pub ao_intensity: f32,
     /// Accumulate jittered frames while the view is still (temporal anti-aliasing).
     pub taa: bool,
+    /// Frames averaged while the 3D view is still.
+    pub taa_samples: u32,
+    /// Texture level offset in the 3D view, positive for coarser mipmaps.
+    pub mip_bias: f32,
+    /// Maximum anisotropy of the 3D material sampler.
+    pub anisotropy: u16,
+    /// Gate both diffuse wrap and the screen-space blur without losing the radius.
+    pub sss_enabled: bool,
+    /// Samples on each side of the centre in each blur pass.
+    pub sss_samples: u32,
     /// Shader: PBR specular/glossiness (base color = diffuse, Specular = F0 color, Glossiness)
     /// instead of metallic/roughness.
     pub spec_gloss: bool,
@@ -551,6 +561,15 @@ pub const MIN_INDEX_OF_REFRACTION: f32 = 1.0;
 pub const MAX_INDEX_OF_REFRACTION: f32 = 3.0;
 
 impl DisplaySettings {
+    pub const MAX_TAA_SAMPLES: u32 = 64;
+    pub const MAX_SSS_SAMPLES: u32 = 32;
+    pub const MIP_BIAS: std::ops::RangeInclusive<f32> = -4.0..=4.0;
+    pub const ANISOTROPY: [u16; 5] = [1, 2, 4, 8, 16];
+
+    pub fn view_quality(&self) -> (u32, f32, u16, bool, u32) {
+        (self.taa_samples, self.mip_bias, self.anisotropy, self.sss_enabled, self.sss_samples)
+    }
+
     /// The image resource used as the environment, if any.
     pub fn environment_resource(&self) -> Option<&str> {
         self.environment.strip_prefix(ENV_RESOURCE_PREFIX)
@@ -597,6 +616,11 @@ impl Default for DisplaySettings {
             grain: 0.0,
             ao_intensity: 0.75,
             taa: true,
+            taa_samples: 16,
+            mip_bias: 0.0,
+            anisotropy: 16,
+            sss_enabled: true,
+            sss_samples: 8,
             spec_gloss: false,
             parallax: false,
             displacement: false,

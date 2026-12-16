@@ -22,6 +22,13 @@ pub fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeI
     slider_inner(ui, label, value, range, decimals).0
 }
 
+/// A whole number of samples in a viewport setting
+pub(crate) fn sample_slider(ui: &mut Ui, label: &str, count: &mut u32, max: u32) {
+    let mut value = *count as f32;
+    slider(ui, label, &mut value, 1.0..=max as f32, 0);
+    *count = value.round() as u32;
+}
+
 /// For an editor `id` drawn every frame: `Some(merge)` when it `changed`, merge true for a press's later changes (one undo step per drag; typing never merges)
 pub(crate) fn press_edit(ui: &Ui, id: egui::Id, changed: bool) -> Option<bool> {
     let (press, release_only) = ui.input(|input| {

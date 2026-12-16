@@ -9,7 +9,7 @@ use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
 use crate::theme::Tokens;
 use crate::unavailable::{self, NOT_AVAILABLE};
-use crate::widgets::{color_swatch, combo, section, slider};
+use crate::widgets::{color_swatch, combo, sample_slider, section, slider};
 
 /// The page's sections, in the reference's tab order
 pub(crate) const SECTIONS: [PageSection; 2] =
@@ -174,7 +174,10 @@ fn shader_parameters(ui: &mut Ui, display: &mut DisplaySettings, ior_specular: &
         unavailable::checkbox(ui, false, tr("Enable transmission"));
     });
     section(ui, "shader_subsurface", tr("Subsurface"), true, |ui| {
-        unavailable::checkbox(ui, true, tr("Enable"));
+        ui.checkbox(&mut display.sss_enabled, tr("Enable subsurface scattering"));
+        ui.add_enabled_ui(display.sss_enabled, |ui| {
+            sample_slider(ui, tr("Samples per side"), &mut display.sss_samples, DisplaySettings::MAX_SSS_SAMPLES);
+        });
         slider(ui, tr("Subsurface radius"), &mut display.scatter_radius, 0.0..=1.0, 3)
             .on_hover_text(tr("How far light travels under the surface, as a fraction of the mesh size (where the Scattering weight channel is painted)"));
         unavailable::slider(ui, tr("Subsurface scatter anisotropy"), SCATTER_ANISOTROPY_SHOWN, -1.0..=1.0, 1);

@@ -1,7 +1,7 @@
 //! Edit, viewport and display commands.
 
 use serde_json::{Value, json};
-use texturecraft_core::project::{ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
+use texturecraft_core::project::{DisplaySettings, ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
 use texturecraft_core::{BakedMap, Channel, EnvAlignment, ShadowMode, ToneMapping};
 
 use crate::commands::{CommandSpec, always, bad, boolp, can_redo, can_undo, color_param, f32p, strp, u64p, vec3};
@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, taaSamples? (1..64), mipBias? (-4..4), anisotropy? (1|2|4|8|16), sssEnabled?, sssSamples? (1..32 per side), specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -319,10 +319,38 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
+    let count = |key: &str, max: u32| {
+        p.get(key).map(|value| {
+            value.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=max).contains(n))
+                .ok_or_else(|| bad("display.set", format!("{key} must be an integer from 1 to {max}")))
+        }).transpose()
+    };
+    let taa_samples = count("taaSamples", DisplaySettings::MAX_TAA_SAMPLES)?;
+    let sss_samples = count("sssSamples", DisplaySettings::MAX_SSS_SAMPLES)?;
+    let anisotropy = p.get("anisotropy").map(|value| {
+        value.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| DisplaySettings::ANISOTROPY.contains(n))
+            .ok_or_else(|| bad("display.set", "anisotropy must be 1, 2, 4, 8 or 16"))
+    }).transpose()?;
+    if p.get("mipBias").is_some_and(|v| !v.is_number()) || p.get("sssEnabled").is_some_and(|v| !v.is_boolean()) {
+        return Err(bad("display.set", "mipBias takes a number and sssEnabled takes a boolean"));
+    }
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
+    let quality_before = settings.view_quality();
+    if let Some(samples) = taa_samples {
+        settings.taa_samples = samples;
+    }
+    if let Some(samples) = sss_samples {
+        settings.sss_samples = samples;
+    }
+    if let Some(level) = anisotropy {
+        settings.anisotropy = level;
+    }
+    if let Some(bias) = f32p(p, "mipBias") {
+        settings.mip_bias = bias.clamp(*DisplaySettings::MIP_BIAS.start(), *DisplaySettings::MIP_BIAS.end());
+    }
     if let Some(picked) = environment {
         settings.environment = picked;
     }
@@ -374,6 +402,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     for (key, slot) in [
         ("postEffects", &mut settings.post_effects),
         ("taa", &mut settings.taa),
+        ("sssEnabled", &mut settings.sss_enabled),
         ("specGloss", &mut settings.spec_gloss),
         ("iorSpecular", &mut settings.ior_specular),
         ("parallax", &mut settings.parallax),
@@ -387,7 +416,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+        settings.view_quality() != quality_before || settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {

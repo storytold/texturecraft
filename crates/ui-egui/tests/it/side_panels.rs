@@ -291,6 +291,8 @@ fn shader_settings_show_the_reference_rows_and_the_shader_choice() {
         "Transmission",
         "Enable transmission",
         "Subsurface",
+        "Enable subsurface scattering",
+        "Samples per side",
         "Subsurface radius",
         "Subsurface scatter anisotropy",
         "Use thickness map",

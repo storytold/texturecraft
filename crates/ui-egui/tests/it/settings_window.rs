@@ -203,6 +203,9 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(3);
     h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
     h.run_steps(10);
+    for label in ["Still frames", "Mip level bias", "Anisotropic filtering"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label}");
+    }
     open_settings(&mut h);
 
     click(&mut h, "Half");

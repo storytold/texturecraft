@@ -36,7 +36,7 @@ struct Globals {
     bake_neutral: vec4<f32>, // x roughness, y metallic, z AO intensity of the neutral material, w on (1)
     bake_bent_normal: vec4<f32>, // x, y how much the bent normal (in the aux texture) turns the diffuse light and dims reflections, zw -
     uv_rotation: vec4<f32>, // UV view: x cos, y sin of the view rotation (counter-clockwise on screen), z view aspect (width / height); w Smooth (Sobel) height to normal (1) or Sharp (0)
-    height_slope: vec4<f32>, // xy height slope factors across and down the texture (y: columns over rows of a UV tile grid), zw -
+    height_slope: vec4<f32>, // xy height slope factors across and down the texture (y: columns over rows of a UV tile grid), z material mip bias, w -
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -319,8 +319,9 @@ fn tile_scale(uv: vec2<f32>) -> f32 {
 // direction to the eye (+y = up the image, so v grows along -y). A fixed step count keeps the
 // loop free of data-dependent exits (derivatives stay valid after it).
 fn parallax_uv(uv: vec2<f32>, v_ts: vec3<f32>) -> vec2<f32> {
-    let dx = dpdx(uv);
-    let dy = dpdy(uv);
+    let scale = exp2(g.height_slope.z);
+    let dx = dpdx(uv) * scale;
+    let dy = dpdy(uv) * scale;
     // UV shift per unit of height along the ray (grazing angles capped).
     let shift = vec2<f32>(v_ts.x, -v_ts.y) / max(v_ts.z, 0.15) * (g.mode.z / 16.0) * tile_scale(uv);
     var prev_z = 1.0;
@@ -379,7 +380,7 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
 // The scene behind transmissive surfaces: everything but them (what they refract).
 @fragment
 fn fs_opaque(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let trans = textureSample(t_extra, samp, i.uv).b * (1.0 - textureSample(t_orm, samp, i.uv).b);
+    let trans = textureSampleBias(t_extra, samp, i.uv, g.height_slope.z).b * (1.0 - textureSampleBias(t_orm, samp, i.uv, g.height_slope.z).b);
     let c = mesh_color(i, front);
     if (trans > 0.0) {
         discard;
@@ -400,7 +401,7 @@ fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
         if (i.hover == HOVERED_SET_INSTANCE) {
             z = -z;
         }
-    } else if (textureSample(t_base, samp, i.uv).a < hash12(i.clip.xy)) {
+    } else if (textureSampleBias(t_base, samp, i.uv, g.height_slope.z).a < hash12(i.clip.xy)) {
         discard;
     }
 
@@ -436,14 +437,14 @@ const LEGACY_DIELECTRIC_F0_SCALE: f32 = 0.08;
 
 // Match the axial and Sobel kernels in HeightToNormalMethod::slope
 fn height_slope(uv: vec2<f32>, ts: vec2<f32>) -> vec2<f32> {
-    let r = textureSample(t_height, samp, uv + vec2<f32>(ts.x, 0.0)).r;
-    let l = textureSample(t_height, samp, uv - vec2<f32>(ts.x, 0.0)).r;
-    let d = textureSample(t_height, samp, uv + vec2<f32>(0.0, ts.y)).r;
-    let u = textureSample(t_height, samp, uv - vec2<f32>(0.0, ts.y)).r;
-    let ru = textureSample(t_height, samp, uv + vec2<f32>(ts.x, -ts.y)).r;
-    let rd = textureSample(t_height, samp, uv + ts).r;
-    let lu = textureSample(t_height, samp, uv - ts).r;
-    let ld = textureSample(t_height, samp, uv + vec2<f32>(-ts.x, ts.y)).r;
+    let r = textureSampleBias(t_height, samp, uv + vec2<f32>(ts.x, 0.0), g.height_slope.z).r;
+    let l = textureSampleBias(t_height, samp, uv - vec2<f32>(ts.x, 0.0), g.height_slope.z).r;
+    let d = textureSampleBias(t_height, samp, uv + vec2<f32>(0.0, ts.y), g.height_slope.z).r;
+    let u = textureSampleBias(t_height, samp, uv - vec2<f32>(0.0, ts.y), g.height_slope.z).r;
+    let ru = textureSampleBias(t_height, samp, uv + vec2<f32>(ts.x, -ts.y), g.height_slope.z).r;
+    let rd = textureSampleBias(t_height, samp, uv + ts, g.height_slope.z).r;
+    let lu = textureSampleBias(t_height, samp, uv - ts, g.height_slope.z).r;
+    let ld = textureSampleBias(t_height, samp, uv + vec2<f32>(-ts.x, ts.y), g.height_slope.z).r;
     let sharp = vec2<f32>(r - l, d - u) * 0.5;
     let sobel = vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
     return select(sharp, sobel, g.uv_rotation.w > 0.5);
@@ -465,14 +466,14 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
 
     // A lit single-channel view puts the channel on a plain lit material: the other channels' lobes are left out
     let solo_lit = g.env.w > 0.5 && i32(g.mode.x + 0.5) == 1;
-    var base_s = textureSample(t_base, samp, uv);
-    var orm = textureSample(t_orm, samp, uv);
-    let nrm_t = textureSample(t_nrm, samp, uv);
+    var base_s = textureSampleBias(t_base, samp, uv, g.height_slope.z);
+    var orm = textureSampleBias(t_orm, samp, uv, g.height_slope.z);
+    let nrm_t = textureSampleBias(t_nrm, samp, uv, g.height_slope.z);
     let nrm_s = nrm_t.xyz;
-    var emis_t = textureSample(t_emis, samp, uv);
-    var lobes = textureSample(t_lobes, samp, uv);
-    var sheen_t = textureSample(t_sheen, samp, uv);
-    var extra = textureSample(t_extra, samp, uv);
+    var emis_t = textureSampleBias(t_emis, samp, uv, g.height_slope.z);
+    var lobes = textureSampleBias(t_lobes, samp, uv, g.height_slope.z);
+    var sheen_t = textureSampleBias(t_sheen, samp, uv, g.height_slope.z);
+    var extra = textureSampleBias(t_extra, samp, uv, g.height_slope.z);
     if (solo_lit) {
         // Base color shows itself; metallic and roughness show as a grey base color; normal and height show on neutral grey
         var shown = vec3<f32>(0.5);
@@ -490,10 +491,10 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
         extra = vec4<f32>(0.0);
     }
     let emis = emis_t.rgb;
-    let aux = textureSample(t_aux, samp, uv);
+    let aux = textureSampleBias(t_aux, samp, uv, g.height_slope.z);
     let dims = vec2<f32>(textureDimensions(t_height));
     let ts = 1.0 / dims;
-    let hgt = textureSample(t_height, samp, uv);
+    let hgt = textureSampleBias(t_height, samp, uv, g.height_slope.z);
     let hc = hgt.r;
 
     // Match export (a unit height over 1/16 of a block's width or height tilts 45°), then combine with the tangent-space normal
