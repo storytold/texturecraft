@@ -243,6 +243,39 @@ fn shared_swatches_conflicting_removal_preserves_the_saved_palette_and_warns() {
 }
 
 #[test]
+fn shared_swatches_survive_another_tabs_save_while_only_embedded() {
+    let mut storage = MemoryStorage::default();
+    let mut first = app(&storage, false);
+    let mut untouched = app(&storage, false);
+    let mut adding = app(&storage, false);
+    storage.rejected_key = Some("ui.swatches.json");
+    first.state_mut().ui.shared_swatches.push([0.3; 3]);
+    first.state_mut().save(&mut storage);
+    let mut removing = app(&storage, false);
+
+    untouched.state_mut().save(&mut storage);
+    assert_eq!(app(&storage, false).state().ui.shared_swatches, [[0.3; 3]]);
+    adding.state_mut().ui.shared_swatches.push([0.6; 3]);
+    adding.state_mut().save(&mut storage);
+    adding.state_mut().save(&mut storage);
+    let expected = [[0.3; 3], [0.6; 3]];
+    assert_eq!(adding.state().ui.shared_swatches, expected);
+
+    removing.state_mut().ui.shared_swatches.clear();
+    removing.state_mut().ui.split_ratio = 0.35;
+    removing.state_mut().save(&mut storage);
+    let restored = app(&storage, false);
+    assert_eq!(restored.state().ui.shared_swatches, expected);
+    assert_eq!(restored.state().ui.split_ratio, 0.35);
+    assert!(removing.state().toasts.iter().any(|toast| toast.error && toast.text.contains("another tab")));
+
+    storage.rejected_key = None;
+    first.state_mut().save(&mut storage);
+    assert!(storage.values.contains_key("ui.swatches.json"));
+    assert_eq!(app(&storage, false).state().ui.shared_swatches, expected);
+}
+
+#[test]
 fn clearing_embedded_swatches_detects_another_tabs_first_palette_save() {
     let mut storage = MemoryStorage::default();
     let mut first = app(&storage, false);
