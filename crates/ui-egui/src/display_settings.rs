@@ -42,7 +42,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     section_page::show(ui, "display_settings", &SECTIONS, |ui, index| match index {
         0 => import_hdr = environment(app, ui, &mut display),
         1 => camera(app, ui, &mut display),
-        2 => post_effects(ui, &mut display),
+        2 => post_effects(ui, &mut display, app.session.project_id),
         3 => render_settings(app, ui, &mut display),
         _ => visualization(app, ui, &mut display),
     });
@@ -259,36 +259,47 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// Move focus off the number field so it releases its pending text before the reset applies
+fn effect_switch(ui: &mut Ui, enabled: &mut bool, label: &str, reset_label: &str) -> bool {
+    let reset = ui
+        .horizontal_wrapped(|ui| {
+            ui.checkbox(enabled, label);
+            ui.small_button(reset_label)
+        })
+        .inner;
+    let clicked = reset.clicked();
+    if clicked {
+        reset.request_focus();
+    }
+    clicked
+}
+
 /// Each switch retains the effect's values while it is off
-fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
+fn post_effects(ui: &mut Ui, display: &mut DisplaySettings, project_id: u64) {
     let defaults = DisplaySettings::default();
     let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.glow, d.color_correction, d.vignette, d.sharpen, d.grain);
     if section_with_reset(ui, "sec_post_effects", tr("Post effects"), false, fields(display) == fields(&defaults), |ui| {
         ui.checkbox(&mut display.post_effects, tr("Post effects (3D material view)"));
-        ui.add_enabled_ui(display.post_effects, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut display.glow.enabled, tr("Enable glow"));
-                if ui.small_button(tr("Reset glow")).clicked() {
-                    display.glow = defaults.glow;
-                    display.bloom = defaults.bloom;
-                }
-            });
+        ui.scope_builder(egui::UiBuilder::new().id_salt(project_id), |ui| {
+            if !display.post_effects {
+                ui.disable();
+            }
+            let reset_glow = effect_switch(ui, &mut display.glow.enabled, tr("Enable glow"), tr("Reset glow"));
             ui.add_enabled_ui(display.glow.enabled, |ui| {
                 slider(ui, tr("Glow"), &mut display.bloom, 0.0..=1.0, 2).on_hover_text(tr("Bright areas bleed light into their surroundings"));
                 quality_slider(ui, tr("Glow threshold"), &mut display.glow.threshold, 0.0..=16.0, 2).on_hover_text(tr("Minimum brightness after exposure"));
                 quality_slider(ui, tr("Glow falloff"), &mut display.glow.falloff, 0.0..=1.0, 2)
                     .on_hover_text(tr("Higher values keep the glow closer to bright areas"));
             });
+            if reset_glow {
+                display.glow = defaults.glow;
+                display.bloom = defaults.bloom;
+            }
             slider(ui, tr("Vignette"), &mut display.vignette, 0.0..=1.0, 2).on_hover_text(tr("Darkens the corners of the view"));
             slider(ui, tr("Sharpen"), &mut display.sharpen, 0.0..=1.0, 2).on_hover_text(tr("Brings out fine detail"));
             slider(ui, tr("Film grain"), &mut display.grain, 0.0..=1.0, 2).on_hover_text(tr("Adds fine noise over the view"));
             let color = &mut display.color_correction;
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut color.enabled, tr("Color correction"));
-                if ui.small_button(tr("Reset color correction")).clicked() {
-                    *color = defaults.color_correction;
-                }
-            });
+            let reset_color = effect_switch(ui, &mut color.enabled, tr("Color correction"), tr("Reset color correction"));
             ui.add_enabled_ui(color.enabled, |ui| {
                 quality_slider(ui, tr("Contrast"), &mut color.contrast, 0.0..=2.0, 2);
                 quality_slider(ui, tr("Brightness"), &mut color.brightness, -1.0..=1.0, 2);
@@ -297,6 +308,9 @@ fn post_effects(ui: &mut Ui, display: &mut DisplaySettings) {
                 quality_slider(ui, tr("Tint"), &mut color.tint, -1.0..=1.0, 2);
                 quality_slider(ui, tr("Gamma"), &mut color.gamma, 0.1..=4.0, 2);
             });
+            if reset_color {
+                *color = defaults.color_correction;
+            }
         });
     }) {
         (display.post_effects, display.bloom, display.glow, display.color_correction, display.vignette, display.sharpen, display.grain) = fields(&defaults);

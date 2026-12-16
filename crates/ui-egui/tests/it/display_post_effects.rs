@@ -163,6 +163,73 @@ fn reset_puts_back_only_the_post_effects() {
     assert!(reset_icon(&harness).accesskit_node().is_disabled());
 }
 
+fn begin_effect_edit(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    let column = h.get_by_role_and_label(Role::TextInput, "Glow threshold").rect().center().x;
+    let glow_row = h.get_by_label("Glow").rect().center().y;
+    h.get_all_by_role(Role::TextInput)
+        .find(|node| {
+            node.rect().x_range().contains(column)
+                && if label == "Glow" {
+                    (node.rect().center().y - glow_row).abs() < 5.0
+                } else {
+                    node.accesskit_node().label().is_some_and(|name| name == label)
+                }
+        })
+        .unwrap()
+        .focus();
+    h.run_steps(SETTLE_FRAMES);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("0.75".into()));
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.get_all_by_role(Role::TextInput).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("0.75")), "{label}");
+}
+
+#[test]
+fn effect_reset_discards_pending_numeric_edits() {
+    let mut h = app();
+    set_switch(&mut h, true);
+    for label in ["Glow", "Glow threshold", "Glow falloff", "Contrast", "Brightness", "Saturation", "Temperature", "Tint", "Gamma"] {
+        h.state_mut().run("display.set", json!({"bloom":0.5, "glow":{"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}})).unwrap();
+        h.run_steps(SETTLE_FRAMES);
+        let before = display(&h);
+        let glow = label.starts_with("Glow");
+        let reset = if glow { "Reset glow" } else { "Reset color correction" };
+        h.get_by_label(reset).scroll_to_me();
+        h.run_steps(SETTLE_FRAMES);
+        begin_effect_edit(&mut h, label);
+        assert_eq!(display(&h), before, "{label} is still a draft");
+
+        // Press and release in the same frame so the reset and field blur coincide
+        let pos = h.get_by_label(reset).rect().center();
+        h.hover_at(pos);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        h.run_steps(SETTLE_FRAMES);
+        let mut expected = before;
+        if glow {
+            expected.glow = Default::default();
+            expected.bloom = DisplaySettings::default().bloom;
+        } else {
+            expected.color_correction = Default::default();
+        }
+        assert_eq!(display(&h), expected, "{label}");
+    }
+}
+
+#[test]
+fn pending_effect_text_cannot_edit_the_next_project() {
+    let mut h = app();
+    set_switch(&mut h, true);
+    begin_effect_edit(&mut h, "Glow threshold");
+    h.state_mut().run("project.sample", json!({})).unwrap();
+    h.state_mut().run("display.set", json!({"postEffects":true,"glow":{"threshold":4}})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    h.get_by_label("Enable glow").focus();
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(display(&h).glow.threshold, 4.0);
+}
+
 #[test]
 fn post_controls_switch_and_reset_independently() {
     let mut h = app();

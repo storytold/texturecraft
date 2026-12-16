@@ -939,6 +939,12 @@ the UV square, on the mesh and in the 2D view (the view picker's "Other..."). `d
 and Height are shaded on a lit neutral material in the 3D view. `viewport.nextChannel` and
 `viewport.previousChannel` (C, Shift+C) visit the set's channels, then "Normal+height+mesh", and wrap.
 
+For the 3D material view, `display.set` accepts `postEffects`, the Glow amount (`bloom`),
+`glow` (`enabled`, `threshold`, `falloff`) and `colorCorrection` (`enabled`, `contrast`, `brightness`,
+`saturation`, `temperature`, `tint`, `gamma`). Switching an effect off preserves its values.
+Older builds can open these projects but retain only the Glow amount when saving them again.
+Save to a separate file in an older build to keep the original Glow and color correction settings.
+
 `viewport.view {mode: "normalHeightMesh"}` is the combined "Normal+height+mesh" view: the surface normal
 the shading uses (mesh normal, Height channel slope and Normal channel), unlit; the 2D view shows its
 tangent-space form.
