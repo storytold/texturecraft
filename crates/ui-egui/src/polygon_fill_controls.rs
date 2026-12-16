@@ -78,7 +78,7 @@ pub(crate) fn swatch(app: &mut TextureCraftApp, ui: &mut Ui, mask: bool) {
 fn fill_color_swatch(ui: &mut Ui, label: &str, linear: &mut [f32; 3]) -> bool {
     const PICKER_WIDTH: f32 = 275.0;
 
-    let srgb = linear.map(|component| texturecraft_engine::texel::linear_to_srgb(component));
+    let srgb = linear.map(texturecraft_engine::texel::linear_to_srgb);
     let [r, g, b] = crate::color_picker::eight_bit(srgb);
     let mut color = Color32::from_rgb(r, g, b);
     let (rect, response) = ui.allocate_exact_size(ui.spacing().interact_size, Sense::click());
