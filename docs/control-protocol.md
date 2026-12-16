@@ -72,6 +72,8 @@ types by suffix or explicit `format` (for example `"tiff"` or `"tif"`). An expli
 any recognized suffix. If the suffix is missing or unrecognized, the command appends the selected
 extension, defaulting to 16-bit PNG. For each UV tile it writes a file at that tile's size with the
 tile number before the extension, such as `mask.1001.tif`. The result is `{files}`.
+All tiles are staged before any are written to their final names. If publication fails after some
+tiles have been written, those files remain in place and the error lists them.
 
 A layer without an enabled mask is an error. Disk export is available through the desktop layer
 and mask thumbnail menus, local CLI `run`, and trusted desktop control. It is unavailable through

@@ -134,7 +134,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok((staged, files))
     })?;
-    staged.publish().map_err(|error| bad("mask.export", format!("cannot publish the mask files: {error}")))?;
+    staged.publish_individually().map_err(|error| bad("mask.export", format!("cannot publish the mask files: {error}")))?;
     s.log.info("MapExporter", format!("Exported the mask to {}", files.join(", ")));
     Ok(json!({ "files": files }))
 }

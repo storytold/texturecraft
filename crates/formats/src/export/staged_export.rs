@@ -86,10 +86,7 @@ impl StagedExport {
 
     /// Move every staged file to its name, creating the folders; returns the paths in staging order
     pub fn publish(mut self) -> Result<Vec<PathBuf>> {
-        // An error here drops `self`, which removes the staged files
-        for (_, target, _) in &self.staged {
-            create_export_folders(&self.root, target)?;
-        }
+        self.create_target_folders()?;
 
         let staged = std::mem::take(&mut self.staged);
         let targets: Vec<StagedFile<'_>> = staged.iter().map(|(temporary_path, target, print)| (temporary_path.clone(), target.as_path(), *print)).collect();
@@ -99,6 +96,41 @@ impl StagedExport {
         publish_staged(BatchRoot::Dir(&self.root), targets, reserved, |_, _| Ok(()))?;
 
         Ok(staged.iter().map(|(_, target, _)| self.dir.join(target)).collect())
+    }
+
+    /// Replace each destination in staging order, reporting earlier publications if a later one fails
+    pub fn publish_individually(mut self) -> Result<Vec<PathBuf>> {
+        if self.staged.len() <= 1 {
+            return self.publish();
+        }
+
+        self.create_target_folders()?;
+        let root = BatchRoot::Dir(&self.root);
+        let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut published = Vec::with_capacity(self.staged.len());
+        for index in 0..self.staged.len() {
+            let (temporary_path, target, _) = &self.staged[index];
+            let file = self.dir.join(target);
+            if let Err(error) = root.rename(temporary_path, target) {
+                // Drop cleans up only the files this batch still has staged
+                drop(self.staged.drain(..index));
+                let mut message = format!("cannot write {}: {error}", file.display());
+                if !published.is_empty() {
+                    message.push_str(&format!(". Already published: {published:?}"));
+                }
+                return Err(std::io::Error::new(error.kind(), message).into());
+            }
+            published.push(file);
+        }
+        self.staged.clear();
+        Ok(published)
+    }
+
+    fn create_target_folders(&self) -> Result<()> {
+        for (_, target, _) in &self.staged {
+            create_export_folders(&self.root, target)?;
+        }
+        Ok(())
     }
 }
 
@@ -135,5 +167,29 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("chosen mask.tif")).unwrap(), b"chosen");
         assert_eq!(std::fs::read_dir(&nested).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn individual_publication_reports_written_tiles_and_cleans_up_after_a_late_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["mask.1001.png", "mask.1002.png", "mask.1003.png"];
+        let [first, blocked, pending] = names.map(|name| dir.path().join(name));
+        std::fs::write(&first, b"old first tile").unwrap();
+        std::fs::write(&pending, b"old third tile").unwrap();
+
+        let mut export = StagedExport::existing(dir.path()).unwrap();
+        for name in names {
+            export.stage_file(name, b"new tile").unwrap();
+        }
+        std::fs::create_dir(&blocked).unwrap();
+        let error = export.publish_individually().unwrap_err().to_string();
+
+        let (failure, published) = error.split_once(". Already published: ").unwrap();
+        assert!(failure.contains(&format!("cannot write {}", blocked.display())), "{error}");
+        assert_eq!(published, format!("{:?}", [&first]));
+        assert_eq!(std::fs::read(&first).unwrap(), b"new tile");
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read(&pending).unwrap(), b"old third tile");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3, "no staging or backup files remain");
     }
 }
