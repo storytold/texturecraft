@@ -18,6 +18,8 @@ use crate::theme::Tokens;
 use crate::unavailable::NOT_AVAILABLE;
 use crate::widgets::chip;
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod browser_preset_transfer;
 mod channel_target;
 mod map_drag;
 mod map_lists;
@@ -885,9 +887,28 @@ const TILE_STORAGE_KEY: &str = "export_presets_uv_tile_name";
 
 #[cfg(any(test, target_arch = "wasm32"))]
 fn browser_presets(storage: &dyn eframe::Storage) -> Vec<ExportPreset> {
-    let mut presets = eframe::get_value::<Vec<ExportPreset>>(storage, TILE_STORAGE_KEY).unwrap_or_default();
-    presets.extend(eframe::get_value::<Vec<ExportPreset>>(storage, STORAGE_KEY).unwrap_or_default());
+    let legacy = eframe::get_value::<Vec<ExportPreset>>(storage, STORAGE_KEY).unwrap_or_default();
+    let (mut presets, _) = browser_tiles(storage, &legacy).unwrap_or_default();
+    presets.extend(legacy);
     presets
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn browser_tiles(storage: &dyn eframe::Storage, legacy: &[ExportPreset]) -> Option<(Vec<ExportPreset>, bool)> {
+    let Some(stored) = storage.get_string(TILE_STORAGE_KEY) else { return Some((Vec::new(), false)) };
+
+    // Only an interrupted save leaves a transfer record instead of the usual list
+    if stored.starts_with('{') {
+        let transfer: browser_preset_transfer::BrowserPresetTransfer<Vec<ExportPreset>> = serde_json::from_str(&stored).ok()?;
+        let mut named = transfer.named;
+        if transfer.legacy != browser_preset_transfer::fingerprint(legacy)? {
+            named.extend(transfer.outgoing);
+        }
+
+        return Some((named, true));
+    }
+
+    Some((eframe::get_value(storage, TILE_STORAGE_KEY)?, false))
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -897,27 +918,40 @@ fn save_browser_presets(storage: &mut dyn eframe::Storage, presets: &[ExportPres
         eframe::get_value::<Vec<ExportPreset>>(storage, key).is_some_and(|saved| saved.iter().eq(presets.iter().copied()))
     }
 
-    let (mut named, legacy): (Vec<_>, Vec<_>) = presets.iter().partition(|preset| preset.maps.iter().any(|map| map.file.contains("$uvTileName")));
-    let old = eframe::get_value::<Vec<ExportPreset>>(storage, TILE_STORAGE_KEY).unwrap_or_default();
-    let previous = eframe::get_value::<Vec<ExportPreset>>(storage, STORAGE_KEY).unwrap_or_default();
+    let (named, legacy): (Vec<_>, Vec<_>) = presets.iter().partition(|preset| preset.maps.iter().any(|map| map.file.contains("$uvTileName")));
+    let previous = match eframe::get_value::<Vec<ExportPreset>>(storage, STORAGE_KEY) {
+        Some(previous) => previous,
+        None if storage.get_string(STORAGE_KEY).is_none() => Vec::new(),
+        None => return false,
+    };
+    let Some((old, pending)) = browser_tiles(storage, &previous) else { return false };
+    let unchanged = !pending && old.iter().eq(named.iter().copied());
     if previous.iter().eq(legacy.iter().copied()) {
-        return old.iter().eq(named.iter().copied()) || write(storage, TILE_STORAGE_KEY, &named);
+        return unchanged || write(storage, TILE_STORAGE_KEY, &named);
     }
 
-    // Keep outgoing presets until the older key holds their replacements
-    // Both keys may change in one save, including renames that reuse a name
-    let by_name: std::collections::HashMap<_, _> = named.iter().map(|&preset| (preset.name.as_str(), preset)).collect();
-    let count = named.len();
-    named.extend(old.iter().filter(|preset| by_name.get(preset.name.as_str()) != Some(preset)));
-    if !old.iter().eq(named.iter().copied()) && !write(storage, TILE_STORAGE_KEY, &named) {
-        return false;
+    // Keep only outgoing presets until the older key holds their replacements
+    let names: std::collections::HashSet<_> = named.iter().map(|preset| preset.name.as_str()).collect();
+    let outgoing: Vec<_> = old.iter().filter(|preset| !names.contains(preset.name.as_str())).collect();
+    if outgoing.is_empty() {
+        if !unchanged && !write(storage, TILE_STORAGE_KEY, &named) {
+            return false;
+        }
+    } else {
+        let Some(expected) = browser_preset_transfer::fingerprint(&legacy) else { return false };
+        let transfer = browser_preset_transfer::BrowserPresetTransfer { named: &named, outgoing: &outgoing, legacy: expected };
+        let Ok(record) = serde_json::to_string(&transfer) else { return false };
+        storage.set_string(TILE_STORAGE_KEY, record.clone());
+        if storage.get_string(TILE_STORAGE_KEY).as_ref() != Some(&record) {
+            return false;
+        }
     }
 
     if !write(storage, STORAGE_KEY, &legacy) {
         return false;
     }
 
-    count == named.len() || write(storage, TILE_STORAGE_KEY, &named[..count])
+    outgoing.is_empty() || write(storage, TILE_STORAGE_KEY, &named)
 }
 
 /// Keep the user's templates in the app storage (the web has no library folder).
@@ -1939,6 +1973,38 @@ mod tests {
         preset.maps.truncate(1);
         preset.maps[0].file = file.into();
         preset
+    }
+
+    #[test]
+    fn browser_preset_edits_fit_without_a_stale_copy() {
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let before = [browser_preset("Sleeves", "$uvTileName_red"), browser_preset("Body", "red")];
+        assert!(save_browser_presets(&mut storage, &before));
+        storage.max_value_bytes = Some(storage.values[TILE_STORAGE_KEY].len());
+        let after = [browser_preset("Sleeves", "$uvTileName_tan"), browser_preset("Body", "tan")];
+
+        assert!(save_browser_presets(&mut storage, &after));
+        assert_eq!(browser_presets(&storage), after);
+    }
+
+    #[test]
+    fn browser_preset_reload_finishes_an_interrupted_transfer() {
+        let mut storage = crate::ui_state_store::memory_storage::MemoryStorage::default();
+        let named = browser_preset("Sleeves", "$uvTileName_color");
+        assert!(save_browser_presets(&mut storage, std::slice::from_ref(&named)));
+        let moved = [browser_preset("Body", "$uvTileName_color"), browser_preset("Sleeves", "color")];
+
+        // Both keys landed, but the final cleanup did not
+        storage.writes_left = Some(2);
+        assert!(!save_browser_presets(&mut storage, &moved));
+        let mut library = texturecraft_engine::preset_cmds::UserPresets::default();
+        assert!(library.restore_all(browser_presets(&storage)).is_empty());
+
+        assert_eq!(library.list, moved);
+        storage.writes_left = None;
+        assert!(save_browser_presets(&mut storage, &library.list));
+        assert_eq!(eframe::get_value::<Vec<ExportPreset>>(&storage, TILE_STORAGE_KEY).unwrap(), moved[..1]);
+        assert_eq!(browser_presets(&storage), moved);
     }
 
     #[test]

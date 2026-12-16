@@ -76,6 +76,37 @@ fn tile_details_end_the_pending_stroke_before_their_undo_step() {
     }
 }
 
+fn check_materialx_folder(folder: &str, reserved: &[&str]) {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "custom"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    let dir = tempfile::tempdir().unwrap();
+    preset.maps[0].file = format!("{folder}/$uvTileName");
+    let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": reserved});
+
+    let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+
+    assert!(dir.path().join(folder).join("custom.1001.png").is_file());
+    let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
+    let pattern = result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str).find(|pattern| pattern.contains("base_color")).unwrap();
+    assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
+    for tile in ["1001", "1002"] {
+        assert!(dir.path().join(pattern.replace("<UDIM>", tile)).is_file());
+    }
+}
+
+#[test]
+fn materialx_companions_leave_named_tile_folders_intact() {
+    check_materialx_folder("udim_plane_Body_base_color.1001.png", &[]);
+}
+
+#[test]
+fn renamed_materialx_companions_leave_named_tile_folders_intact() {
+    check_materialx_folder("mtlx_0_1_base_color.1001.png", &["udim_plane_Body_base_color.1001.png"]);
+}
+
 #[test]
 fn materialx_companions_avoid_named_tiles_from_earlier_export_commands() {
     let mut s = session();

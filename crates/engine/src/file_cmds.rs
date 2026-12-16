@@ -1390,6 +1390,12 @@ fn compatible_material_map(
 fn separate_tiled_companions(set: usize, plans: &mut [PlannedFile], inputs: &MaterialInputs, taken: &HashMap<String, Option<usize>>, reserved: &[String]) {
     use texturecraft_formats::export::file_name_key;
 
+    // Companion maps live at the export root. A nested output claims its first folder there
+    let conflicts = |pattern: &str, path: &str| {
+        let root = path.split(['/', '\\']).next().unwrap_or(path);
+        root == pattern || udim_matches(pattern, root)
+    };
+
     // Previous export commands reserve concrete paths as well as shared patterns
     let mut patterns = BTreeMap::new();
     for plan in plans.iter() {
@@ -1401,7 +1407,7 @@ fn separate_tiled_companions(set: usize, plans: &mut [PlannedFile], inputs: &Mat
     let mut planned = None;
     for (map, (key, extension)) in patterns {
         let Some(input) = inputs.get(&map) else { continue };
-        if !taken.contains_key(&key) && !taken.keys().any(|file| udim_matches(&key, file)) {
+        if !taken.keys().any(|path| conflicts(&key, path)) {
             continue;
         }
 
@@ -1410,7 +1416,7 @@ fn separate_tiled_companions(set: usize, plans: &mut [PlannedFile], inputs: &Mat
         // Short, distinct stems leave room for the tile even with long mesh and set names
         let available = (1..=taken.len() + planned.len() + 1).map(|number| format!("mtlx_{set}_{number}_{input}.<UDIM>.{extension}")).find(|pattern| {
             let key = file_name_key(pattern);
-            !taken.keys().chain(planned.iter()).any(|file| udim_matches(&key, file))
+            !taken.keys().chain(planned.iter()).any(|path| conflicts(&key, path))
                 && plans.iter().filter(|plan| plan.map == map).filter_map(|plan| plan.tile).all(|tile| {
                     let file = key.replace("<udim>", &tile.to_string());
                     !reserved.iter().any(|pattern| udim_matches(pattern, &file))
