@@ -1903,7 +1903,6 @@ fn segment_in_rect(clip: Rect, from: Pos2, dx: f64, dy: f64) -> Option<(f64, f64
     (enter <= exit).then_some((enter, exit))
 }
 
-/// Polygon fill in a view: a click fills one target, a drag fills its box live (one undo step); returns the box to draw over the view image
 /// End a preview on focus loss and ignore the old button until the next primary press.
 fn polygon_fill_accepts_press(session: &mut Session, ui: &Ui, response: &egui::Response) -> bool {
     let blocked = response.id.with("polygon_fill_focus_lost");
@@ -1922,6 +1921,7 @@ fn polygon_fill_accepts_press(session: &mut Session, ui: &Ui, response: &egui::R
     !ui.data(|data| data.get_temp::<bool>(blocked).unwrap_or_default())
 }
 
+/// Polygon fill in a view: a click fills one target, a drag fills its box live (one undo step); returns the box to draw over the view image
 fn polygon_fill_input(
     app: &mut TextureCraftApp,
     ui: &Ui,
