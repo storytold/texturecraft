@@ -68,11 +68,17 @@ fn brush_controls_pen_buttons_and_curve_share_the_brush() {
 #[test]
 fn brush_controls_distance_stays_visible_when_lazy_mouse_is_off() {
     let mut harness = paint_harness();
-    let label = "Lazy mouse distance";
+    let label = "Distance (Lazy mouse)";
     assert!(harness.get_by_role_and_label(Role::Slider, label).accesskit_node().is_disabled());
     assert_eq!(harness.state().session.tool.brush.lazy, 0.0);
     harness.get_by_label("Lazy mouse").click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(!harness.get_by_role_and_label(Role::Slider, label).accesskit_node().is_disabled());
-    assert!(harness.state().session.tool.brush.lazy > 0.0);
+    let distance = harness.state().session.tool.brush.lazy;
+    assert!(distance > 0.0);
+    harness.get_by_role_and_label(Role::Slider, label).focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().session.tool.brush.lazy, distance + 1.0);
 }

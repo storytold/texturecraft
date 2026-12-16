@@ -341,8 +341,17 @@ fn tool_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, tokens: &Tokens) 
             ui.add_enabled_ui(lazy_on, |ui| {
                 let mut distance = if lazy_on { brush.lazy } else { toggled_lazy_distance(0.0) };
                 let response = bar_slider(ui, tr("Distance"), &mut distance, LAZY_DISTANCE_RANGE_PX, NARROW_SLIDER_WIDTH);
-                response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(distance), tr("Lazy mouse distance")));
-                if response.changed() {
+                if response.has_focus() && ui.is_enabled() {
+                    let step = ui.input_mut(|input| {
+                        i32::from(input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight))
+                            - i32::from(input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft))
+                    });
+                    if step != 0 {
+                        distance = (distance + step as f32).clamp(*LAZY_DISTANCE_RANGE_PX.start(), *LAZY_DISTANCE_RANGE_PX.end());
+                    }
+                }
+                response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(distance), tr("Distance (Lazy mouse)")));
+                if ui.is_enabled() && distance != brush.lazy {
                     brush.lazy = distance;
                 }
             });

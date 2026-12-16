@@ -1226,6 +1226,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !gizmo_handle
         && !DecalDrop::blocks_input(ui.ctx());
     let path_tool = app.session.tool.tool == Tool::Path;
+    let material_pick = app.session.tool.tool == Tool::ColorPicker;
     let viewport = app.session.viewport;
     let show = |app: &TextureCraftApp, point: Vec3| project(app, rect, point);
     let mut fill_box = None;
@@ -1245,11 +1246,13 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             // Straight lines and resumed strokes share the last endpoint on the model
             let resume = ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::Resume, input));
             let ignore_stencil = ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::IgnoreStencil, input));
-            let line_from = if line || resume { line_anchor_screen(app, rect) } else { None };
+            let line_from = if !material_pick && (line || resume) { line_anchor_screen(app, rect) } else { None };
             if let Some(pointer) = response.interact_pointer_pos() {
                 let pointer = snapped_end(line_from.filter(|_| snap).map(|from| pos2(rect.left() + from.x, rect.top() + from.y)), pointer);
                 let start = line_from.unwrap_or(local(pointer));
                 match app.session.begin_brush_stroke(start, app.session.viewport, pressure, ignore_stencil) {
+                    // A pick already restored the previous tool, but it did not start a paint stroke
+                    Ok(_) if material_pick => {}
                     Ok(_) => {
                         crate::inactive_set_hint::hint_on_stroke_start(app, start);
                         if line_from.is_some() {
@@ -1344,6 +1347,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         // Preview the same angle snap the stroke will use
         if line
             && !path_tool
+            && !material_pick
             && let Some(from) = line_anchor_screen(app, rect)
         {
             let from = pos2(rect.left() + from.x, rect.top() + from.y);
