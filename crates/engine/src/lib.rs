@@ -88,6 +88,7 @@ mod polygon_fill_drag;
 mod polygon_fill_mirror;
 mod stencil_look;
 mod stroke_replay;
+mod scaled_view;
 mod stroke_view;
 mod stroke_visibility;
 // Mesh reimport reads files on native targets only

@@ -103,6 +103,9 @@ fn display_settings_offers_the_unlit_switch_on_by_default() {
     h.run_steps(4);
     let label = "Display solo view without lighting (unlit)";
     assert!(h.state().session.doc.project.display.solo_unlit);
+    assert!(h.get_by_label(label).accesskit_node().is_disabled());
+    h.state_mut().session.view = ViewMode::Channel(texturecraft_engine::core::Channel::BaseColor);
+    h.run_steps(3);
     h.get_by_label(label).scroll_to_me();
     h.run_steps(3);
     h.get_by_label(label).click();

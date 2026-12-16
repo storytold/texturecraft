@@ -37,7 +37,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use texturecraft_compose::{DisplayKind, ImageRes};
 use texturecraft_core::project::LEGACY_DIELECTRIC_F0_SCALE;
-use texturecraft_core::{Channel, DisplaySettings, EnvAlignment, Project, ToneMapping};
+use texturecraft_core::{GridAxis, ViewComponent, ViewInspection, Channel, DisplaySettings, EnvAlignment, Project, ToneMapping};
 use texturecraft_geom::glam::{Mat4, Vec3};
 use texturecraft_geom::{Mesh, OrbitCamera};
 use texturecraft_texel::TILE;
@@ -126,6 +126,13 @@ struct GlobalsRaw {
     bake_neutral: [f32; 4],
     bake_bent_normal: [f32; 4],
     uv_rotation: [f32; 4],
+    grid_inverse: [[f32; 4]; 4],
+    grid_plane: [f32; 4],
+    grid_color: [f32; 4],
+    wire_color: [f32; 4],
+    inspect: [f32; 4],
+    positive: [f32; 4],
+    negative: [f32; 4],
     height_slope: [f32; 4],
 }
 
@@ -190,6 +197,7 @@ pub struct Shade {
     /// on a lit neutral material instead of flat (Display settings > "Display solo view without
     /// lighting (unlit)" off); 3D view only.
     pub solo_lit: bool,
+    pub inspection: ViewInspection,
     /// The background color at the top and at the bottom of the view (linear RGB), see [`DEFAULT_BACKGROUND`].
     pub background: [[f32; 3]; 2],
     /// Direction to an optional key light and its intensity (0 = off). The direction is in
@@ -294,6 +302,7 @@ impl Shade {
             dof: d.dof.enabled.then_some([d.dof.focus_distance, d.dof.aperture]),
             displacement: d.displacement,
             solo_lit: !d.solo_unlit,
+            inspection: d.inspection.bounded(),
             ..Shade::default()
         }
     }
@@ -329,6 +338,7 @@ impl Default for Shade {
             view_mode: 0,
             channel: 0,
             solo_lit: false,
+            inspection: ViewInspection::default(),
             background: DEFAULT_BACKGROUND,
             light: [0.0; 4],
             wireframe: false,
@@ -3891,7 +3901,12 @@ impl Renderer {
         };
 
         // A lit single-channel view is shaded like the material; the other data views bypass exposure, tone mapping, effects and shadows
-        let solo_lit = s.solo_lit && s.view_mode == 1 && s.channel <= SOLO_LIT_LAST_CHANNEL && uv_view < 0.5;
+        let inspection = s.inspection.bounded();
+        let channel = Channel::ALL.get(s.channel as usize).copied().unwrap_or(Channel::BaseColor);
+        let component = inspection.component.for_channel(channel);
+        let signed = inspection.signed_colors && channel == Channel::Height;
+        let inspecting = component != ViewComponent::All || inspection.divisor > 1.0 || signed;
+        let solo_lit = !inspecting && s.solo_lit && s.view_mode == 1 && s.channel <= SOLO_LIT_LAST_CHANNEL && uv_view < 0.5;
         let data = uv_view > 0.5 || (s.view_mode != 0 && !solo_lit);
         let fx = |v: f32| if s.post_effects && !data { v.clamp(0.0, 1.0) } else { 0.0 };
         let bloom = fx(s.bloom) > 0.0;
@@ -3938,7 +3953,28 @@ impl Renderer {
         });
         let sss_d = sss.map_or([0.0; 4], |m| [m[0] * radius, m[1] * radius, m[2] * radius, k]);
         let fwd = cam.forward();
+        let swatch = |rgb: [u8; 3], alpha: f32, overlay: bool| {
+            let linear = rgb.map(|v| texturecraft_texel::srgb_to_linear(f32::from(v) / 255.0));
+            let [r, g, b] = if overlay && !data {
+                crate::set_highlight::scene_color_showing(linear, s.exposure_ev, s.aces)
+            } else { linear };
+            [r, g, b, alpha]
+        };
+        let plane = match inspection.grid_axis {
+            GridAxis::X => Vec3::X,
+            GridAxis::Y => Vec3::Y,
+            GridAxis::Z => Vec3::Z,
+        };
         let raw = GlobalsRaw {
+            grid_inverse: vp.inverse().to_cols_array_2d(),
+            grid_plane: plane.extend(grid_step(cam)).to_array(),
+            grid_color: swatch(inspection.grid_color, if inspection.grid { inspection.grid_opacity } else { 0.0 }, true),
+            wire_color: swatch(inspection.wire_color, 1.0, true),
+            inspect: if s.view_mode == 1 {
+                [component as u8 as f32, inspection.divisor, u8::from(signed) as f32, u8::from(inspection.needs_float_view(channel)) as f32]
+            } else { [0.0, 1.0, 0.0, 0.0] },
+            positive: swatch(inspection.positive, 1.0, false),
+            negative: swatch(inspection.negative, 1.0, false),
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: bg_vp.inverse().to_cols_array_2d(),
             eye: [e.x, e.y, e.z, 0.0],
@@ -4393,6 +4429,15 @@ fn upload_overlay(device: &wgpu::Device, queue: &wgpu::Queue, view: &mut ViewTar
         queue.write_buffer(buffer, 0, bytes);
         view.overlay_vertices = vertex_count;
     }
+}
+
+/// World-space spacing from the vertical span at the orbit target, in 1, 2, 5 steps
+pub fn grid_step(camera: &OrbitCamera) -> f32 {
+    let span = 2.0 * camera.distance * (camera.fov.clamp(5.0, 150.0).to_radians() * 0.5).tan();
+    let target = (span / 12.0).max(1e-10);
+    let decade = 10.0_f32.powf(target.log10().floor());
+    let fraction = target / decade;
+    decade * if fraction < 2.0 { 1.0 } else if fraction < 5.0 { 2.0 } else { 5.0 }
 }
 
 /// The highlight's color and opacity. Data views take the color as it is.

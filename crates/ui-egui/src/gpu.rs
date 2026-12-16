@@ -58,6 +58,7 @@ use shelf_pipeline_warmup::ShelfPipelineWarmup;
 /// Content shown through the aux texture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AuxView {
+    Scaled(Channel),
     MeshMap(BakedMap),
     Mask(LayerId),
     /// The quick mask being edited, over the base color.
@@ -1662,6 +1663,19 @@ impl GpuLink {
         out.aux_failed = Some(self.aux_failed.clone());
         out.release_aux_views = !gpu_views || !matches!(aux_map, Some(AuxView::MeshMap(_) | AuxView::IdMask(_) | AuxView::Image));
         match aux_map {
+            Some(AuxView::Scaled(channel)) => {
+                let divisor = session.doc.project.display.inspection.bounded().divisor;
+                for (ts, cache) in session.caches.iter().enumerate() {
+                    let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
+                    let key = (format!("scaled-{channel:?}-{divisor}-{extent:?}-{:?}", session.solo), cache.material_revision);
+                    if self.aux.get(&ts) != Some(&key) && !session.stroke_active()
+                        && let Some(rgba) = session.scaled_view_rgba(ts, channel, extent)
+                    {
+                        out.aux.push((ts, extent, rgba));
+                        self.aux.insert(ts, key);
+                    }
+                }
+            }
             Some(AuxView::MeshMap(map)) => self.sync_mesh_maps(session, map, None, &mut out),
             Some(AuxView::IdMask(effect)) => {
                 let shown = self.sync_id_mask(session, effect, &mut out);

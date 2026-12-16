@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), inspection?: {component?: all|red|green|blue|alpha (material opacity), divisor? (1..65536), signedColors?, positive?, negative?, grid?, gridAxis?: x|y|z, gridColor?, gridOpacity? (0..1), wireColor?} (colors are sRGB byte triples), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -321,6 +321,18 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let scatter_color = color_param("display.set", p, "scatterColor")?;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
+    if let Some(patch) = p.get("inspection") {
+        let changes = patch.as_object().ok_or_else(|| bad("display.set", "expected an inspection object"))?;
+        let mut current = json!(settings.inspection);
+        for (field, value) in changes {
+            let Some(slot) = current.get_mut(field) else {
+                return Err(bad("display.set", format!("unknown inspection setting: {field}")));
+            };
+            *slot = value.clone();
+        }
+        settings.inspection = serde_json::from_value::<texturecraft_core::ViewInspection>(current)
+            .map_err(|error| bad("display.set", error.to_string()))?.bounded();
+    }
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
     if let Some(picked) = environment {
@@ -595,6 +607,45 @@ mod tests {
         assert_eq!(&atlas[..4], &rgba[..4]);
         assert_eq!(&atlas[atlas.len() - 4..], &rgba[rgba.len() - 4..]);
         assert!(session.image_view_rgba((u32::MAX, 1)).is_none(), "reject an oversized raster before allocating it");
+    }
+
+    #[test]
+    fn inspection_changes_only_display_settings_and_rejects_bad_patches_atomically() {
+        let mut s = sphere_session();
+        let before = s.caches[0].material_revision;
+        let settings = json!({"component":"blue", "grid":true, "gridAxis":"x", "gridOpacity":0.5,
+            "gridColor":[1,2,3], "wireColor":[4,5,6], "signedColors":true, "positive":[7,8,9], "negative":[9,8,7]});
+        execute(&mut s, "display.set", &json!({"inspection":settings})).unwrap();
+        let result = execute(&mut s, "display.set", &json!({"inspection":{"divisor":4}})).unwrap();
+        for (key, value) in settings.as_object().unwrap() {
+            assert_eq!(result["inspection"][key], *value, "{key}");
+        }
+        let saved = s.doc.project.display.clone();
+        assert_eq!(saved.inspection.divisor, 4.0);
+        for invalid in [json!({"grid":false, "wireColor":[-1,2,3]}), json!({"component":"unknown"}), json!({"axis":"a"})] {
+            assert!(execute(&mut s, "display.set", &json!({"inspection":invalid})).is_err());
+            assert_eq!(s.doc.project.display, saved);
+        }
+        assert_eq!(s.caches[0].material_revision, before);
+    }
+
+    #[test]
+    fn inspection_divides_linear_values_before_clipping_the_display() {
+        use texturecraft_core::{Channel, Fill, Layer, LayerKind, Source};
+        let mut s = Session::new_project("view", texturecraft_geom::primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+        let project = &mut s.doc.project;
+        let channels = [Channel::Height, Channel::Emissive];
+        for channel in channels {
+            project.texture_sets[0].add_channel(channel);
+        }
+        let fill = Fill { sources: [(Channel::Height, Source::Uniform([-2.0; 3])), (Channel::Emissive, Source::Uniform([2.0, 4.0, 0.0]))].into(), ..Default::default() };
+        let layer = Layer::new(project.alloc_id(), "Range", LayerKind::Fill(fill), &channels);
+        project.insert_layer(0, layer, None, false).unwrap();
+        execute(&mut s, "display.set", &json!({"inspection":{"divisor":4}})).unwrap();
+        let height = s.scaled_view_rgba(0, Channel::Height, (64, 32)).unwrap();
+        let emission = s.scaled_view_rgba(0, Channel::Emissive, (64, 32)).unwrap();
+        assert!(height.chunks_exact(4).all(|p| p[0].abs_diff(65) <= 1), "{:?}", &height[..4]);
+        assert!(emission.chunks_exact(4).all(|p| p[0].abs_diff(188) <= 1 && p[1..] == [255, 0, 255]), "{:?}", &emission[..4]);
     }
 
     #[test]

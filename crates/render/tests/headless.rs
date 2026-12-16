@@ -441,6 +441,72 @@ fn shadows_darken_the_key_light() {
 }
 
 #[test]
+fn inspection_shows_each_component_and_signed_height_in_both_views() {
+    use texturecraft_core::ViewComponent;
+    let Some((mut h, mut frame)) = setup() else { return };
+    fill(&mut h, &[0, 1], DisplayKind::BaseColor, &[48, 113, 207, 165]);
+    frame.shade.view_mode = 1;
+    frame.shade.wireframe = false;
+    frame.shade.solo_lit = true;
+    for kind in [ViewKind::Scene, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }] {
+        frame.kind = kind;
+        frame.shade.channel = 0;
+        for (component, expected) in [(ViewComponent::Red, 48), (ViewComponent::Green, 113), (ViewComponent::Blue, 207), (ViewComponent::Alpha, 165)] {
+            frame.shade.inspection.component = component;
+            let pixel = render(&mut h, &frame, "component").at(240, 180);
+            assert!(pixel.iter().all(|v| v.abs_diff(expected) <= 3), "{kind:?} {component:?} {pixel:?}");
+        }
+        frame.shade.channel = 4;
+        frame.shade.inspection.component = ViewComponent::All;
+        frame.shade.inspection.signed_colors = true;
+        frame.shade.inspection.positive = [0,255,0];
+        frame.shade.inspection.negative = [255,0,0];
+        for (height, index) in [(-0.75, 0), (0.75, 1)] {
+            upload_height(&mut h, |_, _| [height, 0.0, 0.0, 0.0]);
+            let pixel = render(&mut h, &frame, "height_sign").at(240, 180);
+            assert!(pixel[index] > 200 && pixel[1-index] < 5, "{kind:?} {height} {pixel:?}");
+        }
+    }
+}
+
+#[test]
+fn inspection_grid_follows_zoom_and_axis_and_wire_color_reaches_both_views() {
+    use texturecraft_render::renderer::grid_step;
+    let Some((mut h, mut frame)) = setup() else { return };
+    let mut closer = frame.camera;
+    closer.distance *= 0.1;
+    assert!(grid_step(&closer) < grid_step(&frame.camera));
+    frame.shade.wireframe = false;
+    let baseline = render(&mut h, &frame, "plain");
+    frame.shade.inspection.grid = true;
+    frame.shade.inspection.grid_color = [255, 0, 0];
+    frame.shade.inspection.grid_opacity = 0.0;
+    assert_same(&baseline, &render(&mut h, &frame, "transparent_grid"), "zero grid opacity");
+    frame.shade.inspection.grid_opacity = 1.0;
+    let grid = render(&mut h, &frame, "grid");
+    assert_ne!(baseline.px, grid.px, "the grid appears on a plain background");
+    assert_eq!(baseline.at(240,180), grid.at(240,180), "the mesh hides the grid");
+    frame.shade.inspection.grid_axis = texturecraft_core::GridAxis::X;
+    let side = render(&mut h, &frame, "side_grid");
+    assert!(side.px != grid.px);
+    frame.kind = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
+    let uv = render(&mut h, &frame, "uv_no_grid");
+    frame.shade.inspection.grid = false;
+    assert_same(&uv, &render(&mut h, &frame, "uv_plain"), "no grid in UV");
+    frame.shade.wireframe = true;
+    frame.shade.wireframe_3d = true;
+    frame.shade.wireframe_opacity = 1.0;
+    for kind in [frame.kind, ViewKind::Scene] {
+        frame.kind = kind;
+        frame.shade.inspection.wire_color = [255, 0, 0];
+        let red = render(&mut h, &frame, "wire_red");
+        frame.shade.inspection.wire_color = [0, 255, 0];
+        let green = render(&mut h, &frame, "wire_green");
+        assert!(red.px.chunks_exact(4).zip(green.px.chunks_exact(4)).any(|(a,b)| a[0] > b[0] && a[1] < b[1]), "{kind:?}");
+    }
+}
+
+#[test]
 fn wireframe_3d_overlays_the_mesh() {
     let Some((mut h, frame)) = setup() else { return };
     let a = render(&mut h, &frame, "wire3d_off");

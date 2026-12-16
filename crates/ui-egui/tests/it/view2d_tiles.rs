@@ -111,16 +111,39 @@ fn display_settings_have_one_mesh_wireframe_switch_for_both_views() {
 }
 
 #[test]
-fn the_wireframe_opacity_slider_starts_at_40_and_the_color_is_greyed() {
+fn the_wireframe_opacity_slider_starts_at_40_and_the_color_is_editable() {
     let mut harness = display_settings_app();
     harness.get_by_label("Wireframe opacity").scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(harness.state().ui.wireframe_opacity, 40.0);
-    assert!(harness.query_by_label("Wireframe opacity").is_some() && harness.query_by_label("Wireframe color").is_some());
+    let button = harness.get_all_by_label("Wireframe color").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Not available yet").is_none());
+}
 
-    // A function TextureCraft lacks says so on hover
-    let color = harness.get_by_label("Wireframe color").rect();
-    harness.hover_at(color.center());
-    harness.run_steps(8);
-    assert!(harness.query_by_label("Not available yet").is_some(), "the hint of a control without a function");
+#[test]
+fn inspection_follows_the_channel_and_grid_in_the_view() {
+    use texturecraft_engine::{ViewMode, core::Channel};
+    let mut h = display_settings_app();
+    h.get_by_label("Show grid").scroll_to_me();
+    h.run_steps(SETTLE_FRAMES);
+    h.get_by_label("Show grid").click();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.state().session.doc.project.display.inspection.grid);
+    assert!(h.get_all_by_role(Role::Label).any(|node| node.accesskit_node().label().is_some_and(|text| text.starts_with("Grid step:"))));
+    assert!(h.get_by_label("Color by sign").accesskit_node().is_disabled());
+    h.state_mut().session.view = ViewMode::Channel(Channel::Height);
+    h.run_steps(SETTLE_FRAMES);
+    assert!(!h.get_by_label("Color by sign").accesskit_node().is_disabled());
+    h.get_by_label("Color by sign").scroll_to_me();
+    h.run_steps(SETTLE_FRAMES);
+    h.get_all_by_label("Channel component").find(|n| n.accesskit_node().role() == Role::ComboBox).unwrap().click();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.query_by_label("Red").is_none());
+    h.get_by_label("Alpha (opacity)").click();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.query_by_label("Height / Alpha (opacity)").is_some());
+    assert!(h.get_by_label("Color by sign").accesskit_node().is_disabled());
 }

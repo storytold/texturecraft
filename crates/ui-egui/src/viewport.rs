@@ -59,6 +59,7 @@ fn aux_view(app: &TextureCraftApp) -> Option<crate::gpu::AuxView> {
         (ViewMode::MeshMap(map), _) => Some(crate::gpu::AuxView::MeshMap(map)),
         (ViewMode::Mask(id), _) => Some(crate::gpu::AuxView::Mask(id)),
         (ViewMode::Image, _) => Some(crate::gpu::AuxView::Image),
+        (ViewMode::Channel(channel), _) if app.session.doc.project.display.inspection.needs_float_view(channel) => Some(crate::gpu::AuxView::Scaled(channel)),
         _ if app.ui.mode == crate::state::Mode::Baking && app.ui.bake_visualization.bent_normal_shown() => {
             Some(crate::gpu::AuxView::MeshMap(BakedMap::BentNormal))
         }
@@ -685,8 +686,31 @@ fn solo_notice(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
     );
 }
 
+fn inspection_notice(app: &TextureCraftApp, ui: &mut Ui, rect: Rect, scene: bool) {
+    let inspection = app.session.doc.project.display.inspection;
+    let mut parts = Vec::new();
+    if let ViewMode::Channel(channel) = app.session.view && !quick_mask_shown(app) {
+        let component = inspection.component.for_channel(channel);
+        if component != texturecraft_engine::core::ViewComponent::All {
+            parts.push(trf("{channel} / {component}", &[("channel", &tr(channel.label())), ("component", &crate::display_settings::component_name(component))]));
+        }
+    }
+    if scene && inspection.grid {
+        let step = texturecraft_render::renderer::grid_step(&app.session.camera);
+        parts.push(trf("Grid step: {size} world units", &[("size", &step.to_string())]));
+    }
+    if !parts.is_empty() {
+        let area = rect.shrink(8.0);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::bottom_up(egui::Align::Max)));
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let text = egui::RichText::new(parts.join("  /  ")).color(egui::Color32::WHITE).background_color(egui::Color32::from_black_alpha(180));
+        child.add(egui::Label::new(text).selectable(false).sense(egui::Sense::hover()));
+    }
+}
+
 /// The camera and view pickers at the top of a view, left out when the view is too narrow to hold them
 fn view_header(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, id: &str) {
+    inspection_notice(app, ui, rect, id == "v3d");
     let Some(header) = view_header_rect(rect) else { return };
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
 

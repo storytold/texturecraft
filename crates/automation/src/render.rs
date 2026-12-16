@@ -154,6 +154,9 @@ impl Gpu {
             let shift = texturecraft_render::set_shift(cache.size, 0, headless.device.limits().max_texture_dimension_2d);
             let extent = texturecraft_render::aux_extent(cache.size, shift);
             let aux = match session.view {
+                ViewMode::Channel(channel) if session.doc.project.display.inspection.needs_float_view(channel) => {
+                    Some(session.scaled_view_rgba(set_index, channel, extent).ok_or("Could not allocate the scaled channel view")?)
+                }
                 ViewMode::MeshMap(map) if self.gpu_views => {
                     let source = AuxSource::mesh_map(session.doc.baked.get(&set_index), map, &composite.block_scales);
                     headless.renderer.draw_aux_view(&headless.device, &headless.queue, set_index, &source)?;

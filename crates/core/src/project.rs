@@ -453,6 +453,7 @@ pub struct DisplaySettings {
     pub shadow_opacity: f32,
     /// A single-channel view shows the channel flat, without lighting (off: the channel on a lit neutral material).
     pub solo_unlit: bool,
+    pub inspection: crate::ViewInspection,
     pub tone_mapping: ToneMapping,
     pub fov: f32,
     pub post_effects: bool,
@@ -588,6 +589,7 @@ impl Default for DisplaySettings {
             shadow_mode: ShadowMode::Lightweight,
             shadow_opacity: 1.0,
             solo_unlit: true,
+            inspection: Default::default(),
             tone_mapping: ToneMapping::AcesFilmic,
             fov: 40.0,
             post_effects: false,

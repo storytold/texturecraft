@@ -5,7 +5,7 @@ use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::ViewMode;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
-use texturecraft_engine::core::ToneMapping;
+use texturecraft_engine::core::{Channel, GridAxis, ToneMapping, ViewComponent, ViewInspection};
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
 
 use crate::TextureCraftApp;
@@ -23,9 +23,6 @@ pub(crate) const SECTIONS: [PageSection; 5] = [
     PageSection { icon: ic::CUBE, title: "Render settings" },
     PageSection { icon: ic::CHECKERBOARD, title: "Visualization settings" },
 ];
-
-/// What the greyed wireframe color button shows: the 3D wireframe's gray; the color is not settable yet
-const WIREFRAME_COLOR_SHOWN: [u8; 3] = [89, 89, 89];
 
 /// Indent of the rows under a sub-heading (Environment, Shadows)
 const ROW_INDENT: f32 = 12.0;
@@ -282,16 +279,87 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySe
     indented(ui, |ui| {
         // One switch for the mesh edges in the 3D view and the UV edges in the 2D view
         ui.checkbox(&mut app.ui.mesh_wireframe, tr("Show mesh wireframe"));
-        unavailable::greyed(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(tr("Wireframe color"));
-                let mut color = WIREFRAME_COLOR_SHOWN;
-                ui.color_edit_button_srgb(&mut color);
-            })
-        });
+        inspection_color(ui, tr("Wireframe color"), &mut display.inspection.wire_color);
         slider(ui, tr("Wireframe opacity"), &mut app.ui.wireframe_opacity, 0.0..=100.0, 0);
     });
-    ui.checkbox(&mut display.solo_unlit, tr("Display solo view without lighting (unlit)"));
+    let settings = &mut display.inspection;
+    sub_heading(ui, tr("3D grid"));
+    indented(ui, |ui| {
+        ui.checkbox(&mut settings.grid, tr("Show grid"));
+        let label = tr("Grid axis");
+        let axes = [(GridAxis::X, "X"), (GridAxis::Y, "Y"), (GridAxis::Z, "Z")];
+        let axis = axes.iter().find(|(axis, _)| *axis == settings.grid_axis).map_or("Y", |(_, name)| *name);
+        let picker = combo(ui, label, axis, |ui| {
+            for (value, name) in axes {
+                ui.selectable_value(&mut settings.grid_axis, value, name);
+            }
+        });
+        name_picker(ui, picker, label, axis);
+        inspection_color(ui, tr("Grid color"), &mut settings.grid_color);
+        inspection_slider(ui, tr("Grid opacity"), &mut settings.grid_opacity, 0.0..=1.0, false);
+    });
+
+    sub_heading(ui, tr("Single channel"));
+    let channel = match app.session.view {
+        ViewMode::Channel(channel) => Some(channel),
+        _ => None,
+    };
+    ui.add_enabled_ui(channel.is_some(), |ui| {
+        let active = channel.unwrap_or(Channel::BaseColor);
+        let shown = settings.component.for_channel(active);
+        let label = tr("Channel component");
+        let picker = combo(ui, label, component_name(shown), |ui| {
+            use ViewComponent::*;
+            for value in [All, Red, Green, Blue, Alpha] {
+                if value.for_channel(active) == value && ui.selectable_label(value == shown, component_name(value)).clicked() {
+                    settings.component = value;
+                }
+            }
+        });
+        name_picker(ui, picker, label, component_name(shown));
+        inspection_slider(ui, tr("Divide by"), &mut settings.divisor, 1.0..=ViewInspection::MAX_DIVISOR, true);
+        ui.add_enabled_ui(active == Channel::Height && shown != ViewComponent::Alpha, |ui| {
+            ui.checkbox(&mut settings.signed_colors, tr("Color by sign"));
+            inspection_color(ui, tr("Positive values"), &mut settings.positive);
+            inspection_color(ui, tr("Negative values"), &mut settings.negative);
+        });
+        let unlit = shown != ViewComponent::All || settings.divisor > 1.0 || (active == Channel::Height && settings.signed_colors);
+        let mut shown_unlit = unlit || display.solo_unlit;
+        if ui.add_enabled(!unlit, egui::Checkbox::new(&mut shown_unlit, tr("Display solo view without lighting (unlit)"))).changed() {
+            display.solo_unlit = shown_unlit;
+        }
+    });
+}
+
+fn inspection_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, logarithmic: bool) {
+    ui.label(label);
+    let response = ui.add(egui::Slider::new(value, range).logarithmic(logarithmic).max_decimals(3));
+    response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(*value), label));
+}
+
+fn inspection_color(ui: &mut Ui, label: &str, color: &mut [u8; 3]) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let button = ui.color_edit_button_srgb(color);
+        ui.ctx().accesskit_node_builder(button.id, |node| node.set_label(label));
+    });
+}
+
+fn name_picker(ui: &Ui, picker: egui::Response, label: &str, shown: &str) {
+    picker.widget_info(|| egui::WidgetInfo {
+        current_text_value: Some(shown.to_owned()),
+        ..egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), label)
+    });
+}
+
+pub(crate) fn component_name(component: ViewComponent) -> &'static str {
+    match component {
+        ViewComponent::All => tr("All"),
+        ViewComponent::Red => tr("Red"),
+        ViewComponent::Green => tr("Green"),
+        ViewComponent::Blue => tr("Blue"),
+        ViewComponent::Alpha => tr("Alpha (opacity)"),
+    }
 }
 
 #[cfg(test)]
