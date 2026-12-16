@@ -174,8 +174,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     });
     state.hovered = ui.ui_contains_pointer().then(|| ui.ctx().cumulative_pass_nr());
-    if state.tile != selected_tile || state.folded.contains(&active) {
-        state.tile_edit = None;
+    if state.tile.is_none() || state.tile != selected_tile || state.folded.contains(&active) {
+        state.tile_edits.clear();
     }
     state.store(ui.ctx());
 }
@@ -481,14 +481,14 @@ fn tile_row(ui: &mut Ui, set: usize, udim: u32, texture_set: &TextureSet, select
     (response.clicked() || response.secondary_clicked()).then_some(TileAction::Select)
 }
 
-/// A selected tile edits one field at a time. A draft belongs to this project, set, tile and original value
+/// A paste can change one field before the other commits its draft on losing focus
 fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, set: usize, tile: u32, details: TileDetails) {
     for (field, label, original, limit) in
         [("name", tr("Name"), details.name, TileDetails::NAME_LIMIT), ("description", tr("Description"), details.description, TileDetails::DESCRIPTION_LIMIT)]
     {
         let id = ui.make_persistent_id((app.session.project_id, app.session.mesh_id, set, tile, field));
-        let draft = state.tile_edit.as_ref().filter(|(owner, before, _)| *owner == id && before == &original);
-        let mut text = draft.map_or_else(|| original.clone(), |(_, _, text)| text.clone());
+        let draft = state.tile_edits.remove(&id).filter(|(before, _)| before == &original);
+        let mut text = draft.map_or_else(|| original.clone(), |(_, text)| text);
         let response = ui
             .horizontal(|ui| {
                 ui.add_space(TILE_INDENT);
@@ -496,17 +496,14 @@ fn tile_fields(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, se
                 ui.add(egui::TextEdit::singleline(&mut text).id(id).char_limit(limit).desired_width(ui.available_width())).labelled_by(name.id)
             })
             .inner;
-        if response.lost_focus() {
-            let escaped =
+        if response.lost_focus() || (response.changed() && !response.has_focus()) {
+            let escaped = response.lost_focus() &&
                 ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })));
             if !escaped && text != original {
                 app.run("textureSet.tile.details", json!({"ts": set, "tile": tile, (field): text}));
             }
-            if state.tile_edit.as_ref().is_some_and(|(owner, ..)| *owner == id) {
-                state.tile_edit = None;
-            }
-        } else if response.has_focus() && response.changed() {
-            state.tile_edit = Some((id, original, text));
+        } else if response.has_focus() && text != original {
+            state.tile_edits.insert(id, (original, text));
         }
     }
 }

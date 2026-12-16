@@ -102,11 +102,35 @@ impl UserPresets {
         Ok(())
     }
 
-    /// Restore saved presets in order under the names existing settings use; returns why each
-    /// one left out was refused (a reserved or repeated name)
+    /// Restore the browser library. A build that sees only the older key can reuse a
+    /// name, so assign those conflicts free names after reserving every other preset
     pub fn restore_all(&mut self, presets: impl IntoIterator<Item = ExportPreset>) -> Vec<String> {
         let mut taken = TakenNames::default();
-        presets.into_iter().filter_map(|preset| self.restore(preset, &mut taken).err()).collect()
+        let mut conflicts = Vec::new();
+        let mut skipped = Vec::new();
+        for preset in presets {
+            if taken.keys.contains(&file_key(&preset.name)) {
+                conflicts.push(preset);
+            } else if let Err(error) = self.restore(preset, &mut taken) {
+                skipped.push(error);
+            }
+        }
+
+        for mut preset in conflicts {
+            if let Err(error) = preset.validate() {
+                skipped.push(error.to_string());
+                continue;
+            }
+
+            if let Some(name) = self.unique_name(&preset.name, None) {
+                preset.name = name;
+            }
+            if let Err(error) = self.restore(preset, &mut taken) {
+                skipped.push(error);
+            }
+        }
+
+        skipped
     }
 
     /// The first available name, adding a numbered suffix and shortening the base to fit.

@@ -77,6 +77,38 @@ fn tile_details_end_the_pending_stroke_before_their_undo_step() {
 }
 
 #[test]
+fn a_tile_label_cannot_displace_one_tile_of_a_materialx_companion() {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "udim_plane_Body_base_color"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName".into();
+    let mut reserved = Vec::new();
+    for _ in 0..2 {
+        let dir = tempfile::tempdir().unwrap();
+        let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": reserved});
+
+        let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+
+        assert!(dir.path().join("udim_plane_Body_base_color.1001.png").is_file());
+        assert!(dir.path().join("1002.1002.png").is_file());
+        let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
+        assert!(material.contains("nodename=\"image_base_color\""), "{result}");
+        let pattern = result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str)
+            .find(|pattern| pattern.contains("base_color")).unwrap();
+        assert!(!reserved.iter().any(|prior| prior == pattern));
+        assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
+        for tile in ["1001", "1002"] {
+            let file = pattern.replace("<UDIM>", tile);
+            assert_ne!(file, "udim_plane_Body_base_color.1001.png");
+            assert!(dir.path().join(file).is_file());
+        }
+        reserved.push(pattern.to_owned());
+    }
+}
+
+#[test]
 fn named_tiles_warn_about_unbound_usd_maps_and_keep_materialx_companions() {
     let mut s = session();
     execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "Sleeve"})).unwrap();

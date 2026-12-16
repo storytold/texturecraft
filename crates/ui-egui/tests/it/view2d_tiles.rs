@@ -31,12 +31,57 @@ fn tiled_app() -> Harness<'static, TextureCraftApp> {
     app_with(Session::new_project("Tiles", primitives::udim_plane(), "builtin:udim_plane", None, 128).unwrap())
 }
 
-#[test]
-fn tile_details_edit_and_cancel_on_the_selected_tile() {
+fn selected_tile() -> Harness<'static, TextureCraftApp> {
     let mut h = tiled_app();
     let row = h.get_by_role_and_label(Role::ListItem, "UV tile 1001").rect();
     crate::filter_support::click_at(&mut h, egui::pos2(row.left() + row.width() * 0.25, row.center().y));
     h.run_steps(4);
+    h
+}
+
+#[test]
+fn tile_details_accept_an_unfocused_accessibility_replacement() {
+    let mut h = selected_tile();
+    let before = h.state().session.history_labels().len();
+    let (target_node, target_tree) = h.get_by_role_and_label(Role::TextInput, "Name").accesskit_node().locate();
+    h.input_mut().events.push(egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::SetValue,
+        target_node,
+        target_tree,
+        data: Some(egui::accesskit::ActionData::Value("Arm".into())),
+    }));
+    h.run_steps(3);
+
+    let set = h.state_mut().run("textureSet.inspect", serde_json::Value::Null).unwrap();
+    assert_eq!(set["tiles"][0]["name"], "Arm");
+    assert_eq!(h.state().session.history_labels().len(), before + 1);
+}
+
+#[test]
+fn tile_details_keep_the_description_when_pasting_into_name() {
+    let mut h = selected_tile();
+    let before = h.state().session.history_labels().len();
+    h.get_by_role_and_label(Role::TextInput, "Description").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("Left sleeve".into()));
+    h.run_steps(2);
+    let pos = h.get_by_role_and_label(Role::TextInput, "Name").rect().center();
+    h.hover_at(pos);
+    h.run_steps(2);
+    h.event(egui::Event::MiddleClickPaste { pos, text: "Arm".into() });
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+
+    let set = h.state_mut().run("textureSet.inspect", serde_json::Value::Null).unwrap();
+    assert_eq!(set["tiles"][0]["description"], "Left sleeve");
+    assert_eq!(set["tiles"][0]["name"], "Arm");
+    assert_eq!(h.state().session.history_labels().len(), before + 2);
+}
+
+#[test]
+fn tile_details_edit_and_cancel_on_the_selected_tile() {
+    let mut h = selected_tile();
     let before = h.state().session.history_labels().len();
     for (field, text, key) in [("Name", "Sleeve", egui::Key::Enter), ("Description", "Draft", egui::Key::Escape), ("Description", "Left arm", egui::Key::Enter)]
     {
