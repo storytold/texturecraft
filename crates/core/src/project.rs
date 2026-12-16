@@ -464,6 +464,7 @@ pub struct DisplaySettings {
     /// Accumulate jittered frames while the view is still (temporal anti-aliasing).
     pub taa: bool,
     /// Frames averaged while the 3D view is still.
+    #[serde(deserialize_with = "load_taa_samples")]
     pub taa_samples: u32,
     /// Texture level offset in the 3D view, positive for coarser mipmaps.
     pub mip_bias: f32,
@@ -472,6 +473,7 @@ pub struct DisplaySettings {
     /// Gate both diffuse wrap and the screen-space blur without losing the radius.
     pub sss_enabled: bool,
     /// Samples on each side of the centre in each blur pass.
+    #[serde(deserialize_with = "load_sss_samples")]
     pub sss_samples: u32,
     /// Shader: PBR specular/glossiness (base color = diffuse, Specular = F0 color, Glossiness)
     /// instead of metallic/roughness.
@@ -559,6 +561,15 @@ pub const LEGACY_DIELECTRIC_F0_SCALE: f32 = 0.08;
 /// Project limits for the index of refraction.
 pub const MIN_INDEX_OF_REFRACTION: f32 = 1.0;
 pub const MAX_INDEX_OF_REFRACTION: f32 = 3.0;
+
+// Keep saved sample counts within the ranges the settings panels and display.set accept
+fn load_taa_samples<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+    Ok(u32::deserialize(input)?.clamp(1, DisplaySettings::MAX_TAA_SAMPLES))
+}
+
+fn load_sss_samples<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+    Ok(u32::deserialize(input)?.clamp(1, DisplaySettings::MAX_SSS_SAMPLES))
+}
 
 impl DisplaySettings {
     pub const MAX_TAA_SAMPLES: u32 = 64;

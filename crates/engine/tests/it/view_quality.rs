@@ -13,6 +13,25 @@ fn old_projects_keep_the_original_view_quality() {
 }
 
 #[test]
+fn loading_out_of_range_sample_counts_keeps_the_view_editable() {
+    for (taa, sss, expected_taa, expected_sss) in [
+        (0, 16_777_217, 1, DisplaySettings::MAX_SSS_SAMPLES),
+        (u32::MAX, 0, DisplaySettings::MAX_TAA_SAMPLES, 1),
+    ] {
+        let mut session = sample_session(128, 32).unwrap();
+        session.doc.project.display.taa_samples = taa;
+        session.doc.project.display.sss_samples = sss;
+        let bytes = session.to_project_bytes().unwrap();
+        let mut reopened = texturecraft_engine::Session::from_project_bytes(&bytes).unwrap();
+        let display = &reopened.doc.project.display;
+        assert_eq!((display.taa_samples, display.sss_samples), (expected_taa, expected_sss));
+        let params = json!({"taaSamples":display.taa_samples, "sssSamples":display.sss_samples, "scatterRadius":0.25});
+        execute(&mut reopened, "display.set", &params).unwrap();
+        assert_eq!(reopened.doc.project.display.scatter_radius, 0.25);
+    }
+}
+
+#[test]
 fn each_quality_control_marks_the_project_and_survives_reopening() {
     let mut session = sample_session(128, 32).unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -59,4 +78,9 @@ fn invalid_quality_choices_do_not_partly_change_the_view() {
     }
     let display = execute(&mut session, "display.set", &json!({"mipBias": 100})).unwrap();
     assert_eq!(display["mip_bias"], 4.0);
+    let (min, max) = DisplaySettings::MIP_BIAS.into_inner();
+    for (bias, limit) in [(-1e100, min), (1e100, max)] {
+        let display = execute(&mut session, "display.set", &json!({"mipBias": bias})).unwrap();
+        assert_eq!(display["mip_bias"], limit);
+    }
 }

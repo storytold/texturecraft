@@ -203,9 +203,13 @@ fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     h.run_steps(3);
     h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
     h.run_steps(10);
-    for label in ["Still frames", "Mip level bias", "Anisotropic filtering"] {
-        assert!(h.query_all_by_label(label).next().is_some(), "{label}");
+    for label in ["Still frames", "Mip level bias"] {
+        for role in [Role::Label, Role::TextInput, Role::Slider] {
+            assert!(h.query_by_role_and_label(role, label).is_some(), "{label} {role:?}");
+        }
     }
+    assert!(h.query_by_role_and_label(Role::Label, "Anisotropic filtering").is_some());
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Anisotropic filtering").is_some());
     open_settings(&mut h);
 
     click(&mut h, "Half");

@@ -13,7 +13,7 @@ use crate::i18n::tr;
 use crate::section_page::{self, PageSection};
 use crate::theme::Tokens;
 use crate::unavailable;
-use crate::widgets::{combo, icon_button, sample_slider, section_with_reset, slider};
+use crate::widgets::{combo, icon_button, quality_slider, sample_slider, section_with_reset, slider};
 
 /// The page's sections, in the reference's tab order
 pub(crate) const SECTIONS: [PageSection; 5] = [
@@ -295,14 +295,16 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut Display
     ui.add_enabled_ui(display.taa, |ui| {
         sample_slider(ui, tr("Still frames"), &mut display.taa_samples, DisplaySettings::MAX_TAA_SAMPLES);
     });
-    slider(ui, tr("Mip level bias"), &mut display.mip_bias, DisplaySettings::MIP_BIAS, 2)
+    quality_slider(ui, tr("Mip level bias"), &mut display.mip_bias, DisplaySettings::MIP_BIAS, 2)
         .on_hover_text(tr("Negative values sharpen distant textures in the 3D view. Positive values soften them."));
-    combo(ui, tr("Anisotropic filtering"), format!("{}×", display.anisotropy), |ui| {
+    let label = tr("Anisotropic filtering");
+    let filter = combo(ui, label, format!("{}×", display.anisotropy), |ui| {
         for level in DisplaySettings::ANISOTROPY {
             ui.selectable_value(&mut display.anisotropy, level, format!("{level}×"));
         }
-    })
-    .on_hover_text(tr("Higher levels keep textures sharper at shallow viewing angles in the 3D view."));
+    });
+    ui.ctx().accesskit_node_builder(filter.id, |node| node.set_label(label));
+    filter.on_hover_text(tr("Higher levels keep textures sharper at shallow viewing angles in the 3D view."));
     ui.horizontal(|ui| {
         ui.label(tr("Texture resolution"));
         for (value, label) in [(0_u8, tr("Full")), (1, tr("Half")), (2, tr("Quarter"))] {

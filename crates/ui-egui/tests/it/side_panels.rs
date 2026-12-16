@@ -299,6 +299,8 @@ fn shader_settings_show_the_reference_rows_and_the_shader_choice() {
     ] {
         assert!(harness.query_all_by_label(label).next().is_some(), "{label}");
     }
+    assert!(harness.query_by_role_and_label(Role::TextInput, "Samples per side").is_some());
+    assert!(harness.query_by_role_and_label(Role::Slider, "Samples per side").is_some());
     let radius = harness.state().session.doc.project.display.scatter_radius;
     harness.get_by_label("Enable subsurface scattering").scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);

@@ -359,8 +359,9 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(level) = anisotropy {
         settings.anisotropy = level;
     }
-    if let Some(bias) = f32p(p, "mipBias") {
-        settings.mip_bias = bias.clamp(*DisplaySettings::MIP_BIAS.start(), *DisplaySettings::MIP_BIAS.end());
+    if let Some(bias) = p.get("mipBias").and_then(Value::as_f64) {
+        let (min, max) = DisplaySettings::MIP_BIAS.into_inner();
+        settings.mip_bias = bias.clamp(f64::from(min), f64::from(max)) as f32;
     }
     if let Some(picked) = environment {
         settings.environment = picked;
