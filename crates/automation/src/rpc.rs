@@ -5,7 +5,8 @@
 //! Methods: the app's `ping`, `command.run {id, params?}`, `command.list {filter?}`,
 //! `session.inspect`, plus `command.batch {steps}`, `project.open {path}`,
 //! `project.save {path?}`, `mesh.import {path, resolution?, name?}`,
-//! `mesh.reimport {path?, preserveStrokes?, importCameras?}`, `mesh.export {path, format?, recomputeNormals?}`,
+//! `mesh.reimport {path?, preserveStrokes?, importCameras?}`,
+//! `mesh.reimportWithCameras {path?, preserveStrokes?, importCameras}`, `mesh.export {path, format?, recomputeNormals?}`,
 //! `bake.mesh.add {path, cage?}`,
 //! `resource.import {path}`, `material.save {path, layer?, name?}`, `material.load {path}`
 //! (workspace-scoped versions of the engine commands),
@@ -29,6 +30,9 @@ use crate::{AutomationError, Headless, bad};
 /// How long a TCP connection may stay silent between requests before the server closes it (10 minutes)
 const MCP_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// Older windows ignore extra reimport options, but reject an unknown method before editing
+pub const REIMPORT_WITH_CAMERAS: &str = "mesh.reimportWithCameras";
+
 pub const METHODS: &[&str] = &[
     "ping",
     "methods",
@@ -40,6 +44,7 @@ pub const METHODS: &[&str] = &[
     "project.save",
     "mesh.import",
     "mesh.reimport",
+    REIMPORT_WITH_CAMERAS,
     "mesh.export",
     "bake.mesh.add",
     "resource.import",
@@ -98,8 +103,12 @@ impl Headless {
             "project.open" => self.open(required(p, "path")?),
             "project.save" => self.save(str_of(p, "path")),
             "mesh.import" => self.import_mesh(required(p, "path")?, u32_of(p, "resolution")?, str_of(p, "name")),
-            "mesh.reimport" => {
+            "mesh.reimport" | REIMPORT_WITH_CAMERAS => {
                 let cameras = p.get("importCameras").map(|v| v.as_bool().ok_or_else(|| bad("`importCameras` must be true or false"))).transpose()?;
+                if method == REIMPORT_WITH_CAMERAS && cameras.is_none() {
+                    return Err(bad("`importCameras` is required"));
+                }
+
                 self.reimport_mesh_with_cameras(str_of(p, "path"), bool_of(p, "preserveStrokes")?, cameras)
             }
             "mesh.export" => self.export_mesh(required(p, "path")?, str_of(p, "format"), bool_of(p, "recomputeNormals")?),

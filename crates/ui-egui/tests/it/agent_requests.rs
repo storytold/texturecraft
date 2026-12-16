@@ -89,6 +89,30 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
 }
 
 #[test]
+fn reload_cameras_uses_only_the_embedded_copy_or_an_agent_path() {
+    let folder = TempDir::new("agent-camera-reload");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let method = "mesh.reimportWithCameras";
+    let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::fs::write(folder.join("new.obj"), mesh).unwrap();
+    app.session = texturecraft_engine::Session::from_mesh_bytes("old.obj", mesh, 128, "scene").unwrap();
+
+    let enabled = json!({"importCameras":true});
+    assert_eq!(handle(app, &ctx, method, &enabled)["ok"], true);
+    assert!(app.session.doc.project.mesh_import_cameras);
+    let path = json!({"path":"new.obj","importCameras":false});
+    assert_eq!(handle(app, &ctx, method, &path)["ok"], false);
+    assert_eq!(handle_agent(app, &ctx, method, &json!({"path":"new.obj"}), &scope)["ok"], false);
+    assert!(app.session.doc.project.mesh_import_cameras);
+    assert_eq!(handle_agent(app, &ctx, method, &path, &scope)["ok"], true);
+    assert!(!app.session.doc.project.mesh_import_cameras);
+    assert_eq!(app.session.doc.project.mesh_file, "new.obj");
+}
+
+#[test]
 fn an_agent_keeps_the_project_with_unsaved_changes() {
     let folder = TempDir::new("agent-unsaved");
     let scope = scope(&folder);

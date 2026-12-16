@@ -325,6 +325,12 @@ pub fn import_mesh_for_reload(file_name: &str, bytes: &[u8], uv_source: MeshUvSo
     let raw_cameras = std::mem::take(&mut raw.cameras);
     let (mesh, _, _) = complete_mesh(raw, uv_source)?;
     let views = if cameras { orbit_cameras(&raw_cameras, &mesh) } else { Vec::new() };
+
+    // A skipped camera could shift which existing shot a later duplicate name updates
+    if cameras && views.len() != raw_cameras.len() {
+        return Err(FormatError::Invalid("a mesh camera has an unusable pose. Turn off Import cameras to reload the mesh alone".into()));
+    }
+
     Ok((mesh, views))
 }
 
@@ -538,8 +544,11 @@ fn finish_with_layout(mut raw: RawMesh, uv_source: MeshUvSource<'_>) -> Result<I
     let raw_cameras = std::mem::take(&mut raw.cameras);
     let (mesh, warnings, uvs_generated) = complete_mesh(raw, uv_source)?;
 
-    let report = report(&mesh, uvs_generated, warnings);
+    let mut report = report(&mesh, uvs_generated, warnings);
     let cameras = orbit_cameras(&raw_cameras, &mesh);
+    if cameras.len() != raw_cameras.len() {
+        report.warnings.push("mesh cameras with unusable poses were skipped".into());
+    }
 
     Ok(ImportedMesh { mesh, report, cameras })
 }
@@ -639,6 +648,10 @@ fn orbit_cameras(raw: &[RawCamera], mesh: &Mesh) -> Vec<texturecraft_core::Camer
             let f = c.forward.try_normalize()?;
             let distance = (center - c.eye).dot(f).max(radius * 0.1);
             let target = c.eye + f * distance;
+            if !distance.is_finite() || !target.is_finite() {
+                return None;
+            }
+
             let fov = match c.ortho_half_height {
                 Some(h) => 2.0 * (h.abs() / distance).atan().to_degrees(),
                 None => c.fov,

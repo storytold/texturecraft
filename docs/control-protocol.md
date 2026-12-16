@@ -569,7 +569,15 @@ Saved views, renamed cameras and
 cameras from older projects with no recorded origin take precedence over a matching name.
 Missing cameras remain in the project. A successful reload saves the choice for future reloads.
 Omit it to use the project setting, initially off and independent of New Project. Setting it to
-false leaves the camera list alone.
+false leaves the camera list alone. If a camera pose cannot be represented, reloading with
+camera import enabled fails before replacing the mesh or changing the project. Disable camera
+import to reload only the geometry. A new project skips unusable camera poses with a warning.
+
+With an explicit camera choice, MCP sends `mesh.reimportWithCameras` to the window. An older
+window rejects that method before reloading. The control bridge still takes no path. Live agent
+paths stay relative to the agent read folder. Direct RPC clients talking to an unknown version
+should use this method for either explicit choice, since older `mesh.reimport` and
+`file.reimportMesh` handlers can ignore the option.
 
 | Tool | Params | Notes |
 |---|---|---|
@@ -713,6 +721,7 @@ File access follows `--read-root` / `--write-root` as for MCP.
 | `project.save` | `{path?}` |
 | `mesh.import` | `{path, resolution?, name?}` |
 | `mesh.reimport` | `{path?, preserveStrokes?, importCameras?}` |
+| `mesh.reimportWithCameras` | `{path?, preserveStrokes?, importCameras}` |
 | `mesh.export` | `{path, format?, recomputeNormals?}` |
 | `bake.mesh.add` | `{path, cage?}` |
 | `resource.import` | `{path}` |

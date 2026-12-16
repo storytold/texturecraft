@@ -128,11 +128,12 @@ fn png_reply(w: u32, h: u32, png: Vec<u8>, fit: bool) -> Result<Value, String> {
 
 /// The file tools' methods: an agent opens and saves files only below its agent folders.
 #[cfg(not(target_arch = "wasm32"))]
-const AGENT_FILE_METHODS: [&str; 10] = [
+const AGENT_FILE_METHODS: [&str; 11] = [
     "project.open",
     "project.save",
     "mesh.import",
     "mesh.reimport",
+    texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS,
     "mesh.export",
     "bake.mesh.add",
     "resource.import",
@@ -352,6 +353,15 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             Ok(()) => ok(Value::Null),
             Err(error) => err(error),
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS => {
+            // The control bridge only reloads the embedded mesh. Agent paths go through agent_files
+            if params.get("path").is_some() || !params["importCameras"].is_boolean() {
+                return err("the control bridge requires `importCameras` and no path");
+            }
+
+            handle(app, ctx, "command.run", &json!({"id":"file.reimportMesh","params":params}))
+        }
         "command.run" => {
             let Some(id) = params.get("id").and_then(Value::as_str) else { return err("`id` is required") };
 

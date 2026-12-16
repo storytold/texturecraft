@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::budgets::{MAX_PNG_SIDE, check_png, fit_png, json_text};
 use crate::headless::batch_reply;
 use crate::live::{Live, LiveConfig, Target};
+use crate::rpc::REIMPORT_WITH_CAMERAS;
 use crate::security::MAX_BATCH_STEPS;
 use crate::workspace::authorize_command;
 use crate::{AutomationError, BridgeClient, Headless, bad};
@@ -381,6 +382,19 @@ impl TexturecraftMcp {
 
     /// One control-channel method where `on` says.
     async fn call_on(&self, on: &On, method: &str, p: Value) -> Result<Value, AutomationError> {
+        // Older windows silently ignore importCameras on the original method
+        // Require support on the receiving connection even for command_run and batch steps
+        if let On::Window(b) | On::Bridge(b) = on {
+            if method == "command.run" && p["id"] == "file.reimportMesh" && p["params"].get("importCameras").is_some() {
+                authorize_command("file.reimportMesh", &p["params"])?;
+                return b.call(REIMPORT_WITH_CAMERAS, p["params"].clone()).await;
+            }
+
+            if method == "mesh.reimport" && p.get("importCameras").is_some() && (matches!(on, On::Window(_)) || p.get("path").is_none()) {
+                return b.call(REIMPORT_WITH_CAMERAS, p).await;
+            }
+        }
+
         match on {
             On::Session(h, _) => {
                 let (h, m) = (h.clone(), method.to_string());
@@ -404,10 +418,7 @@ impl TexturecraftMcp {
                 }
                 "project.save" if p.get("path").is_none() => b.call("ui.menu.invoke", json!({"id": "file.save"})).await,
                 "mesh.reimport" if p.get("path").is_none() => {
-                    let mut params = json!({"preserveStrokes": p.get("preserveStrokes")});
-                    if let Some(cameras) = p.get("importCameras") {
-                        params["importCameras"] = cameras.clone();
-                    }
+                    let params = json!({"preserveStrokes": p.get("preserveStrokes")});
                     b.call("command.run", json!({"id": "file.reimportMesh", "params": params})).await
                 }
                 "project.save" | "project.open" | "mesh.import" | "mesh.reimport" | "mesh.export" | "bake.mesh.add" | "resource.import" | "material.save"

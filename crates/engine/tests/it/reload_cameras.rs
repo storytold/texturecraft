@@ -64,6 +64,39 @@ fn reload_cameras_rejects_bad_options_and_does_not_commit_a_failed_import() {
 }
 
 #[test]
+fn reload_cameras_overflow_leaves_the_existing_project_reopenable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("overflow.gltf");
+    let mut s = Session::from_mesh_bytes("shot.gltf", &scene(0.8, "Side"), 128, "scene").unwrap();
+    execute(&mut s, "layer.add.paint", &json!({"name":"Keep"})).unwrap();
+    let before = s.doc.project.clone();
+    let source = s.mesh_source.clone();
+
+    // Yaw towards the origin overflows distance. Yaw away overflows target.x alone
+    for yaw in [45.0_f64, -22.5] {
+        let half_angle = yaw.to_radians() * 0.5;
+        let mut mesh: Value = serde_json::from_slice(&scene(0.4, "Shot")).unwrap();
+        mesh["nodes"][1]["translation"] = json!([3.3e38, 0.0, 3.3e38]);
+        mesh["nodes"][1]["rotation"] = json!([0.0, half_angle.sin(), 0.0, half_angle.cos()]);
+        let bytes = serde_json::to_vec(&mesh).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(execute(&mut s, "file.reimportMesh", &json!({"path":path,"importCameras":true})).is_err());
+        assert_eq!(s.doc.project, before);
+        assert_eq!(s.mesh_source, source);
+        let reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.doc.project.cameras, before.cameras);
+        assert_eq!(reopened.doc.project.layers, before.layers);
+
+        let new = Session::from_mesh_bytes("overflow.gltf", &bytes, 128, "new").unwrap();
+        assert_eq!(new.doc.project.cameras.len(), 1);
+        assert!(new.log.iter().any(|entry| entry.contains("camera") && entry.contains("skipped")));
+        let mut back = Session::from_project_bytes(&new.to_project_bytes().unwrap()).unwrap();
+        execute(&mut back, "file.reimportMesh", &json!({"importCameras":false})).unwrap();
+        assert_eq!(back.doc.project.cameras, new.doc.project.cameras);
+    }
+}
+
+#[test]
 fn reload_cameras_change_mesh_keeps_renamed_and_legacy_views() {
     let mut s = Session::from_mesh_bytes("shot.gltf", &scene(0.8, "Side"), 128, "scene").unwrap();
     execute(&mut s, "camera.rename", &json!({"name":"Side","to":"Mine"})).unwrap();
