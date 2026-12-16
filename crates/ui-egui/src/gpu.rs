@@ -2111,7 +2111,7 @@ impl CallbackTrait for ViewCallback {
         if !failed.is_empty() {
             let mut reports = gpu.reports.lock().unwrap_or_else(PoisonError::into_inner);
             for texture_set in failed {
-                if gpu.renderer.scaled_failed(texture_set) {
+                if gpu.renderer.aux_upload_failed(texture_set) {
                     gpu.aux_failed.lock().unwrap_or_else(PoisonError::into_inner).insert(texture_set);
                 }
                 if !reports.memory.contains(&texture_set) {
@@ -2516,6 +2516,71 @@ pub(crate) mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(uploaded.contains(&0) && uploaded.contains(&1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inspection_cpu_image_retries_once_on_allocation_failure() {
+        let Some(gpu) = Headless::for_required_tests() else { return };
+        let mut link = link();
+        link.prefer_gpu_layers = false;
+        let mut session = session(true);
+        session.doc.project.display.inspection.divisor = 4.0;
+        session.images.insert("red".into(), Arc::new(ImageRes::new(1, 1, vec![[1.0, 0.0, 0.0, 1.0]], true)));
+        session.view_image = Some("red".into());
+        session.update();
+
+        let mut resources = CallbackResources::default();
+        resources.insert(GpuState {
+            renderer: gpu.renderer,
+            aux_failed: link.aux_failed.clone(),
+            environment_job: Default::default(),
+            recreated: link.recreated.clone(),
+            reports: link.reports.clone(),
+            viewport_cache_bytes: link.viewport_cache_bytes.clone(),
+            next_cache_sample_seconds: 0.0,
+            ctx: egui::Context::default(),
+            diagnostics: None,
+        });
+        let screen = ScreenDescriptor { size_in_pixels: [64, 64], pixels_per_point: 1.0 };
+        let mut draw = |view, fail: bool| {
+            let frame = Frame {
+                view_id: 0,
+                size: screen.size_in_pixels,
+                kind: texturecraft_render::ViewKind::Scene,
+                camera: session.camera,
+                shade: Default::default(),
+                visible: vec![true],
+                overlay: Vec::new(),
+            };
+            let sync = link.sync(&mut session, view, None, 0, 0.0);
+            let uploading = !sync.image_aux.is_empty();
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 64.0));
+            let callback = ViewCallback { frame, sync: Mutex::new(Some(sync)), rect, lost: link.lost.clone() };
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            resources.get_mut::<GpuState>().unwrap().renderer.fail_next_gpu_attempts(u32::from(fail));
+            let _ = callback.prepare(&gpu.device, &gpu.queue, &screen, &mut encoder, &mut resources);
+            assert_eq!(link.take_reports().memory.contains(&0), fail);
+            let texture = resources.get::<GpuState>().unwrap().renderer.aux_texture(0).unwrap();
+            let image = texturecraft_render::readback::Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
+            (uploading, image)
+        };
+
+        let image = Some(AuxView::Image);
+        let emission = Some(AuxView::Scaled(Channel::Emissive));
+        let (_, expected) = draw(image, false);
+        assert!(expected.2.chunks_exact(4).all(|pixel| pixel == [255, 0, 0, 255]));
+        draw(emission, false);
+        assert!(draw(image, true).0);
+        let (retried, recovered) = draw(image, false);
+        assert!(retried && recovered == expected);
+        draw(emission, false);
+        assert!(draw(image, true).0);
+        assert!(draw(image, true).0);
+        assert!(!draw(image, false).0, "a persistent failure must stop allocating");
+        draw(None, false);
+        let (uploaded, restored) = draw(image, false);
+        assert!(uploaded && restored == expected);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

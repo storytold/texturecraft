@@ -3391,6 +3391,10 @@ impl Renderer {
     }
 
     /// An allocation can fail after upload when WebGPU answers on a later frame
+    pub fn aux_upload_failed(&self, ts: usize) -> bool {
+        self.sets.get(ts).is_some_and(|set| set.failed[DisplayKind::ALL.len()])
+    }
+
     pub fn scaled_failed(&self, ts: usize) -> bool {
         self.sets.get(ts).is_some_and(|set| set.scaled.is_some() && set.failed[DisplayKind::ALL.len()])
     }
@@ -3482,36 +3486,31 @@ impl Renderer {
     /// Upload the aux (mesh map / mask / debug) texture of a set produced on the CPU: RGBA8 at
     /// its [`aux_extent`]. The first upload allocates it.
     pub fn upload_aux(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, texture_set: usize, extent: (u32, u32), rgba: &[u8]) {
-        self.invalidate_scaled(device, queue, texture_set);
         let Some(set) = self.sets.get_mut(texture_set) else { return };
-        let aux_index = set.tex.len().saturating_sub(1);
-        let Some(texture) = set.tex.last() else { return };
+        let aux_index = DisplayKind::ALL.len();
+        let Some(texture) = set.tex.get(aux_index) else { return };
         let (width, height) = extent;
-        let known = extent == aux_extent(set.size, set.shift);
-        if !known || rgba.len() < (width as usize) * (height as usize) * 4 {
+        let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+        let Some(pixels) = len.and_then(|len| rgba.get(..len)).filter(|_| extent == aux_extent(set.size, set.shift)) else {
+            self.invalidate_scaled(device, queue, texture_set);
+            return;
+        };
+
+        // CPU previews can overwrite a linear height slot directly, but not an sRGB emission slot
+        let compatible = |tex: &Tex| tex.format == wgpu::TextureFormat::Rgba8Unorm && (tex.texture.width(), tex.texture.height()) == extent;
+        if set.scaled.is_some() || set.pending[aux_index].as_ref().is_some_and(|p| !compatible(&p.tex)) {
+            set.pending[aux_index] = None;
+        }
+        if set.pending[aux_index].is_none() && !compatible(texture) {
+            self.invalidate_scaled(device, queue, texture_set);
+
+            // A new request may retry an earlier failure reported through take_memory_failures
+            let _ = self.upload_complete_view(device, queue, texture_set, None, pixels);
             return;
         }
 
-        // Retire pending mesh-map allocations when a mask takes the slot at another extent
-        let pending_extent = set.pending.get(aux_index).and_then(Option::as_ref).map(|p| (p.tex.texture.width(), p.tex.texture.height()));
-        if pending_extent.is_some_and(|pending| pending != extent) {
-            set.pending[aux_index] = None;
-        }
-        let allocation_pending = set.pending.get(aux_index).is_some_and(Option::is_some);
-        if !allocation_pending && (texture.format != wgpu::TextureFormat::Rgba8Unorm || (texture.texture.width(), texture.texture.height()) != extent) {
-            if set.failed.get(aux_index).copied().unwrap_or(true) {
-                return;
-            }
-
-            let allocation_label = format!("texture set {} (mesh map view, {width}×{height})", texture_set + 1);
-            let full_texture = checked(device, &allocation_label, || {
-                neutral_tex(device, queue, extent, wgpu::TextureFormat::Rgba8Unorm, mip_count(width.max(height)), &AUX_NEUTRAL)
-            });
-            if !grow(set, texture_set, aux_index, full_texture, (device, &self.set_bgl, &self.sampler), &mut self.memory_failures) {
-                return;
-            }
-        }
-
+        set.scaled = None;
+        set.failed[aux_index] = false;
         let pending = set.pending.get(aux_index).and_then(Option::as_ref).map(|p| &p.tex);
         let Some(texture) = pending.or(set.tex.last()) else { return };
         let (w, h) = (texture.texture.width(), texture.texture.height());
@@ -3519,7 +3518,7 @@ impl Renderer {
         let validation_scope = pending.is_some().then(|| device.push_error_scope(wgpu::ErrorFilter::Validation));
         queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &texture.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            rgba,
+            pixels,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
@@ -5029,6 +5028,46 @@ mod tests {
         h.renderer.resolve_pending(&h.device, &h.queue);
         h.renderer.generate_mips(&h.device, &mut enc);
         h.queue.submit([enc.finish()]);
+    }
+
+    #[test]
+    fn inspection_height_reuses_the_linear_slot_for_a_cpu_image() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let extent = (64, 64);
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[(extent, 0)], 1);
+        let image = [30, 60, 90, 255].repeat(64 * 64);
+        gpu.renderer.upload_aux(&gpu.device, &gpu.queue, 0, extent, &image);
+        let slot = gpu.renderer.aux_texture(0).unwrap().clone();
+        gpu.renderer.upload_scaled(&gpu.device, &gpu.queue, 0, Channel::Height, 4.0, &AUX_NEUTRAL.repeat(64 * 64)).unwrap();
+        assert!(gpu.renderer.scaled_ready(0, Channel::Height, 4.0));
+
+        gpu.renderer.upload_aux(&gpu.device, &gpu.queue, 0, extent, &image);
+
+        assert!(!gpu.renderer.scaled_ready(0, Channel::Height, 4.0));
+        assert_eq!(gpu.renderer.aux_texture(0), Some(&slot));
+        let (_, _, pixels) = crate::readback::Readback::blocking(&gpu.device, &gpu.queue, &slot).unwrap();
+        assert_eq!(pixels, image);
+    }
+
+    #[test]
+    fn inspection_cpu_preview_can_replace_a_rejected_pending_allocation() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let extent = (64, 64);
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[(extent, 0)], 1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let texture = neutral_tex(&gpu.device, &gpu.queue, extent, wgpu::TextureFormat::Rgba8Unorm, mip_count(64), &AUX_NEUTRAL);
+        let slot = DisplayKind::ALL.len();
+        gpu.renderer.sets[0].pending[slot] = Some(PendingTex { tex: texture, answer: std::sync::Mutex::new(rx) });
+        tx.send(Some("simulated failure".into())).unwrap();
+        prepare(&mut gpu);
+        assert_eq!(gpu.renderer.take_memory_failures(), [0]);
+
+        let pixels = [60, 90, 30, 255].repeat(64 * 64);
+        gpu.renderer.upload_aux(&gpu.device, &gpu.queue, 0, extent, &pixels);
+
+        assert_eq!(gpu.renderer.aux_extent(0), Some(extent));
+        let installed = gpu.renderer.aux_texture(0).unwrap();
+        assert_eq!(crate::readback::Readback::blocking(&gpu.device, &gpu.queue, installed).unwrap().2, pixels);
     }
 
     #[test]
