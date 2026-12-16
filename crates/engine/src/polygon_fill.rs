@@ -182,6 +182,7 @@ impl Session {
             (groups, None, Some(loops))
         };
         let visible_loop_triangles = visible_loop_triangles(selection, depth.as_ref());
+        let paint = self.fill_paint(MaskGray::Value(self.tool.polygon_fill.mask_value), Tool::PolygonFill);
         self.polygon_fill_drag = Some(PolygonFillDrag {
             ts,
             target,
@@ -189,6 +190,7 @@ impl Session {
             selection,
             camera: self.camera,
             before: self.doc.clone(),
+            paint,
             quick_mask_before: quick_mask.then(|| self.quick_mask.masks.clone()),
             points,
             depth,
@@ -331,9 +333,9 @@ impl Session {
 
     /// Show the box drag's fill of `selected`: the document before the drag, refilled when the selection changed
     fn show_box_fill(&mut self, selected: BTreeSet<u32>) -> Result<usize> {
-        let Some(drag) = self.polygon_fill_drag.as_mut() else { return Ok(0) };
-
+        let Some(mut drag) = self.polygon_fill_drag.take() else { return Ok(0) };
         if drag.filled == selected {
+            self.polygon_fill_drag = Some(drag);
             return Ok(selected.len());
         }
 
@@ -350,17 +352,16 @@ impl Session {
             self.fill_canvas(texture_set).and_then(|(uv_buffer, mut canvas)| {
                 let material = self.doc.project.texture_set(texture_set)?.material;
                 fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &selected);
-                self.paint_fill(texture_set, &canvas, &MaskGray::Value(self.tool.polygon_fill.mask_value), Tool::PolygonFill)
+                self.paint_fill(texture_set, &canvas, &drag.paint)
             })
         };
-        self.invalidate_changed(&previous);
 
         // A failed fill is reported once and leaves the document as before the drag; the rest of the drag fills nothing
         let selected_count = selected.len();
-        if let Some(drag) = self.polygon_fill_drag.as_mut() {
-            drag.failed = painted.is_err();
-            drag.filled = if drag.failed { BTreeSet::new() } else { selected };
-        }
+        drag.failed = painted.is_err();
+        drag.filled = if drag.failed { BTreeSet::new() } else { selected };
+        self.polygon_fill_drag = Some(drag);
+        self.invalidate_changed(&previous);
 
         painted.map(|_| selected_count)
     }

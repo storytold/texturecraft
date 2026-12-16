@@ -41,15 +41,28 @@ fn closing_id() -> egui::Id {
 
 /// A press outside the picker closed it: until it is released the views take no paint or gizmo input from it
 pub(crate) fn closed_by_press(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.insert_temp(closing_id(), true));
+    let frame = ctx.cumulative_frame_nr();
+    let released = ctx.input(|input| input.pointer.any_released()).then_some(frame);
+    ctx.data_mut(|data| data.insert_temp(closing_id(), released));
 }
 
 /// Whether a press in a view must leave painting and the projection gizmos alone: a picker is open (the press only closes it), or the press that closed it is still held or just released (the release would paint a dab)
 pub(crate) fn blocks_view_press(ctx: &egui::Context) -> bool {
-    if !ctx.input(|input| input.pointer.any_down() || input.pointer.any_released()) {
-        ctx.data_mut(|data| data.remove::<bool>(closing_id()));
-    }
-    open_window(ctx).is_some() || ctx.data(|data| data.get_temp::<bool>(closing_id())).unwrap_or(false)
+    let frame = ctx.cumulative_frame_nr();
+    let (down, released) = ctx.input(|input| (input.pointer.any_down(), input.pointer.any_released()));
+    let closing = ctx.data_mut(|data| {
+        let id = closing_id();
+        let Some(released_in) = data.get_temp::<Option<u64>>(id) else { return false };
+        if released_in.is_some_and(|released_in| released_in < frame) || (!down && !released) {
+            data.remove::<Option<u64>>(id);
+            return false;
+        }
+        if released {
+            data.insert_temp(id, Some(frame));
+        }
+        true
+    });
+    open_window(ctx).is_some() || closing
 }
 
 /// `rgb` (0..1 each) as 0..255 each, as the hex code and the copied values give it

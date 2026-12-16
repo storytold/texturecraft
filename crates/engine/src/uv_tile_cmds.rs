@@ -114,7 +114,7 @@ fn uv_tiles(session: &mut Session, params: &Value) -> Result<Value> {
 
 /// Mesh UV → normalized atlas position of UV tile layout `set` (None where the layout holds
 /// no texel for it): classic sets cover UV 0..1.
-fn to_layout(set: &TextureSet, grid: Option<&TileGrid>, mesh_uv: [f32; 2]) -> Option<[f32; 2]> {
+pub(crate) fn to_layout(set: &TextureSet, grid: Option<&TileGrid>, mesh_uv: [f32; 2]) -> Option<[f32; 2]> {
     match grid {
         Some(grid) => udim_at(mesh_uv).filter(|tile| set.uv_tiles.contains(tile)).map(|_| set.to_atlas(grid, mesh_uv, mesh_uv)),
         None => mesh_uv.iter().all(|value| (0.0..=1.0).contains(value)).then_some(mesh_uv),
@@ -122,7 +122,7 @@ fn to_layout(set: &TextureSet, grid: Option<&TileGrid>, mesh_uv: [f32; 2]) -> Op
 }
 
 /// Map an atlas position to mesh UV, excluding missing tiles and unused parts of a block.
-fn from_layout(set: &TextureSet, grid: Option<&TileGrid>, atlas_uv: [f32; 2]) -> Option<[f32; 2]> {
+pub(crate) fn from_layout(set: &TextureSet, grid: Option<&TileGrid>, atlas_uv: [f32; 2]) -> Option<[f32; 2]> {
     let Some(grid) = grid else { return Some(atlas_uv) };
     let block_x = atlas_uv[0] * grid.cols as f32;
     let block_y = atlas_uv[1] * grid.rows as f32;

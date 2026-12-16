@@ -94,6 +94,35 @@ fn a_partial_loop_announces_the_number_of_polygons_during_the_drag() {
 }
 
 #[test]
+fn dismissing_the_toolbar_fill_picker_leaves_the_mesh_alone() {
+    let mut harness = quad_loop_app();
+    let swatch = harness.query_all_by_role_and_label(egui::Role::Button, "Fill color").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
+    swatch.click();
+    harness.run_steps(3);
+    assert!(egui::Popup::is_any_open(&harness.ctx), "the toolbar's color popup opened");
+    let before = history(&harness).len();
+    let point = quad_point(&harness, 0.45, 0.75);
+    harness.hover_at(point);
+    harness.run_steps(1);
+
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton { pos: point, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        harness.run_steps(1);
+        assert_eq!(history(&harness).len(), before, "the dismissing pointer gesture does not paint");
+        assert_eq!(painted_tiles(&harness), 0);
+    }
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+
+    // A distinct press on the very next frame can paint.
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton { pos: point, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        harness.run_steps(1);
+    }
+    assert_eq!(history(&harness).len(), before + 1);
+    assert!(painted_tiles(&harness) > 0);
+}
+
+#[test]
 fn interrupting_a_loop_never_reuses_the_press_for_a_rectangle() {
     let mut harness = quad_loop_app();
     harness.state_mut().session.tool.polygon_fill.selection = FillSelection::PartialLoop;

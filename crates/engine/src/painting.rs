@@ -24,7 +24,9 @@ use crate::uv_stroke_state::UvStrokeState;
 use crate::uv_symmetry::UvMirror;
 use crate::{EngineError, Result};
 
+mod fill_paint;
 mod released_paint;
+pub(crate) use fill_paint::FillPaint;
 pub use released_paint::{PreparePaint, PreparedPaint};
 
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
@@ -200,6 +202,10 @@ impl Session {
     }
 
     fn stroke_values(&self, target: PaintTarget, enabled: &BTreeSet<Channel>) -> BTreeMap<Channel, [f32; 3]> {
+        self.paint_values(target, self.tool.values.iter().filter(|(channel, _)| enabled.contains(channel)))
+    }
+
+    fn paint_values<'a>(&self, target: PaintTarget, values: impl Iterator<Item = (&'a Channel, &'a [f32; 3])>) -> BTreeMap<Channel, [f32; 3]> {
         let ts = self.ts();
         let Ok(set) = self.doc.project.texture_set(ts) else { return BTreeMap::new() };
         let layer_channels = match target {
@@ -210,7 +216,7 @@ impl Session {
             }
             PaintTarget::Mask(_) => BTreeSet::new(),
         };
-        self.tool.values.iter().filter(|(c, _)| enabled.contains(c) && set.has_channel(**c) && layer_channels.contains(c)).map(|(c, v)| (*c, *v)).collect()
+        values.filter(|(c, _)| set.has_channel(**c) && layer_channels.contains(c)).map(|(c, v)| (*c, *v)).collect()
     }
 
     /// Set up a stroke and use `first_uv` as the Clone tool's destination anchor.
@@ -1279,30 +1285,37 @@ impl Session {
 
     /// Commit a one-shot fill with the tool's material (one undo step), or into the quick mask.
     pub(crate) fn commit_fill(&mut self, label: &str, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray, tool: Tool) -> Result<()> {
+        let paint = self.fill_paint(gray.clone(), tool);
         if self.painting_paths {
             self.path_tiles.extend(canvas.dirty.iter().copied());
         }
         if self.quick_mask.editing {
-            return self.paint_fill(ts, canvas, gray, tool);
+            return self.paint_fill(ts, canvas, &paint);
         }
 
         // Each fill is its own step, never merged into a box drag's step of the same label
-        self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, gray, tool))
+        self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, &paint))
     }
 
-    /// Paint a one-shot fill with the tool's material into the paint target, or into the quick mask while it is edited (no undo step)
-    pub(crate) fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray, tool: Tool) -> Result<()> {
-        let size = (canvas.alpha.width(), canvas.alpha.height());
-        let (opacity, blend) = if tool == Tool::PolygonFill {
+    /// Capture the paint applied during a fill, even when the tool settings change before it finishes.
+    pub(crate) fn fill_paint(&self, gray: MaskGray, tool: Tool) -> FillPaint {
+        let (opacity, blend, enabled) = if tool == Tool::PolygonFill {
             let fill = &self.tool.polygon_fill;
-            (fill.opacity, fill.blend)
+            (fill.opacity, fill.blend, &fill.enabled)
         } else {
-            (self.tool.brush.opacity, BlendMode::Normal)
+            (self.tool.brush.opacity, BlendMode::Normal, &self.tool.enabled)
         };
+        let values = self.tool.values.iter().filter(|(channel, _)| enabled.contains(channel)).map(|(channel, value)| (*channel, *value)).collect();
+        FillPaint { opacity, blend, values, gray }
+    }
+
+    /// Apply captured paint to the target or quick mask without recording history.
+    pub(crate) fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, paint: &FillPaint) -> Result<()> {
+        let size = (canvas.alpha.width(), canvas.alpha.height());
         let source = CommitSource {
             alpha: &canvas.alpha,
             tiles: &canvas.dirty,
-            opacity,
+            opacity: paint.opacity,
             erase: false,
             per_texel: None,
             carried: None,
@@ -1315,11 +1328,10 @@ impl Session {
         }
 
         let target = self.paint_target()?;
-        let enabled = if tool == Tool::PolygonFill { &self.tool.polygon_fill.enabled } else { &self.tool.enabled };
-        let values = self.stroke_values(target, enabled);
+        let values = self.paint_values(target, paint.values.iter());
         match target {
-            PaintTarget::Layer(id) => commit_layer_blended(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default(), blend),
-            PaintTarget::Mask(effect) => commit_mask_blended(&mut self.doc.pixels, effect, size, gray, source, &mut Staging::default(), blend),
+            PaintTarget::Layer(id) => commit_layer_blended(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default(), paint.blend),
+            PaintTarget::Mask(effect) => commit_mask_blended(&mut self.doc.pixels, effect, size, &paint.gray, source, &mut Staging::default(), paint.blend),
         }
 
         Ok(())
@@ -1363,9 +1375,21 @@ impl Session {
             StackTarget::Effect(effect) => project.effect(effect).map_or(layer, |(owner, _)| owner),
             _ => project.mask_owner(layer),
         };
-        let (width, height) = self.caches.get(self.ts()).map(|cache| cache.size).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
-        let x = (hit.uv.x * width as f32).clamp(0.0, width.saturating_sub(1) as f32) as u32;
-        let y = (hit.uv.y * height as f32).clamp(0.0, height.saturating_sub(1) as f32) as u32;
+        let (owner_ts, _, _) = project.locate(owner).ok_or_else(|| EngineError::Other("no mask to sample".into()))?;
+        let owner_set = project.texture_set(owner_ts)?;
+        let atlas_uv = hit.uv.to_array();
+        let [u, v] = if owner_ts == self.ts() {
+            atlas_uv
+        } else {
+            let mesh_uv = crate::uv_tile_cmds::from_layout(set, set.tile_grid().as_ref(), atlas_uv);
+            mesh_uv
+                .and_then(|uv| crate::uv_tile_cmds::to_layout(owner_set, owner_set.tile_grid().as_ref(), uv))
+                .ok_or_else(|| EngineError::Other("the mask source has no texel at that UV".into()))?
+        };
+        let cache = self.caches.get(owner_ts).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        let (width, height) = (cache.gbuf.width, cache.gbuf.height);
+        let x = (u * width as f32).clamp(0.0, width.saturating_sub(1) as f32) as u32;
+        let y = (v * height as f32).clamp(0.0, height.saturating_sub(1) as f32) as u32;
         let gray = self.mask_at(owner, &[(x, y)]).and_then(|values| values.first().copied()).ok_or_else(|| EngineError::Other("no mask to sample".into()))?;
         Ok([gray; 3])
     }

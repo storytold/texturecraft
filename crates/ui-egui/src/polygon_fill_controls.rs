@@ -56,9 +56,7 @@ pub(crate) fn swatch(app: &mut TextureCraftApp, ui: &mut Ui, mask: bool) {
         linear = [gray; 3];
         changed
     } else {
-        let response = ui.color_edit_button_rgb(&mut linear).on_hover_text(label);
-        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
-        response.changed()
+        fill_color_swatch(ui, label, &mut linear)
     };
     let label = if mask { tr("Pick fill gray") } else { tr("Pick fill color") };
     if icon_button(ui, icon::EYEDROPPER, label, app.picking_color == Some(id), ui.spacing().interact_size.y).clicked() {
@@ -75,6 +73,26 @@ pub(crate) fn swatch(app: &mut TextureCraftApp, ui: &mut Ui, mask: bool) {
             app.run("tool.material", json!({"channel": channel.id(), "color": color}));
         }
     }
+}
+
+fn fill_color_swatch(ui: &mut Ui, label: &str, linear: &mut [f32; 3]) -> bool {
+    // egui's color editor keys its popup from the next auto id before drawing the swatch.
+    let popup_id = ui.auto_id_with("popup");
+    let ctx = ui.ctx().clone();
+    let was_open = egui::Popup::is_id_open(&ctx, popup_id);
+    let response = ui.color_edit_button_rgb(linear).on_hover_text(label);
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
+    if egui::Popup::is_id_open(&ctx, popup_id) {
+        if let Some(popup) = ctx.read_response(popup_id) {
+            crate::color_picker::remember_window(&ctx, popup.rect);
+        }
+    } else if was_open {
+        crate::color_picker::forget_window(&ctx);
+        if ui.input(|input| input.pointer.any_down() || input.pointer.any_released()) {
+            crate::color_picker::closed_by_press(&ctx);
+        }
+    }
+    response.changed()
 }
 
 /// The existing viewport eyedropper samples the actual mask for the Polygon Fill gray swatch.

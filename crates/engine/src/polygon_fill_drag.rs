@@ -9,6 +9,7 @@ use texturecraft_paint::EyeDepth;
 use texturecraft_texel::TileImage;
 
 use crate::FillSelection;
+use crate::painting::FillPaint;
 use crate::polygon_fill_loops::QuadLoops;
 use crate::session::{Document, StackTarget};
 use texturecraft_geom::TrianglePartition;
@@ -26,6 +27,8 @@ pub(crate) struct PolygonFillDrag {
     pub camera: OrbitCamera,
     /// The document before the drag, refilled each time the selection changes
     pub before: Document,
+    /// Every preview in the gesture reapplies the paint it started with.
+    pub paint: FillPaint,
     /// The quick mask's coverage before the drag, when the drag paints the quick mask
     pub quick_mask_before: Option<BTreeMap<usize, TileImage>>,
     /// Each vertex where the box sees it: viewport pixels in the 3D view (None behind the camera), texture coordinates in the 2D view
