@@ -975,7 +975,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if pan_middle && response.dragged_by(PointerButton::Middle) || pan_left && response.dragged_by(PointerButton::Primary) {
         // Both pan bindings use the same view-relative scale
         app.camera_glide = None;
-        app.session.camera.pan(delta.x / size.y, delta.y / size.y);
+        app.session.camera.pan_pixels(delta.into(), size.into());
     } else if rotating && response.dragged_by(PointerButton::Primary) {
         // Navigating takes over from a glide in progress, which would put the camera back
         app.camera_glide = None;
@@ -1031,7 +1031,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         app.camera_glide = None;
         let moved = gesture.translation_delta;
         if gesture.num_touches >= 3 {
-            app.session.camera.pan(moved.x / size.y, moved.y / size.y);
+            app.session.camera.pan_pixels(moved.into(), size.into());
         } else {
             orbit(app, moved);
         }

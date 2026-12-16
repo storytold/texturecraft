@@ -551,7 +551,21 @@ impl Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { name: "Camera".into(), target: [0.0; 3], yaw: 0.0, pitch: 0.0, distance: 5.0, fov: 40.0, ortho: false, orientation: None, edited_fov: None, locked: false, film_height_mm: 24.0, frame_aspect: None, frame_opacity: 0.6 }
+        Camera {
+            name: "Camera".into(),
+            target: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            distance: 5.0,
+            fov: 40.0,
+            ortho: false,
+            orientation: None,
+            edited_fov: None,
+            locked: false,
+            film_height_mm: 24.0,
+            frame_aspect: None,
+            frame_opacity: 0.6,
+        }
     }
 }
 

@@ -263,6 +263,18 @@ fn usda_hierarchy_units_axes_and_subsets() {
 }
 
 #[test]
+fn camera_apertures_convert_from_tenths_of_the_stage_unit_to_mm() {
+    let source = SCENE
+        .replace("metersPerUnit = 0.01", "metersPerUnit = 1")
+        .replace("verticalAperture = 20.955", "verticalAperture = 0.24")
+        .replace("focalLength = 35", "focalLength = 0.5");
+    let file = import_mesh_bytes("lens.usda", source.as_bytes()).unwrap();
+    let shot = &file.cameras[0];
+    assert!((shot.film_height_mm - 24.0).abs() < 0.001);
+    assert!((shot.fov - 2.0 * 0.24_f32.atan().to_degrees()).abs() < 0.001);
+}
+
+#[test]
 fn usda_references_time_samples_holes_and_orientation() {
     let imported = import_mesh_bytes("features.usda", FEATURES.as_bytes()).unwrap();
     let m = &imported.mesh;

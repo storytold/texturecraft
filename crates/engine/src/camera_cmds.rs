@@ -156,8 +156,19 @@ fn apply(view: &mut OrbitCamera, c: &Camera) {
 
 /// Last explicitly chosen preset, even after the user has moved away from its pose.
 pub fn selected(s: &Session) -> Option<usize> {
-    let name = s.selected_camera_name.as_ref()?;
-    s.doc.project.cameras.iter().position(|camera| &camera.name == name)
+    s.selected_camera.filter(|&index| index < s.doc.project.cameras.len())
+}
+
+/// Undo and redo can insert or remove a camera before the chosen one. Renames keep its slot.
+pub(crate) fn follow_history(s: &mut Session, previous: &[Camera]) {
+    let Some(index) = s.selected_camera else { return };
+    let cameras = &s.doc.project.cameras;
+    if previous.len() != cameras.len() {
+        s.selected_camera = previous
+            .get(index)
+            .and_then(|camera| if cameras.get(index) == Some(camera) { Some(index) } else { cameras.iter().position(|entry| entry == camera) });
+    }
+    s.camera.frame_aspect = selected(s).and_then(|i| cameras[i].aspect());
 }
 
 pub fn changed(s: &Session) -> bool {
@@ -259,8 +270,8 @@ fn update(s: &mut Session, _: &Value) -> Result<Value> {
 /// The saved camera the view is at, if any.
 pub fn current(s: &Session) -> Option<usize> {
     let cameras = &s.doc.project.cameras;
-    if let Some(name) = &s.selected_camera_name
-        && let Some(index) = cameras.iter().position(|camera| &camera.name == name && matches_view(s.camera, camera))
+    if let Some(index) = selected(s)
+        && matches_view(s.camera, &cameras[index])
     {
         return Some(index);
     }
@@ -286,6 +297,7 @@ fn matches_view(camera: OrbitCamera, saved_camera: &Camera) -> bool {
         && close(saved_view.distance, camera.distance)
         && close(saved_view.fov, camera.fov)
         && saved_view.ortho == camera.ortho
+        && saved_view.frame_aspect == camera.frame_aspect
 }
 
 fn list(s: &Session) -> Value {
@@ -330,7 +342,12 @@ fn unique_name(s: &Session, base: &str) -> String {
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let base = strp(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Camera");
     let name = unique_name(s, base);
-    let cam = saved(&s.camera, name.clone());
+    let mut cam = saved(&s.camera, name.clone());
+    if let Some(index) = selected(s) {
+        let source = &s.doc.project.cameras[index];
+        cam.film_height_mm = source.film_height_mm;
+        cam.frame_opacity = source.frame_opacity;
+    }
     s.edit("Save camera", |s| {
         s.doc.project.cameras.push(cam);
         Ok(json!({ "index": s.doc.project.cameras.len() - 1, "name": name }))
@@ -344,7 +361,7 @@ fn select(session: &mut Session, params: &Value) -> Result<Value> {
 
     let default_name = params.get("name").is_none_or(|name| name.is_null() || name.as_str() == Some(DEFAULT_CAMERA));
     if params.get("index").is_none_or(Value::is_null) && default_name {
-        session.selected_camera_name = None;
+        session.selected_camera = None;
         session.camera.frame_aspect = None;
         session.camera.fov = session.doc.project.display.fov;
         session.camera.ortho = false;
@@ -356,7 +373,7 @@ fn select(session: &mut Session, params: &Value) -> Result<Value> {
         // Use the whole mesh radius even after framing a texture set
         session.camera.scene_radius = session.mesh.radius();
         apply(&mut session.camera, camera);
-        session.selected_camera_name = Some(camera.name.clone());
+        session.selected_camera = Some(camera_index);
     }
 
     session.revision = session.revision.wrapping_add(1);
@@ -438,9 +455,13 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let i = which(s, "camera.remove", p)?;
     s.edit("Remove camera", |s| {
         let c = s.doc.project.cameras.remove(i);
-        if s.selected_camera_name.as_deref() == Some(c.name.as_str()) {
-            s.selected_camera_name = None;
+        if s.selected_camera == Some(i) {
+            s.selected_camera = None;
             s.camera.frame_aspect = None;
+        } else if let Some(index) = &mut s.selected_camera
+            && *index > i
+        {
+            *index -= 1;
         }
 
         Ok(json!({ "removed": c.name }))
@@ -457,10 +478,6 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
     let name = unique_name(s, to);
     s.edit("Rename camera", |s| {
         if let Some(c) = s.doc.project.cameras.get_mut(i) {
-            if s.selected_camera_name.as_deref() == Some(c.name.as_str()) {
-                s.selected_camera_name = Some(name.clone());
-            }
-
             c.name = name.clone();
         }
         Ok(json!({ "index": i, "name": name }))
@@ -583,7 +600,7 @@ mod tests {
         execute(&mut session, "camera.select", &json!({"index": 0, "name": DEFAULT_CAMERA})).unwrap();
 
         assert_eq!(session.camera, saved_view);
-        assert_eq!(session.selected_camera_name.as_deref(), Some("Side"));
+        assert_eq!(selected(&session).map(|i| session.doc.project.cameras[i].name.as_str()), Some("Side"));
 
         let revision = session.revision;
         for params in [
@@ -599,7 +616,7 @@ mod tests {
 
             assert!(matches!(result, Err(crate::EngineError::BadParams { .. })), "{params}: {result:?}");
             assert_eq!(session.camera, saved_view);
-            assert_eq!(session.selected_camera_name.as_deref(), Some("Side"));
+            assert_eq!(selected(&session).map(|i| session.doc.project.cameras[i].name.as_str()), Some("Side"));
             assert_eq!(session.revision, revision);
         }
 
@@ -609,7 +626,7 @@ mod tests {
 
             execute(&mut session, "camera.select", &params).unwrap();
 
-            assert_eq!(session.selected_camera_name, None);
+            assert_eq!(selected(&session), None);
             assert!(!session.camera.ortho);
             assert_eq!(session.camera.fov, session.doc.project.display.fov);
         }

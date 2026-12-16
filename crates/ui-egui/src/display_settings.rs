@@ -347,6 +347,24 @@ mod tests {
     }
 
     #[test]
+    fn camera_controls_fit_the_panel_with_a_long_preset_name() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut harness = display_harness();
+        let app = harness.state_mut();
+        app.run("camera.add", json!({"name": "Long preset ".repeat(20)})).unwrap();
+        app.run("camera.select", json!({"index": 0})).unwrap();
+        let ctx = egui::Context::default();
+        for width in [240.0, 360.0] {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(width);
+                let mut display = app.session.doc.project.display.clone();
+                camera(app, ui, &mut display);
+                assert!(ui.min_rect().width() <= width + 1.0, "panel width {width}, controls {:?}", ui.min_rect());
+            });
+        }
+    }
+
+    #[test]
     fn feedback_editing_fov_during_a_glide_keeps_the_new_value() {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut harness = display_harness();

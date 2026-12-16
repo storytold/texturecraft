@@ -849,7 +849,9 @@ impl TextureCraftApp {
     /// would put the camera back or carry it on to the glide's old destination.
     pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
         if id == "camera.options" {
-            if let Some(glide) = &mut self.camera_glide && self.session.camera.fov != before.fov {
+            if let Some(glide) = &mut self.camera_glide
+                && self.session.camera.fov != before.fov
+            {
                 glide.from.fov = self.session.camera.fov;
                 glide.to.fov = self.session.camera.fov;
             }

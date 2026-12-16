@@ -3926,7 +3926,7 @@ impl Renderer {
         let fx_on = dof.is_some() || sss.is_some();
         let refraction = s.refraction && !data && frame.kind == ViewKind::Scene && self.mesh.is_some();
         let cam = &frame.camera;
-        let half_h = (cam.fov.clamp(5.0, 150.0).to_radians() * 0.5).tan();
+        let half_h = (cam.fov.clamp(5.0, 150.0).to_radians() * 0.5).tan() * cam.gate_scale(aspect);
         let height = frame.size[1].max(1) as f32;
 
         // Perspective pixels per world unit vary with depth

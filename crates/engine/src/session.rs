@@ -625,7 +625,7 @@ pub struct Session {
     pub(crate) multi: BTreeMap<usize, crate::layer_selection::MultiSelection>,
     pub target: StackTarget,
     pub camera: OrbitCamera,
-    pub(crate) selected_camera_name: Option<String>,
+    pub(crate) selected_camera: Option<usize>,
     pub view: ViewMode,
     /// The image resource [`ViewMode::Image`] shows
     pub view_image: Option<String>,
@@ -749,7 +749,7 @@ impl Session {
             multi: BTreeMap::new(),
             target: StackTarget::Content,
             camera,
-            selected_camera_name: None,
+            selected_camera: None,
             view: ViewMode::Material,
             view_image: None,
             solo: None,
@@ -1369,6 +1369,7 @@ impl Session {
     fn after_history(&mut self, other: &Document) -> Result<()> {
         self.try_invalidate_changed(other)?;
         self.follow_renamed_resources(other);
+        crate::camera_cmds::follow_history(self, &other.project.cameras);
 
         // Pending operations may still hold layer IDs from the discarded snapshot
         self.doc.project.next_id = self.doc.project.next_id.max(other.project.next_id);

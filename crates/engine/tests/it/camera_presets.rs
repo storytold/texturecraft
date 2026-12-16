@@ -66,7 +66,7 @@ fn two_imported_cameras_keep_distinct_frames_and_lenses_after_reopening() {
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
         "cameras": [
             {"name": "Wide", "type": "perspective", "perspective": {"aspectRatio": 2, "yfov": 0.8, "znear": 0.1}},
-            {"name": "Tall", "type": "orthographic", "orthographic": {"xmag": 1, "ymag": 2, "znear": 0.1, "zfar": 10}}
+            {"name": "Wide", "type": "orthographic", "orthographic": {"xmag": 1, "ymag": 2, "znear": 0.1, "zfar": 10}}
         ],
         "nodes": [{"mesh": 0}, {"camera": 0, "translation": [0.5, 0.5, 4]}, {"camera": 1, "translation": [0.5, 0.5, 3]}],
         "scenes": [{"nodes": [0,1,2]}], "scene": 0
@@ -92,5 +92,15 @@ fn two_imported_cameras_keep_distinct_frames_and_lenses_after_reopening() {
     assert_eq!(cameras[1]["locked"], false);
     assert_eq!(execute(&mut s, "camera.select", &json!({"index": 1})).unwrap()["frameAspect"], 0.5);
     assert!(s.camera.ortho);
+    assert_eq!(execute(&mut s, "camera.list", &json!({})).unwrap()["selected"], 1);
+    execute(&mut s, "camera.options", &json!({"frameOpacity": 0.4})).unwrap();
+    execute(&mut s, "camera.rename", &json!({"index": 1, "to": "Tall"})).unwrap();
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+    execute(&mut s, "camera.orbit", &json!({"dx": 30})).unwrap();
+    assert_eq!(execute(&mut s, "camera.restore", &json!({})).unwrap()["frameAspect"], 0.5);
+    execute(&mut s, "camera.add", &json!({"name": "Copy"})).unwrap();
+    let copied = execute(&mut s, "camera.list", &json!({})).unwrap();
+    assert_eq!(copied["cameras"][2]["frameOpacity"], copied["cameras"][1]["frameOpacity"]);
+    assert_eq!(copied["cameras"][0]["frameOpacity"], 0.25);
     assert!(execute(&mut s, "camera.select", &json!({})).unwrap()["frameAspect"].is_null());
 }
