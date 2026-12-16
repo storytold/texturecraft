@@ -79,7 +79,7 @@ fn the_buttons_carry_tooltips_saying_what_they_do() {
     tooltip_is(&mut h, "Include all", "Select every texture set, UV tile and output map");
     tooltip_is(&mut h, "Reset all", "Restore the export defaults and select every texture");
     tooltip_is(&mut h, "Cancel", "Close the window and go back to the settings it opened with");
-    tooltip_is(&mut h, "Save settings", "Keep these settings for the next export and close the window");
+    tooltip_is(&mut h, "Save settings", "Save the output folder and used custom templates with the project and close the window");
     tooltip_is(&mut h, "Export", "Write the selected textures, and the extra files ticked in the settings");
 }
 

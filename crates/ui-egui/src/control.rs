@@ -201,16 +201,7 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
         "ui.set" if ["prefs", "export", "export_folders"].iter().any(|key| params.get(*key).is_some()) => {
             err("agents can't change local preferences or export folders: use export.settings for project options")
         }
-        "ui.inspect" => {
-            let mut reply = handle(app, ctx, method, params);
-            if let Some(state) = reply["result"]["state"].as_object_mut() {
-                state.remove("export_folders");
-                if let Some(export) = state.get_mut("export").and_then(Value::as_object_mut) {
-                    export.remove("dir");
-                }
-            }
-            reply
-        }
+        "ui.inspect" => inspect_ui(app, true),
         "viewport.screenshot" => {
             let view = if params.get("view").and_then(Value::as_str) == Some("2d") { crate::viewport::VIEW_2D } else { crate::viewport::VIEW_3D };
             match screenshot(app, view) {
@@ -225,6 +216,8 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
 /// Window agents can edit project options without receiving the desktop path or template copies
 #[cfg(not(target_arch = "wasm32"))]
 fn agent_export_settings(app: &mut TextureCraftApp, ctx: &egui::Context, request: &Value) -> Value {
+    use serde::Deserialize as _;
+
     const LOCAL_FIELDS: [&str; 2] = ["dir", "templates"];
     let Some(settings) = request["params"].get("settings") else {
         let mut reply = handle(app, ctx, "command.run", request);
@@ -241,18 +234,35 @@ fn agent_export_settings(app: &mut TextureCraftApp, ctx: &egui::Context, request
         return err("agents can't set the desktop export folder or embedded templates");
     }
 
-    // An empty object explicitly clears the setup. Other edits keep fields omitted from the reply
-    if !patch.is_empty()
-        && let Some(previous) = app.session.doc.project.export_settings.as_ref().and_then(Value::as_object)
-    {
-        let mut fields = previous.clone();
-        fields.extend(patch.clone());
-        let mut updated = request.clone();
-        updated["params"]["settings"] = Value::Object(fields);
-        return handle(app, ctx, "command.run", &updated);
+    if patch.is_empty() {
+        return handle(app, ctx, "command.run", request);
     }
 
-    handle(app, ctx, "command.run", request)
+    // Start with a complete setup, without copying a desktop path into the project
+    let mut settings = json!(crate::state::ExportUi::default());
+    let Some(fields) = settings.as_object_mut() else { return err("cannot initialize export settings") };
+    fields.remove("dir");
+    if let Some(previous) = app.session.doc.project.export_settings.as_ref().and_then(Value::as_object) {
+        fields.extend(previous.clone());
+    }
+    fields.extend(patch.clone());
+
+    // Restore matches per-set overrides and exclusions against these names
+    let per_set = fields.get("sets").and_then(Value::as_object).is_some_and(|sets| !sets.is_empty())
+        || fields.get("skip").and_then(Value::as_array).is_some_and(|skip| !skip.is_empty());
+    if per_set && fields.get("owner").and_then(Value::as_array).is_some_and(Vec::is_empty) {
+        let project = &app.session.doc.project;
+        let names = std::iter::once(&project.name).chain(project.texture_sets.iter().map(|set| &set.name));
+        fields.insert("owner".into(), json!(names.collect::<Vec<_>>()));
+    }
+
+    if crate::state::ExportUi::deserialize(&settings).is_err() {
+        return err("the desktop cannot read these export settings");
+    }
+
+    let mut updated = request.clone();
+    updated["params"]["settings"] = settings;
+    handle(app, ctx, "command.run", &updated)
 }
 
 /// A file tool's method on the window's project, with file access only below the agent folders:
@@ -375,6 +385,33 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
     );
 }
 
+fn inspect_ui(app: &TextureCraftApp, agent: bool) -> Value {
+    // Preferences save the app defaults. Inspection shows the current project and any edits
+    let mut state = json!(app.ui);
+    state["export"] = json!(app.ui.export);
+    if agent && let Some(fields) = state.as_object_mut() {
+        fields.remove("export_folders");
+        if let Some(export) = fields.get_mut("export").and_then(Value::as_object_mut) {
+            export.remove("dir");
+        }
+    }
+
+    let viewport = app.viewport_rect;
+    ok(json!({
+        "state": state,
+        "viewport": [viewport.min.x, viewport.min.y, viewport.width(), viewport.height()],
+        "fps": app.fps,
+        "uiMs": app.ui_ms,
+        "titleBar": app.title_bar.name(),
+        "baking": app.bake_progress(),
+        "bakeStatus": app.bake_status(),
+        "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
+        "toasts": app.toasts.iter().filter(|toast| !agent || !toast.desktop_only).map(|toast| json!({"text": toast.text, "error": toast.error})).collect::<Vec<_>>(),
+        "agents": agents_state(app),
+        "shaderCompile": crate::shader_compile_notice::current(app),
+    }))
+}
+
 pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, params: &Value) -> Value {
     app.ui.prefs.apply_resource_limits();
 
@@ -440,22 +477,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
         }
         "command.list" => ok(texturecraft_engine::commands::list(&app.session, params.get("filter").and_then(Value::as_str))),
         "session.inspect" => ok(texturecraft_engine::inspect::session(&app.session)),
-        "ui.inspect" => {
-            let viewport = app.viewport_rect;
-            ok(json!({
-                "state": app.ui,
-                "viewport": [viewport.min.x, viewport.min.y, viewport.width(), viewport.height()],
-                "fps": app.fps,
-                "uiMs": app.ui_ms,
-                "titleBar": app.title_bar.name(),
-                "baking": app.bake_progress(),
-                "bakeStatus": app.bake_status(),
-                "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
-                "toasts": app.toasts.iter().map(|toast| json!({"text": toast.text, "error": toast.error})).collect::<Vec<_>>(),
-                "agents": agents_state(app),
-                "shaderCompile": crate::shader_compile_notice::current(app),
-            }))
-        }
+        "ui.inspect" => inspect_ui(app, false),
         "ui.bake.start" => {
             // Bake in the background like the Bake button: the 3D view shows the maps as they finish
             let count = app.session.doc.project.texture_sets.len();

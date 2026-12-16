@@ -472,7 +472,7 @@ fn start_export(app: &mut TextureCraftApp) {
     export.console = vec![ConsoleLine::Step(tr("Preparing texture export").into())];
     if let Some(error) = error {
         export.console.push(ConsoleLine::Step(error.clone()));
-        app.toast(error, true);
+        app.desktop_export_error(error);
         return;
     }
 
@@ -598,7 +598,7 @@ fn export_step(app: &mut TextureCraftApp, frame: u64) {
     // A USD asset that could not be written also shows as an error toast
     let usd_failure = response_strings(&response, "warnings").find(|warning| warning.starts_with(texturecraft_engine::file_cmds::USD_ASSET_FAILED));
     if let Some(warning) = usd_failure {
-        app.toast(warning.to_string(), true);
+        app.desktop_export_error(warning);
     }
 
     // Names relative to the output folder keep a template's folders
@@ -1077,7 +1077,7 @@ fn project_folder(app: &mut TextureCraftApp, ui: &mut Ui, place: PagePlace, y: f
     let shown = ui.put(path, egui::Label::new(RichText::new(folder).font(drawn::font(false))).wrap());
     ui.ctx().accesskit_node_builder(shown.id, |node| node.set_live(egui::accesskit::Live::Polite));
     if use_folder.clicked() {
-        if local_export_folder(folder) {
+        if available_export_folder(folder, true, std::path::Path::is_dir) {
             app.ui.export.dir = folder.to_owned();
             app.ui.export.proposed_dir = None;
             remember_output_folder(app);
@@ -1749,7 +1749,7 @@ fn open_output_directory(app: &mut TextureCraftApp) {
     let directory = settings.job.as_ref().filter(|job| !job.preview.is_empty()).map_or(&settings.dir, |job| &job.directory);
     let dir = std::path::PathBuf::from(directory);
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| app.file_dialogs.show_folder(&dir)) {
-        app.toast(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]), true);
+        app.desktop_export_error(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]));
     }
 }
 
@@ -1917,7 +1917,7 @@ fn restore_export_settings(app: &mut TextureCraftApp) {
 #[cfg(not(target_arch = "wasm32"))]
 fn check_project_folder(export: &mut ExportUi, approved: bool) {
     let default = ExportUi::default().dir;
-    if export.dir != default && (!approved || !local_export_folder(&export.dir)) {
+    if export.dir != default && !available_export_folder(&export.dir, approved, std::path::Path::is_dir) {
         export.proposed_dir = Some(std::mem::replace(&mut export.dir, default));
     }
 }
@@ -1935,18 +1935,28 @@ fn remember_output_folder(app: &mut TextureCraftApp) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn local_export_folder(folder: &str) -> bool {
-    let path = std::path::Path::new(folder);
+fn available_export_folder(folder: &str, approved: bool, is_dir: impl FnOnce(&std::path::Path) -> bool) -> bool {
+    use std::path::{Component, Path};
 
-    // Only called after a local choice, as even a drive letter can point at a network share
-    #[cfg(windows)]
-    if !matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_))) {
+    // Even a drive letter can point at a share. Never probe before local approval
+    if !approved {
         return false;
     }
-    path.is_absolute()
-        && !folder.chars().any(char::is_control)
-        && !path.components().any(|component| component == std::path::Component::ParentDir)
-        && path.is_dir()
+
+    let path = Path::new(folder);
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+
+        let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+        match prefix.kind() {
+            Prefix::Disk(_) => {}
+            Prefix::UNC(server, share) if !server.is_empty() && !share.is_empty() => {}
+            _ => return false,
+        }
+    }
+
+    path.is_absolute() && !folder.chars().any(char::is_control) && !path.components().any(|component| component == Component::ParentDir) && is_dir(path)
 }
 
 /// Keep the texture set ticks and overrides with their texture sets: dropped for another project,
@@ -2394,4 +2404,16 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
         ctx.request_repaint();
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn export_unc_folders_require_approval_before_any_directory_lookup() {
+    let share = r"\\server\share\output";
+    let never = |_: &std::path::Path| -> bool { panic!("must not probe this path") };
+    assert!(!available_export_folder(share, false, never));
+    assert!(!available_export_folder(r"\\.\device\output", true, never));
+    assert!(!available_export_folder(r"\\server\share\..\other", true, never));
+    assert!(available_export_folder(share, true, |path| path == std::path::Path::new(share)));
+    assert!(!available_export_folder(share, true, |_| false));
 }

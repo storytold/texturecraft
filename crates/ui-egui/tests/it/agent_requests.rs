@@ -127,6 +127,111 @@ fn resetting_the_layout_keeps_local_export_approvals() {
 }
 
 #[test]
+fn export_inspection_shows_the_live_draft_without_changing_preferences() {
+    let folder = TempDir::new("agent-export-inspect");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    h.state_mut().ui.export.size = 1024;
+    let mut saved = json!(h.state().ui.export);
+    saved["size"] = json!(4096);
+    h.state_mut().session.doc.project.export_settings = Some(saved);
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+
+    let app = h.state_mut();
+    for size in [4096, 2048] {
+        let local = handle(app, &ctx, "ui.inspect", &Value::Null);
+        let remote = handle_agent(app, &ctx, "ui.inspect", &Value::Null, &scope);
+        assert_eq!(local["result"]["state"]["export"]["size"], size);
+        assert_eq!(remote["result"]["state"]["export"]["size"], size);
+        assert!(remote["result"]["state"]["export"].get("dir").is_none());
+        assert_eq!(json!(app.ui)["export"]["size"], 1024);
+        app.ui.export.size = 2048;
+    }
+}
+
+#[test]
+fn export_folder_errors_stay_on_the_desktop_when_the_destination_changes() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    let folder = TempDir::new("agent-export-notice");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let blocked = folder.join("private-folder");
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    h.state_mut().ui.export.dir = path_text(&blocked);
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    h.get_by_label("Open output directory").click();
+    h.run_steps(2);
+
+    let app = h.state_mut();
+    assert!(app.file_dialogs.shown_folders().is_empty());
+    app.ui.export.dir = path_text(&folder);
+    app.toast("Visible notice", false);
+    let local = handle(app, &ctx, "ui.inspect", &Value::Null);
+    let remote = handle_agent(app, &ctx, "ui.inspect", &Value::Null, &scope);
+    assert!(local["result"]["toasts"].to_string().contains("private-folder"));
+    assert!(!remote.to_string().contains("private-folder"));
+    assert!(remote["result"]["toasts"].to_string().contains("Visible notice"));
+    let notice = h.get_by_label_contains("Could not open");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
+}
+
+#[test]
+fn export_agent_patches_open_as_complete_settings_even_after_clear() {
+    let folder = TempDir::new("agent-export-init");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let patch = |app: &mut TextureCraftApp, settings| {
+        let request = json!({"id": "export.settings", "params": {"settings": settings}});
+        handle_agent(app, &ctx, "command.run", &request, &scope)
+    };
+
+    for size in [512, 2048] {
+        assert_eq!(patch(h.state_mut(), json!({"size": size, "sets": {"0": {"size": 1024}}}))["ok"], true);
+        let stored = h.state().session.doc.project.export_settings.clone();
+        assert!(stored.as_ref().unwrap().get("dir").is_none());
+        h.state_mut().ui.windows.export = true;
+        h.run_steps(4);
+        assert_eq!(h.state().ui.export.size, size);
+        assert_eq!(h.state().ui.export.sets[&0].size, Some(1024));
+        h.state_mut().ui.windows.export = false;
+        h.run_steps(2);
+        assert_eq!(patch(h.state_mut(), json!({"size": "wrong"}))["ok"], false);
+        assert_eq!(h.state().session.doc.project.export_settings, stored);
+        assert_eq!(patch(h.state_mut(), json!({}))["ok"], true);
+        assert_eq!(h.state().session.doc.project.export_settings, Some(json!({})));
+    }
+}
+
+#[test]
+fn export_agent_repairs_an_incomplete_setup_without_replacing_hidden_fields() {
+    let folder = TempDir::new("agent-export-repair");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let saved = json!({"dir": path_text(&folder.join("private")), "templates": {"Studio": app.session.export_preset("Separate maps").unwrap()}, "materialx": true});
+    app.session.doc.project.export_settings = Some(saved.clone());
+    let request = json!({"id": "export.settings", "params": {"settings": {"size": 512}}});
+    let reply = handle_agent(app, &ctx, "command.run", &request, &scope);
+    assert_eq!(reply["ok"], true);
+    let stored = app.session.doc.project.export_settings.as_ref().unwrap();
+    for field in ["dir", "templates", "materialx"] {
+        assert_eq!(stored[field], saved[field]);
+    }
+    let restored: texturecraft_ui_egui::state::ExportUi = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored.size, 512);
+}
+
+#[test]
 fn scoped_export_settings_allow_edits_without_disclosing_the_folder_or_templates() {
     let folder = TempDir::new("agent-export-options");
     let scope = scope(&folder);

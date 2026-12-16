@@ -86,7 +86,8 @@ initialize the window. An explicit export command continues to use its own param
 The desktop shows a new project folder separately and keeps the default output directory
 active until you select **Use project folder** or choose a folder yourself. It checks a
 project path only after approval. It remembers the approved folder locally for that project
-file and also recognizes the current app folder. Missing folders fall back to the default.
+file and also recognizes the current app folder. On Windows this includes approved UNC
+shares. Missing folders fall back to the default.
 Saving other settings preserves a pending folder in the project. Project settings, including
 extra output files, do not replace the local defaults for projects without a setup.
 If another client replaces the setup while the window is open, cancel and reopen the
@@ -659,9 +660,12 @@ empty one; `agent_folders` names them. In the window:
   the commands that change files in the person's libraries (`brush.preset.store`, `.rename`,
   `.delete`, `export.preset.save`, `.remove`, `project.template.save`). Nothing in the settings
   folder is opened or written, even when an agent folder holds it.
-- On the window agent link, `ui.inspect` omits export folder approvals and the local export
-  directory. `export.settings` omits `dir` and `templates` and refuses edits to those fields.
-  A nonempty `settings` object updates only the supplied fields. An empty object clears the
+- On the window agent link, `ui.inspect` shows live export options, including unsaved edits.
+  It omits export folder approvals, the local directory and export errors that may name it.
+  `export.settings` omits `dir` and `templates` and refuses edits to those fields.
+  A nonempty `settings` object updates only the supplied fields. Missing fields start from
+  built-in defaults without copying the desktop path. The window rejects settings it
+  cannot decode without changing the saved setup. An empty object clears the
   setup, including the saved folder and templates. This restriction applies to these replies
   and edits. It does not remove metadata from a saved project.
 - An agent doesn't replace or close a project with unsaved changes (`project_open`, `mesh_import`,

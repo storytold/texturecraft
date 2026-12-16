@@ -326,6 +326,7 @@ pub struct Toast {
     /// A button after the text that acts on the notice
     pub action: Option<toast_action::ToastAction>,
     announce: bool,
+    desktop_only: bool,
 }
 
 mod paint_release;
@@ -837,7 +838,11 @@ impl TextureCraftApp {
                     self.session.camera = before;
                 }
 
-                self.toast(error.to_string(), true);
+                if id == "file.exportTextures" {
+                    self.desktop_export_error(error.to_string());
+                } else {
+                    self.toast(error.to_string(), true);
+                }
                 None
             }
         }
@@ -870,7 +875,16 @@ impl TextureCraftApp {
         const NOTICE_SECONDS: f64 = 3.0;
         let until = self.last_time + if error { ERROR_SECONDS } else { NOTICE_SECONDS };
 
-        self.toasts.push(Toast { text: text.into(), error, until, show_log: false, action: None, announce: false });
+        self.toasts.push(Toast { text: text.into(), error, until, show_log: false, action: None, announce: false, desktop_only: false });
+    }
+
+    /// Export errors can name the output directory even after the user switches projects
+    fn desktop_export_error(&mut self, text: impl Into<String>) {
+        self.toast(text, true);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.desktop_only = true;
+            toast.announce = true;
+        }
     }
 
     fn announce_latest_toast(&mut self) {
@@ -882,7 +896,7 @@ impl TextureCraftApp {
     /// An error toast that stays until the user dismisses it (for a problem that persists and
     /// is reported once, like a texture set the GPU could not hold).
     pub fn toast_sticky(&mut self, text: impl Into<String>) {
-        self.toasts.push(Toast { text: text.into(), error: true, until: f64::INFINITY, show_log: false, action: None, announce: false });
+        self.toasts.push(Toast { text: text.into(), error: true, until: f64::INFINITY, show_log: false, action: None, announce: false, desktop_only: false });
     }
 
     /// Bake texture sets in the background, one after another; invalid set indices show an error without starting anything
