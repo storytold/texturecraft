@@ -1,7 +1,9 @@
 //! The camera list (the viewport camera menu: the default camera plus saved and imported
 //! cameras, saved with the project) and the depth of field focus pick.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use texturecraft_core::Camera;
@@ -159,37 +161,17 @@ pub fn selected(s: &Session) -> Option<usize> {
     s.selected_camera.filter(|&index| index < s.doc.project.cameras.len())
 }
 
-/// Keep working lens and frame edits across unrelated history steps. Each camera
-/// command inserts or removes at most one entry. Renames and pose edits keep the slot.
+/// Keep the selected shot and its working settings across unrelated undo and redo steps.
+/// Most steps keep all the camera slots. Only build an index when the list changed.
 pub(crate) fn follow_history(s: &mut Session, previous: &[Camera]) {
     let cameras = &mut s.doc.project.cameras;
-    let (old_len, new_len) = (previous.len(), cameras.len());
-    let prefix = if old_len == new_len {
-        old_len
-    } else {
-        previous
-            .iter()
-            .zip(cameras.iter())
-            .take_while(|(a, b)| {
-                a.name == b.name
-                    && a.target == b.target
-                    && a.yaw == b.yaw
-                    && a.pitch == b.pitch
-                    && a.distance == b.distance
-                    && a.fov == b.fov
-                    && a.ortho == b.ortho
-                    && a.frame_aspect == b.frame_aspect
-                    && a.orientation == b.orientation
-            })
-            .count()
-    };
-    let slot = |i: usize| {
-        if i < prefix {
-            Some(i)
-        } else if new_len > old_len {
-            Some(i + (new_len - old_len))
-        } else {
-            i.checked_sub(old_len - new_len).filter(|&j| j >= prefix)
+    let same_order = cameras.len() == previous.len() && cameras.iter().zip(previous).all(|(a, b)| Arc::ptr_eq(&a.history_key, &b.history_key));
+    let slots = (!same_order).then(|| cameras.iter().enumerate().map(|(i, camera)| (Arc::as_ptr(&camera.history_key), i)).collect::<HashMap<_, _>>());
+    let slot = |index: usize| {
+        let old = previous.get(index)?;
+        match &slots {
+            Some(by_key) => by_key.get(&Arc::as_ptr(&old.history_key)).copied(),
+            None => Some(index),
         }
     };
     for (i, old) in previous.iter().enumerate() {
@@ -296,6 +278,7 @@ fn update(s: &mut Session, _: &Value) -> Result<Value> {
         next.film_height_mm = c.film_height_mm;
         next.frame_opacity = c.frame_opacity;
         next.frame_aspect = c.frame_aspect;
+        next.history_key = c.history_key.clone();
         *c = next;
         Ok(json!({"index": index}))
     })

@@ -537,6 +537,9 @@ pub struct Camera {
     /// Imported width divided by height, if the file fixed a frame.
     pub frame_aspect: Option<f32>,
     pub frame_opacity: f32,
+    /// Snapshot identity within the open project. Imported cameras can share all their values.
+    #[serde(skip)]
+    pub history_key: std::sync::Arc<()>,
 }
 
 impl Camera {
@@ -565,6 +568,7 @@ impl Default for Camera {
             film_height_mm: 24.0,
             frame_aspect: None,
             frame_opacity: 0.6,
+            history_key: Default::default(),
         }
     }
 }
