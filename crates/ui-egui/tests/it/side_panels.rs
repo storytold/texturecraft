@@ -155,7 +155,7 @@ fn mesh_export_options_close_on_project_replacement() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
 
-    // Seed the second-stage browser picker to exercise the common lifecycle guard.
+    // Seed the second-stage browser picker to exercise the common lifecycle guard
     let original_project = harness.state().session.project_id;
     harness.state_mut().ui.windows.export_mesh = Some(original_project);
     harness.state_mut().run("project.sample", serde_json::json!({})).unwrap();
@@ -170,7 +170,7 @@ fn mesh_export_options_close_on_project_replacement() {
     harness.get_by_role_and_label(Role::CheckBox, overwrite_label).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(is_on(&harness.get_by_role_and_label(Role::CheckBox, overwrite_label)));
-    // Both actions can be drained before the windows discard the old dialog.
+    // Both actions can be drained before the windows discard the old dialog
     harness.state_mut().run("project.sample", serde_json::json!({})).unwrap();
     texturecraft_ui_egui::menus::invoke(harness.state_mut(), &context, "file.exportMesh");
     harness.run_steps(SETTLE_FRAMES);
@@ -180,7 +180,7 @@ fn mesh_export_options_close_on_project_replacement() {
 #[test]
 fn export_mesh_asks_the_options_then_the_file() {
     let mut harness = app();
-    // Synthetic quad with authored UVs.
+    // Synthetic quad with authored UVs
     let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n";
     let session = texturecraft_engine::Session::from_mesh_bytes("quad.obj", obj, 128, "Quad").unwrap();
     harness.state_mut().session.switch_to(session);

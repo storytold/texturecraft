@@ -2,6 +2,8 @@
 
 pub mod subdivide;
 
+use std::borrow::Borrow;
+
 use texturecraft_core::Channel;
 use texturecraft_geom::glam::{Vec2, Vec3, Vec4};
 use texturecraft_geom::{Mesh, SubMesh};
@@ -10,37 +12,48 @@ use crate::Composite;
 use subdivide::{Draw, Vertex};
 
 /// A material's composited height and its viewport displacement strength.
-pub struct HeightSet<'a> {
+#[derive(Clone, Copy)]
+pub struct HeightSet<C> {
     pub material: usize,
-    pub composite: &'a Composite,
+    pub composite: C,
     pub height_strength: f32,
 }
 
 /// `mesh` subdivided like the viewport's dense copy and displaced by the height of the set over
 /// each material (None when no set has height and a height strength).
-pub fn displaced(mesh: &Mesh, sets: &[HeightSet<'_>]) -> Option<Mesh> {
-    displaced_geometry(mesh, sets, false)
-}
-
-/// Displace as the settled 3D viewport samples its height textures. The caller supplies
-/// the viewport's active strength for all materials.
-pub fn viewport_displaced(mesh: &Mesh, sets: &[HeightSet<'_>]) -> Option<Mesh> {
-    displaced_geometry(mesh, sets, true)
-}
-
-fn displaced_geometry(mesh: &Mesh, sets: &[HeightSet<'_>], viewport_sampling: bool) -> Option<Mesh> {
+pub fn displaced(mesh: &Mesh, sets: &[HeightSet<&Composite>]) -> Option<Mesh> {
     if !sets.iter().any(|s| s.height_strength != 0.0 && s.composite.channels.contains_key(&Channel::Height)) {
         return None;
     }
 
+    displaced_geometry(mesh, sets.iter().copied(), false)
+}
+
+/// Displace as the settled 3D viewport samples its height textures. The caller supplies
+/// the viewport's active strength for all materials. Each composite is consumed as its height
+/// is sampled, so a caller can reconstruct a document set without holding every composite.
+pub fn viewport_displaced<C: Borrow<Composite>>(mesh: &Mesh, sets: impl IntoIterator<Item = HeightSet<C>>) -> Option<Mesh> {
+    displaced_geometry(mesh, sets, true)
+}
+
+fn displaced_geometry<C: Borrow<Composite>>(mesh: &Mesh, sets: impl IntoIterator<Item = HeightSet<C>>, viewport_sampling: bool) -> Option<Mesh> {
     let verts = subdivide::vertices(mesh);
     let draws = draws(mesh)?;
     let (lo, hi) = mesh.bounds();
     let world_per_uv = subdivide::world_per_uv(&verts, &mesh.indices).unwrap_or(((hi - lo).length() * 0.5).max(1e-3));
-    let (dense, indices, dense_draws) = subdivide::subdivide(&verts, &mesh.indices, &draws, subdivide::level_for(mesh.triangle_count()));
+    let colors = if viewport_sampling { mesh.colors.as_slice() } else { &[] };
+    let (dense, indices, dense_draws, colors) =
+        subdivide::subdivide_with_colors(&verts, &mesh.indices, &draws, subdivide::level_for(mesh.triangle_count()), colors);
     // UV distance between neighbouring vertices: the viewport samples the mip that matches it.
     let spacing = 1.0 / ((indices.len() / 3).max(1) as f32 * 0.5).sqrt();
-    let heights: Vec<_> = sets.iter().map(|set| HeightSampler::new(set, spacing, viewport_sampling)).collect();
+    let heights: Vec<_> = sets
+        .into_iter()
+        .map(|set| (set.material, set.height_strength, HeightSampler::new(set.composite.borrow(), set.height_strength, spacing, viewport_sampling)))
+        .collect();
+    if !heights.iter().any(|(_, _, height)| height.is_some()) {
+        return None;
+    }
+
     // Every dense vertex belongs to one triangle grid, so to one draw.
     let mut material = vec![usize::MAX; dense.len()];
     for &(start, count, m) in &dense_draws {
@@ -52,10 +65,11 @@ fn displaced_geometry(mesh: &Mesh, sets: &[HeightSet<'_>], viewport_sampling: bo
     }
     let lift = |v: &Vertex, m: usize| -> Vec3 {
         let p = Vec3::from(v.pos);
-        let Some((set, h)) = sets.iter().zip(&heights).find(|(s, _)| s.material == m) else { return p };
+        let Some((_, strength, height)) = heights.iter().find(|(material, _, _)| *material == m) else { return p };
         let n = Vec3::from(v.nrm);
         let n = if viewport_sampling { n / n.length_squared().max(1e-12).sqrt() } else { n.normalize_or_zero() };
-        p + n * (h.as_ref().map_or(0.0, |h| h.sample(Vec2::from(v.uv))) * set.height_strength * world_per_uv / 16.0)
+        let sample = height.as_ref().map_or(0.0, |h| h.sample(Vec2::from(v.uv)));
+        p + n * (sample * *strength * world_per_uv / 16.0)
     };
     let positions: Vec<Vec3> = dense.iter().zip(&material).map(|(v, m)| lift(v, *m)).collect();
     Some(Mesh {
@@ -63,7 +77,7 @@ fn displaced_geometry(mesh: &Mesh, sets: &[HeightSet<'_>], viewport_sampling: bo
         normals: dense.iter().map(|v| Vec3::from(v.nrm)).collect(),
         tangents: dense.iter().map(|v| Vec4::from(v.tan)).collect(),
         uvs: dense.iter().map(|v| Vec2::from(v.uv)).collect(),
-        colors: Vec::new(),
+        colors,
         submeshes: if mesh.submeshes.is_empty() {
             Vec::new()
         } else {
@@ -85,21 +99,22 @@ struct HeightSampler {
 }
 
 impl HeightSampler {
-    fn new(set: &HeightSet<'_>, spacing: f32, viewport_sampling: bool) -> Option<Self> {
-        if !viewport_sampling {
-            return Heights::new(set, spacing).map(|lower| Self { lower, upper: None });
-        }
-        if set.height_strength == 0.0 || !set.composite.channels.contains_key(&Channel::Height) {
+    fn new(composite: &Composite, strength: f32, spacing: f32, viewport_sampling: bool) -> Option<Self> {
+        if strength == 0.0 || !composite.channels.contains_key(&Channel::Height) {
             return None;
+        }
+
+        if !viewport_sampling {
+            return Some(Self { lower: Heights::for_tracer(composite, spacing), upper: None });
         }
 
         // The renderer uploads padded height as Rgba16Float. Each lower mip is a linearly
         // filtered read of the previous level, rounded to f16 again by the render target.
-        let (width, height) = (set.composite.resolution.max(1) as usize, set.composite.height.max(1) as usize);
+        let (width, height) = (composite.resolution.max(1) as usize, composite.height.max(1) as usize);
         let lod = (width as f32 * spacing).log2().clamp(0.0, width.max(height).ilog2() as f32);
         let level = lod.floor() as u32;
         let quantize = |height| half::f16::from_f32(height).to_f32();
-        let source = |x, y| quantize(set.composite.value(Channel::Height, x as u32, y as u32)[0]);
+        let source = |x, y| quantize(composite.value(Channel::Height, x as u32, y as u32)[0]);
         let first = level.min(1);
         let (w, h) = ((width >> first).max(1), (height >> first).max(1));
         let mut lower = Heights::from_texels(w, h, |x, y| {
@@ -149,12 +164,8 @@ impl Heights {
         Self::from_texels(w, h, |x, y| half::f16::from_f32(self.sample(Self::texel_center(w, h, x, y))).to_f32())
     }
 
-    fn new(s: &HeightSet<'_>, spacing: f32) -> Option<Heights> {
-        if s.height_strength == 0.0 || !s.composite.channels.contains_key(&Channel::Height) {
-            return None;
-        }
-
-        let (w0, h0) = (s.composite.resolution.max(1), s.composite.height.max(1));
+    fn for_tracer(composite: &Composite, spacing: f32) -> Self {
+        let (w0, h0) = (composite.resolution.max(1), composite.height.max(1));
         let mip = (w0 as f32 * spacing).max(1.0).log2().floor().clamp(0.0, 6.0) as u32;
         let k = 1u32 << mip;
         let (w, h) = ((w0 / k).max(1), (h0 / k).max(1));
@@ -164,13 +175,13 @@ impl Heights {
                 let mut sum = 0.0;
                 for dy in 0..k {
                     for dx in 0..k {
-                        sum += s.composite.value(Channel::Height, (x * k + dx).min(w0 - 1), (y * k + dy).min(h0 - 1))[0];
+                        sum += composite.value(Channel::Height, (x * k + dx).min(w0 - 1), (y * k + dy).min(h0 - 1))[0];
                     }
                 }
                 data.push(sum / (k * k) as f32);
             }
         }
-        Some(Heights { w: w as usize, h: h as usize, data })
+        Self { w: w as usize, h: h as usize, data }
     }
 
     fn sample(&self, uv: Vec2) -> f32 {
@@ -251,7 +262,7 @@ mod tests {
         let tile = height.channels.get_mut(&Channel::Height).unwrap().tile_mut(0, 0, &[texturecraft_texel::to_u16_signed(0.0)]).unwrap();
         tile[0] = texturecraft_texel::to_u16_signed(1.0);
         let uv = Vec2::splat(0.125);
-        let sampler = HeightSampler::new(&HeightSet { material: 0, composite: &height, height_strength: 1.0 }, 2.0f32.sqrt() / 4.0, true).unwrap();
+        let sampler = HeightSampler::new(&height, 1.0, 2.0f32.sqrt() / 4.0, true).unwrap();
         // At this texel center, mip 0 reads the high texel, and mip 1 averages its 2×2 block.
         assert!((sampler.sample(uv) - (1.0 + 0.25) * 0.5).abs() < 1e-3);
     }
@@ -272,5 +283,26 @@ mod tests {
         let lift = m.positions.iter().map(|p| p.dot(n)).collect::<Vec<f32>>();
         assert!(lift.iter().all(|d| (d - 0.125).abs() < 1e-3), "{:?}", &lift[..4]);
         assert_eq!(m.uvs, subdivided_uvs(&plane).unwrap());
+    }
+
+    #[test]
+    fn viewport_displacement_interpolates_authored_vertex_colors_with_the_uvs() {
+        let mut plane = primitives::plane(2.0, 1);
+        let color_at = |uv: Vec2| Vec4::new(uv.x, uv.y, 0.25, 0.25 + 0.5 * uv.x);
+        let composite = height_map(0.5);
+        let height = HeightSet { material: 0, composite: &composite, height_strength: 2.0 };
+        let sets = [height];
+        let uncolored = viewport_displaced(&plane, sets).unwrap();
+        plane.colors = plane.uvs.iter().copied().map(color_at).collect();
+
+        let colored = viewport_displaced(&plane, sets).unwrap();
+        assert!(uncolored.colors.is_empty());
+        assert_eq!(colored.indices, uncolored.indices);
+        assert_eq!(colored.positions, uncolored.positions);
+        assert_eq!(colored.colors.len(), colored.vertex_count());
+        assert!(colored.uvs.contains(&Vec2::splat(0.5)));
+        for (&uv, &color) in colored.uvs.iter().zip(&colored.colors) {
+            assert!(color.abs_diff_eq(color_at(uv), 1e-6), "{uv:?}: {color:?}");
+        }
     }
 }

@@ -198,13 +198,59 @@ impl BatchFile {
 #[cfg(not(target_arch = "wasm32"))]
 impl BatchRoot<'_> {
     fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        // Linking the staged file creates the destination atomically and fails if a concurrent
-        // writer owns that name. Both names are inside the same output directory.
+        #[cfg(windows)]
+        let result = match self {
+            Self::Ambient => windows_export::with_ambient_child(from, |source| {
+                windows_export::with_ambient_child(to, |target| windows_export::rename_new(source, target))
+            }),
+            Self::Dir(dir) => {
+                windows_export::with_child(dir, from, |source| windows_export::with_child(dir, to, |target| windows_export::rename_new(source, target)))
+            }
+        };
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+        let result = self.publish_new_unix(from, to);
+        #[cfg(not(any(windows, target_os = "android", target_os = "linux", target_os = "macos")))]
+        let result = self.link_new(from, to);
+        result.map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", to.display())))
+    }
+
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+    fn publish_new_unix(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+
+        let result = match self {
+            Self::Ambient => renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE),
+            Self::Dir(dir) => {
+                let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected a staged export and destination filename");
+                let source = from.file_name().ok_or_else(invalid)?;
+                let target = to.file_name().ok_or_else(invalid)?;
+                let parent = to.parent().filter(|path| !path.as_os_str().is_empty());
+
+                // Capability batches keep all staged files at the root
+                if from.parent() != Some(std::path::Path::new(".")) {
+                    return Err(invalid());
+                }
+
+                match parent {
+                    Some(path) => renameat_with(dir, source, dir.open_dir(path)?, target, RenameFlags::NOREPLACE),
+                    None => renameat_with(dir, source, dir, target, RenameFlags::NOREPLACE),
+                }
+            }
+        };
+        match result {
+            Err(error) if [Errno::NOSYS, Errno::INVAL, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error) => self.link_new(from, to),
+            result => result.map_err(Into::into),
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn link_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        // Older kernels and file systems can still publish without replacing a concurrent writer
         match self {
             Self::Ambient => std::fs::hard_link(from, to),
             Self::Dir(dir) => dir.hard_link(from, dir, to),
-        }
-        .map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", to.display())))?;
+        }?;
         let _ = self.remove_file(from);
         Ok(())
     }
@@ -667,17 +713,31 @@ mod batch_atomic_tests {
 
         let directory = tempfile::tempdir()?;
         let root = cap_std::fs::Dir::open_ambient_dir(directory.path(), cap_std::ambient_authority())?;
-        root.write("model.bin", b"existing")?;
-        let entries = [(Path::new("texture.png"), b"texture".as_slice()), (Path::new("model.bin"), b"new mesh".as_slice())];
-        let error = super::write_export_batch_in_dir(&root, entries, false).unwrap_err();
+        root.create_dir("mesh")?;
+        let entries = [(Path::new("mesh/texture.png"), b"texture".as_slice()), (Path::new("mesh/model.bin"), b"new mesh".as_slice())];
+        let error = super::write_batch_atomic_with_root(super::BatchRoot::Dir(&root), entries, false, |index, path| {
+            if index == 1 {
+                root.write(path, b"existing")?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
         assert!(error.to_string().contains("model.bin"), "{error}");
-        assert_eq!(root.read("model.bin")?, b"existing");
-        assert!(!root.exists("texture.png"), "rollback removes the successfully staged companion");
+        assert!(matches!(error, super::FormatError::Io(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
+        assert_eq!(root.read("mesh/model.bin")?, b"existing");
+        assert!(!root.exists("mesh/texture.png"), "rollback removes the successfully staged companion");
         assert_eq!(root.entries()?.count(), 1, "the transaction should leave no temporary files");
 
+        root.remove_file("mesh/model.bin")?;
+        super::write_export_batch_in_dir(&root, entries, false).map_err(std::io::Error::other)?;
+        assert_eq!(root.read("mesh/model.bin")?, b"new mesh");
+        assert_eq!(root.read("mesh/texture.png")?, b"texture");
+        assert_eq!(root.entries()?.count(), 1, "successful publication consumes the staging files");
+
+        root.write("mesh/model.bin", b"existing")?;
         super::write_export_batch_in_dir(&root, entries, true).map_err(std::io::Error::other)?;
-        assert_eq!(root.read("model.bin")?, b"new mesh");
-        assert_eq!(root.read("texture.png")?, b"texture");
+        assert_eq!(root.read("mesh/model.bin")?, b"new mesh");
+        assert_eq!(root.read("mesh/texture.png")?, b"texture");
         Ok(())
     }
 

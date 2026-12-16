@@ -4,6 +4,7 @@
 //! height channel moves it).
 
 use bytemuck::{Pod, Zeroable};
+use texturecraft_geom::glam::Vec4;
 
 /// The mesh vertex as the viewport draws it.
 #[repr(C)]
@@ -49,26 +50,43 @@ fn mix<const N: usize>(a: [f32; N], b: [f32; N], c: [f32; N], w: [f32; 3]) -> [f
 
 /// The point `k / n` of the way from vertex `p` to vertex `q`, with the same bits whichever way
 /// round the edge is given (by position: vertices split at UV seams agree too).
-fn on_edge(verts: &[Vertex], (p, q): (u32, u32), k: u32, n: u32) -> Option<Vertex> {
-    let (p, q) = (*verts.get(p as usize)?, *verts.get(q as usize)?);
+fn on_edge(verts: &[Vertex], colors: Option<&[Vec4]>, (from, to): (u32, u32), k: u32, n: u32) -> Option<(Vertex, Option<Vec4>)> {
+    let (p, q) = (*verts.get(from as usize)?, *verts.get(to as usize)?);
     let key = |v: &Vertex| v.pos.map(f32::to_bits);
-    let (a, b, k) = if key(&p) <= key(&q) { (p, q, k) } else { (q, p, n - k) };
+    let (a, b, from, to, k) = if key(&p) <= key(&q) { (p, q, from, to, k) } else { (q, p, to, from, n - k) };
     if k == 0 || k == n {
-        return Some(if k == 0 { a } else { b });
+        let (vertex, id) = if k == 0 { (a, from) } else { (b, to) };
+        return Some((vertex, colors.map(|colors| colors[id as usize])));
     }
 
     let t = k as f32 / n as f32;
     fn lerp<const N: usize>(x: [f32; N], y: [f32; N], t: f32) -> [f32; N] {
         std::array::from_fn(|i| x[i] + (y[i] - x[i]) * t)
     }
-    Some(Vertex { pos: lerp(a.pos, b.pos, t), nrm: lerp(a.nrm, b.nrm, t), tan: lerp(a.tan, b.tan, t), uv: lerp(a.uv, b.uv, t) })
+    let vertex = Vertex { pos: lerp(a.pos, b.pos, t), nrm: lerp(a.nrm, b.nrm, t), tan: lerp(a.tan, b.tan, t), uv: lerp(a.uv, b.uv, t) };
+    let color = colors.map(|colors| Vec4::from(lerp(colors[from as usize].to_array(), colors[to as usize].to_array(), t)));
+    Some((vertex, color))
 }
 
 /// Split the triangles of `indices` (index ranges `draws`: first, count, material) `level`
 /// times. Returns the vertices, indices and the draws over them.
 pub fn subdivide(vertices: &[Vertex], indices: &[u32], draws: &[Draw], level: u32) -> (Vec<Vertex>, Vec<u32>, Vec<Draw>) {
+    let (vertices, indices, draws, _) = subdivide_with_colors(vertices, indices, draws, level, &[]);
+    (vertices, indices, draws)
+}
+
+/// Preserve optional export colors without widening the vertex layout sent to the renderer.
+pub(super) fn subdivide_with_colors(
+    vertices: &[Vertex],
+    indices: &[u32],
+    draws: &[Draw],
+    level: u32,
+    colors: &[Vec4],
+) -> (Vec<Vertex>, Vec<u32>, Vec<Draw>, Vec<Vec4>) {
     let segments = 1u32 << level.min(MAX_LEVEL);
+    let colors = (!colors.is_empty() && colors.len() == vertices.len()).then_some(colors);
     let (mut output_vertices, mut output_indices, mut output_draws) = (Vec::new(), Vec::new(), Vec::new());
+    let mut output_colors = Vec::new();
 
     for &(start, count, material) in draws {
         let first = output_indices.len() as u32;
@@ -87,19 +105,25 @@ pub fn subdivide(vertices: &[Vertex], indices: &[u32], draws: &[Draw], level: u3
                         _ if i + j == segments => Some(((t[1], t[2]), j)),
                         _ => None,
                     };
-                    let p = match edge.and_then(|(ends, k)| on_edge(vertices, ends, k, segments)) {
+                    let (p, color) = match edge.and_then(|(ends, k)| on_edge(vertices, colors, ends, k, segments)) {
                         Some(p) => p,
                         None => {
                             let w = [1.0 - (i + j) as f32 / segments as f32, i as f32 / segments as f32, j as f32 / segments as f32];
-                            Vertex {
+                            let vertex = Vertex {
                                 pos: mix(a.pos, b.pos, c.pos, w),
                                 nrm: mix(a.nrm, b.nrm, c.nrm, w),
                                 tan: mix(a.tan, b.tan, c.tan, w),
                                 uv: mix(a.uv, b.uv, c.uv, w),
-                            }
+                            };
+                            let color = colors.map(|colors| {
+                                let [a, b, c] = t.map(|id| colors[id as usize].to_array());
+                                Vec4::from(mix(a, b, c, w))
+                            });
+                            (vertex, color)
                         }
                     };
                     output_vertices.push(Vertex { tan: [p.tan[0], p.tan[1], p.tan[2], a.tan[3]], ..p });
+                    output_colors.extend(color);
                 }
             }
 
@@ -116,7 +140,7 @@ pub fn subdivide(vertices: &[Vertex], indices: &[u32], draws: &[Draw], level: u3
         output_draws.push((first, output_indices.len() as u32 - first, material));
     }
 
-    (output_vertices, output_indices, output_draws)
+    (output_vertices, output_indices, output_draws, output_colors)
 }
 
 /// World length per unit of UV over the whole mesh (the square root of their area ratio): how

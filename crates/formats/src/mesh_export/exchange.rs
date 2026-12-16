@@ -5,30 +5,11 @@ use std::collections::HashMap;
 use craft_mesh::{Corner, Image, Material, NONE, Part, Scene, TextureRef};
 use texturecraft_geom::Mesh;
 
-use super::{GlbTextures, NamedFiles, export_faces, face_corners, glb_export_options, gltf_materials, gltf_writer_options, name_hash, parts, png_has_alpha};
+use super::{
+    ExchangeFormat, GlbTextures, NamedFiles, export_faces, face_corners, glb_export_options, gltf_materials, gltf_writer_options, name_hash, parts, png_has_alpha,
+};
 use crate::presets::{GLTF_BASE_COLOR, GLTF_EMISSIVE, GLTF_NORMAL};
 use crate::{ExportOptions, FormatError, Result, export::sanitize_file_stem};
-
-/// Static mesh exchange encodings with Craft writers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExchangeFormat {
-    Fbx,
-    Collada,
-    Ply,
-    Gltf,
-}
-
-impl ExchangeFormat {
-    pub fn from_ext(extension: &str) -> Option<Self> {
-        match extension {
-            "fbx" => Some(Self::Fbx),
-            "dae" => Some(Self::Collada),
-            "ply" => Some(Self::Ply),
-            "gltf" => Some(Self::Gltf),
-            _ => None,
-        }
-    }
-}
 
 /// Ask the compositor for only the material maps consumed by `format`.
 pub fn mesh_exchange_texture_options(format: ExchangeFormat) -> ExportOptions {

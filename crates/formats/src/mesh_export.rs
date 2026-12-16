@@ -3,6 +3,7 @@
 //! material with its textures embedded) and USD (usda / usdc / usdz, see [`usd`]).
 
 mod exchange;
+mod exchange_format;
 pub(crate) mod usd;
 
 use std::collections::BTreeSet;
@@ -16,7 +17,8 @@ use crate::export::{cut_to, file_name_key, sanitize_file_stem};
 use crate::presets::{GLTF_BASE_COLOR, GLTF_CLEARCOAT, GLTF_EMISSIVE, GLTF_NORMAL, GLTF_ORM, GLTF_SHEEN, gltf_pbr_maps};
 use crate::{ExportOptions, ExportPreset, ExportedFile, FileFormat, FormatError, Result};
 
-pub use exchange::{ExchangeFormat, exchange_bytes, mesh_exchange_texture_options};
+pub use exchange::{exchange_bytes, mesh_exchange_texture_options};
+pub use exchange_format::ExchangeFormat;
 pub use usd::{
     NamedFiles, UsdExport, UsdFormat, UsdTextureBinding, usd_bytes, usd_bytes_with_topology, usd_export_options, usd_layer_with_textures, usd_texture_bindings,
 };

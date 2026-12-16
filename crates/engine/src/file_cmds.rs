@@ -306,22 +306,30 @@ impl Session {
 
     fn displaced_mesh_for_export(&mut self, source_uvs: bool) -> Result<Mesh> {
         use texturecraft_compose::displacement::{self, HeightSet};
+        use texturecraft_core::Channel;
 
         let strength = self
             .viewport_displacement_strength()
             .ok_or_else(|| EngineError::Other("Enable displacement in the 3D view and choose a texture set with nonzero displacement strength.".into()))?;
 
-        self.update();
-        let heights: Vec<_> = self
-            .doc
-            .project
-            .texture_sets
-            .iter()
-            .zip(&self.caches)
-            .map(|(set, cache)| HeightSet { material: set.material, composite: &cache.composite, height_strength: strength })
-            .collect();
+        if self.solo.is_none() {
+            self.update();
+        }
+
+        // Match the material map export's document stack and texture set selection
+        let heights = (0..self.mesh.materials.len().max(1)).filter_map(|material| {
+            let ts = self.texture_set_of_material(material)?;
+            let set = self.doc.project.texture_sets.get(ts)?;
+            if !set.has_channel(Channel::Height) {
+                return None;
+            }
+
+            let cache = self.caches.get(ts)?;
+            let composite = self.document_composite(ts, &cache.covered_tiles)?;
+            Some(HeightSet { material, composite, height_strength: strength })
+        });
         let mut mesh =
-            displacement::viewport_displaced(&self.mesh, &heights).ok_or_else(|| EngineError::Other("Could not build the displaced mesh.".into()))?;
+            displacement::viewport_displaced(&self.mesh, heights).ok_or_else(|| EngineError::Other("Could not build the displaced mesh.".into()))?;
         if source_uvs && !Arc::ptr_eq(&self.mesh, &self.source) {
             let uvs = displacement::subdivided_uvs(&self.source)
                 .filter(|uvs| uvs.len() == mesh.vertex_count())
@@ -2114,7 +2122,7 @@ f 1/1 2/2 3/3
         let set = &session.doc.project.texture_sets[0];
         let view = displacement::viewport_displaced(
             &session.mesh,
-            &[HeightSet { material: set.material, composite: &session.caches[0].composite, height_strength: set.atlas_height_strength() }],
+            [HeightSet { material: set.material, composite: &session.caches[0].composite, height_strength: set.atlas_height_strength() }],
         )
         .unwrap();
 
@@ -2131,6 +2139,38 @@ f 1/1 2/2 3/3
             let face_normal = (b - a).cross(c - a).normalize();
             assert!(face.iter().all(|&i| face_normal.dot(exported.normals[i as usize]) > 0.95));
         }
+    }
+
+    #[test]
+    fn displaced_mesh_exports_the_whole_stack_while_the_view_keeps_showing_solo() {
+        use texturecraft_core::{Channel, LayerId};
+
+        let mut session = Session::new_project("Height stack", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+        crate::execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "height": 0.25})).unwrap();
+        let hidden = crate::execute(&mut session, "layer.add.fill", &json!({"color": [0.0, 1.0, 0.0], "height": -0.5})).unwrap()["layer"]
+            .as_u64()
+            .unwrap();
+        crate::execute(&mut session, "mask.add.black", &json!({"layer": hidden})).unwrap();
+        crate::execute(&mut session, "textureSet.settings", &json!({"heightStrength": 2.0})).unwrap();
+        crate::execute(&mut session, "display.set", &json!({"displacement": true})).unwrap();
+        let options = MeshExportOptions { displaced: true, ..MeshExportOptions::default() };
+
+        let normal = session.mesh_export_with_options("stack.obj", None, options).unwrap();
+        assert!(!normal.textures.is_empty());
+        let sample = session.caches[0].composite.value(Channel::Height, 64, 64)[0];
+        let solo = Some(crate::Solo { layer: LayerId(hidden), ignore_mask: true });
+        session.set_solo(solo);
+        session.update();
+        let solo_sample = session.caches[0].composite.value(Channel::Height, 64, 64)[0];
+        assert!(sample - solo_sample > 0.1, "the isolated layer lifts the viewport by a different height");
+        let revision = session.caches[0].revision;
+
+        let exported = session.mesh_export_with_options("stack.obj", None, options).unwrap();
+        assert_eq!(exported.bytes, normal.bytes, "the mesh follows the full layer stack");
+        assert_eq!(exported.textures, normal.textures, "the maps follow the same stack as the mesh");
+        assert_eq!(session.solo, solo);
+        assert_eq!(session.caches[0].revision, revision);
+        assert_eq!(session.caches[0].composite.value(Channel::Height, 64, 64)[0], solo_sample);
     }
 
     #[test]
