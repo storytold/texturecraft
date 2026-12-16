@@ -321,6 +321,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let scatter_color = color_param("display.set", p, "scatterColor")?;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
+    let inspection_before = settings.inspection;
     if let Some(patch) = p.get("inspection") {
         let changes = patch.as_object().ok_or_else(|| bad("display.set", "expected an inspection object"))?;
         let mut current = json!(settings.inspection);
@@ -330,8 +331,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
             };
             *slot = value.clone();
         }
-        settings.inspection = serde_json::from_value::<texturecraft_core::ViewInspection>(current)
-            .map_err(|error| bad("display.set", error.to_string()))?.bounded();
+        settings.inspection =
+            serde_json::from_value::<texturecraft_core::ViewInspection>(current).map_err(|error| bad("display.set", error.to_string()))?.bounded();
     }
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
 
@@ -398,8 +399,9 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    let saved_settings_changed = settings.inspection != inspection_before
+        || settings.ior_specular != ior_specular_before
+        || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
@@ -622,6 +624,7 @@ mod tests {
         }
         let saved = s.doc.project.display.clone();
         assert_eq!(saved.inspection.divisor, 4.0);
+        assert!(s.modified);
         for invalid in [json!({"grid":false, "wireColor":[-1,2,3]}), json!({"component":"unknown"}), json!({"axis":"a"})] {
             assert!(execute(&mut s, "display.set", &json!({"inspection":invalid})).is_err());
             assert_eq!(s.doc.project.display, saved);
@@ -638,7 +641,10 @@ mod tests {
         for channel in channels {
             project.texture_sets[0].add_channel(channel);
         }
-        let fill = Fill { sources: [(Channel::Height, Source::Uniform([-2.0; 3])), (Channel::Emissive, Source::Uniform([2.0, 4.0, 0.0]))].into(), ..Default::default() };
+        let fill = Fill {
+            sources: [(Channel::Height, Source::Uniform([-2.0; 3])), (Channel::Emissive, Source::Uniform([2.0, 4.0, 0.0]))].into(),
+            ..Default::default()
+        };
         let layer = Layer::new(project.alloc_id(), "Range", LayerKind::Fill(fill), &channels);
         project.insert_layer(0, layer, None, false).unwrap();
         execute(&mut s, "display.set", &json!({"inspection":{"divisor":4}})).unwrap();
@@ -646,6 +652,26 @@ mod tests {
         let emission = s.scaled_view_rgba(0, Channel::Emissive, (64, 32)).unwrap();
         assert!(height.chunks_exact(4).all(|p| p[0].abs_diff(65) <= 1), "{:?}", &height[..4]);
         assert!(emission.chunks_exact(4).all(|p| p[0].abs_diff(188) <= 1 && p[1..] == [255, 0, 255]), "{:?}", &emission[..4]);
+    }
+
+    #[test]
+    fn inspection_pads_a_scaled_uv_island_before_filtering() {
+        use texturecraft_core::{Channel, Fill, Layer, LayerKind, Source};
+        let mut mesh = texturecraft_geom::primitives::plane(2.0, 1);
+        for uv in &mut mesh.uvs {
+            uv.x *= 0.5;
+        }
+        let mut s = Session::new_project("view", mesh, "builtin:plane", None, 128).unwrap();
+        let project = &mut s.doc.project;
+        project.texture_sets[0].add_channel(Channel::Height);
+        let fill = Fill { sources: [(Channel::Height, Source::Uniform([1.0; 3]))].into(), ..Default::default() };
+        let layer = Layer::new(project.alloc_id(), "Range", LayerKind::Fill(fill), &[Channel::Height]);
+        project.insert_layer(0, layer, None, false).unwrap();
+        project.display.inspection.divisor = 2.0;
+        let pixels = s.scaled_view_rgba(0, Channel::Height, (128, 128)).unwrap();
+        let edge = (64 * 128 + 63) * 4;
+        assert!(pixels[edge] > 170);
+        assert_eq!(pixels[edge], pixels[edge + 4]);
     }
 
     #[test]

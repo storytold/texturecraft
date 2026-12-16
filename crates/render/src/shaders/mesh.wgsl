@@ -545,7 +545,8 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
             case 0: { return unlit(data_out(base_s.rgb)); }
             case 1: { return unlit(data_out(vec3<f32>(orm.b))); }
             case 2: { return unlit(data_out(vec3<f32>(orm.g))); }
-            case 3: { return unlit(raw_out(n_ts * 0.5 + 0.5)); }
+            // Isolated components read the same map as the UV view, without the height slope or renderer Y convention
+            case 3: { return unlit(raw_out(select(n_ts, nrm_s, g.inspect.x > 0.0) * 0.5 + 0.5)); }
             case 4: { return unlit(height_view(hc, aux.r)); }
             case 5: { return unlit(data_out(select(emis, to_linear(aux.rgb), g.inspect.w > 0.5))); }
             case 6: { return unlit(raw_out(vec3<f32>(base_s.a))); }

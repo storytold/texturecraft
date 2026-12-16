@@ -37,7 +37,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use texturecraft_compose::{DisplayKind, ImageRes};
 use texturecraft_core::project::LEGACY_DIELECTRIC_F0_SCALE;
-use texturecraft_core::{GridAxis, ViewComponent, ViewInspection, Channel, DisplaySettings, EnvAlignment, Project, ToneMapping};
+use texturecraft_core::{Channel, DisplaySettings, EnvAlignment, GridAxis, Project, ToneMapping, ViewComponent, ViewInspection};
 use texturecraft_geom::glam::{Mat4, Vec3};
 use texturecraft_geom::{Mesh, OrbitCamera};
 use texturecraft_texel::TILE;
@@ -3955,9 +3955,7 @@ impl Renderer {
         let fwd = cam.forward();
         let swatch = |rgb: [u8; 3], alpha: f32, overlay: bool| {
             let linear = rgb.map(|v| texturecraft_texel::srgb_to_linear(f32::from(v) / 255.0));
-            let [r, g, b] = if overlay && !data {
-                crate::set_highlight::scene_color_showing(linear, s.exposure_ev, s.aces)
-            } else { linear };
+            let [r, g, b] = if overlay && !data { crate::set_highlight::scene_color_showing(linear, s.exposure_ev, s.aces) } else { linear };
             [r, g, b, alpha]
         };
         let plane = match inspection.grid_axis {
@@ -3972,7 +3970,9 @@ impl Renderer {
             wire_color: swatch(inspection.wire_color, 1.0, true),
             inspect: if s.view_mode == 1 {
                 [component as u8 as f32, inspection.divisor, u8::from(signed) as f32, u8::from(inspection.needs_float_view(channel)) as f32]
-            } else { [0.0, 1.0, 0.0, 0.0] },
+            } else {
+                [0.0, 1.0, 0.0, 0.0]
+            },
             positive: swatch(inspection.positive, 1.0, false),
             negative: swatch(inspection.negative, 1.0, false),
             view_proj: vp.to_cols_array_2d(),
@@ -4437,7 +4437,14 @@ pub fn grid_step(camera: &OrbitCamera) -> f32 {
     let target = (span / 12.0).max(1e-10);
     let decade = 10.0_f32.powf(target.log10().floor());
     let fraction = target / decade;
-    decade * if fraction < 2.0 { 1.0 } else if fraction < 5.0 { 2.0 } else { 5.0 }
+    decade
+        * if fraction < 2.0 {
+            1.0
+        } else if fraction < 5.0 {
+            2.0
+        } else {
+            5.0
+        }
 }
 
 /// The highlight's color and opacity. Data views take the color as it is.

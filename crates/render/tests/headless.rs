@@ -459,14 +459,27 @@ fn inspection_shows_each_component_and_signed_height_in_both_views() {
         frame.shade.channel = 4;
         frame.shade.inspection.component = ViewComponent::All;
         frame.shade.inspection.signed_colors = true;
-        frame.shade.inspection.positive = [0,255,0];
-        frame.shade.inspection.negative = [255,0,0];
+        frame.shade.inspection.positive = [0, 255, 0];
+        frame.shade.inspection.negative = [255, 0, 0];
         for (height, index) in [(-0.75, 0), (0.75, 1)] {
             upload_height(&mut h, |_, _| [height, 0.0, 0.0, 0.0]);
             let pixel = render(&mut h, &frame, "height_sign").at(240, 180);
-            assert!(pixel[index] > 200 && pixel[1-index] < 5, "{kind:?} {height} {pixel:?}");
+            assert!(pixel[index] > 200 && pixel[1 - index] < 5, "{kind:?} {height} {pixel:?}");
         }
     }
+}
+
+#[test]
+fn inspection_green_reads_the_normal_map_before_shading() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    let tilted: Vec<u8> = [0.0, 0.8, 0.6, 0.5].into_iter().flat_map(|v| half::f16::from_f32(v).to_le_bytes()).collect();
+    fill(&mut h, &[0, 1], DisplayKind::Normal, &tilted);
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 3;
+    frame.shade.normal_y = -1.0;
+    frame.shade.inspection.component = texturecraft_core::ViewComponent::Green;
+    let pixel = render(&mut h, &frame, "normal_green").at(240, 180);
+    assert!(pixel.iter().all(|v| v.abs_diff(230) <= 3), "{pixel:?}");
 }
 
 #[test]
@@ -484,8 +497,8 @@ fn inspection_grid_follows_zoom_and_axis_and_wire_color_reaches_both_views() {
     assert_same(&baseline, &render(&mut h, &frame, "transparent_grid"), "zero grid opacity");
     frame.shade.inspection.grid_opacity = 1.0;
     let grid = render(&mut h, &frame, "grid");
-    assert_ne!(baseline.px, grid.px, "the grid appears on a plain background");
-    assert_eq!(baseline.at(240,180), grid.at(240,180), "the mesh hides the grid");
+    assert!(baseline.px != grid.px, "the grid appears on a plain background");
+    assert_eq!(baseline.at(240, 180), grid.at(240, 180), "the mesh hides the grid");
     frame.shade.inspection.grid_axis = texturecraft_core::GridAxis::X;
     let side = render(&mut h, &frame, "side_grid");
     assert!(side.px != grid.px);
@@ -502,7 +515,7 @@ fn inspection_grid_follows_zoom_and_axis_and_wire_color_reaches_both_views() {
         let red = render(&mut h, &frame, "wire_red");
         frame.shade.inspection.wire_color = [0, 255, 0];
         let green = render(&mut h, &frame, "wire_green");
-        assert!(red.px.chunks_exact(4).zip(green.px.chunks_exact(4)).any(|(a,b)| a[0] > b[0] && a[1] < b[1]), "{kind:?}");
+        assert!(red.px.chunks_exact(4).zip(green.px.chunks_exact(4)).any(|(a, b)| a[0] > b[0] && a[1] < b[1]), "{kind:?}");
     }
 }
 

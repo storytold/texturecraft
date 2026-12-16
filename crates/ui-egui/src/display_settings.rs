@@ -5,8 +5,8 @@ use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::ViewMode;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
-use texturecraft_engine::core::{Channel, GridAxis, ToneMapping, ViewComponent, ViewInspection};
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
+use texturecraft_engine::core::{Channel, GridAxis, ToneMapping, ViewComponent, ViewInspection};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -44,6 +44,10 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         _ => visualization(app, ui, &mut display),
     });
 
+    if display.inspection != app.session.doc.project.display.inspection {
+        app.run("display.set", json!({"inspection": display.inspection}));
+        display.inspection = app.session.doc.project.display.inspection;
+    }
     if display != app.session.doc.project.display {
         apply_display(app, display);
     }
@@ -333,8 +337,16 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut DisplaySe
 
 fn inspection_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, logarithmic: bool) {
     ui.label(label);
-    let response = ui.add(egui::Slider::new(value, range).logarithmic(logarithmic).max_decimals(3));
-    response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(*value), label));
+    // Changing the divisor can re-evaluate the stack. Commit a drag only once, on release
+    let id = ui.make_persistent_id(label);
+    let mut draft = ui.data_mut(|data| data.remove_temp::<f32>(id)).unwrap_or(*value);
+    let response = ui.add(egui::Slider::new(&mut draft, range).logarithmic(logarithmic).max_decimals(3));
+    if logarithmic && response.dragged() {
+        ui.data_mut(|data| data.insert_temp(id, draft));
+    } else if response.changed() || response.drag_stopped() {
+        *value = draft;
+    }
+    response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(draft), label));
 }
 
 fn inspection_color(ui: &mut Ui, label: &str, color: &mut [u8; 3]) {

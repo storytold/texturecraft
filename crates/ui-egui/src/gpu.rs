@@ -1667,8 +1667,12 @@ impl GpuLink {
                 let divisor = session.doc.project.display.inspection.bounded().divisor;
                 for (ts, cache) in session.caches.iter().enumerate() {
                     let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
+                    if ts != session.ts() && !session.doc.project.texture_sets.get(ts).is_some_and(|set| set.visible) {
+                        continue;
+                    }
                     let key = (format!("scaled-{channel:?}-{divisor}-{extent:?}-{:?}", session.solo), cache.material_revision);
-                    if self.aux.get(&ts) != Some(&key) && !session.stroke_active()
+                    if self.aux.get(&ts) != Some(&key)
+                        && !session.stroke_active()
                         && let Some(rgba) = session.scaled_view_rgba(ts, channel, extent)
                     {
                         out.aux.push((ts, extent, rgba));
