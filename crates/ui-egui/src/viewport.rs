@@ -823,6 +823,11 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
     let edit = edit_label(app);
     let preview = mask_view_layer(app).and_then(|id| app.session.doc.project.layers.get(&id)).map(|layer| trf("MASK: {layer}", &[("layer", &layer.name)]));
     let mut bottom = area.bottom();
+    let gap = ui.spacing().item_spacing.y + VIEW_LABEL_PADDING * 2.0;
+    let hint = (app.session.tool.tool == Tool::Path && tool_acts(app)).then(|| {
+        let text = tr("Path: click adds a point, click the curve inserts one, drag moves it, Enter applies, Esc cancels");
+        painter.layout(text.to_string(), egui::FontId::proportional(PATH_HINT_FONT_SIZE), tokens.viewport_text, area.width())
+    });
     let announce_target = !uv || app.ui.layout == ViewLayout::Only2D;
     for (id, label, size, announce) in [
         ("target", edit.as_deref(), SET_NAME_TEXT_SIZE, announce_target),
@@ -832,7 +837,28 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
         let Some(label) = label else { continue };
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(size), tokens.text);
         job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
-        let galley = painter.layout_job(job);
+        let mut galley = painter.layout_job(job);
+
+        // A tooltip on the corner itself would lose the tile as the pointer left it
+        if uv && id == "set" && galley.elided
+            && let Some(set) = app.session.doc.project.texture_sets.get(app.session.ts())
+            && let Some(tile) = label.strip_prefix(set.name.as_str()).and_then(|suffix| suffix.strip_prefix(" - "))
+            && let Some((_, resolution)) = tile.split_once(' ')
+        {
+            let reserve_hint = hint.as_ref().map_or(0.0, |hint| hint.size().y + gap);
+            let reserve_preview = if preview.is_some() { ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(MASK_BADGE_TEXT_SIZE))) + gap } else { 0.0 };
+            let room = bottom - area.top() - reserve_hint - reserve_preview;
+            let rows = (room / galley.size().y).floor().clamp(1.0, 3.0) as usize;
+            let wrap = |text: &str| {
+                let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), egui::FontId::proportional(size), tokens.text);
+                job.wrap.max_width = area.width();
+                job.wrap.max_rows = rows;
+                painter.layout_job(job)
+            };
+            // Keep the size even when only one short row fits
+            galley = [label, tile].into_iter().map(wrap).find(|text| !text.elided).unwrap_or_else(|| wrap(resolution));
+        }
+
         let at = pos2(area.left(), bottom - galley.size().y);
         let bounds = Rect::from_min_size(at, galley.size());
         ui.painter_at(response.rect).rect_filled(bounds.expand(VIEW_LABEL_PADDING), VIEW_LABEL_PADDING, tokens.panel);
@@ -842,13 +868,11 @@ fn view_labels(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, set: O
         if announce {
             ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
-        bottom = at.y - ui.spacing().item_spacing.y - VIEW_LABEL_PADDING * 2.0;
+        bottom = at.y - gap;
     }
 
     // Wrap the path hint above the labels and clear of either axis gizmo.
-    if app.session.tool.tool == Tool::Path && tool_acts(app) {
-        let hint = tr("Path: click adds a point, click the curve inserts one, drag moves it, Enter applies, Esc cancels");
-        let hint = painter.layout(hint.to_string(), egui::FontId::proportional(PATH_HINT_FONT_SIZE), tokens.viewport_text, area.width());
+    if let Some(hint) = hint {
         painter.galley(pos2(area.left(), bottom - hint.size().y), hint, tokens.viewport_text);
     }
 }
@@ -2683,7 +2707,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     match tile_grid {
         Some((texture_set, grid)) => {
             // Show UV axes and tile numbers across the view and outline tiles painted by the set
-            crate::uv_tile_grid::draw(&painter, view_map, texture_set, grid, app.ui.uv_tile_info, tokens.viewport_text);
+            crate::uv_tile_grid::draw(ui, view_map, texture_set, grid, app.ui.uv_tile_info, tokens.viewport_text);
             for (udim, (block_x, block_y)) in texture_set.uv_tiles.iter().filter_map(|udim| Some((*udim, grid.block(*udim)?))) {
                 // A tile smaller than its block fills the block's top-left corner
                 let (u0, v0) = (block_x as f32 / grid.cols as f32, block_y as f32 / grid.rows as f32);

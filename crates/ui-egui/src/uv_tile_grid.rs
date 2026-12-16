@@ -70,7 +70,8 @@ pub(crate) fn tile_under(map: UvViewMap, set: &TextureSet, grid: TileGrid, point
 }
 
 /// Draws the grid lines, the axis lines and, with `numbers`, the tile numbers of `set` over the view
-pub(crate) fn draw(painter: &Painter, map: UvViewMap, set: &TextureSet, grid: TileGrid, numbers: bool, text: Color32) {
+pub(crate) fn draw(ui: &egui::Ui, map: UvViewMap, set: &TextureSet, grid: TileGrid, numbers: bool, text: Color32) {
+    let painter = ui.painter_at(map.rect);
     let (columns, rows) = (grid.cols as f32, grid.rows as f32);
     let (blocks_x, blocks_y) = visible_blocks(map, grid);
     let (low_u, high_u) = (*blocks_x.start() as f32 / columns, (*blocks_x.end() + 1) as f32 / columns);
@@ -108,7 +109,14 @@ pub(crate) fn draw(painter: &Painter, map: UvViewMap, set: &TextureSet, grid: Ti
             let scale = if painted { set.tile_scale(udim) } else { 1.0 };
             let corner = map.to_screen(block_x as f32 / columns, (block_y as f32 + scale) / rows);
             if view.contains(corner) {
-                number_box(painter, corner, set, udim, painted, block_on_screen * scale, text);
+                let bounds = number_box(&painter, corner, set, udim, painted, block_on_screen * scale, text).intersect(painter.clip_rect());
+                if bounds.is_positive() {
+                    let notice = ui.interact(bounds, ui.id().with(("uv_tile_number", udim)), egui::Sense::empty());
+                    notice.widget_info(|| {
+                        let label = if painted { tile_size_label(set, udim) } else { udim.to_string() };
+                        egui::WidgetInfo::labeled(egui::Role::Label, true, label)
+                    });
+                }
             }
         }
     }
@@ -116,14 +124,16 @@ pub(crate) fn draw(painter: &Painter, map: UvViewMap, set: &TextureSet, grid: Ti
 
 /// Only tiles with their own resolution need a size beside the number.
 pub(crate) fn tile_label(set: &TextureSet, udim: u32) -> String {
-    match set.tile_resolutions.get(&udim) {
-        Some(size) => format!("{udim} ({size} × {size})"),
-        None => udim.to_string(),
-    }
+    if set.tile_resolutions.contains_key(&udim) { tile_size_label(set, udim) } else { udim.to_string() }
+}
+
+fn tile_size_label(set: &TextureSet, udim: u32) -> String {
+    let size = set.tile_resolution(udim);
+    format!("{udim} ({size} × {size})")
 }
 
 /// A tile label inset from the tile's lower-left corner
-fn number_box(painter: &Painter, corner: egui::Pos2, set: &TextureSet, udim: u32, painted: bool, side: f32, text: Color32) {
+fn number_box(painter: &Painter, corner: egui::Pos2, set: &TextureSet, udim: u32, painted: bool, side: f32, text: Color32) -> Rect {
     let color = if painted { text } else { text.gamma_multiply(EMPTY_NUMBER_STRENGTH) };
     let layout = |label| painter.layout_no_wrap(label, egui::FontId::proportional(NUMBER_TEXT_SIZE), color);
     let mut galley = layout(tile_label(set, udim));
@@ -136,6 +146,7 @@ fn number_box(painter: &Painter, corner: egui::Pos2, set: &TextureSet, udim: u32
     let rect = Rect::from_min_size(pos2(corner.x + NUMBER_INSET, corner.y - NUMBER_INSET - box_size.y), box_size);
     painter.rect_filled(rect, 2.0, Color32::from_black_alpha(if painted { NUMBER_BOX_ALPHA } else { EMPTY_NUMBER_BOX_ALPHA }));
     painter.galley(rect.min + NUMBER_PADDING, galley, color);
+    rect
 }
 
 #[cfg(test)]
@@ -168,7 +179,7 @@ mod tests {
         let map = UvViewMap { rect: Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 400.0)), scale: [scale, scale], pan: [0.0, 0.0], rotation: 0.0 };
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(map.rect), ..Default::default() }, |ui| {
-            draw(ui.painter(), map, set, grid, numbers, Color32::WHITE);
+            draw(ui, map, set, grid, numbers, Color32::WHITE);
         });
         output.textures_delta.clear();
         output.shapes.into_iter().map(|clipped| clipped.shape).collect()

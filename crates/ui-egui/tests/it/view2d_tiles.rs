@@ -53,6 +53,64 @@ fn the_tile_label_includes_only_an_explicit_resolution_and_hides_with_tile_info(
     assert!(h.query_by_label(&format!("{name} - 1001")).is_none());
 }
 
+fn compact_tiles() -> Harness<'static, TextureCraftApp> {
+    let mut h = tiled_app();
+    texturecraft_engine::execute(&mut h.state_mut().session, "textureSet.tile.resolution", &serde_json::json!({"tile": 1002, "resolution": 256})).unwrap();
+    h.state_mut().ui.layout = ViewLayout::Split;
+    h.run_steps(SETTLE_FRAMES);
+    let rect = h.ctx.read_response(texturecraft_ui_egui::viewport::view_2d_id()).unwrap().rect;
+    let scale = texturecraft_render::uv_view_scale(rect.aspect_ratio(), 1.0, (512, 256));
+
+    // Fit two 60-point blocks, too small for the size suffix in the number box
+    h.state_mut().ui.uv_zoom = 120.0 / (rect.width() * scale[0]);
+    h.event(egui::Event::PointerGone);
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "1002")));
+    h
+}
+
+#[test]
+fn compact_tile_sizes_are_readable_without_a_pointer_and_allow_panning() {
+    let mut h = compact_tiles();
+    let label = "1002 (256 × 256)";
+    let at = h.get_by_role_and_label(Role::Label, label).rect().center();
+    assert!(h.query_by_role_and_label(Role::Label, "1001 (128 × 128)").is_some());
+    let before = h.state().ui.uv_pan;
+    h.hover_at(at);
+    h.run_steps(2);
+    let middle = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: egui::Modifiers::NONE };
+    h.event(middle(at, true));
+    h.run_steps(2);
+    let end = at + egui::vec2(35.0, 0.0);
+    h.hover_at(end);
+    h.run_steps(2);
+    h.event(middle(end, false));
+    h.run_steps(2);
+    assert_ne!(h.state().ui.uv_pan, before, "the number leaves the view's drag alone");
+    h.state_mut().ui.uv_tile_info = false;
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.query_by_role_and_label(Role::Label, label).is_none());
+}
+
+#[test]
+fn compact_tile_hover_keeps_the_resolution_visible_after_a_long_name() {
+    let mut h = compact_tiles();
+    let rect = h.ctx.read_response(texturecraft_ui_egui::viewport::view_2d_id()).unwrap().rect;
+    for name in ["Material ".repeat((rect.width() / 35.0) as usize), "X".repeat(1024)] {
+        h.state_mut().session.doc.project.texture_sets[0].name = name.clone();
+        h.hover_at(rect.center() + egui::vec2(30.0, 0.0));
+        h.run_steps(SETTLE_FRAMES);
+        let full = format!("{name} - 1002 (256 × 256)");
+        let bounds = h.get_by_role_and_label(Role::Label, &full).rect();
+        assert!(rect.contains_rect(bounds));
+        assert!(h.output().shapes.iter().any(|s| {
+            let egui::Shape::Text(t) = &s.shape else { return false };
+            let shown: String = t.galley.rows.iter().map(|row| row.text()).collect();
+            shown.ends_with("1002 (256 × 256)") && !t.galley.elided && s.clip_rect.contains_rect(egui::Rect::from_min_size(t.pos, t.galley.size()))
+        }), "the final glyphs fit in the viewport label");
+    }
+}
+
 #[test]
 fn the_tile_info_button_exists_only_in_uv_tile_projects_and_toggles_the_numbers() {
     let plain = app_with(texturecraft_engine::sample_session(256, 64).unwrap());
