@@ -77,7 +77,8 @@ fn shared_swatches_do_not_grow_the_settings_payload_after_migration() {
     let dir = tempfile::tempdir().unwrap();
     for file in [None, Some(dir.path().join("ui.json"))] {
         let mut storage = MemoryStorage::default();
-        let ui = UiState { shared_swatches: vec![[0.1, 0.2, 0.3]], ..UiState::default() };
+        let mut ui = UiState::default();
+        ui.shared_swatches.push([0.1, 0.2, 0.3]);
         let embedded = serde_json::to_string(&ui).unwrap();
         if let Some(path) = &file {
             std::fs::write(path, embedded).unwrap();
