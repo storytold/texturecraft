@@ -209,10 +209,11 @@ and a height difference is limited to the signed paint range. Overlapping instan
 intervening effects or repeated normal rotations may only approximate the sampled appearance.
 Composite Clone uses the selected paint effect's channel coverage and its Normal, Add,
 Multiply or normal-detail blend. It evaluates height masks with the candidate height.
-A blend change that would invalidate an active compensated stroke is refused until release.
-To bound the inverse, compensated Clone refuses more than 128 visible uses of the selected
-paint and its enclosing folders combined, or more than 4096 visible rows expanded through
-instances. Hide some instances to reduce the work. Layer Clone copies the layer values directly.
+The calculation includes visible layers above the destination. Edits to the rendering
+of the cloned stack must wait until release. Renaming a layer remains available.
+Composite Clone replays up to 128 contributing rows and folders starting at the first
+affected top-level row. It visits up to 4096 visible rows expanded through instances.
+Hide layers or instances to reduce the work. Layer Clone copies layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values

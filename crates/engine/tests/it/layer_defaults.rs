@@ -347,6 +347,135 @@ fn composite_clone_uses_passthrough_height_for_the_color_mask() {
     assert_clone_sample(&mut s, Channel::BaseColor);
 }
 
+fn masked_clone(contrast: f32) -> Session {
+    let mut s = clone_session(0.25);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    execute(&mut s, "layer.blend", &json!({"channel":"baseColor","mode":"Multiply"})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"target":"mask","value":0.5})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+    execute(&mut s, "layer.set", &json!({"heightMask":{"enabled":true,"contrast":contrast}})).unwrap();
+    s.tool.values.insert(Channel::BaseColor, [0.5; 3]);
+    s
+}
+
+#[test]
+fn composite_clone_uses_post_effect_height_for_a_color_only_dab() {
+    let mut s = masked_clone(1.0);
+    execute(&mut s, "effect.add.paint", &json!({"target":"content"})).unwrap();
+    s.tool.values.insert(Channel::Height, [0.25; 3]);
+    execute(&mut s, "tool.strokeUv", &json!({"points":[[0.25,0.5],[0.75,0.5]]})).unwrap();
+    s.tool.enabled = [Channel::BaseColor].into_iter().collect();
+
+    paint_and_prepare_clone(&mut s, 0.0);
+    assert_clone_sample(&mut s, Channel::BaseColor);
+}
+
+#[test]
+fn composite_clone_ignores_zero_opacity_height_in_the_color_mask() {
+    let mut s = masked_clone(1.0);
+    execute(&mut s, "layer.blend", &json!({"channel":"height","mode":"Normal","opacity":0.0})).unwrap();
+    s.tool.enabled.insert(Channel::BaseColor);
+
+    paint_and_prepare_clone(&mut s, 0.25);
+    assert_clone_sample(&mut s, Channel::BaseColor);
+}
+
+#[test]
+fn composite_clone_holds_the_mask_until_release_but_allows_a_rename() {
+    let mut s = masked_clone(1.0);
+    s.tool.enabled.insert(Channel::BaseColor);
+    paint_and_prepare_clone(&mut s, 0.25);
+    let change = json!({"heightMask":{"offset":-0.25}});
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    execute(&mut s, "layer.rename", &json!({"name":"Renamed"})).unwrap();
+    assert!(execute(&mut s, "layer.set", &change).is_err());
+    s.end_stroke().unwrap();
+    s.update();
+
+    let read = |x| s.caches[0].composite.value(Channel::BaseColor, x, 64)[0];
+    assert!((read(32) - read(96)).abs() < 0.002);
+    execute(&mut s, "layer.set", &change).unwrap();
+}
+
+#[test]
+fn composite_clone_holds_the_visible_background_until_release() {
+    let mut s = clone_session(0.5);
+    let lower = s.selected_layer().unwrap();
+    add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.125);
+    let hide = json!({"layer":lower.0,"visible":false});
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    assert!(execute(&mut s, "layer.visible", &hide).is_err());
+    s.end_stroke().unwrap();
+    s.update();
+
+    let read = |x| s.caches[0].composite.value(Channel::Height, x, 64)[0];
+    assert!((read(32) - read(96)).abs() < 0.002);
+    execute(&mut s, "layer.visible", &hide).unwrap();
+}
+
+#[test]
+fn composite_clone_keeps_the_paint_target_after_a_rejected_height_mask() {
+    let mut s = clone_session(0.5);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    paint_and_prepare_clone(&mut s, 0.125);
+    let target = s.target;
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+
+    assert!(execute(&mut s, "mask.add.heightCombination", &Value::Null).is_err());
+    assert_eq!(s.target, target);
+    assert!(s.doc.project.layers[&paint].mask.is_none());
+    s.end_stroke().unwrap();
+
+    s.begin_stroke_uv([0.5, 0.5].into(), 1.0).unwrap();
+    s.end_stroke().unwrap();
+}
+
+#[test]
+fn composite_clone_counts_the_height_above_the_destination_once() {
+    let mut s = clone_session(0.5);
+    let paint = add(&mut s, "layer.add.paint", Value::Null);
+    add(&mut s, "layer.add.fill", json!({"height":0.125}));
+    execute(&mut s, "layer.select", &json!({"layer":paint.0})).unwrap();
+
+    paint_and_prepare_clone(&mut s, 0.125);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
+#[test]
+fn composite_clone_finds_negative_height_between_the_mask_clamps() {
+    let mut s = masked_clone(16.0);
+    paint_and_prepare_clone(&mut s, -1.0 / 64.0);
+    let read = |s: &Session, x| s.caches[0].composite.value(Channel::Height, x, 64)[0];
+    let expected = read(&s, 32);
+    assert!(expected < read(&s, 96));
+
+    s.begin_stroke_uv([0.75, 0.5].into(), 1.0).unwrap();
+    s.end_stroke().unwrap();
+    s.update();
+
+    assert!((read(&s, 96) - expected).abs() < 0.0002);
+}
+
+#[test]
+fn composite_clone_does_not_replay_instances_hidden_on_all_parts() {
+    use texturecraft_engine::core::{Layer, LayerKind};
+
+    let mut s = clone_session(0.5);
+    let source = add(&mut s, "layer.add.paint", Value::Null);
+    for _ in 0..128 {
+        let id = s.doc.project.alloc_id();
+        let mut layer = Layer::new(id, "hidden", LayerKind::Instance { source }, &[]);
+        layer.geometry_mask = Some(Vec::new());
+        s.doc.project.insert_layer(0, layer, Some(source), false).unwrap();
+    }
+
+    paint_and_prepare_clone(&mut s, 0.125);
+    assert_clone_sample(&mut s, Channel::Height);
+}
+
 #[test]
 fn composite_clone_limits_the_paint_after_reversing_an_add_effect() {
     clone_add_effect(false);

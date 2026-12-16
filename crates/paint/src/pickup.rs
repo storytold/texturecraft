@@ -136,9 +136,9 @@ impl Pickup {
         self.clone_base = CloneBase::below(snapshot, plan, self).map(Box::new);
     }
 
-    /// Whether an edit would change how the active Clone stroke's compensated paint is blended
-    pub fn clone_blend_changed(&self, project: &texturecraft_core::Project) -> bool {
-        self.clone_base.as_ref().is_some_and(|base| base.conflicts(project))
+    /// Whether this stroke stores paint relative to a frozen composite
+    pub fn compensated_clone(&self) -> bool {
+        self.clone_base.is_some()
     }
 
     fn enable_channel_alphas(&mut self, size: (u32, u32)) {

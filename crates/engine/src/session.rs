@@ -960,6 +960,12 @@ impl Session {
 
         let before = self.doc.clone();
 
+        // A rejected mask or layer command must not leave the stroke aimed at a provisional effect
+        let clone_selection = self
+            .stroke
+            .as_ref()
+            .and_then(|stroke| stroke.canvas.pickup.as_ref()?.compensated_clone().then(|| (stroke.ts, self.active_set, self.selected.clone(), self.target)));
+
         // Native edits can unwind and restore the document before automation resumes
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| change(self)));
         let result = match ran {
@@ -975,9 +981,14 @@ impl Session {
             }
 
             if changed
-                && self.stroke.as_ref().and_then(|stroke| stroke.canvas.pickup.as_ref()).is_some_and(|pickup| pickup.clone_blend_changed(&self.doc.project))
+                && let Some((ts, active, selected, target)) = clone_selection
+                && stack_key(&before, ts) != stack_key(&self.doc, ts)
             {
-                return Err(EngineError::Other("Finish the composite Clone stroke before changing its blend.".into()));
+                self.active_set = active;
+                self.selected = selected;
+                self.target = target;
+
+                return Err(EngineError::Other("Finish the composite Clone stroke before changing its layer stack.".into()));
             }
 
             Ok((value, changed))
@@ -1149,18 +1160,6 @@ impl Session {
                             })
                     })
                 })
-        };
-        let (empty_baked_maps, empty_images) = (BakedMaps::default(), Default::default());
-        let stack_key = |document: &Document, texture_set_index: usize| {
-            let stack = document.project.texture_sets.get(texture_set_index).map(|set| set.stack.as_slice()).unwrap_or_default();
-            StackKey::new(
-                &document.project,
-                &document.pixels,
-                document.baked.get(&texture_set_index).unwrap_or(&empty_baked_maps),
-                &empty_images,
-                texture_set_index,
-                stack,
-            )
         };
         for (texture_set_index, cache) in self.caches.iter_mut().enumerate() {
             // AO mixing changes the packed display tiles and the GPU program
@@ -2096,6 +2095,12 @@ pub(crate) fn detect_uv_tiles(mesh: &Mesh, m: usize, mode: Option<bool>, log: &m
         }
         (Some(false), _) => Ok(Vec::new()),
     }
+}
+
+/// The same render inputs drive cache invalidation and edits during compensated Clone
+fn stack_key(document: &Document, ts: usize) -> Option<StackKey> {
+    let roots = &document.project.texture_sets.get(ts)?.stack;
+    StackKey::new(&document.project, &document.pixels, document.baked.get(&ts).unwrap_or(&BakedMaps::default()), &Default::default(), ts, roots)
 }
 
 /// Whether the mesh can keep its packed UV coordinates after a texture set edit.

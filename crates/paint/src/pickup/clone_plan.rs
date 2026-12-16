@@ -7,6 +7,7 @@ pub struct ClonePlan {
     pub(super) target: LayerId,
     pub(super) modes: BTreeMap<Channel, BlendMode>,
     pub(super) effect: Option<LayerId>,
+    pub(super) first_root: usize,
     pub(super) rows: Vec<(LayerId, usize)>,
 }
 
@@ -26,6 +27,10 @@ impl ClonePlan {
         let mut modes = BTreeMap::new();
         for channel in channels {
             let Some(blend) = layer.blend(channel) else { continue };
+            if blend.opacity <= 0.0 {
+                continue;
+            }
+
             if matches!(blend.mode, BlendMode::LinearDodge | BlendMode::Multiply)
                 || (blend.mode == BlendMode::NormalMapDetail && channel.kind() == ChannelKind::NormalMap)
                 || (effect.is_some() && blend.mode == BlendMode::Normal)
@@ -38,14 +43,29 @@ impl ClonePlan {
             return Ok(None);
         }
 
-        let mut plan = Self { target, modes, effect, rows: Vec::new() };
+        let mut plan = Self { target, modes, effect, first_root: 0, rows: Vec::new() };
+        let mut remaining = MAX_VISITS;
         if let Some(set) = project.texture_sets.get(ts) {
-            let mut remaining = MAX_VISITS;
-            plan.visit(project, &set.stack, layer.id, 0, false, &mut remaining)?;
+            for (index, root) in set.stack.iter().enumerate() {
+                let found = plan.visit(project, std::slice::from_ref(root), layer.id, 0, false, &mut remaining)?;
+
+                // Leave whole roots below the first affected draw to the compositor
+                if !found && plan.first_root == index {
+                    plan.rows.clear();
+                    plan.first_root += 1;
+                }
+
+                if plan.rows.len() > Self::MAX_STEPS {
+                    return Err(Self::TOO_COMPLEX);
+                }
+            }
         }
 
         Ok((!plan.rows.is_empty()).then_some(plan))
     }
+
+    const MAX_STEPS: usize = 128;
+    const TOO_COMPLEX: &str = "Too many rows for composite Clone. Hide some layers or instances before cloning.";
 
     fn visit(
         &mut self,
@@ -55,35 +75,33 @@ impl ClonePlan {
         depth: usize,
         instanced: bool,
         remaining: &mut usize,
-    ) -> Result<(), &'static str> {
-        // Each candidate in the inverse replays these draws and their enclosing folders
-        const MAX_STEPS: usize = 128;
-        const TOO_COMPLEX: &str = "Too many linked rows for composite Clone. Hide some instances before cloning.";
+    ) -> Result<bool, &'static str> {
         if depth > MAX_DEPTH {
-            return Ok(());
+            return Ok(false);
         }
 
+        let mut found = false;
         for &id in rows {
-            if !project.layers.get(&id).is_some_and(|row| row.visible) {
-                continue;
-            }
-
+            let Some(row) = project.layers.get(&id).filter(|row| row.visible) else { continue };
             let Some(layer) = project.content_layer(id) else { continue };
             let linked = instanced || layer.id != id;
             if linked {
-                *remaining = remaining.checked_sub(1).ok_or(TOO_COMPLEX)?;
+                *remaining = remaining.checked_sub(1).ok_or(Self::TOO_COMPLEX)?;
             }
 
-            if layer.id == source {
-                if self.rows.len() >= MAX_STEPS {
-                    return Err(TOO_COMPLEX);
-                }
+            if row.geometry_mask.as_ref().is_some_and(Vec::is_empty)
+                || !self.modes.keys().any(|&channel| layer.blend(channel).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity > 0.0))
+            {
+                continue;
+            }
 
+            if !layer.is_group() {
+                found |= layer.id == source;
                 self.rows.push((id, 0));
-            } else if !layer.children().is_empty() {
+            } else {
                 let start = self.rows.len();
                 self.rows.push((id, 0));
-                self.visit(project, layer.children(), source, depth + 1, linked, remaining)?;
+                found |= self.visit(project, layer.children(), source, depth + 1, linked, remaining)?;
 
                 // The span keeps the folder boundary without duplicating every path
                 let children = self.rows.len() - start - 1;
@@ -95,6 +113,6 @@ impl ClonePlan {
             }
         }
 
-        Ok(())
+        Ok(found)
     }
 }
