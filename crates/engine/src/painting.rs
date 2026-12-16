@@ -581,7 +581,7 @@ impl Session {
 
         Some(texturecraft_compose::Stencil {
             image,
-            // Stencil placement uses the vertical field of view on both axes.
+            // Stencil placement uses the vertical field of view on both axes
             view_proj: self.camera.view_proj(1.0),
             center,
             half,
