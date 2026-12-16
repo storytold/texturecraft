@@ -397,12 +397,10 @@ pub(crate) fn take_color_pick(app: &mut TextureCraftApp, pick: ColorPick) -> Opt
             app.run("swatch.remove", json!({"index": index}));
         }
         Some(SwatchEdit::AddShared(color)) => app.ui.shared_swatches.push(color),
-        Some(SwatchEdit::RemoveShared(index)) => {
-            if index < app.ui.shared_swatches.len() {
-                app.ui.shared_swatches.remove(index);
-            }
+        Some(SwatchEdit::RemoveShared(index)) if index < app.ui.shared_swatches.len() => {
+            app.ui.shared_swatches.remove(index);
         }
-        None => {}
+        Some(SwatchEdit::RemoveShared(_)) | None => {}
     }
     pick.picked
 }
