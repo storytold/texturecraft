@@ -2500,7 +2500,8 @@ pub(crate) mod tests {
             gpu.renderer.scaled_ready(0, Channel::Height, 4.0)
         };
         assert!(ready(&mut s));
-        assert!(s.begin_stroke_uv([0.5, 0.5].into(), 1.0).unwrap());
+        s.begin_stroke_uv([0.5, 0.5].into(), 1.0).unwrap();
+        assert!(s.stroke_active());
         assert!(!ready(&mut s));
         s.end_stroke().unwrap();
         assert!(ready(&mut s));

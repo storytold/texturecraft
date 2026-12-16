@@ -512,7 +512,8 @@ mod tests {
         let camera = session.camera;
         let mask = ViewMode::Mask(texturecraft_engine::core::LayerId(layer));
         let other = (session.ts() + 1) % session.caches.len();
-        let draw = |gpu: &mut Gpu, session: &mut Session| gpu.render(session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap().2;
+        let draw =
+            |gpu: &mut Gpu, session: &mut Session| gpu.render(session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap().2;
         session.view = mask;
         let fresh = draw(&mut gpu, &mut session);
         session.view = ViewMode::Channel(texturecraft_engine::core::Channel::Emissive);
