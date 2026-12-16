@@ -2569,7 +2569,7 @@ pub(crate) mod tests {
         let image = Some(AuxView::Image);
         let emission = Some(AuxView::Scaled(Channel::Emissive));
         let (_, expected) = draw(image, false);
-        assert!(expected.2.chunks_exact(4).all(|pixel| pixel == [255, 0, 0, 255]));
+        assert!(expected.2.as_chunks::<4>().0.iter().all(|pixel| *pixel == [255, 0, 0, 255]));
         draw(emission, false);
         assert!(draw(image, true).0);
         let (retried, recovered) = draw(image, false);
