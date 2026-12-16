@@ -305,7 +305,6 @@ fn ticks_saved_before_settings_named_their_project_are_kept() {
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
-    h.state_mut().session.export_presets.list.extend(template);
     h.run_steps(4);
 
     // Older settings: a tick off, no owner
