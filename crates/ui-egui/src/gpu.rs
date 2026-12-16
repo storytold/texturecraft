@@ -1418,14 +1418,11 @@ impl GpuLink {
             let scaled = matches!(aux_map, Some(AuxView::Scaled(_))) && !session.stroke_active();
             let sets = &session.doc.project.texture_sets;
             let (before, from_active) = session.caches.split_at_mut(first);
-            let candidates = (first..count)
-                .zip(from_active)
-                .chain((0..first).zip(before))
-                .filter(|(ts, cache)| {
-                    // Inspection samples the dense map even if the material is already on the GPU
-                    let inspection = scaled && (*ts == active || sets.get(*ts).is_some_and(|set| set.visible));
-                    inspection || (uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()))
-                });
+            let candidates = (first..count).zip(from_active).chain((0..first).zip(before)).filter(|(ts, cache)| {
+                // Inspection samples the dense map even if the material is already on the GPU
+                let inspection = scaled && (*ts == active || sets.get(*ts).is_some_and(|set| set.visible));
+                inspection || (uses_cpu(*ts) && cache.size.0.max(cache.size.1) > 1024 && (!cache.dirty.is_empty() || !cache.settle.is_empty()))
+            });
             for (ts, cache) in candidates {
                 if !cache.dilation.is_ready() {
                     if !building {
