@@ -676,6 +676,57 @@ mod tests {
     }
 
     #[test]
+    fn inspection_cpu_image_needs_a_confirmed_upload_before_encoding() {
+        check_preview_upload(texturecraft_engine::ViewMode::Image);
+    }
+
+    #[test]
+    fn inspection_cpu_mesh_map_needs_a_confirmed_upload_before_encoding() {
+        check_preview_upload(texturecraft_engine::ViewMode::MeshMap(texturecraft_engine::core::BakedMap::AmbientOcclusion));
+    }
+
+    fn check_preview_upload(view: texturecraft_engine::ViewMode) {
+        use std::sync::Arc;
+        use texturecraft_engine::ViewMode;
+        use texturecraft_engine::compose::{BakedMaps, ImageRes};
+        use texturecraft_engine::core::{BakedMap, Channel};
+
+        let _turn = texturecraft_render::headless::TestGpuTurn::take();
+        let mut gpu = match Gpu::new() {
+            Ok(gpu) => gpu,
+            Err(error) if std::env::var_os("TC_CI_LAVAPIPE").is_some() => panic!("{error}"),
+            Err(error) => {
+                eprintln!("skipping GPU assertions: {error}");
+                return;
+            }
+        };
+        gpu.set_gpu_compositing(false);
+        let mut session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
+        session.images.insert("red".into(), Arc::new(ImageRes::new(1, 1, vec![[1.0, 0.0, 0.0, 1.0]], true)));
+        session.view_image = Some("red".into());
+        session.doc.baked.insert(0, BakedMaps { resolution: 1, maps: [(BakedMap::AmbientOcclusion, Arc::new(vec![0.25]))].into() });
+        session.doc.project.display.inspection.divisor = 4.0;
+        session.view = view;
+        let mut client = Headless::new(session, Filesystem::Denied);
+        client.gpu = Some(Ok(gpu));
+        let options = RenderOptions { view: Some("uv".into()), width: Some(64), height: Some(64), ..Default::default() };
+        let expected = client.render_png(&options).unwrap();
+
+        // Height allows reuse. Emissive requires a new linear texture
+        for channel in [Channel::Height, Channel::Emissive] {
+            client.session.view = ViewMode::Channel(channel);
+            let scaled = client.render_png(&options).unwrap();
+            assert!(scaled.png != expected.png);
+            client.session.view = view;
+            client.gpu.as_mut().unwrap().as_mut().unwrap().fail_next_view_upload();
+            let failure = client.render_png(&options).err().expect("a failed preview upload reached the PNG encoder");
+            assert!(failure.to_string().contains("texture set 1"), "{failure}");
+            let retry = client.render_png(&options).unwrap();
+            assert!(retry.png == expected.png, "an unchanged retry must upload the requested pixels");
+        }
+    }
+
+    #[test]
     fn a_failed_gpu_composite_reaches_the_render_caller() {
         let mesh = primitives::plane(2.0, 1);
         let mut session = Session::new_project("Test", mesh, "plane", None, 128).unwrap();

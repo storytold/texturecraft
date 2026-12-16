@@ -71,6 +71,11 @@ impl Gpu {
         self.h.renderer.fail_next_gpu_attempts(2);
     }
 
+    #[cfg(test)]
+    pub(super) fn fail_next_view_upload(&mut self) {
+        self.h.renderer.fail_next_gpu_attempts(1);
+    }
+
     pub fn adapter(&self) -> &str {
         &self.h.adapter_name
     }
@@ -81,7 +86,7 @@ impl Gpu {
     }
 
     /// Bring the GPU up to date with the session (mesh, texture sets, environment, dirty tiles).
-    fn sync(&mut self, session: &mut Session) -> Result<(), String> {
+    fn sync(&mut self, session: &mut Session, raster: Option<ViewKind>) -> Result<(), String> {
         let headless = &mut self.h;
         let mut reupload = false;
         if self.mesh_id != session.mesh_id {
@@ -150,7 +155,11 @@ impl Gpu {
                 }
             }
 
-            // The aux texture behind the mesh-map and mask views (rebuilt every render)
+            // The aux texture behind the mesh-map and mask views is only needed for drawn sets
+            if !raster.is_some_and(|kind| draws_set(session, kind, set_index)) {
+                continue;
+            }
+
             let shift = texturecraft_render::set_shift(cache.size, 0, headless.device.limits().max_texture_dimension_2d);
             let extent = texturecraft_render::aux_extent(cache.size, shift);
             let aux = match session.view {
@@ -175,7 +184,7 @@ impl Gpu {
                 _ => None,
             };
             if let Some(rgba) = aux {
-                headless.renderer.upload_aux(&headless.device, &headless.queue, set_index, extent, &rgba);
+                headless.renderer.upload_aux_checked(&headless.device, &headless.queue, set_index, extent, &rgba)?;
             }
         }
         Ok(())
@@ -192,7 +201,7 @@ impl Gpu {
         let h = &mut self.h;
         let max_side = h.device.limits().max_texture_dimension_2d;
         for (ts, set) in session.doc.project.texture_sets.iter().enumerate() {
-            if !set.visible || matches!(kind, ViewKind::Uv { ts: active, .. } if active != ts) {
+            if !draws_set(session, kind, ts) {
                 continue;
             }
 
@@ -213,7 +222,7 @@ impl Gpu {
         let mut sets_by_extent = BTreeMap::<(u32, u32), Vec<usize>>::new();
         let max_side = self.h.device.limits().max_texture_dimension_2d;
         for (index, set) in session.doc.project.texture_sets.iter().enumerate() {
-            if set.visible && !matches!(kind, ViewKind::Uv { ts, .. } if ts != index) {
+            if draws_set(session, kind, index) {
                 if self.gpu_views {
                     let image = image.ok_or("The selected view image is unavailable")?;
                     self.h.renderer.draw_aux_view(&self.h.device, &self.h.queue, index, &AuxSource::Image(image.clone()))?;
@@ -230,7 +239,7 @@ impl Gpu {
         for (extent, sets) in sets_by_extent {
             let pixels = session.image_view_rgba(extent).ok_or_else(|| format!("Could not resample the selected view image at {} x {}", extent.0, extent.1))?;
             for index in sets {
-                self.h.renderer.upload_aux(&self.h.device, &self.h.queue, index, extent, &pixels);
+                self.h.renderer.upload_aux_checked(&self.h.device, &self.h.queue, index, extent, &pixels)?;
             }
         }
         Ok(())
@@ -247,7 +256,7 @@ impl Gpu {
         camera: texturecraft_engine::geom::OrbitCamera,
         background: [[f32; 3]; 2],
     ) -> Result<(u32, u32, Vec<u8>), String> {
-        self.sync(s)?;
+        self.sync(s, Some(kind))?;
         self.upload_inspection(s, kind)?;
         if s.view == ViewMode::Image {
             self.upload_view_image(s, kind)?;
@@ -276,7 +285,7 @@ impl Gpu {
         settings: &TraceSettings,
         background: [[f32; 3]; 2],
     ) -> Result<(u32, u32, Vec<u8>), String> {
-        self.sync(s)?;
+        self.sync(s, None)?;
         let (scene, display) = trace_inputs(s, background, false);
         let h = &self.h;
         let tracer = match &mut self.tracer {
@@ -285,6 +294,10 @@ impl Gpu {
         };
         tracer.render(&h.device, &h.queue, &h.renderer, &scene, &camera, settings, &display, size, samples)
     }
+}
+
+fn draws_set(session: &Session, kind: ViewKind, index: usize) -> bool {
+    session.doc.project.texture_sets.get(index).is_some_and(|set| set.visible) && !matches!(kind, ViewKind::Uv { ts, .. } if ts != index)
 }
 
 /// The project the GPU compiles for the view: a soloed layer's isolated copy for the material,
@@ -489,7 +502,7 @@ mod tests {
         let camera = session.camera;
 
         // Shared setup, also used by the path tracer, needs no inspection textures
-        gpu.sync(&mut session).unwrap();
+        gpu.sync(&mut session, None).unwrap();
         assert_eq!(gpu.h.renderer.aux_extent(0), Some((1, 1)));
         let uv = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
         gpu.render(&mut session, uv, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
@@ -497,6 +510,14 @@ mod tests {
         assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
         session.doc.project.texture_sets[1].visible = false;
         gpu.render(&mut session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
+        assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
+
+        // A CPU mesh map needs no allocation for a hidden set or a different UV viewport
+        session.view = ViewMode::MeshMap(texturecraft_engine::core::BakedMap::AmbientOcclusion);
+        gpu.render(&mut session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
+        assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
+        session.doc.project.texture_sets[1].visible = true;
+        gpu.render(&mut session, uv, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
         assert_eq!(gpu.h.renderer.aux_extent(1), Some((1, 1)));
     }
 

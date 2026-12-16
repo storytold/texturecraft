@@ -3403,27 +3403,46 @@ impl Renderer {
 
     /// A complete inspection replaces the aux slot, including an earlier failed allocation
     pub fn upload_scaled(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, channel: Channel, divisor: f32, rgba: &[u8]) -> Result<(), String> {
-        let set = self.sets.get_mut(ts).ok_or("Missing inspection texture set")?;
+        self.upload_complete_view(device, queue, ts, Some((channel, divisor)), rgba)
+    }
+
+    /// A one-shot render needs the CPU preview installed now, even after an earlier failure
+    pub fn upload_aux_checked(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, extent: (u32, u32), rgba: &[u8]) -> Result<(), String> {
+        if self.sets.get(ts).is_none_or(|set| aux_extent(set.size, set.shift) != extent) {
+            return Err("The preview does not fit the texture set".into());
+        }
+
+        self.upload_complete_view(device, queue, ts, None, rgba)?;
+        if self.sets[ts].pending[DisplayKind::ALL.len()].is_some() {
+            return Err(format!("The preview for texture set {} is not ready", ts + 1));
+        }
+
+        Ok(())
+    }
+
+    fn upload_complete_view(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, scaled: Option<(Channel, f32)>, rgba: &[u8]) -> Result<(), String> {
+        let set = self.sets.get_mut(ts).ok_or("Missing preview texture set")?;
         let slot = DisplayKind::ALL.len();
-        let old = set.tex.get(slot).ok_or("Missing inspection texture")?;
+        let old = set.tex.get(slot).ok_or("Missing preview texture")?;
         let (width, height) = aux_extent(set.size, set.shift);
         let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
         if len != Some(rgba.len()) {
             self.invalidate_scaled(device, queue, ts);
-            return Err("The scaled channel image does not fit the texture set".into());
+            return Err("The preview image does not fit the texture set".into());
         }
 
         // Emission must be decoded before interpolation and mip generation, height uses raw codes
-        let format = match channel {
-            Channel::Emissive => wgpu::TextureFormat::Rgba8UnormSrgb,
-            Channel::Height => wgpu::TextureFormat::Rgba8Unorm,
+        let format = match scaled {
+            Some((Channel::Emissive, _)) => wgpu::TextureFormat::Rgba8UnormSrgb,
+            Some((Channel::Height, _)) | None => wgpu::TextureFormat::Rgba8Unorm,
             _ => return Err("Unsupported scaled channel".into()),
         };
-        let upload = checked(device, "scaled channel inspection", || {
+        let view = if scaled.is_some() { "scaled channel" } else { "preview" };
+        let upload = checked(device, view, || {
             let tex = if old.format == format && (old.texture.width(), old.texture.height()) == (width, height) {
                 old.clone()
             } else {
-                Tex::new(device, "tc_scaled_view", width, height, format, mip_count(width.max(height)))
+                Tex::new(device, "tc_aux_view", width, height, format, mip_count(width.max(height)))
             };
             queue.write_texture(
                 tex.texture.as_image_copy(),
@@ -3442,11 +3461,14 @@ impl Renderer {
         };
         set.pending[slot] = None;
         set.failed[slot] = false;
-        set.scaled = Some((channel, divisor));
         self.content_rev += 1;
         if !grow(set, ts, slot, upload, (device, &self.set_bgl, &self.sampler), &mut self.memory_failures) {
-            return Err(format!("Could not upload the scaled channel for texture set {}", ts + 1));
+            // Keep a failed inspection eligible for the desktop retry and invalidation paths
+            set.scaled = scaled.or(set.scaled);
+            return Err(format!("Could not upload the {view} for texture set {}", ts + 1));
         }
+
+        set.scaled = scaled;
         Ok(())
     }
 
