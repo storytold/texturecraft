@@ -108,7 +108,7 @@ pub(crate) fn draw(painter: &Painter, map: UvViewMap, set: &TextureSet, grid: Ti
             let scale = if painted { set.tile_scale(udim) } else { 1.0 };
             let corner = map.to_screen(block_x as f32 / columns, (block_y as f32 + scale) / rows);
             if view.contains(corner) {
-                number_box(painter, corner, set, udim, painted, block_on_screen, text);
+                number_box(painter, corner, set, udim, painted, block_on_screen * scale, text);
             }
         }
     }
@@ -127,7 +127,8 @@ fn number_box(painter: &Painter, corner: egui::Pos2, set: &TextureSet, udim: u32
     let color = if painted { text } else { text.gamma_multiply(EMPTY_NUMBER_STRENGTH) };
     let layout = |label| painter.layout_no_wrap(label, egui::FontId::proportional(NUMBER_TEXT_SIZE), color);
     let mut galley = layout(tile_label(set, udim));
-    // Keep numbers legible when zoomed out. The hover label still includes the full size.
+
+    // Keep numbers legible when zoomed out. The hover label still includes the full size
     if galley.size().x + 2.0 * NUMBER_PADDING.x + NUMBER_INSET > side && set.tile_resolutions.contains_key(&udim) {
         galley = layout(udim.to_string());
     }
@@ -159,11 +160,15 @@ mod tests {
     fn drawn(numbers: bool, scale: f32) -> Vec<egui::Shape> {
         let mut set = TextureSet::new("Tiles", 0, 128);
         set.uv_tiles = vec![1001, 1002, 1011];
+        drawn_set(&set, numbers, scale)
+    }
+
+    fn drawn_set(set: &TextureSet, numbers: bool, scale: f32) -> Vec<egui::Shape> {
         let grid = set.tile_grid().unwrap();
         let map = UvViewMap { rect: Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 400.0)), scale: [scale, scale], pan: [0.0, 0.0], rotation: 0.0 };
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(map.rect), ..Default::default() }, |ui| {
-            draw(ui.painter(), map, &set, grid, numbers, Color32::WHITE);
+            draw(ui.painter(), map, set, grid, numbers, Color32::WHITE);
         });
         output.textures_delta.clear();
         output.shapes.into_iter().map(|clipped| clipped.shape).collect()
@@ -198,6 +203,17 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_smaller_tile_shows_its_resolution_only_when_the_suffix_fits() {
+        let mut set = TextureSet::new("Tiles", 0, 256);
+        set.uv_tiles = vec![1001, 1002, 1011];
+        set.tile_resolutions.insert(1002, 128);
+        let labels = |scale| numbers_of(&drawn_set(&set, true, scale));
+
+        assert!(labels(0.6).iter().any(|(label, _)| label == "1002"));
+        assert!(labels(1.4).iter().any(|(label, _)| label == &tile_label(&set, 1002)));
     }
 
     #[test]

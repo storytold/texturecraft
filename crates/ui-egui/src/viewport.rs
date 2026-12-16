@@ -9,7 +9,7 @@ use serde_json::json;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::BakedMap;
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
-use texturecraft_engine::{Session, Tool, ViewMode};
+use texturecraft_engine::{Session, StackTarget, Tool, ViewMode};
 use texturecraft_render::{Frame, SetHighlight, Shade, ViewKind};
 
 use crate::TextureCraftApp;
@@ -767,7 +767,7 @@ fn quick_mask_shown(app: &TextureCraftApp) -> bool {
 /// The layer whose mask the view really displays: none while the quick mask takes over the view
 fn mask_view_layer(app: &TextureCraftApp) -> Option<texturecraft_engine::core::LayerId> {
     match app.session.view {
-        ViewMode::Mask(layer) if !quick_mask_shown(app) => Some(layer),
+        ViewMode::Mask(layer) if !quick_mask_shown(app) => Some(app.session.doc.project.mask_owner(layer)),
         _ => None,
     }
 }
@@ -781,14 +781,21 @@ fn edit_label(app: &TextureCraftApp) -> Option<String> {
     }
 
     let id = session.selected_layer()?;
-    let layer = session.doc.project.layers.get(&id)?;
+    let project = &session.doc.project;
     if session.tool.tool == Tool::GeometryMask {
+        let layer = project.layers.get(&id)?;
         return Some(trf("Geometry mask: {layer}", &[("layer", &layer.name)]));
     }
-    if !session.paints_mask() || mask_view_layer(app) == Some(id) {
+    let owner = match session.target {
+        StackTarget::Mask => project.mask_owner(id),
+        StackTarget::Effect(effect) if session.paints_mask() => project.effect(effect)?.0,
+        _ => return None,
+    };
+    if mask_view_layer(app) == Some(owner) {
         return None;
     }
 
+    let layer = project.layers.get(&owner)?;
     Some(trf("Mask: {layer}", &[("layer", &layer.name)]))
 }
 

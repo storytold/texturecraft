@@ -135,6 +135,33 @@ fn label_in(h: &Harness<'_, TextureCraftApp>, rect: egui::Rect, label: &str) -> 
 }
 
 #[test]
+fn inherited_mask_labels_name_the_source_but_geometry_stays_on_the_instance() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+    use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
+
+    let mut h = sample_app();
+    h.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Split;
+    let session = &mut h.state_mut().session;
+    let source = execute(session, "layer.add.paint", &json!({"name":"Source"})).unwrap()["layer"].clone();
+    execute(session, "mask.add.black", &json!({})).unwrap();
+    let effect = execute(session, "effect.add.paint", &json!({"target":"mask"})).unwrap()["effect"].clone();
+    let copy = execute(session, "layer.instance", &json!({"layer":source})).unwrap()["layer"].clone();
+    execute(session, "layer.rename", &json!({"layer":copy,"name":"Copy"})).unwrap();
+
+    for target in [json!("mask"), effect] {
+        execute(&mut h.state_mut().session, "layer.select", &json!({"layer":copy,"target":target})).unwrap();
+        for (tool, label) in [(Tool::Paint, "Mask: Source"), (Tool::GeometryMask, "Geometry mask: Copy")] {
+            h.state_mut().session.tool.tool = tool;
+            h.run_steps(3);
+            for view in [view_2d_id(), view_3d_id()] {
+                assert!(label_in(&h, h.ctx.read_response(view).unwrap().rect, label).is_some(), "{target}: {label}");
+            }
+        }
+    }
+}
+
+#[test]
 fn both_views_identify_the_mask_target_without_covering_the_axes() {
     use texturecraft_engine::{StackTarget, execute};
     use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
