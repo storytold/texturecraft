@@ -12,7 +12,6 @@
 //! overrides that, and Settings › Interface › System title bar brings the OS frame back on the
 //! next start. The web build has no window frame: the strip is the menu bar.
 
-use craft_ui::contract::ShowContainer as _;
 use craft_ui::runtime::windows::WindowHost;
 use craft_window::policy::{Decision, TitleBarPref};
 use craft_window::{Frame, Layout};
@@ -20,6 +19,7 @@ use egui::emath::GuiRounding as _;
 use egui::{Color32, CursorIcon, Id, LayerId, Order, PointerButton, Rect, ResizeDirection, Sense, Ui, ViewportCommand, pos2, vec2};
 
 use crate::TextureCraftApp;
+use crate::i18n::tr;
 use crate::theme::Tokens;
 
 /// Who draws the window's title bar.
@@ -38,6 +38,8 @@ pub enum TitleBar {
 const ICON: f32 = 16.0;
 /// The space between the icon and the menus.
 const PAD: f32 = 8.0;
+/// The mode name's text size, the status bar's
+const MODE_TEXT_SIZE: f32 = 11.0;
 /// Resize zone thickness along an edge, and the side of a corner zone.
 const EDGE: f32 = 5.0;
 const CORNER: f32 = 12.0;
@@ -125,48 +127,112 @@ pub fn height(ui: &Ui) -> f32 {
     (ui.text_style_height(&egui::TextStyle::Body) + 14.0).clamp(28.0, 32.0)
 }
 
-/// The strip: the app icon, then the menus. Where the system draws the frame it is the menu bar;
-/// otherwise it is the window's title bar (craft-ui's), with the caption buttons where the frame
-/// has them and resize zones along the window's edges.
+/// The strip with the app icon, the menus, the project's title and the mode's name: the menu bar under the system's frame, else the window's title bar with caption buttons and resize edges
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tk = Tokens::get(ui.ctx());
     let frame = WindowHost::of(ui.ctx()).frame();
+    let (title, path) = document_title(app);
+    let mode = crate::menus::mode_label(app);
+    let mut strip = egui::Panel::top("menu_bar").show_separator_line(false).frame(egui::Frame::NONE.fill(tk.chrome));
+
+    // Under the system's frame the strip keeps the menu bar's height
     if matches!(frame, craft_window::policy::Frame::Native) {
-        egui::Panel::top("menu_bar").exact_size(height(ui)).show_separator_line(false).frame(egui::Frame::NONE.fill(tk.chrome)).show(ui, |ui| {
-            let rect = ui.max_rect();
-            let content = Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - PAD, rect.bottom()));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                paint_icon(ui);
-                crate::menus::menu_bar(app, ui);
-            });
-        });
-        return;
+        strip = strip.exact_size(height(ui));
     }
 
-    egui::Panel::top("menu_bar").show_separator_line(false).frame(egui::Frame::NONE.fill(tk.chrome)).show(ui, |ui| {
-        let bar = craft_ui::shell::TitleBar::new()
-            .show(ui, |ui, _| {
+    strip.show(ui, |ui| {
+        let bar = craft_ui::shell::TitleBar::new().title_when_native().show_titled(
+            ui,
+            title,
+            |ui, _| {
                 paint_icon(ui);
                 crate::menus::menu_bar(app, ui);
-            })
-            .output;
+            },
+            move |ui, _| {
+                // The mode's name, centred on the strip's height
+                let text = egui::WidgetText::from(egui::RichText::new(mode.as_str()).size(MODE_TEXT_SIZE).color(tk.text_dim));
+                let width = text.clone().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+                ui.allocate_ui_with_layout(vec2(width, ui.available_height()), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // The bar lays this out twice a frame (measure, then place): a label that only hovers keeps one id
+                    ui.add(egui::Label::new(text).extend().selectable(false).sense(egui::Sense::hover()));
+                });
+            },
+        );
         if bar.close_requested {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
+
+        if bar.title_activated
+            && let Some(path) = path
+        {
+            ui.ctx().copy_text(path);
+        }
     });
-    // Windows' frame answers the resize edges itself (the runtime's hit test).
+
+    // Windows' frame answers the resize edges itself (the runtime's hit test)
     if matches!(frame, craft_window::policy::Frame::Integrated(_)) && !cfg!(windows) {
         resize_zones(ui);
     }
 }
 
-/// The app icon at the cursor, [`ICON`] points square, centred on the row and on whole pixels.
+/// The project's name ("Untitled" before its first save; the browser, with no file path, always names it) and its unsaved flag
+fn project_name(app: &TextureCraftApp) -> Option<(String, bool)> {
+    if !app.session.project_open {
+        return None;
+    }
+
+    let has_file = app.session.path.is_some() || cfg!(target_arch = "wasm32");
+    let name = if has_file { app.session.doc.project.name.clone() } else { tr("Untitled").to_owned() };
+    Some((name, app.session.modified))
+}
+
+/// The strip's title with the unsaved mark; a saved project's is a button: path tooltip, a click copies it
+fn document_title(app: &TextureCraftApp) -> (craft_ui::shell::Title, Option<String>) {
+    use craft_ui::shell::Title;
+    let Some((name, unsaved)) = project_name(app) else {
+        return (Title::new(String::new()), None);
+    };
+
+    let title = if unsaved { Title::unsaved(name) } else { Title::new(name) };
+    match app.session.path.clone() {
+        Some(path) => (title.action(path.clone()), Some(path)),
+        None => (title, None),
+    }
+}
+
+/// The system window's title: "<project> - <app>" with the strip's unsaved mark, or the app's name alone
+pub fn window_title(project: Option<(&str, bool)>, app_name: &str) -> String {
+    match project {
+        Some((name, true)) => format!("{name} * - {app_name}"),
+        Some((name, false)) => format!("{name} - {app_name}"),
+        None => app_name.to_owned(),
+    }
+}
+
+/// Gives the system window (the browser tab on the web) the project's title when it changes
+pub fn sync_window_title(app: &TextureCraftApp, ctx: &egui::Context) {
+    let project = project_name(app);
+    let title = window_title(project.as_ref().map(|(name, unsaved)| (name.as_str(), *unsaved)), crate::os_window::name());
+    let id = Id::unique("os_window_title");
+    if ctx.data(|data| data.get_temp::<String>(id)).as_deref() == Some(title.as_str()) {
+        return;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        document.set_title(&title);
+    }
+    ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+    ctx.data_mut(|data| data.insert_temp(id, title));
+}
+
+/// The app icon at the cursor, [`ICON`] points square, centred on the row and on whole pixels
 fn paint_icon(ui: &mut Ui) {
     let ppp = ui.ctx().pixels_per_point();
     let icons = if crate::os_window::stable_services_allowed() { &ICONS } else { &NIGHTLY_ICONS };
     let Some(&(px, png)) = icons.iter().find(|(px, _)| *px >= ICON * ppp - 0.5).or(icons.last()) else { return };
     let id = Id::unique(("app_icon", px as u32));
-    let texture = match ui.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
+    let texture = match ui.data(|data| data.get_temp::<Option<egui::TextureHandle>>(id)) {
         Some(t) => t,
         None => {
             // Decoded once per size; a PNG that doesn't decode leaves the space empty.
@@ -175,7 +241,7 @@ fn paint_icon(ui: &mut Ui) {
                 let rgba = img.to_rgba8();
                 ui.ctx().load_texture("app_icon", egui::ColorImage::from_rgba_unmultiplied(size, &rgba), egui::TextureOptions::LINEAR)
             });
-            ui.data_mut(|d| d.insert_temp(id, t.clone()));
+            ui.data_mut(|data| data.insert_temp(id, t.clone()));
             t
         }
     };

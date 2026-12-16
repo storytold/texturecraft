@@ -93,6 +93,7 @@ pub mod id_color_pick;
 mod import_resources;
 mod inactive_set_hint;
 mod instance_properties;
+mod keyboard_helper;
 pub mod keymap;
 pub mod layer_panel;
 pub mod layer_pick_list;
@@ -186,6 +187,7 @@ mod sample_project;
 pub mod saved_search;
 mod screen_color_pick;
 pub mod screen_pick;
+pub mod screenshot_save;
 mod section_page;
 #[cfg(not(target_arch = "wasm32"))]
 mod session_log_file;
@@ -217,6 +219,7 @@ mod soft_box;
 mod source_choice;
 mod source_slot;
 pub mod state;
+pub mod status_notice;
 mod stencil_choice;
 mod stencil_sheet;
 mod surface_paint_point;
@@ -230,9 +233,11 @@ mod tile_edits;
 mod tile_picture;
 pub mod titlebar;
 pub mod toast_action;
+mod tool_key_actions;
 pub mod toolbar;
 pub mod ui_state_store;
 pub mod unavailable;
+pub mod unsaved_details;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod updates_ui;
 mod user_activity;
@@ -837,7 +842,9 @@ impl TextureCraftApp {
                     self.session.camera = before;
                 }
 
-                self.toast(error.to_string(), true);
+                let message = error.to_string();
+                status_notice::log_failure(&mut self.session, id, &message);
+                self.toast(message, true);
                 None
             }
         }
@@ -1568,6 +1575,7 @@ impl eframe::App for TextureCraftApp {
         // Previews and thumbnails start only once the user has stopped painting, dragging and typing
         let busy = self.session.stroke_active() || self.paint_release.pending() || self.camera_glide.is_some();
         let user_active = self.activity_clock.frame(ctx, busy, &self.activity);
+        self.layer_panel.set_simplified(self.ui.prefs.simplified_thumbnails);
         self.layer_panel.set_user_active(user_active);
 
         let style = (self.ui.prefs.brightness, self.ui.prefs.accent);
@@ -1693,6 +1701,7 @@ impl eframe::App for TextureCraftApp {
             menus::forwarded_shortcuts(self, ctx, events, egui::Modifiers::NONE);
         }
         screen_pick::sync(self, ctx);
+        tool_key_actions::apply_brush_eyedropper(self, ctx);
         move_on_model::end_when_gone(self, ctx);
 
         // The Path tool's curve repaints (a preview while placed) as its points, brush or material change
@@ -1732,6 +1741,12 @@ impl eframe::App for TextureCraftApp {
         if !self.session.project_open {
             self.ui.mode = state::Mode::Painting;
         }
+
+        titlebar::sync_window_title(self, &ctx);
+
+        // Settings > General > Only display the selected material when painting: the views and the brush keep to the selected set
+        let only_selected = self.ui.prefs.only_selected_material_when_painting && self.ui.mode == state::Mode::Painting;
+        self.session.only_set_shown = only_selected.then(|| self.session.ts());
 
         let background_enabled = held_dialogs::HeldDialogs::input_layer(&ctx, &self.ui.windows).is_none();
         // Keep the dialog host interactive while background controls wait

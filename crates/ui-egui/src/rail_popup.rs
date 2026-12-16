@@ -157,11 +157,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     let tokens = Tokens::get(ctx);
     let frame = egui::Frame::popup(&ctx.global_style()).fill(tokens.panel).stroke(egui::Stroke::new(1.0, tokens.accent));
-    let (top_right, width) = placement(ctx, strip, icon);
+    let (anchor, pivot, width) = placement(ctx, strip, icon);
     let mut closed = false;
     let mut undocked = false;
     let mut dragged_from = None;
-    egui::Area::new(area_id()).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(top_right).show(ctx, |ui| {
+    egui::Area::new(area_id()).order(egui::Order::Foreground).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {
         frame.show(ui, |ui| {
             ui.set_width(width - frame.total_margin().sum().x);
             let title_top = ui.cursor().top();
@@ -195,12 +195,18 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
 }
 
-/// The popup's top right corner, beside the rail and level with its icon, and its width (egui keeps the area on screen)
-fn placement(ctx: &egui::Context, strip: Rect, icon: Rect) -> (Pos2, f32) {
-    let right = strip.left() - RAIL_GAP;
+/// The popup's corner beside the rail, level with its icon, toward the window's middle; the pivot; its width
+fn placement(ctx: &egui::Context, strip: Rect, icon: Rect) -> (Pos2, egui::Align2, f32) {
     let viewport = ctx.data(|data| data.get_temp::<Rect>(viewport_id()));
-    let width = viewport.map_or(POPUP_MIN_WIDTH, |viewport| right - (viewport.right() - VIEWPORT_OVERHANG)).max(POPUP_MIN_WIDTH);
-    (Pos2::new(right, icon.top()), width)
+    if strip.center().x < ctx.content_rect().center().x {
+        let left = strip.right() + RAIL_GAP;
+        let width = viewport.map_or(POPUP_MIN_WIDTH, |viewport| viewport.left() + VIEWPORT_OVERHANG - left).max(POPUP_MIN_WIDTH);
+        (Pos2::new(left, icon.top()), egui::Align2::LEFT_TOP, width)
+    } else {
+        let right = strip.left() - RAIL_GAP;
+        let width = viewport.map_or(POPUP_MIN_WIDTH, |viewport| right - (viewport.right() - VIEWPORT_OVERHANG)).max(POPUP_MIN_WIDTH);
+        (Pos2::new(right, icon.top()), egui::Align2::RIGHT_TOP, width)
+    }
 }
 
 /// A press outside the popup and the rail, unless in one of the popup's own dropdowns or its colour picker window

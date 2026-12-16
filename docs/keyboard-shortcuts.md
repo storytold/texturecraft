@@ -29,6 +29,9 @@ have a disabled pencil beside related actions.
 ## Default coverage
 
 Actions without a documented key start unbound. Existing user assignments still apply.
+Among them: **Screenshot of the viewport** saves the shown view as a PNG, **Open or close the path**
+closes the Path tool's curve or opens it again, and **Pick the brush colour** arms the eyedropper
+for the brush's base colour (a click on the model, or outside the app, sets it).
 The checklist uses [Adobe’s painting application shortcuts](https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/interface/settings/shortcuts).
 **Mod** means Ctrl on Windows and Linux or Command on Mac. **Alt** means Option
 on Mac. Use Fn if the keyboard sends media keys instead of function keys.
@@ -54,6 +57,7 @@ on Mac. Use Fn if the keyboard sends media keys instead of function keys.
 | Texture sets | Alt+Q | Show just the active set, then show all |
 | Export | Mod+Shift+E | Open texture export |
 | Layers | Mod+C, Mod+X, Mod+V, Delete, Mod+D, Mod+G | Copy, cut, paste, remove, duplicate, group |
+| Layers | Hold Shift+R, click the model | List the layers painting that spot and pick one |
 
 ## Pointer checks
 
@@ -62,9 +66,10 @@ on Mac. Use Fn if the keyboard sends media keys instead of function keys.
   on Windows and Linux or Command+Shift+left on Mac.
 - Pan with Mod+Alt+left. Middle drag zooms on Mac. On Windows and Linux,
   Alt+middle pans and Alt+right zooms. The wheel zooms on all platforms.
-  Shift+right rotates the environment. Mod+Alt+right picks a texture set under the
-  cursor. Ctrl+middle click sets focus distance on Windows and Linux. On Mac
-  the focus shortcut starts unassigned. Right click opens tool properties.
+  Shift+right rotates the environment. A Mod+Alt+right click picks the texture set
+  under the cursor; a Mod+Alt+right drag leaves the camera alone. Ctrl+middle
+  click sets focus distance on Windows and Linux. On Mac the focus shortcut
+  starts unassigned. Right click opens tool properties.
 - Drag Mod+right for size and hardness, Mod+left for flow and angle. V+click picks
   a clone source. With a stencil active, hold S and drag left to rotate, Shift+S to
   snap rotation or right to scale. On Windows and Linux, S+middle moves the stencil.
@@ -72,11 +77,15 @@ on Mac. Use Fn if the keyboard sends media keys instead of function keys.
   starting a brush stroke to bypass its stencil for that stroke. Projection still
   requires its source image.
 - In the layer stack, Alt+click a mask to view it and Shift+click to toggle it.
+- While Ctrl, Shift or Alt is held over the 3D or 2D view, the keyboard helper card at the
+  view's bottom left lists these pointer bindings for the held keys and the current tool
+  (Settings › General › Show keyboard helper).
 
 ## Features without a matching action
 
 - Vertex grid editing (Shift+V), a computation pause (Shift+Escape), animation
   playback (Space) and temporarily hiding excluded geometry (Alt+H) are unavailable.
+  Their rows are greyed and hold no key: Shift+Escape and Space can be given to any action.
   Transform modes and sizes apply to selected warp projections.
 - There are no particle variants of the paint, eraser or projection tools. Mod+1,
   Mod+2 and Mod+3 stay unbound.

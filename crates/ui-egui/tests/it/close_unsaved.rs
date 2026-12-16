@@ -129,3 +129,40 @@ fn the_dialog_fits_its_contents() {
     let dialog = h.ctx.memory(|m| m.area_rect(egui::Id::unique("unsaved"))).expect("the dialog is shown");
     assert!(dialog.height() < MAX_HEIGHT, "the dialog is {} px tall", dialog.height());
 }
+
+/// Show Details lists the steps since the last save, newest first, and not the ones before it
+#[test]
+fn details_list_steps_since_save() {
+    let mut h = harness(false);
+    let rename = |h: &mut Harness<'_, TextureCraftApp>, label: &str, name: &str| {
+        h.state_mut()
+            .session
+            .edit(label, |s| {
+                s.doc.project.name = name.into();
+                Ok(())
+            })
+            .unwrap();
+    };
+    rename(&mut h, "Before the save", "a");
+    h.state_mut().session.mark_saved();
+    rename(&mut h, "First change", "b");
+    rename(&mut h, "Second change", "c");
+    request_close(&mut h);
+    h.run_steps(2);
+    assert!(h.query_by_label("First change").is_none(), "the details start hidden");
+
+    // The dialog grows to its new contents a frame after they change
+    h.get_by_label("Show Details").click();
+    h.run_steps(4);
+    let first = h.get_by_label("First change").rect().top();
+    let second = h.get_by_label("Second change").rect().top();
+    assert!(second < first, "the newest step comes first");
+    assert!(h.query_by_label("Before the save").is_none(), "steps before the save are not listed");
+
+    let hide = h.get_by_label("Hide Details").rect();
+    let dialog = h.ctx.memory(|m| m.area_rect(egui::Id::unique("unsaved"))).expect("the dialog is shown");
+    assert!(dialog.contains_rect(hide), "Hide Details {hide:?} is inside the dialog {dialog:?}");
+    h.get_by_label("Hide Details").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Second change").is_none(), "Hide Details hides the list");
+}

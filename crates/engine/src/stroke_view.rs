@@ -36,8 +36,8 @@ pub(crate) fn visible_bvh(mesh: &Mesh, full_bvh: &Arc<Bvh>, hidden_materials: &B
 }
 
 impl StrokeView {
-    pub(crate) fn capture(camera: OrbitCamera, viewport: Vec2, sets: &[texturecraft_core::TextureSet]) -> Self {
-        Self::with_hidden_materials(camera, viewport, Self::hidden_materials(sets))
+    pub(crate) fn capture(camera: OrbitCamera, viewport: Vec2, sets: &[texturecraft_core::TextureSet], only: Option<usize>) -> Self {
+        Self::with_hidden_materials(camera, viewport, Self::hidden_materials(sets, only))
     }
 
     pub(crate) fn with_hidden_materials(camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> Self {
@@ -45,12 +45,13 @@ impl StrokeView {
         Self { camera, size, hidden_materials }
     }
 
-    pub(crate) fn hidden_materials(sets: &[texturecraft_core::TextureSet]) -> BTreeSet<usize> {
+    /// The mesh materials of hidden sets; with `only`, every set but that one is hidden
+    pub(crate) fn hidden_materials(sets: &[texturecraft_core::TextureSet], only: Option<usize>) -> BTreeSet<usize> {
         let mut hidden_materials = BTreeSet::new();
 
         // The viewport uses the last texture set mapped to each mesh material
-        for set in sets {
-            if set.visible {
+        for (index, set) in sets.iter().enumerate() {
+            if set.visible && only.is_none_or(|only| only == index) {
                 hidden_materials.remove(&set.material);
             } else {
                 hidden_materials.insert(set.material);

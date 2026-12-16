@@ -526,7 +526,7 @@ fn smart_material_picker(app: &mut TextureCraftApp, anchor: &Response, popup: Id
     let tabs = || smart_material_tabs(app.library.as_deref().unwrap_or_default());
     match resource_picker::show(anchor, popup, &mut app.thumbs, None, false, tabs) {
         Some(SmartMaterialChoice::BuiltIn(id)) => {
-            app.run("material.apply", json!({"material": id}));
+            crate::shelf::apply_material(app, json!({"material": id}));
         }
         Some(SmartMaterialChoice::Saved(path)) => {
             app.run("material.load", json!({"path": path.display().to_string()}));

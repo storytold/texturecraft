@@ -77,35 +77,55 @@ fn greater_and_less_select_the_next_and_previous_camera() {
     assert_eq!(angles(&h), second, "<");
 }
 
-#[test]
-fn a_key_listed_for_a_missing_function_is_reported_as_shared() {
-    let mut h = harness();
+/// Settings open on its Shortcuts page
+fn shortcuts_page(h: &mut Harness<'_, TextureCraftApp>) {
     let ctx = h.ctx.clone();
     menus::invoke(h.state_mut(), &ctx, "ui.settings");
     h.run_steps(4);
     h.get_by_role_and_label(Role::Tab, "Shortcuts").click();
     h.run_steps(4);
+}
+
+#[test]
+fn a_key_listed_for_a_missing_function_can_be_bound_and_runs_the_action() {
+    let mut h = harness();
+    shortcuts_page(&mut h);
     h.state_mut().ui.windows.settings_draft.as_mut().unwrap().keymap.insert("ui.hideUi".into(), "Space".into());
     h.run_steps(4);
-    assert!(h.query_by_label_contains("One or several errors").is_some(), "Space is Toggle animation's");
+    assert!(h.query_by_label_contains("One or several errors").is_none(), "the greyed Toggle animation row does not hold Space");
+
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert!(!h.state().ui.windows.settings, "Settings accepts the shortcut");
+    let hidden = h.state().ui.hide_ui;
+    press(&mut h, Key::Space, Modifiers::NONE);
+    assert_ne!(h.state().ui.hide_ui, hidden, "Space runs the action it was given");
+}
+
+#[test]
+fn two_working_actions_on_one_key_are_still_reported_as_shared() {
+    let mut h = harness();
+    shortcuts_page(&mut h);
+    let draft = h.state_mut().ui.windows.settings_draft.as_mut().unwrap();
+    draft.keymap.insert("ui.hideUi".into(), "Space".into());
+    draft.keymap.insert("ui.uvChecker".into(), "Space".into());
+    h.run_steps(4);
+
+    assert!(h.query_by_label_contains("One or several errors").is_some());
     assert!(h.get_by_label("OK").accesskit_node().is_disabled());
 }
 
 #[test]
-fn recording_shift_escape_warns_that_the_key_is_reserved() {
+fn recording_shift_escape_binds_it() {
     let mut h = harness();
-    let ctx = h.ctx.clone();
-    menus::invoke(h.state_mut(), &ctx, "ui.settings");
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::Tab, "Shortcuts").click();
-    h.run_steps(4);
+    shortcuts_page(&mut h);
     h.get_by_label("Edit the shortcut of Save project").click();
     h.run_steps(4);
 
     press(&mut h, Key::Escape, Modifiers::SHIFT);
 
-    assert!(h.query_by_label_contains("One or several errors").is_some(), "Shift+Escape is reserved for Pause Engine Computation");
-    assert!(h.get_by_label("OK").accesskit_node().is_disabled());
+    assert!(h.query_by_label_contains("One or several errors").is_none(), "Shift+Escape is free: Pause Engine Computation is greyed");
+    assert!(!h.get_by_label("OK").accesskit_node().is_disabled());
 }
 
 #[test]

@@ -385,7 +385,7 @@ mod web {
 
         match app.session.to_project_bytes().map_err(|e| e.to_string()).and_then(|bytes| download(&name, &bytes)) {
             Ok(()) => {
-                app.session.modified = false;
+                app.session.mark_saved();
                 app.session.log.info("Project", format!("Saved {name}"));
                 app.toast(trf("Downloaded {name}", &[("name", &name)]), false);
             }

@@ -204,6 +204,40 @@ pub(crate) fn widget_has_keyboard(ctx: &egui::Context) -> bool {
     focused_widget(ctx).is_some()
 }
 
+/// Where [`leave_other_keys`] keeps the control that asked
+const LEAVES_OTHER_KEYS: &str = "control leaving other keys";
+
+/// Marks `id`, the focused control, as keeping only [`control_keeps`] keys: every other key still runs its shortcut
+pub(crate) fn leave_other_keys(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(LEAVES_OTHER_KEYS), id));
+}
+
+/// The keys a control marked by [`leave_other_keys`] keeps: its steps, its activation, focus moves and Escape
+pub(crate) fn control_keeps(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::ArrowUp
+            | Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End
+            | Key::Space
+            | Key::Enter
+            | Key::Tab
+            | Key::Escape
+    )
+}
+
+/// Whether the control with the keyboard leaves its other keys to the shortcuts; a text field never does
+pub(crate) fn focused_leaves_other_keys(ctx: &egui::Context) -> bool {
+    let marked = ctx.data(|data| data.get_temp::<egui::Id>(egui::Id::unique(LEAVES_OTHER_KEYS)));
+    marked.is_some() && focused_widget(ctx) == marked && !ctx.text_edit_focused()
+}
+
 /// Whether Escape was pressed in this pass: from egui while one of TextureCraft's own widgets or popups has the
 /// keyboard, otherwise the window's cancel, which the runtime routes to no component. Leaves it for later readers.
 pub(crate) fn escape_pressed(ctx: &egui::Context) -> bool {

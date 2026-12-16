@@ -9,6 +9,7 @@ use texturecraft_geom::{Bvh, Mesh};
 use web_time::Instant;
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, f32p, normal_format_param, strp, u64p};
+use crate::history_names::{TEXTURE_SET_SETTINGS, edit_setting, view_of};
 use crate::session::{Document, SetCache, StackTarget, check_resolution};
 use crate::stroke_replay::ReplayScene;
 use crate::{Result, Session, cmd};
@@ -546,23 +547,45 @@ impl Session {
     }
 }
 
-fn settings(s: &mut Session, p: &Value) -> Result<Value> {
-    let ts = ts_param(s, p, "textureSet.settings")?;
-    let normal_format = normal_format_param("textureSet.settings", p)?;
-    let normal_mixing = choice_param(p, "normalMixing", "normal mixing", NormalMixing::parse, &NormalMixing::ALL.map(NormalMixing::id))?;
-    let ao_mixing = choice_param(p, "aoMixing", "ambient occlusion mixing", AoMixing::parse, &AoMixing::ALL.map(AoMixing::id))?;
-    let height_to_normal =
-        choice_param(p, "heightToNormal", "height to normal method", HeightToNormalMethod::parse, &HeightToNormalMethod::ALL.map(HeightToNormalMethod::id))?;
-    let uv_padding = choice_param(p, "uvPadding", "UV padding", UvPaddingMode::parse, &UvPaddingMode::ALL.map(UvPaddingMode::id))?;
-    s.edit("Texture set settings", |s| {
+fn settings(session: &mut Session, params: &Value) -> Result<Value> {
+    let set_index = ts_param(session, params, "textureSet.settings")?;
+    let normal_format = normal_format_param("textureSet.settings", params)?;
+    let normal_mixing = choice_param(params, "normalMixing", "normal mixing", NormalMixing::parse, &NormalMixing::ALL.map(NormalMixing::id))?;
+    let ao_mixing = choice_param(params, "aoMixing", "ambient occlusion mixing", AoMixing::parse, &AoMixing::ALL.map(AoMixing::id))?;
+    let height_to_normal = choice_param(
+        params,
+        "heightToNormal",
+        "height to normal method",
+        HeightToNormalMethod::parse,
+        &HeightToNormalMethod::ALL.map(HeightToNormalMethod::id),
+    )?;
+    let uv_padding = choice_param(params, "uvPadding", "UV padding", UvPaddingMode::parse, &UvPaddingMode::ALL.map(UvPaddingMode::id))?;
+
+    // The history's view holds only what this command changes: the whole set (bake settings and sources) would more than double a slider frame's cost
+    let settings = move |session: &mut Session| {
+        let set = session.doc.project.texture_set(set_index)?;
+        Ok(json!({
+            "normal_format": view_of(&session.doc.project.normal_format)?,
+            "set": {
+                "description": set.description,
+                "height_strength": set.height_strength,
+                "normal_mixing": view_of(&set.normal_mixing)?,
+                "ao_mixing": view_of(&set.ao_mixing)?,
+                "height_to_normal": view_of(&set.height_to_normal)?,
+                "uv_padding": view_of(&set.uv_padding)?,
+            },
+        }))
+    };
+
+    edit_setting(session, TEXTURE_SET_SETTINGS, settings, |session| {
         if let Some(format) = normal_format {
-            s.doc.project.normal_format = format;
+            session.doc.project.normal_format = format;
         }
-        let set = s.doc.project.texture_set_mut(ts)?;
-        if let Some(description) = strp(p, "description") {
+        let set = session.doc.project.texture_set_mut(set_index)?;
+        if let Some(description) = strp(params, "description") {
             set.description = description.chars().take(MAX_DESCRIPTION_CHARS).collect();
         }
-        if let Some(strength) = f32p(p, "heightStrength") {
+        if let Some(strength) = f32p(params, "heightStrength") {
             set.height_strength = strength.clamp(0.0, MAX_HEIGHT_STRENGTH);
         }
         if let Some(mixing) = normal_mixing {
@@ -579,6 +602,7 @@ fn settings(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(())
     })?;
+
     Ok(Value::Null)
 }
 

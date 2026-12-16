@@ -91,7 +91,7 @@ pub(crate) fn layers(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
         match dnd_release::<ShelfDrag>(&response).map(|drag| drag.asset.clone()) {
             Some(Asset::Material(material)) => {
-                app.run("material.apply", json!({"material": material, "index": 0}));
+                crate::shelf::apply_material(app, json!({"material": material, "index": 0}));
             }
             Some(Asset::Library(path)) => {
                 app.run("material.load", json!({"path": path, "index": 0}));
@@ -386,7 +386,9 @@ fn draw_thumbnail(ui: &Ui, app: &mut TextureCraftApp, rect: Rect, target: ThumbT
         }
     }
 
-    if let Some(texture) = app.layer_panel.texture(ui.ctx(), &app.session, target) {
+    // Simplified thumbnails draw the kind and never render the picture
+    let texture = if app.ui.prefs.simplified_thumbnails { None } else { app.layer_panel.texture(ui.ctx(), &app.session, target) };
+    if let Some(texture) = texture {
         let tint = if dim { Color32::WHITE.gamma_multiply(0.4) } else { Color32::WHITE };
         painter.image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
     } else {
@@ -761,7 +763,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     }
     match dnd_release::<ShelfDrag>(&row).map(|drag| drag.asset.clone()) {
         Some(Asset::Material(material)) => {
-            app.run("material.apply", shelf_drop_place(json!({"material": material}), layer.id, inside));
+            crate::shelf::apply_material(app, shelf_drop_place(json!({"material": material}), layer.id, inside));
         }
         Some(Asset::Library(path)) => {
             app.run("material.load", shelf_drop_place(json!({"path": path}), layer.id, inside));

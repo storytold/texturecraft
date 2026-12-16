@@ -3,10 +3,12 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::{Session, Tool};
+use texturecraft_ui_egui::file_dialogs::Answer;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
 use texturecraft_ui_egui::{TextureCraftApp, theme, toolbar};
 
 use crate::DRAG_STEP_FRAMES;
+use crate::temp_dir::TempDir;
 
 fn toolbar_harness(width: f32, tool: Tool) -> Harness<'static, TextureCraftApp> {
     let session = Session::new_project("Toolbar", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
@@ -259,4 +261,74 @@ fn compositor_status_announces_the_cpu_fallback_and_its_reason() {
 
     assert_eq!(status.accesskit_node().live(), egui::accesskit::Live::Polite);
     assert_eq!(status.accesskit_node().description().as_deref(), Some("The GPU renderer is unavailable."));
+}
+
+/// The whole app on an open sample project, with only `layout`'s views; `render` gives it a GPU
+fn app_harness(render: bool, layout: ViewLayout) -> Harness<'static, TextureCraftApp> {
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let builder = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_pixels_per_point(1.0);
+    let builder = if render { builder.wgpu() } else { builder };
+    let mut harness = builder.with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|context| {
+        let mut app = TextureCraftApp::new(context, session);
+        app.ui.layout = layout;
+        app
+    });
+    harness.run_steps(8);
+    harness
+}
+
+/// Answers every file dialog with `answer` and counts the dialogs asked
+fn answer_dialogs(harness: &mut Harness<'_, TextureCraftApp>, answer: Answer) -> std::rc::Rc<std::cell::Cell<usize>> {
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    harness.state_mut().file_dialogs.set_override(Some(Box::new(move |_| {
+        count.set(count.get() + 1);
+        answer.clone()
+    })));
+    asked
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn screenshot_button_saves_the_shown_view_as_png_and_cancel_writes_nothing() {
+    for layout in [ViewLayout::Only3D, ViewLayout::Only2D] {
+        let mut harness = app_harness(true, layout);
+        let folder = TempDir::new("screenshot-button");
+        let file = folder.join("view.png");
+        answer_dialogs(&mut harness, Answer::Paths(vec![file.clone()]));
+        // Steps alone don't paint: draw a frame so the view has a picture
+        harness.render().expect("the view draws");
+
+        harness.get_by_label("Screenshot of the viewport").click();
+        harness.run_steps(6);
+
+        let png = std::fs::read(&file).unwrap_or_else(|error| panic!("{layout:?}: no file written: {error}"));
+        let image = craft_image_codecs::decode(&png).unwrap();
+        let view = harness.state().viewport_rect;
+        assert!(image.width() > 0 && image.height() > 0, "{layout:?}");
+        if layout == ViewLayout::Only3D {
+            assert!(image.width().abs_diff(view.width().round() as u32) <= 1, "the 3D picture is the view's size");
+        }
+        assert!(harness.state().toasts.iter().any(|toast| !toast.error && toast.text.contains("view.png")), "{layout:?}: says where it went");
+
+        let cancelled = folder.join("cancelled.png");
+        let asked = answer_dialogs(&mut harness, Answer::Cancelled);
+        harness.get_by_label("Screenshot of the viewport").click();
+        harness.run_steps(6);
+        assert_eq!(asked.get(), 1, "{layout:?}: the save dialog was asked");
+        assert!(!cancelled.exists() && std::fs::read_dir(&*folder).unwrap().count() == 1, "{layout:?}: Cancel writes nothing");
+    }
+}
+
+#[test]
+fn screenshot_button_without_a_picture_says_why_and_asks_for_no_file() {
+    let mut harness = app_harness(false, ViewLayout::Only3D);
+    let asked = answer_dialogs(&mut harness, Answer::Cancelled);
+    harness.state_mut().toasts.clear();
+
+    harness.get_by_label("Screenshot of the viewport").click();
+    harness.run_steps(4);
+
+    assert_eq!(asked.get(), 0, "nothing to save, so no save dialog");
+    assert!(harness.state().toasts.iter().any(|toast| toast.error && toast.text.contains("screenshot")), "the reason is shown as a failure");
 }

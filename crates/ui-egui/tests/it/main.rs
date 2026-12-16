@@ -63,6 +63,7 @@ mod i18n_build;
 mod import_resources;
 mod inactive_set_hint;
 mod instance_properties;
+mod keyboard_helper;
 mod layer_blending_options;
 mod layer_clipboard;
 mod layer_multi_select;
@@ -156,6 +157,8 @@ mod tile_generator_panel;
 /// eframe's in-memory storage, shared by the tests that save and restore the UI state
 #[path = "../../src/ui_state_store/memory_storage.rs"]
 mod memory_storage;
+mod status_notice;
+mod window_title;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};

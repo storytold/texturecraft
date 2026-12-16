@@ -20,7 +20,7 @@ impl SaveOutput {
 
             // A stroke started after capture changes the revision only when committed
             if self.saved_revision == Some(session.save_revision) {
-                session.modified = false;
+                session.mark_saved();
             }
         }
 

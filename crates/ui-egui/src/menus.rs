@@ -7,9 +7,8 @@ use serde_json::{Value, json};
 use texturecraft_engine::Tool;
 
 use crate::TextureCraftApp;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::state::{Mode, ViewLayout};
-use crate::theme::Tokens;
 use crate::toolbar::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 
 #[cfg(any(target_os = "macos", test))]
@@ -86,6 +85,7 @@ pub const CATALOG: &[Item] = &[
     sub("Window", "Views", "Texture Set Settings", "ui.view.textureSetSettings", None),
     sub("Window", "Toolbars", "Docks", "ui.toolbar.docks", None),
     sub("Window", "Toolbars", "Tools", "ui.toolbar.tools", None),
+    sub("Window", "Toolbars", "On the Other Side", "ui.toolbar.otherSide", None),
     sep("Window"),
     sub("Window", "Save UI Layout", "Painting Mode", "ui.layout.save.painting", None),
     sub("Window", "Save UI Layout", "Rendering Mode", "ui.layout.save.rendering", None),
@@ -127,20 +127,25 @@ fn is_ui(id: &str) -> bool {
 /// Shell items that act on the open project: greyed while none is open
 fn ui_needs_project(id: &str) -> bool {
     matches!(id, "ui.export" | "ui.projectConfig" | "ui.uvChecker" | "ui.mode.bake" | "ui.mode.paint" | "ui.mode.render" | "ui.saveAsTemplate")
+        || id == crate::screenshot_save::ACTION
 }
 
 /// Menu items the reference has and TextureCraft has no function for yet: shown greyed with the
 /// hint "Not available yet", never run, and not listed as implemented
 pub const UNAVAILABLE: [&str; 4] = ["ui.saveReduced", "ui.view.pythonConsole", "ui.view.onlineAssets", "ui.toolbar.plugins"];
 
-/// The text of a menu item: the Properties view names the tool, as "Properties - Paint", while a
-/// project is open
+/// A menu item's text: with a project open, Properties names the tool and Undo/Redo their step
 fn item_label(app: &TextureCraftApp, item: &Item) -> String {
     if item.id == "ui.view.properties" && app.session.project_open {
         return format!("{} - {}", tr(item.label), tr(app.session.tool.tool.label()));
     }
 
-    tr(item.label).to_string()
+    let named = match item.id {
+        "edit.undo" => app.session.undo_label().map(|step| trf("Undo {step}", &[("step", &crate::i18n::tr_history(step))])),
+        "edit.redo" => app.session.redo_label().map(|step| trf("Redo {step}", &[("step", &crate::i18n::tr_history(step))])),
+        _ => None,
+    };
+    named.unwrap_or_else(|| tr(item.label).to_string())
 }
 
 fn submenu_enabled(app: &TextureCraftApp, name: &str) -> bool {
@@ -276,7 +281,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
             app.run("display.set", serde_json::json!({"projectionGizmos": show}));
         }
         "ui.selectAllLayers" => crate::dock::request_select_all(app, ctx),
-        // The viewport reads the resolved key for the duration of the hold.
+        // The viewport reads the resolved key for the duration of the hold
         "ui.pickLayer" | "ui.hold.stencil" | "ui.hold.clone" | "ui.hold.ignoreStencil" | "ui.hold.resume" => {}
         key if key.starts_with("ui.manipulator.") => app.ui.warp_toolbar.shortcut(key),
         "ui.toggleSymmetry" => crate::symmetry::toggle_brush(app),
@@ -308,11 +313,18 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.layout.load" => crate::windows::load_layout(app),
         "ui.toolbar.docks" => app.ui.toolbar_docks = !app.ui.toolbar_docks,
         "ui.toolbar.tools" => app.ui.toolbar_tools = !app.ui.toolbar_tools,
+        "ui.toolbar.otherSide" => app.ui.toolbars_other_side = !app.ui.toolbars_other_side,
         "ui.layout.saveAs" => app.ui.layout_dialog = Some(crate::named_layouts::LayoutDialog::Save(String::new())),
         "ui.layout.manage" => app.ui.layout_dialog = Some(crate::named_layouts::LayoutDialog::Manage { renaming: None, deleting: None }),
         "ui.uvChecker" => {
             app.run("viewport.view", json!({"mode": "uvChecker"}));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::screenshot_save::ACTION => crate::screenshot_save::save(app),
+        #[cfg(target_arch = "wasm32")]
+        crate::screenshot_save::ACTION => crate::screenshot_save::download(app, ctx),
+        crate::tool_key_actions::PATH_OPEN_CLOSE => crate::tool_key_actions::toggle_path_closed(app),
+        crate::tool_key_actions::BRUSH_EYEDROPPER => crate::tool_key_actions::toggle_brush_eyedropper(app),
         "ui.layout.split" => app.ui.layout = ViewLayout::Split,
         "ui.layout.3d" => app.ui.layout = ViewLayout::Only3D,
         "ui.layout.2d" => app.ui.layout = ViewLayout::Only2D,
@@ -345,9 +357,30 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 }
 
-/// The menus, then the mode label at the right of `ui` (the strip `titlebar::show` lays out).
+/// The menus, as wide as they were last frame, so the title strip `titlebar::show` lays out keeps the rest of the row
 pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
-    let tk = Tokens::get(ui.ctx());
+    // MenuBar fills the row, so it gets last frame's menus width and the title the rest
+    let width_id = egui::Id::unique("menu_bar_width");
+    let start = ui.cursor().left();
+    let width = ui.ctx().data(|data| data.get_temp::<f32>(width_id)).unwrap_or_else(|| {
+        ui.ctx().request_repaint();
+        ui.available_width()
+    });
+
+    // In the title bar's measuring pass the menus only take their width, so their buttons register their ids once a frame
+    if ui.is_sizing_pass() {
+        let taken = width.min(ui.available_width());
+        ui.allocate_space(egui::vec2(if taken.is_finite() { taken } else { 0.0 }, ui.spacing().interact_size.y));
+        return;
+    }
+
+    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width.min(ui.available_width()), ui.available_height()));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        menu_bar_inner(app, ui, width_id, start)
+    });
+}
+
+fn menu_bar_inner(app: &mut TextureCraftApp, ui: &mut egui::Ui, width_id: egui::Id, start: f32) {
     egui::MenuBar::new().ui(ui, |ui| {
         let ctx = ui.ctx().clone();
         let menus = TOP.as_slice();
@@ -394,15 +427,19 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 }
             });
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mode = match app.ui.mode {
-                Mode::Painting => tr("Painting"),
-                Mode::Baking => tr("Baking"),
-                Mode::Rendering => tr("Rendering"),
-            };
-            ui.label(egui::RichText::new(mode).size(11.0).color(tk.text_dim));
-        });
+        let used = ui.cursor().left() - start;
+        ui.ctx().data_mut(|data| data.insert_temp(width_id, used));
     });
+}
+
+/// The current mode's name, at the strip's end
+pub fn mode_label(app: &TextureCraftApp) -> String {
+    match app.ui.mode {
+        Mode::Painting => tr("Painting"),
+        Mode::Baking => tr("Baking"),
+        Mode::Rendering => tr("Rendering"),
+    }
+    .to_owned()
 }
 
 /// The check mark an item shows: view items, toolbars and Hide UI (None: not checkable)
@@ -413,6 +450,7 @@ pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
         "ui.hideUi" => Some(app.ui.hide_ui),
         "ui.toolbar.docks" => Some(app.ui.toolbar_docks),
         "ui.toolbar.tools" => Some(app.ui.toolbar_tools),
+        "ui.toolbar.otherSide" => Some(app.ui.toolbars_other_side),
         "camera.perspective" => Some(!app.session.camera.ortho),
         "camera.orthographic" => Some(app.session.camera.ortho),
         id => crate::docking::view_panel(id).map(|p| app.ui.dock.is_open(p)),
@@ -533,7 +571,7 @@ fn recovery_takes_escape(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
     };
 }
 
-/// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
+/// Runs the commands bound to the keys pressed this frame, with no widget but the viewport or a slider focused, outside key capture
 pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let modal = crate::held_dialogs::HeldDialogs::input_layer(ctx, &app.ui.windows);
     let settings_layer = crate::held_dialogs::HeldDialogs::layer(crate::settings_window::SETTINGS_WINDOW_ID);
@@ -546,11 +584,29 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         return;
     }
 
+    // A focused slider keeps its own keys (Ctrl or Cmd chords are not its) for when it draws, and the other keys run their shortcuts
+    let mut kept_for_control = Vec::new();
     if crate::framework::widget_has_keyboard(ctx) {
         app.bindings.focus_clicked_view(ctx);
-        return;
+        if !crate::framework::focused_leaves_other_keys(ctx) {
+            return;
+        }
+
+        ctx.input_mut(|input| {
+            let (kept, others) = std::mem::take(&mut input.events)
+                .into_iter()
+                .partition(|event| matches!(event, egui::Event::Key { key, modifiers, .. } if !modifiers.command && crate::framework::control_keeps(*key)));
+            kept_for_control = kept;
+            input.events = others;
+        });
     }
 
+    shortcuts_without(app, ctx, modal);
+    ctx.input_mut(|input| input.events.extend(kept_for_control));
+}
+
+/// [`shortcuts`] once the keys of a focused control are set aside
+fn shortcuts_without(app: &mut TextureCraftApp, ctx: &egui::Context, modal: Option<egui::LayerId>) {
     // Route unhandled window actions back through the shortcuts and Path tool
     for (key, taken) in [(Key::Escape, crate::framework::take_window_cancel(ctx)), (Key::Enter, crate::framework::take_window_submit(ctx))] {
         if taken {

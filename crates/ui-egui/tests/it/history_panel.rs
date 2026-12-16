@@ -412,3 +412,26 @@ fn the_keyboard_reaches_rows_scrolled_out_of_view() {
 
     assert!(first_row_focused(&harness));
 }
+
+#[test]
+fn the_edit_menu_names_the_step_undo_and_redo_take() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    execute(&mut session, "layer.add.fill", &json!({"color": [0.8, 0.3, 0.1]})).unwrap();
+    let step = session.undo_label().unwrap().to_owned();
+    let mut harness = history_harness(session);
+
+    let edit_menu_item = |harness: &mut Harness<'_, TextureCraftApp>, action: &str| {
+        harness.get_by_label("Edit").click();
+        harness.run_steps(3);
+        let label = harness.query_all_by_label_contains(action).filter_map(|node| node.accesskit_node().label()).find(|label| label.starts_with(action));
+        harness.key_press(Key::Escape);
+        harness.run_steps(2);
+        label
+    };
+    let undo = edit_menu_item(&mut harness, "Undo").unwrap();
+    assert!(undo.contains(&step), "{undo:?} names {step:?}");
+
+    press(&mut harness, Key::Z);
+    let redo = edit_menu_item(&mut harness, "Redo").unwrap();
+    assert!(redo.contains(&step), "{redo:?} names {step:?}");
+}

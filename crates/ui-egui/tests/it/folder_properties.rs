@@ -111,3 +111,47 @@ fn randomize_seeds_is_one_undo_step_the_contents_reset_puts_them_back_and_an_emp
     assert!(harness.query_by_label("No properties found").is_some());
     assert!(harness.query_by_role_and_label(Role::Slider, "Scale").is_none());
 }
+
+/// Clicks the slider labelled `label` at its middle, as a hand would before using the keys
+fn click_slider(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    let middle = harness.get_by_role_and_label(Role::Slider, label).rect().center();
+    harness.drag_at(middle);
+    harness.run_steps(DRAG_STEP_FRAMES);
+    harness.drop_at(middle);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn press_key(harness: &mut Harness<'_, TextureCraftApp>, key: egui::Key) {
+    harness.key_press(key);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn arrow_keys_step_a_clicked_slider_and_a_run_of_keys_is_one_undo_step() {
+    let (mut harness, folder, _) = folder_harness(true);
+    click_slider(&mut harness, "Rotation");
+    let clicked = offset(&harness, folder).rotation;
+    let steps = harness.state().session.history_labels().len();
+
+    for _ in 0..3 {
+        press_key(&mut harness, egui::Key::ArrowUp);
+    }
+    let raised = offset(&harness, folder).rotation;
+    assert!(raised > clicked, "Up raises the value: {clicked} -> {raised}");
+    press_key(&mut harness, egui::Key::ArrowDown);
+    let lowered = offset(&harness, folder).rotation;
+    assert!(lowered < raised, "Down lowers it: {raised} -> {lowered}");
+    assert_eq!(harness.state().session.history_labels().len(), steps + 1, "the run of keys is one undo step");
+}
+
+#[test]
+fn a_single_key_shortcut_still_runs_after_a_click_on_a_slider() {
+    let (mut harness, folder, _) = folder_harness(true);
+    click_slider(&mut harness, "Rotation");
+    let rotation = offset(&harness, folder).rotation;
+    let size = harness.state().session.tool.brush.size;
+
+    press_key(&mut harness, egui::Key::OpenBracket);
+    assert!(harness.state().session.tool.brush.size < size, "[ makes the brush smaller");
+    assert_eq!(offset(&harness, folder).rotation, rotation, "the slider kept its value");
+}

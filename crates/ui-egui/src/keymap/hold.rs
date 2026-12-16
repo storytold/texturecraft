@@ -15,7 +15,7 @@ impl Hold {
 
     pub(super) fn binding(self) -> Binding {
         let (id, label, default) = match self {
-            Self::PickLayer => ("ui.pickLayer", "Hold and click to pick a layer", None),
+            Self::PickLayer => ("ui.pickLayer", "Hold and click to pick a layer", Some("Shift+R")),
             Self::Stencil => ("ui.hold.stencil", "Transform stencil", Some("S")),
             Self::CloneSource => ("ui.hold.clone", "Set clone source", Some("V")),
             Self::IgnoreStencil => ("ui.hold.ignoreStencil", "Ignore stencil mask", Some("N")),

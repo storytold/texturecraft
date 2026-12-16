@@ -3,6 +3,7 @@
 use egui::{Event, Key, Modifiers, OutputCommand};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::ViewLayout;
@@ -224,4 +225,52 @@ fn the_clone_and_brush_keys_select_the_source_mode_and_honor_rebinding() {
     h.key_press(Key::F7);
     h.run_steps(2);
     assert!(h.state().session.tool.brush.size > smaller);
+}
+
+#[test]
+fn the_path_open_close_action_closes_and_reopens_the_curve() {
+    let mut h = harness();
+    h.state_mut().ui.keymap.insert("ui.path.toggleClosed".into(), "Shift+F8".into());
+    let points = json!({"uvPoints": [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8]]});
+    texturecraft_engine::execute(&mut h.state_mut().session, "tool.path", &points).unwrap();
+    h.run_steps(2);
+    let closed = |h: &Harness<'_, TextureCraftApp>| h.state().session.tool.path.closed;
+    assert!(!closed(&h));
+
+    h.event(press(Key::F8, Modifiers::SHIFT, false));
+    h.run_steps(2);
+    assert!(closed(&h), "the key closes the open curve");
+    h.event(press(Key::F8, Modifiers::SHIFT, false));
+    h.run_steps(2);
+    assert!(!closed(&h), "and opens it again");
+}
+
+#[test]
+fn the_brush_eyedropper_action_picks_the_colour_clicked_on_the_model() {
+    use texturecraft_engine::core::Channel;
+
+    let mut h = harness();
+    h.state_mut().ui.layout = ViewLayout::Only3D;
+    h.state_mut().ui.keymap.insert("ui.brush.eyedropper".into(), "Shift+F9".into());
+    let marker = [0.0, 1.0, 0.0];
+    texturecraft_engine::execute(&mut h.state_mut().session, "tool.material", &json!({"channel": Channel::BaseColor.id(), "color": marker})).unwrap();
+    h.run_steps(4);
+    let brush_color = |h: &Harness<'_, TextureCraftApp>| h.state().session.tool.values.get(&Channel::BaseColor).copied();
+
+    h.event(press(Key::F9, Modifiers::SHIFT, false));
+    h.run_steps(2);
+    assert!(h.state().picking_color.is_some(), "the key arms the eyedropper");
+
+    let center = h.state().viewport_rect.center();
+    h.hover_at(center);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: center, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+
+    assert!(h.state().picking_color.is_none(), "the click ends the pick");
+    let picked = brush_color(&h).unwrap();
+    assert_ne!(picked, marker, "the brush took the model's colour");
 }

@@ -15,7 +15,7 @@ impl Session {
     pub fn texel_under(&self, screen: Vec2, viewport: Vec2) -> Option<(usize, (u32, u32))> {
         let visible_set = |material| {
             let ts = self.texture_set_of_material(material)?;
-            self.doc.project.texture_sets.get(ts).filter(|set| set.visible).map(|_| ts)
+            self.set_shown(ts).then_some(ts)
         };
         let nearest = self.pick(screen, viewport)?;
         let (hit, ts) = match visible_set(nearest.material) {

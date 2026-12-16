@@ -6,7 +6,7 @@ use texturecraft_core::{BakeResolution, CurvatureMethod};
 use texturecraft_geom::primitives;
 use web_time::Instant;
 
-use crate::commands::{CommandSpec, always, bad, boolp, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp, u64p};
 use crate::materials::Place;
 use crate::{Result, Session, cmd};
 
@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add smart material",
             [],
             None,
-            "{material: id or label, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n} — above the selection by default; `above` (+ `inside` for a folder), `below`, `top` or `index` in the top-level stack (0 = bottom) place it",
+            "{material: id or label, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n, tiling?: number above 0 (default 1)} — above the selection by default; `above` (+ `inside` for a folder), `below`, `top` or `index` in the top-level stack (0 = bottom) place it; `tiling` multiplies the UV tiling of the fill layers it adds",
             always,
             material
         ),
@@ -88,10 +88,14 @@ fn rename(session: &mut Session, params: &Value) -> Result<Value> {
     Ok(json!({ "name": name }))
 }
 
-fn material(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = strp(p, "material").ok_or_else(|| bad("material.apply", "`material` is required"))?;
-    let l = crate::materials::apply_at(s, id, Place::from_params(p))?;
-    Ok(json!({ "layer": l.0 }))
+fn material(session: &mut Session, params: &Value) -> Result<Value> {
+    let id = strp(params, "material").ok_or_else(|| bad("material.apply", "`material` is required"))?;
+    let tiling = match params.get("tiling") {
+        None => 1.0,
+        Some(_) => f32p(params, "tiling").filter(|tiling| *tiling > 0.0).ok_or_else(|| bad("material.apply", "`tiling` is a number above 0"))?,
+    };
+    let layer = crate::materials::apply_at(session, id, Place::from_params(params), tiling)?;
+    Ok(json!({ "layer": layer.0 }))
 }
 
 /// A baked material ball with smart materials on both texture sets

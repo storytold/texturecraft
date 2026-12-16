@@ -360,6 +360,23 @@ fn ctrl_alt_left_pans_the_3d_camera_and_neither_orbits_it_nor_adjusts_the_brush(
 }
 
 #[test]
+fn ctrl_alt_right_drag_leaves_the_3d_camera_where_it_is() {
+    let (mut harness, _) = app();
+    harness.state_mut().ui.layout = ViewLayout::Only3D;
+    harness.run_steps(4);
+    let view = harness.state().viewport_rect;
+    let camera = harness.state().session.camera;
+
+    drag(&mut harness, PointerButton::Secondary, Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT, start(view), vec2(80.0, 30.0));
+    let after = harness.state().session.camera;
+    assert_eq!((after.yaw, after.pitch, after.distance, after.target), (camera.yaw, camera.pitch, camera.distance, camera.target));
+
+    // A plain right drag still turns it
+    drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, start(view), vec2(80.0, 30.0));
+    assert_ne!(harness.state().session.camera.yaw, camera.yaw);
+}
+
+#[test]
 fn f_in_baking_mode_resets_the_2d_view_that_baking_draws() {
     let (mut harness, _) = app();
     {

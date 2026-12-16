@@ -152,6 +152,11 @@ pub fn tr_history(label: &str) -> String {
 
 /// [`tr_history`] with its own lookup `translate`
 fn tr_history_with(label: &str, translate: impl Fn(&str) -> String) -> String {
+    if let Some((general, setting)) = texturecraft_engine::history_names::setting_label_parts(label) {
+        let (general, setting) = (translate(general), translate(setting));
+        return craft_i18n::fmt(&translate(texturecraft_engine::history_names::SETTING_TEMPLATE), &[("general", &general), ("setting", &setting)]);
+    }
+
     match history_template(label) {
         Some((template, name, value)) => craft_i18n::fmt(&translate(template), &[(name, value)]),
         None => translate(label),
@@ -279,6 +284,8 @@ mod tests {
         let notice = crate::toast_action::ToastAction::UpdateResources { project: 0 };
         keys.extend([notice.label(), notice.accessible_name()]);
         keys.extend(texturecraft_engine::HISTORY_TEMPLATES);
+        keys.push(texturecraft_engine::history_names::SETTING_TEMPLATE);
+        keys.extend(texturecraft_engine::history_names::setting_names());
         keys.extend(ProceduralKind::ALL.iter().map(|kind| kind.label()));
         keys.extend(GeneratorKind::ALL.iter().map(|kind| kind.label()));
         keys.extend(TileShape::ALL.iter().map(|shape| shape.label()));
@@ -430,6 +437,9 @@ mod tests",
                 "Paint on {layer}" => "Auf {layer} malen",
                 "Paint mask of {layer}" => "Maske von {layer} malen",
                 "Remove layer" => "Ebene entfernen",
+                "{general}: {setting}" => "{general} – {setting}",
+                "Fill projection" => "Füllprojektion",
+                "Rotation" => "Drehung",
                 other => other,
             }
             .to_string()
@@ -439,6 +449,7 @@ mod tests",
         assert_eq!(tr_history_with("Remove layer", translate), "Ebene entfernen");
         assert_eq!(tr_history_with("Clone on Rust", translate), "Clone on Rust");
         assert_eq!(tr_history_with("Paint on {layer}", translate), "Auf {layer} malen");
+        assert_eq!(tr_history_with("Fill projection: Rotation", translate), "Füllprojektion – Drehung");
     }
 
     const UNTRANSLATED: &[&str] = &["RGB", "RGBA"];

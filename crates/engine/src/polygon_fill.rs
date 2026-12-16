@@ -249,12 +249,12 @@ impl Session {
     /// The mesh as the 3D view shows it: hidden texture sets' triangles collapse to a point, so nothing behind them counts as hidden
     fn shown_mesh(&self) -> Cow<'_, Mesh> {
         let sets = &self.doc.project.texture_sets;
-        if sets.iter().all(|set| set.visible) {
+        if (0..sets.len()).all(|index| self.set_shown(index)) {
             return Cow::Borrowed(&self.mesh);
         }
 
         let mut mesh = (*self.mesh).clone();
-        for set in sets.iter().filter(|set| !set.visible) {
+        for set in sets.iter().enumerate().filter(|(index, _)| !self.set_shown(*index)).map(|(_, set)| set) {
             for triangle in self.mesh.triangles_of(set.material) {
                 if let Some(corners) = mesh.indices.get_mut(triangle * 3..triangle * 3 + 3) {
                     let first = corners[0];

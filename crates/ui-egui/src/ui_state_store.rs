@@ -349,6 +349,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn bars_moved_to_the_other_side_stay_there_after_a_restart() {
+        let moved = UiState { toolbars_other_side: true, ..UiState::default() };
+        assert!(restart(&moved).toolbars_other_side);
+        assert!(!restart(&UiState::default()).toolbars_other_side);
+    }
+
+    #[test]
     fn the_state_an_earlier_build_saved_loads_and_its_copy_goes_on_the_next_save() {
         let mut storage = MemoryStorage::default();
         let earlier = UiState { split_ratio: 0.3, ..UiState::default() };

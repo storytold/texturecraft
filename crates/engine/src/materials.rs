@@ -809,22 +809,27 @@ pub enum Place {
 /// Add material `id` above the selection: a single fill layer, or a folder for multi-layer
 /// materials. Returns the new top-level layer id.
 pub fn apply(s: &mut Session, id: &str) -> Result<LayerId> {
-    apply_at(s, id, Place::Selection)
+    apply_at(s, id, Place::Selection, 1.0)
 }
 
-/// [`apply`] at `place` (one undo step).
-pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
+/// [`apply`] at `place` (one undo step), its fill layers' UV tiling multiplied by `tiling` (1 keeps the material's own)
+pub fn apply_at(session: &mut Session, id: &str, place: Place, tiling: f32) -> Result<LayerId> {
     let material = find(id).ok_or_else(|| EngineError::Other(format!("unknown material `{id}`")))?;
     let label = format!("Add {}", material.label);
-    s.edit(&label, |s| {
-        let ts = s.ts();
-        let mut channels = s.doc.project.texture_set(ts)?.channel_list();
+    session.edit(&label, |session| {
+        let set_index = session.ts();
+        let mut channels = session.doc.project.texture_set(set_index)?.channel_list();
 
         // Lobe channels the material uses join the texture set (other channels it lacks are skipped)
         let missing: Vec<Channel> = Channel::LOBES.into_iter().filter(|channel| !channels.contains(channel)).collect();
-        let layers = build(&mut Builder { p: &mut s.doc.project, channels: [channels.clone(), missing.clone()].concat() }, material.id)?;
+        let mut layers = build(&mut Builder { p: &mut session.doc.project, channels: [channels.clone(), missing.clone()].concat() }, material.id)?;
+        for layer in &mut layers {
+            if let LayerKind::Fill(fill) = &mut layer.kind {
+                scale_tiling(&mut fill.projection, tiling);
+            }
+        }
         for channel in missing.into_iter().filter(|channel| layers.iter().any(|layer| layer.channels.contains_key(channel))) {
-            crate::set_cmds::add_channel(s, ts, channel)?;
+            crate::set_cmds::add_channel(session, set_index, channel)?;
             channels.push(channel);
         }
 
@@ -838,24 +843,38 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
                 fill.material = Some(material.id.to_string());
             }
 
-            crate::layer_cmds::insert_selected(s, layer)?
+            crate::layer_cmds::insert_selected(session, layer)?
         } else {
-            let folder_id = s.doc.project.alloc_id();
+            let folder_id = session.doc.project.alloc_id();
             let mut folder = Layer::new(folder_id, material.label, LayerKind::folder(), &channels);
             for blend in folder.channels.values_mut() {
                 *blend = ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 };
             }
-            let folder_id = crate::layer_cmds::insert_selected(s, folder)?;
+            let folder_id = crate::layer_cmds::insert_selected(session, folder)?;
             for layer in layers {
-                s.doc.project.insert_layer(ts, layer, Some(folder_id), true)?;
+                session.doc.project.insert_layer(set_index, layer, Some(folder_id), true)?;
             }
-            s.select_one(ts, folder_id);
+            session.select_one(set_index, folder_id);
             folder_id
         };
 
-        place.apply(s, top)?;
+        place.apply(session, top)?;
         Ok(top)
     })
+}
+
+/// Multiply a projection's UV tiling by `factor` inside the projection sliders' range; one stretched over each UV tile has none
+fn scale_tiling(projection: &mut Projection, factor: f32) {
+    let scaled = |across: f32| (across * factor).clamp(crate::layer_cmds::MIN_SCALE, crate::layer_cmds::MAX_PLACEMENT);
+    match projection {
+        Projection::Uv { scale, .. } => *scale = scale.map(scaled),
+        Projection::UvTile => {}
+        Projection::Triplanar { uv, .. }
+        | Projection::Planar { uv, .. }
+        | Projection::Spherical { uv, .. }
+        | Projection::Cylindrical { uv, .. }
+        | Projection::Warp { uv, .. } => uv.tiling = uv.tiling.map(scaled),
+    }
 }
 
 impl Place {
@@ -917,6 +936,60 @@ mod tests {
         assert!(MATERIALS.iter().filter(|m| m.smart).count() >= 15);
         assert!(find("Gold Polished").is_some());
         assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn tiling_scales_the_fills_a_material_adds() {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap();
+        let fill = |session: &mut Session, params: serde_json::Value| {
+            let id = LayerId(crate::execute(session, "material.apply", &params).unwrap()["layer"].as_u64().unwrap());
+            let LayerKind::Fill(fill) = &session.doc.project.layers[&id].kind else { panic!("a plain material is one fill layer") };
+            match &fill.projection {
+                Projection::Uv { scale, .. } => *scale,
+                Projection::Triplanar { uv, .. } => uv.tiling,
+                other => panic!("copper's projection carries a tiling: {other:?}"),
+            }
+        };
+        let plain = fill(&mut session, serde_json::json!({"material": "copper"}));
+        let scaled = fill(&mut session, serde_json::json!({"material": "copper", "tiling": 2.5}));
+        assert!(scaled[0] > plain[0] && scaled[1] > plain[1], "{scaled:?} tiles more than {plain:?}");
+
+        // An extreme factor stays inside what the projection sliders allow
+        for extreme in [1e38_f32, 1e-30] {
+            let scale = fill(&mut session, serde_json::json!({"material": "copper", "tiling": extreme}));
+            let allowed = crate::layer_cmds::MIN_SCALE..=crate::layer_cmds::MAX_PLACEMENT;
+            assert!(scale.iter().all(|across| allowed.contains(across)), "tiling {extreme} gives {scale:?}");
+        }
+
+        for wrong in [serde_json::json!(0.0), serde_json::json!(-1.0), serde_json::json!("big")] {
+            assert!(crate::execute(&mut session, "material.apply", &serde_json::json!({"material": "copper", "tiling": wrong})).is_err(), "{wrong} is refused");
+        }
+    }
+
+    #[test]
+    fn tiling_scales_every_fill_in_a_smart_materials_folder() {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap();
+        let tilings = |session: &mut Session, params: serde_json::Value| {
+            let folder = LayerId(crate::execute(session, "material.apply", &params).unwrap()["layer"].as_u64().unwrap());
+            let project = &session.doc.project;
+            let fills = project.layers[&folder].children().iter().filter_map(|child| match &project.layers[child].kind {
+                LayerKind::Fill(fill) => Some(fill.projection.clone()),
+                _ => None,
+            });
+            fills
+                .filter_map(|projection| match projection {
+                    Projection::Uv { scale, .. } => Some(scale),
+                    Projection::Triplanar { uv, .. } => Some(uv.tiling),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let plain = tilings(&mut session, serde_json::json!({"material": "steel_painted_worn"}));
+        let scaled = tilings(&mut session, serde_json::json!({"material": "steel_painted_worn", "tiling": 2.0}));
+
+        assert!(plain.len() > 1 && plain.len() == scaled.len(), "a folder of several fills: {plain:?}");
+        assert!(plain.iter().zip(&scaled).all(|(plain, scaled)| scaled[0] > plain[0] && scaled[1] > plain[1]), "{scaled:?} tiles more than {plain:?}");
     }
 
     #[test]

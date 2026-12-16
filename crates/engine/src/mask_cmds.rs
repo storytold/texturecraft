@@ -12,6 +12,7 @@ use crate::commands::{CommandSpec, always, bad, blend_param, boolp, channel_para
 use crate::distance_params::distance_from;
 use crate::effect_step::EffectStep;
 use crate::generator_input::GeneratorInput;
+use crate::history_names::{EDIT_EFFECT, NAMED, edit_setting, view_of};
 use crate::layer_cmds::{projection_from, projection_from_fields};
 use crate::mask_owner::MaskOwner;
 use crate::micro_params::{MICRO_HEIGHT_INPUT, MICRO_NORMAL_INPUT, micro_from, swapped_micro};
@@ -1169,7 +1170,11 @@ pub(crate) fn set(session: &mut Session, params: &Value) -> Result<Value> {
     };
 
     let mesh = session.mesh.clone();
-    session.edit("Edit effect", |session| {
+    let settings = move |session: &mut Session| {
+        let found = session.doc.project.effect(effect).map(|(_, found)| found).ok_or_else(|| bad(CMD, format!("no effect {}", effect.0)))?;
+        effect_view(found)
+    };
+    edit_setting(session, EDIT_EFFECT, settings, |session| {
         let edited = session.doc.project.effect_mut(effect).ok_or_else(|| bad(CMD, format!("no effect {}", effect.0)))?;
         if let Some(generator) = swapped_generator {
             // Preserve custom names when swapping generator kinds
@@ -1300,6 +1305,17 @@ pub(crate) fn set(session: &mut Session, params: &Value) -> Result<Value> {
     })?;
 
     Ok(Value::Null)
+}
+
+/// The history's view of an effect: what it stores, and a filter's sliders under their names
+fn effect_view(effect: &Effect) -> Result<Value> {
+    let named: serde_json::Map<String, Value> = match &effect.kind {
+        EffectKind::Filter(filter) => {
+            crate::filter_lib::scalar_params(filter).into_iter().map(|parameter| (parameter.1.to_string(), json!(parameter.2))).collect()
+        }
+        _ => serde_json::Map::new(),
+    };
+    Ok(json!({ "effect": view_of(effect)?, NAMED: named }))
 }
 
 /// The pattern a mask fill reads after `params`: `procedural` picks one (a pattern of the kind it already reads keeps its settings), pattern settings alone edit the current one

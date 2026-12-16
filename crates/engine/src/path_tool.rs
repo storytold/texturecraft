@@ -690,7 +690,7 @@ impl Session {
             return paint.hidden_materials;
         }
 
-        StrokeView::hidden_materials(&self.doc.project.texture_sets)
+        StrokeView::hidden_materials(&self.doc.project.texture_sets, self.only_set_shown)
     }
 
     /// Compare curve and typed paint settings through the stored camera and viewport
@@ -788,6 +788,7 @@ impl Session {
         match placed {
             Ok((at, painted)) => {
                 // Placing a path is a new action: what was undone before can't be redone over it
+                self.leave_saved_branch();
                 self.redo.clear();
                 self.tool.path.editing = Some(at);
                 self.changed_without_history(&base);
@@ -1260,7 +1261,7 @@ impl Session {
 
     /// [`Session::path_surface`] for a curve with corner points (`corners` as [`PathState::corners`])
     pub fn path_surface_with_corners(&self, points: &[Vec3], corners: &[bool], closed: bool, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
-        let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets);
+        let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets, self.only_set_shown);
         let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
         path_surface_positions(context, points, corners, closed, &hidden_materials)
     }
@@ -1268,7 +1269,7 @@ impl Session {
     /// Draw the active 3D path using the same choice of stroke or lasso as painting.
     pub fn live_path_surface(&self, path: &PathState, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
         if path.closed && path.fill {
-            let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets);
+            let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets, self.only_set_shown);
             let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
             return lasso_surface_positions(context, path, &hidden_materials);
         }

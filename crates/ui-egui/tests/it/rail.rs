@@ -439,3 +439,47 @@ fn escape_cancels_a_path_with_a_hidden_rail_popup() {
         assert!(popup_shows(&harness, "Log"), "showing the UI restores its remembered popup");
     }
 }
+
+/// The button whose label starts with `label`: a rail button's label is its tooltip, which adds the shortcut
+fn button_labelled<'h>(harness: &'h Harness<'_, TextureCraftApp>, label: &str) -> Option<egui_kittest::Node<'h>> {
+    harness
+        .get_all_by_role(Role::Button)
+        .find(|button| button.accesskit_node().label().is_some_and(|text| text == label || text.starts_with(&format!("{label} ("))))
+}
+
+#[test]
+fn a_closed_dock_panel_comes_back_from_the_rail_by_keyboard() {
+    let mut harness = app();
+    assert!(button_labelled(&harness, "Open Layers").is_none(), "an open panel needs no button");
+
+    harness.state_mut().ui.dock.close(Panel::Layers);
+    harness.run_steps(SETTLE_FRAMES);
+    let button = button_labelled(&harness, "Open Layers").expect("the closed panel's button");
+    assert!(button.rect().min.x >= RAIL_LEFT_EDGE, "the button is on the rail");
+
+    button.focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.state().ui.dock.is_open(Panel::Layers), "the panel is back in the dock");
+    assert!(button_labelled(&harness, "Open Layers").is_none(), "its button left the rail");
+}
+
+#[test]
+fn on_the_other_side_swaps_the_bars_and_the_popup_opens_toward_the_middle() {
+    let mut harness = app();
+    let ctx = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "ui.toolbar.otherSide");
+    harness.run_steps(SETTLE_FRAMES);
+
+    let middle = WINDOW_SIZE.x / 2.0;
+    let icon = button_labelled(&harness, "Display Settings").expect("the rail's Display Settings icon").rect();
+    let eraser = button_labelled(&harness, "Eraser").expect("the tool bar's Eraser").rect();
+    assert!(icon.right() < middle, "the right bar moved to the left side");
+    assert!(eraser.left() > middle, "the tool bar moved to the right side");
+
+    click_at(&mut harness, icon.center());
+    let title = harness.get_all_by_label("DISPLAY SETTINGS").map(|node| node.rect()).find(|title| title.left() > icon.right());
+    assert!(title.is_some_and(|title| title.right() < middle + WINDOW_SIZE.x / 4.0), "the popup opens right of the rail, beside it");
+}

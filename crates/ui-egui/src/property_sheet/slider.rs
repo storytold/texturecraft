@@ -236,8 +236,11 @@ impl PropertySheet<'_> {
             }
         }
 
-        // A press's first change starts an undo step, its later changes continue it
-        let edit = crate::widgets::press_edit(self.ui, response.id, moved);
+        // A press's first change starts an undo step, its later changes continue it; so does a run of keys
+        let mut edit = crate::widgets::press_edit(self.ui, response.id, moved);
+        if let Some(merge) = crate::widgets::slider_keys(self.ui, &response, value, range) {
+            edit = Some(merge);
+        }
 
         let tokens = self.tokens;
         let at = |v: f32| track.start + ((v - minimum) / span).clamp(0.0, 1.0) * length;

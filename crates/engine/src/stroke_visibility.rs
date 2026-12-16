@@ -29,7 +29,7 @@ impl Session {
         let view = if self.painting_paths {
             StrokeView::with_hidden_materials(self.camera, viewport, self.path_hidden_materials.clone())
         } else {
-            StrokeView::capture(self.camera, viewport, &self.doc.project.texture_sets)
+            StrokeView::capture(self.camera, viewport, &self.doc.project.texture_sets, self.only_set_shown)
         };
         let cached = self.stroke_visibility.as_ref().filter(|scene| scene.mesh_id == self.mesh_id);
         // The camera depth is reused on the backend that rasterized it; the BVH on any

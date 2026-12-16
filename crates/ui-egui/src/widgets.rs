@@ -1,6 +1,8 @@
 //! Compact widgets matching the app's look: labelled slim sliders, icon buttons, section
 //! headers, channel toggle chips and color swatches.
 
+use craft_behavior::intent::{Granularity, MoveMods, NavMove};
+use craft_behavior::nav::{LARGE_STEPS, STEP_SHARE, StepResult, ValueAxes, ValueSteps, step_value};
 use egui::{Color32, CornerRadius, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 
 use crate::drawn_icon::DrawnIcon;
@@ -57,6 +59,72 @@ pub(crate) fn press_edit(ui: &Ui, id: egui::Id, changed: bool) -> Option<bool> {
         };
         changed.then_some(merge)
     })
+}
+
+/// The move a key makes on a slider: Up and Right raise it, Page keys by a large step, Home and End to its ends
+fn slider_move(key: egui::Key) -> Option<NavMove> {
+    use egui::Key;
+    Some(match key {
+        Key::ArrowUp => NavMove::Up,
+        Key::ArrowDown => NavMove::Down,
+        Key::ArrowRight => NavMove::Forward,
+        Key::ArrowLeft => NavMove::Back,
+        Key::PageUp => NavMove::PageUp,
+        Key::PageDown => NavMove::PageDown,
+        Key::Home => NavMove::Start,
+        Key::End => NavMove::End,
+        _ => return None,
+    })
+}
+
+/// Keys step the focused slider by a hundredth of `range` (Shift a tenth, Alt a thousandth): `Some(merge)` when they changed `value`, merge true after a run's first key (one undo step); other keys stay shortcuts
+pub(crate) fn slider_keys(ui: &Ui, response: &Response, value: &mut f32, range: &std::ops::RangeInclusive<f32>) -> Option<bool> {
+    let run = response.id.with("key run");
+
+    // A press gives the slider the keyboard, so its keys work right after a click
+    if response.drag_started() || response.clicked() {
+        response.request_focus();
+    }
+
+    if !response.has_focus() || !response.enabled() || response.is_pointer_button_down_on() {
+        ui.data_mut(|data| data.remove_temp::<bool>(run));
+        return None;
+    }
+
+    crate::framework::leave_other_keys(ui.ctx(), response.id);
+    let arrows = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+    ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows));
+    let moves: Vec<(NavMove, MoveMods)> = ui.input_mut(|input| {
+        let mut moves = Vec::new();
+        input.events.retain(|event| match event {
+            egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.ctrl && !modifiers.mac_cmd => {
+                let Some(movement) = slider_move(*key) else { return true };
+                moves.push((movement, MoveMods::new(modifiers.shift, false, Granularity::Unit).fine(modifiers.alt)));
+                false
+            }
+            _ => true,
+        });
+        moves
+    });
+
+    let (minimum, maximum) = (f64::from(*range.start()), f64::from(*range.end()));
+    let span = maximum - minimum;
+    let mut next = f64::from(*value);
+    for (movement, mods) in moves {
+        let steps = ValueSteps::new(next, minimum, maximum, span * STEP_SHARE, span * STEP_SHARE * LARGE_STEPS);
+        if let StepResult::Set(stepped) = step_value(&steps, ValueAxes::Both, movement, mods) {
+            next = stepped;
+        }
+    }
+    let next = next as f32;
+    if !next.is_finite() || next == *value {
+        return None;
+    }
+
+    *value = next;
+    let merge = ui.data_mut(|data| data.get_temp::<bool>(run).is_some());
+    ui.data_mut(|data| data.insert_temp(run, true));
+    Some(merge)
 }
 
 /// [`slider`] for a value re-read from the document every frame: `Some(merge)` on every frame
@@ -162,6 +230,10 @@ fn slider_inner(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::Rang
 
     // Later frames of one drag share its undo step, and a drag wins over typing in the same frame
     edit = press_edit(ui, response.id, moved).or(edit);
+    if let Some(merge) = slider_keys(ui, &response, value, &(minimum..=maximum)) {
+        response.mark_changed();
+        edit = Some(merge);
+    }
 
     let fraction = if maximum > minimum { ((*value - minimum) / (maximum - minimum)).clamp(0.0, 1.0) } else { 0.0 };
     let track_ends = rect.left() + SLIDER_TRACK_INSET..=rect.right() - SLIDER_TRACK_INSET;

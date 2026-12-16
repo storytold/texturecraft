@@ -11,6 +11,7 @@ use texturecraft_core::{
 use texturecraft_geom::glam::{Quat, Vec2, Vec3};
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, f32p, layer_param, strp, u64p, vec3};
+use crate::history_names::{EDIT_DECAL, edit_setting, view_of};
 use crate::layer_cmds::{FULL_TURN_DEGREES, MAX_PROJECTION_DEPTH};
 use crate::tool_cmds::{pair, viewport_of};
 use crate::{Result, Session, StackTarget, cmd};
@@ -463,7 +464,8 @@ fn set(session: &mut Session, params: &Value) -> Result<Value> {
     let unchanged = *stored_projection(session, command, layer_id, effect)? == projection
         && image.as_ref().is_none_or(|image| placed_image(session, layer_id, effect).as_ref() == Some(image));
     if !unchanged {
-        session.edit("Edit decal", |session| store_decal(session, layer_id, effect, projection, image))?;
+        let stored = |session: &mut Session| view_of(stored_projection(session, command, layer_id, effect)?);
+        edit_setting(session, EDIT_DECAL, stored, |session| store_decal(session, layer_id, effect, projection, image))?;
     }
     Ok(json!({ "layer": layer_id.0, "decal": decal }))
 }

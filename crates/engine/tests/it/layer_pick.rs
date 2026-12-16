@@ -205,3 +205,33 @@ fn a_layer_pick_passes_through_hidden_texture_sets() {
     assert_eq!(picked, Some(far));
     assert_eq!(s.ts(), 1);
 }
+
+#[test]
+fn showing_only_one_texture_set_lets_the_pointer_pass_through_the_others() {
+    let rear = primitives::sphere(1.0, 48, 24);
+    let mut mesh = rear.clone();
+    for position in &mut mesh.positions {
+        position.z += 2.5;
+    }
+
+    mesh.append(&rear);
+    let mut s = Session::new_project("t", mesh, "builtin:sphere", None, 128).unwrap();
+    s.viewport = Vec2::splat(400.0);
+    s.camera.yaw = 0.0;
+    s.camera.pitch = 0.0;
+    let near = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap());
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+    let far = id(execute(&mut s, "layer.add.fill", &json!({"color": [0.0, 0.0, 1.0]})).unwrap());
+    s.update();
+    let middle = Vec2::from(MIDDLE);
+    assert_eq!(click(&mut s, MIDDLE), Some(near), "both sets are shown, so the near sphere owns this pixel");
+    let viewport = s.viewport;
+
+    s.only_set_shown = Some(1);
+    let set = s.texture_set_at(middle, viewport);
+    let picked = click(&mut s, MIDDLE);
+
+    assert_eq!(set, Some(1), "the brush reaches the one set shown");
+    assert_eq!(picked, Some(far));
+    assert!(s.doc.project.texture_sets.iter().all(|set| set.visible), "showing one set changes no set's own visibility");
+}

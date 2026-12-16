@@ -218,10 +218,15 @@ pub struct Prefs {
     pub background: [[f32; 3]; 2],
     /// The 3D view draws the X, Y and Z axes in its corner.
     pub show_world_axes: bool,
-    /// Settings > General > Show keyboard helper. Stored only: TextureCraft has no keyboard helper yet.
+    /// Settings > General > Show keyboard helper: while Ctrl, Shift or Alt is held over a view, a card lists what the pointer does
     pub show_keyboard_helper: bool,
-    /// Settings > General > Only display the selected material when painting. Stored only: the
-    /// views always show every texture set.
+    /// Settings > General > Viewport Scaling: Auto draws the 3D and 2D views at half resolution on a high-DPI screen
+    pub viewport_scaling_auto: bool,
+    /// Settings > General > Default UV scale for materials: a built-in material added to the stack multiplies its UV tiling by this
+    pub default_uv_scale: f32,
+    /// Settings > General > Use simplified thumbnails: the Layers panel draws each layer's kind instead of rendering its pictures
+    pub simplified_thumbnails: bool,
+    /// Settings > General > Only display the selected material when painting: in Painting mode only the selected set shows
     pub only_selected_material_when_painting: bool,
     /// Settings > Baking options > Save preprocessed scene files. Stored only: bakes keep no
     /// preprocessed scene files.
@@ -236,8 +241,10 @@ pub struct Prefs {
 
 /// The orbit speed the built-in navigation runs at.
 pub const DEFAULT_ROTATION_SPEED: f32 = 2.0;
-/// The range of the camera speed sliders.
+/// The range of the camera speed sliders
 pub const CAMERA_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.1..=10.0;
+/// The range of Settings > General > Default UV scale for materials
+pub const UV_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.01..=10.0;
 
 impl Default for Prefs {
     fn default() -> Self {
@@ -271,6 +278,9 @@ impl Default for Prefs {
             background: texturecraft_render::DEFAULT_BACKGROUND,
             show_world_axes: true,
             show_keyboard_helper: true,
+            viewport_scaling_auto: false,
+            default_uv_scale: 1.0,
+            simplified_thumbnails: false,
             only_selected_material_when_painting: false,
             save_preprocessed_scene_files: true,
             live_preview_baking: true,
@@ -642,6 +652,9 @@ pub struct UiState {
     /// Window ▸ Toolbars ▸ Tools: the tool buttons on the left
     #[serde(default = "default_true")]
     pub toolbar_tools: bool,
+    /// Window ▸ Toolbars ▸ On the Other Side: the tool bar on the right and the right bar on the left, in every mode
+    #[serde(default)]
+    pub toolbars_other_side: bool,
     /// The bake layout version the bake dock was saved with; 0 before versions existed.
     #[serde(default)]
     pub(crate) bake_layout_version: u32,
@@ -904,6 +917,7 @@ impl Default for UiState {
             dock_is_rendering: false,
             toolbar_docks: true,
             toolbar_tools: true,
+            toolbars_other_side: false,
             bake_layout_version: BAKE_LAYOUT_VERSION,
             selected_baked_map: None,
             hide_ui: false,

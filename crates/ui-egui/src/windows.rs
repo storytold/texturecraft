@@ -153,9 +153,15 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     } else {
         trf("Save the changes to {name} first?", &question_args)
     };
+    let mut details = crate::unsaved_details::is_open(ctx);
+    let steps = details.then(|| app.session.steps_since_save());
     dialog(ctx, UNSAVED_DIALOG_ID, tr("Unsaved Changes"), &mut open).show(ctx, |ui| {
         ui.label(question);
         ui.add_space(8.0);
+        if let Some(steps) = &steps {
+            crate::unsaved_details::list(ui, steps);
+            ui.add_space(8.0);
+        }
 
         // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
         ui.horizontal(|ui| {
@@ -171,11 +177,13 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
                     if ui.button(tr("Cancel")).clicked() {
                         cancel = true;
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| crate::unsaved_details::toggle(ui, &mut details));
                 });
             });
         });
     });
 
+    crate::unsaved_details::store(ctx, details, !open || cancel || save_first.is_some());
     if !open || cancel {
         app.ui.windows.unsaved = None;
         #[cfg(not(target_arch = "wasm32"))]

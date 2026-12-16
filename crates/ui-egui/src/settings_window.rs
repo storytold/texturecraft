@@ -8,7 +8,7 @@ use crate::TextureCraftApp;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::file_dialogs::{Bound, FileDialog};
 use crate::i18n::{LANGUAGES, SYSTEM_LANGUAGE, n_, tr, trf};
-use crate::state::{CAMERA_SPEED_RANGE, LibraryLocation, Prefs};
+use crate::state::{CAMERA_SPEED_RANGE, LibraryLocation, Prefs, UV_SCALE_RANGE};
 use crate::theme::{Tokens, caption};
 use crate::unavailable::NOT_AVAILABLE;
 use crate::widgets::icon_button;
@@ -373,14 +373,6 @@ fn text_check(ui: &mut Ui, text: &str, checked: &mut bool) {
     });
 }
 
-/// A disabled check box with its text.
-fn disabled_text_check(ui: &mut Ui, text: &str, mut checked: bool) {
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        not_available(ui.add_enabled(false, egui::Checkbox::new(&mut checked, tr(text))));
-    });
-}
-
 /// A slider row: `label` and the value above the track, whole steps shown without decimals.
 fn speed_slider(ui: &mut Ui, label: &str, value: &mut f32, width: f32) -> Response {
     ui.vertical(|ui| {
@@ -477,13 +469,14 @@ fn general(
         }
     });
     row(ui, tr("Only display the selected material when painting"), |ui, label| check(ui, label, &mut prefs.only_selected_material_when_painting));
-    ui.small(tr("The keyboard helper and selected-material view preferences are saved for future use."));
     row(ui, tr("Viewport Scaling"), |ui, label| {
         egui::ComboBox::from_id_salt("settings_viewport_scaling")
             .width(CONTROL_WIDTH)
-            .selected_text(tr("Auto"))
+            .selected_text(if prefs.viewport_scaling_auto { tr("Auto") } else { tr("None") })
             .show_ui(ui, |ui| {
-                ui.add(egui::Button::selectable(true, tr("Auto")));
+                ui.selectable_value(&mut prefs.viewport_scaling_auto, false, tr("None")).on_hover_text(tr("The views draw at the screen's full resolution."));
+                ui.selectable_value(&mut prefs.viewport_scaling_auto, true, tr("Auto"))
+                    .on_hover_text(tr("On a high-DPI screen the views draw at half resolution: quicker, a little softer."));
             })
             .response
             .labelled_by(label);
@@ -528,15 +521,13 @@ fn general(
 
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        ui.add_enabled_ui(false, |ui| {
-            let mut uv_scale = 1.0;
-            ui.vertical(|ui| {
-                ui.set_width(PAGE_WIDTH - 24.0);
-                not_available(crate::widgets::slider(ui, tr("Default UV scale for materials"), &mut uv_scale, 0.0..=10.0, 0));
-            });
+        ui.vertical(|ui| {
+            ui.set_width(PAGE_WIDTH - 24.0);
+            crate::widgets::slider(ui, tr("Default UV scale for materials"), &mut prefs.default_uv_scale, UV_SCALE_RANGE, 2)
+                .on_hover_text(tr("A material added to the layer stack starts with its tiling multiplied by this."));
         });
     });
-    disabled_text_check(ui, n_("Use simplified thumbnails (improves performance)"), true);
+    text_check(ui, n_("Use simplified thumbnails (improves performance)"), &mut prefs.simplified_thumbnails);
 
     section(ui, n_("CAMERA OPTIONS"));
     let speed_width = CONTROL_WIDTH + 12.0;
@@ -664,22 +655,10 @@ fn general(
             prefs.cache_budget_mib = (mib > 0).then_some(mib);
         }
     });
-    row(ui, tr("Material preview shader"), |ui, _| {
-        let text = format!("{}\n{}", tr("Select a preview shader"), tr("(default)"));
-        not_available(ui.add_enabled(false, egui::Button::new(text).min_size(vec2(CONTROL_WIDTH, 40.0))));
-    });
 
+    // The browser keeps no files, so it has no FILES section
+    #[cfg(not(target_arch = "wasm32"))]
     section(ui, n_("FILES"));
-    row(ui, tr("Cache directory"), |ui, label| {
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut path = std::env::temp_dir().display().to_string();
-        #[cfg(target_arch = "wasm32")]
-        let mut path = String::new();
-        ui.add_enabled_ui(false, |ui| {
-            not_available(ui.add(egui::TextEdit::singleline(&mut path).desired_width(CONTROL_WIDTH - 24.0))).labelled_by(label);
-            not_available(ui.add(egui::Button::new("R").frame(false)));
-        });
-    });
     #[cfg(not(target_arch = "wasm32"))]
     row(ui, tr("Data folder"), |ui, label| {
         // The launcher fixes the Nightly data folder before the app starts
@@ -698,9 +677,6 @@ fn general(
             *pick = Some(SettingsFolder::DataFolder);
         }
     });
-
-    section(ui, n_("SPARSE VIRTUAL TEXTURE"));
-    disabled_text_check(ui, n_("Hardware support acceleration"), true);
 
     section(ui, n_("RESOURCES"));
     #[cfg(not(target_arch = "wasm32"))]

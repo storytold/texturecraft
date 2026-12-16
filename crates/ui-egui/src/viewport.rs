@@ -163,7 +163,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     match layout {
         ViewLayout::Only3D => view_3d(app, ui, full, &mut sync),
         ViewLayout::Only2D => {
-            sync.uv_size = Some(frame_size_in_pixels(ui, full));
+            sync.uv_size = Some(frame_size_in_pixels(ui, full, app.ui.prefs.viewport_scaling_auto));
             view_2d(app, ui, full, &mut sync);
         }
         ViewLayout::Split => {
@@ -176,7 +176,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
             let (rect_3d, rect_2d) = if app.ui.swap_views { (right, left) } else { (left, right) };
 
             // Each view draws only on its side, so overlays such as the texture set name stay out of a narrow neighbour
-            sync.uv_size = Some(frame_size_in_pixels(ui, rect_2d));
+            sync.uv_size = Some(frame_size_in_pixels(ui, rect_2d, app.ui.prefs.viewport_scaling_auto));
             let clip = ui.clip_rect();
             ui.set_clip_rect(rect_3d.intersect(clip));
             view_3d(app, ui, rect_3d, &mut sync);
@@ -605,11 +605,20 @@ pub(crate) fn visible_uv_bounds(frame_size: [u32; 2], atlas: (u32, u32), zoom: f
     corners.into_iter().fold([corners[0]; 2], |[lo, hi], uv| [lo.min(uv), hi.max(uv)])
 }
 
-/// A view's render size in pixels, rounded as egui rounds the rect it draws the frame into, so the frame is never stretched
-fn frame_size_in_pixels(ui: &Ui, rect: Rect) -> [u32; 2] {
-    let pixels_per_point = ui.ctx().pixels_per_point();
-    let pixels = |from: f32, to: f32| ((to * pixels_per_point).round() - (from * pixels_per_point).round()).max(1.0) as u32;
-    [pixels(rect.left(), rect.right()), pixels(rect.top(), rect.bottom())]
+/// A view's render size in pixels, rounded as egui rounds the frame's rect so a full-resolution frame is never stretched; Auto scaling halves it on a high-DPI screen
+fn frame_size_in_pixels(ui: &Ui, rect: Rect, scaling_auto: bool) -> [u32; 2] {
+    scaled_frame_size(rect, ui.ctx().pixels_per_point(), scaling_auto)
+}
+
+/// Screen pixels per point from which Settings > General > Viewport Scaling's Auto draws the views at half resolution
+const AUTO_SCALING_MIN_PIXELS_PER_POINT: f32 = 2.0;
+
+/// The pixel size a view of `rect` renders at: the screen's pixels, or half of them on a high-DPI screen with `scaling_auto`
+fn scaled_frame_size(rect: Rect, pixels_per_point: f32, scaling_auto: bool) -> [u32; 2] {
+    let pixels = |from: f32, to: f32| (to * pixels_per_point).round() - (from * pixels_per_point).round();
+    let scale = if scaling_auto && pixels_per_point >= AUTO_SCALING_MIN_PIXELS_PER_POINT { 0.5 } else { 1.0 };
+    let scaled = |pixels: f32| (pixels * scale).round().max(1.0) as u32;
+    [scaled(pixels(rect.left(), rect.right())), scaled(pixels(rect.top(), rect.bottom()))]
 }
 
 #[cfg(test)]
@@ -963,7 +972,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         } else {
             orbit(app, delta);
         }
-    } else if response.dragged_by(PointerButton::Secondary) {
+    } else if response.dragged_by(PointerButton::Secondary) && !texture_set {
+        // The texture set chord's click picks a set; its drag leaves the camera alone
         app.camera_glide = None;
         if zoom && !mac {
             app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT);
@@ -1295,11 +1305,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         .map(|(_, texture_set)| set_highlight(ui, texture_set));
     let frame = Frame {
         view_id: crate::viewport::VIEW_3D,
-        size: frame_size_in_pixels(ui, rect),
+        size: frame_size_in_pixels(ui, rect, app.ui.prefs.viewport_scaling_auto),
         kind: ViewKind::Scene,
         camera: app.session.camera,
         shade: Shade { highlight: drop_highlight(app, ui, &response), set_hover, ..shade_for_view(app, None) },
-        visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
+        visible: (0..app.session.set_count()).map(|index| app.session.set_shown(index)).collect(),
         overlay: crate::symmetry::scene_overlay(app, ui, rect),
     };
     add_callback(app, ui, rect, frame, sync);
@@ -1385,6 +1395,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     if app.ui.prefs.show_world_axes {
         axis_gizmo(ui, rect, app, None);
     }
+    crate::keyboard_helper::show(app, ui, rect, crate::nav_view::NavView::Scene);
 
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Scene);
 }
@@ -2074,7 +2085,7 @@ fn finish_unavailable_tool_gestures(app: &mut TextureCraftApp, pending_2d_endpoi
 }
 
 /// Tools that paint with the brush (and show its cursor).
-fn brush_tool(t: Tool) -> bool {
+pub(crate) fn brush_tool(t: Tool) -> bool {
     matches!(t, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone | Tool::Path)
 }
 
@@ -2597,11 +2608,11 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     let frame = Frame {
         view_id: VIEW_2D,
-        size: frame_size_in_pixels(ui, rect),
+        size: frame_size_in_pixels(ui, rect, app.ui.prefs.viewport_scaling_auto),
         kind: ViewKind::Uv { ts: texture_set_index, zoom: app.ui.uv_zoom, pan: app.ui.uv_pan, rotation: app.ui.uv_rotation },
         camera: app.session.camera,
         shade: shade(app),
-        visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
+        visible: (0..app.session.set_count()).map(|index| app.session.set_shown(index)).collect(),
         overlay: Vec::new(),
     };
     add_callback(app, ui, rect, frame, sync);
@@ -2708,6 +2719,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     view_header(app, ui, rect, "v2d");
     mask_view_badge(app, ui, rect);
     axis_gizmo(ui, rect, app, Some(app.ui.uv_rotation));
+    crate::keyboard_helper::show(app, ui, rect, crate::nav_view::NavView::Uv);
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Uv);
     if let Some(label) = hover_label(&app.session, app.ui.uv_tile_info, view_map, response.hover_pos()) {
         let label_position = rect.left_bottom() + vec2(SET_NAME_INSET.x, -SET_NAME_INSET.y);
@@ -2919,6 +2931,25 @@ fn turn_environment(session: &mut Session, degrees: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_viewport_scaling_halves_the_view_only_on_a_high_dpi_screen() {
+        let rect = Rect::from_min_size(pos2(10.3, 20.7), vec2(801.0, 455.0));
+        let area = |[width, height]: [u32; 2]| width * height;
+        for pixels_per_point in [1.0, 1.5] {
+            assert_eq!(
+                scaled_frame_size(rect, pixels_per_point, true),
+                scaled_frame_size(rect, pixels_per_point, false),
+                "at {pixels_per_point}x Auto keeps every pixel"
+            );
+        }
+
+        let full = scaled_frame_size(rect, 2.0, false);
+        let auto = scaled_frame_size(rect, 2.0, true);
+
+        assert!(area(auto) * 3 < area(full) && area(auto) * 5 > area(full), "{auto:?} is about a quarter of {full:?}");
+        assert!(full[0] > scaled_frame_size(rect, 1.0, false)[0], "None follows the screen's pixels");
+    }
 
     #[test]
     fn the_layer_pick_label_stays_inside_the_view_at_its_edges() {

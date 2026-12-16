@@ -54,6 +54,8 @@ pub struct LayerPanel {
     /// Root passes when the pointer was over Layers and when Select All was pressed, in either order
     pub(crate) hovered_pass: Option<u64>,
     pub(crate) select_all_pass: Option<u64>,
+    /// Settings > General > Use simplified thumbnails: the rows ask for no pictures
+    simplified: bool,
 }
 
 /// How soon to look again for pictures still rendering (milliseconds)
@@ -69,9 +71,23 @@ impl LayerPanel {
         self.service.set_user_active(active);
     }
 
+    /// Turned on, simplified thumbnails free the pictures already made, their textures and the document snapshot behind them
+    pub(crate) fn set_simplified(&mut self, simplified: bool) {
+        if simplified && !self.simplified {
+            self.textures.clear();
+            self.service = ThumbService::new();
+            self.count_textures();
+        }
+
+        self.simplified = simplified;
+    }
+
     /// Start drawing the panel for this frame.
     pub(crate) fn begin(&mut self, session: &Session, now: f64) {
-        self.begin_pictures(session, now);
+        // Simplified rows ask for no pictures, so only a picture outside the panel snapshots the document
+        if !self.simplified {
+            self.begin_pictures(session, now);
+        }
 
         // A newly selected layer scrolls into view once
         let selected = session.selected_layer();

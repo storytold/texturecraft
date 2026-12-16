@@ -610,6 +610,12 @@ pub struct Session {
     pub(crate) redo: Vec<(String, Document)>,
     /// New undo steps so far: it moves even when a full history keeps its length
     steps_added: u64,
+    /// Steps the step limit dropped from the front of `undo`
+    pub(crate) history_base: u64,
+    /// The history's position at the last save, counting the steps the limit dropped
+    pub(crate) saved_at: u64,
+    /// Steps undone past the last save that a new step replaced, oldest first
+    pub(crate) saved_lost: Vec<String>,
     /// Set by [`crate::execute`] from a command's `merge` param: its edits continue the previous
     /// undo step with the same label (a slider drag is one step however many values it applies).
     pub(crate) merge_edits: bool,
@@ -631,6 +637,8 @@ pub struct Session {
     pub view_image: Option<String>,
     /// The layer shown alone in the viewport (not saved, not in the history; see [`crate::solo`]).
     pub solo: Option<crate::Solo>,
+    /// The one texture set the views show and the brush reaches, whatever the others' visibility (not saved, not in the history); `None` shows each set as its own visibility says
+    pub only_set_shown: Option<usize>,
     /// The live bake preview while the app bakes (see [`crate::bake_preview`]).
     pub bake_preview: Option<crate::bake_preview::BakePreview>,
     /// The latest bake, map by map (the Baking Log)
@@ -740,6 +748,9 @@ impl Session {
             undo: VecDeque::new(),
             redo: Vec::new(),
             steps_added: 0,
+            history_base: 0,
+            saved_at: 0,
+            saved_lost: Vec::new(),
             merge_edits: false,
             tool: ToolState::default(),
             active_set: 0,
@@ -767,6 +778,7 @@ impl Session {
             resource_checks: std::collections::HashMap::new(),
             quick_mask: Default::default(),
             painting_paths: false,
+            only_set_shown: None,
             path_hidden_materials: BTreeSet::new(),
             path_cache: None,
             path_tiles: Default::default(),
@@ -928,6 +940,11 @@ impl Session {
         &self.doc.project
     }
 
+    /// Whether the views show texture set `index` and the brush reaches it: its own visibility, unless [`Session::only_set_shown`] names another set
+    pub fn set_shown(&self, index: usize) -> bool {
+        self.doc.project.texture_sets.get(index).is_some_and(|set| set.visible) && self.only_set_shown.is_none_or(|only| only == index)
+    }
+
     pub fn set_count(&self) -> usize {
         self.doc.project.texture_sets.len()
     }
@@ -955,6 +972,11 @@ impl Session {
 
     /// A conditional edit shares the usual rollback and history snapshot with layer reorders.
     pub(crate) fn edit_if_changed<T>(&mut self, label: &str, merge: bool, change: impl FnOnce(&mut Session) -> Result<(T, bool)>) -> Result<T> {
+        self.edit_named(merge, |s| change(s).map(|(value, changed)| (value, changed.then(|| label.to_owned()))))
+    }
+
+    /// An edit that names its undo step once made: `change` gives the label, or `None` when it changed nothing (no step)
+    pub(crate) fn edit_named<T>(&mut self, merge: bool, change: impl FnOnce(&mut Session) -> Result<(T, Option<String>)>) -> Result<T> {
         // A box fill under way becomes its own step first, so this edit isn't written over or folded into it
         self.end_polygon_fill_box();
 
@@ -969,17 +991,19 @@ impl Session {
                 std::panic::resume_unwind(panic);
             }
         };
-        let result = result.and_then(|(value, changed)| {
-            if changed && let Some(id) = self.doc.project.instance_cycle() {
+        let result = result.and_then(|(value, label)| {
+            if label.is_some()
+                && let Some(id) = self.doc.project.instance_cycle()
+            {
                 return Err(EngineError::Other(format!("instance layer {} would draw itself", id.0)));
             }
 
-            Ok((value, changed))
+            Ok((value, label))
         });
         match result {
-            Ok((value, changed)) => {
-                if changed {
-                    self.try_record(label, before, merge)?;
+            Ok((value, label)) => {
+                if let Some(label) = label {
+                    self.try_record(&label, before, merge)?;
                 }
 
                 Ok(value)
@@ -998,6 +1022,11 @@ impl Session {
         let discarded = std::mem::replace(&mut self.doc, before);
         self.path_cache = None;
         self.invalidate_changed(&discarded);
+    }
+
+    /// The label of the newest undo step
+    pub(crate) fn last_step_label(&self) -> Option<&str> {
+        self.undo.back().map(|(label, _)| label.as_str())
     }
 
     pub(crate) fn push_history(&mut self, label: &str, before: Document) {
@@ -1055,18 +1084,22 @@ impl Session {
         }
 
         self.mark_modified();
-        if !(merge && self.undo.back().is_some_and(|(l, _)| l == label)) {
+        // A save between two parts of a drag splits it, so undo goes back to the saved document
+        if !(merge && !self.at_saved_point() && self.undo.back().is_some_and(|(l, _)| l == label)) {
             self.add_step(label.to_string(), before);
         }
 
+        self.leave_saved_branch();
         self.redo.clear();
     }
 
     /// Append an undo step, dropping the oldest ones from a full history
     pub(crate) fn add_step(&mut self, label: String, before: Document) {
+        self.leave_saved_branch();
         self.undo.push_back((label, before));
         let over = crate::history_limit::excess_steps(self.undo.len());
         self.undo.drain(..over);
+        self.history_base += over as u64;
 
         // A repaint of paths runs strokes on a temporary history, none of which is a step
         if !self.painting_paths {

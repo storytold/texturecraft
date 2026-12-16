@@ -11,6 +11,7 @@ use texturecraft_paint::alphas::{self, LibraryAlpha};
 use crate::commands::{
     CommandSpec, always, bad, blend_param, boolp, channel_param, color_param, content_param, f32p, has_layer, layer_param, normal_format_param, strp, u64p,
 };
+use crate::history_names::{FILL_PROJECTION, LAYER_BLENDING, edit_setting, view_of};
 use crate::layer_selection::{batch_param, ids_json};
 use crate::{EngineError, Result, Session, cmd, session::StackTarget};
 
@@ -507,73 +508,84 @@ fn move_layer(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-fn blend(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = content_param(s, "layer.blend", p)?;
-    let all = strp(p, "channel") == Some("all");
-    let ch = if all { None } else { channel_param("layer.blend", p, "channel")? };
-    let mode = blend_param("layer.blend", p, "mode")?;
-    let opacity = f32p(p, "opacity").map(|o| o.clamp(0.0, 1.0));
-    let enabled = boolp(p, "enabled");
-    let ts_channels = channels_of(s);
-    s.edit("Layer blending", |s| {
-        let l = s.doc.project.layer_mut(id)?;
-        let targets: Vec<Channel> = match ch {
-            Some(c) => vec![c],
-            None => ts_channels.clone(),
+fn blend(session: &mut Session, params: &Value) -> Result<Value> {
+    let id = content_param(session, "layer.blend", params)?;
+    let all = strp(params, "channel") == Some("all");
+    let channel = if all { None } else { channel_param("layer.blend", params, "channel")? };
+    let mode = blend_param("layer.blend", params, "mode")?;
+    let opacity = f32p(params, "opacity").map(|opacity| opacity.clamp(0.0, 1.0));
+    let enabled = boolp(params, "enabled");
+    let set_channels = channels_of(session);
+    edit_setting(session, LAYER_BLENDING, channel_blends(id), |session| {
+        let layer = session.doc.project.layer_mut(id)?;
+        let targets: Vec<Channel> = match channel {
+            Some(channel) => vec![channel],
+            None => set_channels.clone(),
         };
-        for c in targets {
+        for target in targets {
             match enabled {
                 Some(false) => {
-                    l.channels.remove(&c);
+                    layer.channels.remove(&target);
                     continue;
                 }
                 Some(true) => {
-                    let mode = if l.is_group() { BlendMode::Passthrough } else { BlendMode::Normal };
-                    l.channels.entry(c).or_insert(ChannelBlend { mode, opacity: 1.0 });
+                    let default_mode = if layer.is_group() { BlendMode::Passthrough } else { BlendMode::Normal };
+                    layer.channels.entry(target).or_insert(ChannelBlend { mode: default_mode, opacity: 1.0 });
                 }
                 None => {}
             }
-            if let Some(b) = l.channels.get_mut(&c) {
-                if let Some(m) = mode {
-                    b.mode = m;
-                }
-                if let Some(o) = opacity {
-                    b.opacity = o;
-                }
+
+            if let Some(blend) = layer.channels.get_mut(&target) {
+                set_blend(blend, mode, opacity);
             }
         }
+
         Ok(())
     })?;
+
     Ok(Value::Null)
 }
 
 /// `layer.blending.set`: each listed channel gets its own mode and opacity in one undo step. Channels the layer
 /// has disabled stay disabled, and channels not listed stay as they are.
-fn blending_set(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = content_param(s, "layer.blending.set", p)?;
-    let listed = p.get("channels").and_then(Value::as_object).ok_or_else(|| bad("layer.blending.set", "`channels` is required"))?;
+fn blending_set(session: &mut Session, params: &Value) -> Result<Value> {
+    let id = content_param(session, "layer.blending.set", params)?;
+    let listed = params.get("channels").and_then(Value::as_object).ok_or_else(|| bad("layer.blending.set", "`channels` is required"))?;
     let mut edits: Vec<(Channel, Option<BlendMode>, Option<f32>)> = Vec::new();
     for (key, value) in listed {
         let channel = Channel::parse(key).ok_or_else(|| bad("layer.blending.set", format!("unknown channel `{key}`")))?;
         let mode = blend_param("layer.blending.set", value, "mode")?;
-        let opacity = f32p(value, "opacity").map(|o| o.clamp(0.0, 1.0));
+        let opacity = f32p(value, "opacity").map(|opacity| opacity.clamp(0.0, 1.0));
         edits.push((channel, mode, opacity));
     }
-    s.edit("Layer blending", |s| {
-        let l = s.doc.project.layer_mut(id)?;
+
+    edit_setting(session, LAYER_BLENDING, channel_blends(id), |session| {
+        let layer = session.doc.project.layer_mut(id)?;
         for (channel, mode, opacity) in edits {
-            if let Some(b) = l.channels.get_mut(&channel) {
-                if let Some(m) = mode {
-                    b.mode = m;
-                }
-                if let Some(o) = opacity {
-                    b.opacity = o;
-                }
+            if let Some(blend) = layer.channels.get_mut(&channel) {
+                set_blend(blend, mode, opacity);
             }
         }
+
         Ok(())
     })?;
+
     Ok(Value::Null)
+}
+
+/// Give `blend` the mode and opacity that are set, keeping the others
+fn set_blend(blend: &mut ChannelBlend, mode: Option<BlendMode>, opacity: Option<f32>) {
+    if let Some(mode) = mode {
+        blend.mode = mode;
+    }
+    if let Some(opacity) = opacity {
+        blend.opacity = opacity;
+    }
+}
+
+/// The history's view of a layer's blending: its channels' modes and opacities
+fn channel_blends(id: LayerId) -> impl FnMut(&mut Session) -> Result<Value> {
+    move |s| view_of(&s.doc.project.layer(id)?.channels)
 }
 
 pub(crate) fn fill_target(s: &Session, p: &Value, cmd: &str) -> Result<FillTarget> {
@@ -1274,15 +1286,21 @@ fn fill_copy_channel(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Null)
 }
 
-fn fill_projection(s: &mut Session, p: &Value) -> Result<Value> {
-    let target = fill_target(s, p, "layer.fill.projection")?;
-    let mesh = s.mesh.clone();
-    s.edit("Fill projection", |s| {
-        let (projection, sampling) = placement_mut(s, target)?;
-        *projection = projection_from(p, "layer.fill.projection", Some(projection), || crate::warp_cmds::fitted_frame(&mesh))?;
-        *sampling = sampling_from(p, "layer.fill.projection", *sampling)?;
+fn fill_projection(session: &mut Session, params: &Value) -> Result<Value> {
+    let target = fill_target(session, params, "layer.fill.projection")?;
+    let mesh = session.mesh.clone();
+    let placement = |session: &mut Session| {
+        let (projection, sampling) = placement_mut(session, target)?;
+        Ok(json!({ "projection": view_of(projection)?, "sampling": view_of(sampling)? }))
+    };
+
+    edit_setting(session, FILL_PROJECTION, placement, |session| {
+        let (projection, sampling) = placement_mut(session, target)?;
+        *projection = projection_from(params, "layer.fill.projection", Some(projection), || crate::warp_cmds::fitted_frame(&mesh))?;
+        *sampling = sampling_from(params, "layer.fill.projection", *sampling)?;
         Ok(())
     })?;
+
     Ok(Value::Null)
 }
 

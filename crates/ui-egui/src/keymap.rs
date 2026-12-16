@@ -44,11 +44,7 @@ pub struct Binding {
     pub default: Option<&'static str>,
 }
 
-/// Rows the reference lists whose function TextureCraft does not have yet, as (listed before the
-/// row of this id, action, shortcut). Settings > Shortcuts shows them disabled.
-///
-/// They are not in [`bindings`], so no key runs them, but another item given their key is reported
-/// as sharing it.
+/// Greyed rows for functions TextureCraft lacks, as (shown before this id's row, row): no key runs or is held by them
 pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 2] = [
     ("file.reimportMesh", Binding { id: "ui.pauseEngine", group: "Commands", label: "Pause Engine Computation", default: Some("Shift+Esc") }),
     ("viewport.frame", Binding { id: "ui.toggleAnimation", group: "Viewport", label: "Toggle animation", default: Some("Space") }),
@@ -139,6 +135,9 @@ const LISTED_SHORTCUTS: &[ShortcutListEntry] = &[
     ShortcutListEntry::new("ui.resetPanelLayout", "Reset panel layout", None),
     ShortcutListEntry::new("ui.navButtons", "Navigation buttons", None),
     ShortcutListEntry::new("ui.uvChecker", "UV checker", None),
+    ShortcutListEntry::new(crate::screenshot_save::ACTION, "Screenshot of the viewport", None),
+    ShortcutListEntry::new(crate::tool_key_actions::PATH_OPEN_CLOSE, "Open or close the path", None),
+    ShortcutListEntry::new(crate::tool_key_actions::BRUSH_EYEDROPPER, "Pick the brush colour", None),
 ];
 
 /// The menu a command without a menu entry is listed under, from its id.
@@ -307,7 +306,10 @@ fn yields_to_saved(id: &str) -> bool {
         || id.starts_with("ui.hold.")
         || id.starts_with("viewport.quickMask.")
         || id.starts_with("tool.clone.")
-        || matches!(id, "ui.soloTextureSet" | "ui.toggleSymmetry" | "ui.toggleLazy" | "ui.brush.smaller" | "ui.brush.larger" | "file.close" | "ui.quit")
+        || matches!(
+            id,
+            "ui.pickLayer" | "ui.soloTextureSet" | "ui.toggleSymmetry" | "ui.toggleLazy" | "ui.brush.smaller" | "ui.brush.larger" | "file.close" | "ui.quit"
+        )
 }
 
 /// The catalog for craft-keymap in `bindings()` order. The first listed command wins a shared shortcut.
@@ -365,6 +367,20 @@ fn resolved(keymap: &Keymap, platform: Platform) -> craft_keymap::Keymap {
     let commands = catalog(&overrides, platform);
 
     craft_keymap::Keymap::new(commands, Scopes::new(), platform).with_overrides(overrides).with_delete_keys(craft_keymap::DeleteKeys::Apart)
+}
+
+/// Whether a gesture with `mods` uses every modifier in `held`
+fn uses_held(held: Mods, mods: Mods) -> bool {
+    (!held.cmd || mods.cmd) && (!held.ctrl || mods.ctrl) && (!held.alt || mods.alt) && (!held.shift || mods.shift)
+}
+
+/// A brush gesture the keyboard helper lists beside the mouse bindings
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrushExtra {
+    /// The wheel with Ctrl (Cmd on macOS) or Shift sizes the brush
+    Wheel,
+    /// Shift with the size drag changes size and hardness in fine steps
+    FineSize,
 }
 
 /// The resolved keymap and the dispatcher that runs it against each frame's keys.
@@ -438,6 +454,50 @@ impl Bindings {
             return active == action;
         }
         self.mouse[action as usize].iter().any(|button| button.key.is_none() && button.mods == mods && button.button == action.spec(platform).2)
+    }
+
+    /// The pointer gestures that use every held modifier and no other key, each with its chord as shown, in [`Mouse::ALL`] order (the keyboard helper)
+    pub(crate) fn gestures_with(&self, held: egui::Modifiers) -> Vec<(Mouse, String)> {
+        let platform = self.map.platform();
+        let held = Mods::from_egui(&held, platform);
+        if held.is_none() {
+            return Vec::new();
+        }
+
+        Mouse::ALL
+            .into_iter()
+            .filter(|action| !matches!(action, Mouse::Tool | Mouse::Context) && !action.stencil())
+            .flat_map(|action| {
+                self.mouse[action as usize]
+                    .iter()
+                    .filter(|button| button.key.is_none() && uses_held(held, button.mods))
+                    .map(move |button| (action, button.text(Some(platform))))
+            })
+            .collect()
+    }
+
+    /// The brush gestures outside the mouse bindings that use every held modifier, each with its chord as shown (the keyboard helper)
+    pub(crate) fn brush_extras_with(&self, held: egui::Modifiers) -> Vec<(BrushExtra, String)> {
+        let platform = self.map.platform();
+        let held = Mods::from_egui(&held, platform);
+        if held.is_none() {
+            return Vec::new();
+        }
+
+        let wheel = |mods: Mods| [mods.spoken(platform), vec![tr("Wheel")]].concat().join(" + ");
+        let mut extras: Vec<_> =
+            [Mods::CMD, Mods::SHIFT].into_iter().filter(|mods| uses_held(held, *mods)).map(|mods| (BrushExtra::Wheel, wheel(mods))).collect();
+
+        // Shift on the size drag gives fine steps
+        extras.extend(
+            self.mouse[Mouse::Size as usize]
+                .iter()
+                .filter(|button| button.key.is_none() && !button.mods.shift)
+                .map(|button| button::Button { mods: Mods { shift: true, ..button.mods }, ..*button })
+                .filter(|button| uses_held(held, button.mods))
+                .map(|button| (BrushExtra::FineSize, button.text(Some(platform)))),
+        );
+        extras
     }
 
     /// A drag keeps its delivered button across a tool-to-camera handoff. When a popup
@@ -562,18 +622,9 @@ impl Bindings {
         self.conflicts().get(binding.id).copied()
     }
 
-    fn find_conflict(&self, b: &Binding) -> Option<&'static Binding> {
-        let clash = self.map.conflicts_with(&CommandRef::new(b.id)).into_iter().find(|c| c.kind == ConflictKind::Clash);
-        if let Some(clash) = clash {
-            return bindings().iter().find(|x| x.id == clash.b.0.id);
-        }
-
-        // Keep the existing reserved shortcuts for paused computation and animation
-        let keys = self.map.bindings(&CommandRef::new(b.id));
-        NOT_AVAILABLE_ACTIONS
-            .iter()
-            .map(|(_, row)| row)
-            .find(|row| row.default.and_then(parse).is_some_and(|reserved| keys.iter().any(|key| key.trigger.chord == reserved)))
+    fn find_conflict(&self, binding: &Binding) -> Option<&'static Binding> {
+        let clash = self.map.conflicts_with(&CommandRef::new(binding.id)).into_iter().find(|conflict| conflict.kind == ConflictKind::Clash);
+        clash.and_then(|clash| bindings().iter().find(|other| other.id == clash.b.0.id))
     }
 }
 
@@ -1203,6 +1254,7 @@ mod tests {
             "ui.hold.clone",
             "ui.hold.ignoreStencil",
             "ui.hold.resume",
+            "ui.pickLayer",
             "tool.clone.relative",
             "tool.clone.absolute",
         ];
@@ -1247,6 +1299,16 @@ mod tests {
         input.modifiers = modifiers;
         input.events = events;
         bindings.dispatch(&mut input)
+    }
+
+    #[test]
+    fn shift_r_held_picks_a_layer_by_default_and_r_alone_does_not() {
+        let keys = bindings_for(&Keymap::new());
+        let mut input = egui::InputState::default();
+        input.keys_down.insert(Key::R);
+        assert!(!keys.holding(Hold::PickLayer, &input), "R scales with the transform handles");
+        input.modifiers = Modifiers::SHIFT;
+        assert!(keys.holding(Hold::PickLayer, &input));
     }
 
     #[test]

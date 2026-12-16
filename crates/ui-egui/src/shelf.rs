@@ -14,6 +14,7 @@ use crate::i18n::{tr, trf};
 use crate::shelf_entry::ShelfEntry;
 use crate::shelf_preview::ShelfPreview;
 use crate::shelf_view::ShelfView;
+use crate::state::UV_SCALE_RANGE;
 use crate::theme::Tokens;
 use crate::thumbs::Thumbs;
 use crate::widgets::dnd_release;
@@ -151,7 +152,7 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
 fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset) {
     match asset {
         Asset::Material(id) => {
-            app.run("material.apply", json!({"material": id, "top": true}));
+            apply_material(app, json!({"material": id, "top": true}));
         }
         Asset::Library(path) => {
             app.run("material.load", json!({"path": path, "top": true}));
@@ -184,6 +185,17 @@ pub enum DropZone {
     View2d,
     /// The 3D view: alphas, materials (on the texture set they drop on) and textures (decals where they drop, on that set)
     View3d,
+}
+
+/// Add a built-in material to the stack with `params` (`material` and where it goes), its tiling scaled by Settings > General > Default UV scale for materials
+pub fn apply_material(app: &mut TextureCraftApp, mut params: serde_json::Value) {
+    let scale = app.ui.prefs.default_uv_scale;
+
+    // 1 keeps the material's own tiling and the command as it always was
+    if scale.is_finite() && scale != 1.0 {
+        params["tiling"] = json!(scale.clamp(*UV_SCALE_RANGE.start(), *UV_SCALE_RANGE.end()));
+    }
+    app.run("material.apply", params);
 }
 
 /// The texture set under the pointer while a shelf material or image is dragged over the 3D view `response`: the set a drop there goes to

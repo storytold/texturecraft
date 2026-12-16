@@ -90,6 +90,8 @@ fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
 
     // Only the layout works without a project: the others act on it
     let project_open = app.session.project_open;
+    #[cfg(target_arch = "wasm32")]
+    crate::screenshot_save::show_download_error(app, ui.ctx());
 
     // Right-to-left: the UV checker is added first and sits rightmost
     ui.add_enabled_ui(project_open, |ui| {
@@ -98,8 +100,9 @@ fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             let mode = if checker { "material" } else { "uvChecker" };
             app.run("viewport.view", json!({"mode": mode}));
         }
-        if icon_button(ui, ic::CAMERA, tr("Screenshot of the viewport"), false, button_size).clicked() {
-            app.toast(tr("Use the control channel or `texturecraft-cli render` for screenshots"), false);
+        let screenshot = crate::screenshot_save::ACTION;
+        if icon_button(ui, ic::CAMERA, &app.bindings.tip(tr("Screenshot of the viewport"), screenshot), false, button_size).clicked() {
+            crate::menus::invoke(app, ui.ctx(), screenshot);
         }
     });
     ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_WIDTH));
@@ -464,10 +467,13 @@ const SHELF_PADDING: egui::Margin = egui::Margin::symmetric(3, 6);
 
 pub fn tool_shelf(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let tokens = Tokens::get(ui.ctx());
-    egui::Panel::left("tool_shelf").resizable(false).exact_size(SHELF_WIDTH).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
+    // Window ▸ Toolbars ▸ On the Other Side swaps the tool bar and the right bar; each side has its own panel id, so egui keeps no stale width
+    let other_side = app.ui.toolbars_other_side;
+    let panel = if other_side { egui::Panel::right("tool_shelf_other_side") } else { egui::Panel::left("tool_shelf") };
+    panel.resizable(false).exact_size(SHELF_WIDTH).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
         // The tools start level with the panels' contents, below their tab strips
         let top = GUTTER + crate::docking::TAB_HEIGHT as i8;
-        card(ui, &tokens, egui::Margin { left: GUTTER, right: 0, top, bottom: GUTTER }, SHELF_PADDING, |ui| {
+        card(ui, &tokens, outer_margin(!other_side, top), SHELF_PADDING, |ui| {
             ui.spacing_mut().item_spacing.y = SHELF_BUTTON_SPACING;
 
             // Rendering has nothing to paint, so its shelf keeps only the buttons below the tools
@@ -556,15 +562,31 @@ const RAIL_ICON_GAP: f32 = 4.0;
 /// Padding inside the rail's card around its icons, as the tool shelf's
 const RAIL_CARD_PADDING: egui::Margin = SHELF_PADDING;
 
+/// The dock panels the rail offers to reopen once they are closed, with their Window ▸ Views ids
+const CLOSED_PANELS: [(crate::docking::Panel, &str, &str); 4] = [
+    (crate::docking::Panel::Assets, ic::SQUARES_FOUR, "ui.view.assets"),
+    (crate::docking::Panel::TextureSetList, ic::LIST_BULLETS, "ui.view.textureSetList"),
+    (crate::docking::Panel::Layers, ic::STACK_SIMPLE, "ui.view.layers"),
+    (crate::docking::Panel::Properties, ic::SLIDERS, "ui.view.properties"),
+];
+
+/// A bar's card margin: the gutter on the window-edge side and none toward the dock
+fn outer_margin(at_left_edge: bool, top: i8) -> egui::Margin {
+    if at_left_edge { egui::Margin { left: GUTTER, right: 0, top, bottom: GUTTER } } else { egui::Margin { left: 0, right: GUTTER, top, bottom: GUTTER } }
+}
+
 /// The icon rail: the rail panels that are not in the dock (Export first), each opening its popup
 pub fn rail(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let tokens = Tokens::get(ui.ctx());
-    egui::Panel::right("rail").resizable(false).exact_size(RAIL_WIDTH).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
-        card(ui, &tokens, egui::Margin { left: 0, right: GUTTER, top: GUTTER, bottom: GUTTER }, RAIL_CARD_PADDING, |ui| {
+    let other_side = app.ui.toolbars_other_side;
+    let panel = if other_side { egui::Panel::left("rail_other_side") } else { egui::Panel::right("rail") };
+    panel.resizable(false).exact_size(RAIL_WIDTH).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
+        card(ui, &tokens, outer_margin(other_side, GUTTER), RAIL_CARD_PADDING, |ui| {
             ui.spacing_mut().item_spacing.y = RAIL_ICON_GAP;
             crate::rail_popup::begin_rail(ui.ctx(), ui.max_rect());
 
             // A panel in the dock, docked or floating, leaves the rail until it is closed there
+            let mut drawn = false;
             for (panel, icon, id) in crate::rail_popup::RAIL_PANELS {
                 if app.ui.dock.is_open(panel) {
                     continue;
@@ -574,6 +596,19 @@ pub fn rail(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 crate::rail_popup::remember_icon(ui.ctx(), panel, response.rect);
                 if response.clicked() {
                     crate::rail_popup::toggle(app, panel);
+                }
+                drawn = true;
+            }
+
+            // The dock's own panels, once closed, come back from here instead of only from Window ▸ Views
+            let closed: Vec<_> = CLOSED_PANELS.into_iter().filter(|(panel, _, _)| panel.available_in(app.ui.mode) && !app.ui.dock.is_open(*panel)).collect();
+            if drawn && !closed.is_empty() {
+                ui.separator();
+            }
+            for (panel, icon, id) in closed {
+                let name = crate::i18n::trf("Open {panel}", &[("panel", &tr(panel.name()))]);
+                if icon_button(ui, icon, &app.bindings.tip(&name, id), false, RAIL_ICON_SIZE).clicked() {
+                    app.ui.dock.focus(panel);
                 }
             }
         });
@@ -602,6 +637,7 @@ pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                     });
                     ui.separator();
                 }
+                crate::status_notice::show(app, ui);
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(progress) = app.save_progress() {
                     ui.add(
@@ -639,7 +675,8 @@ pub fn status_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                 } else if app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()) {
                     ui.add(egui::Spinner::new().size(10.0));
                     ui.label(RichText::new(tr("GPU compositing")).size(11.0));
-                } else if let Some(msg) = app.session.log.last() {
+                } else if let Some(msg) = app.session.log.last().filter(|msg| msg.level == texturecraft_engine::LogLevel::Info) {
+                    // A warning or error is already the kept notice
                     ui.label(RichText::new(&msg.message).size(11.0).color(tk.text_dim));
                 }
 

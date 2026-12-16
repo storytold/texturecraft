@@ -398,6 +398,24 @@ fn mat_finish(id: &str) -> Option<Fill> {
     Some(fill)
 }
 
+/// Every filter slider's label, worked out once
+pub fn scalar_param_labels() -> impl Iterator<Item = &'static str> {
+    static LABELS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        let mut labels: Vec<&'static str> = FILTERS
+            .iter()
+            .filter_map(|def| match build(def.id, &Value::Null) {
+                Ok(EffectKind::Filter(filter)) => Some(filter),
+                _ => None,
+            })
+            .flat_map(|filter| scalar_params(&filter).into_iter().map(|parameter| parameter.1))
+            .collect();
+        labels.sort_unstable();
+        labels.dedup();
+        labels
+    });
+    LABELS.iter().copied()
+}
+
 /// Scalar parameters of a filter for editors: (param key, label, value, min, max); colors (color balance, gradient map) and the HSL hue have their own editors
 pub fn scalar_params(filter: &Filter) -> Vec<(&'static str, &'static str, f32, f32, f32)> {
     match filter {
