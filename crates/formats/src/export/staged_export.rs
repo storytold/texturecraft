@@ -49,8 +49,8 @@ impl StagedExport {
 
     /// Stage a user's chosen file name in this directory, with no folder components.
     pub fn stage_file(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
-        let invalid_windows_name = cfg!(windows)
-            && (name.contains(['<', '>', ':', '"', '|', '?', '*']) || name.ends_with(['.', ' ']) || is_windows_device_name(name));
+        let invalid_windows_name =
+            cfg!(windows) && (name.contains(['<', '>', ':', '"', '|', '?', '*']) || name.ends_with(['.', ' ']) || is_windows_device_name(name));
         if invalid_windows_name
             || name.chars().any(|c| c.is_control() || is_direction_control(c))
             || Path::new(name).file_name().and_then(|name| name.to_str()) != Some(name)

@@ -118,8 +118,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let (directory, output) = export_destination(path, stem, extension);
     let id = layer_param(s, "mask.export", p)?;
     let (staged, files) = s.with_mask_bitmaps(id, true, |bitmaps| {
-        let mut staged =
-            StagedExport::existing(&directory).map_err(|error| bad("mask.export", format!("cannot open {}: {error}", directory.display())))?;
+        let mut staged = StagedExport::existing(&directory).map_err(|error| bad("mask.export", format!("cannot open {}: {error}", directory.display())))?;
         let mut files = Vec::with_capacity(bitmaps.size_hint().0);
         for bitmap in bitmaps {
             let bitmap = bitmap?;
