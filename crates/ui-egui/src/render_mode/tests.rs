@@ -103,6 +103,54 @@ fn leaving_a_failed_first_render_clears_its_error() {
     assert!(app.render.cpu_error.is_none(), "a new render of the same scene must be able to retry");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn replacing_a_paused_project_starts_a_fresh_render_in_the_same_mode() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.hide_ui = true;
+    app.ui.render.cpu = true;
+    app.ui.render.max_samples = 1;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
+    let draw = |app: &mut crate::TextureCraftApp| {
+        context
+            .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui))
+            .drop_without_applying_deltas();
+    };
+    let inspect = |app: &mut crate::TextureCraftApp| {
+        crate::control::handle(app, &context, "ui.inspect", &serde_json::Value::Null)["result"]["renderStatus"].clone()
+    };
+
+    draw(&mut app);
+    let previous_job = app.render.job.as_ref().unwrap().latest.clone();
+    super::set_paused(&mut app, &context, true);
+    let image = egui::ColorImage::filled([1, 1], egui::Color32::BLUE);
+    let previous_texture = context.load_texture("old project", image, egui::TextureOptions::LINEAR);
+    app.render.texture = Some(previous_texture.clone());
+    app.render.shown_output = Some(super::output(&app));
+    app.render.shown = Some((1, 1, vec![0, 0, 255, 255]));
+    app.render.samples = 1;
+    app.render.elapsed = 1.25;
+    assert_eq!(inspect(&mut app), serde_json::json!({"paused": true, "samples": 1, "elapsedSeconds": 1.25}));
+
+    let previous_project = app.session.project_id;
+    app.session = session();
+    assert!(app.session.project_open && app.session.project_id != previous_project);
+    assert_eq!(inspect(&mut app), serde_json::json!({"paused": false, "samples": 0, "elapsedSeconds": 0.0}));
+
+    draw(&mut app);
+    assert_eq!(app.ui.mode, crate::state::Mode::Rendering);
+    assert!(!app.render.is_paused(), "pausing the previous project must not pause the new project's render");
+    assert!(!std::sync::Arc::ptr_eq(&previous_job, &app.render.job.as_ref().unwrap().latest));
+    assert_ne!(app.render.texture.as_ref().map(egui::TextureHandle::id), Some(previous_texture.id()));
+    assert!(app.render.shown.as_ref().is_none_or(|(width, _, _)| *width > 1), "the old frame cannot be saved from the replacement project");
+}
+
 #[test]
 fn saving_a_cpu_frame_twice_preserves_its_pixels() {
     let pixels = vec![10, 20, 30, 255, 40, 50, 60, 255];
@@ -134,11 +182,11 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(48.0, 32.0));
     let frame = |app: &mut crate::TextureCraftApp| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let effects = super::display(app).effects;
+        let effects = super::output(app);
         loop {
             context.run_ui(Default::default(), |ui| super::show_cpu(app, ui, rect)).drop_without_applying_deltas();
             assert!(app.render.cpu_error.is_none(), "{:?}", app.render.cpu_error);
-            if app.render.samples == 2 && app.render.shown_effects == Some(effects) {
+            if app.render.samples == 2 && app.render.shown_output == Some(effects) {
                 break;
             }
 
@@ -151,9 +199,9 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     let elapsed = app.render.elapsed;
     let baseline = app.render.shown.as_ref().unwrap().2.clone();
     let inject_failure = |effects| {
-        *job.lock().unwrap() = Some(Err(super::FrameError::resolving(effects, "injected resolve allocation failure".into())));
+        *job.lock().unwrap() = Some(Err((effects, "injected resolve allocation failure".into())));
     };
-    let disabled = super::display(&app).effects;
+    let disabled = super::output(&app);
 
     inject_failure(disabled);
     context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
@@ -178,7 +226,7 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     let png = app.render.encode_shown_png().unwrap();
     assert_eq!(craft_image_codecs::decode(&png).unwrap().to_rgba8(), app.render.shown.as_ref().unwrap().2);
 
-    let failed = super::display(&app).effects;
+    let failed = super::output(&app);
     inject_failure(failed);
     context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
     assert!(app.render.effect_error(failed).is_some());
@@ -187,7 +235,7 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"postEffects": false})).unwrap();
     frame(&mut app);
     assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
-    let current = super::display(&app).effects;
+    let current = super::output(&app);
     assert!(app.render.effect_error(current).is_none());
     assert!(app.render.effect_error(failed).is_some(), "a round trip to failed settings can reveal the failure even if native requests coalesce");
     assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "changing effects recovers without tracing again");
@@ -197,6 +245,97 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     assert!(app.render.effect_error(current).is_none(), "a late failure cannot invalidate the frame for new settings");
     assert!(app.render.effect_error(failed).is_some(), "a late failure remains associated with the settings that produced it");
     assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
+}
+
+#[test]
+fn render_limits_stop_at_the_first_target_after_the_sample_floor() {
+    let budget = super::Budget { samples: 256, seconds: 10.0 };
+    assert_eq!(budget.remaining(1, 10.0), 3, "a timed render must still build a minimally sampled picture");
+    assert_eq!(budget.remaining(4, 9.999), 252);
+    assert_eq!(budget.remaining(4, 10.0), 0, "the clock stops the render below its sample target");
+    assert_eq!(budget.remaining(256, 0.0), 0, "samples can finish the render before the clock");
+
+    let tiny = super::Budget { samples: 1, ..budget };
+    assert_eq!(tiny.remaining(1, 10.0), 0, "the floor respects a smaller sample target");
+    let unlimited = super::Budget { seconds: 0.0, ..budget };
+    assert_eq!(unlimited.remaining(4, 3600.0), 252);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cpu_render_resumes_and_only_restarts_for_traced_changes() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
+    let mut timed_work = super::work(&app, (16, 16)).unwrap();
+    let mut timed_request = super::request(&app);
+    timed_request.budget = super::Budget { samples: 128, seconds: 10.0 };
+    let tick = Cell::new(0.0);
+    let clock = || {
+        let now = tick.get();
+        tick.set(now + 3000.0);
+        now
+    };
+    for samples in 1..=4 {
+        let timed_frame = timed_work.advance(timed_request, clock).unwrap().ok().unwrap();
+        assert_eq!(timed_frame.samples, samples);
+    }
+    assert!(timed_work.advance(timed_request, clock).is_none(), "the CPU stops after the floor when its timing expires");
+
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(48.0, 48.0));
+    let draw = |app: &mut crate::TextureCraftApp| {
+        context.run_ui(Default::default(), |ui| super::show_cpu(app, ui, rect)).drop_without_applying_deltas();
+    };
+    let finished = |app: &mut crate::TextureCraftApp, samples| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            draw(app);
+            if app.render.samples == samples && app.render.shown_output == Some(super::output(app)) {
+                break;
+            }
+
+            assert!(app.render.cpu_error.is_none() && Instant::now() < deadline, "CPU render does not reach the requested output");
+            std::thread::yield_now();
+        }
+    };
+    app.ui.render.max_samples = 2;
+    finished(&mut app, 2);
+    let original = app.render.job.as_ref().unwrap().latest.clone();
+    let before = app.render.shown.clone();
+
+    super::set_paused(&mut app, &context, true);
+    app.ui.render.max_samples = 3;
+    app.ui.render.denoise = false;
+    draw(&mut app);
+    assert_eq!(app.render.shown, before);
+    assert_eq!(app.render.samples, 2);
+    assert!(app.render.job.as_ref().unwrap().requested.lock().unwrap().paused);
+
+    super::set_paused(&mut app, &context, false);
+    finished(&mut app, 3);
+    assert!(Arc::ptr_eq(&original, &app.render.job.as_ref().unwrap().latest));
+    let elapsed = app.render.elapsed;
+    app.ui.render.denoise = true;
+    finished(&mut app, 3);
+    assert_eq!(app.render.elapsed, elapsed, "resolving Denoise does not sample again");
+    assert!(Arc::ptr_eq(&original, &app.render.job.as_ref().unwrap().latest));
+
+    super::set_paused(&mut app, &context, true);
+    app.ui.render.bounces += 1;
+    draw(&mut app);
+    assert_eq!(app.render.samples, 3);
+    assert!(Arc::ptr_eq(&original, &app.render.job.as_ref().unwrap().latest));
+
+    super::set_paused(&mut app, &context, false);
+    draw(&mut app);
+    assert!(!Arc::ptr_eq(&original, &app.render.job.as_ref().unwrap().latest), "the changed scene starts a fresh job on resume");
 }
 
 /// A cached environment identifies its source without retaining deleted pixels.
@@ -302,9 +441,18 @@ fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn submit_gpu_frame(render: &eframe::egui_wgpu::RenderState, context: &egui::Context, output: egui::FullOutput) {
+    let screen = super::ScreenDescriptor { size_in_pixels: [128, 96], pixels_per_point: output.pixels_per_point };
+    let jobs = context.tessellate(output.shapes, output.pixels_per_point);
+    let mut encoder = render.device.create_command_encoder(&Default::default());
+    let commands = render.renderer.write().update_buffers(&render.device, &render.queue, &mut encoder, &jobs, &screen);
+    render.queue.submit(commands.into_iter().chain([encoder.finish()]));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn report_gpu_error(app: &crate::TextureCraftApp, error: &str) {
-    let effects = super::display(app).effects;
-    app.render.gpu.as_ref().unwrap().status.lock().unwrap().error = Some((effects, error.into()));
+    let output = super::output(app);
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().error = Some((output, error.into()));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -340,14 +488,7 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
     let render = app.render_state.clone().unwrap();
-    let draw = |app: &mut crate::TextureCraftApp, time| {
-        let output = draw_gpu(app, &context, time);
-        let screen = super::ScreenDescriptor { size_in_pixels: [128, 96], pixels_per_point: output.pixels_per_point };
-        let jobs = context.tessellate(output.shapes, output.pixels_per_point);
-        let mut encoder = render.device.create_command_encoder(&Default::default());
-        let commands = render.renderer.write().update_buffers(&render.device, &render.queue, &mut encoder, &jobs, &screen);
-        render.queue.submit(commands.into_iter().chain([encoder.finish()]));
-    };
+    let draw = |app, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     let trace_work = || {
         let renderer = render.renderer.read();
         let trace = renderer.callback_resources.get::<super::TraceState>().unwrap();
@@ -379,6 +520,79 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
     readback.map();
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
     assert_eq!(readback.take().flatten().unwrap().2, shown);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    let render = app.render_state.clone().unwrap();
+    let draw = |app, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
+    let traced = || {
+        let renderer = render.renderer.read();
+        let trace = renderer.callback_resources.get::<super::TraceState>().unwrap();
+        (trace.resets, trace.sampling_passes, trace.resolved.unwrap())
+    };
+
+    app.ui.render.max_samples = 1;
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    draw(&mut app, 0.3);
+    let (resets, passes, (samples, _)) = traced();
+    assert_eq!(samples, 1);
+
+    app.ui.render.max_samples = 2;
+    draw(&mut app, 0.31);
+    let (raised_resets, raised_passes, (samples, _)) = traced();
+    assert_eq!((raised_resets, raised_passes, samples), (resets, passes + 1, 2));
+
+    app.ui.render.denoise = false;
+    draw(&mut app, 0.32);
+    assert_eq!(traced(), (resets, raised_passes, (2, super::output(&app))));
+
+    app.ui.render.max_samples = 128;
+    app.ui.render.max_seconds = 10.0;
+    draw(&mut app, 0.33);
+    draw(&mut app, 10.34);
+    let stopped = traced();
+    let (stopped_resets, stopped_passes, (stopped_samples, _)) = stopped;
+    assert!(stopped_samples >= 4 && stopped_samples < app.ui.render.max_samples);
+    draw(&mut app, 10.35);
+    assert_eq!(traced(), stopped, "the time limit stops further passes after the minimum");
+
+    app.ui.render.max_seconds = 0.0;
+    app.ui.render.max_samples = stopped_samples + 1;
+    let queued = draw_gpu(&mut app, &context, 10.36);
+    super::set_paused(&mut app, &context, true);
+    submit_gpu_frame(&render, &context, queued);
+    assert_eq!(traced(), stopped, "a queued callback honors pause before encoding any sampling commands");
+
+    let key = app.render.gpu.as_ref().unwrap().key.clone();
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.hide_ui = true;
+    let paused = context.run_ui(egui::RawInput { time: Some(12.0), ..Default::default() }, |ui| crate::viewport::central(&mut app, ui));
+    let jobs = context.tessellate(paused.shapes, paused.pixels_per_point);
+    assert!(
+        !jobs.iter().any(|job| matches!(job.primitive, egui::epaint::Primitive::Callback(_))),
+        "the paused viewport submits neither path tracing nor the hidden raster view"
+    );
+    assert_eq!(app.render.gpu.as_ref().unwrap().key, key);
+    assert_eq!(app.render.samples, stopped_samples);
+
+    super::set_paused(&mut app, &context, false);
+    draw(&mut app, 12.01);
+    assert_eq!(traced(), (stopped_resets, stopped_passes + 1, (stopped_samples + 1, super::output(&app))));
+
+    super::set_paused(&mut app, &context, true);
+    app.ui.render.bounces += 1;
+    let retained = traced();
+    draw(&mut app, 13.0);
+    assert_eq!(traced(), retained);
+    assert_eq!(app.render.gpu.as_ref().unwrap().key, key, "the paused scene edit leaves the current accumulation alone");
+
+    super::set_paused(&mut app, &context, false);
+    draw(&mut app, 13.01);
+    assert_eq!(traced().0, stopped_resets + 1, "the changed bounces cause one reset on resume");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

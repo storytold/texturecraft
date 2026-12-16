@@ -90,6 +90,7 @@ fn view_widget(ui: &Ui, rect: Rect, id: egui::Id, sense: Sense) -> egui::Respons
 
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays
 pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
+    crate::render_mode::sync_project(app);
     let mode = app.ui.mode;
     let bake_painting = mode == crate::state::Mode::Baking
         && app.ui.bake_paint_brush.on
@@ -204,7 +205,8 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     // Keep drawing until the 3D view finishes accumulating anti-aliasing samples
-    let accumulating = layout != ViewLayout::Only2D
+    let accumulating = !(mode == crate::state::Mode::Rendering && app.render.is_paused())
+        && layout != ViewLayout::Only2D
         && app.render_state.as_ref().is_some_and(|render_state| {
             render_state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
         });
@@ -616,6 +618,11 @@ fn frame_size_in_pixels(ui: &Ui, rect: Rect) -> [u32; 2] {
 const TEST_SCENE_SET_HOVER: &str = "scene_frame_set_hover";
 
 fn add_callback(app: &mut TextureCraftApp, ui: &Ui, rect: Rect, mut frame: Frame, sync: &mut PendingSync) {
+    // Rendering mode already shows the retained path-traced frame
+    if app.ui.mode == crate::state::Mode::Rendering && app.render.is_paused() {
+        return;
+    }
+
     #[cfg(test)]
     if frame.view_id == VIEW_3D {
         ui.data_mut(|data| data.insert_temp(egui::Id::unique(TEST_SCENE_SET_HOVER), frame.shade.set_hover.map(|highlight| highlight.set)));
