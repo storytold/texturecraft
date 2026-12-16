@@ -2520,6 +2520,45 @@ pub(crate) mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn inspection_pixels_are_cleared_if_the_gpu_cannot_draw_the_next_view() {
+        use texturecraft_render::readback::Readback;
+
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let mut link = link();
+        link.real_gpu = true;
+        let mut s = session(true);
+        s.doc.project.display.inspection.divisor = 4.0;
+        s.images.insert("red".into(), Arc::new(ImageRes::new(1, 1, vec![[1.0, 0.0, 0.0, 1.0]], true)));
+        s.view_image = Some("red".into());
+        s.update();
+        let read = |gpu: &Headless| Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.aux_texture(0).unwrap()).unwrap();
+        let first = link.sync(&mut s, None, None, 0, 0.0);
+        let (_, errors, _) = first.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+        assert!(errors.is_empty(), "{errors:?}");
+        let neutral = read(&gpu);
+
+        for view in [AuxView::Image, AuxView::MeshMap(BakedMap::AmbientOcclusion)] {
+            let inspection = link.sync(&mut s, Some(AuxView::Scaled(Channel::Emissive)), None, 0, 0.0);
+            let (_, errors, _) = inspection.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert!(gpu.renderer.scaled_ready(0, Channel::Emissive, 4.0));
+
+            let scene = link.sync(&mut s, Some(view), None, 0, 0.0);
+            gpu.renderer.fail_next_gpu_attempts(2);
+            let (_, errors, _) = scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(!errors.is_empty());
+            assert!(!gpu.renderer.scaled_ready(0, Channel::Emissive, 4.0));
+            assert!(read(&gpu) == neutral);
+
+            let retry = link.sync(&mut s, Some(view), None, 0, 0.0);
+            let (_, errors, _) = retry.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert!(read(&gpu) != neutral);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn inspection_retains_the_uploaded_texture_across_unchanged_frames() {
         let Some(mut gpu) = Headless::for_required_tests() else { return };
         let mut link = link();

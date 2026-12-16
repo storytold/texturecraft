@@ -215,9 +215,8 @@ impl Gpu {
         for (index, set) in session.doc.project.texture_sets.iter().enumerate() {
             if set.visible && !matches!(kind, ViewKind::Uv { ts, .. } if ts != index) {
                 if self.gpu_views {
-                    if let Some(image) = image {
-                        self.h.renderer.draw_aux_view(&self.h.device, &self.h.queue, index, &AuxSource::Image(image.clone()))?;
-                    }
+                    let image = image.ok_or("The selected view image is unavailable")?;
+                    self.h.renderer.draw_aux_view(&self.h.device, &self.h.queue, index, &AuxSource::Image(image.clone()))?;
                     continue;
                 }
 
@@ -229,7 +228,7 @@ impl Gpu {
         }
 
         for (extent, sets) in sets_by_extent {
-            let Some(pixels) = session.image_view_rgba(extent) else { continue };
+            let pixels = session.image_view_rgba(extent).ok_or_else(|| format!("Could not resample the selected view image at {} x {}", extent.0, extent.1))?;
             for index in sets {
                 self.h.renderer.upload_aux(&self.h.device, &self.h.queue, index, extent, &pixels);
             }

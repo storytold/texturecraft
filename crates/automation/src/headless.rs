@@ -640,6 +640,42 @@ mod tests {
     }
 
     #[test]
+    fn inspection_pixels_cannot_be_exported_as_an_unavailable_image() {
+        use texturecraft_engine::compose::ImageRes;
+        use texturecraft_engine::core::Channel;
+
+        let _turn = texturecraft_render::headless::TestGpuTurn::take();
+        let mut gpu = match Gpu::new() {
+            Ok(gpu) => gpu,
+            Err(error) if std::env::var_os("TC_CI_LAVAPIPE").is_some() => panic!("{error}"),
+            Err(error) => {
+                eprintln!("skipping GPU assertions: {error}");
+                return;
+            }
+        };
+        gpu.set_gpu_compositing(false);
+        let mut session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
+        session.view = texturecraft_engine::ViewMode::Channel(Channel::Height);
+        session.doc.project.display.inspection.divisor = 4.0;
+        let mut client = Headless::new(session, Filesystem::Denied);
+        client.gpu = Some(Ok(gpu));
+        let options = RenderOptions { view: Some("uv".into()), width: Some(64), height: Some(64), ..Default::default() };
+        let inspection = client.render_png(&options).unwrap();
+        let red = std::sync::Arc::new(ImageRes::new(1, 1, vec![[1.0, 0.0, 0.0, 1.0]], true));
+        client.session.images.insert("red".into(), red.clone());
+        commands::execute(&mut client.session, "viewport.view", &json!({"mode": "image", "image": "red"})).unwrap();
+
+        // A missing source makes the CPU producer return None just like a failed allocation
+        client.session.images.remove("red");
+        let failure = client.render_png(&options).err().expect("old inspection pixels reached the PNG encoder");
+        assert!(failure.to_string().contains("resample"), "{failure}");
+
+        client.session.images.insert("red".into(), red);
+        let recovered = client.render_png(&options).unwrap();
+        assert!(recovered.png != inspection.png);
+    }
+
+    #[test]
     fn a_failed_gpu_composite_reaches_the_render_caller() {
         let mesh = primitives::plane(2.0, 1);
         let mut session = Session::new_project("Test", mesh, "plane", None, 128).unwrap();

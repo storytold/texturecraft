@@ -3314,10 +3314,11 @@ impl Renderer {
                     retried = true;
                 }
 
-                // The caller reports the error; no CPU view replaces it
+                // The new view may draw before its retry, so release any channel pixels
                 Err(error) => {
                     gpu.release_sources();
                     self.aux_view = Some(gpu);
+                    self.invalidate_scaled(device, queue, ts);
                     return Err(error);
                 }
             }
