@@ -3733,10 +3733,7 @@ impl Renderer {
     }
 
     fn create_stripe_gbuf_pipeline(&self, device: &wgpu::Device) -> wgpu::RenderPipeline {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("tc_mesh"),
-            source: wgpu::ShaderSource::Wgsl(MESH_SHADER.into()),
-        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("tc_mesh"), source: wgpu::ShaderSource::Wgsl(MESH_SHADER.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("tc_mesh"),
             bind_group_layouts: &[Some(&self.globals_bgl), Some(&self.set_bgl), Some(&self.refr_bgl)],
@@ -3746,12 +3743,7 @@ impl Renderer {
         device.cached_render_pipeline(wgpu::RenderPipelineDescriptor {
             label: Some("tc_gbuf_stripe"),
             layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_mesh"),
-                buffers: &MESH_VERTEX_LAYOUT,
-                compilation_options: Default::default(),
-            },
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_mesh"), buffers: &MESH_VERTEX_LAYOUT, compilation_options: Default::default() },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(depth_state(true, wgpu::CompareFunction::Less)),
             multisample: wgpu::MultisampleState::default(),
@@ -4053,10 +4045,7 @@ impl Renderer {
         let sss = s.sss_blur.filter(|m| scene_fx && m.iter().any(|v| *v > 0.0));
         let fx_on = dof.is_some() || sss.is_some();
         let stripe_sss = sss.is_some()
-            && frame
-                .geometry_mask
-                .as_ref()
-                .is_some_and(|mask| !mask.excluded_parts.is_empty() && frame.visible.get(mask.texture_set).copied().unwrap_or(true));
+            && frame.geometry_mask.as_ref().is_some_and(|mask| !mask.excluded_parts.is_empty() && frame.visible.get(mask.texture_set).copied().unwrap_or(true));
         if stripe_sss && self.stripe_gbuf_pipeline.is_none() {
             self.stripe_gbuf_pipeline = Some(self.create_stripe_gbuf_pipeline(device));
         }
