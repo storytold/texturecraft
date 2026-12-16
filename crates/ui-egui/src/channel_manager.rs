@@ -49,9 +49,6 @@ const BUTTON_SIZE: egui::Vec2 = vec2(88.0, 24.0);
 const BUTTON_GAP: f32 = 8.0;
 const DIALOG_RADIUS: u8 = 4;
 
-#[cfg(test)]
-pub(crate) type UserAllAction = (Rect, Rect, bool);
-
 /// An open dialog: the set it edits, each channel's tick (indexed like [`Channel::ALL`]), and whether Apply goes to every set
 #[derive(Clone, Debug)]
 pub(crate) struct ChannelManager {
@@ -65,18 +62,6 @@ pub(crate) struct ChannelManager {
 impl ChannelManager {
     fn id() -> egui::Id {
         egui::Id::unique("channel_manager")
-    }
-
-    #[cfg(test)]
-    pub(crate) fn user_all_readback(ctx: &egui::Context) -> (Option<UserAllAction>, Option<[bool; 2]>) {
-        ctx.data(|data| {
-            let action = data.get_temp(Self::id().with("user_all_readback"));
-            let draft = data
-                .get_temp::<Option<Self>>(Self::id())
-                .flatten()
-                .map(|manager| [Channel::User0, Channel::User31].map(|channel| manager.ticked[channel.index()]));
-            (action, draft)
-        })
     }
 
     /// Open the dialog on texture set `ts`, ticked as the set is
@@ -117,14 +102,16 @@ impl ChannelManager {
             .inner_margin(0);
         let modal = egui::Modal::new(Self::id().with("modal")).frame(frame).show(ctx, |ui| {
             let width = (ctx.content_rect().width() - 2.0 * EDGE_AIR).clamp(1.0, DIALOG_WIDTH);
+            let window_height = ctx.content_rect().height();
             ui.set_width(width);
+            // Give the list its viewport budget on the first pass so the centered dialog does not grow under the pointer
+            ui.set_max_height(window_height);
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             let footer = FooterLayout::new(ui, &tokens);
             let closed = title_bar(ui, &tokens, opening);
             ui.add_space(BODY_AIR);
 
             // Reserve room for the title and footer so Apply stays visible
-            let window_height = ctx.content_rect().height();
             let room = window_height - TITLE_BAR_HEIGHT - BODY_AIR - FOOTER_AIR - footer.height() - EDGE_AIR;
             let max_height = (window_height * MAX_HEIGHT_SHARE).min(room).max(0.0);
             egui::ScrollArea::both().auto_shrink([false, true]).min_scrolled_height(0.0).max_height(max_height).show(ui, |ui| manager.columns(ui));
@@ -214,15 +201,6 @@ impl ChannelManager {
                 let response = ui.add_sized(vec2(width, BUTTON_SIZE.y), egui::Button::new(text).wrap());
                 ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(trf(label, &[("group", &tr(group.label()))])));
                 paint_keyboard_focus(ui, &response, &tokens);
-                #[cfg(test)]
-                if group == ChannelGroup::User && on {
-                    let key = Self::id().with("user_all_readback");
-                    let clicked = response.clicked();
-                    ui.ctx().data_mut(|data| {
-                        let (_, _, already_clicked) = data.get_temp::<UserAllAction>(key).unwrap_or((response.rect, response.interact_rect, false));
-                        data.insert_temp(key, (response.rect, response.interact_rect, already_clicked || clicked));
-                    });
-                }
                 if response.clicked() {
                     for &channel in group.channels() {
                         self.ticked[channel.index()] = on || channel == Channel::BaseColor;

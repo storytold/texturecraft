@@ -446,6 +446,7 @@ mod tests {
         let checked = |h: &Harness<'_, TextureCraftApp>, channel: Channel| {
             h.get_by_role_and_label(egui::Role::CheckBox, channel.label()).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
         };
+        let user_ticks = |h: &Harness<'_, TextureCraftApp>| [Channel::User0, Channel::User31].map(|channel| checked(h, channel));
         let open = |h: &mut Harness<'static, TextureCraftApp>| {
             click(h, egui::Role::Button, "Add or remove channels");
             h.run_steps(4);
@@ -453,13 +454,10 @@ mod tests {
         let before = channels(&harness);
         let history = harness.state().session.history_labels();
         open(&mut harness);
-        let all = harness.get_by_role_and_label(egui::Role::Button, "All channels in User").rect();
-        click_at(&mut harness, all.center());
-        let (action, draft) = crate::channel_manager::ChannelManager::user_all_readback(&harness.ctx);
-        let shown = [Channel::User0, Channel::User31].map(|channel| checked(&harness, channel));
-        assert_eq!(shown, [true, true], "pointer target {all:?}, button rect/hit rect/clicked {action:?}, draft ticks {draft:?}");
+        click(&mut harness, egui::Role::Button, "All channels in User");
+        assert_eq!(user_ticks(&harness), [true, true], "All checks both User columns");
         click(&mut harness, egui::Role::Button, "None in User");
-        assert!(!checked(&harness, Channel::User0) && !checked(&harness, Channel::User31));
+        assert_eq!(user_ticks(&harness), [false, false], "None clears both User columns");
         click(&mut harness, egui::Role::Button, "All channels in User");
         assert_eq!(channels(&harness), before, "group actions stage ticks without changing the project");
         click(&mut harness, egui::Role::Button, "Cancel");
