@@ -294,6 +294,8 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
         "ui.mode.render" => {
             app.ui.mode = Mode::Rendering;
+            // Open the panel in the render layout even when the previous workspace has its own dock
+            app.ui.sync_mode_dock();
             app.ui.dock.focus(crate::docking::Panel::Renderer);
         }
         "ui.hideUi" => app.ui.hide_ui = !app.ui.hide_ui,

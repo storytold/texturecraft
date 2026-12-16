@@ -37,6 +37,22 @@ fn the_mode_opens_renderer_settings_and_returning_to_paint_closes_them() {
 }
 
 #[test]
+fn returning_to_rendering_reopens_its_panel_in_the_right_layout() {
+    let mut h = enter_rendering();
+    let ctx = h.ctx.clone();
+    menus::invoke(h.state_mut(), &ctx, "ui.view.renderer");
+    h.run_steps(3);
+    assert!(!h.state().ui.dock.is_open(Panel::Renderer));
+    menus::invoke(h.state_mut(), &ctx, "ui.mode.paint");
+    h.run_steps(3);
+    assert!(!h.state().ui.dock.is_open(Panel::Renderer));
+    menus::invoke(h.state_mut(), &ctx, "ui.mode.render");
+    h.run_steps(3);
+    assert!(h.state().ui.dock.is_visible(Panel::Renderer));
+    h.get_by_label("Show render card");
+}
+
+#[test]
 fn the_render_card_can_stay_hidden_while_the_panel_edits_the_tracer() {
     let mut h = enter_rendering();
     let settings = h.state().ui.render;
