@@ -1238,47 +1238,37 @@ fn fill_copy_channel(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("layer.fill.copyChannel", "cannot copy a channel onto itself"));
     }
 
-    // Reject mask fills before starting an edit so an active box fill stays open
-    if matches!(target, FillTarget::Mask(_)) {
-        return Err(bad("layer.fill.copyChannel", "a mask fill has no channels"));
-    }
-
-    s.edit("Copy channel settings", |s| {
-        match target {
-            // Refused above; kept so the match stays exhaustive
-            FillTarget::Mask(_) => Err(bad("layer.fill.copyChannel", "a mask fill has no channels")),
-            FillTarget::Effect(_) => {
-                let fill = fill_mut(s, target)?;
-                let source = fill.sources.get(&from).cloned().ok_or_else(|| bad("layer.fill.copyChannel", "the channel has no source to copy"))?;
-
-                fill.sources.insert(to, copied_source(from, to, source)?);
-                fill.material = None;
-                Ok(())
+    // Validate before the edit so a refused copy leaves an active box fill open
+    let missing = || bad("layer.fill.copyChannel", "the channel has no source to copy");
+    let source = match target {
+        FillTarget::Mask(_) => return Err(bad("layer.fill.copyChannel", "a mask fill has no channels")),
+        FillTarget::Effect(id) => match s.doc.project.effect(id).map(|(_, effect)| &effect.kind) {
+            Some(EffectKind::Material(fill)) => fill.sources.get(&from).cloned().ok_or_else(missing)?,
+            _ => return Err(EngineError::Other("not a content fill effect".into())),
+        },
+        FillTarget::Layer(id) => {
+            let layer = s.doc.project.layer(id)?;
+            if !layer.channels.contains_key(&from) {
+                return Err(missing());
             }
-            FillTarget::Layer(id) => {
-                let layer = s.doc.project.layer_mut(id)?;
-                if !layer.channels.contains_key(&from) {
-                    return Err(bad("layer.fill.copyChannel", "the channel has no source to copy"));
-                }
 
-                let source = match &layer.kind {
-                    // Enabled channels can take their implicit uniform source
-                    LayerKind::Fill(fill) => fill.source(from),
-                    _ => return Err(EngineError::Other("not a fill layer".into())),
-                };
-
-                let layer = s.doc.project.layer_mut(id)?;
-                match &mut layer.kind {
-                    LayerKind::Fill(fill) => {
-                        fill.sources.insert(to, copied_source(from, to, source)?);
-                        fill.material = None;
-                    }
-                    _ => return Err(EngineError::Other("not a fill layer".into())),
-                };
-                layer.channels.entry(to).or_default();
-                Ok(())
+            // Enabled channels can take their implicit uniform source
+            match &layer.kind {
+                LayerKind::Fill(fill) => fill.source(from),
+                _ => return Err(EngineError::Other("not a fill layer".into())),
             }
         }
+    };
+    let copy = copied_source(from, to, source)?;
+
+    s.edit("Copy channel settings", |s| {
+        let fill = fill_mut(s, target)?;
+        fill.sources.insert(to, copy);
+        fill.material = None;
+        if let FillTarget::Layer(id) = target {
+            s.doc.project.layer_mut(id)?.channels.entry(to).or_default();
+        }
+        Ok(())
     })?;
 
     Ok(Value::Null)

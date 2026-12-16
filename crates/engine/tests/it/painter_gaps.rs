@@ -838,6 +838,26 @@ fn fill_directions_reject_single_numbers_without_changing_the_layer() {
 }
 
 #[test]
+fn refused_direction_copies_leave_a_box_fill_open() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"target": "content", "roughness": 0.7})).unwrap(), "effect");
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+
+    let depth = s.history_labels().len();
+    let filled = s.drag_polygon_fill_box_uv(Vec2::ZERO, Vec2::ONE).unwrap();
+    assert!(filled > 0);
+    for (target, id) in [("layer", layer), ("effect", effect)] {
+        let copy = json!({(target): id.0, "from": "roughness", "to": "normal"});
+        let error = execute(&mut s, "layer.fill.copyChannel", &copy).unwrap_err();
+        assert!(error.to_string().contains("three components"), "{error}");
+        assert_eq!(s.history_labels().len(), depth, "a refused {target} copy leaves the drag open");
+    }
+    assert_eq!(s.end_polygon_fill_box(), filled);
+    assert_eq!(s.history_labels().len(), depth + 1);
+}
+
+#[test]
 fn copying_a_color_to_a_normal_requires_a_nonzero_direction() {
     let mut s = session();
     let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
