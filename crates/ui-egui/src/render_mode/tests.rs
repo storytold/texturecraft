@@ -167,6 +167,51 @@ fn saving_a_cpu_frame_twice_preserves_its_pixels() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn saving_a_paused_cpu_frame_uses_its_pixels_after_denoise_changes() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1200.0, 900.0))
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let pixels = vec![10, 20, 30, 255, 40, 50, 60, 255];
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("paused.png");
+    let answer = path.clone();
+
+    let app = harness.state_mut();
+    app.ui.prefs.language = "en".into();
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.render.cpu = true;
+    app.file_dialogs.set_override(Some(Box::new(move |_| crate::file_dialogs::Answer::Paths(vec![answer.clone()]))));
+    super::set_paused(app, &context, true);
+    let shown_output = super::output(app);
+    app.render.shown = Some((2, 1, pixels.clone()));
+    app.render.shown_output = Some(shown_output);
+    app.render.samples = 1;
+    app.render.texture = Some(context.load_texture(
+        "paused CPU frame",
+        egui::ColorImage::from_rgba_unmultiplied([2, 1], &pixels),
+        egui::TextureOptions::LINEAR,
+    ));
+    app.ui.render.denoise = !app.ui.render.denoise;
+    assert_ne!(super::output(app), shown_output, "resume will request a different output");
+
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::Button, "Save render...").click();
+    harness.run_steps(5);
+
+    let decoded = craft_image_codecs::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(decoded.dimensions(), (2, 1));
+    assert_eq!(decoded.to_rgba8(), pixels);
+    assert_eq!(harness.state().render.shown_output, Some(shown_output));
+    assert!(harness.state().render.job.is_none(), "saving the retained frame does not start a render");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     use std::sync::Arc;
     use std::time::{Duration, Instant};

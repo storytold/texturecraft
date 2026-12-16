@@ -1322,7 +1322,6 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
         if app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device)) {
             ui.checkbox(&mut app.ui.render.cpu, tr("Render on the CPU")).on_hover_text(tr("Path trace on the processor instead of the graphics card (slower)"));
         }
-        let cpu_ready = !cpu_has_error && app.render.shown.is_some() && app.render.shown_output == Some(output(app));
         ui.horizontal_wrapped(|ui| {
             let pause_label = if paused { tr("Resume") } else { tr("Pause") };
             if ui.button(pause_label).clicked() {
@@ -1334,7 +1333,8 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
                         && matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle)
                 })
             } else {
-                cpu_ready
+                // Pausing holds the shown pixels, even when output settings change for Resume.
+                app.render.shown.is_some() && (app.render.is_paused() || (!cpu_has_error && app.render.shown_output == Some(output(app))))
             };
             if ui.add_enabled(ready && app.render.retired_save.is_none(), egui::Button::new(tr("Save render..."))).clicked() {
                 match app.render.gpu.as_ref().filter(|_| on_gpu) {
