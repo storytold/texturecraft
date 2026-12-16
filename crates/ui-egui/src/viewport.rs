@@ -2291,15 +2291,7 @@ fn cursor_outline(brush: &texturecraft_engine::paint::BrushSettings, scale: f32)
         .collect()
 }
 
-pub(crate) fn brush_cursor(
-    app: &TextureCraftApp,
-    ui: &Ui,
-    rect: Rect,
-    position: Vec3,
-    normal: Vec3,
-    radius: f32,
-    copy: Option<(Vec3, Mat3)>,
-) {
+pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position: Vec3, normal: Vec3, radius: f32, copy: Option<(Vec3, Mat3)>) {
     let brush = &app.session.tool.brush;
     let painter = ui.painter_at(rect);
     let to_screen = |point: Vec3| project(app, rect, point);
