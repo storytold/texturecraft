@@ -186,6 +186,10 @@ Retry with the original string. A miss leaves it active. A hit restores the prev
 Every new selection issues a fresh string, including a second selection of the picker.
 Discard outstanding requests on disconnect or restart.
 
+While the material picker is active, `tool.stroke` and `tool.strokeUv` reject the request
+and leave the picker armed. Sample with the guarded `tool.click` above. A stroke sent
+after the picker closes uses the restored tool, so never retry a stroke to sample material.
+
 All forms of `tool.click` check both optional guards before dispatch. `expectedTool` alone
 checks the tool and can still sample during a later activation. Without guards a retry can
 paint or fill. Check that `command.list` advertises both guards for `tool.click` and the

@@ -706,6 +706,37 @@ fn brush_controls_pick_returns_only_after_a_hit() {
 }
 
 #[test]
+fn brush_controls_scripted_strokes_cannot_consume_the_picker() {
+    let mut s = session();
+    paint_red(&mut s, 12.0);
+    let picker = execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
+    let armed = s.tool.clone();
+    let selected = s.selected_layer();
+    let before = color_at(&s, 200.0, 200.0);
+    let history = s.history_labels();
+    let revision = s.revision;
+    for (command, points) in [("tool.stroke", json!([[200, 200], [220, 200]])), ("tool.strokeUv", json!([[0.5, 0.5], [0.6, 0.5]]))] {
+        for _ in 0..2 {
+            let error = execute(&mut s, command, &json!({"points": points})).unwrap_err();
+            assert!(error.to_string().contains("tool.click"));
+            assert_eq!(s.tool, armed);
+            assert_eq!(s.selected_layer(), selected);
+            assert_eq!(color_at(&s, 200.0, 200.0), before);
+            assert!(s.doc.pixels.layers.is_empty());
+            assert_eq!(s.history_labels(), history);
+            assert_eq!(s.revision, revision);
+            assert!(!s.stroke_active());
+        }
+    }
+
+    let pick = json!({"expectedTool":"colorPicker", "expectedPickerActivation":picker["pickerActivation"], "x":200, "y":200});
+    assert!(execute(&mut s, "tool.click", &pick).unwrap()["baseColor"].is_array());
+    assert_eq!(s.tool.tool, texturecraft_engine::Tool::Paint);
+    assert!(execute(&mut s, "tool.click", &pick).is_err());
+    assert_eq!(s.history_labels(), history);
+}
+
+#[test]
 fn brush_controls_a_retried_pick_cannot_edit_the_document() {
     let mut s = session();
     let pick = json!({"expectedTool": "colorPicker", "x": 200, "y": 200});

@@ -105,14 +105,22 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             fill_selection
         ),
-        cmd!("tool.stroke", "Paint stroke", [], None, "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool", always, stroke),
+        cmd!(
+            "tool.stroke",
+            "Paint stroke",
+            [],
+            None,
+            "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool except the material picker",
+            can_script_stroke,
+            stroke
+        ),
         cmd!(
             "tool.strokeUv",
             "Paint stroke in the 2D view",
             [],
             None,
             "{points: [[u,v],...] texture coordinates 0..1} — paints in UV space like the 2D view",
-            always,
+            can_script_stroke,
             stroke_uv
         ),
         cmd!(
@@ -631,6 +639,14 @@ pub(crate) fn points_param(command: &str, params: &Value, key: &str) -> Result<O
     }
 
     Ok(Some(points))
+}
+
+// Sampling consumes the picker, so a retried stroke could paint with the restored tool
+fn can_script_stroke(s: &Session) -> std::result::Result<(), String> {
+    if s.tool.tool == Tool::ColorPicker {
+        return Err("use tool.click with expectedTool and expectedPickerActivation to sample material".into());
+    }
+    Ok(())
 }
 
 fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
