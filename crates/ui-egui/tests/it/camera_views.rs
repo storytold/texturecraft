@@ -481,7 +481,12 @@ fn adding_a_camera_waits_for_the_selected_camera_glide_to_end() {
     assert_eq!(h.state().session.doc.project.cameras.len(), 1);
 
     h.run_steps(60);
-    h.get_by_label_contains("Save view as camera").click();
+    let save = h.get_by_label_contains("Save view as camera");
+    assert!(!save.accesskit_node().is_disabled());
+    save.scroll_to_me();
+    save.focus();
+    h.run_steps(3);
+    h.key_press(Key::Enter);
     h.run_steps(3);
     let cameras = &h.state().session.doc.project.cameras;
     assert_eq!(cameras.len(), 2);
