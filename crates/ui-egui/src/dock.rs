@@ -1386,12 +1386,7 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     run(app, ui, tr("Flatten all instances"), "layer.flattenInstances", json!({"layer": layer_id}), instanced);
     #[cfg(not(target_arch = "wasm32"))]
     if ui.button(tr("Create smart material")).clicked() {
-        let file = crate::library_dir().join(format!("{}.tcmat", texturecraft_engine::formats::sanitize_resource_name(&layer.name)));
-        if let Some(saved) = app.run("material.save", json!({"layer": layer_id, "path": file.display().to_string(), "name": layer.name})) {
-            let path = saved.get("path").and_then(|path| path.as_str()).unwrap_or_default().to_string();
-            app.toast(trf("Smart material saved to {path}", &[("path", &path)]), false);
-            app.library = None;
-        }
+        crate::smart_material_menu::save(app, layer, &crate::save_library(&app.ui.prefs).0);
         ui.close();
     }
     ui.separator();
@@ -1470,7 +1465,7 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
     #[cfg(not(target_arch = "wasm32"))]
     if ui.add_enabled(has_mask, egui::Button::new(tr("Create smart mask"))).clicked() {
         app.run("layer.select", json!({"layer": layer_id, "target": target}));
-        crate::smart_mask_menu::save(app, layer, &crate::library_dir());
+        crate::smart_mask_menu::save(app, layer, &crate::save_library(&app.ui.prefs).0);
         ui.close();
     }
     #[cfg(not(target_arch = "wasm32"))]

@@ -53,6 +53,13 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
         ("brush.preset.store", json!({"name": "Agent ink"})),
         ("brush.preset.rename", json!({"name": "Agent ink", "to": "Other"})),
         ("brush.preset.delete", json!({"name": "Agent ink"})),
+        ("library.restore", json!({})),
+        // Their paths are host paths, refused first; without one the library rule still refuses
+        ("library.add", json!({})),
+        ("library.rename", json!({"to": "Agent material"})),
+        ("library.delete", json!({})),
+        ("library.export", json!({"to": "agent.tcmat"})),
+        ("text.font.import", json!({})),
         ("export.preset.save", json!({"preset": {"name": "Agent preset", "maps": []}})),
         ("export.preset.remove", json!({"name": "Agent preset"})),
         ("project.template.save", json!({"name": "Agent template"})),

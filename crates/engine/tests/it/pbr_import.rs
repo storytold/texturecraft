@@ -461,3 +461,16 @@ fn scans_take_folders_with_any_number_of_entries() {
 
     assert!(scanned.is_ok(), "{scanned:?}");
 }
+
+#[test]
+fn a_scan_lists_the_uv_tile_sets_of_a_folder() {
+    let directory = folder("tile_sets");
+    png(&directory.join("moss_albedo.png"), [1, 90, 1]);
+    png(&directory.join("logo.1001.png"), [9, 9, 9]);
+    png(&directory.join("logo.1002.png"), [9, 9, 9]);
+    let mut session = new_session();
+
+    let scan = execute(&mut session, "file.scanPbrFolder", &json!({"path": directory.display().to_string()})).unwrap();
+    assert_eq!(scan["tileSets"][0]["name"], "logo");
+    assert_eq!(scan["tileSets"][0]["tiles"].as_object().map(|tiles| tiles.len()), Some(2), "{scan}");
+}

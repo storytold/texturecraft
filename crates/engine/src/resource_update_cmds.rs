@@ -138,6 +138,11 @@ impl Session {
                 session.images.insert(name.clone(), crate::resource_cmds::decoded(file.image));
                 session.doc.resources.insert(name.clone(), std::sync::Arc::new(file.bytes));
                 session.doc.project.resource_sources.insert(name.clone(), file.source);
+
+                // The file read is a plain image now, not the SVG or text drawn before
+                session.doc.project.svg_resources.remove(&name);
+                session.doc.project.text_resources.remove(&name);
+                session.doc.svg_sources.remove(&name);
                 updated.push(name);
             }
 

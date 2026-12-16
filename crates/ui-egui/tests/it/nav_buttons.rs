@@ -10,9 +10,7 @@ use texturecraft_ui_egui::state::{UiState, ViewLayout};
 use texturecraft_ui_egui::ui_state_store::UiStateStore;
 use texturecraft_ui_egui::zoom_axis::ZoomAxis;
 
-mod memory_storage;
-
-use memory_storage::MemoryStorage;
+use crate::memory_storage::MemoryStorage;
 
 const WINDOW: egui::Vec2 = vec2(1280.0, 800.0);
 
@@ -290,9 +288,9 @@ fn the_view_menu_item_hides_the_buttons_and_the_choice_is_saved() {
     let restored = UiStateStore::default().load(Some(&storage)).expect("saved state loads");
     assert!(!restored.nav_buttons);
 
-    let mut saved: serde_json::Value = serde_json::from_str(&storage.0["ui.json"]).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&storage.values["ui.json"]).unwrap();
     assert!(saved.as_object_mut().unwrap().remove("nav_buttons").is_some(), "the saved state names the setting");
-    storage.0.insert("ui.json".to_owned(), saved.to_string());
+    storage.values.insert("ui.json".to_owned(), saved.to_string());
     assert!(UiStateStore::default().load(Some(&storage)).expect("an older saved state loads").nav_buttons);
     assert!(UiState::default().nav_buttons);
 

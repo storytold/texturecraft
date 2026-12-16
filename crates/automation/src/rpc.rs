@@ -101,7 +101,7 @@ impl Headless {
             "mesh.reimport" => self.reimport_mesh(str_of(p, "path"), bool_of(p, "preserveStrokes")?),
             "mesh.export" => self.export_mesh(required(p, "path")?, str_of(p, "format"), bool_of(p, "recomputeNormals")?),
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
-            "resource.import" => self.import_resource(required(p, "path")?),
+            "resource.import" => self.import_resource(required(p, "path")?, str_of(p, "prefix").unwrap_or_default()),
             "material.save" => self.material_save(p),
             "material.load" => self.material_load(required(p, "path")?),
             "textures.export" => self.export(p),

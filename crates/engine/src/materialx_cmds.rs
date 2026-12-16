@@ -50,7 +50,7 @@ mod skipped_image;
 use skipped_image::SkippedImage;
 
 /// The share of memory Max RAM for file work gives an import (unbounded in the browser)
-fn file_work_budget() -> u64 {
+pub(crate) fn file_work_budget() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     return texturecraft_formats::configured_ram_budget();
     #[cfg(target_arch = "wasm32")]

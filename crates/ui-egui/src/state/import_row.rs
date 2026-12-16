@@ -9,4 +9,8 @@ pub struct ImportRow {
     pub path: PathBuf,
     pub prefix: String,
     pub usage: ResourceUsage,
+    /// Whether the file was looked at for `problem` yet
+    pub checked: bool,
+    /// Why the file can't be imported (not a picture, or damaged); None while it reads
+    pub problem: Option<String>,
 }

@@ -1,11 +1,12 @@
 //! Text as a coverage image, for brush alphas and decals: each line shaped with harfrust
 //! (kerning, ligatures, joined scripts), drawn from the font's outlines (skrifa) and filled with
-//! a non-zero scanline rasterizer, lines centered.
+//! a non-zero scanline rasterizer, lines centered or aligned to a side
 
 use harfrust::{FontRef, ShapeOptions, ShaperData, UnicodeBuffer};
 use skrifa::MetadataProvider;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
+use texturecraft_core::TextAlign;
 
 /// Largest side of a text image (texels), the largest image a resource takes (formats'
 /// `MAX_IMAGE_SIZE`); bigger layouts are drawn smaller to fit.
@@ -34,46 +35,76 @@ pub struct TextImage {
     pub coverage: Vec<u8>,
 }
 
+/// The letter and line spacing the engine and the panel offer, in ems; it stops at -0.9 so lines a font spaces 1 em apart never fall on one another
+pub const SPACING_EMS: std::ops::RangeInclusive<f32> = -0.9..=10.0;
+
+/// How lines are spaced and aligned; the default draws centered lines at the font's own spacing
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextLayout {
+    /// Added after each letter, in ems; below 0 draws them closer
+    pub letter_spacing: f32,
+    /// Added to the font's distance between lines, in ems
+    pub line_spacing: f32,
+    pub align: TextAlign,
+}
+
 /// Draw `text` (one or more lines) with face `index` of `font` at `px` texels per em, cropped to
 /// the ink with a margin of a tenth of an em.
 pub fn render_text(font: &[u8], index: u32, text: &str, px: f32) -> Result<TextImage, String> {
+    render_text_laid_out(font, index, text, px, TextLayout::default())
+}
+
+/// [`render_text`] with the letters and lines spaced and aligned by `layout`
+pub fn render_text_laid_out(font: &[u8], index: u32, text: &str, px: f32, layout: TextLayout) -> Result<TextImage, String> {
     const INK_MARGIN_EM: f32 = 0.1;
+    // A font that reports no height still gets lines this far apart
+    const MIN_LINE_HEIGHT_EM: f32 = 0.5;
 
     let text = text.trim_end();
     if text.trim().is_empty() {
         return Err("the text is empty".into());
     }
 
-    let font = FontRef::from_index(font, index).map_err(|e| format!("not a usable font: {e}"))?;
+    let font = FontRef::from_index(font, index).map_err(|error| format!("not a usable font: {error}"))?;
 
     // Layout in font units; `scale` turns them into texels
-    let m = font.metrics(Size::unscaled(), LocationRef::default());
-    let upem = f32::from(m.units_per_em.max(1));
-    let line = (m.ascent - m.descent + m.leading).max(upem * 0.5);
+    let metrics = font.metrics(Size::unscaled(), LocationRef::default());
+    let units_per_em = f32::from(metrics.units_per_em.max(1));
+    let line = (metrics.ascent - metrics.descent + metrics.leading).max(units_per_em * MIN_LINE_HEIGHT_EM)
+        + units_per_em * layout.line_spacing.max(*SPACING_EMS.start());
+    let letter_spacing = if layout.letter_spacing.is_finite() { units_per_em * layout.letter_spacing } else { 0.0 };
     let data = ShaperData::new(&font);
     let shaper = data.shaper(&font).build();
     let mut lines: Vec<(f32, Vec<Placed>)> = Vec::new();
-    for t in text.lines() {
+    for line_text in text.lines() {
         let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(t);
+        buffer.push_str(line_text);
         buffer.guess_segment_properties();
         let shaped = shaper.shape(buffer, ShapeOptions::new());
         let mut x = 0.0;
         let mut glyphs = Vec::new();
         for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
             glyphs.push((info.glyph_id, x + pos.x_offset as f32, pos.y_offset as f32));
-            x += pos.x_advance as f32;
+            x += pos.x_advance as f32 + letter_spacing;
         }
-        lines.push((x, glyphs));
+
+        // The spacing after the last letter is not part of the line
+        let width = if glyphs.is_empty() { x } else { x - letter_spacing };
+        lines.push((width, glyphs));
     }
+
     let widest = lines.iter().map(|(w, _)| *w).fold(0.0, f32::max);
     let px = px.clamp(MIN_TEXELS_PER_EM, MAX_TEXELS_PER_EM);
 
-    // Outlines in texels (y down) at the shaped positions, lines centered on the widest
+    // Outlines in texels (y down) at the shaped positions, lines aligned on the widest
     let outlines = font.outline_glyphs();
-    let mut pen = Edges { scale: px / upem, ..Edges::default() };
+    let mut pen = Edges { scale: px / units_per_em, ..Edges::default() };
     for (row, (line_width, glyphs)) in lines.into_iter().enumerate() {
-        let left = (widest - line_width) * 0.5;
+        let left = match layout.align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => (widest - line_width) * 0.5,
+            TextAlign::Right => widest - line_width,
+        };
         for (id, x, y) in glyphs {
             let Some(glyph) = outlines.get(skrifa::GlyphId::new(id)) else { continue };
             pen.origin = ((left + x) * pen.scale, (line * row as f32 - y) * pen.scale);
@@ -85,7 +116,7 @@ pub fn render_text(font: &[u8], index: u32, text: &str, px: f32) -> Result<TextI
     }
 
     // Fit the ink bounds and margins within the resource image limit
-    let points = || pen.edges.iter().flat_map(|e| [(e[0], e[1]), (e[2], e[3])]);
+    let points = || pen.edges.iter().flat_map(|edge| [(edge[0], edge[1]), (edge[2], edge[3])]);
     let lo = points().fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
     let hi = points().fold((f32::MIN, f32::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
     if pen.edges.is_empty() || !(lo.0.is_finite() && hi.0.is_finite() && lo.1.is_finite() && hi.1.is_finite()) {
@@ -296,6 +327,29 @@ mod tests {
         let many = render_text(font, 0, &"x".repeat(2000), MIN_TEXELS_PER_EM).unwrap();
 
         assert!(many.width * 10 >= few.width * 19, "a long text is not cut short");
+    }
+
+    #[test]
+    fn spacing_and_alignment_move_the_letters_and_lines() {
+        let font = epaint_default_fonts::UBUNTU_LIGHT;
+        let laid = |layout: TextLayout| render_text_laid_out(font, 0, "HH\nH", 64.0, layout).unwrap();
+        let plain = laid(TextLayout::default());
+
+        assert_eq!(plain, render_text(font, 0, "HH\nH", 64.0).unwrap(), "the default layout draws as before");
+        assert!(laid(TextLayout { letter_spacing: 0.5, ..TextLayout::default() }).width > plain.width);
+        assert!(laid(TextLayout { letter_spacing: -0.2, ..TextLayout::default() }).width < plain.width, "negative spacing draws closer");
+        assert!(laid(TextLayout { line_spacing: 0.5, ..TextLayout::default() }).height > plain.height);
+        assert!(laid(TextLayout { line_spacing: -0.3, ..TextLayout::default() }).height < plain.height);
+
+        // The short second line starts at the left, the middle or the right of the wide one
+        let first_ink_column = |image: &TextImage| {
+            let row = image.height as usize * 3 / 4;
+            image.coverage[row * image.width as usize..(row + 1) * image.width as usize].iter().position(|c| *c > 127).unwrap()
+        };
+        let (left, right) =
+            (laid(TextLayout { align: TextAlign::Left, ..TextLayout::default() }), laid(TextLayout { align: TextAlign::Right, ..TextLayout::default() }));
+
+        assert!(first_ink_column(&left) < first_ink_column(&plain) && first_ink_column(&plain) < first_ink_column(&right));
     }
 
     #[test]

@@ -656,6 +656,18 @@ pub struct Project {
     /// reads them again). Resources made in the app or imported without a file path have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resource_sources: BTreeMap<String, crate::ResourceSource>,
+    /// The folder each image resource is filed under in the Assets panel ("metal/rust"), by resource name; resources without one list under Textures
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resource_folders: BTreeMap<String, String>,
+    /// How each SVG image resource is drawn, by resource name; the SVG file is saved beside the resources
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub svg_resources: BTreeMap<String, crate::SvgSettings>,
+    /// How each text image resource is drawn, by resource name; older text resources have none and stay as drawn
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub text_resources: BTreeMap<String, crate::TextSettings>,
+    /// UV tile sets imported as one, by set name: each tile's image resource
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_tile_sets: BTreeMap<String, BTreeMap<u32, String>>,
 }
 
 impl Project {
@@ -675,7 +687,28 @@ impl Project {
             cameras: Vec::new(),
             swatches: Vec::new(),
             resource_sources: BTreeMap::new(),
+            resource_folders: BTreeMap::new(),
+            svg_resources: BTreeMap::new(),
+            text_resources: BTreeMap::new(),
+            image_tile_sets: BTreeMap::new(),
         }
+    }
+
+    /// Forget what the project records about image resource `name` (its file and its folder), as when it is removed
+    pub fn forget_resource_records(&mut self, name: &str) {
+        self.resource_sources.remove(name);
+        self.resource_folders.remove(name);
+        self.svg_resources.remove(name);
+        self.text_resources.remove(name);
+        self.forget_tile(name);
+    }
+
+    /// Takes image resource `name` out of its UV tile set; a set left with no tile goes
+    pub fn forget_tile(&mut self, name: &str) {
+        for tiles in self.image_tile_sets.values_mut() {
+            tiles.retain(|_, tile| tile != name);
+        }
+        self.image_tile_sets.retain(|_, tiles| !tiles.is_empty());
     }
 
     /// The on-disk version that preserves the project's UV layout when read back.

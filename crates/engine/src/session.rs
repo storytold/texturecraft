@@ -30,6 +30,8 @@ pub struct Document {
     pub bake_paint: BTreeMap<(usize, texturecraft_core::BakePaintTarget), Arc<texturecraft_bake::BakePaintMap>>,
     /// Imported image resources by name: original file bytes.
     pub resources: BTreeMap<String, Arc<Vec<u8>>>,
+    /// The SVG files of SVG image resources, by resource name; `resources` holds a PNG of each drawing
+    pub svg_sources: BTreeMap<String, Arc<Vec<u8>>>,
     /// High-definition meshes and cage for baking (saved inside the project)
     pub bake_meshes: crate::BakeMeshes,
     /// Skew and cage paint bounds since each set's last Auto-rebake. Undo restores the bounds
@@ -690,6 +692,8 @@ pub struct Session {
     pub export_presets: crate::preset_cmds::UserPresets,
     /// The user's brush presets (kept when another project opens).
     pub brush_presets: crate::brush_preset_cmds::UserBrushes,
+    /// The asset deleted last, until it is restored, forgotten or the project changes
+    pub asset_trash: Option<crate::asset_trash::TrashedAsset>,
     /// The user's project templates (kept when another project opens).
     pub templates: crate::template_cmds::UserTemplates,
     /// Backing files in the native template library, keyed by ASCII case-insensitive name.
@@ -784,6 +788,7 @@ impl Session {
             polygon_fill_drag: None,
             export_presets: Default::default(),
             brush_presets: Default::default(),
+            asset_trash: None,
             templates: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             template_files: Default::default(),
@@ -863,6 +868,7 @@ impl Session {
                 stroke_replays: Default::default(),
                 baked: BTreeMap::new(),
                 resources: BTreeMap::new(),
+                svg_sources: BTreeMap::new(),
                 painted_regions: Default::default(),
             },
             mesh,
@@ -1071,6 +1077,18 @@ impl Session {
         // A repaint of paths runs strokes on a temporary history, none of which is a step
         if !self.painting_paths {
             self.steps_added = self.steps_added.wrapping_add(1);
+        }
+    }
+
+    /// Makes the undo steps added since [`Session::steps_added`] was `since` one step, named as the last of them: one click that imports an image and puts it on a layer is undone at once
+    pub fn join_steps_since(&mut self, since: u64) {
+        let added = self.steps_added.wrapping_sub(since);
+        let Some(first) = usize::try_from(added).ok().filter(|added| *added >= 2).and_then(|added| self.undo.len().checked_sub(added)) else { return };
+        let Some((label, _)) = self.undo.pop_back() else { return };
+
+        self.undo.truncate(first + 1);
+        if let Some(step) = self.undo.back_mut() {
+            step.0 = label;
         }
     }
 

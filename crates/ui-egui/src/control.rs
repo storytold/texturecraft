@@ -149,11 +149,22 @@ const REPLACES_PROJECT: [&str; 3] = ["file.close", "project.new", "project.sampl
 #[cfg(not(target_arch = "wasm32"))]
 const WRITES_OWN_FILE: [&str; 2] = ["file.save", "ui.saveReduced"];
 
-/// Commands that write, rename or remove files in the person's libraries (brush presets, export
-/// presets, project templates), which are outside the agent folders.
+/// Commands that write, rename or remove files in the person's libraries (brush presets, saved smart materials and masks, export presets, project templates, imported fonts), outside the agent folders
 #[cfg(not(target_arch = "wasm32"))]
-const WRITES_LIBRARY: [&str; 6] =
-    ["brush.preset.store", "brush.preset.rename", "brush.preset.delete", "export.preset.save", "export.preset.remove", "project.template.save"];
+const WRITES_LIBRARY: [&str; 12] = [
+    "brush.preset.store",
+    "brush.preset.rename",
+    "brush.preset.delete",
+    "library.add",
+    "library.rename",
+    "library.delete",
+    "library.export",
+    "library.restore",
+    "export.preset.save",
+    "export.preset.remove",
+    "project.template.save",
+    "text.font.import",
+];
 
 /// Why an agent may not change the person's libraries.
 #[cfg(not(target_arch = "wasm32"))]
@@ -264,6 +275,8 @@ fn project_replaced(app: &mut TextureCraftApp) {
     app.resize = None;
     app.pbr_import = None;
     app.layer_panel = Default::default();
+    app.svg_parts = None;
+    app.text_settings = None;
 }
 
 pub(crate) fn encode_png(w: u32, h: u32, rgba: Vec<u8>) -> Option<(u32, u32, Vec<u8>)> {
@@ -316,6 +329,8 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
         wheel_inverse,
         gpu_raytracing,
         libraries,
+        default_library,
+        hidden_libraries,
         background,
         show_world_axes,
         show_keyboard_helper,
@@ -364,8 +379,16 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             let before = app.session.camera;
             match texturecraft_engine::execute(&mut app.session, id, command_params) {
                 Ok(value) => {
-                    if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
+                    if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete" | "library.restore") {
                         app.thumbs.forget_saved_files();
+                    }
+
+                    // The Assets panel lists the user's library files as they are now
+                    if id.starts_with("library.") || id == "text.font.import" {
+                        app.library = None;
+                    }
+                    if id == "text.font.import" {
+                        app.ui.text.fonts.clear();
                     }
 
                     // Work from the old project must not reach its replacement

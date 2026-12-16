@@ -43,6 +43,7 @@ fn sample() -> Sample {
             .into(),
         thumbnail: Some(vec![137, 80, 78, 71]),
         resources: [("bricks.png".to_string(), vec![9, 8, 7])].into(),
+        svg_sources: BTreeMap::new(),
         warnings: Vec::new(),
     };
     Sample { pf, paint }

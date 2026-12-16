@@ -13,6 +13,7 @@ use texturecraft_engine::core::PROJECT_EXT;
 use texturecraft_engine::formats::ExportedFile;
 use texturecraft_engine::formats::export::sanitize_file_stem;
 use texturecraft_engine::formats::mesh_import::MESH_EXTENSIONS;
+use texturecraft_engine::tile_set_cmds::tile_sets;
 
 use crate::TextureCraftApp;
 use crate::held_dialogs::HeldDialogs;
@@ -23,6 +24,8 @@ pub const OPEN_EXTS: &[&str] = &[PROJECT_EXT, "glb", "gltf", "fbx", "dae", "usd"
 
 /// Images File › Import resources accepts.
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "tga", "tif", "tiff", "bmp", "webp", "exr", "hdr"];
+/// Drawings that import as an image drawn at the project's resolution (`resource.svg`)
+pub const SVG_EXTS: &[&str] = &["svg", "svgz"];
 
 /// Equirect HDR images Display settings › Import HDR accepts.
 pub const ENV_EXTS: &[&str] = &["hdr", "exr"];
@@ -61,7 +64,8 @@ pub fn poll(app: &mut TextureCraftApp) {
     apply_picked(app, picked);
 }
 
-fn apply_picked(app: &mut TextureCraftApp, picked: Vec<(String, Vec<u8>, Pick)>) {
+fn apply_picked(app: &mut TextureCraftApp, mut picked: Vec<(String, Vec<u8>, Pick)>) {
+    import_tile_sets(app, &mut picked);
     for (name, bytes, pick) in picked {
         let done = match pick {
             Pick::Open => {
@@ -101,6 +105,49 @@ fn apply_picked(app: &mut TextureCraftApp, picked: Vec<(String, Vec<u8>, Pick)>)
         };
         if let Err(e) = done {
             app.toast(trf("Couldn't import {name}: {error}", &[("name", &name), ("error", &e)]), true);
+        }
+    }
+}
+
+/// Opened pictures that are the UV tiles of one set (`wood.1001.png`, `wood.1002.png`...) import as that set; the others stay in `picked`
+fn import_tile_sets(app: &mut TextureCraftApp, picked: &mut Vec<(String, Vec<u8>, Pick)>) {
+    if !app.session.project_open {
+        return;
+    }
+
+    let is_picture = |name: &str| {
+        std::path::Path::new(name).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+    };
+    let opened: Vec<usize> =
+        picked.iter().enumerate().filter(|(_, (name, _, pick))| matches!(pick, Pick::Open) && is_picture(name)).map(|(index, _)| index).collect();
+    let names: Vec<&str> = opened.iter().map(|index| picked[*index].0.as_str()).collect();
+    let sets: Vec<Vec<usize>> = tile_sets(&names).into_iter().map(|set| set.tiles.values().map(|position| opened[*position]).collect()).collect();
+    if sets.is_empty() {
+        return;
+    }
+
+    let mut files: Vec<Option<(String, Vec<u8>)>> = Vec::with_capacity(picked.len());
+    let mut kept = Vec::new();
+    let in_set: std::collections::HashSet<usize> = sets.iter().flatten().copied().collect();
+    for (index, (name, bytes, pick)) in std::mem::take(picked).into_iter().enumerate() {
+        if in_set.contains(&index) {
+            files.push(Some((name, bytes)));
+        } else {
+            files.push(None);
+            kept.push((name, bytes, pick));
+        }
+    }
+    *picked = kept;
+
+    for set in sets {
+        let tiles: Vec<(String, Vec<u8>)> = set.iter().filter_map(|index| files.get_mut(*index).and_then(Option::take)).collect();
+        let count = tiles.len();
+        match app.session.import_tile_set_bytes(None, tiles) {
+            Ok((name, _)) => {
+                app.ui.dock.focus(crate::docking::Panel::Assets);
+                app.toast(trf("Imported {name} ({count} UV tiles)", &[("name", &name), ("count", &count)]), false);
+            }
+            Err(error) => app.toast(trf("Couldn't import UV tiles: {error}", &[("error", &error)]), true),
         }
     }
 }
@@ -147,26 +194,42 @@ pub(crate) fn use_environment(app: &mut TextureCraftApp, name: &str) {
 /// mesh file's bytes, after asking to save unsaved changes (errors become toasts).
 pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
     let path = std::path::Path::new(name);
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    if (IMAGE_EXTS.contains(&ext.as_str()) || MATERIAL_EXTS.contains(&ext.as_str())) && !app.session.project_open {
+    let ext = path.extension().and_then(|extension| extension.to_str()).unwrap_or("").to_ascii_lowercase();
+    if (IMAGE_EXTS.contains(&ext.as_str()) || SVG_EXTS.contains(&ext.as_str()) || MATERIAL_EXTS.contains(&ext.as_str())) && !app.session.project_open {
         app.toast(tr("No project is open"), true);
         return;
     }
 
     if IMAGE_EXTS.contains(&ext.as_str()) {
         match app.session.import_resource_bytes(name, bytes) {
-            Ok(res) => {
+            Ok(resource_name) => {
                 app.ui.dock.focus(crate::docking::Panel::Assets);
-                app.toast(trf("Imported {name}", &[("name", &res)]), false);
+                app.toast(trf("Imported {name}", &[("name", &resource_name)]), false);
             }
-            Err(e) => app.toast(trf("Couldn't import {name}: {error}", &[("name", &name), ("error", &e)]), true),
+            Err(error) => app.toast(trf("Couldn't import {name}: {error}", &[("name", &name), ("error", &error)]), true),
+        }
+        return;
+    }
+
+    if SVG_EXTS.contains(&ext.as_str()) {
+        match app.session.import_svg_bytes(name, bytes, Default::default()) {
+            Ok((resource_name, left_out)) => {
+                app.ui.dock.focus(crate::docking::Panel::Assets);
+                app.toast(trf("Imported {name}", &[("name", &resource_name)]), false);
+
+                // What the drawing left out is said, never a silent success
+                for warning in left_out {
+                    app.toast(warning, true);
+                }
+            }
+            Err(error) => app.toast(trf("Couldn't import {name}: {error}", &[("name", &name), ("error", &error)]), true),
         }
         return;
     }
 
     if MATERIAL_EXTS.contains(&ext.as_str()) {
-        if let Err(e) = app.session.add_smart_material_bytes(&bytes) {
-            app.toast(trf("Couldn't import {name}: {error}", &[("name", &name), ("error", &e)]), true);
+        if let Err(error) = app.session.add_smart_material_bytes(&bytes) {
+            app.toast(trf("Couldn't import {name}: {error}", &[("name", &name), ("error", &error)]), true);
         }
         return;
     }
@@ -176,7 +239,7 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
         return;
     }
 
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
+    let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Untitled");
     let next = if ext == PROJECT_EXT { Session::from_project_bytes(&bytes) } else { Session::from_mesh_bytes(name, &bytes, MESH_RESOLUTION, stem) };
     match next {
         Ok(next) => {
@@ -184,9 +247,11 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
             app.pbr_import = None;
             app.resize = None;
             app.layer_panel = Default::default();
+            app.svg_parts = None;
+            app.text_settings = None;
             app.toast(trf("Opened {name}", &[("name", &name)]), false);
         }
-        Err(e) => app.toast(trf("Couldn't open {name}: {error}", &[("name", &name), ("error", &e)]), true),
+        Err(error) => app.toast(trf("Couldn't open {name}: {error}", &[("name", &name), ("error", &error)]), true),
     }
 }
 
@@ -272,6 +337,8 @@ fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std:
         let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
         if MATERIAL_EXTS.iter().any(|material| extension.eq_ignore_ascii_case(material)) {
             app.run("material.load", serde_json::json!({ "path": display_path }));
+        } else if SVG_EXTS.iter().any(|svg| extension.eq_ignore_ascii_case(svg)) {
+            crate::import_resources::import_svg(app, &display_path);
         } else {
             crate::windows::open_path(app, &display_path);
         }
@@ -527,6 +594,22 @@ mod tests {
         assert!(app.ui.new_project.file.is_none());
         assert!(app.ui.new_project.file_bytes.is_none());
         assert!(previous_buffer.upgrade().is_none());
+    }
+
+    #[test]
+    fn dropped_tiles_import_as_one_set() {
+        let session = texturecraft_engine::sample_session(128, 32).unwrap();
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|context| TextureCraftApp::new(context, session));
+        let png = texturecraft_engine::formats::gray16_png(1, 1, [0.5].into_iter()).unwrap();
+        let app = harness.state_mut();
+        let images = app.session.doc.resources.len();
+
+        let dropped = ["wood.1001.png", "wood.1002.png", "scratch.png"].map(|name| (name.to_owned(), png.clone(), Pick::Open));
+        apply_picked(app, dropped.to_vec());
+
+        assert_eq!(app.session.doc.project.image_tile_sets["wood"].len(), 2, "the two tiles are one set");
+        assert_eq!(app.session.doc.resources.len(), images + 3, "the loose picture imports on its own");
     }
 
     #[test]

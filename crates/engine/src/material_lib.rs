@@ -89,6 +89,7 @@ pub(crate) fn one_set_document(src_set: &TextureSet, name: &str) -> Document {
         stroke_replays: Default::default(),
         baked: BTreeMap::new(),
         resources: BTreeMap::new(),
+        svg_sources: BTreeMap::new(),
         painted_regions: Default::default(),
     }
 }
@@ -124,6 +125,7 @@ impl Session {
             bake_paint: BTreeMap::new(),
             thumbnail: None,
             resources,
+            svg_sources: BTreeMap::new(),
             warnings: Vec::new(),
         };
         reservation.save_bytes(&snapshot).map_err(fe)
@@ -162,6 +164,7 @@ impl Session {
             baked: BTreeMap::new(),
             painted_regions: Default::default(),
             resources,
+            svg_sources: BTreeMap::new(),
         };
 
         let id = self.edit("Add smart material", |s| {

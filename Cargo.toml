@@ -48,6 +48,8 @@ log = "0.4"
 icu_normalizer = "2.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "tiff", "exr", "hdr", "bmp", "webp"] }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "6086036ba1adcaca4dc460da2810a870b02a837a" }
+# SVG image resources: the bounded usvg parse and resvg drawing (no text, no linked images)
+craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "6086036ba1adcaca4dc460da2810a870b02a837a", features = ["draw"] }
 half = "2"
 exr = { version = "1.73", default-features = false }
 eframe = { version = "0.37", default-features = false }

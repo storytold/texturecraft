@@ -90,6 +90,8 @@ mod histogram_cache;
 pub mod i18n;
 pub mod id_color_pick;
 #[cfg(not(target_arch = "wasm32"))]
+mod import_check;
+#[cfg(not(target_arch = "wasm32"))]
 mod import_resources;
 mod inactive_set_hint;
 mod instance_properties;
@@ -187,6 +189,7 @@ mod sample_project;
 pub mod saved_search;
 mod screen_color_pick;
 pub mod screen_pick;
+mod search_terms;
 mod section_page;
 #[cfg(not(target_arch = "wasm32"))]
 mod session_log_file;
@@ -201,6 +204,7 @@ pub mod shelf_drag_verdict;
 mod shelf_entry;
 pub mod shelf_favorite;
 mod shelf_folders;
+mod shelf_library;
 mod shelf_menu;
 pub mod shelf_panes;
 pub mod shelf_preview;
@@ -208,12 +212,15 @@ pub mod shelf_query;
 pub mod shelf_second;
 mod shelf_tabs;
 mod shelf_toolbar;
+pub mod shelf_undo;
 pub mod shelf_updates;
 pub mod shelf_view;
 mod shortcut_dispatch;
 mod slot_thumbnail;
 #[cfg(not(target_arch = "wasm32"))]
 mod smart_mask_menu;
+#[cfg(not(target_arch = "wasm32"))]
+mod smart_material_menu;
 mod soft_box;
 mod source_choice;
 mod source_slot;
@@ -221,8 +228,10 @@ pub mod state;
 mod stencil_choice;
 mod stencil_sheet;
 mod surface_paint_point;
+mod svg_parts;
 pub mod symmetry;
 mod tabbed_page;
+mod text_settings_panel;
 mod texture_set_list;
 mod texture_set_settings;
 pub mod theme;
@@ -398,6 +407,14 @@ pub struct TextureCraftApp {
     pub fps: f32,
     /// User smart materials found in the library folder (refreshed on demand).
     pub library: Option<Vec<std::path::PathBuf>>,
+    /// Each listed file's [`shelf::file_stamp`] when the library was read, so an edited file's tile renders again
+    pub(crate) library_stamps: std::collections::HashMap<std::path::PathBuf, u64>,
+    /// The pictures, environments and brushes of the libraries added in Settings > Libraries
+    pub(crate) library_files: shelf_library::LibraryFiles,
+    /// The parts window of an SVG image, when open
+    pub(crate) svg_parts: Option<svg_parts::SvgParts>,
+    /// The text image whose settings window is open
+    pub(crate) text_settings: Option<String>,
     /// Rendering mode's path tracer.
     pub render: render_mode::RenderView,
     /// Smoothed CPU time spent building the UI per frame (ms).
@@ -632,6 +649,10 @@ impl TextureCraftApp {
             ui_ms: 0.0,
             profiler: profile::Profiler::default(),
             library: None,
+            library_stamps: Default::default(),
+            library_files: shelf_library::LibraryFiles::default(),
+            svg_parts: None,
+            text_settings: None,
             render: render_mode::RenderView::default(),
             last_paint_point: None,
             last_paint_uv: None,
@@ -791,7 +812,7 @@ impl TextureCraftApp {
 
         match texturecraft_engine::execute(&mut self.session, id, &params) {
             Ok(value) => {
-                if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
+                if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete" | "library.restore") {
                     self.thumbs.forget_saved_files();
                 }
 
@@ -803,6 +824,8 @@ impl TextureCraftApp {
                     self.link_imports.clear();
                     self.link_cooks.clear();
                     self.layer_panel = Default::default();
+                    self.svg_parts = None;
+                    self.text_settings = None;
                 }
 
                 // Schedule the reset only when Painting or Baking draws a 2D view
@@ -1918,6 +1941,19 @@ pub fn user_dir(sub: &str) -> std::path::PathBuf {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn library_dir() -> std::path::PathBuf {
     user_dir("library")
+}
+
+/// Where new smart materials, smart masks and added saved assets go (folder, shown name): the default library when it is there, else Your assets
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_library(prefs: &state::Prefs) -> (std::path::PathBuf, String) {
+    let default = prefs.default_library.trim();
+    prefs
+        .libraries
+        .iter()
+        .filter(|location| !default.is_empty() && location.name.trim() == default)
+        .map(|location| (std::path::PathBuf::from(location.path.trim()), location.name.trim().to_owned()))
+        .find(|(dir, _)| dir.is_dir())
+        .unwrap_or_else(|| (library_dir(), i18n::tr("Your assets").to_owned()))
 }
 
 /// Monotonic milliseconds for frame deadlines and elapsed times.

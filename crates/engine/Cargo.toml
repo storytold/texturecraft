@@ -18,6 +18,7 @@ texturecraft-compose = { workspace = true }
 texturecraft-paint = { workspace = true }
 texturecraft-bake = { workspace = true }
 texturecraft-formats = { workspace = true }
+craft-svg = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true, features = ["rc"] }
 log = { workspace = true }

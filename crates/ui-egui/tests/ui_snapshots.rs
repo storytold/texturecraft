@@ -743,8 +743,12 @@ fn save_with_pointer(harness: &mut Harness<'_, TextureCraftApp>, dir: &Path, nam
 
 /// Assets types the pass 2 snapshots show, as indexes into the Assets panel's type row
 const SMART_MATERIALS_TYPE: usize = 1;
+const SMART_MASKS_TYPE: usize = 2;
 const BRUSHES_TYPE: usize = 4;
 const TEXTURES_TYPE: usize = 6;
+
+/// How long a saved asset's ball may take to draw on a busy machine before the snapshot gives up
+const SAVED_BALL_DRAW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// A move from a pressed tile or row long enough to start a drag
 const DRAG_START: egui::Vec2 = egui::vec2(12.0, 12.0);
@@ -759,7 +763,7 @@ const PROPERTIES_HEIGHT_SHARE: f32 = 0.75;
 const EDGE_DRAG_STEPS: usize = 4;
 const EDGE_DRAG_STEP: f32 = 15.0;
 
-/// Assets pass 2, every screen mid-interaction (menus, submenu, favorites, custom preview, drag ghost, refresh popup, second panel); `TC_UI_THEMES` adds dark and light
+/// Assets pass 2, every screen mid-interaction (menus, submenu, favorites, custom preview, drag ghost, refresh popup, search tab); `TC_UI_THEMES` adds dark and light
 #[test]
 #[ignore]
 fn assets_pass_two_snapshots() {
@@ -958,18 +962,18 @@ fn assets_pass_two_snapshots() {
         harness.state_mut().ui.shelf_panes.filter_by_path = false;
         harness.run_steps(3);
 
-        // 07: the folder button hovered, then the second panel searching "brick"
-        harness.get_by_label("New Assets panel").hover();
+        // 07: Open in a new tab hovered, then the new search tab searching "brick"
+        harness.get_by_label("Open in a new tab").hover();
         harness.run_steps(30);
-        shot(&mut harness, "07-folder-button");
-        harness.get_all_by_label("New Assets panel").next().unwrap().click();
+        shot(&mut harness, "07-open-in-new-tab");
+        harness.get_all_by_label("Open in a new tab").next().unwrap().click();
         harness.run_steps(3);
         let left_of_view = harness.state().viewport_rect.min.x;
-        harness.get_all_by_role(Role::TextInput).find(|field| field.rect().max.x < left_of_view).expect("the second panel's search").click();
+        harness.get_all_by_role(Role::TextInput).find(|field| field.rect().max.x < left_of_view).expect("the search tab's search").click();
         harness.run_steps(2);
         harness.event(Event::Text("brick".into()));
         settle_thumbnails(&mut harness);
-        shot(&mut harness, "07-second-panel");
+        shot(&mut harness, "07-search-tab");
     }
     std::fs::remove_dir_all(files).unwrap();
 }
@@ -1886,6 +1890,66 @@ fn eyedropper_pointer_snapshots() {
             save(&mut harness, &output_dir, "eyedropper-at-bottom-left-corner");
         }
     }
+}
+
+/// A saved copy of a built-in smart material, and a saved smart mask, drawn on the ball beside the built-in tile they came from
+#[test]
+#[ignore]
+fn saved_smart_material_tiles_snapshot() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+
+    let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let library = std::env::temp_dir().join(format!("tc_saved_tiles_{}", std::process::id()));
+    std::fs::create_dir_all(&library).unwrap();
+
+    let mut source = texturecraft_engine::sample_session(256, 64).unwrap();
+    let steel = execute(&mut source, "material.apply", &json!({"material": "steel_painted_worn"})).unwrap()["layer"].clone();
+    execute(&mut source, "material.save", &json!({"layer": steel, "path": library.join("Steel painted worn (my copy).tcmat").display().to_string()})).unwrap();
+    let fill = execute(&mut source, "layer.add.fill", &json!({"color": [0.8, 0.1, 0.08]})).unwrap()["layer"].clone();
+    execute(&mut source, "mask.smart.apply", &json!({"name": "edges_sharp", "layer": fill})).unwrap();
+    execute(&mut source, "mask.smart.create", &json!({"layer": fill, "path": library.join("Edges sharp (my copy).tcmask").display().to_string()})).unwrap();
+
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .wgpu()
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|context| TextureCraftApp::new(context, session));
+    let app = harness.state_mut();
+    app.ui.prefs.libraries.push(texturecraft_ui_egui::state::LibraryLocation { name: "mine".into(), path: library.display().to_string() });
+    app.library = None;
+
+    let saved_tiles = [(SMART_MATERIALS_TYPE, "steel painted worn", "smart-material-saved-tile"), (SMART_MASKS_TYPE, "edges sharp", "smart-mask-saved-tile")];
+    for (shelf_type, search, name) in saved_tiles {
+        harness.state_mut().ui.shelf_tab = shelf_type;
+        harness.state_mut().ui.shelf_filter = search.into();
+        let started = std::time::Instant::now();
+        loop {
+            harness.run_steps(1);
+            let tiles: Vec<egui::Rect> = harness
+                .query_all_by(|node| node.role() == egui::Role::Button && node.label().is_some_and(|label| label.to_lowercase().starts_with(search)))
+                .map(|node| node.rect())
+                .collect();
+            let drawn = |tile: &egui::Rect| {
+                harness
+                    .output()
+                    .shapes
+                    .iter()
+                    .any(|clipped| clipped.shape.texture_id() != egui::TextureId::default() && tile.contains_rect(clipped.shape.visual_bounding_rect()))
+            };
+            if tiles.len() == 2 && tiles.iter().all(drawn) {
+                break;
+            }
+
+            assert!(started.elapsed() < SAVED_BALL_DRAW_TIMEOUT, "{name}: the two tiles did not draw their balls");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        save(&mut harness, &output_dir, name);
+    }
+    std::fs::remove_dir_all(&library).ok();
 }
 
 /// Gives the shelf thumbnails rendered off the UI thread time to arrive

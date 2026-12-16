@@ -523,7 +523,7 @@ fn smart_material_picker(app: &mut TextureCraftApp, anchor: &Response, popup: Id
         crate::shelf::scan_library(app);
     }
 
-    let tabs = || smart_material_tabs(app.library.as_deref().unwrap_or_default());
+    let tabs = || smart_material_tabs(app.library.as_deref().unwrap_or_default(), &app.library_stamps);
     match resource_picker::show(anchor, popup, &mut app.thumbs, None, false, tabs) {
         Some(SmartMaterialChoice::BuiltIn(id)) => {
             app.run("material.apply", json!({"material": id}));
@@ -536,7 +536,7 @@ fn smart_material_picker(app: &mut TextureCraftApp, anchor: &Response, popup: Id
 }
 
 /// The smart material picker's one tab: the built-in smart materials, then the ones the user saved
-fn smart_material_tabs(library: &[PathBuf]) -> Vec<PickerTab<SmartMaterialChoice>> {
+fn smart_material_tabs(library: &[PathBuf], stamps: &std::collections::HashMap<PathBuf, u64>) -> Vec<PickerTab<SmartMaterialChoice>> {
     let built_in = MATERIALS
         .iter()
         .filter(|material| material.smart)
@@ -555,7 +555,7 @@ fn smart_material_tabs(library: &[PathBuf]) -> Vec<PickerTab<SmartMaterialChoice
             id: SmartMaterialChoice::Saved(path.clone()),
             label: crate::shelf::saved_material_name(path).to_owned(),
             caption: None,
-            picture: TilePicture::Glyph(ic::SPHERE),
+            picture: TilePicture::SavedSmartMaterial { path: path.clone(), stamp: stamps.get(path).copied().unwrap_or_default() },
         })
         .collect();
     let mut groups = vec![PickerGroup { header: Some(tr("Smart materials")), items: built_in }];
@@ -574,7 +574,7 @@ mod tests {
     #[test]
     fn the_smart_material_picker_lists_only_files_it_can_name_to_the_load_command() {
         let unnameable = PathBuf::from(std::ffi::OsString::from_vec(b"/library/rust\xff.tcmat".to_vec()));
-        let tabs = smart_material_tabs(&[unnameable, PathBuf::from("/library/steel.tcmat")]);
+        let tabs = smart_material_tabs(&[unnameable, PathBuf::from("/library/steel.tcmat")], &Default::default());
 
         let saved: Vec<_> = tabs
             .iter()

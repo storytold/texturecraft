@@ -212,6 +212,14 @@ pub fn elided(painter: &egui::Painter, text: impl Into<String>, size: f32, color
     painter.layout_job(job)
 }
 
+/// A decorative icon drawn in the layout without an accessibility node, so screen readers skip it; the text beside it says what it means
+pub(crate) fn decorative_icon(ui: &mut Ui, icon: &str, font: egui::FontId, color: Color32) -> Response {
+    let galley = ui.painter().layout_no_wrap(icon.to_owned(), font, color);
+    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    ui.painter().galley(rect.min, galley, color);
+    response
+}
+
 /// A square Phosphor icon button with a tooltip and an accent well when selected
 pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, selected: bool, size: f32) -> Response {
     icon_button_without_tooltip(ui, icon, tooltip, selected, size).on_hover_text(tooltip)

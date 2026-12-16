@@ -100,6 +100,8 @@ pub struct ProjectFile<Resource = Vec<u8>, MeshBytes = Vec<u8>> {
     pub thumbnail: Option<Vec<u8>>,
     /// Imported resources (images used by fills, alphas, stencils), by name: original bytes.
     pub resources: BTreeMap<String, Resource>,
+    /// The SVG files of SVG image resources, by resource name (saved under `svg/`); the resource itself holds a PNG of the drawing
+    pub svg_sources: BTreeMap<String, Resource>,
     /// Import warnings for the caller's log; never saved in the archive
     pub warnings: Vec<String>,
 }
@@ -118,6 +120,9 @@ impl<Resource, MeshBytes> ProjectFile<Resource, MeshBytes> {
         Ok(())
     }
 }
+
+/// The archive folder of SVG resources' files
+const SVG_DIR: &str = "svg";
 
 /// Maximum length of a resource name after sanitization.
 pub const MAX_RESOURCE_NAME_LEN: usize = 120;
@@ -346,6 +351,17 @@ fn entries(project_file: &ProjectFile<impl Borrow<Vec<u8>>, impl Borrow<Vec<u8>>
         });
     }
 
+    used.clear();
+    for (name, source) in &project_file.svg_sources {
+        let bytes = source.borrow();
+        out.push(Entry {
+            name: unique_entry_name(SVG_DIR, name, &mut used),
+            options: deflate,
+            weight: bytes.len() as u64,
+            body: Box::new(move |w| w.write_all(bytes)),
+        });
+    }
+
     Ok(out)
 }
 
@@ -549,6 +565,7 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
         bake_paint: BTreeMap::new(),
         thumbnail: None,
         resources: BTreeMap::new(),
+        svg_sources: BTreeMap::new(),
         warnings: Vec::new(),
         project,
     };

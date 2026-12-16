@@ -61,7 +61,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Scan PBR texture folder",
             [],
             None,
-            "{path | files, name?, normalFormat?, choose?, projection?, scale?} → {name, maps, candidates, normalFormat, channelsAvailable, ignored}: native paths only; validates import options without decoding or changing the project",
+            "{path | files, name?, normalFormat?, choose?, projection?, scale?} → {name, maps, candidates, normalFormat, channelsAvailable, ignored, tileSets: [{name, tiles: {\"1001\": file}}] (UV tiles of one picture, for resource.importTiles)}: native paths only; validates import options without decoding or changing the project",
             always,
             scan
         ),
@@ -449,14 +449,24 @@ fn scan(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.scanPbrFolder";
     let options = options(cmd, p, &s.mesh)?;
     let found = native::find(cmd, p)?;
+
+    // Files that are the UV tiles of one picture are listed, so a folder of tiles is imported with resource.importTiles
+    let names: Vec<&str> = found.files.iter().map(|(name, _)| name.as_str()).collect();
+    let tile_sets = crate::tile_set_cmds::tile_sets(&names);
     let set = detect_with(&found.files, &options.choose)?;
     let mut reply = report(&set, options.normal_format);
-    if let Some(o) = reply.as_object_mut() {
-        o.insert("name".into(), json!(options.name.or(found.name)));
-        o.insert(
-            "channelsAvailable".into(),
-            json!(s.doc.project.texture_set(s.ts()).map(|t| t.channel_list()).unwrap_or_default().iter().map(|c| c.id()).collect::<Vec<_>>()),
-        );
+    let tile_set_values: Vec<Value> = tile_sets
+        .iter()
+        .map(|tile_set| {
+            let tiles: BTreeMap<String, &str> = tile_set.tiles.iter().map(|(tile, index)| (tile.to_string(), names[*index])).collect();
+            json!({"name": tile_set.name, "tiles": tiles})
+        })
+        .collect();
+    if let Some(reply_object) = reply.as_object_mut() {
+        reply_object.insert("tileSets".into(), json!(tile_set_values));
+        reply_object.insert("name".into(), json!(options.name.or(found.name)));
+        let channels = s.doc.project.texture_set(s.ts()).map(|texture_set| texture_set.channel_list()).unwrap_or_default();
+        reply_object.insert("channelsAvailable".into(), json!(channels.iter().map(|channel| channel.id()).collect::<Vec<_>>()));
     }
     Ok(reply)
 }

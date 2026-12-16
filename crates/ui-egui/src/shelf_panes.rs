@@ -10,7 +10,7 @@ use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
 use crate::pane_split::{ResizeHandle, ResizeHandleStyle, SplitLayout, split_rect};
 use crate::saved_search::SavedSearch;
-use crate::shelf::TABS;
+use crate::shelf_query::ShelfQuery;
 use crate::theme::Tokens;
 use crate::unavailable::NOT_AVAILABLE;
 use crate::widgets::icon_button;
@@ -26,8 +26,6 @@ const PANE_MIN_HEIGHT_POINTS: f32 = 40.0;
 const FAVORITES: &str = n_("Favorites");
 /// The reference's other built-in saved searches, shown greyed until they work
 const UNAVAILABLE_SEARCHES: [&str; 2] = [n_("3D Assets"), n_("Flattened layers")];
-/// The reference's font libraries after the asset libraries, shown greyed until they work
-const FONT_LIBRARIES: [&str; 2] = [n_("System fonts"), n_("User fonts")];
 /// The pane header's caption size in points
 const HEADER_FONT_SIZE_POINTS: f32 = 10.0;
 
@@ -167,14 +165,7 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, paths: &[Vec<String>],
         if ui.selectable_label(app.ui.shelf_path.is_empty(), tr("All libraries")).clicked() {
             picked = Some(Vec::new());
         }
-        folders(ui, shown_paths, &[], &app.ui.shelf_path, &mut picked);
-
-        // Font libraries contain no matching assets while they are unavailable
-        if !hiding {
-            for library in FONT_LIBRARIES {
-                ui.add_enabled(false, egui::Button::selectable(false, tr(library))).on_disabled_hover_text(tr(NOT_AVAILABLE));
-            }
-        }
+        folders(ui, &app.library_files, shown_paths, &[], &app.ui.shelf_path, &mut picked);
     });
 
     if let Some(path) = picked {
@@ -182,19 +173,32 @@ fn filter_by_path(app: &mut TextureCraftApp, ui: &mut Ui, paths: &[Vec<String>],
     }
 }
 
-/// The folders below `prefix`: one with folders inside opens and closes, a click on a name picks it
-fn folders(ui: &mut Ui, paths: &[Vec<String>], prefix: &[String], current: &[String], picked: &mut Option<Vec<String>>) {
-    for child in crate::shelf_folders::children(paths, prefix) {
+/// The folders below `prefix`: one with folders inside opens and closes, a click on a name picks it; an added library whose folder is gone is marked (`files`)
+fn folders(
+    ui: &mut Ui,
+    files: &crate::shelf_library::LibraryFiles,
+    paths: &[Vec<String>],
+    prefix: &[String],
+    current: &[String],
+    picked: &mut Option<Vec<String>>,
+) {
+    let children = crate::shelf_folders::children(paths, prefix);
+    for (index, child) in children.iter().cloned().enumerate() {
+        if crate::shelf_folders::rule_before(prefix.len(), index.checked_sub(1).and_then(|previous| children.get(previous)), &child) {
+            ui.separator();
+        }
         let path: Vec<String> = prefix.iter().cloned().chain([child.clone()]).collect();
-        let name = crate::shelf_folders::name(prefix.len(), &child);
+        let name = crate::shelf_folders::label(files, prefix.len(), &child);
         let selected = current == path.as_slice();
         let has_children = paths.iter().any(|candidate| candidate.len() > path.len() && candidate.starts_with(&path));
 
         if !has_children {
             ui.indent(("shelf_path_leaf", &path), |ui| {
-                if ui.selectable_label(selected, name).clicked() {
+                let response = ui.selectable_label(selected, &name);
+                if response.clicked() {
                     *picked = Some(path.clone());
                 }
+                crate::shelf_folders::explain_missing(files, prefix.len(), &child, response);
             });
             continue;
         }
@@ -203,11 +207,13 @@ fn folders(ui: &mut Ui, paths: &[Vec<String>], prefix: &[String], current: &[Str
         let open_by_default = current.starts_with(&path);
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open_by_default)
             .show_header(ui, |ui| {
-                if ui.selectable_label(selected, name).clicked() {
+                let response = ui.selectable_label(selected, &name);
+                if response.clicked() {
                     *picked = Some(path.clone());
                 }
+                crate::shelf_folders::explain_missing(files, prefix.len(), &child, response);
             })
-            .body(|ui| folders(ui, paths, &path, current, picked));
+            .body(|ui| folders(ui, files, paths, &path, current, picked));
     }
 }
 
@@ -225,7 +231,7 @@ const ALL_ROW: usize = 0;
 const FAVORITES_ROW: usize = 1;
 const FIXED_SEARCH_ROWS: usize = 2;
 
-/// "All", Favorites, then the saved queries; the header's button saves the current one, a right-click deletes one
+/// "All", Favorites, then the saved queries; the header's button saves the current one, a right-click opens one in a new tab, renames or deletes it
 fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui) {
     let size = ui.spacing().interact_size.y;
     header(ui, tr("Saved searches"), |ui| {
@@ -243,6 +249,9 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui) {
     let row_height = ui.spacing().interact_size.y;
     let total_rows = first_saved_row + app.ui.shelf_saved_searches.len();
     let mut deleted_index = None;
+    let mut opened_index = None;
+    let rename_id = ui.make_persistent_id("saved_search_rename");
+    let mut renaming: Option<(usize, String)> = ui.data_mut(|data| data.get_temp(rename_id));
 
     // The fixed entries and saved searches share one scroll area
     egui::ScrollArea::vertical().id_salt("shelf_saved_searches").min_scrolled_height(0.0).auto_shrink([false, true]).show_rows(
@@ -274,6 +283,21 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui) {
                 let saved_index = row - first_saved_row;
                 let Some(saved) = app.ui.shelf_saved_searches.get(saved_index) else { continue };
 
+                if let Some((_, text)) = renaming.as_mut().filter(|(index, _)| *index == saved_index) {
+                    match rename_field(ui, text) {
+                        Some(true) => {
+                            let name = text.trim().to_owned();
+                            if let Some(saved) = app.ui.shelf_saved_searches.get_mut(saved_index).filter(|_| !name.is_empty()) {
+                                saved.name = name;
+                            }
+                            renaming = None;
+                        }
+                        Some(false) => renaming = None,
+                        None => {}
+                    }
+                    continue;
+                }
+
                 let selected = saved.favorites_only == favorites_only
                     && saved.filter == app.ui.shelf_filter
                     && saved.tab == app.ui.shelf_tab
@@ -285,6 +309,14 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui) {
                 }
 
                 response.context_menu(|ui| {
+                    if ui.button(tr("Open in a new tab")).clicked() {
+                        opened_index = Some(saved_index);
+                        ui.close();
+                    }
+                    if ui.button(tr("Rename")).clicked() {
+                        renaming = Some((saved_index, saved.name.clone()));
+                        ui.close();
+                    }
                     if ui.button(tr("Delete")).clicked() {
                         deleted_index = Some(saved_index);
                         ui.close();
@@ -294,26 +326,70 @@ fn saved_searches(app: &mut TextureCraftApp, ui: &mut Ui) {
         },
     );
 
-    if let Some(index) = deleted_index {
-        app.ui.shelf_saved_searches.remove(index);
+    if let Some(saved) = opened_index.and_then(|index| app.ui.shelf_saved_searches.get(index)).cloned() {
+        let query = ShelfQuery { filter: saved.filter, tab: saved.tab, path: saved.path, favorites_only: saved.favorites_only };
+        crate::shelf_second::open(app, &saved.name, query);
     }
+    if let Some(index) = deleted_index.filter(|index| *index < app.ui.shelf_saved_searches.len()) {
+        app.ui.shelf_saved_searches.remove(index);
+        renaming = None;
+    }
+    ui.data_mut(|data| match renaming {
+        Some(renaming) => {
+            data.insert_temp(rename_id, renaming);
+        }
+        None => {
+            data.remove_temp::<(usize, String)>(rename_id);
+        }
+    });
 }
 
-/// The shelf's query, named after its search text, else its folder, else Favorites, else its tab
+/// A saved search's name being edited in its row: Some(true) when Enter or a click elsewhere keeps it, Some(false) when Escape drops it
+fn rename_field(ui: &mut Ui, text: &mut String) -> Option<bool> {
+    let response = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width()));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Saved search name")));
+    if !response.has_focus() && !response.lost_focus() {
+        response.request_focus();
+    }
+    if response.has_focus() {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|data| data.insert_temp(rename_keyboard_memory(), pass));
+    }
+
+    if response.lost_focus() {
+        return Some(!ui.input(|input| input.key_pressed(egui::Key::Escape)));
+    }
+
+    None
+}
+
+/// Where the pass in which a saved search's name field last had the keyboard is kept
+fn rename_keyboard_memory() -> egui::Id {
+    egui::Id::unique("saved_search_rename_had_keyboard")
+}
+
+/// Whether a saved search's name field had the keyboard last pass: egui lets go of the focus as an Escape comes in, before the shortcuts read it
+pub(crate) fn rename_had_keyboard(ctx: &egui::Context) -> bool {
+    let noted = ctx.data(|data| data.get_temp::<u64>(rename_keyboard_memory()));
+    noted.is_some_and(|pass| pass.saturating_add(1) == ctx.cumulative_pass_nr())
+}
+
+/// The shelf's query, named after its search text, else its folder, else Favorites, else its types
 fn current_query(app: &TextureCraftApp) -> SavedSearch {
     let filter = &app.ui.shelf_filter;
     let tab = app.ui.shelf_tab;
     let path = &app.ui.shelf_path;
     let favorites_only = app.ui.shelf_favorites_only;
     let name = if !filter.is_empty() {
-        filter.as_str()
+        filter.clone()
     } else if let Some(folder) = path.last() {
-        crate::shelf_folders::name(path.len() - 1, folder)
+        crate::shelf_folders::name(path.len() - 1, folder).to_owned()
     } else if favorites_only {
-        tr(FAVORITES)
+        tr(FAVORITES).to_owned()
     } else {
-        TABS.get(tab).map_or_else(|| tr("All"), |(_, _, label)| tr(label))
+        let types: Vec<&str> = crate::shelf_tabs::picked_labels(tab).map(tr).collect();
+        if types.is_empty() { tr("All").to_owned() } else { types.join(", ") }
     };
 
-    SavedSearch { name: name.to_owned(), filter: filter.clone(), tab, path: path.clone(), favorites_only }
+    SavedSearch { name, filter: filter.clone(), tab, path: path.clone(), favorites_only }
 }

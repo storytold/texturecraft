@@ -349,15 +349,25 @@ impl Headless {
         Ok(out.reply(textures))
     }
 
-    /// Import an image file as a project resource (for `layer.add.image`, `tool.stencil`).
-    pub fn import_resource(&mut self, path: &str) -> Result<Value, AutomationError> {
+    /// Import an image file as a project resource (for `layer.add.image`, `tool.stencil`), filed under folder `prefix` when it holds a `/`, else with `prefix` in front of its name
+    pub fn import_resource(&mut self, path: &str, prefix: &str) -> Result<Value, AutomationError> {
         self.require_project()?;
         let bytes = self.read(path)?;
+
+        // An SVG is drawn at the project's resolution, saying what the drawing left out; it keeps its file's name, as in the app
+        if matches!(ext_of(path).as_str(), "svg" | "svgz") {
+            if !prefix.trim().is_empty() {
+                return Err(AutomationError::BadRequest(format!("{path}: an SVG drawing keeps its file's name, so it takes no `prefix`")));
+            }
+
+            let (name, warnings) = self.session.import_svg_bytes(path, bytes, Default::default())?;
+            return Ok(json!({ "name": name, "warnings": warnings }));
+        }
 
         // The same share of RAM as the app's resource.import
         let budget = texturecraft_engine::formats::configured_ram_budget();
 
-        Ok(json!({ "name": self.session.import_resource_bytes_within(path, bytes, budget)? }))
+        Ok(json!({ "name": self.session.import_resource_bytes_within(prefix, path, bytes, budget)? }))
     }
 
     /// Save a layer (default: the selected one) as a smart material file (`.tcmat`).
@@ -618,6 +628,60 @@ mod tests {
 
         assert!(!String::from_utf8_lossy(&mesh.bytes).contains("cHJpdmF0ZQ"), "the linked file outside the mesh folder was inlined");
         assert!(mesh.warnings.iter().any(|w| w.contains("linked.bin is outside the mesh's folder")), "{:?}", mesh.warnings);
+    }
+
+    #[test]
+    fn an_imported_image_with_a_slash_prefix_is_filed_in_that_folder() {
+        let root = std::env::temp_dir().join(format!("tc-headless-import-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("dust.png"), texturecraft_engine::formats::mcmat::mesh_map_png(2, 1, &[0.5; 4]).unwrap()).unwrap();
+        let workspace = crate::workspace::AuthorizedWorkspace::new(Some(&root), None).unwrap();
+        let session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
+        let mut client = Headless::new(session, Filesystem::Workspace(workspace));
+
+        let result = client.import_resource("dust.png", "metal/rust").unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(result["name"], "dust.png");
+        assert_eq!(client.session.doc.project.resource_folders.get("dust.png").map(String::as_str), Some("metal/rust"));
+    }
+
+    #[test]
+    fn an_svg_within_the_read_root_imports_as_a_drawn_image() {
+        let root = std::env::temp_dir().join(format!("tc-headless-import-svg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="#00ff00"/><text>x</text></svg>"##;
+        std::fs::write(root.join("logo.svg"), svg).unwrap();
+        let workspace = crate::workspace::AuthorizedWorkspace::new(Some(&root), None).unwrap();
+        let session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
+        let mut client = Headless::new(session, Filesystem::Workspace(workspace));
+
+        let result = client.import_resource("logo.svg", "").unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        let image = &client.session.images[result["name"].as_str().unwrap()];
+        assert_eq!((image.width, image.height), (128, 64), "drawn at the project's resolution, not decoded as a picture");
+        assert!(result["warnings"].to_string().contains("<text>"), "{result}");
+    }
+
+    #[test]
+    fn an_svg_with_a_prefix_is_refused_instead_of_filed_by_name_alone() {
+        let root = std::env::temp_dir().join(format!("tc-headless-import-svg-prefix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("logo.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#).unwrap();
+        let workspace = crate::workspace::AuthorizedWorkspace::new(Some(&root), None).unwrap();
+        let session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
+        let mut client = Headless::new(session, Filesystem::Workspace(workspace));
+        let resources_before = client.session.doc.resources.len();
+
+        let result = client.import_resource("logo.svg", "metal/rust");
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(result.is_err());
+        assert_eq!(client.session.doc.resources.len(), resources_before, "nothing is imported");
     }
 
     #[test]

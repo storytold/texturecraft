@@ -7,31 +7,13 @@ use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::{UiState, ViewLayout};
 use texturecraft_ui_egui::ui_state_store::UiStateStore;
 
+use crate::memory_storage::MemoryStorage;
+
 /// Narrowest a split view may get, as in `viewport.rs`
 const MIN_VIEW_WIDTH: f32 = 16.0;
 
 /// A press clear of the divider's 8 point grab zone and egui's 5 point interact radius
 const BESIDE_DIVIDER: f32 = 16.0;
-
-/// App storage held in memory, saved the way the app saves its state between runs
-#[derive(Default)]
-struct MemoryStorage(std::collections::HashMap<String, String>);
-
-impl eframe::Storage for MemoryStorage {
-    fn get_string(&self, key: &str) -> Option<String> {
-        self.0.get(key).cloned()
-    }
-
-    fn set_string(&mut self, key: &str, value: String) {
-        self.0.insert(key.to_owned(), value);
-    }
-
-    fn remove_string(&mut self, key: &str) {
-        self.0.remove(key);
-    }
-
-    fn flush(&mut self) {}
-}
 
 /// The sample project in the default split layout at 1600 x 960
 fn split_app() -> Harness<'static, TextureCraftApp> {
@@ -188,9 +170,9 @@ fn the_divider_position_survives_a_restart_and_old_saved_states_load_centred() {
     assert_eq!(restored.split_ratio, 0.3);
 
     // A state saved before the divider existed has no ratio
-    let mut saved: serde_json::Value = serde_json::from_str(&storage.0["ui.json"]).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&storage.values["ui.json"]).unwrap();
     assert!(saved.as_object_mut().unwrap().remove("split_ratio").is_some(), "the saved state names the ratio: {saved}");
-    storage.0.insert("ui.json".to_owned(), saved.to_string());
+    storage.values.insert("ui.json".to_owned(), saved.to_string());
     let restored = UiStateStore::default().load(Some(&storage)).expect("an older saved state loads");
     assert_eq!(restored.split_ratio, 0.5);
 }
@@ -204,10 +186,10 @@ fn old_textures_tab_index_migrates_without_changing_new_all_types() {
 
     assert_eq!(UiStateStore::default().load(Some(&storage)).map(|ui| ui.shelf_tab), Some(8));
 
-    let mut legacy: serde_json::Value = serde_json::from_str(&storage.0["ui.json"]).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_str(&storage.values["ui.json"]).unwrap();
     legacy.as_object_mut().unwrap().remove("shelf_path");
     legacy.as_object_mut().unwrap().insert("shelf_filter".into(), "shelf_path".into());
-    storage.0.insert("ui.json".into(), legacy.to_string());
+    storage.values.insert("ui.json".into(), legacy.to_string());
     assert_eq!(UiStateStore::default().load(Some(&storage)).map(|ui| ui.shelf_tab), Some(6));
 
     state.shelf_tab = 0;

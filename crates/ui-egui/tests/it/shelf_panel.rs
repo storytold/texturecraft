@@ -373,11 +373,11 @@ fn the_type_dropdown_lists_the_reference_entries_in_order() {
 
     let tops: Vec<f32> = TYPE_DROPDOWN.iter().map(|label| latest_node_with_label(&harness, label).rect().top()).collect();
     assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "the entries run top to bottom in the reference order: {tops:?}");
-    for label in TYPE_DROPDOWN {
-        let disabled = latest_node_with_label(&harness, label).accesskit_node().is_disabled();
-        assert_eq!(disabled, label == "Fonts", "only Fonts is greyed: {label}");
+    // Fonts is greyed only on a computer whose fonts have not been read (yet)
+    for label in TYPE_DROPDOWN.iter().filter(|label| **label != "Fonts") {
+        assert!(!latest_node_with_label(&harness, label).accesskit_node().is_disabled(), "{label} can be ticked");
     }
-    assert!(shows_not_available(&mut harness, "Fonts"), "Fonts explains why it is greyed");
+    assert!(!shows_not_available(&mut harness, "Fonts"), "Fonts is a type like the others");
 }
 
 #[test]
@@ -405,18 +405,18 @@ fn the_panes_list_the_reference_rows_and_grey_the_missing_ones() {
         let tops: Vec<f32> = rows.iter().map(|label| latest_node_with_label(&harness, label).rect().top()).collect();
         assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{rows:?} run top to bottom: {tops:?}");
     }
-    for label in ["3D Assets", "Flattened layers", "System fonts", "User fonts"] {
+    for label in ["3D Assets", "Flattened layers"] {
         assert!(latest_node_with_label(&harness, label).accesskit_node().is_disabled(), "{label} is greyed");
     }
-    for label in ["All", "Favorites", "All libraries", "Project", "Starter assets", "Your assets"] {
+    for label in ["All", "Favorites", "All libraries", "Project", "Starter assets", "Your assets", "System fonts", "User fonts"] {
         assert!(!latest_node_with_label(&harness, label).accesskit_node().is_disabled(), "{label} works");
     }
     assert!(shows_not_available(&mut harness, "Flattened layers"), "a greyed saved search explains itself");
-    assert!(shows_not_available(&mut harness, "User fonts"), "a greyed library explains itself");
 
     button(&harness, "Hide non-applicable folders").click();
     harness.run_steps(3);
 
+    // The Materials type is picked: no font applies
     assert!(harness.query_by_label("System fonts").is_none());
     assert!(harness.query_by_label("User fonts").is_none());
     assert!(harness.query_by_label("Starter assets").is_some());

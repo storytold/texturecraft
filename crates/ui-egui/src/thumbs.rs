@@ -349,6 +349,17 @@ impl Thumbs {
         self.custom_previews.clear();
     }
 
+    /// Release the tile and hover pictures of the previews `gone` lists by [`ShelfPreview::key`] (library files and fonts no longer listed)
+    pub(crate) fn forget_previews(&mut self, gone: &std::collections::HashSet<String>) {
+        if gone.is_empty() {
+            return;
+        }
+
+        let kept = |key: &String| !gone.contains(key.rsplit_once('@').map_or(key.as_str(), |(preview_key, _)| preview_key));
+        self.rendered.retain(|key, _| kept(key));
+        self.big_shown.retain(kept);
+    }
+
     /// Release custom textures after their last tile stops using the file
     pub(crate) fn retain_custom_previews(&mut self, previews: &[crate::shelf_custom_preview::ShelfCustomPreview]) {
         let in_use: std::collections::HashSet<_> = previews.iter().map(|preview| preview.file.as_path()).collect();
@@ -374,9 +385,24 @@ impl Thumbs {
             .clone()
     }
 
+    /// The tile picture of a library image, decoded on the worker; None until it returns it
+    pub(crate) fn library_file(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
+        self.worker_rendered(ctx, ShelfPreview::LibraryFile(path.to_path_buf()), IMAGE_PX, false)
+    }
+
+    /// A font tile's picture, drawn on the worker; None until it returns it
+    pub(crate) fn font(&mut self, ctx: &egui::Context, path: &Path, index: u32) -> Option<TextureHandle> {
+        self.worker_rendered(ctx, ShelfPreview::Font(path.to_path_buf(), index), IMAGE_PX, false)
+    }
+
     /// Smart mask thumbnail; None until the worker returns it
     pub fn smart_mask(&mut self, ctx: &egui::Context, id: &'static str) -> Option<TextureHandle> {
         self.worker_rendered(ctx, ShelfPreview::SmartMask(id), SPHERE_PX, false)
+    }
+
+    /// A saved smart material's or mask's thumbnail (`preview` a [`ShelfPreview::SavedSmart`]) on the orb; None until the worker returns it, or if the file doesn't read
+    pub(crate) fn saved_smart(&mut self, ctx: &egui::Context, preview: ShelfPreview) -> Option<TextureHandle> {
+        self.worker_rendered(ctx, preview, SPHERE_PX, false)
     }
 
     /// Generator thumbnail on the smart masks' orb; None until the worker returns it

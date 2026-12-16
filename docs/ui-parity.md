@@ -40,7 +40,7 @@ stable review references, not a complete inventory of the reference interface.
 UI-02, UI-07 and UI-08 were findings at the assessed `62b2b13` revision and are no longer missing in
 the integrated source. Effect rows now have a Rename action and editor, and anchors can record
 intermediate mask values for higher layers. Engine and compositor regressions cover mask-anchor
-consumption. Right-click a layer > *Create smart mask* saves its mask (all effects, parameters, painted pixels and images) as a user smart mask that the shelf lists under *My smart masks*; engine tests cover applying it to another layer and a fresh project. The original UI task audit did not exercise these new controls. The rename and anchor controls are now covered
+consumption. Right-click a layer > *Create smart mask* saves its mask (all effects, parameters, painted pixels and images) as a user smart mask that the shelf lists as a tile among the smart masks; engine tests cover applying it to another layer and a fresh project. The original UI task audit did not exercise these new controls. The rename and anchor controls are now covered
 by interface tests (`crates/ui-egui/tests/it/rename_anchor.rs`): renaming an effect row from its
 context menu, Undo and Redo of the rename, Escape, and Save as and Open keeping the name; adding an
 anchor point to a mask from the Add effect menu, picking it as the Source of a fill in a higher

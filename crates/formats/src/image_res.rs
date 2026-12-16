@@ -42,14 +42,34 @@ pub fn image_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
         return Ok((width, height));
     }
 
+    header_dimensions(std::io::Cursor::new(bytes))
+}
+
+/// [`image_dimensions`] read from an open file: only its header is read, however large the file
+pub fn image_file_dimensions(file: std::fs::File) -> Result<(u32, u32)> {
+    use std::io::{Read as _, Seek as _};
+
+    // A PNG's size is in its first chunk
+    const PNG_HEADER_BYTES: u64 = 64;
+    let mut reader = std::io::BufReader::new(file);
+    let mut start = Vec::new();
+    (&mut reader).take(PNG_HEADER_BYTES).read_to_end(&mut start)?;
+    if craft_image_codecs::detect(&start) == Some(Format::Png) {
+        return image_dimensions(&start);
+    }
+
+    reader.rewind()?;
+    header_dimensions(reader)
+}
+
+/// The width and height in the header `reader` starts with, whatever its format
+fn header_dimensions<R: std::io::BufRead + std::io::Seek>(reader: R) -> Result<(u32, u32)> {
     // TGA has no magic signature; its decoder validates the header when no format was recognized
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| FormatError::Malformed { kind: "image", msg: error.to_string() })?;
+    let reader = image::ImageReader::new(reader).with_guessed_format().map_err(|error| crate::malformed("image", error))?;
     let format = reader.format().unwrap_or(image::ImageFormat::Tga);
-    image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
-        .into_dimensions()
-        .map_err(|error| FormatError::Malformed { kind: "image", msg: error.to_string() })
+    let mut reader = reader.into_inner();
+    reader.rewind()?;
+    image::ImageReader::with_format(reader, format).into_dimensions().map_err(|error| crate::malformed("image", error))
 }
 
 /// Retained RGBA float bytes and peak pixel-buffer bytes during decode and a subsequent
@@ -282,6 +302,12 @@ pub fn coverage_png(width: u32, height: u32, coverage: &[u8], rgb: [u8; 3]) -> R
     let mut rgba = Vec::new();
     rgba.try_reserve_exact(bytes).map_err(|error| FormatError::Invalid(error.to_string()))?;
     rgba.extend(coverage.iter().flat_map(|&alpha| [rgb[0], rgb[1], rgb[2], alpha]));
+    let image = Image::from_u8(width, height, ChannelLayout::Rgba, rgba).map_err(|error| FormatError::Invalid(error.to_string()))?;
+    encode_resource_png(&image)
+}
+
+/// PNG bytes of straight (not premultiplied) sRGB RGBA8 pixels (`width × height`, top row first): a drawn SVG as an image resource
+pub fn rgba8_png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>> {
     let image = Image::from_u8(width, height, ChannelLayout::Rgba, rgba).map_err(|error| FormatError::Invalid(error.to_string()))?;
     encode_resource_png(&image)
 }

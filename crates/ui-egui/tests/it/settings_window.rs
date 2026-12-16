@@ -5,7 +5,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::settings_window::{
-    DEFAULT_LIBRARY_NOTE, GPU_RAYTRACING_UNAVAILABLE, PROJECT_OPEN_NOTE, SHORTCUT_ERRORS, SettingsPage, gpu_raytracing_check,
+    DEFAULT_LIBRARY_HOVER, DEFAULT_LIBRARY_NOTE, GPU_RAYTRACING_UNAVAILABLE, PROJECT_OPEN_NOTE, SHORTCUT_ERRORS, SettingsPage, gpu_raytracing_check,
 };
 use texturecraft_ui_egui::state::{LibraryLocation, Prefs, UiState};
 use texturecraft_ui_egui::ui_state_store::UiStateStore;
@@ -468,13 +468,16 @@ fn a_library_location_is_added_removed_and_kept() {
     click(&mut h, "Libraries");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
-        assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
     }
+    assert!(h.get_by_label("Remove your_assets").accesskit_node().is_disabled(), "your_assets is built in");
+    assert!(h.query_by_label("Remove starter_assets").is_none(), "the starter assets are hidden, not removed");
 
     type_into(&mut h, "Name", "my_assets");
     type_into(&mut h, "Path", &folder.display().to_string());
     click(&mut h, "Add the location");
     assert!(h.query_by_label("my_assets").is_some(), "the new location is listed");
+    let gone = h.query_by(|node| node.description().as_deref() == Some("Folder not found"));
+    assert!(gone.is_some(), "its path tells screen readers the folder is not there yet, not only by colour and sign");
     click(&mut h, "OK");
     let added = LibraryLocation { name: "my_assets".into(), path: folder.display().to_string() };
     assert_eq!(h.state().ui.prefs.libraries, vec![added]);
@@ -654,6 +657,68 @@ fn the_window_reopens_on_the_page_that_was_open() {
     click(&mut h, "OK");
     open_settings(&mut h);
     assert_eq!(page(&h), Some(SettingsPage::Shortcuts));
+}
+
+#[test]
+fn the_starter_assets_hide_and_come_back_and_an_added_library_becomes_the_default_kept_between_runs() {
+    let mut h = harness(Session::closed().unwrap());
+    let folder = std::env::temp_dir().join(format!("tc-settings-default-library-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    open_settings(&mut h);
+    click(&mut h, "Libraries");
+    type_into(&mut h, "Name", "studio");
+    type_into(&mut h, "Path", &folder.display().to_string());
+    click(&mut h, "Add the location");
+
+    // The added location's Default is the row's last; the starter assets' row has none to pick
+    let radios = h.get_all_by_role_and_label(Role::RadioButton, "Default").count();
+    h.get_all_by_role_and_label(Role::RadioButton, "Default").last().expect("a Default per row").click();
+    h.run_steps(3);
+    click(&mut h, "Hide starter_assets");
+    assert!(h.query_by_label("Show starter_assets").is_some(), "a hidden library can come back");
+    assert!(h.get_all_by_role_and_label(Role::RadioButton, "Default").count() < radios, "a hidden library is no default");
+    click(&mut h, "OK");
+
+    let prefs = &h.state().ui.prefs;
+    assert_eq!(prefs.default_library, "studio");
+    assert_eq!(prefs.hidden_libraries, vec!["starter".to_owned()]);
+    assert_eq!(texturecraft_ui_egui::save_library(prefs).0, folder, "new assets go to the default library");
+
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(h.state_mut(), &mut storage);
+    let restored: UiState = serde_json::from_str(&storage.values["ui.json"]).unwrap();
+    assert_eq!(restored.prefs.default_library, "studio", "the default is kept between runs");
+    assert_eq!(restored.prefs.hidden_libraries, h.state().ui.prefs.hidden_libraries, "hidden libraries are kept between runs");
+
+    // A default folder that is gone saves to the user's assets again
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(texturecraft_ui_egui::save_library(&restored.prefs).0, texturecraft_ui_egui::library_dir());
+
+    open_settings(&mut h);
+    click(&mut h, "Libraries");
+    click(&mut h, "Show starter_assets");
+    click(&mut h, "OK");
+    assert!(h.state().ui.prefs.hidden_libraries.is_empty(), "the starter assets are back");
+}
+
+#[test]
+fn the_starter_assets_row_has_a_worded_hide_button_and_default_says_what_it_means() {
+    let mut h = harness(Session::closed().unwrap());
+    h.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+    open_settings(&mut h);
+    click(&mut h, "Libraries");
+
+    // A word, not a bare minus: wider than it is high
+    let hide = h.get_by_role_and_label(Role::Button, "Hide starter_assets").rect();
+    assert!(hide.width() > hide.height() * 1.5, "the starter assets' button shows a word");
+
+    h.get_all_by_role_and_label(Role::RadioButton, "Default").next().expect("your_assets' Default").hover();
+    h.run_steps(6);
+    assert!(h.query_by_label(DEFAULT_LIBRARY_HOVER).is_some(), "hovering Default says what the default library is for");
+
+    click(&mut h, "Hide starter_assets");
+    let show = h.get_by_role_and_label(Role::Button, "Show starter_assets").rect();
+    assert!(show.width() > show.height() * 1.5, "Show is a worded button too");
 }
 
 #[test]

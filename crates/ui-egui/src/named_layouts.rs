@@ -53,6 +53,11 @@ impl UiState {
         self.dock = current;
         self.inactive_mode_dock = other;
 
+        // A search tab saved in the layout and closed since has no search left to show
+        for dock in [&mut self.dock, &mut self.inactive_mode_dock] {
+            crate::shelf_second::close_tabs_without_search(dock, &self.shelf_search_tabs);
+        }
+
         // A popup open against the rail shows a panel of the old arrangement
         self.rail_panel = None;
         true

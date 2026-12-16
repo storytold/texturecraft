@@ -395,6 +395,9 @@ fn tile_ui<K>(ui: &mut Ui, thumbs: &mut Thumbs, rect: Rect, (place, item): (usiz
         TilePicture::Image(name, image) => Some(thumbs.image(ui.ctx(), name, image)),
         TilePicture::Procedural(kind) => thumbs.procedural(ui.ctx(), *kind),
         TilePicture::Generator(kind) => thumbs.generator(ui.ctx(), *kind),
+        TilePicture::SavedSmartMaterial { path, stamp } => {
+            thumbs.saved_smart(ui.ctx(), crate::shelf_preview::ShelfPreview::SavedSmart { path: path.clone(), mask: false, stamp: *stamp })
+        }
         TilePicture::Shape(..) | TilePicture::Swatch(_) | TilePicture::Glyph(_) | TilePicture::Import => None,
     };
 
@@ -426,10 +429,8 @@ fn tile_ui<K>(ui: &mut Ui, thumbs: &mut Thumbs, rect: Rect, (place, item): (usiz
         (TilePicture::Swatch(color), None) => {
             painter.rect_filled(picture, rounding, *color);
         }
-        (TilePicture::Glyph(glyph), None) => {
-            painter.rect(picture, rounding, tokens.field, Stroke::new(BORDER, tokens.field_border), StrokeKind::Inside);
-            painter.text(picture.center(), Align2::CENTER_CENTER, *glyph, FontId::proportional(GLYPH_SIZE), tokens.text_dim);
-        }
+        (TilePicture::Glyph(glyph), None) => glyph_card(painter, picture, glyph, &tokens),
+        (TilePicture::SavedSmartMaterial { .. }, None) => glyph_card(painter, picture, ic::SPHERE, &tokens),
         (TilePicture::Import, None) => {
             painter.rect(picture, rounding, tokens.field, Stroke::new(BORDER, tokens.field_border), StrokeKind::Inside);
             let color = if hovered { tokens.text } else { tokens.text_dim };
@@ -496,4 +497,10 @@ fn opened_id(popup_id: Id) -> Id {
 /// The tab the picker shows
 fn tab_id(popup_id: Id) -> Id {
     popup_id.with("tab")
+}
+
+/// `glyph` on a field-coloured card in `picture`: a tile with no picture of its own, or one whose picture is still drawing
+fn glyph_card(painter: &egui::Painter, picture: Rect, glyph: &str, tokens: &Tokens) {
+    painter.rect(picture, CornerRadius::same(PICTURE_ROUNDING), tokens.field, Stroke::new(BORDER, tokens.field_border), StrokeKind::Inside);
+    painter.text(picture.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(GLYPH_SIZE), tokens.text_dim);
 }

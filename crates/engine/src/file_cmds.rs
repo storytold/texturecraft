@@ -318,6 +318,7 @@ impl Session {
         drop(project_file.mesh_uvs);
         check_materials(&project_file.project, &mesh)?;
         let resources = project_file.resources.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect();
+        let svg_sources = project_file.svg_sources.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect();
         let mesh_time = Instant::now();
 
         let mut session = Session::new(
@@ -329,6 +330,7 @@ impl Session {
                 stroke_replays: Default::default(),
                 baked: project_file.baked,
                 resources,
+                svg_sources,
                 painted_regions: Default::default(),
             },
             mesh,
@@ -361,6 +363,7 @@ impl Session {
 
     /// Capture just the archive inputs. The caller prepares derived data before writing.
     fn capture_archive<Bytes>(&self, resources: BTreeMap<String, Bytes>, store_mesh_bytes: impl Fn(&Arc<Vec<u8>>) -> Bytes) -> ProjectFile<Bytes, Bytes> {
+        let svg_sources = self.doc.svg_sources.iter().map(|(name, bytes)| (name.clone(), store_mesh_bytes(bytes))).collect();
         let bake_mesh = |mesh: &crate::BakeMesh| (mesh.name.clone(), store_mesh_bytes(&mesh.bytes));
         ProjectFile {
             project: self.doc.project.clone(),
@@ -374,6 +377,7 @@ impl Session {
             bake_paint: BTreeMap::new(),
             thumbnail: None,
             resources,
+            svg_sources,
             warnings: Vec::new(),
         }
     }

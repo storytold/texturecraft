@@ -21,7 +21,7 @@ use crate::TextureCraftApp;
 use crate::color_picker::{ColorPick, SwatchEdit};
 use crate::dock::{anchors_below, project_effect_anchors_below, with};
 use crate::fill_panel::{FillKey, fill_key};
-use crate::i18n::{n_, tr};
+use crate::i18n::{n_, tr, trf};
 use crate::material_orb::material_orb;
 use crate::orb_material::OrbMaterial;
 use crate::pattern_panel::tile_generator_sections;
@@ -170,7 +170,11 @@ pub(crate) fn source_line(app: &TextureCraftApp, source: &Source) -> String {
             Some(alpha) => format!("{} · {}", tr(&alpha.label), tr("alpha")),
             None => format!("{name} · {}", tr("image")),
         },
-        Source::ImageTiles { tiles, .. } => format!("{} · {}", tiles.values().next().map_or("", String::as_str), tr("image")),
+        Source::ImageTiles { tiles, .. } => {
+            let first = tiles.values().next().map_or("", String::as_str);
+            let set = tile_set_of(&app.session, first).map_or(first, |(set, _)| set);
+            format!("{set} · {}", trf("{count} UV tiles", &[("count", &tiles.len())]))
+        }
         Source::Anchor { anchor, .. } => {
             let name = app.session.doc.project.effect(*anchor).map_or_else(|| tr("missing").to_owned(), |(_, effect)| effect.name.clone());
             format!("{} · {name}", tr("Anchor"))
@@ -263,6 +267,14 @@ pub(crate) fn source_card(
         return;
     }
 
+    // One tile of an imported set offers the whole set, each UV tile reading its own image
+    if let (Source::Image { name, .. }, SourceSlot::Channel(_)) = (&source, slot_of)
+        && let Some((tile_set, count)) = tile_set_of(&app.session, name).map(|(set, count)| (set.to_owned(), count))
+        && sheet.button(ic::SQUARES_FOUR, &trf("Use all {count} UV tiles of {set}", &[("count", &count), ("set", &tile_set)])).clicked()
+    {
+        app.run("layer.fill.set", set(json!({ "imageTiles": tile_set })));
+    }
+
     match source {
         Source::Uniform(value) => uniform_rows(app, sheet, slot_of, value, &set),
         Source::Procedural { pattern, low, high, .. } => procedural_rows(app, sheet, slot_of, &pattern, [low, high], slot.reset, &set),
@@ -278,9 +290,17 @@ pub(crate) fn source_card(
         Source::Anchor { anchor, channel, .. } if slot_of == SourceSlot::Grayscale && !crate::dock::anchor_in_mask(app, anchor) => {
             anchor_channel_row(app, sheet, base, reader, channel);
         }
+        Source::Image { name, .. } if app.session.doc.project.text_resources.contains_key(&name) => {
+            crate::text_settings_panel::rows(app, sheet, &name);
+        }
         Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } => {}
     }
     sheet.close_card();
+}
+
+/// The UV tile set image `name` is a tile of, and how many tiles it has
+fn tile_set_of<'a>(session: &'a Session, name: &str) -> Option<(&'a str, usize)> {
+    session.doc.project.image_tile_sets.iter().find(|(_, tiles)| tiles.values().any(|tile| tile == name)).map(|(set, tiles)| (set.as_str(), tiles.len()))
 }
 
 /// The channel a mask fill reads from a content anchor point as gray (a mask anchor point reads its mask's one gray)

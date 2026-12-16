@@ -9,6 +9,7 @@ use texturecraft_paint::BrushSettings;
 use texturecraft_paint::presets::with_stroke_of;
 use texturecraft_paint::presets::{PRESETS, find_preset};
 
+use crate::asset_trash::TrashedAsset;
 use crate::commands::{CommandSpec, always, bad, boolp, strp};
 use crate::tool_cmds::brush_json;
 use crate::{Result, Session, cmd};
@@ -215,9 +216,13 @@ fn store(session: &mut Session, params: &Value) -> Result<Value> {
     let mut stored_preset = UserBrush { name: name.clone(), brush: session.tool.brush.sanitized(), channels: Some(session.tool.enabled.clone()), file: None };
     stored_preset.file = library.write(&stored_preset, old_file.as_deref()).map_err(|error| bad(CMD, error))?;
 
-    match existing_index.and_then(|index| session.brush_presets.list.get_mut(index)) {
-        Some(slot) => *slot = stored_preset,
-        None => session.brush_presets.list.push(stored_preset),
+    if let Some(index) = existing_index
+        && let Some(slot) = session.brush_presets.list.get_mut(index)
+    {
+        let brush = std::mem::replace(slot, stored_preset);
+        session.asset_trash = Some(TrashedAsset::SavedBrush { brush: Box::new(brush), index, replaced: true });
+    } else {
+        session.brush_presets.list.push(stored_preset);
     }
 
     Ok(json!({ "name": name }))
@@ -248,6 +253,13 @@ fn rename(session: &mut Session, params: &Value) -> Result<Value> {
         *slot = renamed_preset;
     }
 
+    // A brush this one replaced no longer has it to swap back with: it comes back under a free name
+    if let Some(crate::asset_trash::TrashedAsset::SavedBrush { brush, replaced, .. }) = &mut session.asset_trash
+        && brush.name == current_name
+    {
+        *replaced = false;
+    }
+
     Ok(json!({ "name": new_name }))
 }
 
@@ -265,9 +277,37 @@ fn delete(session: &mut Session, params: &Value) -> Result<Value> {
 
     // The file goes first: a preset whose file stays would come back at the next start
     session.brush_presets.delete(preset).map_err(|error| bad(CMD, error))?;
-    session.brush_presets.list.remove(preset_index);
+    let brush = session.brush_presets.list.remove(preset_index);
+    session.asset_trash = Some(TrashedAsset::SavedBrush { brush: Box::new(brush), index: preset_index, replaced: false });
 
     Ok(Value::Null)
+}
+
+/// Put a saved brush back: a `replaced` one over its replacement, a deleted one at `index` under its name or a free "<name> 2"
+pub(crate) fn restore(session: &mut Session, mut brush: UserBrush, index: usize, replaced: bool) -> std::result::Result<String, String> {
+    let library = &session.brush_presets;
+    if replaced && let Some(current) = library.find(&brush.name) {
+        let current_file = library.list.get(current).and_then(|preset| preset.file.clone());
+        brush.file = library.write(&brush, current_file.as_deref())?;
+        let name = brush.name.clone();
+        if let Some(slot) = session.brush_presets.list.get_mut(current) {
+            *slot = brush;
+        }
+        return Ok(name);
+    }
+
+    let base = brush.name.clone();
+    let mut number = 2;
+    while library.taken(&brush.name, None) {
+        brush.name = format!("{base} {number}");
+        number += 1;
+    }
+
+    brush.file = library.write(&brush, None)?;
+    let name = brush.name.clone();
+    let list = &mut session.brush_presets.list;
+    list.insert(index.min(list.len()), brush);
+    Ok(name)
 }
 
 fn set(session: &mut Session, brush: BrushSettings) -> Result<Value> {

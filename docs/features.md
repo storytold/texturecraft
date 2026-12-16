@@ -121,11 +121,16 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   the brush's material: the next stroke paints its pattern (colour, metallic, roughness, height),
   fixed to the surface and sized with the brush. A click on a smart material, which is several
   layers, only highlights it; drag it to add its layers.
-- **Import resources:** *File › Import resources...* opens a window: *Add resources* (images and
-  materials), an optional name prefix and a role for each image. Environment images light the scene,
-  and alpha images become the brush alpha. Filter by role or remove selected rows before importing.
-  Failed rows stay in the dialog for retry. Color LUT, post effects and asset-library import are
-  unavailable. The browser imports images straight from its file picker.
+- **Import resources:** *File › Import resources...* opens a window: *Add resources* (images, SVG
+  drawings, materials, saved smart materials and masks, and fonts), an optional name prefix and a role
+  for each image; a prefix with a `/` files the image in that folder of the Assets panel. Environment
+  images light the scene, and alpha images become the brush alpha. Files named like `wood.1001.png`,
+  `wood.1002.png` import as one set of UV tiles unless *Keep UV tiles as separate images* is ticked.
+  Saved smart materials and masks join the default library, fonts join User fonts. A file that is not
+  a picture is marked with why and left out; when nothing could be imported a notice says so. Filter
+  by role or remove selected rows before importing. Failed rows stay in the dialog for retry. Color
+  LUT, post effects and asset-library import are unavailable. The browser imports images straight
+  from its file picker.
 - **Resources Updater:** the desktop tool shelf lists the project's image resources, with outdated
   resources first. Filter by status or name, and use *Show in folder* to find a linked file. Images
   imported from disk through Import resources, PBR folders, MaterialX and mesh map import remember
@@ -136,11 +141,11 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   Linked MaterialCraft packages appear without a source file. Re-cooking a linked fill layer refreshes
   its cooked maps.
 - **Your own library:** right-click a layer or folder, choose *Create smart material*, and it
-  appears under *My smart materials*, pixels and images included. *Create smart mask* in the same
-  menu saves just the layer's mask (all its effects, painted pixels and images); it appears under
-  *My smart masks* and applies to any layer like a built-in smart mask.
+  appears as a tile among the smart materials, pixels and images included. *Create smart mask* in the same
+  menu saves just the layer's mask (all its effects, painted pixels and images); it appears as a
+  tile among the smart masks and applies to any layer like a built-in smart mask.
 - **MaterialCraft materials:** *File › Import material*, a drop on the window, or MaterialCraft's
-  *File › Send to TextureCraft* (it lands under *My smart materials*) adds a `.mcmat` portable
+  *File › Send to TextureCraft* (it lands among the smart materials) adds a `.mcmat` portable
   material, or a `.mcraft` package, as a fill layer. Its exposed graph inputs (numbers, vectors,
   toggles, options, colors) and presets appear in the layer's properties. Editing them re-cooks
   the maps through MaterialCraft's command line at the selected resolution, on a worker

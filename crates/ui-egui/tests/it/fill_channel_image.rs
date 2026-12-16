@@ -198,3 +198,30 @@ fn a_normal_image_can_be_marked_directx() {
     let LayerKind::Fill(fill) = &h.state().session.doc.project.layers[&layer].kind else { panic!("a fill layer") };
     assert_eq!(fill.source(Channel::Normal), Source::Image { name, normal_format: texturecraft_engine::core::NormalFormat::DirectX });
 }
+
+/// A picked image that is one tile of an imported set offers the set, so each UV tile reads its own image
+#[test]
+fn a_tile_of_a_set_offers_the_whole_set() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut png_bytes = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255])).write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).unwrap();
+    let files = vec![("wood.1001.png".to_owned(), png_bytes.clone()), ("wood.1002.png".to_owned(), png_bytes)];
+    let (set, tiles) = session.import_tile_set_bytes(None, files).unwrap();
+    let result = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({"roughness": 0.6})).unwrap();
+    let layer = LayerId(result["layer"].as_u64().unwrap());
+    texturecraft_engine::execute(&mut session, "layer.fill.set", &json!({"layer": layer.0, "channel": "roughness", "image": tiles[&1001]})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+    click_node(&mut harness, egui::Role::Tab, "Material");
+    harness.run_steps(3);
+
+    click_label(&mut harness, &format!("Use all 2 UV tiles of {set}"));
+    harness.run_steps(3);
+
+    let LayerKind::Fill(fill) = &harness.state().session.doc.project.layers[&layer].kind else { panic!("a fill layer") };
+    assert!(matches!(fill.source(Channel::Roughness), Source::ImageTiles { tiles: read, .. } if read == tiles), "the channel reads the set tile by tile");
+}

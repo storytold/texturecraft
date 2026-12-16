@@ -3,9 +3,7 @@
 use egui_kittest::Harness;
 use texturecraft_ui_egui::{TextureCraftApp, UiState};
 
-mod memory_storage;
-
-use memory_storage::MemoryStorage;
+use crate::memory_storage::MemoryStorage;
 
 #[test]
 fn saving_the_app_stores_the_current_brush_and_tool_settings() {
@@ -23,7 +21,7 @@ fn saving_the_app_stores_the_current_brush_and_tool_settings() {
     let mut storage = MemoryStorage::default();
     eframe::App::save(harness.state_mut(), &mut storage);
 
-    let saved = serde_json::from_str::<UiState>(&storage.0["ui.json"]).expect("the UI state was saved");
+    let saved = serde_json::from_str::<UiState>(&storage.values["ui.json"]).expect("the UI state was saved");
     assert_eq!(saved.tool_settings.brush.size, 0.37);
     assert!(saved.tool_settings.brush.symmetry.z);
     assert_eq!(saved.tool_settings.smudge_strength, 0.9);

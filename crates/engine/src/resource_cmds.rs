@@ -18,7 +18,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Import resources",
             ["File"],
             None,
-            "{path — an image file (png, jpg, tga, tif, bmp, webp, exr, hdr), prefix?: put in front of the resource name (anything outside A-Z a-z 0-9 _ . - becomes _)}",
+            "{path — an image file (png, jpg, tga, tif, bmp, webp, exr, hdr), prefix?: put in front of the resource name (anything outside A-Z a-z 0-9 _ . - becomes _); with a `/` (\"metal/rust\") it is the folder the image is filed under in the Assets panel instead, and the name stays the file's}",
             always,
             import
         ),
@@ -77,13 +77,27 @@ pub(crate) fn unique_resource_name(base: String, taken: impl Fn(&str) -> bool) -
     }
 }
 
+/// The folder a prefix with a `/` names ("metal / rust/" gives "metal/rust"); None for a plain name prefix
+fn prefix_folder(prefix: &str) -> Result<Option<String>> {
+    if !prefix.contains('/') {
+        return Ok(None);
+    }
+
+    let folder = prefix.split('/').map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("/");
+    if folder.len() > MAX_RESOURCE_NAME_LEN {
+        return Err(bad("resource.import", format!("the folder `prefix` names is longer than {MAX_RESOURCE_NAME_LEN} bytes")));
+    }
+
+    Ok((!folder.is_empty()).then_some(folder))
+}
+
 impl Session {
     /// Add an image resource from bytes (one undo step); returns its unique, sanitized name
     pub fn import_resource_bytes(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<String> {
         self.import_resource_bytes_prefixed("", file_name, bytes)
     }
 
-    /// Like [`Self::import_resource_bytes`], with `prefix` put in front of the resource's name
+    /// Like [`Self::import_resource_bytes`], with `prefix` put in front of the resource's name, or naming the folder the image is filed under when it holds a `/` (as `resource.import`)
     pub fn import_resource_bytes_prefixed(&mut self, prefix: &str, file_name: &str, bytes: Vec<u8>) -> Result<String> {
         self.edit("Import resource", |session| session.add_image_resource_prefixed(prefix, file_name, bytes))
     }
@@ -91,9 +105,9 @@ impl Session {
     /// [`Self::import_resource_bytes`] while the bytes and the decoded pixels fit in `budget` bytes
     /// (Max RAM for file work), checked from the image header before any pixel is decoded
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn import_resource_bytes_within(&mut self, file_name: &str, bytes: Vec<u8>, budget: u64) -> Result<String> {
+    pub fn import_resource_bytes_within(&mut self, prefix: &str, file_name: &str, bytes: Vec<u8>, budget: u64) -> Result<String> {
         check_decode_budget(file_name, &bytes, budget, 0)?;
-        self.import_resource_bytes(file_name, bytes)
+        self.import_resource_bytes_prefixed(prefix, file_name, bytes)
     }
 
     /// Add an image whose working set the caller has checked, inside its edit
@@ -107,9 +121,17 @@ impl Session {
     }
 
     fn add_image_resource_prefixed(&mut self, prefix: &str, file_name: &str, bytes: Vec<u8>) -> Result<String> {
+        let folder = prefix_folder(prefix)?;
         let image = texturecraft_formats::decode_image(&bytes).map_err(|error| EngineError::Other(format!("{file_name}: {error}")))?;
-        let name = self.insert_image_resource_bytes(prefix, file_name, bytes);
+
+        // A prefix with a slash names a folder, never part of the name
+        let name_prefix = if prefix.contains('/') { "" } else { prefix };
+        let name = self.insert_image_resource_bytes(name_prefix, file_name, bytes);
         self.images.insert(name.clone(), decoded(image));
+
+        if let Some(folder) = folder {
+            self.doc.project.resource_folders.insert(name.clone(), folder);
+        }
 
         Ok(name)
     }
@@ -224,6 +246,9 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "name": name }))
 }
 
+/// Bytes per texel a drawn image (SVG or text) holds at its peak: its PNG decoded to 8-bit RGBA (4 B) and then to float RGBA (16 B)
+pub(crate) const DECODED_DRAWING_BYTES_PER_TEXEL: u64 = 4 + 16;
+
 /// Reject the import before decoding if its file and overlapping pixel buffers exceed the allowance.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn check_decode_budget(file_name: &str, bytes: &[u8], budget: u64, following_bytes_per_texel: u64) -> Result<()> {
@@ -317,11 +342,24 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("resource.remove", format!("no resource `{name}`")));
     }
 
+    let mut trashed = None;
     s.edit("Remove resource", |s| {
-        s.doc.resources.remove(&name);
-        s.doc.project.resource_sources.remove(&name);
+        let bytes = s.doc.resources.remove(&name);
+        let source = s.doc.project.resource_sources.remove(&name);
+        let folder = s.doc.project.resource_folders.remove(&name);
+        let svg = s.doc.project.svg_resources.remove(&name).zip(s.doc.svg_sources.remove(&name));
+        let text = s.doc.project.text_resources.remove(&name).map(Box::new);
+        let tile = s
+            .doc
+            .project
+            .image_tile_sets
+            .iter()
+            .find_map(|(set, tiles)| tiles.iter().find(|(_, tile_name)| **tile_name == name).map(|(number, _)| (set.clone(), *number)));
+        s.doc.project.forget_tile(&name);
+        trashed = bytes.map(|bytes| crate::asset_trash::TrashedAsset::ProjectImage { name: name.clone(), bytes, source, folder, svg, text, tile });
         Ok(())
     })?;
+    s.asset_trash = trashed;
     s.sync_images();
     Ok(Value::Null)
 }
@@ -332,7 +370,8 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let command = "resource.export";
     let name = strp(p, "name").ok_or_else(|| bad(command, "`name` is required"))?;
     let path = strp(p, "path").ok_or_else(|| bad(command, "`path` is required"))?;
-    let bytes = s.doc.resources.get(name).ok_or_else(|| bad(command, format!("no resource `{name}`")))?;
+    // An SVG resource exports its SVG file, as imported
+    let bytes = s.doc.svg_sources.get(name).or_else(|| s.doc.resources.get(name)).ok_or_else(|| bad(command, format!("no resource `{name}`")))?;
 
     std::fs::write(path, bytes.as_slice()).map_err(|error| bad(command, format!("cannot write {path}: {error}")))?;
 
@@ -377,6 +416,23 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
         // The Resources Updater keeps following the file the image came from
         if let Some(source) = s.doc.project.resource_sources.remove(&name) {
             s.doc.project.resource_sources.insert(to.clone(), source);
+        }
+        if let Some(folder) = s.doc.project.resource_folders.remove(&name) {
+            s.doc.project.resource_folders.insert(to.clone(), folder);
+        }
+
+        // The image keeps its file, the settings it is drawn from and its place in its tile set
+        if let Some(settings) = s.doc.project.svg_resources.remove(&name) {
+            s.doc.project.svg_resources.insert(to.clone(), settings);
+        }
+        if let Some(source) = s.doc.svg_sources.remove(&name) {
+            s.doc.svg_sources.insert(to.clone(), source);
+        }
+        if let Some(settings) = s.doc.project.text_resources.remove(&name) {
+            s.doc.project.text_resources.insert(to.clone(), settings);
+        }
+        for tile in s.doc.project.image_tile_sets.values_mut().flat_map(std::collections::BTreeMap::values_mut).filter(|tile| **tile == name) {
+            tile.clone_from(&to);
         }
         rename_references(&mut s.doc.project, &name, &to);
 
@@ -463,7 +519,8 @@ fn remove_unused(session: &mut Session, _: &Value) -> Result<Value> {
         session.edit("Remove unused resources", |session| {
             for name in &unused {
                 session.doc.resources.remove(name);
-                session.doc.project.resource_sources.remove(name);
+                session.doc.svg_sources.remove(name);
+                session.doc.project.forget_resource_records(name);
             }
 
             Ok(())
@@ -547,8 +604,8 @@ mod tests {
         let png = texturecraft_formats::gray16_png(4, 4, [0.5; 16].into_iter()).unwrap();
         let fits = png.len() as u64 + 16 * (size_of::<[f32; 4]>() + size_of::<u16>()) as u64;
 
-        let refused = session.import_resource_bytes_within("within.png", png.clone(), fits - 1);
-        let imported = session.import_resource_bytes_within("within.png", png, fits);
+        let refused = session.import_resource_bytes_within("", "within.png", png.clone(), fits - 1);
+        let imported = session.import_resource_bytes_within("", "within.png", png, fits);
 
         assert!(refused.is_err(), "16 texels do not fit in one byte less");
         assert!(session.images.contains_key(&imported.unwrap()));

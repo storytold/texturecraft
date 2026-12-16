@@ -20,6 +20,7 @@ pub(super) enum DecodedEntry {
     Thumbnail(Vec<u8>),
     StrokeReplay(Result<Vec<u8>>),
     Resource(String, Vec<u8>),
+    SvgSource(String, Vec<u8>),
     BakeMesh { cage: bool, name: String, bytes: Vec<u8> },
     BakePaint((usize, BakePaintTarget), BakePaintData),
     Mesh(String, Vec<u8>),
@@ -63,6 +64,13 @@ pub(super) fn decode_entry(
 
         let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
         (bytes, result.map(|data| DecodedEntry::Resource(resource_name.to_string(), data)))
+    } else if let Some(resource_name) = name.strip_prefix("svg/") {
+        if resource_name.is_empty() || sanitize_resource_name(resource_name) != resource_name {
+            return bad(format!("bad SVG resource name {name}"));
+        }
+
+        let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
+        (bytes, result.map(|data| DecodedEntry::SvgSource(resource_name.to_string(), data)))
     } else if let Some((directory, file)) = name.split_once('/').filter(|(directory, _)| matches!(*directory, "highpoly" | "cage")) {
         if file.is_empty() || sanitize_resource_name(file) != file {
             return bad(format!("bad mesh name {name}"));
@@ -151,6 +159,9 @@ impl DecodedEntry {
             Self::StrokeReplay(Err(error)) => return Err(error),
             Self::Resource(name, bytes) => {
                 project_file.resources.insert(name, bytes);
+            }
+            Self::SvgSource(name, bytes) => {
+                project_file.svg_sources.insert(name, bytes);
             }
             Self::BakeMesh { cage: true, name, bytes } => project_file.cage = Some((name, bytes)),
             Self::BakeMesh { cage: false, name, bytes } => project_file.high_poly.push((name, bytes)),

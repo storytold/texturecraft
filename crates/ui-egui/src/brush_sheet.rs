@@ -255,7 +255,7 @@ fn brush_presets_popover(app: &mut TextureCraftApp, ui: &Ui, menu: Response) {
             }
 
             ui.separator();
-            crate::shelf::user_brushes(app, ui, "");
+            crate::shelf::user_brushes(app, ui, &crate::search_terms::SearchTerms::default());
         });
     });
 }

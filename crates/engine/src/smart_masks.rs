@@ -244,6 +244,7 @@ impl Session {
             stroke_replays: Default::default(),
             baked: BTreeMap::new(),
             resources: BTreeMap::new(),
+            svg_sources: BTreeMap::new(),
             painted_regions: Default::default(),
         };
 

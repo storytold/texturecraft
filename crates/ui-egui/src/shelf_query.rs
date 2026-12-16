@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct ShelfQuery {
     /// The search text
     pub filter: String,
-    /// The picked type: an index into the shelf's types, or past them for every type
+    /// The picked types: an index into the shelf's types, several types (`shelf_tabs`), or past them for every type
     pub tab: usize,
     /// The library folder: a library id, then folder names (empty: all libraries)
     pub path: Vec<String>,

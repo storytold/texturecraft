@@ -10,6 +10,8 @@
 
 pub mod add_mask_cmds;
 mod anchored_micro_edit;
+pub mod asset_trash;
+pub mod asset_trash_cmds;
 pub mod autosave_cmds;
 #[cfg(not(target_arch = "wasm32"))]
 mod autosave_copy;
@@ -56,6 +58,7 @@ pub mod layer_cmds;
 pub mod layer_ops;
 mod layer_pick;
 pub mod layer_selection;
+pub mod library_cmds;
 pub mod link_cmds;
 pub mod log;
 mod log_entry;
@@ -121,11 +124,13 @@ pub mod shader_parameters;
 pub mod smart_masks;
 mod solo;
 mod stylized_lighting_params;
+pub mod svg_cmds;
 pub mod swatch_cmds;
 pub mod template_cmds;
 pub mod text_cmds;
 pub mod thumbs;
 mod tile_demand;
+pub mod tile_set_cmds;
 mod tile_transform_params;
 mod tool_availability;
 pub use tile_demand::TileDemand;

@@ -6474,6 +6474,7 @@ name = "texturecraft-engine"
 version = "0.7.4"
 dependencies = [
  "chrono",
+ "craft-svg",
  "craft-usd",
  "epaint_default_fonts",
  "half",

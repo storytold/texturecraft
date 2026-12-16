@@ -269,8 +269,8 @@ fn parameters_band(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
     }
 }
 
-/// Text drawn in a font, as the brush alpha or a decal (`resource.text`)
-fn text_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
+/// Lists the font families and their styles once, from `text.fonts`: the installed ones, then the built-in ones
+pub(crate) fn load_fonts(app: &mut TextureCraftApp) {
     if app.ui.text.fonts.is_empty()
         && let Some(fonts) = app.run("text.fonts", Value::Null)
     {
@@ -281,23 +281,27 @@ fn text_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
         let built_in = fonts["builtIn"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|name| (name.to_string(), Vec::new()));
         app.ui.text.fonts = installed.chain(built_in).collect();
     }
+}
+
+/// The words of a text: `edit` in a framed box of a few rows, as wide as there is room
+pub(crate) fn text_box(ui: &mut Ui, edit: egui::TextEdit<'_>, tokens: &Tokens) -> egui::Response {
+    let frame = egui::Frame::NONE
+        .fill(tokens.field)
+        .stroke(Stroke::new(TEXT_BOX_OUTLINE_WIDTH, tokens.field_border))
+        .corner_radius(CornerRadius::same(TEXT_BOX_ROUNDING))
+        .inner_margin(egui::Margin::same(TEXT_BOX_MARGIN));
+    frame.show(ui, |ui| ui.add(edit.frame(egui::Frame::NONE).desired_rows(TEXT_ROWS).desired_width(f32::INFINITY).hint_text(tr("Text")))).inner
+}
+
+/// Text drawn in a font, as the brush alpha or a decal (`resource.text`)
+fn text_rows(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>) {
+    load_fonts(app);
 
     // A decal shows the text in the tool's base color; an alpha must stay white
     let color = app.session.tool.values.get(&Channel::BaseColor).copied().unwrap_or([1.0; 3]);
     let tokens = Tokens::get(sheet.ui.ctx());
     let text = &mut app.ui.text;
-    sheet.embed(|ui: &mut Ui| {
-        let frame = egui::Frame::NONE
-            .fill(tokens.field)
-            .stroke(Stroke::new(TEXT_BOX_OUTLINE_WIDTH, tokens.field_border))
-            .corner_radius(CornerRadius::same(TEXT_BOX_ROUNDING))
-            .inner_margin(egui::Margin::same(TEXT_BOX_MARGIN));
-        frame.show(ui, |ui| {
-            let edit =
-                egui::TextEdit::multiline(&mut text.text).frame(egui::Frame::NONE).desired_rows(TEXT_ROWS).desired_width(f32::INFINITY).hint_text(tr("Text"));
-            ui.add(edit);
-        });
-    });
+    sheet.embed(|ui: &mut Ui| text_box(ui, egui::TextEdit::multiline(&mut text.text), &tokens));
 
     // Index 0 is the default font, then the families in the order `text.fonts` lists them
     let family = text.fonts.iter().position(|(family, _)| *family == text.font).map_or(0, |index| index + 1);

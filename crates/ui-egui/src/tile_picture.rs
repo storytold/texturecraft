@@ -21,5 +21,10 @@ pub(crate) enum TilePicture {
     Generator(GeneratorKind),
     Swatch(Color32),
     Glyph(&'static str),
+    /// A smart material the user saved, drawn on the orb from its file (`stamp`: [`crate::shelf::file_stamp`]), a sphere glyph until then
+    SavedSmartMaterial {
+        path: std::path::PathBuf,
+        stamp: u64,
+    },
     Import,
 }

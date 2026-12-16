@@ -139,7 +139,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set fill source",
             [],
             None,
-            "{layer? | effect?: content fill effect id | mask fill effect id (one grayscale source: no channel, enabled, solo or normalFormat), channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?|procedural?: kind, scale?, seed?, contrast?, balance?, invert?, low?, high? (the same kind keeps what is not given), resolution?: auto|textureSet|uvTile|custom, customResolution?, resolutionFactor?: -3..3, tile?: {Tile Generator settings in camelCase, as project.inspect shows them}, tileDefaults?: true (alone, they edit the channel's pattern)|image?|alpha?: library alpha id or name (its picture becomes a project image, normally alpha_<id>.png), normalFormat?: openGl|directX (the image's normal map convention; alone, it changes the channel's image)|anchor?: anchor effect id, anchorChannel?, colors?: gradient map of a color channel's procedural or anchor, 1 to 16 colors dark to light ([r, g, b] linear or \"#rrggbb\" sRGB; [] removes it; absent keeps it; alone, it changes the channel's source)|gradientMap?: true (turns the color stops on from the channel's current procedural or anchor: a procedural's low, their midpoint and high; an anchor's black, gray and white; stops already there stay), enabled?, solo?: true (this channel on, every other one off)} | {effect: filter effect id, input: image input id (distanceMap, customNoise), value?|procedural?|image?|alpha?|anchor? as a mask fill's source, or clear: true (back to its default gray)}",
+            "{layer? | effect?: content fill effect id | mask fill effect id (one grayscale source: no channel, enabled, solo or normalFormat), channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?|procedural?: kind, scale?, seed?, contrast?, balance?, invert?, low?, high? (the same kind keeps what is not given), resolution?: auto|textureSet|uvTile|custom, customResolution?, resolutionFactor?: -3..3, tile?: {Tile Generator settings in camelCase, as project.inspect shows them}, tileDefaults?: true (alone, they edit the channel's pattern)|image?|imageTiles?: {\"1001\": image, ...} or a set from resource.importTiles (a content channel reads each UV tile's own image)|alpha?: library alpha id or name (its picture becomes a project image, normally alpha_<id>.png), normalFormat?: openGl|directX (the image's normal map convention; alone, it changes the channel's image)|anchor?: anchor effect id, anchorChannel?, colors?: gradient map of a color channel's procedural or anchor, 1 to 16 colors dark to light ([r, g, b] linear or \"#rrggbb\" sRGB; [] removes it; absent keeps it; alone, it changes the channel's source)|gradientMap?: true (turns the color stops on from the channel's current procedural or anchor: a procedural's low, their midpoint and high; an anchor's black, gray and white; stops already there stay), enabled?, solo?: true (this channel on, every other one off)} | {effect: filter effect id, input: image input id (distanceMap, customNoise), value?|procedural?|image?|alpha?|anchor? as a mask fill's source, or clear: true (back to its default gray)}",
             has_layer,
             fill_set
         ),
@@ -660,8 +660,8 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
         ));
     }
 
-    if normal_format.is_some() && source.as_ref().is_some_and(|source| !matches!(source, Source::Image { .. })) {
-        return Err(bad(FILL_SET, "`normalFormat` goes with `image` or alone"));
+    if normal_format.is_some() && source.as_ref().is_some_and(|source| !matches!(source, Source::Image { .. } | Source::ImageTiles { .. })) {
+        return Err(bad(FILL_SET, "`normalFormat` goes with `image`, `imageTiles` or alone"));
     }
 
     // Changing only the normal format or gradient stops leaves the layer channel on or off
@@ -847,6 +847,31 @@ fn gray_source(s: &Session, p: &Value, effect: LayerId, current: &Source) -> Res
     }
 }
 
+/// `{"1001": image, ...}`, one project image per UV tile, or the name of a set imported with `resource.importTiles`
+fn image_tiles(session: &Session, tiles: &Value) -> Result<std::collections::BTreeMap<u32, String>> {
+    let (first, last) = (texturecraft_core::UDIM_RANGE.start(), texturecraft_core::UDIM_RANGE.end());
+    let shape = || bad(FILL_SET, format!("`imageTiles` is {{\"{first}\": image, ...}}, tiles {first} to {last}, or the name of a tile set"));
+    let tiles = match tiles {
+        Value::String(set) => session.doc.project.image_tile_sets.get(set).cloned().ok_or_else(|| bad(FILL_SET, format!("no tile set `{set}`")))?,
+        Value::Object(tiles) => tiles
+            .iter()
+            .map(|(tile, name)| Some((tile.parse::<u32>().ok().filter(|tile| texturecraft_core::UDIM_RANGE.contains(tile))?, name.as_str()?.to_owned())))
+            .collect::<Option<_>>()
+            .ok_or_else(shape)?,
+        _ => return Err(shape()),
+    };
+
+    if tiles.is_empty() {
+        return Err(shape());
+    }
+
+    if let Some(missing) = tiles.values().find(|name| !session.doc.resources.contains_key(*name)) {
+        return Err(bad(FILL_SET, format!("no image `{missing}`")));
+    }
+
+    Ok(tiles)
+}
+
 fn edits_fill_pattern(params: &Value) -> bool {
     crate::procedural_params::has_pattern_settings(params)
         || ["scale", "seed", "contrast", "balance", "invert", "low", "high"].iter().any(|key| params.get(key).is_some())
@@ -889,6 +914,10 @@ fn fill_source_from(
 
     if let Some(name) = strp(params, "image") {
         return Ok(Some(Source::Image { name: name.to_string(), normal_format: normal_format.unwrap_or_default() }));
+    }
+
+    if let Some(tiles) = params.get("imageTiles") {
+        return Ok(Some(Source::ImageTiles { tiles: image_tiles(session, tiles)?, normal_format: normal_format.unwrap_or_default() }));
     }
 
     if let Some(name) = strp(params, "alpha") {

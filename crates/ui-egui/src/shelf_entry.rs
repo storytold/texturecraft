@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use egui_phosphor::regular as ic;
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::ProceduralKind;
@@ -24,12 +25,18 @@ const SEED_PROBE_OFFSET: f32 = 0.13;
 /// A smaller difference between the two seeds' samples is rounding
 const SEED_TOLERANCE: f32 = 1e-4;
 
-/// The libraries' ids: the open project's images, the built-in assets, the user's saved assets
+/// The libraries' ids: the open project's images, the built-in assets, the user's saved assets (the font libraries' are in `shelf_library`)
 pub(crate) const PROJECT: &str = "project";
 pub(crate) const STARTER: &str = "starter";
 pub(crate) const USER: &str = "user";
 /// The libraries in the picker's order: id and (English, translated where shown) name
-pub(crate) const LIBRARIES: [(&str, &str); 3] = [(PROJECT, "Project"), (STARTER, "Starter assets"), (USER, "Your assets")];
+pub(crate) const LIBRARIES: [(&str, &str); 5] = [
+    (PROJECT, "Project"),
+    (STARTER, "Starter assets"),
+    (USER, "Your assets"),
+    (crate::shelf_library::SYSTEM_FONTS, "System fonts"),
+    (crate::shelf_library::USER_FONTS, "User fonts"),
+];
 
 /// A shelf tile's asset
 pub(crate) enum ShelfEntry {
@@ -47,12 +54,23 @@ pub(crate) enum ShelfEntry {
     Procedural(ProceduralKind),
     /// A built-in lighting environment, by name
     Environment(&'static str),
-    /// An image resource of the project, by name
-    Image(String),
+    /// An image resource of the project, by name, and the folder it is filed under ("metal/rust"; empty: Textures)
+    Image(String, String),
+    /// A smart material (or, `mask`, a smart mask) the user saved: a file in the library folder or an added library
+    Saved {
+        path: PathBuf,
+        mask: bool,
+        /// The file's [`crate::shelf::file_stamp`] when the library was read
+        stamp: u64,
+    },
+    /// A picture, environment or brush in a library added in Settings > Libraries
+    LibraryFile(std::sync::Arc<crate::shelf_library::LibraryFile>),
+    /// An installed font's face
+    Font(std::sync::Arc<crate::shelf_library::FontTile>),
 }
 
 impl ShelfEntry {
-    /// Every built-in asset, the user's saved brushes and the project's images
+    /// Every built-in asset, the user's saved brushes, smart materials and smart masks, the project's images, the added libraries' files and the installed fonts, without the libraries hidden in Settings › Libraries
     pub(crate) fn all(app: &TextureCraftApp) -> Vec<ShelfEntry> {
         let built_in = MATERIALS
             .iter()
@@ -68,8 +86,28 @@ impl ShelfEntry {
             name: preset.name.clone(),
             index,
         });
-        let images = app.session.doc.resources.keys().filter(|name| app.session.images.contains_key(*name)).cloned().map(ShelfEntry::Image);
-        built_in.chain(saved).chain(images).collect()
+        let folders = &app.session.doc.project.resource_folders;
+        let images = app
+            .session
+            .doc
+            .resources
+            .keys()
+            .filter(|name| app.session.images.contains_key(*name))
+            .map(|name| ShelfEntry::Image(name.clone(), folders.get(name).cloned().unwrap_or_default()));
+        let saved_files = app.library.iter().flatten().map(|path| ShelfEntry::Saved {
+            path: path.clone(),
+            mask: crate::shelf::is_saved_mask(path),
+            stamp: app.library_stamps.get(path).copied().unwrap_or_default(),
+        });
+        let library_files = app.library_files.files().iter().cloned().map(ShelfEntry::LibraryFile);
+        let fonts = app.library_files.fonts().iter().cloned().map(ShelfEntry::Font);
+        let entries = built_in.chain(saved).chain(saved_files).chain(images).chain(library_files).chain(fonts);
+        let hidden = &app.ui.prefs.hidden_libraries;
+        if hidden.is_empty() {
+            return entries.collect();
+        }
+
+        entries.filter(|entry| entry.path().first().is_none_or(|library| !hidden.iter().any(|hidden| hidden == library))).collect()
     }
 
     /// The tab that lists the asset
@@ -83,7 +121,11 @@ impl ShelfEntry {
             ShelfEntry::Alpha(_) => Tab::Alphas,
             ShelfEntry::Procedural(_) => Tab::Textures,
             ShelfEntry::Environment(_) => Tab::Environments,
-            ShelfEntry::Image(_) => Tab::Textures,
+            ShelfEntry::Image(..) => Tab::Textures,
+            ShelfEntry::Saved { mask: true, .. } => Tab::Masks,
+            ShelfEntry::Saved { mask: false, .. } => Tab::Smart,
+            ShelfEntry::LibraryFile(file) => file.tab,
+            ShelfEntry::Font(_) => Tab::Fonts,
         }
     }
 
@@ -98,12 +140,30 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => ("alpha", &alpha.id),
             ShelfEntry::Procedural(kind) => ("procedural", kind.label()),
             ShelfEntry::Environment(name) => ("environment", name),
-            ShelfEntry::Image(name) => ("image", name),
+            ShelfEntry::Image(name, _) => ("image", name),
+            ShelfEntry::Saved { path, mask, .. } => (if *mask { "saved-mask" } else { "saved-material" }, path.to_str().unwrap_or_default()),
+            ShelfEntry::LibraryFile(file) => ("library-file", file.file.to_str().unwrap_or(&file.name)),
+            // A family's style names one face, even in a collection file
+            ShelfEntry::Font(font) => ("font", &font.label),
         }
     }
 
-    /// Where the asset lives: its library id ([`LIBRARIES`]), its type's folder, then its category if it has one (names in English, shown through `tr`)
+    /// Where the asset lives: its library id ([`LIBRARIES`]), its type's folder, then its category if it has one (names in English, shown through `tr`); a file of an added library: its library's id, then its own folders
     pub(crate) fn path(&self) -> Vec<&str> {
+        if let ShelfEntry::LibraryFile(file) = self {
+            return std::iter::once(file.library.as_str()).chain(file.folders.iter().map(String::as_str)).collect();
+        }
+
+        if let ShelfEntry::Font(font) = self {
+            return vec![font.library];
+        }
+
+        if let ShelfEntry::Image(_, folder) = self
+            && !folder.is_empty()
+        {
+            return std::iter::once(PROJECT).chain(folder.split('/')).collect();
+        }
+
         let (library, folder, category) = match self {
             ShelfEntry::Material(material) if material.smart => (STARTER, "Smart materials", Some(material.category)),
             ShelfEntry::Material(material) => (STARTER, "Materials", Some(material.category)),
@@ -114,7 +174,10 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => (STARTER, "Alphas", Some(alpha.category)),
             ShelfEntry::Procedural(_) => (STARTER, "Procedurals", None),
             ShelfEntry::Environment(_) => (STARTER, "Environments", None),
-            ShelfEntry::Image(_) => (PROJECT, "Textures", None),
+            ShelfEntry::Image(..) => (PROJECT, "Textures", None),
+            ShelfEntry::Saved { mask: true, .. } => (USER, "Smart masks", None),
+            ShelfEntry::Saved { mask: false, .. } => (USER, "Smart materials", None),
+            ShelfEntry::LibraryFile(_) | ShelfEntry::Font(_) => return Vec::new(),
         };
         [library, folder].into_iter().chain(category).collect()
     }
@@ -136,7 +199,16 @@ impl ShelfEntry {
             ShelfEntry::Alpha(_) => n_("alpha"),
             ShelfEntry::Procedural(_) => n_("procedural"),
             ShelfEntry::Environment(_) => n_("environment"),
-            ShelfEntry::Image(_) => n_("texture"),
+            ShelfEntry::Image(..) => n_("texture"),
+            ShelfEntry::Saved { mask: true, .. } => n_("smart mask"),
+            ShelfEntry::Saved { mask: false, .. } => n_("smart material"),
+            ShelfEntry::LibraryFile(file) => match file.tab {
+                Tab::Brushes => n_("brush"),
+                Tab::Alphas => n_("alpha"),
+                Tab::Environments => n_("environment"),
+                _ => n_("texture"),
+            },
+            ShelfEntry::Font(_) => n_("font"),
         }
     }
 
@@ -151,24 +223,33 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => &alpha.label,
             ShelfEntry::Procedural(kind) => tr(kind.label()),
             ShelfEntry::Environment(name) => name,
-            ShelfEntry::Image(name) => name,
+            ShelfEntry::Image(name, _) => name,
+            ShelfEntry::Saved { path, .. } => crate::shelf::saved_material_name(path),
+            ShelfEntry::LibraryFile(file) => &file.name,
+            ShelfEntry::Font(font) => &font.label,
         }
     }
 
-    /// Whether `filter` (lowercase) matches the asset's name, id or category, in English or translated
-    pub(crate) fn matches(&self, filter: &str) -> bool {
+    /// Whether `filter` matches the asset's name, id, category or folder, in English or translated
+    pub(crate) fn matches(&self, filter: &crate::search_terms::SearchTerms) -> bool {
         let texts: &[&str] = match self {
             ShelfEntry::Material(material) => &[material.label, material.category, material.id],
             ShelfEntry::SavedBrush { .. } => &[self.label()],
+            ShelfEntry::Saved { path, .. } => &crate::shelf::saved_texts(path),
             ShelfEntry::SmartMask(mask) => &[mask.label, mask.id],
             ShelfEntry::Filter(filter) => &[filter.label, filter.group, filter.id, tr(filter.label), tr(filter.group)],
             ShelfEntry::Brush(preset) => &[preset.label, preset.category, preset.id],
             ShelfEntry::Alpha(alpha) => &[&alpha.label, alpha.category, &alpha.id],
             ShelfEntry::Procedural(kind) => &[kind.label(), tr(kind.label())],
             ShelfEntry::Environment(name) => &[name],
-            ShelfEntry::Image(name) => &[name],
+            ShelfEntry::Image(name, folder) => &[name, folder],
+            ShelfEntry::Font(font) => &[&font.family, &font.style],
+            // Found by its folders and its library's name too
+            ShelfEntry::LibraryFile(file) => {
+                return filter.matches([file.name.as_str(), file.library_name()].into_iter().chain(file.folders.iter().map(String::as_str)));
+            }
         };
-        crate::shelf::matches(filter, texts)
+        filter.matches(texts.iter().copied())
     }
 
     /// The thumbnail, or None while it renders
@@ -186,10 +267,15 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => thumbs.alpha(ctx, alpha),
             ShelfEntry::Procedural(kind) => thumbs.procedural(ctx, *kind),
             ShelfEntry::Environment(name) => thumbs.environment(ctx, name),
-            ShelfEntry::Image(name) => {
+            ShelfEntry::Image(name, _) => {
                 let image = session.images.get(name)?;
                 Some(thumbs.image(ctx, name, image))
             }
+            // Drawn on the orb from the file; [`Self::glyph`] shows while it draws or when the file doesn't read
+            ShelfEntry::Saved { .. } => thumbs.saved_smart(ctx, self.preview(session)?),
+            ShelfEntry::LibraryFile(file) if file.tab == Tab::Brushes => thumbs.saved_brush(ctx, &file.file, &session.images),
+            ShelfEntry::LibraryFile(file) => thumbs.library_file(ctx, &file.file),
+            ShelfEntry::Font(font) => thumbs.font(ctx, &font.file, font.index),
         }
     }
 
@@ -208,7 +294,11 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => ShelfPreview::Alpha(alpha),
             ShelfEntry::Procedural(kind) => ShelfPreview::Procedural(*kind),
             ShelfEntry::Environment(name) => ShelfPreview::Environment(name),
-            ShelfEntry::Image(name) => ShelfPreview::Image(name.clone(), session.images.get(name).cloned()?),
+            ShelfEntry::Image(name, _) => ShelfPreview::Image(name.clone(), session.images.get(name).cloned()?),
+            ShelfEntry::Saved { path, mask, stamp } => ShelfPreview::SavedSmart { path: path.clone(), mask: *mask, stamp: *stamp },
+            ShelfEntry::LibraryFile(file) if file.tab == Tab::Brushes => ShelfPreview::saved_brush(&file.file, &session.images),
+            ShelfEntry::LibraryFile(file) => ShelfPreview::LibraryFile(file.file.clone()),
+            ShelfEntry::Font(font) => ShelfPreview::Font(font.file.clone(), font.index),
         })
     }
 
@@ -219,9 +309,29 @@ impl ShelfEntry {
             ShelfEntry::SmartMask(mask) => Some(Asset::SmartMask(mask.id)),
             ShelfEntry::Filter(filter) => Some(Asset::Filter(filter.id)),
             ShelfEntry::Alpha(alpha) => Some(Asset::Alpha(&alpha.id)),
-            ShelfEntry::Image(name) => Some(Asset::Texture(name.clone())),
-            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) | ShelfEntry::Environment(_) => None,
+            ShelfEntry::Image(name, _) => Some(Asset::Texture(name.clone())),
+            ShelfEntry::Saved { path, mask: true, .. } => Some(Asset::SavedMask(path.display().to_string())),
+            ShelfEntry::Saved { path, mask: false, .. } => Some(Asset::Library(path.display().to_string())),
+            // A library file is imported by its click and a font makes a text image; they don't drag
+            ShelfEntry::Brush(_)
+            | ShelfEntry::SavedBrush { .. }
+            | ShelfEntry::Procedural(_)
+            | ShelfEntry::Environment(_)
+            | ShelfEntry::LibraryFile(_)
+            | ShelfEntry::Font(_) => None,
         }
+    }
+
+    /// The glyph a tile without a picture shows instead of the loading sign, while its picture draws or when its file doesn't read: a saved smart mask, a smart material sent from MaterialCraft (a graph) or saved here
+    pub(crate) fn glyph(&self) -> Option<&'static str> {
+        let ShelfEntry::Saved { path, mask, .. } = self else { return None };
+        Some(if *mask {
+            ic::CIRCLE_HALF
+        } else if path.extension().is_some_and(|extension| extension == texturecraft_engine::formats::mcmat::MCMAT_EXT) {
+            ic::GRAPH
+        } else {
+            ic::SPHERE
+        })
     }
 
     /// Whether the tile is outlined as in use: the brush's library alpha, the shown environment
@@ -260,6 +370,8 @@ impl ShelfEntry {
             ShelfEntry::Environment(name) => {
                 app.run("display.set", json!({"environment": name}));
             }
+            ShelfEntry::LibraryFile(file) => crate::shelf_library::activate(app, file),
+            ShelfEntry::Font(font) => crate::shelf_library::activate_font(app, font),
             entry => {
                 if let Some(asset) = entry.asset() {
                     apply(app, &asset);
@@ -289,6 +401,16 @@ fn seed_changes(kind: ProceduralKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_in_a_folder_lists_under_that_folder_of_the_project() {
+        let filed = ShelfEntry::Image("dust.png".into(), "metal/rust".into());
+        let loose = ShelfEntry::Image("dust.png".into(), String::new());
+
+        assert_eq!(filed.path(), [PROJECT, "metal", "rust"]);
+        assert!(filed.in_folder(&[PROJECT.to_owned(), "metal".to_owned()]));
+        assert!(!loose.in_folder(&[PROJECT.to_owned(), "metal".to_owned()]));
+    }
 
     #[test]
     fn only_seeded_procedurals_include_randomness() {

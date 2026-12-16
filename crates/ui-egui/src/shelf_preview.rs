@@ -28,6 +28,8 @@ pub enum ShelfPreview {
     SmartMaterial(&'static str),
     /// Smart mask rendering requires the worker's baked orb
     SmartMask(&'static str),
+    /// A smart material (or, `mask`, a smart mask) the user saved, read from its file onto the worker's baked orb; `stamp` is the file's [`crate::shelf::file_stamp`], so an edited file renders again
+    SavedSmart { path: PathBuf, mask: bool, stamp: u64 },
     /// A mask generator at its defaults, rendered like a smart mask on the worker's baked orb
     Generator(GeneratorKind),
     /// A Curvature generator in `mode`, with only detail size `solo` (finest first) when given, rendered like [`ShelfPreview::Generator`]
@@ -48,6 +50,10 @@ pub enum ShelfPreview {
     Image(String, Arc<ImageRes>),
     /// A built-in lighting environment's panorama
     Environment(&'static str),
+    /// A picture in a library added in Settings > Libraries, read from its file on the worker
+    LibraryFile(PathBuf),
+    /// "Ag" in a face (index) of a font file, drawn on the worker
+    Font(PathBuf, u32),
 }
 
 impl ShelfPreview {
@@ -106,6 +112,7 @@ impl ShelfPreview {
             ShelfPreview::Material(id) => format!("mat:{id}"),
             ShelfPreview::SmartMaterial(id) => format!("smart-mat:{id}"),
             ShelfPreview::SmartMask(id) => format!("mask:{id}"),
+            ShelfPreview::SavedSmart { path, mask, stamp } => format!("saved-smart:{}:{}#{stamp:x}", if *mask { "mask" } else { "material" }, path.display()),
             ShelfPreview::Generator(kind) => format!("generator:{kind:?}"),
             ShelfPreview::Curvature { mode, solo } => format!("curvature:{mode:?}:{solo:?}"),
             ShelfPreview::GeneratorSet { generator, images } => format!("generator-set:{:016x}", settings_hash(generator, images)),
@@ -116,6 +123,9 @@ impl ShelfPreview {
             ShelfPreview::SavedBrush { path, .. } => format!("saved-brush:{}", path.display()),
             ShelfPreview::Image(name, _) => format!("image:{name}"),
             ShelfPreview::Environment(name) => format!("environment:{name}"),
+            // "saved-": a rescan reads the file again
+            ShelfPreview::LibraryFile(path) => format!("saved-library-file:{}", path.display()),
+            ShelfPreview::Font(path, index) => format!("saved-font:{}#{index}", path.display()),
         }
     }
 
@@ -125,6 +135,7 @@ impl ShelfPreview {
         match self {
             ShelfPreview::Material(id) => Some(sphere_image(size, &preview::material(id, size)?)),
             ShelfPreview::SmartMask(_)
+            | ShelfPreview::SavedSmart { .. }
             | ShelfPreview::Generator(_)
             | ShelfPreview::Curvature { .. }
             | ShelfPreview::GeneratorSet { .. }
@@ -143,6 +154,8 @@ impl ShelfPreview {
             }
             ShelfPreview::Image(_, image) => Some(image_preview(image, size)),
             ShelfPreview::Environment(name) => Some(environment_image(name, size)),
+            ShelfPreview::LibraryFile(path) => crate::shelf_library::decode(path).map(|image| image_preview(&image, size)),
+            ShelfPreview::Font(path, index) => crate::shelf_library::font_sample(path, *index, size),
         }
     }
 }

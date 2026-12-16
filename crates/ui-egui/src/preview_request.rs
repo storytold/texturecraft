@@ -6,6 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use texturecraft_engine::composite_device::CompositeDevice;
+use texturecraft_engine::orb_preview::MaterialPreviewPixel;
 
 use crate::mask_preview_image::mask_preview_image;
 use crate::material_preview_image::material_preview_image;
@@ -34,6 +35,13 @@ impl PreviewRequest {
     ) -> Option<ColorImage> {
         match &self.preview {
             ShelfPreview::SmartMask(id) => Some(mask_preview_image(self.size_px, &shape.get()?.mask(id, self.size_px)?)),
+            ShelfPreview::SavedSmart { path, mask: true, .. } => Some(mask_preview_image(self.size_px, &shape.get()?.saved_mask(path, self.size_px)?)),
+            ShelfPreview::SavedSmart { path, mask: false, .. } => {
+                let orb = shape.get()?;
+                orb.set_composite_device(device());
+                let rendered = orb.saved_material(path, self.size_px, cancel);
+                self.material_picture(rendered, &path.display().to_string(), cancel)
+            }
             ShelfPreview::Generator(kind) => Some(mask_preview_image(self.size_px, &shape.get()?.generator(*kind, self.size_px)?)),
             ShelfPreview::Curvature { mode, solo } => {
                 let generator = ShelfPreview::curvature_generator(*mode, *solo);
@@ -46,18 +54,29 @@ impl PreviewRequest {
             ShelfPreview::SmartMaterial(id) => {
                 let orb = shape.get()?;
                 orb.set_composite_device(device());
-                match orb.material_with_cancel(id, self.size_px, cancel) {
-                    Ok(pixels) => Some(material_preview_image(self.size_px, &pixels?)),
-                    Err(error) => {
-                        if !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-                            crate::preview_device::report_error(id, &error);
-                        }
-
-                        None
-                    }
-                }
+                let rendered = orb.material_with_cancel(id, self.size_px, cancel);
+                self.material_picture(rendered, id, cancel)
             }
             preview => preview.image(self.size_px),
+        }
+    }
+
+    /// The picture of a material render; a device error is reported under `name` unless the render was cancelled
+    fn material_picture(
+        &self,
+        rendered: Result<Option<Vec<Option<MaterialPreviewPixel>>>, String>,
+        name: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<ColorImage> {
+        match rendered {
+            Ok(pixels) => Some(material_preview_image(self.size_px, &pixels?)),
+            Err(error) => {
+                if !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                    crate::preview_device::report_error(name, &error);
+                }
+
+                None
+            }
         }
     }
 }

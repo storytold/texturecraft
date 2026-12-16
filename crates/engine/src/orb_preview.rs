@@ -1,7 +1,8 @@
 //! Smart mask and smart material previews share one baked [`primitives::preview_orb`]
-//! Presets use `mask.smart.apply`, materials use [`materials::apply`], both read back from the compositor
+//! Presets use `mask.smart.apply`, materials use [`materials::apply`] (saved files `material.load`), both read back from the compositor
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
 use serde_json::json;
@@ -175,17 +176,67 @@ impl OrbPreview {
         size: usize,
         cancel: Option<&AtomicBool>,
     ) -> std::result::Result<Option<Vec<Option<MaterialPreviewPixel>>>, String> {
+        self.material_by(|session| materials::apply(session, id).is_ok(), size, cancel)
+    }
+
+    /// [`Self::material_with_cancel`] for the smart material saved at `path` (a `.tcmat` or a linked MaterialCraft material); a file that cannot be read gives None
+    pub fn saved_material(
+        &mut self,
+        path: &Path,
+        size: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> std::result::Result<Option<Vec<Option<MaterialPreviewPixel>>>, String> {
+        let params = json!({ "path": path.display().to_string() });
+        let own = self.image_names();
+        let pixels = self.material_by(|session| crate::execute(session, "material.load", &params).is_ok(), size, cancel);
+        self.keep_images(&own);
+        pixels
+    }
+
+    /// [`Self::mask`] for the smart mask saved at `path`; None when the file cannot be read
+    pub fn saved_mask(&mut self, path: &Path, size: usize) -> Option<Vec<Option<MaskPreviewPixel>>> {
+        if !valid_size(size) {
+            return None;
+        }
+
+        // Each mask goes on the bare shape: a file that fails to read must not show the previous mask
+        (self.session.doc, self.session.selected) = self.bare.clone();
+        let own = self.image_names();
+        let applied = crate::execute(&mut self.session, "mask.smart.apply", &json!({ "path": path.display().to_string(), "layer": self.layer.0 }));
+        self.session.undo.clear();
+        let pixels = applied.ok().and_then(|_| self.mask_pixels(size));
+        self.keep_images(&own);
+        pixels
+    }
+
+    /// The names of the images the orb's session holds
+    fn image_names(&self) -> BTreeSet<String> {
+        self.session.images.keys().cloned().collect()
+    }
+
+    /// Drop the images a saved file brought in, so rendering many files does not keep them all
+    fn keep_images(&mut self, own: &BTreeSet<String>) {
+        self.session.images.retain(|name, _| own.contains(name));
+    }
+
+    /// The material `apply` adds to the bare shape (false: it added none), seen at `size`
+    fn material_by(
+        &mut self,
+        apply: impl FnOnce(&mut Session) -> bool,
+        size: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> std::result::Result<Option<Vec<Option<MaterialPreviewPixel>>>, String> {
         if !valid_size(size) {
             return Ok(None);
         }
 
         // Each material goes on the bare shape, not over the previous one
         (self.session.doc, self.session.selected) = self.bare.clone();
-        let applied = materials::apply(&mut self.session, id);
+        let applied = apply(&mut self.session);
 
         // Previews need no undo history; retaining snapshots grows memory across materials
         self.session.undo.clear();
-        if applied.is_err() {
+        if !applied {
             return Ok(None);
         }
 
@@ -311,10 +362,7 @@ mod tests {
 
     #[test]
     fn a_render_reading_an_image_twice_leaves_the_orbs_own_images() {
-        let session = Session::new_project("Orb preview", primitives::cube(2.0), "builtin:cube", None, 128).unwrap();
-        let layer = session.doc.project.texture_set(SET).unwrap().stack[0];
-        let bare = (session.doc.clone(), session.selected.clone());
-        let mut preview = OrbPreview { session, layer, bare, cameras: Vec::new() };
+        let mut preview = cube_preview();
         let image = |value| Arc::new(ImageRes::new(1, 1, vec![[value; 4]], false));
         let own = image(0.1);
         preview.session.images.insert("shared.png".into(), own.clone());
@@ -327,18 +375,53 @@ mod tests {
         assert!(!preview.session.images.contains_key("added.png"), "an image it lacked is gone again");
     }
 
-    #[test]
-    fn invalid_preview_sizes_are_rejected_before_changing_the_shape() {
-        let session = Session::new_project("Orb preview", primitives::cube(2.0), "builtin:cube", None, 128).unwrap();
+    /// A preview over an unbaked cube at the orb's texture size, cheaper to make than the baked orb
+    fn cube_preview() -> OrbPreview {
+        let session = Session::new_project("Orb preview", primitives::cube(2.0), "builtin:cube", None, TEXTURE_PX).unwrap();
         let layer = session.doc.project.texture_set(SET).unwrap().stack[0];
         let bare = (session.doc.clone(), session.selected.clone());
-        let mut preview = OrbPreview { session, layer, bare, cameras: Vec::new() };
+        OrbPreview { session, layer, bare, cameras: Vec::new() }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn saved_smart_materials_and_masks_render_from_their_files_and_a_broken_file_renders_nothing() {
+        let size = 16;
+        let dir = std::env::temp_dir().join(format!("tc_orb_saved_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (material_file, mask_file, broken) = (dir.join("red.tcmat"), dir.join("edges.tcmask"), dir.join("broken.tcmat"));
+        std::fs::write(&broken, b"not a smart material").unwrap();
+
+        let mut source = cube_preview().session;
+        let fill = crate::execute(&mut source, "layer.add.fill", &json!({"color": [0.9, 0.05, 0.05]})).unwrap()["layer"].as_u64().unwrap();
+        crate::execute(&mut source, "material.save", &json!({"layer": fill, "path": material_file.display().to_string()})).unwrap();
+        crate::execute(&mut source, "mask.smart.apply", &json!({"name": "edges_sharp", "layer": fill})).unwrap();
+        crate::execute(&mut source, "mask.smart.create", &json!({"layer": fill, "path": mask_file.display().to_string()})).unwrap();
+
+        let mut preview = cube_preview();
+        let own = preview.image_names();
+        let red = preview.saved_material(&material_file, size, None).unwrap().expect("the saved material renders");
+        let seen: Vec<&MaterialPreviewPixel> = red.iter().flatten().collect();
+        assert!(!seen.is_empty() && seen.iter().all(|pixel| pixel.sample.base[0] > pixel.sample.base[1]), "the saved red fill shows red");
+        assert!(preview.saved_material(&broken, size, None).unwrap().is_none(), "a file that does not read gives no picture");
+
+        let built_in = preview.mask("edges_sharp", size).unwrap();
+        let saved = preview.saved_mask(&mask_file, size).expect("the saved mask renders");
+        assert!(difference(&saved, &built_in) < 1e-3, "the saved mask looks like the mask it was saved from");
+        assert!(preview.saved_mask(&broken, size).is_none());
+        assert_eq!(preview.image_names(), own, "the files leave no images behind");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn invalid_preview_sizes_are_rejected_before_changing_the_shape() {
+        let mut preview = cube_preview();
         let stack_size = preview.session.doc.project.texture_set(SET).unwrap().stack.len();
         for size in [0, MAX_PREVIEW_SIZE_PX + 1, usize::MAX / 2 + 1, usize::MAX] {
             assert!(preview.mask("edges_sharp", size).is_none(), "size {size} should be rejected before rendering");
             assert!(preview.material("steel_painted_worn", size).unwrap().is_none(), "size {size} should be rejected before rendering");
             assert!(preview.cameras.is_empty(), "invalid sizes must not allocate a camera");
-            assert!(preview.session.doc.project.layer(layer).unwrap().mask.is_none(), "invalid sizes must not apply a mask");
+            assert!(preview.session.doc.project.layer(preview.layer).unwrap().mask.is_none(), "invalid sizes must not apply a mask");
             assert_eq!(preview.session.doc.project.texture_set(SET).unwrap().stack.len(), stack_size, "invalid sizes must not apply a material");
         }
     }

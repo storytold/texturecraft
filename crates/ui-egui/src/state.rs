@@ -213,6 +213,10 @@ pub struct Prefs {
     pub gpu_raytracing: bool,
     /// Library locations the user added (Settings > Libraries), after the built-in ones.
     pub libraries: Vec<LibraryLocation>,
+    /// The added library new assets are saved to, by name (Settings > Libraries > Default); empty: the user's assets
+    pub default_library: String,
+    /// The built-in libraries hidden from the Assets panel, by id (`starter`)
+    pub hidden_libraries: Vec<String>,
     /// The plain background of the 3D and 2D views at Environment Opacity 0 (Settings > General >
     /// Background color): the color at the top and at the bottom, linear RGB.
     pub background: [[f32; 3]; 2],
@@ -268,6 +272,8 @@ impl Default for Prefs {
             wheel_inverse: false,
             gpu_raytracing: true,
             libraries: Vec::new(),
+            default_library: String::new(),
+            hidden_libraries: Vec::new(),
             background: texturecraft_render::DEFAULT_BACKGROUND,
             show_world_axes: true,
             show_keyboard_helper: true,
@@ -666,7 +672,7 @@ pub struct UiState {
     #[serde(default = "default_layer_material_view")]
     pub layer_material_view: bool,
     pub shelf_filter: String,
-    /// The asset shelf's picked type: an index into the shelf's types, or past them for every type
+    /// The asset shelf's picked types: an index into the shelf's types, several types (`shelf_tabs`), or past them for every type
     #[serde(default)]
     pub shelf_tab: usize,
     /// The asset shelf's library folder: a library id, then folder names (empty: all libraries)
@@ -690,6 +696,9 @@ pub struct UiState {
     /// The second Assets panel's search, type and folder, swapped in while it draws
     #[serde(default)]
     pub shelf_second: crate::shelf_query::ShelfQuery,
+    /// Searches opened in tabs of their own (`Panel::AssetsSearch`), in the order they were opened
+    #[serde(default)]
+    pub shelf_search_tabs: Vec<crate::shelf_second::SearchTab>,
     /// The asset shelf's automatic updates (its refresh popup)
     #[serde(default)]
     pub shelf_updates: crate::shelf_updates::ShelfUpdates,
@@ -924,6 +933,7 @@ impl Default for UiState {
             shelf_favorites: Vec::new(),
             shelf_favorites_only: false,
             shelf_second: crate::shelf_query::ShelfQuery::default(),
+            shelf_search_tabs: Vec::new(),
             shelf_custom_previews: Vec::new(),
             shelf_updates: crate::shelf_updates::ShelfUpdates::default(),
             shelf_panes_split: default_shelf_panes_split(),

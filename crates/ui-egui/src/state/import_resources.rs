@@ -19,4 +19,6 @@ pub struct ImportResources {
     /// This opening's identity, used to reject late file picker answers
     pub(crate) opening_id: u64,
     pub(crate) next_row: u64,
+    /// Whether files named `name.1001.png`, `name.1002.png`... import as separate images instead of one UV tile set
+    pub keep_tiles_separate: bool,
 }
