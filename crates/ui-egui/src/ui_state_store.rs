@@ -74,7 +74,9 @@ impl UiStateStore {
             ui.get_or_insert_with(UiState::default).shared_swatches = colors;
         } else {
             self.frozen = true;
-            self.warn_swatches(crate::i18n::tr("Shared swatches could not be read. Saving is disabled for this session. Back up the palette and check access before restarting."));
+            self.warn_swatches(crate::i18n::tr(
+                "Shared swatches could not be read. Saving is disabled for this session. Back up the palette and check access before restarting.",
+            ));
         }
 
         ui
