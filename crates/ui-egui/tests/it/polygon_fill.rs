@@ -230,7 +230,7 @@ fn an_alt_navigation_press_never_becomes_a_polygon_fill() {
         harness.hover_at(start);
         harness.run_steps(1);
         // A popup at press time leaves the gesture to the viewport's modifier fallback.
-        let popup = egui::Id::new("navigation_press_while_popup_open");
+        let popup = egui::Id::unique("navigation_press_while_popup_open");
         egui::Popup::open_id(&harness.ctx, popup);
         harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::ALT });
         harness.run_steps(1);
