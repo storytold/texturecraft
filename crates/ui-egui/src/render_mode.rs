@@ -1181,6 +1181,7 @@ fn drop_gpu(app: &mut TextureCraftApp) {
     let Some(view) = app.render.gpu.take() else { return };
     if !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle) {
         app.toast(tr("Saving the render was cancelled. Retry when the new render is ready."), true);
+        app.announce_latest_toast();
     }
     if let Some(render_state) = &app.render_state {
         let mut renderer = render_state.renderer.write();
