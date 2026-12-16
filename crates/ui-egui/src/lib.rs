@@ -786,7 +786,7 @@ impl TextureCraftApp {
             self.session.camera = destination;
         }
 
-        match texturecraft_engine::execute(&mut self.session, id, &params) {
+        match self.execute_for_view(id, &params) {
             Ok(value) => {
                 if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.forget_saved_files();
@@ -846,6 +846,17 @@ impl TextureCraftApp {
                 None
             }
         }
+    }
+
+    /// History can reorder several identical bookmarks in one command
+    fn execute_for_view(&mut self, id: &str, params: &Value) -> texturecraft_engine::Result<Value> {
+        let track = matches!(id, "edit.undo" | "edit.redo") && self.camera_glide.as_ref().is_some_and(|glide| glide.imported.is_some());
+        let before = track.then(|| self.session.doc.project.cameras.clone());
+        let value = texturecraft_engine::execute(&mut self.session, id, params)?;
+        if before.is_some_and(|cameras| cameras != self.session.doc.project.cameras) {
+            self.camera_glide = None;
+        }
+        Ok(value)
     }
 
     /// After command `id` ran without starting a glide (the camera was `before`): a projection switch

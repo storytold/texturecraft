@@ -119,11 +119,7 @@ fn reload_cameras_uses_only_the_embedded_copy_or_an_agent_path() {
 }
 
 /// Two identically named views start at the same pose. Only one lens changes on reload
-fn reload_during_imported_glide(method: &str, changed: bool) {
-    let folder = TempDir::new("agent-reload-bookmark");
-    let scope = scope(&folder);
-    let mut h = harness(false);
-    let ctx = h.ctx.clone();
+fn identical_bookmarks(refreshed_index: usize) -> (texturecraft_engine::Session, Vec<u8>, texturecraft_engine::core::Camera) {
     let camera = |fov| json!({"name":"Shot","type":"perspective","perspective":{"yfov":fov,"znear":0.1}});
     let mesh = serde_json::to_vec(&json!({
         "asset":{"version":"2.0"},
@@ -138,16 +134,26 @@ fn reload_during_imported_glide(method: &str, changed: bool) {
     .unwrap();
     let mut session = texturecraft_engine::Session::from_mesh_bytes("shot.gltf", &mesh, 128, "scene").unwrap();
     let views = &mut session.doc.project.cameras;
-    let remove_first = method == "remove";
-    let refreshed_index = usize::from(!remove_first);
     let unchanged_index = 1 - refreshed_index;
     let refreshed = views[refreshed_index].clone();
     assert_ne!(views[unchanged_index].fov, refreshed.fov);
     views[refreshed_index] = views[unchanged_index].clone();
-    if remove_first {
-        views.insert(0, texturecraft_engine::core::Camera::default());
-    }
     session.doc.project.mesh_import_cameras = true;
+    (session, mesh, refreshed)
+}
+
+fn reload_during_imported_glide(method: &str, changed: bool) {
+    let folder = TempDir::new("agent-reload-bookmark");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let remove_first = method == "remove";
+    let refreshed_index = usize::from(!remove_first);
+    let unchanged_index = 1 - refreshed_index;
+    let (mut session, mesh, refreshed) = identical_bookmarks(refreshed_index);
+    if remove_first {
+        session.doc.project.cameras.insert(0, texturecraft_engine::core::Camera::default());
+    }
     h.state_mut().session = session;
     h.run_steps(3);
 
@@ -190,6 +196,52 @@ fn reload_during_imported_glide(method: &str, changed: bool) {
         assert_ne!(session.camera, start);
         assert_eq!(texturecraft_engine::camera_cmds::current(session), Some(unchanged_index));
     }
+}
+
+#[test]
+fn desktop_reload_drops_an_ambiguous_glide_after_undo_or_redo() {
+    for redo in [false, true] {
+        let mut h = harness(false);
+        let ctx = h.ctx.clone();
+        let (mut session, _, refreshed) = identical_bookmarks(usize::from(!redo));
+        session.doc.project.cameras.insert(0, texturecraft_engine::core::Camera::default());
+        h.state_mut().session = session;
+        h.run_steps(3);
+
+        let app = h.state_mut();
+        app.run("camera.remove", json!({"index":0})).unwrap();
+        if redo {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        let start = app.session.camera;
+        app.run("camera.bookmark2", json!({})).unwrap();
+        if redo {
+            let request = json!({"id":"edit.redo"});
+            assert_eq!(handle(app, &ctx, "command.run", &request)["ok"], true);
+        } else {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        app.run("file.reimportMesh", json!({})).unwrap();
+        let moved_to = if redo { 0 } else { 2 };
+        assert_eq!(app.session.doc.project.cameras[moved_to], refreshed);
+        assert_eq!(app.session.camera, start);
+        h.run_steps(60);
+        assert_eq!(h.state().session.camera, start);
+    }
+}
+
+#[test]
+fn desktop_reload_keeps_a_glide_after_an_unrelated_undo() {
+    let mut h = harness(false);
+    h.state_mut().session = identical_bookmarks(1).0;
+    h.run_steps(3);
+    let app = h.state_mut();
+    app.run("layer.add.fill", json!({"roughness":0.5})).unwrap();
+    app.run("camera.bookmark1", json!({})).unwrap();
+    app.run("edit.undo", json!({})).unwrap();
+    app.run("file.reimportMesh", json!({})).unwrap();
+    h.run_steps(60);
+    assert_eq!(texturecraft_engine::camera_cmds::current(&h.state().session), Some(0));
 }
 
 #[test]
