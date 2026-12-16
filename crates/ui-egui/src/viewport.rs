@@ -1304,7 +1304,13 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // Announce the contributing layer while the pick key is held
     if let Some(index) = highlight_part {
         let part = &app.session.mesh.submeshes[index].name;
-        view_hint(ui, rect, rect.left_top(), &trf("Material on {part}", &[("part", part)]));
+        let below_header =
+            if app.session.quick_mask.editing { QUICK_MASK_NOTICE_OFFSET.y + QUICK_MASK_NOTICE_TEXT_SIZE } else { VIEW_HEADER_TOP_GAP + VIEW_HEADER_HEIGHT };
+        let mut area = rect;
+        area.min.y += below_header;
+        if area.height() > LAYER_PICK_HINT_OFFSET + 2.0 * LAYER_PICK_HINT_PADDING {
+            view_hint(ui, area, area.left_top(), &trf("Material on {part}", &[("part", part)]));
+        }
     } else if pick_held
         && app.layer_pick_list.is_none()
         && let Some(hover) = response.hover_pos()

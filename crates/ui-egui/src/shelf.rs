@@ -201,11 +201,27 @@ fn surface_under_pointer(app: &TextureCraftApp, ui: &Ui, response: &egui::Respon
     let local = ui.input(|input| input.pointer.interact_pos())? - response.rect.min;
     let hit = app.session.pick(Vec2::new(local.x, local.y), app.session.viewport)?;
     let set = app.session.texture_set_of_material(hit.material)?;
-    if asset.is_material() && ui.input(|input| input.modifiers.ctrl) {
+    // Ctrl may already be up at the end of the frame containing the release
+    let on_part = asset.is_material()
+        && ui.input(|input| {
+            input
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, modifiers, .. } => Some(modifiers.ctrl),
+                    _ => None,
+                })
+                .unwrap_or(input.modifiers.ctrl)
+        });
+    if on_part {
         let first = hit.tri.saturating_mul(3);
-        let index = app.session.mesh.submeshes.iter().position(|part| {
-            part.material == hit.material && part.start <= first && first < part.start.saturating_add(part.count)
-        })?;
+        let index = app
+            .session
+            .mesh
+            .submeshes
+            .iter()
+            .position(|part| part.material == hit.material && part.start <= first && first < part.start.saturating_add(part.count))?;
         return Some((set, Some(index)));
     }
     Some((set, None))

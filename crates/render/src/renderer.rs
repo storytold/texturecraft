@@ -56,8 +56,8 @@ use crate::gpu_trace::{Checked, checked};
 use crate::high_poly_gpu::HighPolyGpu;
 use crate::mips_dirty::MipsDirty;
 use crate::missing_seam_gpu::MissingSeamGpu;
-use crate::part_highlight::PartHighlight;
 use crate::overlay_quad::OverlayQuad;
+use crate::part_highlight::PartHighlight;
 use crate::set_highlight::SetHighlight;
 use crate::subdivide::{self, Vertex};
 

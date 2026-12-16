@@ -866,13 +866,19 @@ impl Place {
         use crate::commands::bad;
 
         let Some(value) = p.get("part") else { return Ok(Self::from_params(p)) };
+        if s.stroke_active() {
+            return Err(bad(cmd, "finish the paint stroke before dropping a material on a part"));
+        }
         let name = value.as_str().ok_or_else(|| bad(cmd, "expected a mesh part name"))?;
         if ["above", "below", "inside", "index"].iter().any(|key| p.get(key).is_some()) || p.get("top").is_some_and(|top| top != true) {
             return Err(bad(cmd, "a part drop goes at the top of the stack"));
         }
 
         let material = s.doc.project.texture_set(s.ts())?.material;
-        s.mesh.submeshes.iter().position(|part| part.material == material && part.name == name)
+        s.mesh
+            .submeshes
+            .iter()
+            .position(|part| part.material == material && part.name == name)
             .map(Self::TopOnPart)
             .ok_or_else(|| bad(cmd, format!("mesh part `{name}` is not in the active texture set")))
     }
@@ -908,7 +914,11 @@ impl Place {
                 // A linked material may finish cooking after the artist selects a different set
                 let (ts, _, _) = s.doc.project.locate(top).ok_or_else(|| EngineError::Other("missing material layer".into()))?;
                 let material = s.doc.project.texture_set(ts)?.material;
-                let part = s.mesh.submeshes.get(index).filter(|part| part.material == material)
+                let part = s
+                    .mesh
+                    .submeshes
+                    .get(index)
+                    .filter(|part| part.material == material)
                     .ok_or_else(|| EngineError::Other("the material drop target changed".into()))?;
                 s.doc.project.layer_mut(top)?.geometry_mask = Some(vec![part.name.clone()]);
                 s.doc.project.move_above(top, None, false)?;
