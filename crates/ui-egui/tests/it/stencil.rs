@@ -277,8 +277,6 @@ fn holding_the_stencil_key_offers_a_keyboard_reset_in_the_view() {
     harness.run_steps(REDRAW_FRAMES);
     let button = harness.get_by_role_and_label(Role::Button, "Reset stencil");
     assert!(harness.state().viewport_rect.contains(button.rect().center()));
-    button.focus();
-    harness.run_steps(REDRAW_FRAMES);
     harness.key_press(Key::Enter);
     harness.run_steps(REDRAW_FRAMES);
     let reset = harness.state().session.tool.stencil.as_ref().unwrap();

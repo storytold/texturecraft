@@ -1386,14 +1386,15 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     crate::nav_buttons::show(app, ui, rect, crate::nav_buttons::NavView::Scene);
 
     // Keep the reset button above the stencil and out of the viewport's drag gesture
-    if stencil_held && stencil_moves && app.session.tool.stencil.is_some() {
+    if stencil_held && stencil_moves && app.session.tool.stencil.is_some() && !crate::docking::input_blocked(app, ui.ctx()) && !egui::Popup::is_any_open(ui.ctx()) {
+        let enter = ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         egui::Area::new(reset_area)
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(rect.center_bottom() - vec2(0.0, ui.spacing().item_spacing.y))
             .constrain_to(rect)
             .show(ui.ctx(), |ui| {
-                if ui.button(tr("Reset stencil")).clicked() {
+                if ui.add(egui::Button::new(tr("Reset stencil")).shortcut_text(tr("Enter"))).clicked() || enter {
                     crate::stencil_sheet::reset_placement(app);
                 }
             });

@@ -110,8 +110,12 @@ fn every_channels_format_ends_on_one_column() {
 }
 
 #[test]
-fn texture_set_settings_loads_the_assigned_mesh_map_pictures() {
+fn texture_set_settings_draws_the_assigned_mesh_map_pictures() {
     let mut harness = app();
+
+    // Show every map slot at once, including those normally below the fold
+    harness.set_size(egui::vec2(WINDOW_SIZE.x, 4.0 * WINDOW_SIZE.y));
+    harness.run_steps(SETTLE_FRAMES);
     let settings = tab_rect(&harness, "Texture Set Settings");
     click_at(&mut harness, settings.center());
     harness.run_steps(SETTLE_FRAMES);
@@ -122,6 +126,12 @@ fn texture_set_settings_loads_the_assigned_mesh_map_pictures() {
     let manager = harness.ctx.tex_manager();
     for map in baked.maps.keys() {
         let expected = format!("bake_map_{set}_{}", map.id());
-        assert!(manager.read().allocated().any(|(_, texture)| texture.name == expected), "{expected}");
+        let painted = harness.output().shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) => {
+                clipped.clip_rect.intersects(mesh.calc_bounds()) && manager.read().meta(mesh.texture_id).is_some_and(|texture| texture.name == expected)
+            }
+            _ => false,
+        });
+        assert!(painted, "{expected}");
     }
 }
