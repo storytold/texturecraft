@@ -532,7 +532,9 @@ fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn submit_gpu_frame(render: &eframe::egui_wgpu::RenderState, context: &egui::Context, output: egui::FullOutput) {
+fn submit_gpu_frame(render: &eframe::egui_wgpu::RenderState, context: &egui::Context, mut output: egui::FullOutput) {
+    // These frames execute callback buffers without painting egui's textured meshes
+    output.textures_delta.clear();
     let screen = super::ScreenDescriptor { size_in_pixels: [128, 96], pixels_per_point: output.pixels_per_point };
     let jobs = context.tessellate(output.shapes, output.pixels_per_point);
     let mut encoder = render.device.create_command_encoder(&Default::default());
@@ -940,7 +942,8 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     let key = app.render.gpu.as_ref().unwrap().key.clone();
     app.ui.mode = crate::state::Mode::Rendering;
     app.ui.hide_ui = true;
-    let paused = context.run_ui(egui::RawInput { time: Some(12.0), ..Default::default() }, |ui| crate::viewport::central(&mut app, ui));
+    let mut paused = context.run_ui(egui::RawInput { time: Some(12.0), ..Default::default() }, |ui| crate::viewport::central(&mut app, ui));
+    paused.textures_delta.clear();
     let jobs = context.tessellate(paused.shapes, paused.pixels_per_point);
     assert!(
         !jobs.iter().any(|job| matches!(job.primitive, egui::epaint::Primitive::Callback(_))),
@@ -1030,7 +1033,8 @@ fn post_effect_edit_retries_a_failed_gpu_render() {
     assert!(app.render.gpu_failure.is_some());
 
     texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"postEffects": true, "vignette": 1.0})).unwrap();
-    let output = draw_gpu(&mut app, &context, 0.02);
+    let mut output = draw_gpu(&mut app, &context, 0.02);
+    output.textures_delta.clear();
     let jobs = context.tessellate(output.shapes, output.pixels_per_point);
 
     assert!(app.render.gpu_failure.is_none(), "the changed settings can render after a failure");
