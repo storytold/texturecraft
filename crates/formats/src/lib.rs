@@ -199,19 +199,24 @@ impl BatchFile {
 impl BatchRoot<'_> {
     fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
         #[cfg(windows)]
-        let result = match self {
-            Self::Ambient => windows_export::with_ambient_child(from, |source| {
-                windows_export::with_ambient_child(to, |target| windows_export::rename_new(source, target))
-            }),
-            Self::Dir(dir) => {
-                windows_export::with_child(dir, from, |source| windows_export::with_child(dir, to, |target| windows_export::rename_new(source, target)))
+        {
+            match self {
+                Self::Ambient => windows_export::with_ambient_child(from, |source| {
+                    windows_export::with_ambient_child(to, |target| windows_export::rename_new(source, target))
+                }),
+                Self::Dir(dir) => {
+                    windows_export::with_child(dir, from, |source| windows_export::with_child(dir, to, |target| windows_export::rename_new(source, target)))
+                }
             }
-        };
+        }
         #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-        let result = self.publish_new_unix(from, to);
+        {
+            self.publish_new_unix(from, to)
+        }
         #[cfg(not(any(windows, target_os = "android", target_os = "linux", target_os = "macos")))]
-        let result = self.link_new(from, to);
-        result.map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", to.display())))
+        {
+            self.link_new(from, to)
+        }
     }
 
     #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
@@ -491,11 +496,12 @@ pub fn write_batch_atomic<'a>(entries: impl IntoIterator<Item = (&'a std::path::
     write_batch_atomic_with_hook(entries, |_, _| Ok(()))
 }
 
-/// [`write_batch_atomic`] with an explicit overwrite policy for all destinations, including
-/// companion files. A refused overwrite rolls back any earlier publications in the batch.
+/// Stage and sync all mesh export files before publishing them in order.
+/// Each destination, including companions, follows `overwrite`. A late failure reports the
+/// published paths and leaves them alone because another process can already own those names.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_export_batch<'a>(entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>, overwrite: bool) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Ambient, entries, overwrite, |_, _| Ok(()))
+    write_export_batch_with_root(BatchRoot::Ambient, entries, overwrite, |_, _| Ok(()))
 }
 
 /// [`write_export_batch`] using paths relative to the already authorized directory handle.
@@ -505,14 +511,14 @@ pub fn write_export_batch_in_dir<'a>(
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
     overwrite: bool,
 ) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, overwrite, |_, _| Ok(()))
+    write_export_batch_with_root(BatchRoot::Dir(root), entries, overwrite, |_, _| Ok(()))
 }
 
 /// [`write_batch_atomic`] confined to `root` so nested targets and temporary files cannot follow
 /// symlink escapes out of the output directory (tests; exports stage through `StagedExport`).
 #[cfg(all(test, unix))]
 pub(crate) fn write_batch_atomic_in_dir<'a>(root: &cap_std::fs::Dir, entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>) -> Result<()> {
-    write_export_batch_in_dir(root, entries, true)
+    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, |_, _| Ok(()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -527,7 +533,7 @@ fn write_batch_atomic_with_hook<'a>(
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
     before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Ambient, entries, true, before_rename)
+    write_batch_atomic_with_root(BatchRoot::Ambient, entries, before_rename)
 }
 
 #[cfg(all(test, unix))]
@@ -536,19 +542,19 @@ pub(crate) fn write_batch_atomic_in_dir_with_hook<'a>(
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
     before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
-    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, true, before_rename)
+    write_batch_atomic_with_root(BatchRoot::Dir(root), entries, before_rename)
 }
 
 /// Serialize in-process batch publications so concurrent tasks cannot interleave backups/rollbacks.
 #[cfg(not(target_arch = "wasm32"))]
 static BATCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A file staged under a temporary name: the temporary path, the target it replaces and what the target must hold once published
+/// A staged file's temporary path, destination and optional content fingerprint
 #[cfg(not(target_arch = "wasm32"))]
-type StagedFile<'a> = (std::path::PathBuf, &'a std::path::Path, ContentPrint);
+type StagedFile<'a, Fingerprint = ContentPrint> = (std::path::PathBuf, &'a std::path::Path, Fingerprint);
 
 #[cfg(not(target_arch = "wasm32"))]
-fn remove_staged(root: BatchRoot<'_>, staged: &[StagedFile<'_>]) {
+fn remove_staged<Fingerprint>(root: BatchRoot<'_>, staged: &[StagedFile<'_, Fingerprint>]) {
     for (temp_path, _, _) in staged {
         let _ = root.remove_file(temp_path);
     }
@@ -558,18 +564,45 @@ fn remove_staged(root: BatchRoot<'_>, staged: &[StagedFile<'_>]) {
 fn write_batch_atomic_with_root<'a>(
     root: BatchRoot<'_>,
     entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
-    overwrite: bool,
     before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
     let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (staged, reserved) = stage_batch(root, entries, ContentPrint::of)?;
+    publish_staged(root, staged, reserved, before_rename)
+}
 
-    let entries: Vec<(&std::path::Path, &[u8])> = entries.into_iter().collect();
-    if entries.is_empty() {
-        return Ok(());
+#[cfg(not(target_arch = "wasm32"))]
+fn write_export_batch_with_root<'a>(
+    root: BatchRoot<'_>,
+    entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
+    overwrite: bool,
+    mut before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (staged, _) = stage_batch(root, entries, |_| ())?;
+    for (index, (temp, target, ())) in staged.iter().enumerate() {
+        if let Err(error) = before_rename(index, target).and_then(|()| root.publish(temp, target, overwrite)) {
+            remove_staged(root, &staged[index..]);
+            let mut message = format!("{}: {error}", target.display());
+            if index > 0 {
+                let published = staged[..index].iter().map(|(_, path, ())| path.display().to_string()).collect::<Vec<_>>().join(", ");
+                message.push_str(&format!(". Already published: {published}"));
+            }
+            return Err(std::io::Error::new(error.kind(), message).into());
+        }
     }
+    Ok(())
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+fn stage_batch<'a, Fingerprint>(
+    root: BatchRoot<'_>,
+    entries: impl IntoIterator<Item = (&'a std::path::Path, &'a [u8])>,
+    fingerprint: impl Fn(&[u8]) -> Fingerprint,
+) -> Result<(Vec<StagedFile<'a, Fingerprint>>, std::collections::HashSet<std::path::PathBuf>)> {
+    let entries: Vec<(&std::path::Path, &[u8])> = entries.into_iter().collect();
     let mut reserved: std::collections::HashSet<std::path::PathBuf> = entries.iter().map(|(path, _)| path.to_path_buf()).collect();
-    let mut staged: Vec<StagedFile<'_>> = Vec::with_capacity(entries.len());
+    let mut staged = Vec::with_capacity(entries.len());
 
     for (path, bytes) in entries {
         if root.is_dir(path) {
@@ -593,10 +626,10 @@ fn write_batch_atomic_with_root<'a>(
             return Err(error.into());
         }
 
-        staged.push((temporary_path, path, ContentPrint::of(bytes)));
+        staged.push((temporary_path, path, fingerprint(bytes)));
     }
 
-    publish_staged(root, staged, reserved, overwrite, before_rename)
+    Ok((staged, reserved))
 }
 
 /// Rename the staged files over their targets one at a time, rolling the earlier ones back when a
@@ -606,7 +639,6 @@ fn publish_staged(
     root: BatchRoot<'_>,
     staged: Vec<StagedFile<'_>>,
     mut reserved: std::collections::HashSet<std::path::PathBuf>,
-    overwrite: bool,
     mut before_rename: impl FnMut(usize, &std::path::Path) -> std::io::Result<()>,
 ) -> Result<()> {
     if staged.is_empty() {
@@ -616,7 +648,7 @@ fn publish_staged(
     // Single-file writes have no earlier publications to roll back, so rename directly
     if staged.len() == 1 {
         let (ref temporary_path, target_path, _) = staged[0];
-        if let Err(error) = before_rename(0, target_path).and_then(|()| root.publish(temporary_path, target_path, overwrite)) {
+        if let Err(error) = before_rename(0, target_path).and_then(|()| root.rename(temporary_path, target_path)) {
             let _ = root.remove_file(temporary_path);
             return Err(error.into());
         }
@@ -675,16 +707,12 @@ fn publish_staged(
             return Err(rollback(&mut published, &staged[index..], error));
         }
 
-        let backup = if overwrite {
-            match root.prepare_backup(target_path, &mut reserved) {
-                Ok(backup) => backup,
-                Err(error) => return Err(rollback(&mut published, &staged[index..], error)),
-            }
-        } else {
-            None
+        let backup = match root.prepare_backup(target_path, &mut reserved) {
+            Ok(backup) => backup,
+            Err(error) => return Err(rollback(&mut published, &staged[index..], error)),
         };
 
-        if let Err(error) = root.publish(&staged[index].0, target_path, overwrite) {
+        if let Err(error) = root.rename(&staged[index].0, target_path) {
             if let Some(RollbackBackup::File(ref backup_path)) = backup {
                 let _ = root.remove_file(backup_path);
             }
@@ -708,36 +736,45 @@ mod batch_atomic_tests {
     use super::{write_batch_atomic, write_batch_atomic_with_hook};
 
     #[test]
-    fn export_batch_refuses_to_replace_a_late_destination_and_removes_its_prefix() -> std::io::Result<()> {
+    fn mesh_export_preserves_published_paths_and_refuses_a_late_destination() -> std::io::Result<()> {
         use std::path::Path;
 
         let directory = tempfile::tempdir()?;
         let root = cap_std::fs::Dir::open_ambient_dir(directory.path(), cap_std::ambient_authority())?;
         root.create_dir("mesh")?;
-        let entries = [(Path::new("mesh/texture.png"), b"texture".as_slice()), (Path::new("mesh/model.bin"), b"new mesh".as_slice())];
-        let error = super::write_batch_atomic_with_root(super::BatchRoot::Dir(&root), entries, false, |index, path| {
+        let texture = Path::new("mesh/texture.png");
+        let buffer = Path::new("mesh/model.bin");
+        let mesh = Path::new("mesh/model.gltf");
+        let entries = [(texture, b"texture".as_slice()), (buffer, b"buffer".as_slice()), (mesh, b"model".as_slice())];
+        let error = super::write_export_batch_with_root(super::BatchRoot::Dir(&root), entries, false, |index, path| {
             if index == 1 {
                 root.write(path, b"existing")?;
             }
             Ok(())
         })
         .unwrap_err();
-        assert!(error.to_string().contains("model.bin"), "{error}");
+        let message = error.to_string();
+        assert!(message.contains("model.bin") && message.contains("Already published: mesh/texture.png"), "{message}");
+        assert!(!message.contains("model.gltf"), "{message}");
         assert!(matches!(error, super::FormatError::Io(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
-        assert_eq!(root.read("mesh/model.bin")?, b"existing");
-        assert!(!root.exists("mesh/texture.png"), "rollback removes the successfully staged companion");
-        assert_eq!(root.entries()?.count(), 1, "the transaction should leave no temporary files");
+        assert_eq!(root.read(buffer)?, b"existing");
+        assert_eq!(root.read(texture)?, b"texture");
+        assert!(!root.exists(mesh), "publication stops at the first failed file");
+        assert_eq!(root.entries()?.count(), 1, "the export should leave no temporary files");
 
-        root.remove_file("mesh/model.bin")?;
+        root.remove_file(buffer)?;
+        root.remove_file(texture)?;
+
         super::write_export_batch_in_dir(&root, entries, false).map_err(std::io::Error::other)?;
-        assert_eq!(root.read("mesh/model.bin")?, b"new mesh");
-        assert_eq!(root.read("mesh/texture.png")?, b"texture");
+        assert_eq!(root.read(buffer)?, b"buffer");
+        assert_eq!(root.read(texture)?, b"texture");
+        assert_eq!(root.read(mesh)?, b"model");
         assert_eq!(root.entries()?.count(), 1, "successful publication consumes the staging files");
 
-        root.write("mesh/model.bin", b"existing")?;
+        root.write(buffer, b"existing")?;
         super::write_export_batch_in_dir(&root, entries, true).map_err(std::io::Error::other)?;
-        assert_eq!(root.read("mesh/model.bin")?, b"new mesh");
-        assert_eq!(root.read("mesh/texture.png")?, b"texture");
+        assert_eq!(root.read(buffer)?, b"buffer");
+        assert_eq!(root.read(texture)?, b"texture");
         Ok(())
     }
 

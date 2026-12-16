@@ -321,9 +321,10 @@ async fn agent_completes_texturing_tasks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-const TOOLS: [&str; 23] = [
+const TOOLS: [&str; 24] = [
     "mesh_reimport",
     "mesh_export",
+    "mesh_export_no_overwrite",
     "bake_mesh_add",
     "resource_import",
     "material_save",
@@ -369,6 +370,7 @@ async fn paths_outside_the_workspace_are_rejected() {
         tool_err(&c, "material_save", json!({"path": path})).await;
         tool_err(&c, "project_save", json!({"path": path})).await;
         tool_err(&c, "mesh_export", json!({"path": path})).await;
+        tool_err(&c, "mesh_export_no_overwrite", json!({"path": path})).await;
         tool_err(&c, "mesh_reimport", json!({"path": path})).await;
         tool_err(&c, "bake_mesh_add", json!({"path": path})).await;
     }
@@ -549,6 +551,30 @@ async fn mesh_files_export_bake_and_reimport_in_the_workspace() {
     tool(&c, "mesh_reimport", json!({"path": "out/cube.glb", "preserveStrokes": true})).await;
     assert_eq!(inspect(&c).await["mesh"]["source"], "mesh.glb");
     tool(&c, "mesh_reimport", json!({})).await;
+    shutdown(c, server).await;
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn protected_mesh_export_preserves_an_existing_output_and_legacy_export_can_replace_it() {
+    let base = tmp("protected-mesh");
+    let (c, server) = connect(workspace(&base)).await;
+    let file = "out/mesh.obj";
+    let path = base.join(file);
+    let written = tool(&c, "mesh_export_no_overwrite", json!({"path": file})).await;
+    assert_eq!(written["path"], file);
+    assert!(!written["textures"].as_array().unwrap().is_empty());
+    let exported = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"existing mesh").unwrap();
+
+    let refused = tool_err(&c, "mesh_export_no_overwrite", json!({"path": file})).await;
+    assert!(refused.contains("cannot export"), "{refused}");
+    let legacy_refusal = tool_err(&c, "mesh_export", json!({"path": file, "overwrite": false})).await;
+    assert!(legacy_refusal.contains("mesh_export_no_overwrite"), "{legacy_refusal}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing mesh");
+
+    assert_eq!(tool(&c, "mesh_export", json!({"path": file})).await["path"], file);
+    assert_eq!(std::fs::read(&path).unwrap(), exported);
     shutdown(c, server).await;
     std::fs::remove_dir_all(&base).unwrap();
 }

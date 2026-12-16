@@ -128,12 +128,13 @@ fn png_reply(w: u32, h: u32, png: Vec<u8>, fit: bool) -> Result<Value, String> {
 
 /// The file tools' methods: an agent opens and saves files only below its agent folders.
 #[cfg(not(target_arch = "wasm32"))]
-const AGENT_FILE_METHODS: [&str; 10] = [
+const AGENT_FILE_METHODS: [&str; 11] = [
     "project.open",
     "project.save",
     "mesh.import",
     "mesh.reimport",
     "mesh.export",
+    "mesh.exportNoOverwrite",
     "bake.mesh.add",
     "resource.import",
     "material.save",

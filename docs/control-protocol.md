@@ -527,7 +527,8 @@ A `prefs` object without `language` sets the system language (`""`), the default
 - **Headless** (`--headless`, or agents off): an in-process session that starts on the material ball (1024).
   Files are reachable only below the roots given at launch, as forward-slash paths relative to
   them: `--read-root <dir>` for `project_open` / `mesh_import` / `mesh_reimport` / `bake_mesh_add`,
-  `--write-root <dir>` for `project_save` / `material_save` / `textures_export` / `mesh_export`
+  `--write-root <dir>` for `project_save` / `material_save` / `textures_export` / `mesh_export` /
+  `mesh_export_no_overwrite`
   (`--automation-read-root` / `--automation-write-root`, as in the other crafting apps, are the
   same flags). `--headless`, and plain `mcp` started while TextureCraft's own consent is off (or
   Allow Agent Control is off) without the `AI-MCP` flag, refuse to start unless both roots are set.
@@ -564,7 +565,8 @@ With `rebuildUvs: true`, the project file saves the generated layout. Reopening 
 | `project_save` | `{path?}` | `.tcraft` (appended if missing), relative to the write root |
 | `mesh_import` | `{path, resolution?}` | New project from .glb/.gltf/.fbx/.dae/.usd/.usda/.usdc/.usdz/.abc/.obj/.ply/.stl; a .gltf's buffers and images and a loose USD layer's textures are read from its folder |
 | `mesh_reimport` | `{path?, preserveStrokes?}` | Reimport the mesh from a file, or (no path) from the project's own copy; bridge mode supports only the latter |
-| `mesh_export` | `{path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?}` | The mesh as obj, glb, gltf, fbx, dae, ply, usda, usdc or usdz below the write root. `triangulate: false` keeps polygons where UVs and the format allow it. glTF and GLB always use triangles. `displaced: true` uses the 3D view's height displacement with matching normals. `recomputeNormals: true` computes normals for an undisplaced export. `overwrite: false` refuses to replace any destination or companion file. Default false for gltf, fbx, dae and ply. `textures` lists written companions including the glTF buffer and OBJ's material library → `{path, textures?, warnings?}` |
+| `mesh_export` | `{path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?: true}` | Export the mesh below the write root. Existing OBJ, GLB and USD exports may replace output files. Pass `overwrite: true` to allow replacement for glTF, FBX, COLLADA and PLY. |
+| `mesh_export_no_overwrite` | `{path, format?, triangulate?, displaced?, recomputeNormals?}` | Export the same formats and refuse to replace an existing destination or companion file. |
 | `bake_mesh_add` | `{path, cage?}` | Add a high-definition mesh for baking, or set the cage → `{name, meshes}` |
 | `resource_import` | `{path}` | Image resource (png, jpg, tga, tif, bmp, webp, exr, hdr) → its name, for `layer.add.image` / `tool.stencil`, or as a mesh map instead of baking it: `textureSet.meshMap.set {ts?, map, image}` (`textureSet.meshMap.clear {ts?, map}` empties the slot); call it once per baked map file (the desktop app's `textureSet.meshMap.import`, which takes host paths, is refused through `command_run`) |
 | `material_save` | `{path, layer?, name?}` | A layer or folder as a `.tcmat` smart material below the write root |
@@ -615,7 +617,7 @@ Agents open and save files only in the agent folders of Edit › Settings › AI
 can open from*, *Folder agents can save to*, set there with the `AI-MCP` flag), or `Documents/ArtCraft/Agents/TextureCraft` for an
 empty one; `agent_folders` names them. In the window:
 
-- The path tools (`project_open`, `project_save`, `mesh_import`, `mesh_reimport`, `mesh_export`,
+- The path tools (`project_open`, `project_save`, `mesh_import`, `mesh_reimport`, `mesh_export`, `mesh_export_no_overwrite`,
   `bake_mesh_add`, `resource_import`, `material_save`, `material_load`, `textures_export`) take
   forward-slash paths relative to those folders, as without a window. `project_save` without a path
   saves the project's own file only when it is in the save folder.
@@ -695,13 +697,25 @@ File access follows `--read-root` / `--write-root` as for MCP.
 | `project.save` | `{path?}` |
 | `mesh.import` | `{path, resolution?, name?}` |
 | `mesh.reimport` | `{path?, preserveStrokes?}` |
-| `mesh.export` | `{path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?}` |
+| `mesh.export` | `{path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?: true}` |
+| `mesh.exportNoOverwrite` | `{path, format?, triangulate?, displaced?, recomputeNormals?}` |
 | `bake.mesh.add` | `{path, cage?}` |
 | `resource.import` | `{path}` |
 | `material.save` | `{path, layer?, name?}` |
 | `material.load` | `{path}` |
 | `textures.export` | `{dir, preset?, ts?, format?, padding?, size?, bitDepth?, dithering?, dilation?, normalFormat?, maps?}` |
 | `render` | `{view?, width?, height?, yaw?, pitch?}` → `{width, height, png}` |
+
+Mesh export supports OBJ, GLB, glTF, FBX, COLLADA, PLY, USDA, USDC and USDZ. Use
+`triangulate: false` to keep polygons where the format and UVs allow. glTF and GLB always
+use triangles. `displaced: true` exports the height-displaced surface with matching normals.
+`recomputeNormals: true` computes normals for an undisplaced export. Successful exports
+return `{path, textures?, warnings?}`, with companion paths in `textures`.
+
+Use `mesh_export_no_overwrite` over MCP or `mesh.exportNoOverwrite` over RPC whenever
+existing files must be preserved. Earlier servers reject these names before writing. If the
+server reports an unknown tool or method, leave the export stopped. A late failure lists the
+files published before it and leaves those paths in place.
 
 Brush preset operations are engine commands. Send each through `command.run` with the shown
 `id` and `params`, for example `{"id":1,"method":"command.run","params":{"id":"brush.preset.list","params":{}}}`.

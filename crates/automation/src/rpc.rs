@@ -6,6 +6,7 @@
 //! `session.inspect`, plus `command.batch {steps}`, `project.open {path}`,
 //! `project.save {path?}`, `mesh.import {path, resolution?, name?}`,
 //! `mesh.reimport {path?, preserveStrokes?}`, `mesh.export {path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?}`,
+//! `mesh.exportNoOverwrite {path, format?, triangulate?, displaced?, recomputeNormals?}`,
 //! `bake.mesh.add {path, cage?}`,
 //! `resource.import {path}`, `material.save {path, layer?, name?}`, `material.load {path}`
 //! (workspace-scoped versions of the engine commands),
@@ -41,6 +42,7 @@ pub const METHODS: &[&str] = &[
     "mesh.import",
     "mesh.reimport",
     "mesh.export",
+    "mesh.exportNoOverwrite",
     "bake.mesh.add",
     "resource.import",
     "material.save",
@@ -103,16 +105,28 @@ impl Headless {
             "project.save" => self.save(str_of(p, "path")),
             "mesh.import" => self.import_mesh(required(p, "path")?, u32_of(p, "resolution")?, str_of(p, "name")),
             "mesh.reimport" => self.reimport_mesh(str_of(p, "path"), bool_of(p, "preserveStrokes")?),
-            "mesh.export" => self.export_mesh_with_options(
-                required(p, "path")?,
-                str_of(p, "format"),
-                texturecraft_engine::file_cmds::MeshExportOptions {
-                    recompute_normals: bool_of(p, "recomputeNormals")?,
-                    preserve_polygons: !optional_bool(p, "triangulate")?.unwrap_or(true),
-                    displaced: bool_of(p, "displaced")?,
-                },
-                optional_bool(p, "overwrite")?,
-            ),
+            "mesh.export" | "mesh.exportNoOverwrite" => {
+                let overwrite = if method == "mesh.exportNoOverwrite" {
+                    Some(false)
+                } else {
+                    let consent = optional_bool(p, "overwrite")?;
+                    if consent == Some(false) {
+                        return Err(bad("use mesh.exportNoOverwrite to refuse replacing any output file"));
+                    }
+                    consent
+                };
+
+                self.export_mesh_with_options(
+                    required(p, "path")?,
+                    str_of(p, "format"),
+                    texturecraft_engine::file_cmds::MeshExportOptions {
+                        recompute_normals: bool_of(p, "recomputeNormals")?,
+                        preserve_polygons: !optional_bool(p, "triangulate")?.unwrap_or(true),
+                        displaced: bool_of(p, "displaced")?,
+                    },
+                    overwrite,
+                )
+            }
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
             "resource.import" => self.import_resource(required(p, "path")?),
             "material.save" => self.material_save(p),
