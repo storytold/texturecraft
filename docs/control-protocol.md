@@ -951,6 +951,11 @@ save none) are the Swatches row under the colour picker. `swatch.list` lists the
 `swatch.remove {index}` removes one; `project.inspect` shows them as `swatches`. Applying a swatch is an
 ordinary colour edit (`layer.fill.set {color}`).
 
+The Shared swatches row belongs to this installation. The app keeps a separate palette in
+`ui.swatches.json` beside its desktop settings or under that key in browser storage. Older
+builds can save their own UI settings without removing these colours. Include the palette
+when moving or backing up the profile.
+
 ## A fill's whole material
 
 A fill layer or content fill effect can hold one built-in plain material whole (the Material side of

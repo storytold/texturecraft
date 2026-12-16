@@ -864,6 +864,7 @@ impl TextureCraftApp {
         if let Some(warning) = self.ui_store.take_warning() {
             self.session.log.warn("UI", warning.clone());
             self.toast_sticky(warning);
+            self.announce_latest_toast();
         }
     }
 
@@ -1521,12 +1522,15 @@ impl eframe::App for TextureCraftApp {
         self.poll_paint_release(ctx);
 
         // Keep only drops the active dialog can accept before input can be queued for replay
-        if !raw_input.dropped_files.is_empty() {
-            let modal = held_dialogs::HeldDialogs::input_layer(ctx, &self.ui.windows);
-            raw_input.dropped_files.retain(|file| web_files::accepts_drop(modal, file.path()));
-        }
+        let modal = held_dialogs::HeldDialogs::input_layer(ctx, &self.ui.windows);
+        raw_input.dropped_files.retain(|file| web_files::accepts_drop(modal, file.path()));
 
-        self.panel_pick.input(ctx, raw_input, &mut self.picking_color, self.eyedropper_project_id);
+        if modal.is_some() {
+            self.picking_color = None;
+            self.panel_pick.cancel();
+        } else {
+            self.panel_pick.input(ctx, raw_input, &mut self.picking_color, self.eyedropper_project_id);
+        }
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
 

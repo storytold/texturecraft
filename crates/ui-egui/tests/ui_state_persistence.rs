@@ -35,6 +35,77 @@ fn customize(harness: &mut Harness<'_, TextureCraftApp>) {
 }
 
 #[test]
+fn shared_swatches_survive_an_older_build_saving_the_ui_again() {
+    use texturecraft_ui_egui::ui_state_store::UiStateStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let palette = vec![[0.6, 0.3, 0.5], [0.2, 0.8, 0.1]];
+    for file in [None, Some(dir.path().join("ui.json"))] {
+        let mut storage = MemoryStorage::default();
+        let mut ui = texturecraft_ui_egui::state::UiState::default();
+        let mut store = UiStateStore::new(file.clone());
+        for expected in [palette.clone(), Vec::new()] {
+            ui.shared_swatches.clone_from(&expected);
+            store.save(&ui, &mut storage);
+            assert!(store.take_warning().is_none());
+
+            // Simulate an older build that only writes the fields it understands
+            let mut older = serde_json::to_value(&ui).unwrap();
+            older.as_object_mut().unwrap().remove("shared_swatches");
+            older["hide_ui"] = serde_json::json!(!ui.hide_ui);
+            let text = older.to_string();
+            if let Some(path) = &file {
+                std::fs::write(path, text).unwrap();
+            } else {
+                storage.values.insert("ui.json".into(), text);
+            }
+
+            store = UiStateStore::new(file.clone());
+            let restored = store.load(Some(&storage)).unwrap();
+            assert_ne!(restored.hide_ui, ui.hide_ui);
+            assert_eq!(restored.shared_swatches, expected);
+            ui = restored;
+        }
+    }
+}
+
+#[test]
+fn unreadable_shared_swatches_are_preserved_and_announced() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    let mut storage = MemoryStorage::default();
+    storage.values.insert("ui.swatches.json".into(), "interrupted".into());
+    let mut h = app(&storage, false);
+    h.run_steps(4);
+    let warning = h.state().toasts.iter().find(|notice| notice.error).expect("a persistent storage warning");
+    assert_eq!(h.get_by_label(&warning.text).accesskit_node().live(), egui::accesskit::Live::Polite);
+    h.state_mut().save(&mut storage);
+    assert_eq!(storage.values["ui.swatches.json"], "interrupted");
+}
+
+#[test]
+fn shared_swatches_retry_a_refused_browser_write() {
+    use texturecraft_ui_egui::ui_state_store::UiStateStore;
+
+    let mut storage = MemoryStorage::default();
+    let mut ui = texturecraft_ui_egui::state::UiState::default();
+    ui.shared_swatches.push([0.3; 3]);
+    let mut store = UiStateStore::default();
+    store.save(&ui, &mut storage);
+    let original = ui.shared_swatches.clone();
+    ui.shared_swatches.push([0.6; 3]);
+    storage.rejected_key = Some("ui.swatches.json");
+    store.save(&ui, &mut storage);
+    assert!(store.take_warning().is_some());
+    assert_eq!(UiStateStore::default().load(Some(&storage)).unwrap().shared_swatches, original);
+
+    storage.rejected_key = None;
+    store.save(&ui, &mut storage);
+    assert!(store.take_warning().is_none());
+    assert_eq!(UiStateStore::default().load(Some(&storage)).unwrap().shared_swatches, ui.shared_swatches);
+}
+
+#[test]
 fn app_save_restores_both_customized_modes() {
     let mut storage = MemoryStorage::default();
     let mut original = app(&storage, false);

@@ -28,6 +28,13 @@ pub(crate) struct PanelPick {
 }
 
 impl PanelPick {
+    /// A modal owns the next click. Ignore any sample that has not reached the property yet
+    pub(crate) fn cancel(&mut self) {
+        self.release = false;
+        self.target = None;
+        self.point = None;
+    }
+
     pub(crate) fn input(&mut self, ctx: &egui::Context, input: &mut egui::RawInput, waiting: &mut Option<Id>, project: u64) {
         if waiting.is_none() && !self.release {
             return;

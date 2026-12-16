@@ -669,6 +669,29 @@ fn linear_sliders_keep_hex_display_input_and_swatch_tips_in_srgb() {
 }
 
 #[test]
+fn a_modal_dialog_takes_the_first_click_from_a_waiting_property_eyedropper() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    let before = base_color(&harness, layer);
+    let depth = undo_depth(&harness);
+    for label in ["Cancel", "OK"] {
+        click_bar_eyedropper(&mut harness);
+        assert!(harness.state().picking_color.is_some());
+        let ctx = harness.ctx.clone();
+        texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "ui.settings");
+        harness.run_steps(SETTLE_FRAMES);
+        let button = harness.get_by_role_and_label(Role::Button, label).rect();
+
+        click_at(&mut harness, button.center());
+        harness.run_steps(SETTLE_FRAMES);
+
+        assert!(!harness.state().ui.windows.settings, "{label} gets the first click");
+        assert!(harness.state().picking_color.is_none());
+        assert_eq!(base_color(&harness, layer), before);
+        assert_eq!(undo_depth(&harness), depth);
+    }
+}
+
+#[test]
 fn the_eyedropper_samples_a_panel_without_activating_the_control_underneath() {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, crate::BAKE_RESOLUTION).unwrap();
     let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({"color": [0.2, 0.2, 0.2]})).unwrap();

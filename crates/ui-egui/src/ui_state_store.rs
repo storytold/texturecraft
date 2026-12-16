@@ -8,6 +8,9 @@ use crate::UiState;
 /// eframe storage key of the UI state as JSON, where there is no file
 const STORAGE_KEY: &str = "ui.json";
 
+/// Older builds replace the UI settings on autosave, dropping the shared palette
+const SWATCHES_KEY: &str = "ui.swatches.json";
+
 /// Name of the UI state in eframe's storage, before the extension, for the copies of unreadable states kept there
 const STORAGE_STEM: &str = "ui";
 
@@ -34,6 +37,8 @@ pub struct UiStateStore {
     unreadable: Option<(Vec<u8>, &'static str)>,
     /// A saved state could not be read or kept, so it is left as it is
     frozen: bool,
+    /// Fingerprint of the separate palette, including an explicit empty list after removal
+    saved_swatches: Option<u64>,
     warning: Option<String>,
     last_warning: Option<String>,
 }
@@ -46,6 +51,36 @@ impl UiStateStore {
 
     /// The saved UI state, else the one an earlier build saved; a state not fully read is kept for the next save
     pub fn load(&mut self, storage: Option<&dyn eframe::Storage>) -> Option<UiState> {
+        let mut ui = self.load_settings(storage);
+        let saved = match &self.file {
+            Some(file) => match read_bytes(&file.with_extension("swatches.json")) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            },
+            None => Ok(storage.and_then(|storage| storage.get_string(SWATCHES_KEY)).map(String::into_bytes)),
+        };
+
+        // Until the first save, keep the palette embedded by earlier versions
+        let parsed = match saved {
+            Ok(None) => return ui,
+            Ok(Some(bytes)) if bytes.len() as u64 <= MAX_FILE_BYTES => {
+                serde_json::from_slice(&bytes).ok().map(|colors| (colors, texturecraft_engine::core::fingerprint(&bytes)))
+            }
+            _ => None,
+        };
+        if let Some((colors, fingerprint)) = parsed {
+            self.saved_swatches = Some(fingerprint);
+            ui.get_or_insert_with(UiState::default).shared_swatches = colors;
+        } else {
+            self.frozen = true;
+            self.warn(crate::i18n::tr("Shared swatches could not be read. Saving is disabled for this session. Back up the palette and check access before restarting."));
+        }
+
+        ui
+    }
+
+    fn load_settings(&mut self, storage: Option<&dyn eframe::Storage>) -> Option<UiState> {
         let saved = match &self.file {
             Some(file) => match read_bytes(file) {
                 Ok(bytes) => Some(bytes),
@@ -122,6 +157,11 @@ impl UiStateStore {
             return;
         }
 
+        if !self.save_swatches(&ui.shared_swatches, storage) {
+            self.warn(crate::i18n::tr("Shared swatches could not be saved. Check free space and write access. Settings will be retried."));
+            return;
+        }
+
         let saved = match &self.file {
             Some(file) => write_file(file, json.as_bytes()),
             None => write_storage(storage, STORAGE_KEY, json),
@@ -133,6 +173,27 @@ impl UiStateStore {
         } else {
             self.warn("Settings could not be saved. Check free space and write access, or browser storage permissions and quota. The previous settings have been kept; saving will be retried.");
         }
+    }
+
+    fn save_swatches(&mut self, colors: &[[f32; 3]], storage: &mut dyn eframe::Storage) -> bool {
+        if colors.is_empty() && self.saved_swatches.is_none() {
+            return true;
+        }
+
+        let Ok(json) = serde_json::to_string(colors) else { return false };
+        let fingerprint = texturecraft_engine::core::fingerprint(json.as_bytes());
+        if self.saved_swatches == Some(fingerprint) {
+            return true;
+        }
+
+        let saved = match &self.file {
+            Some(file) => write_file(&file.with_extension("swatches.json"), json.as_bytes()),
+            None => write_storage(storage, SWATCHES_KEY, json),
+        };
+        if saved {
+            self.saved_swatches = Some(fingerprint);
+        }
+        saved
     }
 
     /// A new storage warning for the app to show once, until saving succeeds again
@@ -209,7 +270,7 @@ fn ron_has_shelf_path(text: &str) -> bool {
 
 /// The UI state saved in `file`, if it reads
 pub fn read(file: &Path) -> Option<UiState> {
-    decode_json_ui(&read_bytes(file).ok()?)
+    UiStateStore::new(Some(file.to_owned())).load(None)
 }
 
 /// eframe's browser storage reports write failures only through logging, so verify before discarding old settings
