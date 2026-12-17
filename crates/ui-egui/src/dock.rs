@@ -67,7 +67,7 @@ pub(crate) fn layers(app: &mut TextureCraftApp, ui: &mut Ui) {
     let now = ui.input(|input| input.time);
     app.layer_panel.begin(&app.session, now);
     // Hover expansion is temporary and never selects a layer or edits the document.
-    let drag_open_id = egui::Id::new("layer_effect_drag_open");
+    let drag_open_id = egui::Id::unique("layer_effect_drag_open");
     let effect_dragging = egui::DragAndDrop::has_payload_of_type::<EffectDrag>(ui.ctx());
     let saved = ui.data(|data| data.get_temp::<(u64, Option<(LayerId, bool)>)>(drag_open_id));
     if effect_dragging {
@@ -1300,7 +1300,7 @@ fn effect_row(
 
         // Rows list the stack top first and index 0 is its bottom, so up is one index higher
         ui.separator();
-        if let Some(index) = position(effect_id.0) {
+        if let Some(index) = position(effect_id) {
             let top = stack.len() - 1;
             for (label, to, enabled) in [
                 (tr("Move up"), index + 1, index < top),
