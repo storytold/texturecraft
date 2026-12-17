@@ -87,7 +87,9 @@ fn moving_an_anchor_checks_instance_draws_before_the_destination() {
     let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"target": "content"})).unwrap(), "effect");
     let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
-    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content", "anchor": anchor})).unwrap();
+    let fill = id(execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content"})).unwrap(), "effect");
+    execute(&mut s, "layer.fill.set", &json!({"effect": fill, "channel": "roughness", "anchor": anchor, "anchorChannel": "height"})).unwrap();
+    assert_eq!(s.doc.project.anchor_readers(LayerId(anchor)), vec![(LayerId(reader), Some(LayerId(fill)))]);
     execute(&mut s, "layer.select", &json!({"layer": source})).unwrap();
     let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
     execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
@@ -131,7 +133,10 @@ fn moving_an_anchor_checks_readers_in_instanced_folders() {
     let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     let folder = id(execute(&mut s, "layer.add.group", &Value::Null).unwrap(), "layer");
     let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
-    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content", "anchor": anchor})).unwrap();
+    assert_eq!(s.doc.project.locate(LayerId(reader)).unwrap().1, Some(LayerId(folder)));
+    let fill = id(execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content"})).unwrap(), "effect");
+    execute(&mut s, "layer.fill.set", &json!({"effect": fill, "channel": "roughness", "anchor": anchor, "anchorChannel": "height"})).unwrap();
+    assert_eq!(s.doc.project.anchor_readers(LayerId(anchor)), vec![(LayerId(reader), Some(LayerId(fill)))]);
     execute(&mut s, "layer.select", &json!({"layer": source})).unwrap();
     let instance = id(execute(&mut s, "layer.instance", &json!({"layer": folder})).unwrap(), "layer");
     execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
