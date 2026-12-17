@@ -1534,6 +1534,19 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
     if source == destination && source_index == to {
         return Ok(json!({"moved": false}));
     }
+    if source != destination && matches!(effect.kind, EffectKind::Anchor) {
+        // Check the resulting mask ownership too. A new instance mask replaces its inherited mask.
+        let mut proposed = project.clone();
+        let layer = proposed.layer_mut(source)?;
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.as_mut().ok_or_else(|| bad(CMD, "source has no mask"))?.effects };
+        let moved = stack.remove(source_index);
+        let layer = proposed.layer_mut(destination)?;
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.get_or_insert_with(|| Mask::new(background)).effects };
+        stack.insert(to, moved);
+        if !crate::layer_ops::anchor_precedes_drawn_readers(&proposed, destination_set, eid) {
+            return Err(bad(CMD, "the destination must be below every draw that reads the anchor"));
+        }
+    }
     s.edit_merging("Transfer effect", false, |s| {
         let layer = s.doc.project.layer_mut(source)?;
         let stack = if content { &mut layer.content_effects } else { &mut layer.mask.as_mut().ok_or_else(|| bad(CMD, "source has no mask"))?.effects };

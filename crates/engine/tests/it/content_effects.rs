@@ -81,6 +81,58 @@ fn an_anchor_can_move_between_layers_below_all_of_its_readers() {
 }
 
 #[test]
+fn moving_an_anchor_checks_instance_draws_before_the_destination() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"target": "content"})).unwrap(), "effect");
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content", "anchor": anchor})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": source})).unwrap();
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
+    execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
+    let before = s.doc.project.clone();
+    assert!(execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "content", "index": 0})).is_err());
+    assert_eq!(s.doc.project, before, "a rejected transfer leaves the project unchanged");
+    execute(&mut s, "layer.move", &json!({"layer": instance, "above": destination})).unwrap();
+    execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "content", "index": 0})).unwrap();
+    assert_eq!(s.doc.project.effect(LayerId(anchor)).unwrap().0, LayerId(destination));
+}
+
+#[test]
+fn transferring_a_mask_anchor_to_an_instance_replaces_its_inherited_reader() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
+    execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
+    execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": instance, "target": "mask", "index": 0})).unwrap();
+    assert_eq!(s.doc.project.effect(LayerId(anchor)).unwrap().0, LayerId(instance));
+    assert!(s.doc.project.layer(LayerId(source)).unwrap().mask.is_some());
+}
+
+#[test]
+fn moving_an_anchor_checks_readers_in_instanced_folders() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"target": "content"})).unwrap(), "effect");
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let folder = id(execute(&mut s, "layer.add.group", &Value::Null).unwrap(), "layer");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content", "anchor": anchor})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": source})).unwrap();
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": folder})).unwrap(), "layer");
+    execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
+    let before = s.doc.project.clone();
+    assert!(execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "content", "index": 0})).is_err());
+    assert_eq!(s.doc.project, before);
+}
+
+#[test]
 fn content_effects_commands_inspect_and_round_trip() {
     let mut s = session();
     let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "roughness": 0.2})).unwrap(), "layer");

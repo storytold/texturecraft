@@ -521,6 +521,37 @@ fn draws(project: &Project, (masks, contents): &(BTreeSet<LayerId>, BTreeSet<Lay
     if in_mask { masks.contains(&layer) } else { contents.contains(&layer) }
 }
 
+/// Check the proposed anchor placement in stack order, including inherited instance reads.
+pub(crate) fn anchor_precedes_drawn_readers(project: &Project, ts: usize, anchor: LayerId) -> bool {
+    let Some((owner, _)) = project.effect(anchor) else { return false };
+    let Some(set) = project.texture_sets.get(ts) else { return false };
+    let mask_anchor = project.layers.get(&owner).and_then(|layer| layer.mask.as_ref()).is_some_and(|mask| mask.effects.iter().any(|e| e.id == anchor));
+    let mut todo: Vec<_> = set.stack.iter().rev().map(|id| (*id, 0)).collect();
+    let mut seen_anchor = false;
+    while let Some((id, depth)) = todo.pop() {
+        if depth > texturecraft_core::project::MAX_DEPTH {
+            continue;
+        }
+        let Some(content) = project.content_layer(id) else { continue };
+        let mask_owner = project.mask_owner(id);
+        let reads_fill = match &content.kind {
+            LayerKind::Fill(fill) => fill.sources.values().any(|source| source.anchor() == Some(anchor)),
+            _ => false,
+        };
+        let reads_mask =
+            project.layers.get(&mask_owner).and_then(|layer| layer.mask.as_ref()).is_some_and(|mask| mask.effects.iter().any(|e| e.reads(Some(anchor))));
+        let reads_content = !content.is_group() && content.content_effects.iter().any(|e| e.reads(Some(anchor)));
+        if (reads_fill || reads_mask || reads_content) && !seen_anchor {
+            return false;
+        }
+        if (mask_anchor && mask_owner == owner) || (!mask_anchor && content.id == owner) {
+            seen_anchor = true;
+        }
+        todo.extend(content.children().iter().rev().map(|child| (*child, depth + 1)));
+    }
+    true
+}
+
 /// One flattened tile of a channel: (tile, value + coverage data)
 type ChannelTile = ((u32, u32), Vec<u16>);
 
