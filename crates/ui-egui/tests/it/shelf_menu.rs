@@ -359,17 +359,22 @@ fn a_focused_smart_mask_can_append_without_replacing_the_existing_mask() {
     let layer = harness.state().session.selected_layer().unwrap();
     texturecraft_engine::execute(&mut harness.state_mut().session, "mask.smart.apply", &json!({"name": mask.id, "layer": layer.0})).unwrap();
     harness.run_steps(3);
-    let before = harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects.clone();
+    let before = harness.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
+    let history = harness.state().session.history_labels().len();
 
     harness.get_all_by_label(mask.label).next().unwrap().focus();
     harness.run_steps(2);
+    assert!(harness.get_all_by_label(mask.label).next().unwrap().is_focused());
     harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
     harness.run_steps(3);
     assert!(harness.get_by_label("Append to mask").is_focused());
     harness.key_press(Key::Enter);
     harness.run_steps(3);
 
-    let after = &harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects;
-    assert!(after.len() > before.len());
-    assert_eq!(&after[..before.len()], &before);
+    let after = harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects.clone();
+    assert!(after.len() > before.effects.len());
+    assert_eq!(&after[..before.effects.len()], &before.effects);
+    assert_eq!(harness.state().session.history_labels().len(), history + 1);
+    texturecraft_engine::execute(&mut harness.state_mut().session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref(), Some(&before));
 }
