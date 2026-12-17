@@ -123,3 +123,59 @@ fn copied_anchor_gets_a_fresh_id_without_redirecting_external_readers() {
     assert_eq!(session.doc.project.layer(target).unwrap(), &before);
     assert_eq!(session.doc.project.effect(read).unwrap().1, &reader_before);
 }
+
+#[test]
+fn paste_during_a_stroke_is_refused_without_changing_history() {
+    let mut session = Session::new_project("Clipboard", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+    let layer = LayerId(execute(&mut session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut session, "layer.copyContent", &json!({"layer": layer.0})).unwrap();
+    session.begin_stroke_uv(texturecraft_engine::geom::glam::Vec2::splat(0.5), 1.0).unwrap();
+    let before = session.doc.project.layer(layer).unwrap().clone();
+    let steps = session.history_labels().len();
+    assert!(execute(&mut session, "layer.pasteContent", &json!({"layer": layer.0})).is_err());
+    assert!(session.stroke_active());
+    assert_eq!(session.doc.project.layer(layer).unwrap(), &before);
+    assert_eq!(session.history_labels().len(), steps);
+    session.cancel_stroke();
+}
+
+#[test]
+fn missing_path_mask_or_brush_alpha_refuses_paste() {
+    for pointer in ["/mask_image", "/brush/alpha_image"] {
+        let mut session = Session::new_project("Clipboard", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let source = LayerId(execute(&mut session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+        let path = execute(&mut session, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true})).unwrap();
+        let effect = session
+            .doc
+            .project
+            .layer_mut(source)
+            .unwrap()
+            .content_effects
+            .iter_mut()
+            .find(|effect| matches!(effect.kind, texturecraft_engine::core::EffectKind::Path(_)))
+            .unwrap();
+        let texturecraft_engine::core::EffectKind::Path(shapes) = &mut effect.kind else { unreachable!() };
+        let slot = if pointer == "/mask_image" { &mut shapes[0].paint } else { &mut shapes[0].paint["brush"] };
+        let key = if pointer == "/mask_image" { "mask_image" } else { "alpha_image" };
+        slot[key] = json!("missing-path-image");
+        execute(&mut session, "layer.copyContent", &json!({"layer": source.0})).unwrap();
+        let target = LayerId(execute(&mut session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+        let before = session.doc.project.layer(target).unwrap().clone();
+        let steps = session.history_labels().len();
+        assert!(execute(&mut session, "layer.pasteContent", &json!({"layer": target.0})).is_err(), "{pointer}: {path}");
+        assert_eq!(session.doc.project.layer(target).unwrap(), &before);
+        assert_eq!(session.history_labels().len(), steps);
+    }
+}
+
+#[test]
+fn replacing_selected_content_effect_returns_to_content() {
+    let mut session = Session::new_project("Clipboard", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+    let source = LayerId(execute(&mut session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut session, "layer.copyContent", &json!({"layer": source.0})).unwrap();
+    let target = LayerId(execute(&mut session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+    let effect = LayerId(execute(&mut session, "effect.add.paint", &json!({"layer": target.0, "target": "content"})).unwrap()["effect"].as_u64().unwrap());
+    session.target = texturecraft_engine::StackTarget::Effect(effect);
+    execute(&mut session, "layer.pasteContent", &json!({"layer": target.0})).unwrap();
+    assert!(matches!(session.target, texturecraft_engine::StackTarget::Content));
+}

@@ -1452,7 +1452,7 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     let copy_content = app.session.check_copy_layer_content(layer.id).is_ok();
     let paste_content = app.session.has_copied_layer_content()
         && matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_))
-        && !layer.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor));
+        && app.session.check_replace_content_anchors(layer.id).is_ok();
     for (id, label, enabled) in
         [("layer.copyContent", tr("Copy paint and effects only"), copy_content), ("layer.pasteContent", tr("Paste paint and effects only"), paste_content)]
     {

@@ -30,6 +30,24 @@ impl Session {
         }
         Ok(())
     }
+    /// Check readers that will remain after replacing the layer's content.
+    pub fn check_replace_content_anchors(&self, id: LayerId) -> Result<()> {
+        let target = self.doc.project.layer(id)?;
+        for anchor in target.content_effects.iter().filter(|effect| matches!(effect.kind, EffectKind::Anchor)) {
+            if self.doc.project.layers.values().any(|layer| {
+                let fill_reads = match &layer.kind {
+                    LayerKind::Fill(fill) => fill.sources.values().any(|source| source.reads_anchor(Some(anchor.id))),
+                    _ => false,
+                };
+                let retained_content_reads = layer.id != id && layer.content_effects.iter().any(|effect| effect.reads(Some(anchor.id)));
+                let mask_reads = layer.mask.iter().flat_map(|mask| &mask.effects).any(|effect| effect.reads(Some(anchor.id)));
+                fill_reads || retained_content_reads || mask_reads
+            }) {
+                return Err(EngineError::Other("destination anchor is still read by the project".into()));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn can_copy(s: &Session) -> std::result::Result<(), String> {
@@ -56,29 +74,24 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn paste(s: &mut Session, p: &Value) -> Result<Value> {
+    if s.path_draft.is_some() {
+        return Err(EngineError::Other("finish or cancel the path being placed before pasting content".into()));
+    }
+    if s.stroke_active() {
+        return Err(EngineError::Other("finish the active stroke before pasting content".into()));
+    }
     let id = layer_param(s, "layer.pasteContent", p)?;
     let (source, from) = s.content_clipboard.clone().ok_or_else(|| EngineError::Other("no layer content is copied".into()))?;
     let target = s.doc.project.layer(id)?;
     if !matches!(target.kind, LayerKind::Paint | LayerKind::Fill(_)) {
         return Err(EngineError::Other("paste requires an independent paint or fill layer".into()));
     }
-    for anchor in target.content_effects.iter().filter(|effect| matches!(effect.kind, EffectKind::Anchor)) {
-        if s.doc.project.layers.values().any(|layer| {
-            let fill_reads = match &layer.kind {
-                LayerKind::Fill(fill) => fill.sources.values().any(|source| source.reads_anchor(Some(anchor.id))),
-                _ => false,
-            };
-            let retained_content_reads = layer.id != id && layer.content_effects.iter().any(|effect| effect.reads(Some(anchor.id)));
-            let mask_reads = layer.mask.iter().flat_map(|mask| &mask.effects).any(|effect| effect.reads(Some(anchor.id)));
-            fill_reads || retained_content_reads || mask_reads
-        }) {
-            return Err(EngineError::Other("destination anchor is still read by the project".into()));
-        }
-    }
+    s.check_replace_content_anchors(id)?;
     let effects = source.project.layer(from)?.content_effects.clone();
     // Anchor readers must be on a higher layer in the same texture set.
     // Copying an anchor does not redirect readers of its original.
-    for name in effects.iter().flat_map(|effect| effect.images_read()) {
+    let path_images: Vec<_> = effects.iter().flat_map(|effect| crate::path_tool::path_images(&effect.kind)).collect();
+    for name in effects.iter().flat_map(|effect| effect.images_read()).chain(path_images.iter().map(String::as_str)) {
         let original = source.resources.get(name);
         let current = s.doc.resources.get(name);
         if !s.images.contains_key(name) || original.is_none() || original != current {
@@ -123,6 +136,12 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     // A fill's authored source and projection belong to the layer, outside its content effects.
+    let stop_path_edit = s.tool.path.editing.is_some_and(|(effect, _)| target.content_effects.iter().any(|old| old.id == effect));
+    let selected_removed = s.selected_layer() == Some(id)
+        && match s.target {
+            crate::session::StackTarget::Effect(effect) => target.content_effects.iter().any(|old| old.id == effect),
+            _ => false,
+        };
     s.edit("Paste paint and effects", |s| {
         let old_effects = s.doc.project.layer(id)?.content_effects.clone();
         for owner in std::iter::once(id).chain(old_effects.iter().map(|effect| effect.id)) {
@@ -149,5 +168,11 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(())
     })?;
+    if selected_removed {
+        s.target = crate::session::StackTarget::Content;
+    }
+    if stop_path_edit {
+        s.stop_path_edit();
+    }
     Ok(json!({"layer": id.0}))
 }
