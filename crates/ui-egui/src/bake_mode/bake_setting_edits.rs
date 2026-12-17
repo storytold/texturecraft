@@ -21,7 +21,7 @@ impl BakeSettingEdits {
         let active = session.ts();
         self.others = range
             .into_iter()
-            .flat_map(|range| range.clone())
+            .flat_map(|range| super::BakeSetSelection::assigned(session, range))
             .filter(|&index| index != active)
             .filter_map(|index| session.doc.project.texture_sets.get(index))
             .map(|texture_set| &texture_set.bake)

@@ -253,8 +253,19 @@ pub fn stack(s: &Session, ts: usize) -> Value {
     json!(set.stack.iter().rev().filter_map(|id| s.doc.project.layers.get(id)).map(|l| layer_json(s, l, 0)).collect::<Vec<_>>())
 }
 
-pub fn texture_sets(s: &Session) -> Value {
-    json!((0..s.set_count()).map(|i| texture_set(s, i)).collect::<Vec<_>>())
+fn texture_set_rows(session: &Session) -> Vec<Value> {
+    (0..session.set_count()).map(|index| texture_set(session, index)).collect()
+}
+
+/// Only the assignment list needs a session-local token. Saved project details survive reopening.
+pub fn texture_sets(session: &Session) -> Value {
+    let mut rows = texture_set_rows(session);
+    let layout = session.assignment_layout();
+    for row in &mut rows {
+        row["layout"] = Value::String(layout.clone());
+    }
+
+    Value::Array(rows)
 }
 
 /// One texture set, including UV tile layout and bake selection
@@ -279,6 +290,8 @@ pub fn texture_set(session: &Session, index: usize) -> Value {
         "index": index,
         "name": texture_set.name,
         "originalName": session.original_set_name(index),
+        "material": texture_set.unused_material.is_none().then_some(texture_set.material),
+        "unused": texture_set.unused_material.is_some(),
         "description": texture_set.description,
         "resolution": texture_set.resolution,
         "height": texture_set.height(),
@@ -311,7 +324,7 @@ pub fn session(session: &Session) -> Value {
         "mesh": { "source": session.doc.project.mesh, "triangles": session.mesh.triangle_count(), "vertices": session.mesh.vertex_count(), "materials": session.mesh.materials },
         "path": session.path,
         "modified": session.modified,
-        "textureSets": texture_sets(session),
+        "textureSets": texture_set_rows(session),
         "bakeMeshes": crate::bake::meshes_json(session),
         "activeTextureSet": texture_set,
         "selectedLayer": session.selected_layer().map(|layer| layer.0),

@@ -479,6 +479,22 @@ mod tests {
     }
 
     #[test]
+    fn pending_resize_preserves_a_new_tile_resolution() {
+        let mut session = udim_session();
+        let pending = session.resize_task(0, 512).unwrap();
+        execute(&mut session, "textureSet.tile.resolution", &json!({"tile": 1002, "resolution": 128})).unwrap();
+        let output = pending.run(&texturecraft_bake::Progress::new()).unwrap();
+
+        assert!(output.same_target(&session));
+        assert!(!output.matches_session(&session));
+        session.apply_resize(output).unwrap();
+
+        let set = &session.doc.project.texture_sets[0];
+        assert_eq!(set.tile_resolution(1001), 512);
+        assert_eq!(set.tile_resolution(1002), 128);
+    }
+
+    #[test]
     fn per_tile_resolution_moves_tiles_and_keeps_pixels() {
         let mut s = udim_session();
         paint_all(&mut s, 40000);

@@ -143,6 +143,37 @@ fn loading_a_preset_replaces_only_the_range_and_keeps_inclusion_and_sync() {
 }
 
 #[test]
+fn keyboard_and_click_focus_follow_visible_bake_rows() {
+    let mut harness = four_sets();
+    harness.state_mut().session.doc.project.texture_sets[1].unused_material = Some("Metal".to_owned());
+    harness.run_steps(3);
+
+    select(&mut harness, 2, Modifiers::NONE);
+    assert!(harness.get_by_role_and_label(Role::Button, &name(&harness, 2)).is_focused());
+    harness.key_press(Key::ArrowUp);
+    harness.run_steps(3);
+    assert_eq!(harness.state().session.ts(), 0);
+    assert!(harness.get_by_role_and_label(Role::Button, &name(&harness, 0)).is_focused());
+}
+
+#[test]
+fn shift_ranges_edit_only_the_visible_bake_rows() {
+    let mut harness = four_sets();
+    harness.state_mut().session.doc.project.texture_sets[1].unused_material = Some("Metal".to_owned());
+    harness.run_steps(3);
+
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
+    harness.run_steps(3);
+    let mut expected = settings(&harness);
+    expected[0].common.apply_diffusion = true;
+
+    click(&mut harness, Role::CheckBox, "Apply Diffusion");
+    assert_eq!(settings(&harness), expected);
+}
+
+#[test]
 fn the_keyboard_range_assigns_mixed_common_settings_in_one_undo_step() {
     let mut harness = four_sets();
     select(&mut harness, 0, Modifiers::NONE);

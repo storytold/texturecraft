@@ -18,6 +18,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("textureSet.select", "Select texture set", [], None, "{ts}", always, select),
         cmd!("textureSet.list", "List texture sets", [], None, "{}", always, |s, _| Ok(crate::inspect::texture_sets(s))),
         cmd!(
+            "textureSet.reassign",
+            "Reassign texture sets",
+            [],
+            None,
+            "{sets: [texture set index per mesh material, in material order], delete?: [unused set indexes], expectedLayout?: layout from textureSet.list (required for deletion)} → textureSet.list",
+            always,
+            crate::set_mapping::reassign
+        ),
+        cmd!(
             "textureSet.inspect",
             "Inspect texture set",
             [],
@@ -116,6 +125,10 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Make texture set `ts` the active one, on its content stack
 pub(crate) fn select_set(s: &mut Session, ts: usize) -> Result<()> {
+    if s.doc.project.texture_set(ts)?.unused_material.is_some() {
+        return Err(bad("textureSet.select", "assign this texture set to a material first"));
+    }
+
     s.cancel_stroke();
 
     // Paths paint into the active set
@@ -317,6 +330,12 @@ impl ResizeOutput {
     pub fn matches_session(&self, session: &Session) -> bool {
         self.project_id == session.project_id && self.from == (session.revision, session.mesh_id) && !session.stroke_active()
     }
+
+    /// UV edits and mesh reimports can keep a stack at its original index. A deletion
+    /// can move a different stack into that slot, even one with the same name.
+    pub fn same_target(&self, session: &Session) -> bool {
+        self.project_id == session.project_id && self.doc.set_origins.get(self.ts).is_some_and(|origin| session.doc.set_origins.get(self.ts) == Some(origin))
+    }
 }
 
 impl Session {
@@ -347,8 +366,8 @@ impl Session {
     /// Apply a finished resize to its original project as one undo step. Edits made while the
     /// resize ran are preserved by recomputing from the current document.
     pub fn apply_resize(&mut self, mut out: ResizeOutput) -> Result<Value> {
-        if out.project_id != self.project_id {
-            return Err(bad("textureSet.resolution", "the project changed while the texture set was resizing"));
+        if !out.same_target(self) {
+            return Err(bad("textureSet.resolution", "the project or target texture set changed while resizing"));
         }
 
         if out.from != (self.revision, self.mesh_id) || self.stroke_active() {
@@ -542,7 +561,7 @@ impl Session {
     /// The name set `ts` had when the mesh loaded: its material's name in the mesh
     pub fn original_set_name(&self, ts: usize) -> Option<&str> {
         let set = self.doc.project.texture_sets.get(ts)?;
-        self.mesh.materials.get(set.material).map(String::as_str).filter(|name| !name.trim().is_empty())
+        set.unused_material.as_deref().or_else(|| self.mesh.materials.get(set.material).map(String::as_str)).filter(|name| !name.trim().is_empty())
     }
 }
 

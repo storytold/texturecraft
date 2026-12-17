@@ -21,7 +21,7 @@ const REACH: f32 = 0.05;
 /// UV layout and topology are unchanged (same triangles, materials and UVs): the pixels already
 /// sit where they belong, however far the mesh moved.
 pub(crate) fn preserve_strokes(old: &Session, next: &mut Session) -> usize {
-    if same_layout(&old.mesh, &next.mesh) {
+    if same_layout(&old.mesh, &next.mesh) && old.doc.project.texture_sets.iter().zip(&next.doc.project.texture_sets).all(|(a, b)| a.material == b.material) {
         return 0;
     }
 
@@ -29,11 +29,12 @@ pub(crate) fn preserve_strokes(old: &Session, next: &mut Session) -> usize {
     let mut found = 0;
     for ts in 0..next.set_count() {
         let (Some(oc), Some(nc), Some(set)) = (old.caches.get(ts), next.caches.get(ts), next.doc.project.texture_sets.get(ts)) else { continue };
-        if oc.size != nc.size {
+        let Some(previous) = old.doc.project.texture_sets.get(ts) else { continue };
+        if oc.size != nc.size || previous.unused_material.is_some() || set.unused_material.is_some() {
             continue;
         }
 
-        let ((w, h), material) = (nc.size, set.material);
+        let ((w, h), material) = (nc.size, previous.material);
         let (omesh, nmesh, bvh, gbuf) = (&old.mesh, &next.mesh, &old.bvh, &nc.gbuf);
         let mine = |t: u32| omesh.material_of(t as usize) == Some(material);
         // Old texel position (NaN: none) per texel of each covered destination tile.

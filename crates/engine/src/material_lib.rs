@@ -90,6 +90,7 @@ pub(crate) fn one_set_document(src_set: &TextureSet, name: &str) -> Document {
         baked: BTreeMap::new(),
         resources: BTreeMap::new(),
         painted_regions: Default::default(),
+        set_origins: Default::default(),
     }
 }
 
@@ -161,6 +162,7 @@ impl Session {
             stroke_replays: Default::default(),
             baked: BTreeMap::new(),
             painted_regions: Default::default(),
+            set_origins: Default::default(),
             resources,
         };
 

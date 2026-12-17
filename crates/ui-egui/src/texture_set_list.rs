@@ -15,6 +15,7 @@ use crate::widgets::elided;
 
 mod description_mode;
 mod list_state;
+mod material_assignments;
 mod row_action;
 mod row_edit;
 mod set_row;
@@ -86,6 +87,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         return;
     }
 
+    material_assignments::MaterialAssignments::show(app, ui.ctx());
     let tokens = Tokens::get(ui.ctx());
     let mut state = ListState::load(ui.ctx(), (app.session.project_id, app.session.mesh_id));
 
@@ -114,6 +116,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     egui::ScrollArea::vertical().id_salt("ts_scroll").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, ROW_GAP);
         for (index, row) in rows.iter().enumerate() {
+            if app.session.doc.project.texture_sets.get(index).is_some_and(|set| set.unused_material.is_some()) {
+                let label = trf("{name} (unused)", &[("name", &row.name)]);
+                ui.add_enabled(false, egui::Button::new(label).truncate().min_size(vec2(ui.available_width(), ROW_HEIGHT)));
+                continue;
+            }
+
             let action = set_row(app, ui, &mut state, index, row, index == active, &tokens);
             if !row.tiles.is_empty() && !state.folded.contains(&index) {
                 for (udim, resolution) in &row.tiles {
@@ -227,12 +235,24 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, state: &mut ListState, rows: 
                 params: json!(index),
                 enabled: true,
             })
+            .chain([AddItem {
+                icon: ItemIcon::Glyph(ic::ARROWS_LEFT_RIGHT),
+                short: "Reassign Texture Sets",
+                long: "Reassign Texture Sets",
+                command: "textureSet.reassign",
+                params: json!({}),
+                enabled: true,
+            }])
             .collect()
     };
-    if let Some(Pick::Run { params, .. }) = menu_button(ui, menu, tr("Texture set list settings"), MenuIcon::Glyph(ic::LIST), tr("Descriptions"), items, tokens)
-        && let Some((mode, _)) = params.as_u64().and_then(|index| modes.get(usize::try_from(index).ok()?))
-    {
-        state.descriptions = *mode;
+    let label = tr("Texture set list settings");
+    if let Some(Pick::Run { command, params }) = menu_button(ui, menu, label, MenuIcon::Glyph(ic::LIST), label, items, tokens) {
+        if command == "textureSet.reassign" {
+            let opener = ui.scope_id().with(("layer_toolbar_menu", label));
+            material_assignments::MaterialAssignments::open(app, ui.ctx(), opener);
+        } else if let Some((mode, _)) = params.as_u64().and_then(|index| modes.get(usize::try_from(index).ok()?)) {
+            state.descriptions = *mode;
+        }
     }
 }
 

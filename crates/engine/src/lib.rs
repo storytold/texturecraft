@@ -118,6 +118,7 @@ mod session_log;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session_marker;
 pub mod set_cmds;
+mod set_mapping;
 pub mod shader_parameters;
 pub mod shader_settings;
 pub mod smart_masks;
