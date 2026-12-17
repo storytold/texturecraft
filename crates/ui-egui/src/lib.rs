@@ -522,6 +522,10 @@ pub struct TextureCraftApp {
     /// The requested save completed; the prompt goes on at its next frame.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) prompt_saved: bool,
+    /// macOS: the Unsaved Changes question as the system's sheet on the project window; `None` (no window, or the
+    /// sheet could not be shown) asks in the app's own dialog.
+    #[cfg(target_os = "macos")]
+    pub(crate) save_sheet: Option<craft_dialogs::Dialogs<windows::SheetAsk>>,
     /// The resolved keymap and its key dispatcher.
     pub(crate) bindings: keymap::Bindings,
     #[cfg(any(target_os = "macos", test))]
@@ -716,6 +720,8 @@ impl TextureCraftApp {
             quit_after_stroke: None,
             #[cfg(not(target_arch = "wasm32"))]
             prompt_saved: false,
+            #[cfg(target_os = "macos")]
+            save_sheet: None,
             bindings: keymap::Bindings::default(),
             #[cfg(any(target_os = "macos", test))]
             native_menu: None,
@@ -730,6 +736,11 @@ impl TextureCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         if cc.winit_window().is_none() {
             app.file_dialogs.without_window();
+        }
+        #[cfg(target_os = "macos")]
+        if cc.winit_window().is_some() {
+            let ctx = cc.egui_ctx.clone();
+            app.save_sheet = Some(craft_dialogs::Dialogs::new(craft_dialogs::Wake::new(move || ctx.request_repaint())));
         }
         app.ui.rename = None;
         app.ui.windows.new_project = false;
@@ -1842,6 +1853,10 @@ impl eframe::App for TextureCraftApp {
         toasts(self, &ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.file_dialogs.show_pending(frame);
+        #[cfg(target_os = "macos")]
+        if let Some(sheet) = self.save_sheet.as_mut() {
+            sheet.show_pending(Some(&*frame));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.framework_files.pump(Some(&*frame));
 

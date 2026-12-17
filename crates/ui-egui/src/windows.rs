@@ -140,13 +140,95 @@ pub(crate) fn close_requested(app: &mut TextureCraftApp) -> bool {
     prompted
 }
 
+/// The app's own Unsaved Changes dialog, where there is no sheet to ask with.
+fn unsaved_dialog(ctx: &egui::Context, question: &str, waiting_for_save: bool, open: &mut bool, save_first: &mut Option<bool>, cancel: &mut bool) {
+    dialog(ctx, UNSAVED_DIALOG_ID, tr("Unsaved Changes"), open).show(ctx, |ui| {
+        ui.label(question);
+        ui.add_space(8.0);
+
+        // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
+        ui.horizontal(|ui| {
+            // The prompt waits for its path picker or any active save
+            ui.add_enabled_ui(!waiting_for_save, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(primary_button(ui, tr("Save"))).clicked() {
+                        *save_first = Some(true);
+                    }
+                    if ui.button(tr("Don't save")).clicked() {
+                        *save_first = Some(false);
+                    }
+                    if ui.button(tr("Cancel")).clicked() {
+                        *cancel = true;
+                    }
+                });
+            });
+        });
+    });
+}
+
+/// macOS: what a sheet asked, so its answer goes only to that question (the project and its pending action may have
+/// changed while it was up) and is read with the labels it showed (the language may have changed).
+#[cfg(target_os = "macos")]
+pub(crate) struct SheetAsk {
+    project_id: u64,
+    pending: crate::state::Unsaved,
+    save: String,
+    dont_save: String,
+}
+
+/// macOS: asks the Unsaved Changes question as the system's sheet on the project window, and takes its answer.
+/// While a save runs for the question nothing is asked; a failed save asks again. False when there is no sheet to ask
+/// with (no window, or AppKit could not show it): the app's own dialog asks instead.
+#[cfg(target_os = "macos")]
+fn ask_in_sheet(
+    app: &mut TextureCraftApp,
+    pending: &crate::state::Unsaved,
+    question: &str,
+    busy: bool,
+    save_first: &mut Option<bool>,
+    cancel: &mut bool,
+) -> bool {
+    use craft_dialogs::{Answer, Message, MessageButtons, MessageLevel, MessageResult};
+
+    let project_id = app.session.project_id;
+    let Some(sheet) = app.save_sheet.as_mut() else { return false };
+    if let Some((asked, answer)) = sheet.take_answers().pop() {
+        if let Answer::Unavailable(_) = answer {
+            app.save_sheet = None;
+            return false;
+        }
+        // An answer to an earlier question answers nothing: the current one is asked below
+        if asked.project_id == project_id && asked.pending == *pending {
+            match answer {
+                Answer::Message(MessageResult::Custom(label)) if label == asked.save => *save_first = Some(true),
+                Answer::Message(MessageResult::Custom(label)) if label == asked.dont_save => *save_first = Some(false),
+                _ => *cancel = true,
+            }
+            return true;
+        }
+    }
+    if !busy && !sheet.is_open() && sheet.queued() == 0 {
+        let asked = SheetAsk { project_id, pending: pending.clone(), save: tr("Save").to_owned(), dont_save: tr("Don't save").to_owned() };
+        let buttons = MessageButtons::YesNoCancelCustom(asked.save.clone(), asked.dont_save.clone(), tr("Cancel").to_owned());
+        sheet.ask_message(Message { level: MessageLevel::Warning, title: question.to_owned(), description: String::new(), buttons }, asked);
+    }
+    true
+}
+
 /// Quitting, opening or closing a project with unsaved changes asks whether to save them first
 /// (in the browser, Save downloads the project).
 fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     use crate::state::Unsaved;
 
     discard_replaced_prompt(app);
-    let Some(pending) = app.ui.windows.unsaved.clone() else { return };
+    let Some(pending) = app.ui.windows.unsaved.clone() else {
+        // A sheet answered after its question went away answers nothing
+        #[cfg(target_os = "macos")]
+        if let Some(sheet) = app.save_sheet.as_mut() {
+            sheet.take_answers();
+        }
+        return;
+    };
 
     #[cfg(not(target_arch = "wasm32"))]
     let (waiting_for_save, saved_by_dialog) = (app.saving_for_prompt || app.save_job.is_some(), std::mem::take(&mut app.prompt_saved));
@@ -162,28 +244,13 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     } else {
         trf("Save the changes to {name} first?", &question_args)
     };
-    dialog(ctx, UNSAVED_DIALOG_ID, tr("Unsaved Changes"), &mut open).show(ctx, |ui| {
-        ui.label(question);
-        ui.add_space(8.0);
-
-        // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
-        ui.horizontal(|ui| {
-            // The prompt waits for its path picker or any active save
-            ui.add_enabled_ui(!waiting_for_save, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(primary_button(ui, tr("Save"))).clicked() {
-                        save_first = Some(true);
-                    }
-                    if ui.button(tr("Don't save")).clicked() {
-                        save_first = Some(false);
-                    }
-                    if ui.button(tr("Cancel")).clicked() {
-                        cancel = true;
-                    }
-                });
-            });
-        });
-    });
+    #[cfg(target_os = "macos")]
+    let asked_in_sheet = ask_in_sheet(app, &pending, &question, waiting_for_save || saved_by_dialog, &mut save_first, &mut cancel);
+    #[cfg(not(target_os = "macos"))]
+    let asked_in_sheet = false;
+    if !asked_in_sheet {
+        unsaved_dialog(ctx, &question, waiting_for_save, &mut open, &mut save_first, &mut cancel);
+    }
 
     if !open || cancel {
         app.ui.windows.unsaved = None;
@@ -942,6 +1009,57 @@ mod tests {
         h.state_mut().ui.prefs.language = "en".into();
         h.run_steps(2);
         h
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_sheets_answer_goes_to_the_prompt_instead_of_the_in_app_dialog() {
+        use craft_dialogs::{Answer, Dialogs, MessageResult, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let mut sheet = Dialogs::new(Wake::new(|| {}));
+        sheet.set_override(Some(Box::new(|_| Answer::Message(MessageResult::Custom("Don't save".into())))));
+        let app = h.state_mut();
+        app.save_sheet = Some(sheet);
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Quit);
+
+        h.step();
+        assert!(h.query_by_label("Unsaved Changes").is_none(), "the sheet asks, not the app's own dialog");
+        let closed = (0..3).any(|_| {
+            h.step();
+            h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::Close))
+        });
+        assert!(closed, "Don't save in the sheet lets the close go on");
+        assert!(h.state().ui.windows.unsaved.is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sheets_answer_to_an_earlier_question_does_not_answer_the_current_one() {
+        use craft_dialogs::{Answer, Dialogs, Message, MessageButtons, MessageLevel, MessageResult, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let mut sheet = Dialogs::new(Wake::new(|| {}));
+        // The earlier question's sheet answers Don't save; the current question's sheet is canceled
+        let mut answered = 0;
+        sheet.set_override(Some(Box::new(move |_| {
+            answered += 1;
+            let label = if answered == 1 { "Don't save" } else { "Cancel" };
+            Answer::Message(MessageResult::Custom(label.into()))
+        })));
+        let app = h.state_mut();
+        let earlier = SheetAsk { project_id: app.session.project_id, pending: Unsaved::Quit, save: "Save".into(), dont_save: "Don't save".into() };
+        let buttons = MessageButtons::YesNoCancelCustom("Save".into(), "Don't save".into(), "Cancel".into());
+        sheet.ask_message(Message { level: MessageLevel::Warning, title: String::new(), description: String::new(), buttons }, earlier);
+        app.save_sheet = Some(sheet);
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Command("file.close".into()));
+
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(h.state().session.modified, "the earlier question's Don't save discards nothing");
     }
 
     #[test]
