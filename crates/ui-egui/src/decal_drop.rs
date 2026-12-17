@@ -1,4 +1,4 @@
-//! A shelf image dropped on the 3D view waits for a menu pick at the drop point: a mask, or a channel of the texture set under it
+//! A shelf image or procedural pattern dropped on the 3D view waits for a menu pick at the drop point: a mask, or a channel of the texture set under it
 
 use egui::{Id, Pos2, Ui, Vec2};
 use serde_json::json;
@@ -6,18 +6,19 @@ use texturecraft_engine::geom::OrbitCamera;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
+use crate::shelf::Asset;
 
-/// What the menu offers besides the texture set's channels: a new fill layer masked by the image
+/// What the menu offers besides the texture set's channels: a new fill layer masked by source luminance
 const MASK_CHOICE: &str = "mask";
 
 /// The most of the window's height the channel list takes before it scrolls
 const MENU_MAX_HEIGHT_SHARE: f32 = 0.6;
 
-/// An image dropped on the 3D view, placed as a decal once the menu at the drop point is picked
+/// An image or procedural pattern dropped on the 3D view, placed as a decal once the menu at the drop point is picked
 #[derive(Clone)]
 pub struct DecalDrop {
-    /// The image resource
-    pub image: String,
+    /// The image or procedural pattern being placed
+    pub asset: Asset,
     /// The texture set under the drop point
     pub texture_set: usize,
     /// The drop point in view pixels
@@ -30,20 +31,20 @@ pub struct DecalDrop {
     pub screen_position: Pos2,
 }
 
-/// Paint the default image frame under a shelf drag, clipped to the 3D view.
-pub(crate) fn show_decal_footprint(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, image: &str) -> bool {
+/// Paint the default decal frame under a shelf drag, clipped to the 3D view.
+pub(crate) fn show_decal_footprint(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, asset: &Asset) -> bool {
     let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else { return false };
     let rect = response.rect;
     let point = pointer - rect.min;
     let size = rect.size();
-    let Some(frame) = texturecraft_engine::decal_cmds::preview_decal(
-        &app.session,
-        image,
-        texturecraft_engine::geom::glam::Vec2::new(point.x, point.y),
-        texturecraft_engine::geom::glam::Vec2::new(size.x, size.y),
-    ) else {
-        return false;
+    let point = texturecraft_engine::geom::glam::Vec2::new(point.x, point.y);
+    let size = texturecraft_engine::geom::glam::Vec2::new(size.x, size.y);
+    let frame = match asset {
+        Asset::Texture(image) => texturecraft_engine::decal_cmds::preview_decal(&app.session, image, point, size),
+        Asset::Procedural(_) => texturecraft_engine::decal_cmds::preview_procedural_decal(&app.session, point, size),
+        _ => None,
     };
+    let Some(frame) = frame else { return false };
     let Some(corners) = texturecraft_engine::compose::pattern::decal_corners(&frame) else { return true };
     let [a, b, c, d] = corners.map(|corner| crate::viewport::project(app, rect, corner).filter(|position| position.x.is_finite() && position.y.is_finite()));
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -145,15 +146,17 @@ impl DecalDrop {
 
         let Some(channel) = picked else { return };
 
-        app.run(
-            "layer.add.decal",
-            json!({
-                "image": drop.image,
-                "channel": channel,
-                "x": drop.view_position.x,
-                "y": drop.view_position.y,
-                "viewport": [drop.view_size.x, drop.view_size.y],
-            }),
-        );
+        let mut params = json!({
+            "channel": channel,
+            "x": drop.view_position.x,
+            "y": drop.view_position.y,
+            "viewport": [drop.view_size.x, drop.view_size.y],
+        });
+        match drop.asset {
+            Asset::Texture(image) => params["image"] = json!(image),
+            Asset::Procedural(kind) => params["procedural"] = json!(kind.label()),
+            _ => return,
+        }
+        app.run("layer.add.decal", params);
     }
 }

@@ -93,6 +93,7 @@ pub enum Asset {
     Alpha(&'static str),
     Library(String),
     Texture(String),
+    Procedural(texturecraft_engine::core::ProceduralKind),
 }
 
 impl Asset {
@@ -103,7 +104,7 @@ impl Asset {
 
     /// Assets a 3D view drop puts on the texture set under the pointer
     pub fn goes_onto_set(&self) -> bool {
-        self.is_material() || matches!(self, Asset::Texture(_))
+        self.is_material() || matches!(self, Asset::Texture(_) | Asset::Procedural(_))
     }
 }
 
@@ -140,6 +141,7 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
             return;
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
+        Asset::Procedural(_) => return,
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
     };
 
@@ -215,7 +217,7 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
     let accepts = |drag: &ShelfDrag| match drag.asset {
         Asset::Alpha(_) => true,
         Asset::Material(_) | Asset::Library(_) => zone != DropZone::Brush,
-        Asset::Texture(_) => zone == DropZone::View3d,
+        Asset::Texture(_) | Asset::Procedural(_) => zone == DropZone::View3d,
         Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
     };
     let onto_set = |asset: &Asset| zone == DropZone::View3d && asset.goes_onto_set();
@@ -224,7 +226,7 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
             crate::shelf_drag_ghost::outline_target(ui, response.rect);
         } else {
             let accepted = match &drag.asset {
-                Asset::Texture(image) => crate::decal_drop::show_decal_footprint(app, ui, response, image),
+                Asset::Texture(_) | Asset::Procedural(_) => crate::decal_drop::show_decal_footprint(app, ui, response, &drag.asset),
                 _ => set_under_pointer(app, ui, response).is_some(),
             };
             if accepted {
@@ -238,11 +240,11 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
 
     match (&drag.asset, pointer) {
         // The background takes nothing
-        (Asset::Texture(name), Some(position)) => {
+        (Asset::Texture(_) | Asset::Procedural(_), Some(position)) => {
             let Some(texture_set) = set_under_pointer(app, ui, response) else { return };
 
             let drop = DecalDrop {
-                image: name.clone(),
+                asset: drag.asset.clone(),
                 texture_set,
                 view_position: position - response.rect.min,
                 view_size: response.rect.size(),

@@ -1014,3 +1014,54 @@ fn a_texture_drag_previews_the_frame_placed_at_the_same_viewport_point() {
     let Projection::Planar { placed: Some(placed), .. } = projection(&s, LayerId(added["layer"].as_u64().unwrap())) else { panic!("placed decal") };
     assert_eq!(frame, placed);
 }
+
+/// Procedural decals retain their source and frame on the chosen channel or mask.
+#[test]
+fn procedural_decal_uses_a_square_frame_and_one_edit_for_channels_and_masks() {
+    use texturecraft_engine::core::{Procedural, ProceduralKind, Source};
+    use texturecraft_engine::geom::glam::Vec2;
+    for channel in ["baseColor", "mask"] {
+        let mut s = session();
+        let viewport = Vec2::new(800.0, 600.0);
+        let point = viewport * 0.5;
+        let frame = texturecraft_engine::decal_cmds::preview_procedural_decal(&s, point, viewport).unwrap();
+        assert_eq!(frame.size[0], frame.size[1]);
+        let steps = s.history_labels().len();
+        let result =
+            execute(&mut s, "layer.add.decal", &json!({"procedural": "Checker", "channel": channel, "x": point.x, "y": point.y, "viewport": [800, 600]}))
+                .unwrap();
+        assert_eq!(s.history_labels().len(), steps + 1);
+        let id = LayerId(result["layer"].as_u64().unwrap());
+        assert_eq!(result["decal"], json!(frame));
+        let expected = Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: [0.1; 3], high: [0.9; 3], ramp: Vec::new() };
+        if channel != "mask" {
+            let LayerKind::Fill(fill) = &s.doc.project.layer(id).unwrap().kind else { panic!("fill") };
+            assert_eq!(fill.sources.get(&Channel::BaseColor), Some(&expected));
+            assert_eq!(fill.projection, Projection::decal(frame));
+            let saved = serde_json::to_value(fill).unwrap();
+            let restored: texturecraft_engine::core::Fill = serde_json::from_value(saved).unwrap();
+            assert_eq!(&restored, fill);
+        } else {
+            let layer = s.doc.project.layer(id).unwrap();
+            let mask = layer.mask.as_ref().unwrap();
+            let texturecraft_engine::core::EffectKind::Fill { source, projection, .. } = &mask.effects[0].kind else { panic!("mask fill") };
+            assert_eq!(source, &expected);
+            assert_eq!(*projection, Projection::decal(frame));
+        }
+    }
+}
+
+/// Invalid procedural drops leave the project unchanged.
+#[test]
+fn invalid_procedural_decals_are_rejected() {
+    let mut s = session();
+    let steps = s.history_labels().len();
+    for params in [
+        json!({"procedural": "not a pattern"}),
+        json!({"procedural": "Checker", "image": "missing"}),
+        json!({"procedural": "Checker", "x": 0, "y": 0, "viewport": [800, 800]}),
+    ] {
+        assert!(execute(&mut s, "layer.add.decal", &params).is_err());
+    }
+    assert_eq!(s.history_labels().len(), steps);
+}
