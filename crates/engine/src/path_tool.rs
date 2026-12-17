@@ -439,6 +439,9 @@ fn edit_path(s: &mut Session, p: &Value) -> Result<Value> {
     s.finish_path()?;
     set_tool(s, Tool::Path)?;
     s.tool.brush = paint.brush;
+    if s.tool.values.get(&Channel::BaseColor) != paint.values.get(&Channel::BaseColor) {
+        s.mark_modified();
+    }
     s.tool.values = paint.values;
     s.tool.enabled = paint.enabled;
     s.tool.mask_value = paint.mask_value;

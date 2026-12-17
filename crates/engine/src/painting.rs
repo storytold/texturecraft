@@ -1366,6 +1366,11 @@ impl Session {
     /// Material picker: copy the material under the cursor into the tool's paint values
     pub fn color_pick(&mut self, screen: Vec2, viewport: Vec2) -> Result<BTreeMap<Channel, [f32; 3]>> {
         let picked = self.color_at(screen, viewport)?;
+        if let Some(color) = picked.get(&Channel::BaseColor)
+            && self.tool.values.get(&Channel::BaseColor) != Some(color)
+        {
+            self.mark_modified();
+        }
         self.tool.values.extend(&picked);
         self.tool.material = None;
         Ok(picked)

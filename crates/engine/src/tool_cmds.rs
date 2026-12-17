@@ -407,6 +407,7 @@ fn material(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => None,
     };
+    let previous_color = s.tool.values.get(&Channel::BaseColor).copied();
     if let Some(id) = strp(p, "material") {
         let values = crate::materials::brush_values(id).ok_or_else(|| {
             bad("tool.material", format!("`{id}` is not a simple material (a brush paints plain values; add smart materials with material.apply)"))
@@ -451,7 +452,11 @@ fn material(s: &mut Session, p: &Value) -> Result<Value> {
             s.tool.enabled = std::iter::once(channel).collect();
         }
     }
-    s.revision = s.revision.wrapping_add(1);
+    if s.tool.values.get(&Channel::BaseColor).copied() != previous_color {
+        s.mark_modified();
+    } else {
+        s.revision = s.revision.wrapping_add(1);
+    }
     Ok(json!({
         "material": s.tool.material,
         "values": s.tool.values.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>(),

@@ -2209,8 +2209,7 @@ fn material_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.label(tr(channel.label()));
                     if color_swatch(ui, &format!("tool_{}", channel.id()), &mut value, ui.available_width() - TOOL_SWATCH_RIGHT_MARGIN) {
-                        app.session.tool.values.insert(channel, value);
-                        app.session.tool.material = None;
+                        app.run("tool.material", json!({"channel": channel.id(), "color": value}));
                     }
                 });
             }

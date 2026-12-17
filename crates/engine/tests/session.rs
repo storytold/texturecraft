@@ -36,6 +36,51 @@ fn same_document(a: &Document, b: &Document) -> bool {
 }
 
 #[test]
+fn active_paint_color_survives_saving_and_reopening_a_project() {
+    let mut s = session();
+    let default_color = s.tool.values[&Channel::BaseColor];
+    let red = [1.0, 0.0, 0.0];
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": red})).unwrap();
+    assert_eq!(s.tool.values[&Channel::BaseColor], red);
+
+    let bytes = s.to_project_bytes().unwrap();
+    let reopened = Session::from_project_bytes(&bytes).unwrap();
+    assert_eq!(reopened.tool.values[&Channel::BaseColor], red);
+    assert!(!reopened.modified, "restoring the saved colour is not an edit");
+    assert_eq!(reopened.doc.project, s.doc.project);
+
+    let mut older = s.project_file();
+    older.project.paint_color = None;
+    let bytes = texturecraft_formats::save_project_bytes(&older).unwrap();
+    let reopened = Session::from_project_bytes(&bytes).unwrap();
+    assert_eq!(reopened.tool.values[&Channel::BaseColor], default_color);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn changing_the_saved_brush_colour_survives_an_older_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brush.tcraft");
+    let path = path.to_str().unwrap();
+    let mut s = session();
+    for params in [json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]}), json!({"material": "copper_hammered"})] {
+        s.save_task(path, true).run(None).unwrap().apply(&mut s);
+        assert!(!s.modified);
+        let older = s.save_task(path, true);
+        let before = s.tool.values[&Channel::BaseColor];
+        execute(&mut s, "tool.material", &params).unwrap();
+        assert_ne!(s.tool.values[&Channel::BaseColor], before);
+        assert!(s.modified);
+        older.run(None).unwrap().apply(&mut s);
+        assert!(s.modified, "an earlier save must not clear the new colour");
+        s.save_task(path, true).run(None).unwrap().apply(&mut s);
+        execute(&mut s, "tool.material", &params).unwrap();
+        execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.25})).unwrap();
+        assert!(!s.modified, "neither command changed the saved colour");
+    }
+}
+
+#[test]
 fn scripted_stroke_paints_and_undo_restores() {
     let mut s = session();
     execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
@@ -217,7 +262,12 @@ fn color_picker_reads_material_before_cpu_tiles_are_composited() {
     assert!(s.color_pick(center, s.viewport).unwrap()[&Channel::BaseColor][1] > 0.4);
     execute(&mut s, "layer.add.fill", &json!({"color": [0.9, 0.1, 0.05]})).unwrap();
 
+    s.modified = false;
     let picked = s.color_pick(center, s.viewport).unwrap()[&Channel::BaseColor];
+    assert!(s.modified);
+    s.modified = false;
+    s.color_pick(center, s.viewport).unwrap();
+    assert!(!s.modified, "picking the same colour twice");
 
     assert!(picked[0] > 0.8 && picked[1] < 0.2, "{picked:?}");
     assert_eq!(s.tool.values[&Channel::BaseColor], picked);
