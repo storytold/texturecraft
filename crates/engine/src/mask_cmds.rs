@@ -1484,6 +1484,9 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
         _ => return Err(bad(CMD, "`target` must be content or mask")),
     };
     let index = u64p(p, "index").ok_or_else(|| bad(CMD, "`index` is required"))?;
+    if s.stroke_active() {
+        return Err(bad(CMD, "finish the paint stroke before transferring an effect"));
+    }
     let project = &s.doc.project;
     let (source, effect) = project.effect(eid).ok_or_else(|| bad(CMD, format!("no effect {}", eid.0)))?;
     let source_layer = project.layer(source)?;
@@ -1503,15 +1506,6 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
     let destination_set = project.locate(destination).map(|(set, _, _)| set).ok_or_else(|| bad(CMD, "destination is not in a stack"))?;
     if source_set != destination_set {
         return Err(bad(CMD, "effects cannot be transferred between texture sets"));
-    }
-    if source != destination && matches!(effect.kind, EffectKind::Anchor) {
-        let order = project.walk(destination_set);
-        let layers_above = order.iter().skip_while(|(layer, _)| *layer != destination).skip(1);
-        for (reader, _) in project.anchor_readers(eid) {
-            if !layers_above.clone().any(|(layer, _)| *layer == reader) {
-                return Err(bad(CMD, "the destination must be below every layer that reads the anchor"));
-            }
-        }
     }
     for (anchor, channel) in effect.kind.anchors_read() {
         anchor_source(s, CMD, destination, anchor, channel)?;
@@ -1534,7 +1528,15 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
     if source == destination && source_index == to {
         return Ok(json!({"moved": false}));
     }
-    if source != destination && matches!(effect.kind, EffectKind::Anchor) {
+    let anchors: std::collections::BTreeSet<_> = effect
+        .kind
+        .anchors_read()
+        .into_iter()
+        .map(|(anchor, _)| anchor)
+        .chain(effect.inputs.values().filter_map(Source::anchor))
+        .chain(matches!(effect.kind, EffectKind::Anchor).then_some(eid))
+        .collect();
+    if source != destination && !anchors.is_empty() {
         // Check the resulting mask ownership too. A new instance mask replaces its inherited mask.
         let mut proposed = project.clone();
         let layer = proposed.layer_mut(source)?;
@@ -1543,8 +1545,15 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
         let layer = proposed.layer_mut(destination)?;
         let stack = if content { &mut layer.content_effects } else { &mut layer.mask.get_or_insert_with(|| Mask::new(background)).effects };
         stack.insert(to, moved);
-        if !crate::layer_ops::anchor_precedes_drawn_readers(&proposed, destination_set, eid) {
-            return Err(bad(CMD, "the destination must be below every draw that reads the anchor"));
+        // Instances can draw either changed subtree in another texture set.
+        let sets: std::collections::BTreeSet<_> =
+            project.sets_drawing(source).into_iter().chain(project.sets_drawing(destination)).chain([destination_set]).collect();
+        for ts in sets {
+            for anchor in &anchors {
+                if !crate::layer_ops::anchor_transfer_preserves_reads(project, &proposed, ts, *anchor) {
+                    return Err(bad(CMD, "the transfer would leave an anchor read without its provider"));
+                }
+            }
         }
     }
     s.edit_merging("Transfer effect", false, |s| {

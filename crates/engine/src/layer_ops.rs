@@ -521,32 +521,58 @@ fn draws(project: &Project, (masks, contents): &(BTreeSet<LayerId>, BTreeSet<Lay
     if in_mask { masks.contains(&layer) } else { contents.contains(&layer) }
 }
 
-/// Check the proposed anchor placement in stack order, including inherited instance reads.
-pub(crate) fn anchor_precedes_drawn_readers(project: &Project, ts: usize, anchor: LayerId) -> bool {
-    let Some((owner, _)) = project.effect(anchor) else { return false };
-    let Some(set) = project.texture_sets.get(ts) else { return false };
-    let mask_anchor = project.layers.get(&owner).and_then(|layer| layer.mask.as_ref()).is_some_and(|mask| mask.effects.iter().any(|e| e.id == anchor));
+/// Check whether a transfer makes any previously available anchor read unavailable.
+/// Transfers preserve layer topology, so both projects share the same occurrence traversal.
+pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project, ts: usize, anchor: LayerId) -> bool {
+    let Some(set) = before.texture_sets.get(ts) else { return false };
+    let provider = |project: &Project| {
+        let (owner, effect) = project.effect(anchor)?;
+        let mask = project.layers.get(&owner).and_then(|layer| layer.mask.as_ref()).filter(|mask| mask.effects.iter().any(|e| e.id == anchor));
+        (effect.visible && mask.is_none_or(|mask| mask.enabled)).then_some((owner, mask.is_some()))
+    };
+    let old_provider = provider(before);
+    let new_provider = provider(after);
+    let records = |project: &Project, provider: Option<(LayerId, bool)>, id: LayerId| {
+        provider.is_some_and(|(owner, mask)| {
+            if mask { project.mask_owner(id) == owner } else { project.content_layer(id).is_some_and(|content| !content.is_group() && content.id == owner) }
+        })
+    };
+    let readers = |project: &Project, id: LayerId| {
+        let mut readers = BTreeSet::new();
+        if let Some(content) = project.content_layer(id) {
+            if let LayerKind::Fill(fill) = &content.kind
+                && fill.sources.values().any(|source| source.anchor() == Some(anchor))
+            {
+                readers.insert(content.id);
+            }
+            if !content.is_group() {
+                readers.extend(content.content_effects.iter().filter(|e| e.visible && e.reads(Some(anchor))).map(|e| e.id));
+            }
+        }
+        if let Some(mask) = project.layers.get(&project.mask_owner(id)).and_then(|layer| layer.mask.as_ref()).filter(|mask| mask.enabled) {
+            readers.extend(mask.effects.iter().filter(|e| e.visible && e.reads(Some(anchor))).map(|e| e.id));
+        }
+        readers
+    };
     let mut todo: Vec<_> = set.stack.iter().rev().map(|id| (*id, 0)).collect();
-    let mut seen_anchor = false;
+    let mut visited = std::collections::HashSet::new();
+    let mut old_seen = false;
     while let Some((id, depth)) = todo.pop() {
-        if depth > texturecraft_core::project::MAX_DEPTH {
+        if depth > texturecraft_core::project::MAX_DEPTH || !before.layers.get(&id).is_some_and(|layer| layer.visible) || !visited.insert((id, depth, old_seen))
+        {
             continue;
         }
-        let Some(content) = project.content_layer(id) else { continue };
-        let mask_owner = project.mask_owner(id);
-        let reads_fill = match &content.kind {
-            LayerKind::Fill(fill) => fill.sources.values().any(|source| source.anchor() == Some(anchor)),
-            _ => false,
-        };
-        let reads_mask =
-            project.layers.get(&mask_owner).and_then(|layer| layer.mask.as_ref()).is_some_and(|mask| mask.effects.iter().any(|e| e.reads(Some(anchor))));
-        let reads_content = !content.is_group() && content.content_effects.iter().any(|e| e.reads(Some(anchor)));
-        if (reads_fill || reads_mask || reads_content) && !seen_anchor {
+
+        let Some(content) = before.content_layer(id) else { continue };
+        let new_reads = readers(after, id);
+        if !new_reads.is_empty() && (old_seen || !new_reads.is_subset(&readers(before, id))) {
             return false;
         }
-        if (mask_anchor && mask_owner == owner) || (!mask_anchor && content.id == owner) {
-            seen_anchor = true;
+        // Anchors remain available to later draws in this texture set.
+        if records(after, new_provider, id) {
+            return true;
         }
+        old_seen |= records(before, old_provider, id);
         todo.extend(content.children().iter().rev().map(|child| (*child, depth + 1)));
     }
     true
