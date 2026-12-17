@@ -1,4 +1,5 @@
 use super::{BrushAlpha, BrushSettings, IMAGE_ALPHA_KIND, LIBRARY_ALPHA_KIND};
+use texturecraft_paint::StrokeTip;
 
 /// The GPU brush specialization selected by the tip, UV layout and tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,17 +18,19 @@ impl BrushPipelineKey {
         } else if settings.library_alpha().is_some() {
             LIBRARY_ALPHA_KIND
         } else {
-            match settings.alpha {
-                BrushAlpha::Round => 0,
-                BrushAlpha::Square => 1,
-                BrushAlpha::Spray => 2,
-                BrushAlpha::Grunge => 3,
-                BrushAlpha::Cloud => 4,
-                BrushAlpha::Star => 5,
-                BrushAlpha::Streaks => 6,
-            }
+            shape_kind(settings.alpha)
         };
         Self { alpha_kind, shared_surfaces, smudge }
+    }
+
+    /// The paint kernel that stamps one listed alpha of a varying stroke
+    pub(super) fn for_tip(tip: &StrokeTip, shared_surfaces: bool) -> Self {
+        let alpha_kind = match tip {
+            StrokeTip::Shape(shape) => shape_kind(*shape),
+            StrokeTip::Library(_) => LIBRARY_ALPHA_KIND,
+            StrokeTip::Image(_) => IMAGE_ALPHA_KIND,
+        };
+        Self { alpha_kind, shared_surfaces, smudge: false }
     }
 
     /// The kernels a stroke with these settings can start in the 3D and the 2D view, each with
@@ -48,6 +51,19 @@ impl BrushPipelineKey {
             return vec![(full, true)];
         }
         vec![(full, shown_3d), (Self::from_settings(settings, image_available, false, smudge), shown_2d)]
+    }
+}
+
+/// The kernel that draws a built-in shape
+fn shape_kind(shape: BrushAlpha) -> u32 {
+    match shape {
+        BrushAlpha::Round => 0,
+        BrushAlpha::Square => 1,
+        BrushAlpha::Spray => 2,
+        BrushAlpha::Grunge => 3,
+        BrushAlpha::Cloud => 4,
+        BrushAlpha::Star => 5,
+        BrushAlpha::Streaks => 6,
     }
 }
 

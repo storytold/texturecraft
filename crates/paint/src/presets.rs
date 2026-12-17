@@ -41,6 +41,8 @@ pub fn with_stroke_of(brush: &BrushSettings, from: &BrushSettings) -> BrushSetti
         alpha_library: from.alpha_library.clone(),
         alpha_library_params: from.alpha_library_params.clone(),
         alpha_params: from.alpha_params,
+        alpha_resolution: from.alpha_resolution.live(),
+        alpha_variation: from.alpha_variation.clone(),
         ..brush.clone()
     }
     .sanitized()

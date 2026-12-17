@@ -5,6 +5,8 @@ pub(super) struct CountingStroke {
     pub(super) appends: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub(super) reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub(super) release_ink: bool,
+    /// The listed alphas a varying stroke picked, in order (None: the device stamps one alpha)
+    pub(super) alphas: Option<std::sync::Arc<std::sync::Mutex<Vec<usize>>>>,
 }
 
 impl crate::brush_device::DeviceStroke for CountingStroke {
@@ -48,6 +50,12 @@ impl crate::brush_device::DeviceStroke for CountingStroke {
         let mut alpha = texturecraft_texel::TileImage::new(256, 256, 1);
         alpha.set(1, 1, &[u16::MAX]);
         Ok((alpha, Default::default()))
+    }
+
+    fn set_alpha(&mut self, index: usize) -> Result<(), String> {
+        let alphas = self.alphas.as_ref().ok_or("This test device stamps one alpha.")?;
+        alphas.lock().map_err(|_| "poisoned")?.push(index);
+        Ok(())
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -609,6 +609,7 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let point_pick_armed = crate::generator_point_pick::armed(ctx).is_some();
     let mut cancel_point_pick = false;
     let picker_open = crate::color_picker::open_window(ctx).is_some();
+    let preset_menu_open = crate::tool_preset_menu::is_open(ctx);
 
     let nothing_focused = !crate::framework::widget_has_keyboard(ctx);
 
@@ -713,7 +714,7 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             crate::id_color_pick::IdColorPick::end(app);
         } else if app.picking_symmetry_plane && input.consume_key(Modifiers::NONE, Key::Escape) {
             app.picking_symmetry_plane = false;
-        } else if app.ui.mode == Mode::Painting && input.consume_key(Modifiers::NONE, Key::Escape) {
+        } else if app.ui.mode == Mode::Painting && !preset_menu_open && input.consume_key(Modifiers::NONE, Key::Escape) {
             app.session.cancel_stroke();
             app.session.cancel_path();
         }

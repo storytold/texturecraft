@@ -446,6 +446,8 @@ fn images_in_use(s: &Session) -> Vec<String> {
     used.extend(s.tool.stencil.as_ref().map(|st| st.image.clone()));
     used.extend(s.tool.brush.alpha_image.clone());
     used.extend(s.tool.mask_image.clone());
+    used.extend(s.tool.channel_sources.values().flat_map(|source| source.images().into_iter().map(str::to_owned)));
+    used.extend(s.tool.brush.alpha_variation.image_names().map(str::to_owned));
     used.extend(s.doc.project.resource_sources.iter().filter_map(|(name, source)| {
         let slot = source.mesh_map?;
         s.doc.baked.get(&slot.texture_set).is_some_and(|baked| baked.maps.contains_key(&slot.map)).then(|| name.clone())

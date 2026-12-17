@@ -10,6 +10,7 @@ use texturecraft_paint::presets::with_stroke_of;
 use texturecraft_paint::presets::{PRESETS, find_preset};
 
 use crate::commands::{CommandSpec, always, bad, boolp, strp};
+use crate::session::StencilState;
 use crate::tool_cmds::brush_json;
 use crate::{Result, Session, cmd};
 
@@ -24,8 +25,12 @@ const MAX_NAME: usize = 60;
 /// Category the user's presets are listed under.
 pub const USER_CATEGORY: &str = "My brushes";
 
+mod material_part;
+mod preset_kind;
 mod user_brush;
 mod user_brushes;
+pub use material_part::MaterialPart;
+pub use preset_kind::PresetKind;
 pub use user_brush::UserBrush;
 pub use user_brushes::UserBrushes;
 
@@ -76,9 +81,8 @@ impl Session {
             }
 
             let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("brush");
-            let parsed = serde_json::from_slice::<UserBrush>(&bytes).or_else(|_| {
-                serde_json::from_slice::<BrushSettings>(&bytes).map(|brush| UserBrush { name: stem.to_string(), brush, channels: None, file: None })
-            });
+            let parsed = serde_json::from_slice::<UserBrush>(&bytes)
+                .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes).map(|brush| UserBrush { name: stem.to_string(), brush, ..UserBrush::default() }));
             match parsed {
                 Ok(mut preset) => {
                     preset.name = preset.name.trim().chars().take(MAX_NAME).collect();
@@ -106,7 +110,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "List brush presets",
             [],
             None,
-            "{} — the built-in presets and the user's own: id, label, category, builtin",
+            "{} — the built-in presets and the user's own: id, label, category, builtin, kind (brush, tool or material)",
             always,
             |session, _| Ok(list(session))
         ),
@@ -115,7 +119,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply brush preset",
             [],
             None,
-            "{preset: id or label (brush.preset.list)} — a built-in sets the stroke (alpha, spacing, flow, hardness, jitters…) and keeps the size; one of the user's sets the whole brush, size included, and the painted channels",
+            "{preset: id or label (brush.preset.list)} — a built-in sets the stroke (alpha, spacing, flow, hardness, jitters…) and keeps the size; one of the user's sets what its kind holds: a brush the whole brush, size included, and the painted channels; a tool also the stencil's placement and the material; a material only the material and the painted channels → the brush, plus skipped: pictures left out because the open project has no such image",
             always,
             apply
         ),
@@ -124,7 +128,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Save current brush as a preset",
             [],
             None,
-            "{name, overwrite?: true = replace the user preset of that name} — the current brush and painted channels; desktop and trusted CLI mirror to the data folder, browser and untrusted headless keep them until reload → {name}",
+            "{name, kind?: brush (default), tool or material, overwrite?: true = replace the user preset of that name} — a brush saves the current brush and painted channels; a tool also the stencil's placement and the material; a material the material and the painted channels; desktop and trusted CLI mirror to the data folder, browser and untrusted headless keep them until reload → {name}",
             always,
             store
         ),
@@ -139,7 +143,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("brush.preset.delete", "Delete a brush preset", [], None, "{name} — one of the user's presets (built-ins are read-only)", always, delete),
         cmd!("brush.preset.save", "Save brush preset", [], None, "{path} — the current brush as a .tcbrush file", always, save),
-        cmd!("brush.preset.load", "Load brush preset", [], None, "{path} — a .tcbrush file's stroke on the brush, keeping the size", always, load),
+        cmd!(
+            "brush.preset.load",
+            "Load brush preset",
+            [],
+            None,
+            "{path} — a .tcbrush file's stroke on the brush, keeping the size; a saved tool or material applies as brush.preset.apply does",
+            always,
+            load
+        ),
         cmd!(
             "brush.preset.export",
             "Export brush preset",
@@ -153,9 +165,11 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 fn list(session: &Session) -> Value {
-    let builtin_presets = PRESETS.iter().map(|preset| json!({"id": preset.id, "label": preset.label, "category": preset.category, "builtin": true}));
-    let user_presets =
-        session.brush_presets.list.iter().map(|preset| json!({"id": preset.name, "label": preset.name, "category": USER_CATEGORY, "builtin": false}));
+    let builtin_presets = PRESETS
+        .iter()
+        .map(|preset| json!({"id": preset.id, "label": preset.label, "category": preset.category, "builtin": true, "kind": PresetKind::Brush.id()}));
+    let user_presets = (session.brush_presets.list.iter())
+        .map(|preset| json!({"id": preset.name, "label": preset.name, "category": USER_CATEGORY, "builtin": false, "kind": preset.kind.id()}));
     json!(builtin_presets.chain(user_presets).collect::<Vec<_>>())
 }
 
@@ -168,18 +182,55 @@ fn apply(session: &mut Session, params: &Value) -> Result<Value> {
 
     let user_preset = session.brush_presets.find(name).and_then(|index| session.brush_presets.list.get(index)).cloned();
     let user_preset = user_preset.ok_or_else(|| bad(CMD, format!("unknown brush preset `{name}` (see brush.preset.list)")))?;
-    let mut brush = user_preset.brush.sanitized();
+    Ok(apply_saved(session, user_preset))
+}
 
-    // Clear an image alpha when its project image is unavailable
-    if brush.alpha_image.as_ref().is_some_and(|image_name| !session.images.contains_key(image_name)) {
-        brush.alpha_image = None;
-    }
-
-    if let Some(channels) = user_preset.channels {
+/// Sets what a user preset's kind holds; pictures whose image the open project lacks are left out and listed under `skipped`
+fn apply_saved(session: &mut Session, preset: UserBrush) -> Value {
+    let mut skipped = Vec::new();
+    if let Some(channels) = preset.channels {
         session.tool.enabled = channels;
     }
 
-    set(session, brush)
+    if preset.kind == PresetKind::Tool
+        && let Some(look) = preset.stencil
+    {
+        let look = look.sanitized();
+        match &mut session.tool.stencil {
+            Some(stencil) => *stencil = StencilState::with_look(&stencil.image, look),
+            None => session.tool.stencil_look = look,
+        }
+    }
+
+    if preset.kind != PresetKind::Brush
+        && let Some(material) = &preset.material
+    {
+        let images = &session.images;
+        skipped.extend(material.apply(&mut session.tool, |image_name| images.contains_key(image_name)));
+    }
+
+    if preset.kind != PresetKind::Material {
+        let mut brush = preset.brush.sanitized();
+        brush.alpha_resolution = brush.alpha_resolution.live();
+        skipped.extend(drop_missing_images(session, &mut brush));
+        session.tool.brush = brush;
+    }
+
+    session.revision = session.revision.wrapping_add(1);
+    let mut reply = brush_json(session);
+    if !skipped.is_empty() {
+        reply["skipped"] = json!(skipped);
+    }
+    reply
+}
+
+/// Clears the brush's pictures whose project image is unavailable and returns their names
+fn drop_missing_images(session: &Session, brush: &mut BrushSettings) -> Vec<String> {
+    let missing = |image_name: &str| !session.images.contains_key(image_name);
+    let mut skipped: Vec<String> = brush.alpha_image.take_if(|image_name| missing(image_name)).into_iter().collect();
+    skipped.extend(brush.alpha_variation.image_names().filter(|image_name| missing(image_name)).map(str::to_owned));
+    brush.alpha_variation.retain_images(|image_name| !missing(image_name));
+    skipped
 }
 
 fn name_param(params: &Value, key: &str, command: &str) -> Result<String> {
@@ -194,6 +245,10 @@ fn name_param(params: &Value, key: &str, command: &str) -> Result<String> {
 fn store(session: &mut Session, params: &Value) -> Result<Value> {
     const CMD: &str = "brush.preset.store";
     let name = name_param(params, "name", CMD)?;
+    let kind = match strp(params, "kind") {
+        None => PresetKind::Brush,
+        Some(id) => PresetKind::from_id(id).ok_or_else(|| bad(CMD, format!("unknown preset kind `{id}` (brush, tool or material)")))?,
+    };
     if find_preset(&name).is_some() {
         return Err(bad(CMD, format!("\"{name}\" is a built-in preset and can't be replaced")));
     }
@@ -212,7 +267,16 @@ fn store(session: &mut Session, params: &Value) -> Result<Value> {
     let existing = existing_index.and_then(|index| library.list.get(index));
     let name = existing.map_or(name, |preset| preset.name.clone());
     let old_file = existing.and_then(|preset| preset.file.clone());
-    let mut stored_preset = UserBrush { name: name.clone(), brush: session.tool.brush.sanitized(), channels: Some(session.tool.enabled.clone()), file: None };
+    let tool = &session.tool;
+    let mut stored_preset = UserBrush {
+        name: name.clone(),
+        brush: tool.brush.sanitized(),
+        channels: Some(tool.enabled.clone()),
+        kind,
+        stencil: (kind == PresetKind::Tool).then(|| tool.stencil.as_ref().map_or(tool.stencil_look, StencilState::look)),
+        material: (kind != PresetKind::Brush).then(|| MaterialPart::of(tool)),
+        file: None,
+    };
     stored_preset.file = library.write(&stored_preset, old_file.as_deref()).map_err(|error| bad(CMD, error))?;
 
     match existing_index.and_then(|index| session.brush_presets.list.get_mut(index)) {
@@ -301,16 +365,15 @@ fn load(session: &mut Session, params: &Value) -> Result<Value> {
         return Err(bad(command, format!("{path} is too large for a brush preset")));
     }
 
-    let mut loaded_brush = serde_json::from_slice::<UserBrush>(&bytes)
-        .map(|preset| preset.brush)
-        .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes))
+    let loaded = serde_json::from_slice::<UserBrush>(&bytes)
+        .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes).map(|brush| UserBrush { brush, ..UserBrush::default() }))
         .map_err(|error| bad(command, format!("{path} is not a brush preset: {error}")))?;
-
-    // Clear an image alpha when its project image is unavailable
-    if loaded_brush.alpha_image.as_ref().is_some_and(|image_name| !session.images.contains_key(image_name)) {
-        loaded_brush.alpha_image = None;
+    if loaded.kind != PresetKind::Brush {
+        return Ok(apply_saved(session, loaded));
     }
 
+    let mut loaded_brush = loaded.brush;
+    drop_missing_images(session, &mut loaded_brush);
     set(session, with_stroke_of(&session.tool.brush, &loaded_brush))
 }
 
@@ -570,7 +633,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        let original = UserBrush { name: "Ink".into(), brush: BrushSettings::default(), channels: None, file: None };
+        let original = UserBrush { name: "Ink".into(), brush: BrushSettings::default(), ..UserBrush::default() };
         let original_bytes = serde_json::to_vec(&original).unwrap();
         let path = dir.join("Pencil.tcbrush");
         std::fs::write(&path, &original_bytes).unwrap();
@@ -602,7 +665,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        let preset = UserBrush { name: "bad\nname".into(), brush: BrushSettings::default(), channels: None, file: None };
+        let preset = UserBrush { name: "bad\nname".into(), brush: BrushSettings::default(), ..UserBrush::default() };
         std::fs::write(dir.join("bad.tcbrush"), serde_json::to_vec(&preset).unwrap()).unwrap();
         let mut session = session();
         let warnings = session.load_brush_presets(dir.clone());

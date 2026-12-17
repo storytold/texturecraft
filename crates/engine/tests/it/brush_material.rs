@@ -193,3 +193,145 @@ fn a_material_dropped_on_a_row_goes_directly_below_it_and_one_dropped_on_the_vie
     assert_eq!(s.selected_layer(), Some(top));
     s.doc.project.validate().unwrap();
 }
+
+/// A 64² picture of vertical black and white stripes, 8 texels wide, imported as a resource
+fn import_stripes(s: &mut Session, dir: &tempfile::TempDir) -> String {
+    let path = dir.path().join("stripes.png");
+    image::GrayImage::from_fn(64, 64, |x, _| image::Luma([if (x / 8) % 2 == 0 { 0 } else { 255 }])).save(&path).unwrap();
+    execute(s, "resource.import", &json!({"path": path.to_str().unwrap()})).unwrap()["name"].as_str().unwrap().to_string()
+}
+
+fn picture_on(channel: Channel, name: &str) -> Value {
+    json!({"channel": channel.id(), "source": {"Image": {"name": name}}})
+}
+
+#[test]
+fn a_channel_picture_paints_its_pixels_without_a_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+
+    let roughness = stroke_channel(&mut s, Channel::Roughness);
+    assert!(spread(&roughness) > 0.3, "the stripes show in the roughness: {roughness:?}");
+}
+
+#[test]
+fn a_material_or_a_value_for_the_channel_clears_its_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::BaseColor, &name)).unwrap();
+
+    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.5})).unwrap();
+    assert!(!s.tool.channel_sources.contains_key(&Channel::Roughness), "a value replaces the channel's picture");
+    assert!(s.tool.channel_sources.contains_key(&Channel::BaseColor), "other channels keep theirs");
+
+    execute(&mut s, "tool.material", &json!({"material": "copper"})).unwrap();
+    assert!(s.tool.channel_sources.is_empty(), "a material sets every channel");
+}
+
+#[test]
+fn removing_unused_resources_keeps_a_channel_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+
+    execute(&mut s, "file.removeUnused", &json!({})).unwrap();
+
+    assert!(s.images.contains_key(&name), "the brush still paints it");
+}
+
+#[test]
+fn a_channel_source_must_be_a_present_picture_or_a_procedural() {
+    let mut s = session();
+    for source in [json!({"Uniform": [0.5, 0.5, 0.5]}), json!({"Image": {"name": "missing"}}), json!("nope")] {
+        assert!(execute(&mut s, "tool.channel.source", &json!({"channel": "roughness", "source": source})).is_err(), "{source}");
+    }
+    assert!(execute(&mut s, "tool.channel.source", &json!({"source": null})).is_err(), "the channel is required");
+    assert!(s.tool.channel_sources.is_empty());
+}
+
+/// `channel` along the stroke line after painting y = 200 over x 150..250 with brush size 40
+fn stroke_channel(s: &mut Session, channel: Channel) -> Vec<f32> {
+    execute(s, "tool.brush", &json!({"size": 40, "hardness": 100})).unwrap();
+    execute(s, "tool.stroke", &json!({"points": [[150, 200], [250, 200]]})).unwrap();
+    s.update();
+    (0..24).map(|i| at(s, channel, texel(s, 170.0 + 3.0 * i as f32, 200.0))).collect()
+}
+
+fn spread(values: &[f32]) -> f32 {
+    let (low, high) = values.iter().fold((f32::MAX, f32::MIN), |(low, high), v| (low.min(*v), high.max(*v)));
+    high - low
+}
+
+#[test]
+fn a_renamed_picture_stays_on_its_channel_and_undo_renames_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+
+    let renamed = execute(&mut s, "resource.rename", &json!({"name": name, "to": "bands"})).unwrap()["name"].as_str().unwrap().to_string();
+
+    assert_eq!(s.tool.channel_sources[&Channel::Roughness].images(), vec![renamed.as_str()], "the channel follows the rename");
+    s.undo().unwrap();
+    assert_eq!(s.tool.channel_sources[&Channel::Roughness].images(), vec![name.as_str()], "and the undo");
+}
+
+#[test]
+fn a_removed_picture_paints_the_channel_value_until_undo_brings_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+    execute(&mut s, "resource.remove", &json!({"name": name})).unwrap();
+
+    let without = stroke_channel(&mut s, Channel::Roughness);
+    assert!(spread(&without) < 0.02, "a missing picture paints one value: {without:?}");
+
+    s.undo().unwrap();
+    s.undo().unwrap();
+    let restored = stroke_channel(&mut s, Channel::Roughness);
+    assert!(spread(&restored) > 0.3, "the stripes paint again once the picture is back: {restored:?}");
+}
+
+#[test]
+fn the_material_picker_replaces_the_pictures_of_the_channels_it_picks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+
+    let picked = s.color_pick(Vec2::new(200.0, 200.0), s.viewport).unwrap();
+
+    assert!(picked.contains_key(&Channel::Roughness));
+    assert!(s.tool.channel_sources.is_empty(), "the picked value replaces the picture");
+}
+
+#[test]
+fn a_picture_on_the_normal_channel_bends_the_normals() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Normal, &name)).unwrap();
+
+    let normals = stroke_channel(&mut s, Channel::Normal);
+    assert!(spread(&normals) > 0.1, "the stripes show in the normals: {normals:?}");
+}
+
+#[test]
+fn the_material_reply_names_the_channel_pictures_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session();
+    let name = import_stripes(&mut s, &dir);
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::Roughness, &name)).unwrap();
+    execute(&mut s, "tool.channel.source", &picture_on(Channel::BaseColor, &name)).unwrap();
+
+    let reply = execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.5})).unwrap();
+
+    let left: Vec<&str> = reply["channelSources"].as_object().map(|sources| sources.keys().map(String::as_str).collect()).unwrap_or_default();
+    assert_eq!(left, [Channel::BaseColor.id()], "{reply}");
+}

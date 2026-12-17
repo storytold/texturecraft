@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use texturecraft_engine::Session;
+use texturecraft_engine::brush_preset_cmds::PresetKind;
 use texturecraft_engine::core::ProceduralKind;
 use texturecraft_engine::core::project::ENVIRONMENTS;
 use texturecraft_engine::filter_lib::{FILTERS, FilterDef};
@@ -42,6 +43,8 @@ pub(crate) enum ShelfEntry {
         path: Option<PathBuf>,
         name: String,
         index: usize,
+        /// A brush, a whole tool or only a material
+        kind: PresetKind,
     },
     Alpha(&'static LibraryAlpha),
     Procedural(ProceduralKind),
@@ -67,6 +70,7 @@ impl ShelfEntry {
             path: preset.file.clone(),
             name: preset.name.clone(),
             index,
+            kind: preset.kind,
         });
         let images = app.session.doc.resources.keys().filter(|name| app.session.images.contains_key(*name)).cloned().map(ShelfEntry::Image);
         built_in.chain(saved).chain(images).collect()
@@ -132,7 +136,9 @@ impl ShelfEntry {
             ShelfEntry::Material(_) => n_("material"),
             ShelfEntry::SmartMask(_) => n_("smart mask"),
             ShelfEntry::Filter(_) => n_("filter"),
-            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } => n_("brush"),
+            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { kind: PresetKind::Brush, .. } => n_("brush"),
+            ShelfEntry::SavedBrush { kind: PresetKind::Tool, .. } => n_("tool preset"),
+            ShelfEntry::SavedBrush { kind: PresetKind::Material, .. } => n_("material preset"),
             ShelfEntry::Alpha(_) => n_("alpha"),
             ShelfEntry::Procedural(_) => n_("procedural"),
             ShelfEntry::Environment(_) => n_("environment"),
@@ -179,7 +185,7 @@ impl ShelfEntry {
             ShelfEntry::Filter(filter) => thumbs.filter(ctx, filter.id),
             ShelfEntry::Brush(preset) => thumbs.brush_preset(ctx, preset),
             ShelfEntry::SavedBrush { path: Some(path), .. } => thumbs.saved_brush(ctx, path, &session.images),
-            ShelfEntry::SavedBrush { path: None, name, index } => {
+            ShelfEntry::SavedBrush { path: None, name, index, .. } => {
                 let brush = &session.brush_presets.list.get(*index)?.brush;
                 thumbs.session_brush(ctx, name, brush, &session.images)
             }
@@ -201,7 +207,7 @@ impl ShelfEntry {
             ShelfEntry::Filter(filter) => ShelfPreview::Filter(filter.id),
             ShelfEntry::Brush(preset) => ShelfPreview::Brush(preset),
             ShelfEntry::SavedBrush { path: Some(path), .. } => ShelfPreview::saved_brush(path, &session.images),
-            ShelfEntry::SavedBrush { path: None, name, index } => {
+            ShelfEntry::SavedBrush { path: None, name, index, .. } => {
                 let brush = &session.brush_presets.list.get(*index)?.brush;
                 ShelfPreview::session_brush(name, brush, &session.images)
             }

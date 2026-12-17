@@ -42,6 +42,7 @@ mod gpu_brush_stroke;
 mod parameters;
 mod pickup_source;
 mod smudge;
+mod stroke_alpha;
 mod visibility;
 
 pub(crate) use brush_compiles::BrushCompiles;
@@ -765,8 +766,6 @@ mod tests {
         gpu.renderer.start_gpu_brush(&gpu.device, &gpu.queue, input()).unwrap();
 
         assert_eq!(gpu.renderer.library_tip_side(), Some(size.min(gpu.device.limits().max_texture_dimension_2d)));
-        assert_eq!(brush_pipeline::library_tip_side(0.05, (size, size), u32::MAX), 512, "a small brush keeps the CPU image's side");
-        assert_eq!(brush_pipeline::library_tip_side(0.5, (8192, 4096), 4096), 4096, "the device's texture side bounds the tip");
     }
 
     /// A failed start drops the surface covers and the mesh buffers it allocated: the retry allocates them again
@@ -839,6 +838,69 @@ mod tests {
         assert_coverage_matches(&cpu, &actual, "mirrored library tip");
         let (cpu, actual) = world_tip_coverage(&mut gpu, primitives::plane(1.0, 4), BrushSettings::default(), Some(corner), Some(camera), &[stroke, copy]);
         assert_coverage_matches(&cpu, &actual, "mirrored image tip");
+    }
+
+    /// A varying stroke swaps kernel and tip between runs: a library alpha, a built-in shape and an image, one per stamp, each paint as the CPU stamps them
+    #[test]
+    fn a_varying_stroke_paints_each_listed_alpha_like_the_cpu() {
+        use texturecraft_paint::StrokeTip;
+        use texturecraft_paint::alphas::{self, LibraryAlphaParams};
+
+        let Ok(mut gpu) = Headless::new() else { return };
+        let size = 128;
+        let (black, white) = ([0.0, 0.0, 0.0, 1.0], [1.0; 4]);
+        let corner = Arc::new(ImageRes::new(2, 2, vec![black, white, white, white], false));
+        let letter = alphas::find("letter_f").expect("the library lists letter_f").configured_image(&LibraryAlphaParams::new(), 512);
+        let tips = [StrokeTip::Library(letter.clone()), StrokeTip::Shape(BrushAlpha::Star), StrokeTip::Image(corner.clone())];
+        let settings = BrushSettings::default();
+        let shapes = [
+            Shape::new(BrushAlpha::Round, None, Some(&letter), settings.alpha_params),
+            Shape::new(BrushAlpha::Star, None, None, settings.alpha_params),
+            Shape::new(BrushAlpha::Round, Some(&corner), None, settings.alpha_params),
+        ];
+        let stamp = |index: u32| Stamp {
+            center: Vec3::new(-0.3 + 0.3 * index as f32, 0.0, 0.0),
+            normal: Vec3::Y,
+            tangent: Vec3::X,
+            bitangent: Vec3::Z,
+            radius: 0.14,
+            flow: 1.0,
+            hardness: 0.8,
+            depth: 1.0,
+            seed: index,
+            source: None,
+        };
+        let stamps: Vec<Stamp> = (0..3).map(stamp).collect();
+
+        let mesh = Arc::new(primitives::plane(1.0, 4));
+        let bvh = Arc::new(Bvh::new(&mesh));
+        let uv = Arc::new(UvGBuffer::new(&mesh, 0, size, size));
+        let mut cpu = StrokeCanvas::new(size, size);
+        for (stamp, shape) in stamps.iter().zip(shapes) {
+            let context = RasterCtx {
+                mesh: &mesh,
+                bvh: &bvh,
+                gbuf: &uv,
+                material: 0,
+                depth: None,
+                eye: Vec3::ZERO,
+                backface_culling: false,
+                angle_fade: settings.angle_fade,
+                shape,
+            };
+            rasterize(&mut cpu, &context, std::slice::from_ref(stamp));
+        }
+
+        let input = BrushInput { mesh, bvh, uv, material: 0, depth: None, settings, alpha_image: None, stencil: None, limit: None, clone: None, smudge: None };
+        let mut stroke = gpu.renderer.start_gpu_brush(&gpu.device, &gpu.queue, input).unwrap();
+        gpu.renderer.vary_gpu_brush(&gpu.device, &mut stroke, &tips).unwrap();
+        let mut tiles = Tiles::new();
+        for (index, stamp) in stamps.iter().enumerate() {
+            stroke.set_alpha(index).unwrap();
+            tiles.extend(stroke.append_world_with(std::slice::from_ref(stamp), false).unwrap());
+        }
+        assert_coverage_matches(&cpu.alpha, &stroke.read_alpha(&tiles).unwrap(), "varying stroke");
+        assert!(stroke.set_alpha(tips.len()).is_err(), "an index past the list is refused");
     }
 
     /// Two walls 4 apart with the same UVs: a dab on either wall paints the texels it covers,

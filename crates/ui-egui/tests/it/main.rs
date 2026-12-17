@@ -3,7 +3,9 @@
 
 mod agent_requests;
 mod alpha_parameters;
+mod alpha_resolution;
 mod alpha_slot;
+mod alpha_variation;
 mod anchor_point;
 mod auto_rebake;
 mod bake_job_mesh;
@@ -130,6 +132,7 @@ mod template_invert;
 mod templates_681;
 mod tool_availability;
 mod tool_material;
+mod tool_preset_menu;
 mod tool_settings_saved;
 mod toolbar;
 mod usd_warnings;

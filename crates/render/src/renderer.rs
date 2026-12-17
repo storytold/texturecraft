@@ -1941,6 +1941,20 @@ impl Renderer {
         self.start_gpu_brush_for_view(device, queue, input, false)
     }
 
+    /// Let `stroke` vary between `tips` (Alpha › Variation), compiling the kernel each one needs
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn vary_gpu_brush(
+        &mut self,
+        device: &wgpu::Device,
+        stroke: &mut crate::gpu_brush::GpuBrushStroke,
+        tips: &[texturecraft_paint::StrokeTip],
+    ) -> Result<(), String> {
+        let (compiles, brush_compiles) = (&self.compiles, &mut self.brush_compiles);
+        stroke.vary(tips, |key| {
+            brush_compiles.get(device, compiles, key, None)?.map(|(pipeline, _, _)| pipeline).ok_or_else(|| "The GPU brush pipelines are unavailable.".into())
+        })
+    }
+
     /// UV dabs without a stencil only sample coverage. World dabs and projected paint need the full surface.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_gpu_brush_for_view(

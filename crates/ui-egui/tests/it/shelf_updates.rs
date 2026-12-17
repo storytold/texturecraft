@@ -66,7 +66,7 @@ fn turning_on_project_resources_reads_a_changed_image_file_again_every_minute() 
 #[test]
 fn turning_on_the_assets_panel_reads_the_saved_brushes_again_every_minute() {
     let mut harness = refresh_popup();
-    let stale = UserBrush { name: "Stale brush marker".into(), brush: Default::default(), channels: None, file: None };
+    let stale = UserBrush { name: "Stale brush marker".into(), brush: Default::default(), ..UserBrush::default() };
     harness.state_mut().session.brush_presets.list.push(stale);
 
     harness.get_by_label("Assets panel").click();

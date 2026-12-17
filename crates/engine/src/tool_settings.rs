@@ -37,6 +37,7 @@ impl ToolSettings {
     pub fn of(tool: &ToolState) -> ToolSettings {
         let mut brush = tool.brush.clone();
         brush.alpha_image = None;
+        brush.alpha_variation.retain_images(|_| false);
         ToolSettings {
             brush,
             stencil: tool.stencil.as_ref().map_or(tool.stencil_look, |stencil| stencil.look()),
@@ -52,6 +53,7 @@ impl ToolSettings {
     pub fn apply(&self, tool: &mut ToolState) {
         let alpha_image = tool.brush.alpha_image.take();
         tool.brush = self.brush.clone().sanitized();
+        tool.brush.alpha_resolution = tool.brush.alpha_resolution.live();
 
         // An image alpha names a resource of the project that was open; the library alpha is global
         tool.brush.alpha_image = alpha_image;

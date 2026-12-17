@@ -2,6 +2,7 @@
 
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
+use texturecraft_engine::brush_preset_cmds::PresetKind;
 
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
@@ -115,9 +116,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, response: &Response, entry: &Shelf
                     ui.close();
                 }
             }
-            ShelfEntry::SavedBrush { name, .. } => {
-                if row(ui, width, tr("Replace with the current brush"), true, &tokens).clicked() {
-                    app.run("brush.preset.store", json!({"name": name, "overwrite": true}));
+            ShelfEntry::SavedBrush { name, kind, .. } => {
+                if row(ui, width, tr(replace_label(*kind)), true, &tokens).clicked() {
+                    app.run("brush.preset.store", json!({"name": name, "overwrite": true, "kind": kind.id()}));
                     ui.close();
                 }
                 if row(ui, width, tr("Delete"), true, &tokens).clicked() {
@@ -206,10 +207,19 @@ fn row_labels(entry: &ShelfEntry) -> Vec<&'static str> {
     ];
     match entry {
         ShelfEntry::Image(_) => labels.extend([tr("Reload"), tr("Delete"), tr("Add as decal (view center)")]),
-        ShelfEntry::SavedBrush { .. } => labels.extend([tr("Replace with the current brush"), tr("Delete")]),
+        ShelfEntry::SavedBrush { kind, .. } => labels.extend([tr(replace_label(*kind)), tr("Delete")]),
         _ => {}
     }
     labels
+}
+
+/// The row that saves the current tool, brush or material over a saved preset of `kind`, keeping its kind
+pub(crate) fn replace_label(kind: PresetKind) -> &'static str {
+    match kind {
+        PresetKind::Tool => n_("Replace with the current tool"),
+        PresetKind::Brush => n_("Replace with the current brush"),
+        PresetKind::Material => n_("Replace with the current material"),
+    }
 }
 
 /// Set custom preview... picks a picture to show on the tile; Remove custom preview, once one is set, shows the asset's own thumbnail again

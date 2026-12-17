@@ -279,6 +279,8 @@ fn panic_hunt() {
         json!({"layer": 1, "index": -5, "delta": i64::MIN, "above": "x", "points": [[f64::MAX, -1e300]], "size": -1e30}),
         json!({"resolution": 0, "maps": ["x"], "rays": u64::MAX, "antialiasing": 3, "color": [1], "value": "nan"}),
         json!({"effect": 0, "x": 1e30, "y": -1e30, "viewport": [0, 0], "mesh": "../../etc", "material": ""}),
+        json!({"alphaResolution": {"custom": {"factor": i64::MIN}}, "channel": "normal", "source": {"Procedural": {"pattern": {"scale": f64::MAX}}}}),
+        json!({"name": "hunt", "kind": "sometimes", "preset": "hunt", "overwrite": true}),
     ];
     for spec in command_specs() {
         if spec.id == "project.sample" {

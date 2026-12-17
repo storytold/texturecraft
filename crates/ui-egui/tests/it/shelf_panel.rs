@@ -2,7 +2,7 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use texturecraft_engine::brush_preset_cmds::UserBrush;
+use texturecraft_engine::brush_preset_cmds::{PresetKind, UserBrush};
 use texturecraft_engine::core::project::ENVIRONMENTS;
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
 use texturecraft_engine::smart_masks::SMART_MASKS;
@@ -152,7 +152,7 @@ fn reset_query_shows_every_asset_again() {
 #[test]
 fn refresh_reads_the_saved_brushes_again() {
     let mut harness = shelf(REFERENCE_WINDOW);
-    let stale = UserBrush { name: "Stale brush marker".into(), brush: Default::default(), channels: None, file: None };
+    let stale = UserBrush { name: "Stale brush marker".into(), brush: Default::default(), ..UserBrush::default() };
     harness.state_mut().session.brush_presets.list.push(stale);
     harness.run_steps(1);
 
@@ -289,7 +289,7 @@ fn a_saved_brush_is_a_tile_that_loads_the_preset() {
     let mut harness = shelf(REFERENCE_WINDOW);
     let mut saved = harness.state().session.tool.brush.clone();
     saved.spacing += SAVED_SPACING_CHANGE;
-    harness.state_mut().session.brush_presets.list.push(UserBrush { name: "Session brush".into(), brush: saved.clone(), channels: None, file: None });
+    harness.state_mut().session.brush_presets.list.push(UserBrush { name: "Session brush".into(), brush: saved.clone(), ..UserBrush::default() });
     harness.state_mut().ui.shelf_tab = BRUSHES_TYPE;
     harness.run_steps(3);
 
@@ -302,7 +302,7 @@ fn a_saved_brush_is_a_tile_that_loads_the_preset() {
 #[test]
 fn brush_management_follows_the_shelf_type_folder_and_search() {
     let mut harness = shelf(REFERENCE_WINDOW);
-    harness.state_mut().session.brush_presets.list.push(UserBrush { name: "Session brush".into(), brush: Default::default(), channels: None, file: None });
+    harness.state_mut().session.brush_presets.list.push(UserBrush { name: "Session brush".into(), brush: Default::default(), ..UserBrush::default() });
     harness.state_mut().ui.shelf_tab = BRUSHES_TYPE;
     harness.run_steps(3);
 
@@ -643,4 +643,32 @@ fn the_edge_between_the_panes_and_the_grid_drags_and_the_width_is_saved() {
     let saved = serde_json::to_value(&harness.state().ui).unwrap();
     let restored: texturecraft_ui_egui::state::UiState = serde_json::from_value(saved).unwrap();
     assert_eq!(restored.shelf_panes_share, harness.state().ui.shelf_panes_share, "the width is saved");
+}
+
+#[test]
+fn saved_tools_and_materials_list_under_their_own_headers_and_replacing_keeps_their_kind() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    // In memory only: the test must not write to the data folder
+    harness.state_mut().session.brush_presets = Default::default();
+    for (name, kind) in [("Whole tool", PresetKind::Tool), ("Just material", PresetKind::Material)] {
+        harness.state_mut().session.brush_presets.list.push(UserBrush { name: name.into(), kind, ..UserBrush::default() });
+    }
+    harness.state_mut().ui.shelf_tab = BRUSHES_TYPE;
+    harness.run_steps(3);
+
+    for header in ["My tools", "My brushes", "My materials"] {
+        assert!(harness.query_by_label(header).is_some(), "{header}");
+    }
+
+    for (name, kind, replace) in
+        [("Whole tool", PresetKind::Tool, "Replace with the current tool"), ("Just material", PresetKind::Material, "Replace with the current material")]
+    {
+        harness.get_all_by_label(name).next().unwrap_or_else(|| panic!("no tile {name}")).click_secondary();
+        harness.run_steps(3);
+        button(&harness, replace).click();
+        harness.run_steps(3);
+
+        let saved = harness.state().session.brush_presets.list.iter().find(|preset| preset.name == name).map(|preset| preset.kind);
+        assert_eq!(saved, Some(kind), "replacing {name} keeps it a {kind:?} preset");
+    }
 }

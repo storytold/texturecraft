@@ -34,6 +34,8 @@ pub struct GpuBrushStroke {
     /// Frees the compositor's cached GPU inputs before an append's one retry after running out of
     /// GPU memory (`set_release_inputs`)
     pub(super) release_inputs: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// A varying stroke's listed alphas, one swapped in per run of stamps (`set_alpha`)
+    pub(super) alphas: Vec<super::stroke_alpha::StrokeAlpha>,
 }
 
 impl Drop for GpuBrushStroke {
@@ -48,6 +50,32 @@ impl GpuBrushStroke {
     /// What frees the compositor's cached GPU inputs when an append runs out of GPU memory
     pub fn set_release_inputs(&mut self, release: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.release_inputs = Some(release);
+    }
+
+    /// Hold `tips` as the stroke's listed alphas, each with the kernel `pipeline` gives for its key; [`Self::set_alpha`] then picks one. A clone or smudge keeps its one alpha
+    pub fn vary(
+        &mut self,
+        tips: &[texturecraft_paint::StrokeTip],
+        mut pipeline: impl FnMut(super::BrushPipelineKey) -> Result<wgpu::ComputePipeline, String>,
+    ) -> Result<(), String> {
+        if self.smudge.is_some() || self.clone_source.is_some() {
+            return Err("A clone or smudge stroke stamps one alpha on the GPU.".into());
+        }
+
+        let shared_surfaces = !self.uv_coverage_only && self.input.uv.shared_surfaces;
+        self.alphas = tips
+            .iter()
+            .map(|tip| super::stroke_alpha::StrokeAlpha::new(&self.device, &self.queue, tip, pipeline(super::BrushPipelineKey::for_tip(tip, shared_surfaces))?))
+            .collect::<Result<_, String>>()?;
+        Ok(())
+    }
+
+    /// Stamp the next stamps with listed alpha `index` (see [`Self::vary`])
+    pub fn set_alpha(&mut self, index: usize) -> Result<(), String> {
+        let alpha = self.alphas.get(index).ok_or("The GPU brush holds no such alpha.")?;
+        self.pipeline = alpha.pipeline.clone();
+        self.tip = alpha.tip.clone();
+        Ok(())
     }
 
     pub fn view(&self) -> wgpu::TextureView {

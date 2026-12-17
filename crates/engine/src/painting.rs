@@ -35,6 +35,24 @@ const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
 /// Limit CPU-side storage for projected color to one readback batch.
 const PROJECTION_READBACK_BATCH: usize = 128;
 
+/// Append `stamps` to a device stroke, run by run with each run's listed alpha when the stroke varies (`seed` reads a stamp's seed)
+fn append_runs<T>(
+    device: &mut dyn DeviceStroke,
+    varied: Option<&crate::varied_alphas::VariedAlphas>,
+    stamps: &[T],
+    seed: impl Fn(&T) -> u32 + Copy,
+    mut append: impl FnMut(&mut dyn DeviceStroke, &[T]) -> std::result::Result<BrushTiles, String>,
+) -> std::result::Result<BrushTiles, String> {
+    let Some(varied) = varied else { return append(device, stamps) };
+
+    let mut tiles = BrushTiles::new();
+    for (index, run) in varied.indexed_runs(stamps, seed) {
+        device.set_alpha(index)?;
+        tiles.extend(append(device, run)?);
+    }
+    Ok(tiles)
+}
+
 fn clone_view_offset(layout: &texturecraft_core::BlockScales, source: [f32; 2], offset: [f32; 2]) -> [f32; 2] {
     let target = [source[0] - offset[0], source[1] - offset[1]];
     let source = layout.view_uv(source, source);
@@ -163,26 +181,39 @@ impl Session {
         Ok(PaintTarget::Mask(eid))
     }
 
-    /// The pattern of the brush's material (`tool.material`) as a pickup over the texture, for the
-    /// channels in `values`: the material's fill, evaluated with the compose fill code tri-planar
-    /// in world space, so it stays fixed to the surface and continuous across stamps and strokes.
-    /// Its size follows the brush size ([`BRUSH_PATTERN_SIZE`] is the natural size). Channels the
-    /// material lacks carry the tool's value. None without a brush material.
+    /// The brush material's (`tool.material`) and channel sources' pattern as a pickup for the channels in `values`, evaluated tri-planar in world space so it stays fixed to the surface across stamps and strokes, sized by the brush ([`BRUSH_PATTERN_SIZE`] is its natural size); channels without a source carry the tool's value. None without either
     fn brush_pattern(&self, values: &BTreeMap<Channel, [f32; 3]>) -> Option<Pickup> {
-        let id = self.tool.material.clone()?;
-        let mut sources = crate::materials::brush_sources(&id)?;
-        sources.retain(|(channel, _)| values.contains_key(channel));
+        // A channel's picture or procedural wins over the material's source and its value; one whose picture is gone paints the value
+        let channel_sources: Vec<(Channel, Source)> = (self.tool.channel_sources.iter())
+            .filter(|(channel, source)| values.contains_key(channel) && source.images().iter().all(|name| self.images.contains_key(*name)))
+            .map(|(channel, source)| (*channel, source.clone()))
+            .collect();
+
+        let mut sources = match &self.tool.material {
+            Some(id) => crate::materials::brush_sources(id)?,
+            None if channel_sources.is_empty() => return None,
+            None => Vec::new(),
+        };
+
+        // Merge: the channel sources, then each remaining channel's value
+        sources.retain(|(channel, _)| values.contains_key(channel) && !channel_sources.iter().any(|(set, _)| set == channel));
+        let images = (channel_sources.iter().flat_map(|(_, source)| source.images()))
+            .filter_map(|name| Some((name.to_owned(), self.images.get(name)?.clone())))
+            .collect();
+        sources.extend(channel_sources);
         for (channel, value) in values {
             if !sources.iter().any(|(set, _)| set == channel) {
                 sources.push((*channel, Source::Uniform(*value)));
             }
         }
+
         let ts = self.ts();
         let set = self.doc.project.texture_sets.get(ts)?;
         let mut project = crate::material_lib::one_set_document(set, "Brush material").project;
         let layer_id = project.alloc_id();
         let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(MIN_PATTERN_BRUSH_SIZE);
         project.insert_layer(0, crate::materials::brush_fill(layer_id, sources, scale), None, false).ok()?;
+
         let snapshot = texturecraft_paint::pickup::PickupSnapshot {
             project,
             ts: 0,
@@ -191,7 +222,7 @@ impl Session {
             bounds: self.mesh.bounds(),
             pixels: Default::default(),
             baked: self.doc.baked.get(&ts).cloned().unwrap_or_default(),
-            images: Default::default(),
+            images,
         };
         Some(Pickup::from_snapshot(PickupMode::Clone { offset: [0; 2] }, snapshot, self.caches.get(ts)?.gbuf.clone(), values.keys().copied()))
     }
@@ -397,6 +428,7 @@ impl Session {
             && canvas.pickup.is_none()
             && !settings.symmetry.any()
             && settings.alpha_image.is_none()
+            && !settings.alpha_variation.varies()
             && !matches!((target, &mask_gray), (Some(PaintTarget::Mask(_)), MaskGray::Image { .. }))
             && target.is_some_and(|target| StrokeReplays::can_record(&self.doc.project, target, ts));
         let replay = if !can_record {
@@ -420,8 +452,14 @@ impl Session {
         // A source with per-channel coverage keeps an alpha per channel on the device
         let mut channel_alphas = smudge.as_ref().is_some_and(|source| source.coverage.is_some());
 
+        // The device holds every listed alpha of a varying stroke; a device source (clone, smudge, brush material, channel picture) keeps one alpha there, so it varies on the CPU
+        let varied = crate::varied_alphas::VariedAlphas::new(settings, &self.images, size, self.tool.strokes_started, &mut self.varied_tips);
+        self.tool.strokes_started = self.tool.strokes_started.wrapping_add(1);
+        let varies_on_cpu = varied.is_some() && (clone.is_some() || smudge.is_some());
+
         // Only the owner surface supplies the stencil sample on shared UVs
         let device = if gpu_tool
+            && !varies_on_cpu
             && (canvas.pickup.is_none() || clone.is_some() || smudge.is_some())
             && let Some(backend) = &self.brush_device
             && let Some(cache) = self.caches.get(ts)
@@ -440,6 +478,7 @@ impl Session {
                 limit: canvas.limit.clone(),
                 clone,
                 smudge,
+                variation: varied.as_ref().map_or_else(Vec::new, |varied| varied.tips().to_vec()),
             };
             let brush = backend.device.clone();
             let composited = surface.smudge.as_ref().is_some_and(|source| source.composited.is_some())
@@ -463,6 +502,15 @@ impl Session {
                     brush.start_for_view(crate::brush_device::BrushSurface { smudge, clone, ..surface }, uv_mode)
                 };
             }
+
+            // A device that stamps one alpha leaves a varying stroke to the CPU
+            let started = match started {
+                Ok(mut device) if varied.is_some() => match device.set_alpha(0) {
+                    Ok(()) => Ok(device),
+                    Err(reason) => Err(crate::gpu_failure::GpuFailure::Refused(reason)),
+                },
+                started => started,
+            };
             match started {
                 Ok(device) => {
                     // Carried channels may share one stroke alpha or each have their own coverage
@@ -493,8 +541,11 @@ impl Session {
             self.read_whole_pickup_source(ts, pickup)?;
         }
 
-        // The device generates library tips itself: only a CPU stroke renders the CPU image
-        let library_alpha = if device.is_none() && image_alpha.is_none() { settings.library_alpha_image() } else { None };
+        // The device generates library tips itself and a varying stroke stamps its listed alphas: only a single-alpha CPU stroke renders the CPU image
+        let library_alpha = if device.is_none() && image_alpha.is_none() && varied.is_none() { settings.stroke_alpha_image(size) } else { None };
+        if varies_on_cpu && self.brush_device.is_some() && gpu_tool {
+            self.log.performance("Brush: CPU (the alpha of a clone, smudge, brush material or channel picture stroke varies along it)");
+        }
         if device.is_some() {
             let detail = if stencil.is_some() { "stroke coverage, stencil sampling and live paint" } else { "stroke coverage and live paint" };
             self.log.performance(format!("Brush: GPU ({detail})"));
@@ -513,6 +564,7 @@ impl Session {
             stroke,
             image_alpha,
             library_alpha,
+            varied,
             canvas,
             bvh,
             depth,
@@ -709,6 +761,7 @@ impl Session {
             if mixed_smudge {
                 for &stamp in batch.iter() {
                     let parts = crate::uv_stroke_state::dab_parts(layout, stamp);
+                    let shape = active.varied.as_ref().map_or(shape, |varied| varied.shape(stamp.seed, settings.alpha_params));
                     texturecraft_paint::rasterize_uv_smudge(&mut active.canvas, &cache.gbuf, shape, stamp.source, parts);
                 }
 
@@ -717,7 +770,7 @@ impl Session {
 
             crate::uv_stroke_state::paint_tiles(layout, batch, |batch| {
                 if let Some(device) = &mut active.device {
-                    match device.append_uv(batch) {
+                    match append_runs(device.as_mut(), active.varied.as_ref(), batch, |stamp| stamp.seed, |device, run| device.append_uv(run)) {
                         Ok(tiles) => {
                             active.display_tiles.extend(&tiles);
                             active.canvas.dirty.extend(tiles);
@@ -727,6 +780,10 @@ impl Session {
                             active.device_error = Some(format!("GPU brush failed: {error}"));
                             return Err(());
                         }
+                    }
+                } else if let Some(varied) = &active.varied {
+                    for (shape, run) in varied.runs(batch, |stamp| stamp.seed, settings.alpha_params) {
+                        texturecraft_paint::rasterize_uv(&mut active.canvas, &cache.gbuf, shape, run);
                     }
                 } else {
                     texturecraft_paint::rasterize_uv(&mut active.canvas, &cache.gbuf, shape, batch);
@@ -774,7 +831,7 @@ impl Session {
         };
 
         if let Some(device) = &mut active.device {
-            match device.append_world(&stamps, use_view) {
+            match append_runs(device.as_mut(), active.varied.as_ref(), &stamps, |stamp| stamp.seed, |device, run| device.append_world(run, use_view)) {
                 Ok(tiles) => {
                     active.display_tiles.extend(&tiles);
                     active.canvas.dirty.extend(tiles);
@@ -792,6 +849,11 @@ impl Session {
             }
         } else if active.device_error.is_some() {
             return hit;
+        } else if let Some(varied) = &active.varied {
+            for (shape, run) in varied.runs(&stamps, |stamp| stamp.seed, active.stroke.settings.alpha_params) {
+                let context = RasterCtx { shape, ..raster_context };
+                texturecraft_paint::raster::rasterize_with_stencil(&mut active.canvas, &context, run, active.stencil.as_mut());
+            }
         } else {
             texturecraft_paint::raster::rasterize_with_stencil(&mut active.canvas, &raster_context, &stamps, active.stencil.as_mut());
         }
@@ -911,9 +973,10 @@ impl Session {
                 }
             }
 
-            // The rest of the stroke rasterizes on the CPU, which needs the library tip's image
-            if stroke.image_alpha.is_none() {
-                stroke.library_alpha = stroke.stroke.settings.library_alpha_image();
+            // The rest of the stroke rasterizes on the CPU, which needs the library tip's image unless it stamps its listed alphas
+            if stroke.image_alpha.is_none() && stroke.varied.is_none() {
+                let set = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
+                stroke.library_alpha = stroke.stroke.settings.stroke_alpha_image(set);
             }
             self.log.performance(format!("Brush: CPU ({reason})"));
             self.stroke_painted();
@@ -1368,6 +1431,7 @@ impl Session {
         let picked = self.color_at(screen, viewport)?;
         self.tool.values.extend(&picked);
         self.tool.material = None;
+        self.tool.channel_sources.retain(|channel, _| !picked.contains_key(channel));
         Ok(picked)
     }
 
@@ -1617,15 +1681,10 @@ mod tests {
         assert!(session.baked(0).is_some_and(|map| map.maps.contains_key(&BakedMap::Normal)));
     }
 
-    /// A GPU smudge or clone leaves its source to the GPU compositor (the CPU composites none of
-    /// it): a smudge on a Pass through layer (it smears the stack) and on a mask, a clone of the
-    /// composite and a brush material's pattern; when the device refuses to composite the
-    /// material, the CPU evaluates the source and the GPU brush still paints the stroke. A smudge
-    /// of a layer's own paint deposits per channel where the layer has it: the device takes its
-    /// per-channel coverage
+    /// A GPU smudge or clone leaves its source to the GPU compositor (the CPU composites none of it): a smudge on a Pass through layer (it smears the stack) and on a mask, a clone of the composite, a brush material's pattern and a channel's picture; when the device refuses to composite the material, the CPU evaluates the source and the GPU brush still paints the stroke. A smudge of a layer's own paint deposits per channel where the layer has it: the device takes its per-channel coverage
     #[test]
     fn a_gpu_pickup_leaves_its_source_to_the_gpu_compositor() {
-        for kind in ["smudge", "mask smudge", "clone", "pattern", "own paint smudge"] {
+        for kind in ["smudge", "mask smudge", "clone", "pattern", "channel picture", "own paint smudge"] {
             let mut s = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 256).unwrap();
             if kind == "mask smudge" {
                 execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap();
@@ -1644,6 +1703,12 @@ mod tests {
                 "pattern" => {
                     execute(&mut s, "tool.paint", &json!({})).unwrap();
                     execute(&mut s, "tool.material", &json!({"material": "cobblestone"})).unwrap();
+                }
+                "channel picture" => {
+                    let grays = crate::formats::gray16_png(2, 2, [0.2, 0.9, 0.5, 0.7].into_iter()).unwrap();
+                    let image = s.import_resource_bytes("gray.png", grays).unwrap();
+                    execute(&mut s, "tool.paint", &json!({})).unwrap();
+                    execute(&mut s, "tool.channel.source", &json!({"channel": "roughness", "source": {"Image": {"name": image}}})).unwrap();
                 }
                 _ => {
                     execute(&mut s, "tool.smudge", &json!({})).unwrap();
@@ -1701,6 +1766,37 @@ mod tests {
             assert_eq!(load(&reads), 0, "{tool}: no readback while the stroke paints");
             s.end_stroke().unwrap();
             assert_eq!(load(&reads), 1, "{tool}: one readback at the commit");
+        }
+    }
+
+    /// A varying stroke paints on a device that holds its alphas, picking each run's alpha before the run; a device that stamps one alpha leaves it to the CPU
+    #[test]
+    fn a_varying_stroke_picks_each_runs_alpha_on_the_device() {
+        use std::sync::{Arc, Mutex};
+
+        for holds_alphas in [true, false] {
+            let mut s = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 256).unwrap();
+            execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+            let variation = json!({"order": "inOrderPerStamp", "alphas": [{"shape": "Star"}, {"shape": "Square"}]});
+            execute(&mut s, "tool.brush", &json!({"alphaVariation": variation, "spacing": 50})).unwrap();
+            s.update();
+            let (appends, alphas) = (Arc::default(), Arc::new(Mutex::new(Vec::new())));
+            let device = Arc::new(CountingBrush { appends: Arc::clone(&appends), alphas: holds_alphas.then(|| alphas.clone()), ..Default::default() });
+            s.brush_device = Some(crate::brush_device::BrushBackend { device, surface: Arc::downgrade(&s.caches[0].gbuf) });
+            s.begin_stroke_uv(Vec2::new(0.2, 0.5), 1.0).unwrap();
+            for step in 1..8 {
+                s.continue_stroke_uv(Vec2::new(0.2 + step as f32 * 0.08, 0.5), 1.0);
+            }
+            let picked = alphas.lock().unwrap().clone();
+            let appended = appends.load(std::sync::atomic::Ordering::Relaxed);
+            if holds_alphas {
+                assert!(picked.contains(&0) && picked.contains(&1), "both listed alphas paint on the device: {picked:?}");
+                assert!(appended > 1, "the runs append on the device");
+            } else {
+                assert_eq!(appended, 0, "a device that stamps one alpha leaves the stroke to the CPU");
+            }
+            // The counting device reads back only a pickup's values
+            s.cancel_stroke();
         }
     }
 

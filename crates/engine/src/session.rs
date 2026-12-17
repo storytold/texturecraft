@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
-use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
+use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, Source, TextureSet, TileGrid, UvPaddingMode};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
@@ -433,6 +433,12 @@ pub struct ToolState {
     /// The Path tool's curve being edited.
     #[serde(default)]
     pub path: crate::path_tool::PathState,
+    /// A picture or procedural a brush channel paints instead of its value (`tool.channel.source`)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub channel_sources: BTreeMap<Channel, Source>,
+    /// Strokes started so far, which an alpha variation's per-stroke orders pick by (not saved)
+    #[serde(skip)]
+    pub strokes_started: u32,
 }
 
 pub(crate) fn default_smudge_strength() -> f32 {
@@ -487,6 +493,8 @@ impl Default for ToolState {
             clone_aligned: true,
             clone_from: CloneFrom::Composite,
             path: Default::default(),
+            channel_sources: BTreeMap::new(),
+            strokes_started: 0,
         };
         t.values.insert(Channel::BaseColor, [0.8, 0.8, 0.8]);
         t.values.insert(Channel::Roughness, [0.3; 3]);
@@ -516,6 +524,8 @@ pub(crate) struct ActiveStroke {
     pub stroke: Stroke,
     pub image_alpha: Option<Arc<texturecraft_compose::ImageRes>>,
     pub library_alpha: Option<Arc<texturecraft_paint::alphas::AlphaImage>>,
+    /// The alphas the stroke's stamps take in turn (None: the brush's own alpha)
+    pub(crate) varied: Option<crate::varied_alphas::VariedAlphas>,
     pub canvas: StrokeCanvas,
     /// Visible scene captured when a 3D stroke started. UV strokes use the full mesh.
     pub bvh: Arc<Bvh>,
@@ -661,6 +671,8 @@ pub struct Session {
     pub images: texturecraft_compose::ImageStore,
     /// Resource names whose decoded pixels match a library alpha.
     pub(crate) library_alphas: BTreeSet<String>,
+    /// The library tips the last varying stroke stamped, which the next one reuses (see [`crate::varied_alphas::VariedAlphas::new`])
+    pub(crate) varied_tips: crate::varied_alphas::KeptTips,
     /// Resources whose file was read for the Resources Updater, by name: the verdict stays while the file's size and time do
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) resource_checks: std::collections::HashMap<String, crate::resource_check::ResourceCheck>,
@@ -777,6 +789,7 @@ impl Session {
             mask_clipboard: None,
             images: Default::default(),
             library_alphas: BTreeSet::new(),
+            varied_tips: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             resource_checks: std::collections::HashMap::new(),
             quick_mask: Default::default(),
@@ -1550,6 +1563,8 @@ impl Session {
         ]
         .into_iter()
         .flatten()
+        .chain(self.tool.channel_sources.values_mut().flat_map(Source::images_mut))
+        .chain(self.tool.brush.alpha_variation.image_names_mut())
     }
 
     /// Points tool images at a resource's name on this side of an undone or redone rename

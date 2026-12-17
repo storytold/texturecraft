@@ -3,8 +3,10 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use texturecraft_core::Channel;
+use texturecraft_core::{Channel, Source};
 use texturecraft_geom::glam::Vec2;
+use texturecraft_paint::alpha_resolution::AlphaResolution;
+use texturecraft_paint::alpha_variation::{AlphaVariation, MAX_VARIATION_ALPHAS, VariationAlpha};
 use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, StampBlending, alphas};
 
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
@@ -45,7 +47,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Brush settings",
             [],
             None,
-            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: tangent|camera, lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
+            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: tangent|camera, lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), alphaResolution?: auto|textureSet|{custom: {factor: -3..1}} (the side a library alpha renders at: the stamp's size, the texture set's, or the texture set's times 2^factor), alphaVariation?: {order?: single|randomPerStroke|randomPerStamp|inOrderPerStroke|inOrderPerStamp, alphas?: [{shape: Round|Square|Spray|Grunge|Cloud|Star|Streaks (any name alpha takes)} | {library: id} | {image: resource name}] (at most 8), seed?} (alphas a stroke or each stamp takes in turn instead of the alpha; library alphas at their default settings; a clone, smudge, brush material or channel picture stroke varies on the CPU, other strokes on the GPU when it is available), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
             always,
             brush
         ),
@@ -64,9 +66,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool material",
             [],
             None,
-            "{channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?, enabled?, solo?: true (paint this channel only)} or {maskValue?: 0..1, maskImage?: image resource | null (paint its gray into masks; null = maskValue)} or {material: id or label of a simple material (see material.list, smart: false)} — the brush paints that material's pattern (colour, metallic, roughness, height…, fixed to the surface, its size following the brush size) in the channels that are on; no layer is added, smart materials are refused (add them with material.apply)",
+            "{channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?, enabled?, solo?: true (paint this channel only)} or {maskValue?: 0..1, maskImage?: image resource | null (paint its gray into masks; null = maskValue)} or {material: id or label of a simple material (see material.list, smart: false)} — the brush paints that material's pattern (colour, metallic, roughness, height…, fixed to the surface, its size following the brush size) in the channels that are on; no layer is added, smart materials are refused (add them with material.apply) → {material, values, enabled, maskValue, maskImage, channelSources: the pictures and procedurals still on channels}",
             always,
             material
+        ),
+        cmd!(
+            "tool.channel.source",
+            "Brush channel source",
+            [],
+            None,
+            "{channel, source: {Image: {name}} | {Procedural: {pattern, low, high}} | null} — the brush paints this picture or procedural on the channel instead of its value, mapped like a brush material (tri-planar, scaled with the brush size); null, tool.material {material} or a value for the channel clears it",
+            always,
+            channel_source
         ),
         cmd!(
             "tool.swapMaskValue",
@@ -245,6 +256,41 @@ fn brush(session: &mut Session, params: &Value) -> Result<Value> {
     if let Some(changes) = params.get("alphaLibraryParams") {
         set_library_alpha_parameters(&mut settings, changes)?;
     }
+    if let Some(value) = params.get("alphaResolution") {
+        let resolution_error = || bad("tool.brush", "`alphaResolution` must be auto, textureSet or {custom: {factor: -3..1}}");
+        let resolution = AlphaResolution::deserialize(value).map_err(|_| resolution_error())?;
+        // Legacy belongs to recorded strokes only
+        if resolution == AlphaResolution::Legacy {
+            return Err(resolution_error());
+        }
+
+        settings.alpha_resolution = resolution.sanitized();
+    }
+    if let Some(value) = params.get("alphaVariation") {
+        // Omitted fields keep their current values, like the rest of tool.brush
+        let mut merged = serde_json::to_value(&settings.alpha_variation).map_err(|error| bad("tool.brush", format!("`alphaVariation`: {error}")))?;
+        if let (Some(fields), Some(changes)) = (merged.as_object_mut(), value.as_object()) {
+            fields.extend(changes.iter().map(|(key, change)| (key.clone(), change.clone())));
+        }
+        let variation = AlphaVariation::deserialize(if value.is_object() { &merged } else { value })
+            .map_err(|error| bad("tool.brush", format!("`alphaVariation`: {error}")))?;
+        // An image already listed may have been removed since; strokes skip it, so only new names are checked
+        let listed_before: Vec<&str> = settings.alpha_variation.image_names().collect();
+        if let Some(name) = variation.image_names().find(|name| !listed_before.contains(name) && !session.images.contains_key(*name)) {
+            return Err(bad("tool.brush", format!("unknown image `{name}` in `alphaVariation`")));
+        }
+
+        let unknown = |alpha: &&VariationAlpha| matches!(alpha, VariationAlpha::Library(id) if texturecraft_paint::alphas::find(id).is_none());
+        if let Some(VariationAlpha::Library(id)) = variation.alphas.iter().find(unknown) {
+            return Err(bad("tool.brush", format!("unknown library alpha `{id}` in `alphaVariation` (see alpha.list)")));
+        }
+
+        if variation.alphas.len() > MAX_VARIATION_ALPHAS {
+            return Err(bad("tool.brush", format!("`alphaVariation` lists at most {MAX_VARIATION_ALPHAS} alphas")));
+        }
+
+        settings.alpha_variation = variation.sanitized();
+    }
 
     let alpha_params = &mut settings.alpha_params;
     for (key, slot) in [("alphaSizeX", &mut alpha_params.size_x), ("alphaSizeY", &mut alpha_params.size_y), ("alphaRoundness", &mut alpha_params.roundness)] {
@@ -375,7 +421,8 @@ pub(crate) fn brush_json(session: &Session) -> Value {
             (None, None) => json!(settings.alpha.label()),
         },
         "alphaSizeX": settings.alpha_params.size_x * PERCENT, "alphaSizeY": settings.alpha_params.size_y * PERCENT,
-        "alphaRotation": settings.alpha_params.rotation, "alphaLibraryParams": settings.alpha_library_params,
+        "alphaRotation": settings.alpha_params.rotation, "alphaLibraryParams": settings.alpha_library_params, "alphaResolution": settings.alpha_resolution,
+        "alphaVariation": settings.alpha_variation,
         "alphaRoundness": settings.alpha_params.roundness * PERCENT, "alphaContrast": settings.alpha_params.contrast, "alphaInvert": settings.alpha_params.invert,
         "backfaceCulling": settings.backface_culling, "angleFade": [settings.angle_fade.0, settings.angle_fade.1], "screenSpace": settings.screen_space,
         "stampDepth": settings.depth, "symmetry": [settings.symmetry.x, settings.symmetry.y, settings.symmetry.z],
@@ -387,19 +434,56 @@ pub(crate) fn brush_json(session: &Session) -> Value {
     })
 }
 
-fn material(s: &mut Session, p: &Value) -> Result<Value> {
-    let channel = channel_param("tool.material", p, "channel")?;
-    let color = color_param("tool.material", p, "color")?;
-    let value = color_param("tool.material", p, "value")?;
+/// A brush channel's picture or procedural (`source` null clears it): it paints instead of the channel's value and the material's source
+fn channel_source(session: &mut Session, params: &Value) -> Result<Value> {
+    const ID: &str = "tool.channel.source";
+    let channel = channel_param(ID, params, "channel")?.ok_or_else(|| bad(ID, "`channel` is required"))?;
+    match params.get("source") {
+        None | Some(Value::Null) => {
+            session.tool.channel_sources.remove(&channel);
+        }
+        Some(value) => {
+            let source = Source::deserialize(value).map_err(|error| bad(ID, format!("`source` is not a channel source: {error}")))?;
+            if !matches!(source, Source::Image { .. } | Source::Procedural { .. }) {
+                return Err(bad(ID, "`source` must be an Image or a Procedural (a plain value is tool.material {channel, color|value})"));
+            }
+
+            if let Some(name) = source.images().into_iter().find(|name| !session.images.contains_key(*name)) {
+                return Err(bad(ID, format!("no image resource '{name}'")));
+            }
+
+            session.tool.channel_sources.insert(channel, source);
+        }
+    }
+
+    session.revision = session.revision.wrapping_add(1);
+    Ok(json!({ "channelSources": channel_sources_json(session) }))
+}
+
+/// The brush channels' pictures and procedurals by channel id
+fn channel_sources_json(session: &Session) -> Value {
+    Value::Object(session.tool.channel_sources.iter().map(|(channel, source)| (channel.id().to_string(), json!(source))).collect())
+}
+
+/// `value` held to the range a brush paints on `channel`: -1..1 for height, 0..1 for the rest
+pub(crate) fn brush_value_in_range(channel: Channel, value: [f32; 3]) -> [f32; 3] {
+    let (low, high) = if channel == Channel::Height { (-1.0, 1.0) } else { (0.0, 1.0) };
+    value.map(|component| component.clamp(low, high))
+}
+
+fn material(session: &mut Session, params: &Value) -> Result<Value> {
+    let channel = channel_param("tool.material", params, "channel")?;
+    let color = color_param("tool.material", params, "color")?;
+    let value = color_param("tool.material", params, "value")?;
 
     // Every param is checked before the tool changes, so a refused call changes nothing
-    let mask_image = match p.get("maskImage") {
+    let mask_image = match params.get("maskImage") {
         Some(Value::Null) => Some(None),
         Some(name) => {
             let name = name.as_str().ok_or_else(|| bad("tool.material", "maskImage must be an image resource name or null"))?;
 
             // The brush reads the decoded image: a resource that is not one (an environment, a linked package) is refused
-            if !s.images.contains_key(name) {
+            if !session.images.contains_key(name) {
                 return Err(bad("tool.material", format!("no image resource '{name}'")));
             }
 
@@ -407,7 +491,7 @@ fn material(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => None,
     };
-    if let Some(id) = strp(p, "material") {
+    if let Some(id) = strp(params, "material") {
         let values = crate::materials::brush_values(id).ok_or_else(|| {
             bad("tool.material", format!("`{id}` is not a simple material (a brush paints plain values; add smart materials with material.apply)"))
         })?;
@@ -420,44 +504,45 @@ fn material(s: &mut Session, p: &Value) -> Result<Value> {
             }
 
             let value = values.iter().find(|(set, _)| *set == channel).map_or(channel.default_value(), |(_, value)| *value);
-            s.tool.values.insert(channel, value);
+            session.tool.values.insert(channel, value);
         }
-        s.tool.material = Some(crate::materials::find(id).map_or_else(|| id.to_string(), |m| m.id.to_string()));
+        session.tool.material = Some(crate::materials::find(id).map_or_else(|| id.to_string(), |found| found.id.to_string()));
+        session.tool.channel_sources.clear();
     }
-    if let Some(mask_value) = f32p(p, "maskValue") {
-        s.tool.mask_value = mask_value.clamp(0.0, 1.0);
+    if let Some(mask_value) = f32p(params, "maskValue") {
+        session.tool.mask_value = mask_value.clamp(0.0, 1.0);
     }
     if let Some(mask_image) = mask_image {
-        s.tool.mask_image = mask_image;
+        session.tool.mask_image = mask_image;
     }
     if let Some(channel) = channel {
         if let Some(picked) = color.or(value) {
-            let picked =
-                if channel == Channel::Height { picked.map(|component| component.clamp(-1.0, 1.0)) } else { picked.map(|component| component.clamp(0.0, 1.0)) };
-            s.tool.values.insert(channel, picked);
-            s.tool.enabled.insert(channel);
-            s.tool.material = None;
+            session.tool.values.insert(channel, brush_value_in_range(channel, picked));
+            session.tool.enabled.insert(channel);
+            session.tool.material = None;
+            session.tool.channel_sources.remove(&channel);
         }
-        match boolp(p, "enabled") {
+        match boolp(params, "enabled") {
             Some(true) => {
-                s.tool.enabled.insert(channel);
+                session.tool.enabled.insert(channel);
             }
             Some(false) => {
-                s.tool.enabled.remove(&channel);
+                session.tool.enabled.remove(&channel);
             }
             None => {}
         }
-        if boolp(p, "solo") == Some(true) {
-            s.tool.enabled = std::iter::once(channel).collect();
+        if boolp(params, "solo") == Some(true) {
+            session.tool.enabled = std::iter::once(channel).collect();
         }
     }
-    s.revision = s.revision.wrapping_add(1);
+    session.revision = session.revision.wrapping_add(1);
     Ok(json!({
-        "material": s.tool.material,
-        "values": s.tool.values.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>(),
-        "enabled": s.tool.enabled.iter().map(|channel| channel.id()).collect::<Vec<_>>(),
-        "maskValue": s.tool.mask_value,
-        "maskImage": s.tool.mask_image,
+        "material": session.tool.material,
+        "values": session.tool.values.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>(),
+        "enabled": session.tool.enabled.iter().map(|channel| channel.id()).collect::<Vec<_>>(),
+        "maskValue": session.tool.mask_value,
+        "maskImage": session.tool.mask_image,
+        "channelSources": channel_sources_json(session),
     }))
 }
 

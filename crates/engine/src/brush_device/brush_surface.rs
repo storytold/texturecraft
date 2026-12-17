@@ -15,4 +15,6 @@ pub struct BrushSurface {
     pub clone: Option<texturecraft_paint::CloneSource>,
     /// A smudge stroke drags its source's values stamp by stamp on the device
     pub smudge: Option<texturecraft_paint::SmudgeSource>,
+    /// The alphas a varying stroke takes, in the list's order (empty: the brush's own alpha); [`super::DeviceStroke::set_alpha`] picks one
+    pub variation: Vec<texturecraft_paint::StrokeTip>,
 }

@@ -69,5 +69,10 @@ pub trait DeviceStroke: Send + Sync {
         Err("This brush device carries no values.".into())
     }
 
+    /// Stamp the next stamps with the surface's listed alpha `index` (a varying stroke)
+    fn set_alpha(&mut self, _index: usize) -> std::result::Result<(), String> {
+        Err("This brush device stamps one alpha.".into())
+    }
+
     fn as_any(&self) -> &dyn Any;
 }

@@ -234,6 +234,27 @@ still varies stamp size independently.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
 
+`tool.brush {alphaResolution}` sets the side a library alpha renders at: `auto` (default) follows
+the stamp's size on the texture, `textureSet` uses the texture set's side, and
+`{custom: {factor}}` uses the texture set's side times 2^factor (factor -3..1). Texture Set and
+Custom are capped at 4096 texels, and so is Auto on the CPU; the GPU brush's Auto keeps the device's
+texture limit. Projects saved before this setting keep their earlier alpha side.
+
+`tool.brush {alphaVariation: {order, alphas, seed}}` lets the alpha change along a stroke. `alphas`
+lists up to 8 alphas (`{shape}` a built-in shape, `{library}` a library alpha at its default
+settings, `{image}` an image resource); `order` takes them `randomPerStroke`, `randomPerStamp`,
+`inOrderPerStroke` or `inOrderPerStamp` (`single`, the default, keeps the brush's own alpha), and
+`seed` changes the random orders; fields left out keep their values. The brush's size, angle, hardness and alpha parameters apply to
+every listed alpha. Library alphas in the list render at one side, at most 2048 texels. While the
+alpha varies, the GPU brush holds every listed alpha (a clone, smudge, brush material or channel picture stroke varies on the CPU),
+and strokes are not kept for repainting after a texture set resize.
+
+`tool.channel.source {channel, source}` makes the brush paint a picture (`{Image: {name}}`, an image
+resource) or a procedural (`{Procedural: {pattern, low, high}}`) on one channel instead of its
+value, mapped like a brush material: tri-planar, scaled with the brush size. `source: null`,
+`tool.material {material}` or a new value for that channel clears it; the replies of both commands
+list the pictures and procedurals left on channels in `channelSources`.
+
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets
 (at first every set shares them). Each set keeps its own enabled mesh-map checkboxes and Include in
@@ -743,12 +764,12 @@ Brush preset operations are engine commands. Send each through `command.run` wit
 
 | `command.run` id | `params` and result |
 |---|---|
-| `brush.preset.list` | `{}` → `[{id, label, category, builtin}]`: the built-in brush presets, then the user's |
-| `brush.preset.apply` | `{preset}`: a built-in sets the stroke and keeps the size; a user preset sets the whole brush (size too) and the painted channels |
-| `brush.preset.store` | `{name, overwrite?}`: saves the current brush and painted channels as a user preset (desktop and trusted local CLI: a `.tcbrush` file in the data folder's `brushes` folder; browser and untrusted headless MCP/RPC: current session only); an existing name needs `overwrite: true`, built-in names are read-only |
+| `brush.preset.list` | `{}` → `[{id, label, category, builtin, kind}]`: the built-in brush presets, then the user's; `kind` is `brush`, `tool` or `material` |
+| `brush.preset.apply` | `{preset}`: a built-in sets the stroke and keeps the size; a user brush preset sets the whole brush (size too) and the painted channels; a tool preset also moves the stencil where it was saved (its image stays) and sets the material; a material preset sets only the material and the painted channels. Pictures the open project has no image for are left out and named in the reply's `skipped` |
+| `brush.preset.store` | `{name, kind?, overwrite?}`: saves the current brush and painted channels as a user preset (`kind`: `brush`, the default; `tool` adds the stencil's placement and the material; `material` saves the material and painted channels only). Every kind shares one list of names (desktop and trusted local CLI: a `.tcbrush` file in the data folder's `brushes` folder; browser and untrusted headless MCP/RPC: current session only); an existing name needs `overwrite: true`, built-in names are read-only |
 | `brush.preset.rename` | `{name, to}` |
 | `brush.preset.delete` | `{name}` |
-| `brush.preset.save` / `brush.preset.load` | `{path}`: save the brush as a loose `.tcbrush` file; load a loose or named preset's stroke, keeping the current size and painted channels |
+| `brush.preset.save` / `brush.preset.load` | `{path}`: save the brush as a loose `.tcbrush` file; load a loose or named preset's stroke, keeping the current size and painted channels; a tool or material file applies as `brush.preset.apply` does |
 
 ```sh
 printf '%s\n' '{"id":1,"method":"command.run","params":{"id":"project.new","params":{"mesh":"torus"}}}' \

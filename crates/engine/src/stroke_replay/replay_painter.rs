@@ -33,7 +33,7 @@ impl ReplayPainter {
                 tiles.extend(touched.map_err(device_failed)?);
             }
             Self::Cpu => {
-                let library = paint.settings.library_alpha_image();
+                let library = paint.settings.stroke_alpha_image((gbuf.width, gbuf.height));
                 let shape = Shape::new(paint.settings.alpha, None, library.as_deref(), paint.settings.alpha_params);
                 match dabs {
                     ReplayDabs::Uv(dabs) => {

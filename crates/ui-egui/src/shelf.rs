@@ -3,6 +3,7 @@
 use egui::{Color32, RichText, Sense, Stroke, Ui, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::json;
+use texturecraft_engine::brush_preset_cmds::PresetKind;
 #[cfg(not(target_arch = "wasm32"))]
 use texturecraft_engine::formats::mcmat::MCMAT_EXT;
 use texturecraft_engine::geom::glam::Vec2;
@@ -10,7 +11,8 @@ use texturecraft_engine::orb_preview::MAX_PREVIEW_SIZE_PX;
 
 use crate::TextureCraftApp;
 use crate::decal_drop::DecalDrop;
-use crate::i18n::{tr, trf};
+use crate::i18n::{n_, tr, trf};
+use crate::preset_group::PresetGroup;
 use crate::shelf_entry::ShelfEntry;
 use crate::shelf_preview::ShelfPreview;
 use crate::shelf_view::ShelfView;
@@ -22,6 +24,10 @@ use crate::widgets::dnd_release;
 const TILE_GAP: f32 = 2.0;
 /// The gap after a grid or a list of rows, in points
 const SECTION_GAP: f32 = 6.0;
+/// Width of the field that renames a saved preset, in points
+const RENAME_FIELD_WIDTH: f32 = 120.0;
+/// Width of the field that names the brush being saved, in points
+const SAVE_NAME_FIELD_WIDTH: f32 = 110.0;
 /// The gap between the type row and asset grid, in points
 const TYPE_GRID_GAP: f32 = 4.0;
 /// The saved material hint's font size, in points
@@ -703,58 +709,95 @@ fn hover_preview(ui: &mut Ui, small: Option<&egui::TextureHandle>, big: Option<&
     });
 }
 
-/// Manage the user brush library through engine commands
+/// The saved presets by kind, in shelf order
+const PRESET_GROUPS: [PresetGroup; 3] = [
+    PresetGroup {
+        kind: PresetKind::Tool,
+        header: n_("My tools"),
+        icon: ic::WRENCH,
+        texts: [n_("Use this tool preset"), n_("Delete this tool preset"), n_("Rename this tool preset")],
+    },
+    PresetGroup {
+        kind: PresetKind::Brush,
+        header: n_("My brushes"),
+        icon: ic::PAINT_BRUSH_BROAD,
+        texts: [n_("Use this brush (with its size)"), n_("Delete this brush"), n_("Rename this brush")],
+    },
+    PresetGroup {
+        kind: PresetKind::Material,
+        header: n_("My materials"),
+        icon: ic::SPHERE,
+        texts: [n_("Use this material preset"), n_("Delete this material preset"), n_("Rename this material preset")],
+    },
+];
+
+/// Manage the user's saved brushes, tool presets and material presets through engine commands, each kind under its own header
 pub(crate) fn user_brushes(app: &mut TextureCraftApp, ui: &mut Ui, filter: &str) {
-    let names: Vec<String> = app.session.brush_presets.list.iter().map(|preset| preset.name.clone()).filter(|name| matches(filter, &[name])).collect();
-    if !filter.is_empty() && names.is_empty() {
+    let saved: Vec<(String, PresetKind)> =
+        app.session.brush_presets.list.iter().filter(|preset| matches(filter, &[&preset.name])).map(|preset| (preset.name.clone(), preset.kind)).collect();
+    if !filter.is_empty() && saved.is_empty() {
         return;
     }
 
-    header(ui, tr("My brushes"));
     let rename_id = ui.make_persistent_id("brush_preset_rename");
     let mut renaming: Option<(String, String)> = ui.data_mut(|data| data.get_temp(rename_id));
 
-    for name in names {
-        ui.horizontal(|ui| {
-            if renaming.as_ref().is_some_and(|(old, _)| *old == name) {
-                let Some((old_name, new_name)) = renaming.as_mut() else { return };
+    for group in &PRESET_GROUPS {
+        let names: Vec<&String> = saved.iter().filter(|(_, kind)| *kind == group.kind).map(|(name, _)| name).collect();
 
-                let edit = ui.add(egui::TextEdit::singleline(new_name).desired_width(120.0));
-                let (confirmed, cancelled) =
-                    (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)), ui.input(|input| input.key_pressed(egui::Key::Escape)));
-                if !edit.has_focus() && !confirmed && !cancelled {
-                    edit.request_focus();
+        // The brushes header always shows, above the field that saves the current brush
+        if names.is_empty() && group.kind != PresetKind::Brush {
+            continue;
+        }
+
+        header(ui, tr(group.header));
+        let [use_text, delete_text, rename_text] = group.texts;
+        for name in names {
+            ui.horizontal(|ui| {
+                if renaming.as_ref().is_some_and(|(old, _)| old == name) {
+                    let Some((old_name, new_name)) = renaming.as_mut() else { return };
+
+                    let edit = ui.add(egui::TextEdit::singleline(new_name).desired_width(RENAME_FIELD_WIDTH));
+                    let (confirmed, cancelled) =
+                        (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)), ui.input(|input| input.key_pressed(egui::Key::Escape)));
+                    if !edit.has_focus() && !confirmed && !cancelled {
+                        edit.request_focus();
+                    }
+
+                    if confirmed {
+                        // A failed rename is reported by the command; the row goes back to its name either way
+                        app.run("brush.preset.rename", json!({"name": old_name, "to": new_name}));
+                    }
+                    if confirmed || cancelled {
+                        renaming = None;
+                    }
+
+                    return;
                 }
 
-                if confirmed {
-                    // A failed rename is reported by the command; the row goes back to its name either way
-                    app.run("brush.preset.rename", json!({"name": old_name, "to": new_name}));
-                }
-                if confirmed || cancelled {
-                    renaming = None;
+                let use_button = ui.add(egui::Button::selectable(false, format!("{}  {name}", group.icon))).on_hover_text(tr(use_text));
+                if use_button.clicked() {
+                    app.run("brush.preset.apply", json!({"preset": name}));
                 }
 
-                return;
-            }
-
-            let use_button =
-                ui.add(egui::Button::selectable(false, format!("{}  {name}", ic::PAINT_BRUSH_BROAD))).on_hover_text(tr("Use this brush (with its size)"));
-            if use_button.clicked() {
-                app.run("brush.preset.apply", json!({"preset": name}));
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button(ic::TRASH).on_hover_text(tr("Delete this brush")).clicked() {
-                    app.run("brush.preset.delete", json!({"name": name}));
-                }
-                if ui.small_button(ic::ARROWS_CLOCKWISE).on_hover_text(tr("Replace with the current brush")).clicked() {
-                    app.run("brush.preset.store", json!({"name": name, "overwrite": true}));
-                }
-                if ui.small_button(ic::PENCIL_SIMPLE).on_hover_text(tr("Rename this brush")).clicked() {
-                    renaming = Some((name.clone(), name.clone()));
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button(ic::TRASH).on_hover_text(tr(delete_text)).clicked() {
+                        app.run("brush.preset.delete", json!({"name": name}));
+                    }
+                    if ui.small_button(ic::ARROWS_CLOCKWISE).on_hover_text(tr(crate::shelf_menu::replace_label(group.kind))).clicked() {
+                        app.run("brush.preset.store", json!({"name": name, "overwrite": true, "kind": group.kind.id()}));
+                    }
+                    if ui.small_button(ic::PENCIL_SIMPLE).on_hover_text(tr(rename_text)).clicked() {
+                        renaming = Some((name.clone(), name.clone()));
+                    }
+                });
             });
-        });
+        }
+
+        // Saving the current brush sits under the saved brushes
+        if group.kind == PresetKind::Brush {
+            save_brush_row(app, ui);
+        }
     }
 
     ui.data_mut(|data| match renaming {
@@ -766,10 +809,15 @@ pub(crate) fn user_brushes(app: &mut TextureCraftApp, ui: &mut Ui, filter: &str)
         }
     });
 
+    ui.add_space(SECTION_GAP);
+}
+
+/// The field and button that save the current brush under a new name
+fn save_brush_row(app: &mut TextureCraftApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let name_id = ui.make_persistent_id("brush_preset_name");
         let mut new_name: String = ui.data_mut(|data| data.get_temp(name_id)).unwrap_or_default();
-        ui.add(egui::TextEdit::singleline(&mut new_name).hint_text(tr("Brush name")).desired_width(110.0));
+        ui.add(egui::TextEdit::singleline(&mut new_name).hint_text(tr("Brush name")).desired_width(SAVE_NAME_FIELD_WIDTH));
         if ui.add_enabled(!new_name.trim().is_empty(), egui::Button::new(tr("Save current brush"))).clicked()
             && app.run("brush.preset.store", json!({"name": new_name})).is_some()
         {
@@ -777,7 +825,6 @@ pub(crate) fn user_brushes(app: &mut TextureCraftApp, ui: &mut Ui, filter: &str)
         }
         ui.data_mut(|data| data.insert_temp(name_id, new_name));
     });
-    ui.add_space(6.0);
 }
 
 #[cfg(test)]

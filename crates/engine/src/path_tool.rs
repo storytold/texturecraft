@@ -1172,6 +1172,9 @@ impl Session {
 
                 s.put_snap(eid, &state);
                 s.path_tiles.clear();
+
+                // A varying alpha picks by the path's place in the sublayer, so every repaint takes the same alphas
+                s.tool.strokes_started = u32::try_from(j).unwrap_or(u32::MAX);
                 match s.paint_shape(sh) {
                     Ok(v) => out.push(v),
                     Err(e) => {
@@ -1588,6 +1591,44 @@ mod tests {
         s.images.insert("a".into(), img(0.5));
         let r = s.render_paths(eid).unwrap();
         assert!(r[0].is_null() && !r[1].is_null(), "only the path using the image repaints: {r:?}");
+    }
+
+    #[test]
+    fn a_path_with_a_varying_alpha_repaints_the_same_after_other_strokes() {
+        let mut s = Session::new_project("t", texturecraft_geom::primitives::sphere(1.0, 24, 12), "builtin:test", None, 512).unwrap();
+        s.update();
+        let variation = json!({"order": "inOrderPerStroke", "alphas": [{"shape": "Star"}, {"shape": "Square"}]});
+        execute(&mut s, "tool.brush", &json!({"size": 6, "spacing": 300, "alphaVariation": variation})).unwrap();
+        let r = execute(&mut s, "tool.path", &json!({"uvPoints": [[0.1, 0.2], [0.9, 0.2]], "commit": true})).unwrap();
+        let eid = texturecraft_core::LayerId(r["committed"]["effect"].as_u64().unwrap());
+        let authored = pixels(&s, eid);
+
+        // A stroke painted since moves the tool's stroke count
+        s.tool.strokes_started = s.tool.strokes_started.wrapping_add(1);
+        s.path_cache = None;
+        s.render_paths(eid).unwrap();
+
+        assert!(!authored.is_empty());
+        assert_eq!(pixels(&s, eid), authored, "the path keeps the alpha it was drawn with");
+    }
+
+    #[test]
+    fn a_reopened_path_repaints_with_its_varying_alpha() {
+        // A built-in mesh, so the reopened project finds it
+        let mut s = Session::new_project("t", texturecraft_geom::primitives::builtin("sphere").unwrap(), "builtin:sphere", None, 512).unwrap();
+        s.update();
+        let variation = json!({"order": "inOrderPerStamp", "alphas": [{"shape": "Star"}, {"shape": "Square"}]});
+        execute(&mut s, "tool.brush", &json!({"size": 6, "spacing": 300, "alphaVariation": variation})).unwrap();
+        let r = execute(&mut s, "tool.path", &json!({"uvPoints": [[0.1, 0.2], [0.9, 0.2]], "commit": true})).unwrap();
+        let eid = texturecraft_core::LayerId(r["committed"]["effect"].as_u64().unwrap());
+        let authored = pixels(&s, eid);
+
+        let mut reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+        reopened.update();
+        reopened.render_paths(eid).unwrap();
+
+        assert!(!authored.is_empty());
+        assert_eq!(pixels(&reopened, eid), authored, "the saved path keeps its listed alphas");
     }
 
     #[test]

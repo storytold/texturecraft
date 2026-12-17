@@ -76,7 +76,7 @@ pub(crate) fn resolution_row(sheet: &mut PropertySheet<'_>, current: CookResolut
 }
 
 /// The factors the texture set can cook at, smallest first
-fn fitting_factors(texture_set: u32) -> impl Iterator<Item = i8> {
+pub(crate) fn fitting_factors(texture_set: u32) -> impl Iterator<Item = i8> {
     CookResolution::FACTORS.filter(move |factor| fits(texture_set, *factor))
 }
 
@@ -100,7 +100,7 @@ fn factor_of(size: u32, texture_set: u32) -> i8 {
 }
 
 /// A factor's name in the list: 1/8 … Texture set … ×8 (a factor outside the list, from a loaded project, is named as its nearest end)
-fn factor_name(factor: i8) -> String {
+pub(crate) fn factor_name(factor: i8) -> String {
     match factor.clamp(*CookResolution::FACTORS.start(), *CookResolution::FACTORS.end()) {
         0 => tr("Texture set").to_owned(),
         negative if negative < 0 => format!("1/{}", 1u32 << negative.unsigned_abs()),
@@ -109,7 +109,7 @@ fn factor_name(factor: i8) -> String {
 }
 
 /// This source (grey square) against the texture set (accent outline, when the size follows it)
-fn ratio_picture(painter: &Painter, rect: Rect, factor: i8, related: bool, tokens: &Tokens) {
+pub(crate) fn ratio_picture(painter: &Painter, rect: Rect, factor: i8, related: bool, tokens: &Tokens) {
     painter.rect_filled(rect, CornerRadius::ZERO, tokens.field);
     let step = usize::try_from(i32::from(factor) - i32::from(*CookResolution::FACTORS.start())).unwrap_or_default();
     let side = RATIO_SIDES.get(step).copied().unwrap_or(1.0) * rect.width();

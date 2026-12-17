@@ -12,10 +12,14 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   Ctrl+drag in a view sets them on the fly: right-drag the size and hardness, left-drag the flow
   and angle.
   **67 procedural brush alphas** in their own shelf tab, or any imported image as the alpha. Every alpha has Parameters (Properties › Alpha): hardness, size X and Y,
-  roundness for the Round shape, contrast and invert, with Restore defaults.
+  roundness for the Round shape, contrast and invert, with Restore defaults. **Resolution** sets the side a
+  library alpha renders at (Auto follows the stamp, Texture Set, or Custom from 1/8 to ×2 of the set), and
+  **Variation** lists up to 8 alphas that a stroke or each stamp takes at random or in order.
   **17 brush presets** (basic, wear and grunge, details) in the shelf's Brushes tab set the
   stroke and keep the size. The Brush section's **Brush presets** popover (and the shelf) also keeps
-  your own: save the current brush, click to use it, rename, replace or delete it.
+  your own: save the current brush, click to use it, rename, replace or delete it. A right-click (or
+  Shift+F10) on the paint tools' Properties saves the whole tool (brush, stencil placement and material)
+  or only its material as a preset, listed on the Assets shelf under My tools and My materials.
 - **Tools:** paint, eraser, **projection** (paints an image's colors), a **stencil** every brush tool
   paints through (its gray masks the stroke; hold S to move, turn and scale it; painting the quick mask,
   or in the 2D UV view with any tool but projection, ignores the stencil), polygon fill (triangle, UV island or the whole mesh), **path** (Shift+click places a corner point for hard edges), **lasso fill**,

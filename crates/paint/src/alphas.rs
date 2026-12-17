@@ -71,7 +71,10 @@ pub struct LibraryAlpha {
 
 #[path = "alpha/alpha_spec.rs"]
 mod alpha_spec;
+#[path = "alpha/cached_alpha.rs"]
+mod cached_alpha;
 pub use alpha_spec::AlphaSpec;
+use cached_alpha::CachedAlpha;
 
 /// The GPU generator number of the stencil letters
 pub const GLYPH_KIND: u32 = SHAPES.len() as u32;
@@ -184,23 +187,35 @@ impl LibraryAlpha {
         self.image.get_or_init(|| Arc::new(AlphaImage::new(BASE, self.render(BASE, 1))))
     }
 
-    /// Render once per recent customized alpha, and share the result across strokes and previews.
-    pub fn configured_image(&self, params: &LibraryAlphaParams) -> Arc<AlphaImage> {
-        let params = self.sanitized_parameters(params);
-        if params.is_empty() {
+    /// Render once per recent customized alpha or side, and share the result across strokes and previews
+    pub fn configured_image(&self, params: &LibraryAlphaParams, side: usize) -> Arc<AlphaImage> {
+        let (params, side) = (self.sanitized_parameters(params), side.clamp(MIN_LEVEL, MAX_RENDER_SIDE));
+        if params.is_empty() && side == BASE {
             return self.default_image().clone();
         }
 
         let result = {
             let mut recent = CONFIGURED_IMAGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let existing = recent.iter().position(|(id, existing, _)| id == &self.id && existing == &params);
-            let entry = existing.and_then(|i| recent.remove(i)).unwrap_or_else(|| (self.id.clone(), params.clone(), Arc::new(OnceLock::new())));
-            let result = entry.2.clone();
+            let existing = recent.iter().position(|cached| cached.id == self.id && cached.params == params && cached.side == side);
+            let entry = existing.and_then(|i| recent.remove(i)).unwrap_or_else(|| CachedAlpha {
+                id: self.id.clone(),
+                params: params.clone(),
+                side,
+                image: Arc::new(OnceLock::new()),
+            });
+            let result = entry.image.clone();
             recent.push_front(entry);
+
+            // One large tip at a time: the newest one stays
+            let mut large = 0;
+            recent.retain(|cached| {
+                large += usize::from(cached.side > LARGE_SIDE);
+                cached.side <= LARGE_SIDE || large == 1
+            });
             recent.truncate(CONFIGURED_IMAGES_KEPT);
             result
         };
-        result.get_or_init(|| Arc::new(AlphaImage::new(BASE, self.render_configured(BASE, 1, &params)))).clone()
+        result.get_or_init(|| Arc::new(AlphaImage::new(side, self.render_configured(side, 1, &params)))).clone()
     }
 
     /// Render the default alpha at `size`² pixels (row-major, top row first) with `samples_per_axis`² samples per pixel.
@@ -237,7 +252,9 @@ impl LibraryAlpha {
 
 // Bound slider-generated images while active strokes retain their own handles
 const CONFIGURED_IMAGES_KEPT: usize = 4;
-type CachedAlpha = (String, LibraryAlphaParams, Arc<OnceLock<Arc<AlphaImage>>>);
+// Tips above this side are 22 MB or more each: only the newest is kept
+const LARGE_SIDE: usize = 1024;
+
 static CONFIGURED_IMAGES: Mutex<VecDeque<CachedAlpha>> = Mutex::new(VecDeque::new());
 
 /// A grayscale alpha with its mip chain (level 0 is the finest).
@@ -276,7 +293,8 @@ impl AlphaImage {
             return 0;
         }
 
-        let (mut level, mut size) = (0, BASE as f32);
+        let finest = self.levels.first().map_or(BASE, |(side, _)| *side);
+        let (mut level, mut size) = (0, finest as f32);
         while level + 1 < self.levels.len() && size * 0.5 >= d {
             size *= 0.5;
             level += 1;
@@ -856,6 +874,26 @@ fn glyph_segments(strokes: &str) -> Vec<([f32; 2], [f32; 2])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_tips_are_bounded_in_the_cache() {
+        let alpha = &library()[0];
+        let large = alpha.configured_image(&LibraryAlphaParams::new(), 2048);
+        assert_eq!(large.mip_pixels().next().map(|(side, _)| side), Some(2048), "a tip renders at the side asked for");
+        for (i, other) in library().iter().skip(1).take(3).enumerate() {
+            let _ = other.configured_image(&LibraryAlphaParams::new(), 1536 + i);
+        }
+        let recent = CONFIGURED_IMAGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(recent.iter().filter(|cached| cached.side > LARGE_SIDE).count() <= 1, "at most one large tip stays");
+        assert!(recent.len() <= CONFIGURED_IMAGES_KEPT);
+    }
+
+    #[test]
+    fn a_finer_tip_starts_at_a_finer_level() {
+        let alpha = &library()[0];
+        let (base, fine) = (alpha.configured_image(&LibraryAlphaParams::new(), BASE), alpha.configured_image(&LibraryAlphaParams::new(), BASE * 4));
+        assert!(fine.level_for(BASE as f32) > base.level_for(BASE as f32), "a stamp as wide as the 512 image uses a coarser mip of a 2048 tip");
+    }
 
     #[test]
     fn every_alpha_is_bounded_non_empty_and_deterministic() {

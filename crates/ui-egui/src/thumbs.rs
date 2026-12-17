@@ -14,6 +14,7 @@ use texturecraft_engine::paint::presets::BrushPreset;
 use texturecraft_engine::paint::{BrushAlpha, BrushSettings, alphas};
 use texturecraft_engine::texel::linear_to_srgb;
 
+use crate::alpha_shape_pictures::AlphaShapePictures;
 use crate::preview_image::{aces, image_preview, library_alpha_image, shade};
 use crate::preview_request::PreviewRequest;
 use crate::preview_worker::PreviewWorker;
@@ -622,21 +623,47 @@ pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base:
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// Brush alpha preview drawn as small cells (cheap, no texture).
-pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
-    let n = 20;
-    let cell = rect.width() / n as f32;
-    for y in 0..n {
-        for x in 0..n {
-            let lx = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-            let ly = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-            let v = a.sample(lx, ly, hardness, 7);
-            if v > 0.02 {
-                let r = Rect::from_min_size(rect.min + egui::vec2(x as f32 * cell, y as f32 * cell), egui::vec2(cell + 0.5, cell + 0.5));
-                p.rect_filled(r, 0.0, Color32::from_white_alpha((v * 255.0) as u8));
+/// Largest side in pixels of a built-in alpha shape picture
+const ALPHA_SHAPE_MAX_PX: usize = 512;
+/// Built-in alpha shape pictures kept at most (all go when one more is needed)
+const ALPHA_SHAPES_KEPT: usize = 64;
+/// Stamp seed of the pictures: any fixed seed keeps a noisy shape's picture steady between frames
+const PREVIEW_SHAPE_SEED: u32 = 7;
+
+/// Brush alpha preview, drawn sharp at the tile's size in screen pixels
+pub fn paint_alpha(painter: &Painter, rect: Rect, shape: BrushAlpha, hardness: f32) {
+    let side = ((rect.width().max(rect.height()) * painter.pixels_per_point()).ceil() as usize).clamp(1, ALPHA_SHAPE_MAX_PX);
+    let hundredths = (hardness.clamp(0.0, 1.0) * 100.0).round() as u8;
+    let key = (shape as u8, hundredths, side);
+    let id = egui::Id::unique("alpha shape pictures");
+    let ctx = painter.ctx();
+
+    let cached = ctx.memory_mut(|memory| memory.data.get_temp_mut_or_default::<AlphaShapePictures>(id).0.get(&key).cloned());
+    let texture = cached.unwrap_or_else(|| {
+        let texture = ctx.load_texture(format!("alpha_shape_{key:?}"), alpha_shape_image(shape, f32::from(hundredths) / 100.0, side), TextureOptions::LINEAR);
+        ctx.memory_mut(|memory| {
+            let pictures = &mut memory.data.get_temp_mut_or_default::<AlphaShapePictures>(id).0;
+            if pictures.len() >= ALPHA_SHAPES_KEPT {
+                pictures.clear();
             }
-        }
-    }
+            pictures.insert(key, texture.clone());
+        });
+        texture
+    });
+
+    painter.image(texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+}
+
+/// A built-in alpha shape as white with the shape's value as alpha, one sample per pixel centre
+fn alpha_shape_image(shape: BrushAlpha, hardness: f32, side: usize) -> ColorImage {
+    let pixels = (0..side * side)
+        .map(|index| {
+            let local = |coordinate: usize| (coordinate as f32 + 0.5) / side as f32 * 2.0 - 1.0;
+            let value = shape.sample(local(index % side), local(index / side), hardness, PREVIEW_SHAPE_SEED);
+            Color32::from_white_alpha((value.clamp(0.0, 1.0) * 255.0) as u8)
+        })
+        .collect();
+    ColorImage::new([side, side], pixels)
 }
 
 #[cfg(test)]
@@ -685,6 +712,20 @@ mod tests {
         assert!(thumbs.big(&ctx, preview.clone(), hover_size).is_none());
         assert!(thumbs.rendered_big(&ctx, &preview, hover_size).is_none());
         assert_eq!(thumbs.filter(&ctx, "blur").unwrap().id(), small.id());
+    }
+
+    #[test]
+    fn an_alpha_shape_is_drawn_at_least_as_fine_as_its_tile_on_screen() {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(2.0);
+        let tile = Rect::from_min_size(Pos2::new(10.0, 10.0), egui::vec2(72.0, 72.0));
+        let mut frame = ctx.run_ui(Default::default(), |ui| paint_alpha(ui.painter(), tile, BrushAlpha::Star, 0.8));
+        frame.textures_delta.clear();
+
+        let tile_px = (tile.width() * ctx.pixels_per_point()) as usize;
+        let finest =
+            ctx.tex_manager().read().allocated().filter(|(id, _)| **id != egui::TextureId::default()).map(|(_, meta)| meta.size[0].min(meta.size[1])).max();
+        assert!(finest.is_some_and(|side| side >= tile_px), "finest shape picture {finest:?} px, tile {tile_px} px");
     }
 
     #[test]

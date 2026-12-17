@@ -20,14 +20,18 @@ impl DeviceStroke {
         uv_only: bool,
         release: Option<ReleaseInputs>,
     ) -> Result<Box<dyn brush_device::DeviceStroke>, GpuFailure> {
-        let begin = |renderer: &mut Renderer, surface: brush_device::BrushSurface| {
-            let brush_device::BrushSurface { mesh, bvh, uv, material, depth, settings, alpha_image, stencil, limit, clone, smudge } = surface;
-            renderer.start_gpu_brush_for_view(
+        let begin = |renderer: &mut Renderer, surface: brush_device::BrushSurface| -> Result<GpuBrushStroke, String> {
+            let brush_device::BrushSurface { mesh, bvh, uv, material, depth, settings, alpha_image, stencil, limit, clone, smudge, variation } = surface;
+            let mut stroke = renderer.start_gpu_brush_for_view(
                 device,
                 queue,
                 BrushInput { mesh, bvh, uv, material, depth, settings, alpha_image, stencil, limit, clone, smudge },
                 uv_only,
-            )
+            )?;
+            if !variation.is_empty() {
+                renderer.vary_gpu_brush(device, &mut stroke, &variation)?;
+            }
+            Ok(stroke)
         };
 
         // One more try after freeing the compositor's cached inputs when the GPU ran out of memory
@@ -104,6 +108,10 @@ impl brush_device::DeviceStroke for DeviceStroke {
 
     fn read_smudge_lanes(&self, tiles: &brush_device::BrushTiles) -> Result<Vec<texturecraft_engine::paint::SmudgeLane>, String> {
         self.read(|stroke| stroke.read_smudge_lanes(tiles))
+    }
+
+    fn set_alpha(&mut self, index: usize) -> Result<(), String> {
+        std::sync::Arc::get_mut(&mut self.stroke).ok_or("The GPU brush is finishing its stroke.")?.set_alpha(index)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

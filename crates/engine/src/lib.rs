@@ -135,6 +135,7 @@ pub mod tool_settings;
 mod uv_stroke_state;
 mod uv_symmetry;
 pub mod uv_tile_cmds;
+mod varied_alphas;
 pub mod view_cmds;
 pub mod warp_cmds;
 #[cfg(not(target_arch = "wasm32"))]

@@ -137,7 +137,8 @@ impl BrushPipeline {
 
         // Match full-size brush texel density within the device limit while preserving CPU tip detail
         if let Some(alpha) = input.settings.library_alpha() {
-            let side = library_tip_side(input.settings.size, (input.uv.width, input.uv.height), device.limits().max_texture_dimension_2d);
+            let side =
+                input.settings.alpha_resolution.gpu_side(input.settings.size, (input.uv.width, input.uv.height), device.limits().max_texture_dimension_2d);
             let generator = generator.ok_or("The GPU library brush tip pipelines are unavailable.")?;
             return self.library_tip(device, queue, alpha, &input.settings.alpha_library_params, side, generator);
         }
@@ -364,6 +365,7 @@ impl BrushPipeline {
             smudge,
             clone_source,
             release_inputs: None,
+            alphas: Vec::new(),
         })
     }
 }
@@ -374,12 +376,4 @@ pub(super) fn clone_offset(offset: [i64; 2], size: [u32; 2]) -> [i32; 2] {
         let side = i64::from(size[axis]);
         i32::try_from(offset[axis].clamp(-side, side)).unwrap_or(0)
     })
-}
-
-/// The side of a library tip for a brush of `size` (radius as a fraction of the mesh diagonal) on
-/// a set of `set` texels: the stamp's diameter in set texels as a power of two, at least the CPU
-/// image's side, at most `max_side`
-pub(super) fn library_tip_side(size: f32, set: (u32, u32), max_side: u32) -> u32 {
-    let diameter = (2.0 * size.max(0.0) * set.0.max(set.1) as f32).ceil().min(u32::MAX as f32) as u32;
-    diameter.max(texturecraft_paint::alphas::BASE as u32).checked_next_power_of_two().unwrap_or(u32::MAX).min(max_side.max(1))
 }

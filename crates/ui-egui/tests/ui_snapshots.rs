@@ -167,8 +167,7 @@ fn brush_presets_popover_snapshot() {
     harness.state_mut().session.brush_presets.list.push(texturecraft_engine::brush_preset_cmds::UserBrush {
         name: "Snapshot brush".into(),
         brush,
-        channels: None,
-        file: None,
+        ..Default::default()
     });
     assert_eq!(harness.state().session.brush_presets.list.len(), 1);
     harness.run_steps(6);
