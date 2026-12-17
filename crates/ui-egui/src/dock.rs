@@ -886,10 +886,18 @@ fn blend_controls(
     let tokens = Tokens::get(ui.ctx());
     let painter = ui.painter().clone();
 
-    let mut picked = None;
     let menu = ui.interact(mode_rect, id, Sense::click()).on_hover_text(hover);
+    menu.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), trf("Blend mode of {name}", &[("name", &row_name)]));
+        info.current_text_value = Some(tr(mode.label()));
+        info
+    });
+    let mut picked = blend_step(ui, &menu, mode);
     if menu.hovered() {
         painter.rect_filled(mode_rect, ROW_CONTROL_ROUNDING, tokens.row_hover);
+    }
+    if menu.has_focus() {
+        painter.rect_stroke(mode_rect, ROW_CONTROL_ROUNDING, Stroke::new(1.0, tokens.accent), egui::StrokeKind::Inside);
     }
     let mode_font = egui::FontId::proportional(ROW_SMALL_FONT_SIZE);
     painter.text(mode_rect.right_center() - vec2(CARET_WIDTH, 0.0), egui::Align2::RIGHT_CENTER, mode.short(), mode_font, tokens.text);
@@ -940,6 +948,48 @@ fn blend_controls(
         ui.data_mut(|data| data.insert_temp(drag_changed_id, field.changed() && field.dragged()));
     }
     (picked, field.changed().then_some((percent / 100.0, merge)))
+}
+
+/// Step through the same modes as the popup, leaving wheel input elsewhere untouched.
+fn blend_step(ui: &Ui, menu: &egui::Response, mode: BlendMode) -> Option<BlendMode> {
+    const WHEEL_POINTS_PER_STEP: f32 = 40.0;
+    let accumulator_id = menu.id.with("blend_wheel");
+    if !menu.enabled() || egui::Popup::is_any_open(ui.ctx()) {
+        ui.data_mut(|data| data.remove::<f32>(accumulator_id));
+        return None;
+    }
+
+    let mut steps = 0_i32;
+    if menu.has_focus() {
+        ui.memory_mut(|memory| {
+            memory.request_focus_with_filter(menu.id, egui::EventFilter { vertical_arrows: true, ..Default::default() });
+        });
+        steps += ui.input_mut(|input| {
+            i32::from(input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) - i32::from(input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+        });
+    }
+
+    if menu.hovered() {
+        let delta = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
+        if delta.is_finite() {
+            let remainder = ui.data(|data| data.get_temp::<f32>(accumulator_id)).unwrap_or_default();
+            let accumulated =
+                (remainder + delta).clamp(-WHEEL_POINTS_PER_STEP * BlendMode::MENU.len() as f32, WHEEL_POINTS_PER_STEP * BlendMode::MENU.len() as f32);
+            let wheel_steps = (accumulated / WHEEL_POINTS_PER_STEP).trunc() as i32;
+            steps -= wheel_steps;
+            ui.data_mut(|data| data.insert_temp(accumulator_id, accumulated - wheel_steps as f32 * WHEEL_POINTS_PER_STEP));
+        }
+    } else {
+        ui.data_mut(|data| data.remove::<f32>(accumulator_id));
+    }
+
+    if steps == 0 {
+        return None;
+    }
+    let modes: Vec<_> = BlendMode::all().collect();
+    let index = modes.iter().position(|candidate| *candidate == mode)?;
+    let next = index.saturating_add_signed(steps as isize).min(modes.len().saturating_sub(1));
+    (next != index).then_some(modes[next])
 }
 
 /// Effect `effect` of `stack` (a layer's content or, with `in_mask`, mask effects) at indent `level`
@@ -2855,5 +2905,66 @@ mod texture_set_list_tests {
         assert_eq!(harness.state().session.ts(), 1);
         assert_eq!(harness.get_by_role_and_label(egui::Role::ListItem, &first).accesskit_node().is_selected(), Some(false));
         assert_eq!(harness.get_by_role_and_label(egui::Role::ListItem, &second).accesskit_node().is_selected(), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod blend_step_tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>, mode: &mut BlendMode, focus: bool) -> f32 {
+        let mut offset = 0.0;
+        let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            let area = egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(80.0, 24.0), Sense::hover());
+                let menu = ui.interact(rect, ui.id().with("blend"), Sense::click());
+                if focus {
+                    menu.request_focus();
+                }
+                if let Some(next) = blend_step(ui, &menu, *mode) {
+                    *mode = next;
+                }
+                ui.add_space(800.0);
+            });
+            offset = area.state.offset.y;
+        });
+        offset
+    }
+
+    fn wheel() -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -80.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        }
+    }
+
+    #[test]
+    fn wheel_over_blend_steps_without_scrolling_the_list() {
+        let ctx = egui::Context::default();
+        let mut mode = BlendMode::Normal;
+        frame(&ctx, vec![egui::Event::PointerMoved(pos2(20.0, 20.0))], &mut mode, false);
+        let offset = frame(&ctx, vec![wheel()], &mut mode, false);
+        assert_ne!(mode, BlendMode::Normal);
+        assert_eq!(offset, 0.0);
+
+        let offset = frame(&ctx, vec![egui::Event::PointerMoved(pos2(150.0, 50.0)), wheel()], &mut mode, false);
+        assert!(offset > 0.0, "wheel outside the control scrolls the list");
+    }
+
+    #[test]
+    fn focused_blend_steps_with_arrows_and_stops_at_menu_ends() {
+        let ctx = egui::Context::default();
+        let mut mode = BlendMode::Normal;
+        frame(&ctx, Vec::new(), &mut mode, true);
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&ctx, vec![key(egui::Key::ArrowDown)], &mut mode, false);
+        assert_eq!(mode, BlendMode::Passthrough);
+        frame(&ctx, vec![key(egui::Key::ArrowUp)], &mut mode, false);
+        assert_eq!(mode, BlendMode::Normal);
+        frame(&ctx, vec![key(egui::Key::ArrowUp)], &mut mode, false);
+        assert_eq!(mode, BlendMode::Normal);
     }
 }
