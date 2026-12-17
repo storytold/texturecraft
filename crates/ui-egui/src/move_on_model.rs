@@ -206,7 +206,7 @@ fn frame_target(mut params: Value, gizmo: &FrameGizmo) -> Value {
 fn placement(projection: &Projection) -> Option<([f32; 2], f32, [f32; 2])> {
     match projection {
         Projection::UvTile => None,
-        Projection::Uv { scale, rotation, offset } => Some((*scale, *rotation, *offset)),
+        Projection::Uv { scale, rotation, offset, .. } => Some((*scale, *rotation, *offset)),
         Projection::Triplanar { uv, .. }
         | Projection::Planar { uv, .. }
         | Projection::Spherical { uv, .. }

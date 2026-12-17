@@ -3187,7 +3187,7 @@ mod procedural_tests {
         if let Some(gpu) = &mut gpu {
             gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((SIZE, SIZE), 0)], 1);
         }
-        let uv = Projection::Uv { scale: [1.15, 0.76], rotation: 13.0, offset: [-0.51, 0.12] };
+        let uv = Projection::uv([1.15, 0.76], 13.0, [-0.51, 0.12]);
         let triplanar =
             Projection::Triplanar { scale: 0.65, sharpness: 6.0, offset: [-0.23, 0.12, 0.43], uv: Default::default(), projector: Default::default() };
         let cases = ProceduralKind::ALL
@@ -3274,7 +3274,7 @@ mod procedural_tests {
             let projection = if in_mask {
                 Projection::Triplanar { scale: 0.65, sharpness: 6.0, offset: [-0.23, 0.12, 0.43], uv: Default::default(), projector: Default::default() }
             } else {
-                Projection::Uv { scale: [1.15, 0.76], rotation: 13.0, offset: [-0.51, 0.12] }
+                Projection::uv([1.15, 0.76], 13.0, [-0.51, 0.12])
             };
             let tile = TileGenerator {
                 shape,
@@ -3391,7 +3391,7 @@ mod procedural_tests {
             flip: [true, false],
         };
         let projections = [
-            Projection::Uv { scale: [1.21, -0.78], rotation: 39.0, offset: [-0.54, 0.16] },
+            Projection::uv([1.21, -0.78], 39.0, [-0.54, 0.16]),
             Projection::Triplanar { scale: 0.63, sharpness: 2.1, offset: [0.14, -0.27, 0.31], uv: Default::default(), projector: Default::default() },
             Projection::Planar { scale: 1.4, axis: 0, offset: [0.04, 0.23, 0.18], uv: Default::default(), projector: Default::default(), placed: None },
             Projection::Planar { scale: 0.9, axis: 1, offset: [-0.18, -0.34, 1.03], uv: Default::default(), projector: Default::default(), placed: None },

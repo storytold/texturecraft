@@ -40,6 +40,48 @@ fn snapshot(s: &mut Session) -> Vec<f32> {
     (0..w * h).map(|i| cache.composite.value(Channel::BaseColor, i % w, i / w)[0]).collect()
 }
 
+#[test]
+fn uv_fill_pivot_persists_without_moving_samples_and_mirror_respects_it() {
+    let mut s = session();
+    let layer = checker_fill(&mut s);
+    execute(&mut s, "layer.fill.set", &json!({"layer": layer.0, "channel": "baseColor", "procedural": "Clouds", "scale": 3})).unwrap();
+    set(&mut s, layer, json!({"tiling": [1.25, 1.5], "offset": [0.125, -0.375], "rotation": 28.0}));
+    let before = snapshot(&mut s);
+    let saved = serde_json::to_value(projection(&s, layer)).unwrap();
+    assert!(saved["Uv"].get("pivot").is_none());
+    let old: Projection = serde_json::from_value(saved).unwrap();
+    assert!(matches!(old, Projection::Uv { pivot, .. } if pivot == Projection::DEFAULT_UV_PIVOT));
+
+    set(&mut s, layer, json!({"uvPivot": [0.25, 0.75]}));
+    assert_eq!(snapshot(&mut s), before, "moving only the pivot leaves CPU samples unchanged");
+    let pivot = projection(&s, layer);
+    assert_eq!(serde_json::from_value::<Projection>(serde_json::to_value(&pivot).unwrap()).unwrap(), pivot);
+
+    for key in ["mirrorU", "mirrorV"] {
+        set(&mut s, layer, json!({(key): true}));
+        assert_ne!(snapshot(&mut s), before, "{key} changes the asymmetric pattern");
+
+        set(&mut s, layer, json!({(key): false}));
+        assert_eq!(projection(&s, layer), pivot, "flipping the same axis back restores its placement");
+        assert_eq!(snapshot(&mut s), before);
+    }
+
+    set(&mut s, layer, json!({"mirrorU": true, "mirrorV": true}));
+    set(&mut s, layer, json!({"tiling": [2.0, 3.0]}));
+    let Projection::Uv { scale, .. } = projection(&s, layer) else { panic!("a UV projection") };
+    assert_eq!(scale, [-2.0, -3.0], "editing tiling preserves both mirror signs");
+
+    let projection_before_invalid_edit = projection(&s, layer);
+    let steps = s.history_labels();
+    for invalid in [json!({"uvPivot": [0.25], "mirrorU": false}), json!({"mirrorV": "on"}), json!({"projection": "planar", "mirrorU": true})] {
+        let mut params = invalid;
+        params["layer"] = json!(layer.0);
+        assert!(execute(&mut s, "layer.fill.projection", &params).is_err());
+        assert_eq!(projection(&s, layer), projection_before_invalid_edit);
+        assert_eq!(s.history_labels(), steps);
+    }
+}
+
 /// Rotation, per-axis scale and offset move every 3D projection; the defaults and older saves change nothing
 #[test]
 fn three_d_projection_settings_turn_stretch_and_move_every_3d_projection() {

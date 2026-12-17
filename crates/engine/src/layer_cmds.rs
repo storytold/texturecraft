@@ -149,7 +149,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set fill projection",
             [],
             None,
-            "{layer? | effect?: content or mask fill effect id, projection?: uvTile (Fill (Match per UV Tile))|uv|triplanar|planar|spherical|cylindrical|warp (default: the current one; a new warp's frame sits around the mesh, seen from the front), tiling?: number | [u, v] (UV transformations except on uvTile; uv: same as scale), rotation?: degrees (UV transformations), uvOffset?: [u, v] (UV transformations of a 3D projection), scale?: number | [u, v] (uv: the tiling; 3D projections but warp: one number), offset?: [u, v] (uv) | [x, y, z] (3D projections but warp; a warp is placed by its frame with layer.decal.set, and refuses either), projectorRotation?: [x, y, z] degrees, projectorScale?: number | [x, y, z] (3D projection settings; a negative axis mirrors it), shapeCrop?: cropped|extendsOutside (3D projections), backfaceCulling?: bool, backfaceAngle?: degrees, backfaceHardness?: 0..1 (planar, cylindrical), depthCulling?: bool, depthCullingHardness?: 0..1 (planar, warp; surfaces hidden from the projector behind others get none of it; new planar and warp projections start with it on at 0.75), sharpness?: 1..64 (triplanar), warpCorners?: [[x, y] × 4] (warp: top left, top right, bottom right, bottom left, across and up in frame sizes from its centre; unpulled = ±0.5), projectionDepth?: lengths of the frame's longer side it reaches in front of and behind it when cropped (warp), angle?: 1..360 degrees one repeat spans (cylindrical), axis?: 0|1|2 (planar, cylindrical), filtering?: bilinearHq|bilinearSharp|nearest (how images are read), wrap?: repeat|repeatHorizontally|repeatVertically|none (past the 0..1 tile; not tri-planar), symmetry?: bool (copies of a 3D projection; UV projections have none), symmetryType?: mirror|radial, symmetryAxis?: 0|1|2 or x|y|z (the mirror plane's normal or the turning axis), flipCopy?: [u, v] (turn the copies' images over), axisPosition?: number | [x, y, z] (where the plane or axis passes, -1..1 mesh radii from the mesh's centre), symmetryCount?: 2..64 (radial copies, the original included), angleSpan?: 1..360 degrees (radial copies spread over it; 360 spaces them evenly)} — what is not given keeps its value",
+            "{layer? | effect?: content or mask fill effect id, projection?: uvTile (Fill (Match per UV Tile))|uv|triplanar|planar|spherical|cylindrical|warp (default: the current one; a new warp's frame sits around the mesh, seen from the front), tiling?: number | [u, v] (UV transformations except on uvTile; uv: same as scale), rotation?: degrees (UV transformations), uvOffset?: [u, v] (UV transformations of a 3D projection), scale?: number | [u, v] (uv: the tiling; 3D projections but warp: one number), uvPivot?: [u, v] (UV editing pivot in source coordinates; [0.5, 0.5] resets it), mirrorU?: bool, mirrorV?: bool (UV only, reflect the image about the pivot; an explicit offset overrides that axis's compensation), offset?: [u, v] (uv) | [x, y, z] (3D projections but warp; a warp is placed by its frame with layer.decal.set, and refuses either), projectorRotation?: [x, y, z] degrees, projectorScale?: number | [x, y, z] (3D projection settings; a negative axis mirrors it), shapeCrop?: cropped|extendsOutside (3D projections), backfaceCulling?: bool, backfaceAngle?: degrees, backfaceHardness?: 0..1 (planar, cylindrical), depthCulling?: bool, depthCullingHardness?: 0..1 (planar, warp; surfaces hidden from the projector behind others get none of it; new planar and warp projections start with it on at 0.75), sharpness?: 1..64 (triplanar), warpCorners?: [[x, y] × 4] (warp: top left, top right, bottom right, bottom left, across and up in frame sizes from its centre; unpulled = ±0.5), projectionDepth?: lengths of the frame's longer side it reaches in front of and behind it when cropped (warp), angle?: 1..360 degrees one repeat spans (cylindrical), axis?: 0|1|2 (planar, cylindrical), filtering?: bilinearHq|bilinearSharp|nearest (how images are read), wrap?: repeat|repeatHorizontally|repeatVertically|none (past the 0..1 tile; not tri-planar), symmetry?: bool (copies of a 3D projection; UV projections have none), symmetryType?: mirror|radial, symmetryAxis?: 0|1|2 or x|y|z (the mirror plane's normal or the turning axis), flipCopy?: [u, v] (turn the copies' images over), axisPosition?: number | [x, y, z] (where the plane or axis passes, -1..1 mesh radii from the mesh's centre), symmetryCount?: 2..64 (radial copies, the original included), angleSpan?: 1..360 degrees (radial copies spread over it; 360 spaces them evenly)} — what is not given keeps its value",
             has_layer,
             fill_projection
         ),
@@ -1024,6 +1024,9 @@ pub(crate) fn projection_from(p: &Value, cmd: &str, current: Option<&Projection>
         (Some(named), _) => named,
         (None, current) => current.cloned().unwrap_or_default(),
     };
+    if !matches!(projection, Projection::Uv { .. }) && ["uvPivot", "mirrorU", "mirrorV"].iter().any(|key| p.get(*key).is_some()) {
+        return Err(bad(cmd, "UV pivot and mirroring require a UV projection"));
+    }
     let scale = floats::<2>(p, "scale", MIN_SCALE, MAX_PLACEMENT);
     let tiling = floats::<2>(p, "tiling", MIN_SCALE, MAX_PLACEMENT);
     let rotation = f32p(p, "rotation").map(|degrees| degrees.rem_euclid(FULL_TURN_DEGREES));
@@ -1053,11 +1056,36 @@ pub(crate) fn projection_from(p: &Value, cmd: &str, current: Option<&Projection>
         projector.depth.hardness = f32p(p, "depthCullingHardness").map_or(projector.depth.hardness, |hardness| hardness.clamp(0.0, 1.0));
     };
     match &mut projection {
-        Projection::Uv { scale: uv_scale, rotation: uv_rotation, offset } => {
-            // A UV projection's scale is its tiling
-            *uv_scale = tiling.or(scale).unwrap_or(*uv_scale);
+        Projection::Uv { scale: uv_scale, rotation: uv_rotation, offset, pivot } => {
+            if let Some(tiling) = tiling.or(scale) {
+                *uv_scale = std::array::from_fn(|axis| tiling[axis].copysign(uv_scale[axis]));
+            }
             *uv_rotation = rotation.unwrap_or(*uv_rotation);
-            *offset = floats(p, "offset", -MAX_PLACEMENT, MAX_PLACEMENT).unwrap_or(*offset);
+            if let Some(value) = p.get("uvPivot") {
+                *pivot = value
+                    .is_array()
+                    .then(|| floats(p, "uvPivot", -MAX_PLACEMENT, MAX_PLACEMENT))
+                    .flatten()
+                    .ok_or_else(|| bad(cmd, "expected two finite UV pivot coordinates"))?;
+            }
+
+            let given_offset = floats(p, "offset", -MAX_PLACEMENT, MAX_PLACEMENT);
+            for (axis, key) in ["mirrorU", "mirrorV"].into_iter().enumerate() {
+                let Some(value) = p.get(key) else { continue };
+                let mirror = value.as_bool().ok_or_else(|| bad(cmd, format!("`{key}` must be a boolean")))?;
+                if mirror == uv_scale[axis].is_sign_negative() {
+                    continue;
+                }
+                uv_scale[axis] = -uv_scale[axis];
+                if given_offset.is_none() {
+                    let reflected = 2.0 * pivot[axis] - offset[axis];
+                    if !(-MAX_PLACEMENT..=MAX_PLACEMENT).contains(&reflected) {
+                        return Err(bad(cmd, "UV mirror would move the offset outside its range"));
+                    }
+                    offset[axis] = reflected;
+                }
+            }
+            *offset = given_offset.unwrap_or(*offset);
         }
         Projection::UvTile => {}
         Projection::Triplanar { scale: projection_scale, sharpness, offset, uv, projector } => {

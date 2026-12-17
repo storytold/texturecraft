@@ -3235,7 +3235,7 @@ pub(crate) mod tests {
         execute(&mut session, "layer.add.fill", &json!({})).unwrap();
         let upper = session.selected_layer().unwrap();
         let LayerKind::Fill(fill) = &mut session.doc.project.layer_mut(upper).unwrap().kind else { panic!("expected a fill layer") };
-        fill.projection = Projection::Uv { scale: [32_768.0; 2], rotation: 0.0, offset: [0.0; 2] };
+        fill.projection = Projection::uv([32_768.0; 2], 0.0, [0.0; 2]);
         fill.sources.insert(
             Channel::BaseColor,
             Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: [0.0; 3], high: [1.0; 3], ramp: Vec::new() },
@@ -4978,7 +4978,7 @@ pub(crate) mod tests {
         let blue = [0.0, 0.0, 1.0];
 
         // The shader's coordinate guard leaves this high-frequency fill on the CPU
-        fill.projection = Projection::Uv { scale: [32_768.0; 2], rotation: 0.0, offset: [0.0; 2] };
+        fill.projection = Projection::uv([32_768.0; 2], 0.0, [0.0; 2]);
         fill.sources
             .insert(Channel::BaseColor, Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: blue, high: blue, ramp: Vec::new() });
         execute(&mut s, "layer.add.paint", &json!({})).unwrap();

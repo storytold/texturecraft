@@ -362,7 +362,7 @@ mod tests {
         let anchored = Source::Anchor { anchor: anchor_id, channel: Channel::Height, ramp: Vec::new() };
         mask.effects.push(effect(EffectKind::Fill { source: anchored, projection: Projection::default(), sampling: Sampling::SAVED_BEFORE }));
         let image = Source::Image { name: "Pattern".into(), normal_format: NormalFormat::default() };
-        let projection = Projection::Uv { scale: [2.0, 1.0], rotation: 15.0, offset: [0.1, 0.0] };
+        let projection = Projection::uv([2.0, 1.0], 15.0, [0.1, 0.0]);
         let mut placed = effect(EffectKind::Fill { source: image, projection, sampling: Sampling::SAVED_BEFORE });
         placed.blend = BlendMode::Multiply;
         mask.effects.push(placed);
@@ -773,7 +773,7 @@ mod tests {
         let channels = [Channel::BaseColor, Channel::Roughness];
         let images = pattern_images();
         let image = || Source::Image { name: "Pattern".into(), normal_format: NormalFormat::default() };
-        let own = Projection::Uv { scale: [2.0, 1.0], rotation: 15.0, offset: [0.1, 0.0] };
+        let own = Projection::uv([2.0, 1.0], 15.0, [0.1, 0.0]);
         let folder = |project: &mut Project, offset: ContentsOffset, parent: Option<LayerId>| {
             let id = project.alloc_id();
             let mut group = Layer::new(id, "Folder", LayerKind::folder(), &channels);
@@ -870,14 +870,14 @@ mod tests {
             set.channels.retain(|&(channel, _)| channel == Channel::Roughness);
         }
         project.texture_sets.push(set);
-        let below_projection = Projection::Uv { scale: [1.0, 2.0], rotation: -20.0, offset: [0.0, 0.2] };
+        let below_projection = Projection::uv([1.0, 2.0], -20.0, [0.0, 0.2]);
         let below_fill = Fill { sources: BTreeMap::from([(Channel::Roughness, image())]), projection: below_projection, ..Default::default() };
         let below = Layer::new(project.alloc_id(), "Below", LayerKind::Fill(below_fill), &channels);
         assert!(project.insert_layer(0, below, None, false).is_ok());
         let outer = folder(&mut project, ContentsOffset::new(2.0, 30.0), None);
         let inner = folder(&mut project, ContentsOffset::new(1.5, -10.0), Some(outer));
         let owner = project.alloc_id();
-        let own = Projection::Uv { scale: [2.0, 1.0], rotation: 15.0, offset: [0.1, 0.0] };
+        let own = Projection::uv([2.0, 1.0], 15.0, [0.1, 0.0]);
         // Threshold a projected mask for the DX12 software witness. This gives it a
         // single-pass comparison with folder placement in both GPU outputs.
         let (mask_fill, sides) = if software_witness {

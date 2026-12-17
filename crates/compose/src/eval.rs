@@ -8733,11 +8733,11 @@ soft {soft:?}"
             f.project.insert_layer(0, layer, Some(inner), true).unwrap();
             run(&f, None)
         };
-        let own = Projection::Uv { scale: [2.0, 1.0], rotation: 15.0, offset: [0.1, 0.0] };
+        let own = Projection::uv([2.0, 1.0], 15.0, [0.1, 0.0]);
         let (outer, inner) = (ContentsOffset::new(2.0, 30.0), ContentsOffset::new(1.5, -10.0));
         let none = ContentsOffset::NONE;
         let offset = build(outer, inner, own.clone());
-        let written = build(none, none, Projection::Uv { scale: [6.0, 3.0], rotation: 35.0, offset: [0.1, 0.0] });
+        let written = build(none, none, Projection::uv([6.0, 3.0], 35.0, [0.1, 0.0]));
         assert_eq!(offset, written, "the folders' offset renders as if it were written into the fills");
         assert_ne!(offset, build(none, none, own), "without the offset every fill keeps its own");
     }
@@ -9096,7 +9096,7 @@ soft {soft:?}"
     fn high_tiling_still_minifies_a_continuous_uv_surface() {
         let mut fixture = fixture();
         const IMAGE_SIDE: u32 = 256;
-        let projection = Projection::Uv { scale: [32.0; 2], rotation: 90.0, offset: [0.5 / IMAGE_SIDE as f32, 0.0] };
+        let projection = Projection::uv([32.0; 2], 90.0, [0.5 / IMAGE_SIDE as f32, 0.0]);
         let mut fill = Fill { projection, ..Fill::default() };
         fill.sampling.filtering = Filtering::BilinearHq;
         fill.sources.insert(Channel::BaseColor, Source::image("stripes"));

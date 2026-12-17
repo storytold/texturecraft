@@ -5,6 +5,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::geom::primitives;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -68,6 +70,18 @@ fn press(harness: &mut Harness<'_, TextureCraftApp>, key: Key) {
     harness.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     harness.event(Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    harness.run_steps(2);
+}
+
+fn double_click(harness: &mut Harness<'_, TextureCraftApp>, at: Pos2) {
+    harness.hover_at(at);
+    harness.run_steps(2);
+    // Both clicks in one frame, inside egui's double-click time.
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        }
+    }
     harness.run_steps(2);
 }
 
@@ -266,18 +280,38 @@ fn double_click_still_resets_the_view_and_the_rotation() {
         (ui.uv_zoom, ui.uv_pan, ui.uv_rotation) = (3.0, [0.2, 0.1], 0.8);
     }
     harness.run_steps(2);
-    let at = start(view);
-    harness.hover_at(at);
-    harness.run_steps(2);
-
-    // Both clicks in one frame, inside egui's double-click time
-    for _ in 0..2 {
-        harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-        harness.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    }
-    harness.run_steps(2);
+    double_click(&mut harness, start(view));
     let ui = &harness.state().ui;
     assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (1.0, [0.0, 0.0], 0.0));
+}
+
+#[test]
+fn the_properties_toggle_reserves_handle_clicks_only_while_uv_handles_show() {
+    let (mut harness, _) = app();
+    harness.state_mut().run("layer.add.fill", json!({"name": "UV fill"})).unwrap();
+    harness
+        .state_mut()
+        .run("layer.fill.projection", json!({"projection": "uv", "rotation": 0, "tiling": [1.0, 1.0], "offset": [0.0, 0.0], "uvPivot": [0.5, 0.5]}))
+        .unwrap();
+    harness.state_mut().ui.uv_zoom = 0.8;
+    harness.state_mut().ui.uv_rotation = 0.6;
+    harness.run_steps(3);
+
+    harness.get_by_label("Show UV handles").click();
+    harness.run_steps(3);
+    let pivot = harness.ctx.read_response(texturecraft_ui_egui::viewport::view_2d_id()).unwrap().rect.center();
+    let steps = harness.state().session.history_labels().len();
+    double_click(&mut harness, pivot);
+    assert_eq!(harness.state().ui.uv_zoom, 0.8);
+    assert_eq!(harness.state().ui.uv_rotation, 0.6);
+    assert_eq!(harness.state().session.history_labels().len(), steps, "a click on the pivot does not edit the fill");
+
+    harness.get_by_label("Show UV handles").click();
+    harness.run_steps(3);
+    double_click(&mut harness, pivot);
+    assert_eq!(harness.state().ui.uv_zoom, 1.0);
+    assert_eq!(harness.state().ui.uv_rotation, 0.0);
+    assert_eq!(harness.state().session.history_labels().len(), steps);
 }
 
 #[test]

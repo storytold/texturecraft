@@ -262,7 +262,7 @@ fn grunge_record(generator: &Generator, inputs: &mut ProceduralInputs) -> Option
     let projection = if wear.triplanar {
         Projection::Triplanar { scale: 1.0, sharpness, offset: [0.0; 3], uv: Default::default(), projector: Default::default() }
     } else {
-        Projection::Uv { scale: [1.0, 1.0], rotation: pattern.rotation, offset: [0.0, 0.0] }
+        Projection::uv([1.0, 1.0], pattern.rotation, [0.0, 0.0])
     };
     let source = |kind: ProceduralKind, repeats_per_scale: f32, inputs: &mut ProceduralInputs| -> Option<u32> {
         let pattern = Procedural { scale: repeats_per_scale * wear.grunge_scale, seed: generator.seed, ..Procedural::new(kind) };

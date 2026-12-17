@@ -253,7 +253,14 @@ impl Layer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Projection {
     /// Texture coordinates of the mesh.
-    Uv { scale: [f32; 2], rotation: f32, offset: [f32; 2] },
+    Uv {
+        scale: [f32; 2],
+        rotation: f32,
+        offset: [f32; 2],
+        /// The editing pivot in source UV space. Moving it does not change where the fill samples.
+        #[serde(default = "Projection::default_uv_pivot", skip_serializing_if = "Projection::uv_pivot_is_default")]
+        pivot: [f32; 2],
+    },
     /// The source stretched once over each UV tile (0..1 in every tile)
     UvTile,
     /// World-space box projection blended by the normal.
@@ -364,11 +371,27 @@ fn is_zero_offset(offset: &[f32; 3]) -> bool {
 
 impl Default for Projection {
     fn default() -> Self {
-        Projection::Uv { scale: [1.0, 1.0], rotation: 0.0, offset: [0.0, 0.0] }
+        Self::uv([1.0; 2], 0.0, [0.0; 2])
     }
 }
 
 impl Projection {
+    /// The centre of a UV fill's source frame.
+    pub const DEFAULT_UV_PIVOT: [f32; 2] = [0.5; 2];
+
+    /// A UV projection with the pivot at the centre of its source frame.
+    pub fn uv(scale: [f32; 2], rotation: f32, offset: [f32; 2]) -> Self {
+        Self::Uv { scale, rotation, offset, pivot: Self::DEFAULT_UV_PIVOT }
+    }
+
+    fn default_uv_pivot() -> [f32; 2] {
+        Self::DEFAULT_UV_PIVOT
+    }
+
+    fn uv_pivot_is_default(pivot: &[f32; 2]) -> bool {
+        *pivot == Self::DEFAULT_UV_PIVOT
+    }
+
     /// A warp's corners before any is pulled: the frame's own
     pub const FRAME_CORNERS: [[f32; 2]; 4] = [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]];
 

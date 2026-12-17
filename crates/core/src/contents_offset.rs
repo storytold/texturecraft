@@ -84,9 +84,9 @@ mod tests {
     #[test]
     fn an_offset_multiplies_the_tiling_and_adds_to_the_angle_of_every_projection() {
         let offset = ContentsOffset::new(1.5, 30.0);
-        let uv = offset.apply(&Projection::Uv { scale: [2.0, 4.0], rotation: 10.0, offset: [0.25, 0.0] });
+        let uv = offset.apply(&Projection::uv([2.0, 4.0], 10.0, [0.25, 0.0]));
 
-        assert_eq!(uv, Projection::Uv { scale: [3.0, 6.0], rotation: 40.0, offset: [0.25, 0.0] });
+        assert_eq!(uv, Projection::uv([3.0, 6.0], 40.0, [0.25, 0.0]));
 
         let spherical = Projection::Spherical {
             scale: 1.0,
@@ -119,8 +119,8 @@ mod tests {
         assert_eq!(deep.scale, ContentsOffset::SCALE_RANGE.1);
 
         let loaded: ContentsOffset = serde_json::from_str(r#"{"scale":0,"rotation":0}"#).unwrap();
-        let tiled = loaded.apply(&Projection::Uv { scale: [2.0, 2.0], rotation: 0.0, offset: [0.0; 2] });
+        let tiled = loaded.apply(&Projection::uv([2.0, 2.0], 0.0, [0.0; 2]));
 
-        assert_eq!(tiled, Projection::Uv { scale: [0.02, 0.02], rotation: 0.0, offset: [0.0; 2] }, "a loaded Scale of 0 is kept at the smallest");
+        assert_eq!(tiled, Projection::uv([0.02, 0.02], 0.0, [0.0; 2]), "a loaded Scale of 0 is kept at the smallest");
     }
 }

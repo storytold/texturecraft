@@ -82,7 +82,7 @@ impl Session {
         let mut warnings = material.warnings.clone();
         let ts = self.ts();
         let available = self.doc.project.texture_set(ts).map(|t| t.channel_list()).unwrap_or_default();
-        let mut fill = Fill { projection: Projection::Uv { scale: material.uv_tiling, rotation: 0.0, offset: [0.0, 0.0] }, ..Fill::default() };
+        let mut fill = Fill { projection: Projection::uv(material.uv_tiling, 0.0, [0.0, 0.0]), ..Fill::default() };
 
         // A UV-tiled set reads each tile from its own file of a `<UDIM>` image
         let uv_tiles = self.doc.project.texture_set(ts).map(|set| set.uv_tiles.clone()).unwrap_or_default();

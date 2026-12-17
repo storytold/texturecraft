@@ -168,7 +168,7 @@ pub(super) fn image_use(sampling: Sampling, channel: ChannelKind) -> ImageUse {
 /// The projection words of an image source operation for the built-in paths.
 pub(super) fn place_image(projection: &Projection, _sampling: Sampling, op: &mut Operation, _inputs: &mut ProceduralInputs) -> Option<()> {
     match projection {
-        Projection::Uv { scale, rotation, offset } => {
+        Projection::Uv { scale, rotation, offset, .. } => {
             let (sin, cos) = rotation.to_radians().sin_cos();
             op.projection = [cos, sin, scale[0], scale[1]];
             op.uv[..2].copy_from_slice(offset);
@@ -206,7 +206,7 @@ pub(super) fn place_image(projection: &Projection, _sampling: Sampling, op: &mut
 /// None for coordinates beyond the guarded f32 range.
 pub(super) fn place_procedural(projection: &Projection, _sampling: Sampling, op: &mut Operation, _inputs: &mut ProceduralInputs) -> Option<()> {
     match projection {
-        Projection::Uv { scale, rotation, offset } => {
+        Projection::Uv { scale, rotation, offset, .. } => {
             let (sin, cos) = rotation.to_radians().sin_cos();
             op.projection = [cos, sin, scale[0], scale[1]];
             op.uv[..2].copy_from_slice(offset);
@@ -407,7 +407,7 @@ fn side_table(projection: &Projection, sampling: Sampling, flags: &mut u32) -> O
     }
 
     match projection {
-        Projection::Uv { scale, rotation, offset } => {
+        Projection::Uv { scale, rotation, offset, .. } => {
             words[SLOT_KIND] = KIND_UV;
             let (sin, cos) = rotation.to_radians().sin_cos();
             put(&mut words, SLOT_SCALE, scale)?;
@@ -849,7 +849,7 @@ mod tests {
         let cylindrical =
             Projection::Cylindrical { scale: 0.9, axis: 0, uv: UvTransform::default(), offset: [0.0; 3], projector: Projector::default(), angle: 360.0 };
         let cases = [
-            ("UV", plane(), Projection::Uv { scale: [1.3, 0.85], rotation: 21.0, offset: [0.17, -0.31] }),
+            ("UV", plane(), Projection::uv([1.3, 0.85], 21.0, [0.17, -0.31])),
             ("UV tile", plane(), Projection::UvTile),
             ("tri-planar", sphere(), triplanar),
             ("planar", sphere(), planar(Projector::default())),
@@ -919,7 +919,7 @@ mod tests {
     #[test]
     fn uv_wrap_matches_the_cpu() {
         let mut gpu = headless();
-        let uv = Projection::Uv { scale: [1.31, 0.83], rotation: 9.0, offset: [0.17, -0.12] };
+        let uv = Projection::uv([1.31, 0.83], 9.0, [0.17, -0.12]);
         let triplanar =
             Projection::Triplanar { scale: 0.9, sharpness: 2.0, offset: [0.4, -0.2, 0.3], uv: UvTransform::default(), projector: Projector::default() };
         let spherical = Projection::Spherical { scale: 1.7, uv: UvTransform::default(), offset: [0.0; 3], projector: Projector::default() };
@@ -1143,25 +1143,13 @@ mod tests {
         let uv = UvTransform::default();
         let mirror = FillSymmetry { on: true, ..FillSymmetry::OFF };
         let cases = [
-            ("UV shrunk", plane(), Projection::Uv { scale: [3.3, 2.1], rotation: 17.0, offset: [0.1, -0.2] }, hq, 0),
-            ("UV between levels", plane(), Projection::Uv { scale: [1.45, 1.45], rotation: 0.0, offset: [0.0; 2] }, hq, 0),
-            ("UV enlarged", plane(), Projection::Uv { scale: [0.3, 0.4], rotation: -40.0, offset: [0.3, 0.2] }, hq, 0),
+            ("UV shrunk", plane(), Projection::uv([3.3, 2.1], 17.0, [0.1, -0.2]), hq, 0),
+            ("UV between levels", plane(), Projection::uv([1.45, 1.45], 0.0, [0.0; 2]), hq, 0),
+            ("UV enlarged", plane(), Projection::uv([0.3, 0.4], -40.0, [0.3, 0.2]), hq, 0),
             ("UV tile", plane(), Projection::UvTile, hq, 0),
-            ("UV wrap none", plane(), Projection::Uv { scale: [2.6, 1.2], rotation: 5.0, offset: [0.2, 0.1] }, Sampling { wrap: UvWrap::None, ..hq }, FLIPS),
-            (
-                "UV repeating across",
-                plane(),
-                Projection::Uv { scale: [2.2, 1.7], rotation: -8.0, offset: [0.1, 0.3] },
-                Sampling { wrap: UvWrap::RepeatHorizontally, ..hq },
-                FLIPS,
-            ),
-            (
-                "UV repeating down",
-                plane(),
-                Projection::Uv { scale: [1.9, 2.4], rotation: 12.0, offset: [0.25, 0.05] },
-                Sampling { wrap: UvWrap::RepeatVertically, ..hq },
-                FLIPS,
-            ),
+            ("UV wrap none", plane(), Projection::uv([2.6, 1.2], 5.0, [0.2, 0.1]), Sampling { wrap: UvWrap::None, ..hq }, FLIPS),
+            ("UV repeating across", plane(), Projection::uv([2.2, 1.7], -8.0, [0.1, 0.3]), Sampling { wrap: UvWrap::RepeatHorizontally, ..hq }, FLIPS),
+            ("UV repeating down", plane(), Projection::uv([1.9, 2.4], 12.0, [0.25, 0.05]), Sampling { wrap: UvWrap::RepeatVertically, ..hq }, FLIPS),
             (
                 "tri-planar",
                 sphere(),

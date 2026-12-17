@@ -538,7 +538,7 @@ pub fn procedural_in(pattern: &Procedural, projection: &Projection, coords: &Coo
     let flat = |point: Vec2| plane_value(pattern, point.extend(0.0), context);
     let value = match projection {
         Projection::UvTile => flat((coords.uv - coords.uv.floor()) * pattern_scale),
-        Projection::Uv { scale, rotation, offset } => flat(place(coords.uv, Vec2::from(*scale), *rotation, Vec2::from(*offset)) * pattern_scale),
+        Projection::Uv { scale, rotation, offset, .. } => flat(place(coords.uv, Vec2::from(*scale), *rotation, Vec2::from(*offset)) * pattern_scale),
         Projection::Triplanar { scale, sharpness, offset, uv, projector } => {
             let coords = &projector_local(projector, coords);
             let point = coords.pos * *scale * pattern_scale + Vec3::from(*offset);
@@ -620,7 +620,7 @@ pub fn image_samples(projection: &Projection, coords: &Coords) -> [(Vec2, f32); 
     let one = |uv: Vec2| [(uv, 1.0), (Vec2::ZERO, 0.0), (Vec2::ZERO, 0.0)];
     match projection {
         Projection::UvTile => one(coords.uv - coords.uv.floor()),
-        Projection::Uv { scale, rotation, offset } => one(place(coords.uv, Vec2::from(*scale), *rotation, Vec2::from(*offset))),
+        Projection::Uv { scale, rotation, offset, .. } => one(place(coords.uv, Vec2::from(*scale), *rotation, Vec2::from(*offset))),
         Projection::Triplanar { scale, sharpness, offset, uv, projector } => {
             let coords = &projector_local(projector, coords);
             let point = coords.pos * *scale + Vec3::from(*offset);

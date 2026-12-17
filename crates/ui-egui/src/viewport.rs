@@ -23,6 +23,7 @@ use crate::projection_gizmo::ShownGizmo;
 use crate::state::ViewLayout;
 use crate::theme::Tokens;
 use crate::toolbar::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
+use crate::uv_fill_gizmo::UvFillGizmo;
 
 mod closed_viewport_callback;
 mod material_priority;
@@ -113,6 +114,7 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     // No project open: empty views with only their view-mode picker
     if !app.session.project_open {
+        end_uv_fill_drag(ui.ctx());
         if app.render.is_active() {
             crate::render_mode::stop(app);
         }
@@ -156,6 +158,9 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     // Skew painting needs the 2D view alongside the 3D Bake preview
     let layout = if mode == crate::state::Mode::Painting || bake_painting { app.ui.layout } else { ViewLayout::Only3D };
+    if layout == ViewLayout::Only3D {
+        end_uv_fill_drag(ui.ctx());
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(gpu) = app.gpu.as_mut() {
         gpu.view_layout = layout;
@@ -1173,7 +1178,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && touch.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
     let gizmo = ShownGizmo::of(app, rect);
-    let began_on_handle = handle_press(ui.ctx(), |at| gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(rect, at)));
+    let began_on_handle = handle_press(ui.ctx(), egui::Id::unique(HANDLE_PRESS_ID), |at| gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(rect, at)));
     let frame_drag = gizmo_free && began_on_handle && ShownGizmo::input(app, ui, &response, rect, gizmo.as_ref());
 
     // End the gizmo drag when navigation takes over because the camera may have moved
@@ -2141,8 +2146,7 @@ fn scale_brush_by_wheel(app: &mut TextureCraftApp, scroll: f32) {
 }
 
 /// Whether the press under way, or released this frame, began on a projection handle (`on_handle`); with no press, whether the pointer is on one
-fn handle_press(ctx: &egui::Context, on_handle: impl Fn(Pos2) -> bool) -> bool {
-    let id = egui::Id::unique(HANDLE_PRESS_ID);
+fn handle_press(ctx: &egui::Context, id: egui::Id, on_handle: impl Fn(Pos2) -> bool) -> bool {
     let (pressed_at, down, released, hover) = ctx.input(|input| {
         let pressed_at = input.events.iter().rev().find_map(|event| match event {
             egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some(*pos),
@@ -2164,8 +2168,14 @@ fn handle_press(ctx: &egui::Context, on_handle: impl Fn(Pos2) -> bool) -> bool {
     kept.unwrap_or_else(|| !down && !released && hover.is_some_and(on_handle))
 }
 
-/// Where [`handle_press`] keeps whether the press began on a handle
+/// Keep the scene and UV press origins separate when both views are drawn.
 const HANDLE_PRESS_ID: &str = "projection_handle_press";
+const UV_HANDLE_PRESS_ID: &str = "uv_fill_gizmo_handle_press";
+
+fn end_uv_fill_drag(ctx: &egui::Context) {
+    crate::projection_gizmo::let_go::<UvFillGizmo>(ctx);
+    ctx.data_mut(|data| data.remove::<bool>(egui::Id::unique(UV_HANDLE_PRESS_ID)));
+}
 
 /// Ctrl (Cmd on macOS) + drag changes the brush instead of painting: true while it applies (see `adjust_brush`)
 fn brush_drag(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response) -> bool {
@@ -2560,11 +2570,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     }
 
-    // Painting in UV space; the Projection tool only paints in the 3D view, with or without a stencil
-    let projection_hint = projection_hint_shown(app);
-    let painting = tool_acts(app)
-        && !projection_hint
-        && app.properties_popup.is_none()
+    let view_input = app.properties_popup.is_none()
         && !crate::layer_pick_list::blocks_view_input(app)
         && !crate::rail_popup::blocks_paint_input(app, ui.ctx())
         && !crate::color_picker::blocks_view_press(ui.ctx())
@@ -2575,6 +2581,23 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !app.picking_symmetry_plane
         && app.picking_color.is_none()
         && !DecalDrop::blocks_input(ui.ctx());
+
+    let gizmo = UvFillGizmo::of(app, ui, view_map, false);
+    // A selected fill can be transformed even when the active paint tool cannot paint it.
+    // A gesture already painting keeps its release, even if the pointer crosses a handle.
+    let gizmo_input = view_input && !app.session.stroke_active() && gizmo.is_some() && ui.input(|input| input.multi_touch().is_none());
+    let began_on_uv_handle =
+        handle_press(ui.ctx(), egui::Id::unique(UV_HANDLE_PRESS_ID), |at| gizmo_input && gizmo.as_ref().is_some_and(|gizmo| gizmo.on_handle(at)));
+    let moving_fill = if gizmo_input && began_on_uv_handle {
+        UvFillGizmo::input(app, ui, &response, rect, gizmo.as_ref())
+    } else {
+        crate::projection_gizmo::let_go::<UvFillGizmo>(ui.ctx());
+        false
+    };
+    let gizmo_owns_gesture = began_on_uv_handle || moving_fill;
+    // The Projection tool only paints in the 3D view, with or without a stencil.
+    let projection_hint = projection_hint_shown(app);
+    let painting = tool_acts(app) && !projection_hint && view_input && !gizmo_owns_gesture;
     let mut fill_box = None;
     if painting && path_tool {
         path_input(app, ui, &response, (rect, true), |_, pointer| Some(to_uv(pointer).extend(0.0)), show);
@@ -2589,7 +2612,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if painting {
         paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
     }
-    if response.double_clicked() && !(painting && path_tool) {
+    if response.double_clicked() && !gizmo_owns_gesture && !(painting && path_tool) {
         app.ui.uv_zoom = 1.0;
         app.ui.uv_pan = [0.0, 0.0];
         app.ui.uv_rotation = 0.0;
@@ -2647,6 +2670,9 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     if tool_acts(app) && path_tool {
         path_overlay(app, ui, rect, &response, true, show);
     }
+    if let Some(gizmo) = &gizmo {
+        gizmo.overlay(ui);
+    }
 
     // Clone source: where the tool reads, as in the 3D view
     if tool_acts(app)
@@ -2677,7 +2703,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // Match the 3D view's stamp size and hardness
-    let show_brush_cursor = tool_acts(app) && !navigating_left && !clone_held && app.picking_color.is_none();
+    let show_brush_cursor = tool_acts(app) && !navigating_left && !clone_held && app.picking_color.is_none() && !gizmo_owns_gesture;
     let pointer_in_view = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| rect.contains(p));
     if show_brush_cursor
         && !path_tool
