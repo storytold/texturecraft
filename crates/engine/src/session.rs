@@ -1471,16 +1471,7 @@ impl Session {
 
         // History can remove an effect or move it away from the selected occurrence.
         if let StackTarget::Effect(effect_id) = self.target
-            && !self.selected_layer().is_some_and(|layer| {
-                let project = &self.doc.project;
-                let content = project.content_layer(layer).is_some_and(|owner| owner.content_effects.iter().any(|effect| effect.id == effect_id));
-                let mask = project
-                    .layers
-                    .get(&project.mask_owner(layer))
-                    .and_then(|owner| owner.mask.as_ref())
-                    .is_some_and(|mask| mask.effects.iter().any(|effect| effect.id == effect_id));
-                content || mask
-            })
+            && !self.selected_layer().is_some_and(|layer| crate::layer_cmds::selectable_effect(&self.doc.project, layer, effect_id))
         {
             let previous_project = &other.project;
             let content = previous_project
