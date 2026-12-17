@@ -14,3 +14,24 @@ pub(super) fn with_child<T>(root: &Dir, relative: &Path, operation: impl FnOnce(
     let path = winx::file::get_file_path(&handle)?;
     operation(&path.join(name))
 }
+
+pub(super) fn with_ambient_child<T>(path: &Path, operation: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    let absolute = std::path::absolute(path)?;
+    let name = absolute.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "expected an export filename"))?;
+    let parent = absolute.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "expected an export parent directory"))?;
+    let root = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
+    with_child(&root, Path::new(name), operation)
+}
+
+pub(super) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if from.as_os_str().encode_wide().chain(to.as_os_str().encode_wide()).any(|unit| unit == 0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "export path contains a NUL character"));
+    }
+
+    let mut staged = tempfile::TempPath::try_from_path(from)?;
+    // The batch owns stage cleanup on refusal
+    staged.disable_cleanup(true);
+    staged.persist_noclobber(to).map_err(|error| error.error)
+}

@@ -62,6 +62,35 @@ impl StagedExport {
         Ok(())
     }
 
+    /// Publish without replacing existing destinations. Earlier outputs remain published on
+    /// failure and are listed in the error. Only uncommitted staging files are cleaned up.
+    pub fn publish_new(mut self) -> Result<Vec<PathBuf>> {
+        for (_, target, _) in &self.staged {
+            create_export_folders(&self.root, target)?;
+        }
+        let root = BatchRoot::Dir(&self.root);
+        let _guard = BATCH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut published = Vec::with_capacity(self.staged.len());
+        let mut failure = None;
+        for (temporary, target, _) in &self.staged {
+            if let Err(error) = root.publish(temporary, target, false) {
+                failure = Some((self.dir.join(target), error));
+                break;
+            }
+            published.push(self.dir.join(target));
+        }
+        // The provider owns cleanup of the committed temporary name, including its
+        // best-effort unlink on the hard-link fallback. Never remove published targets.
+        drop(self.staged.drain(..published.len()));
+        if let Some((target, error)) = failure {
+            let mut message = format!("cannot write {}: {error}", target.display());
+            if !published.is_empty() {
+                message.push_str(&format!(". Already published: {}", published.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")));
+            }
+            return Err(std::io::Error::new(error.kind(), message).into());
+        }
+        Ok(published)
+    }
     /// Move every staged file to its name, creating the folders; returns the paths in staging order
     pub fn publish(mut self) -> Result<Vec<PathBuf>> {
         // An error here drops `self`, which removes the staged files
@@ -86,5 +115,42 @@ impl Drop for StagedExport {
         for (temporary_path, _, _) in &self.staged {
             let _ = root.remove_file(temporary_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod no_replace_tests {
+    use super::{ExportedFile, StagedExport};
+
+    #[test]
+    fn late_collision_preserves_destination_and_reports_prior_publications() {
+        for count in [1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut export = StagedExport::new(dir.path()).unwrap();
+            for i in 0..count {
+                export.stage(&ExportedFile { name: format!("{i}.png"), bytes: vec![1, 2, 3], width: 1, height: 1, warnings: vec![] }).unwrap();
+            }
+            let collision = dir.path().join(format!("{}.png", count - 1));
+            std::fs::write(&collision, b"sentinel").unwrap();
+            let error = export.publish_new().unwrap_err().to_string();
+            assert!(error.contains(&collision.display().to_string()));
+            assert_eq!(std::fs::read(&collision).unwrap(), b"sentinel");
+            if count == 2 {
+                let first = dir.path().join("0.png");
+                assert_eq!(std::fs::read(&first).unwrap(), [1, 2, 3]);
+                assert!(error.contains(&first.display().to_string()));
+            }
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), count);
+        }
+    }
+
+    #[test]
+    fn new_publication_keeps_all_staged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut export = StagedExport::new(dir.path()).unwrap();
+        export.stage(&ExportedFile { name: "mask.png".into(), bytes: vec![1, 2, 3], width: 1, height: 1, warnings: vec![] }).unwrap();
+        assert_eq!(export.publish_new().unwrap(), [dir.path().join("mask.png")]);
+        assert_eq!(std::fs::read(dir.path().join("mask.png")).unwrap(), [1, 2, 3]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

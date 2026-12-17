@@ -1134,8 +1134,8 @@ with an enabled mask, in selected-row order. It returns `{files, skipped}`; skip
 the layer ID, name and reason (`missing mask` or `disabled mask`). Instances use their own mask
 when present and otherwise their source mask. Names use a sanitized layer name and the occurrence
 ID. A tiled set produces one whole-set atlas per layer. Selection and document history remain unchanged.
-The folder is required. Existing destinations are rejected during preflight immediately before
-publication. Staging writes files one at a time and publication renames them individually, with
-rollback on a failed rename. Concurrent readers can see intermediate files, a crash can leave partial
-output, and a concurrent writer can race the collision check. Automation command dispatch refuses
-host paths; use the trusted native command or desktop folder action. The browser cannot write files.
+The folder is required. Staging writes files one at a time. Publication refuses an existing
+destination, including one created after preflight. If publishing a later file fails, the command
+lists any files it already published and leaves them in place. Concurrent readers can see those
+files, and a crash can leave partial output. Automation command dispatch refuses host paths. Use
+the trusted native command or desktop folder action. The browser cannot write files.

@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Export selected masks to folder...",
         [],
         None,
-        "{dir: folder} → {files, skipped}. Writes one evaluated 16-bit grayscale PNG atlas per selected layer with an enabled mask. Existing destinations are refused during preflight",
+        "{dir: folder} → {files, skipped}. Writes one evaluated 16-bit grayscale PNG atlas per selected layer with an enabled mask. Existing destinations are never replaced. A late failure lists files already published",
         has_layer,
         export
     )]
@@ -62,8 +62,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         let file = ExportedFile { name: name.clone(), width: bitmap.width, height: bitmap.height, bytes: bitmap.to_png16()?, warnings: Vec::new() };
         staged.stage(&file).map_err(|error| bad("mask.exportSelected", error.to_string()))?;
     }
-    // StagedExport replaces targets during publication. Check immediately before publishing;
-    // a concurrent writer can still race this check.
+    // Give an early collision error; publication also refuses late arrivals.
     for (_, name) in &jobs {
         let target = Path::new(dir).join(name);
         match std::fs::symlink_metadata(&target) {
@@ -72,7 +71,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
             Err(error) => return Err(bad("mask.exportSelected", format!("cannot inspect {}: {error}", target.display()))),
         }
     }
-    let files = staged.publish().map_err(|error| bad("mask.exportSelected", error.to_string()))?;
+    let files = staged.publish_new().map_err(|error| bad("mask.exportSelected", error.to_string()))?;
     let files: Vec<_> = files.iter().map(|path| path.display().to_string()).collect();
     s.log.info("MapExporter", format!("Exported selected masks to {}", files.join(", ")));
     Ok(json!({"files": files, "skipped": skipped}))
