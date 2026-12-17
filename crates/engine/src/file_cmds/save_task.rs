@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use texturecraft_core::PROJECT_EXT;
-use texturecraft_formats::{ProjectFile, project_file::SaveProgress};
+use texturecraft_formats::{ProjectFile, RamReservation, project_file::SaveProgress};
 use texturecraft_geom::Mesh;
 
 use super::{BakePaintMaps, SaveOutput, ext_of, fe, prepare_archive, save_target::SaveTarget};
@@ -47,8 +47,12 @@ impl Session {
 impl SaveTask {
     /// Complete the atomic write on the worker. Waiting for a previous save to release the
     /// RAM allowance also happens here.
-    pub fn run(mut self, progress: Option<&SaveProgress>) -> Result<SaveOutput> {
-        let mut reservation = texturecraft_formats::RamReservation::for_save().map_err(fe)?;
+    pub fn run(self, progress: Option<&SaveProgress>) -> Result<SaveOutput> {
+        self.run_with_reservation(progress, || RamReservation::for_save().map_err(fe))
+    }
+
+    fn run_with_reservation(mut self, progress: Option<&SaveProgress>, reserve: impl FnOnce() -> Result<RamReservation>) -> Result<SaveOutput> {
+        let mut reservation = reserve()?;
         let path = Path::new(&self.target.path);
 
         // The reservation prevents another save from replacing the file between these lookups
@@ -87,4 +91,46 @@ fn same_file_identity(current: &Path, target: &Path) -> bool {
 #[cfg(not(unix))]
 fn same_file_identity(current: &Path, target: &Path) -> bool {
     same_file::is_same_file(current, target).unwrap_or(false)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_copy_rechecks_the_alias_after_an_earlier_save_creates_the_archive() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("project.tcraft");
+        let subfolder = directory.path().join("other");
+        std::fs::create_dir(&subfolder).unwrap();
+        let alias = subfolder.join("..").join("project");
+
+        let mut session = Session::new_project("Earlier save", texturecraft_geom::primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap();
+        session.path = Some(original.to_str().unwrap().to_owned());
+        let earlier_archive = session.project_file();
+        crate::execute(&mut session, "project.rename", &serde_json::json!({"name": "Later copy"})).unwrap();
+        let copy = session.save_copy_task(alias.to_str().unwrap());
+
+        let mut earlier_save = RamReservation::for_save().unwrap();
+        std::thread::scope(|scope| {
+            let (entering_reservation, entered_reservation) = std::sync::mpsc::channel();
+            let copy_worker = scope.spawn(move || {
+                copy.run_with_reservation(None, || {
+                    entering_reservation.send(()).unwrap();
+                    RamReservation::for_save().map_err(fe)
+                })
+            });
+
+            // The destination does not exist until the earlier writer publishes it
+            entered_reservation.recv().unwrap();
+            let published = earlier_save.save(&original, &earlier_archive);
+            let earlier_bytes = std::fs::read(&original);
+            drop(earlier_save);
+
+            published.unwrap();
+            let error = copy_worker.join().unwrap().err().expect("the copy must reject the archive created by the earlier save");
+            assert!(error.to_string().contains("Choose a different file"), "{error}");
+            assert_eq!(std::fs::read(&original).unwrap(), earlier_bytes.unwrap());
+        });
+    }
 }
