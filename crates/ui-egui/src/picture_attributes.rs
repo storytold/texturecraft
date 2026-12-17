@@ -20,47 +20,94 @@ struct Description {
 impl Description {
     fn read(bytes: &[u8]) -> Self {
         let metadata = craft_metadata::extract(bytes);
-        Self {
+        let mut description = Self {
             author: display_text(metadata.artist.as_deref()),
             caption: display_text(metadata.caption.as_deref()),
-            tags: metadata.keywords.iter().filter_map(|tag| display_text(Some(tag))).take(64).collect(),
+            tags: metadata.keywords.iter().filter_map(|tag| display_text(Some(tag))).take(MAX_TAGS).collect(),
+        };
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            description.png_fallback(bytes);
+        }
+        description
+    }
+
+    /// Read native PNG text through the PNG reader. Finishing skips IDAT data
+    /// without inflating pixels and also finds text following the image.
+    fn png_fallback(&mut self, bytes: &[u8]) {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        decoder.set_limits(png::Limits { bytes: PNG_READ_LIMIT });
+        decoder.set_ignore_iccp_chunk(true);
+        let Ok(mut reader) = decoder.read_info() else { return };
+        let _ = reader.finish();
+        let info = reader.info();
+        for chunk in info.uncompressed_latin1_text.iter().filter(|chunk| Self::is_png_field(&chunk.keyword)).take(PNG_FIELDS_LIMIT) {
+            self.png_text(&chunk.keyword, &chunk.text);
+        }
+        for chunk in info.compressed_latin1_text.iter().filter(|chunk| Self::is_png_field(&chunk.keyword)).take(PNG_FIELDS_LIMIT) {
+            let mut chunk = chunk.clone();
+            if chunk.decompress_text_with_limit(PNG_TEXT_LIMIT).is_ok()
+                && let Ok(text) = chunk.get_text()
+            {
+                self.png_text(&chunk.keyword, &text);
+            }
+        }
+        for chunk in info.utf8_text.iter().filter(|chunk| Self::is_png_field(&chunk.keyword)).take(PNG_FIELDS_LIMIT) {
+            let mut chunk = chunk.clone();
+            if chunk.decompress_text_with_limit(PNG_TEXT_LIMIT).is_ok()
+                && let Ok(text) = chunk.get_text()
+            {
+                self.png_text(&chunk.keyword, &text);
+            }
+        }
+    }
+
+    fn is_png_field(key: &str) -> bool {
+        ["Author", "Description", "Comment", "Keywords"].iter().any(|field| key.eq_ignore_ascii_case(field))
+    }
+
+    fn png_text(&mut self, key: &str, value: &str) {
+        if key.eq_ignore_ascii_case("Author") && self.author.is_none() {
+            self.author = display_text(Some(value));
+        } else if (key.eq_ignore_ascii_case("Description") || key.eq_ignore_ascii_case("Comment")) && self.caption.is_none() {
+            self.caption = display_text(Some(value));
+        } else if key.eq_ignore_ascii_case("Keywords") && self.tags.is_empty() {
+            self.tags = value.split(',').filter_map(|tag| display_text(Some(tag))).take(MAX_TAGS).collect();
         }
     }
 }
 
+// Bound both retained strings and the reader's allocations and inflation.
+const MAX_TAGS: usize = 16;
+const TEXT_CHARS: usize = 512;
+const PNG_READ_LIMIT: usize = 1024 * 1024;
+const PNG_TEXT_LIMIT: usize = 16 * 1024;
+const PNG_FIELDS_LIMIT: usize = 32;
+const CACHE_IMAGES: usize = 128;
+
 /// Bound the text displayed from an untrusted embedded packet.
 fn display_text(text: Option<&str>) -> Option<String> {
-    text.map(str::trim).filter(|text| !text.is_empty()).map(|text| text.chars().take(2048).collect())
+    text.map(str::trim).filter(|text| !text.is_empty()).map(|text| text.chars().take(TEXT_CHARS).collect())
 }
 
-/// Cache a whole source's descriptions, including all its tiles. Weak references
-/// prevent the UI from retaining old document resources after replacement.
+/// Cache individual images by byte identity without retaining encoded resources.
 #[derive(Default)]
 struct PictureCache {
-    entries: VecDeque<(Vec<Option<Weak<Vec<u8>>>>, Arc<Vec<Description>>)>,
+    entries: VecDeque<(Weak<Vec<u8>>, Arc<Description>)>,
 }
 
 impl PictureCache {
-    fn descriptions(&mut self, bytes: &[Option<&Arc<Vec<u8>>>]) -> Arc<Vec<Description>> {
-        let key: Vec<_> = bytes.iter().map(|bytes| bytes.map(Arc::downgrade)).collect();
-        let same = |other: &[Option<Weak<Vec<u8>>>]| {
-            key.len() == other.len()
-                && key.iter().zip(other).all(|(a, b)| match (a, b) {
-                    (Some(a), Some(b)) => Weak::ptr_eq(a, b),
-                    (None, None) => true,
-                    _ => false,
-                })
-        };
-        if let Some(index) = self.entries.iter().position(|(other, _)| same(other)) {
-            if let Some(entry) = self.entries.remove(index) {
-                let result = Arc::clone(&entry.1);
-                self.entries.push_front(entry);
-                return result;
-            }
+    fn description(&mut self, bytes: &Arc<Vec<u8>>) -> Arc<Description> {
+        let key = Arc::downgrade(bytes);
+        if let Some(index) = self.entries.iter().position(|(other, _)| Weak::ptr_eq(&key, other))
+            && let Some(entry) = self.entries.remove(index)
+        {
+            let result = Arc::clone(&entry.1);
+            self.entries.push_front(entry);
+            return result;
         }
-        let result = Arc::new(bytes.iter().map(|bytes| bytes.map_or_else(Description::default, |bytes| Description::read(bytes))).collect());
+        let result = Arc::new(Description::read(bytes));
         self.entries.push_front((key, Arc::clone(&result)));
-        self.entries.truncate(16);
+        self.entries.truncate(CACHE_IMAGES);
         result
     }
 }
@@ -77,8 +124,32 @@ pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source:
         Source::ImageTiles { tiles, .. } => tiles.iter().map(|(tile, name)| (Some(*tile), name.as_str())).collect(),
         _ => return,
     };
-    let bytes: Vec<_> = pictures.iter().map(|(_, name)| app.session.doc.resources.get(*name)).collect();
-    let cache_id = egui::Id::new("texturecraft_picture_attributes_cache");
+    for (tile, name) in &pictures {
+        let label = match tile {
+            Some(tile) => format!("{} {tile}", tr("Tile")),
+            None => tr("Size").to_owned(),
+        };
+        let size = dimensions(app.session.images.get(*name).map(Arc::as_ref));
+        sheet.attribute(&label, &size.map_or_else(|| tr("Unavailable").to_owned(), |(w, h)| format!("{w} \u{00d7} {h}")));
+    }
+
+    // Only the selected tile's metadata is read. This keeps large tiled sources
+    // responsive and lets every tile be inspected without retaining them all.
+    let name = match source {
+        Source::Image { name, .. } => Some(name.as_str()),
+        Source::ImageTiles { tiles, .. } => {
+            let options: Vec<_> = tiles.keys().copied().collect();
+            let Some(first) = options.first() else { return };
+            let id = sheet.ui.make_persistent_id(("picture_metadata_tile", tiles));
+            let selected = sheet.ui.data(|data| data.get_temp::<u32>(id)).filter(|tile| tiles.contains_key(tile)).unwrap_or(*first);
+            let picked = sheet.dropdown(tr("Picture tile"), selected, &options, |tile| tile.to_string(), None).0.unwrap_or(selected);
+            sheet.ui.data_mut(|data| data.insert_temp(id, picked));
+            tiles.get(&picked).map(String::as_str)
+        }
+        _ => None,
+    };
+    let Some(bytes) = name.and_then(|name| app.session.doc.resources.get(name)) else { return };
+    let cache_id = egui::Id::unique("texturecraft_picture_attributes_cache");
     let cache = sheet.ui.ctx().data_mut(|data| {
         if let Some(cache) = data.get_temp::<Arc<Mutex<PictureCache>>>(cache_id) {
             cache
@@ -88,26 +159,15 @@ pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source:
             cache
         }
     });
-    let descriptions = cache
-        .lock()
-        .map(|mut cache| cache.descriptions(&bytes))
-        .unwrap_or_else(|_| Arc::new(bytes.iter().map(|bytes| bytes.map_or_else(Description::default, |bytes| Description::read(bytes))).collect()));
-    for ((tile, name), description) in pictures.iter().zip(descriptions.iter()) {
-        let label = |field: &str| match tile {
-            Some(tile) => format!("{field} ({} {tile})", tr("Tile")),
-            None => field.to_owned(),
-        };
-        let size = dimensions(app.session.images.get(*name).map(Arc::as_ref));
-        sheet.attribute(&label(tr("Size")), &size.map_or_else(|| tr("Unavailable").to_owned(), |(w, h)| format!("{w} × {h}")));
-        if let Some(author) = &description.author {
-            sheet.attribute(&label(tr("Author")), author);
-        }
-        if let Some(caption) = &description.caption {
-            sheet.attribute_text(&label(tr("Description")), caption);
-        }
-        if !description.tags.is_empty() {
-            sheet.attribute(&label(tr("Tags")), &description.tags.join(", "));
-        }
+    let description = cache.lock().map(|mut cache| cache.description(bytes)).unwrap_or_else(|_| Arc::new(Description::read(bytes)));
+    if let Some(author) = &description.author {
+        sheet.attribute(tr("Author"), author);
+    }
+    if let Some(caption) = &description.caption {
+        sheet.attribute_text(tr("Description"), caption);
+    }
+    if !description.tags.is_empty() {
+        sheet.attribute(tr("Tags"), &description.tags.join(", "));
     }
 }
 
@@ -135,17 +195,37 @@ mod tests {
     }
 
     #[test]
+    fn native_png_text_is_used_without_decoding_pixels_again() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.add_text_chunk("Author".into(), "Sample artist".into()).unwrap();
+            encoder.add_ztxt_chunk("Keywords".into(), "study, paint".into()).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[0]).unwrap();
+            writer.write_text_chunk(&png::text_metadata::ITXtChunk::new("Description", "Native text")).unwrap();
+            writer.finish().unwrap();
+        }
+        let description = Description::read(&bytes);
+        assert_eq!(description.author.as_deref(), Some("Sample artist"));
+        assert_eq!(description.caption.as_deref(), Some("Native text"));
+        assert_eq!(description.tags, ["study", "paint"]);
+    }
+
+    #[test]
     fn embedded_description_tracks_replaced_bytes() {
         let original = Arc::new(picture_with_caption());
         let replacement = Arc::new(vec![0xff, 0xd8, 0xff, 0xd9]);
         let mut cache = PictureCache::default();
-        let first = cache.descriptions(&[Some(&original)]);
-        assert_eq!(first[0].caption.as_deref(), Some("Paint study"));
-        assert_eq!(first[0].author.as_deref(), Some("Sample artist"));
-        assert_eq!(first[0].tags, ["study"]);
-        assert!(Arc::ptr_eq(&first, &cache.descriptions(&[Some(&original)])));
-        let next = cache.descriptions(&[Some(&replacement)]);
-        assert!(next[0].caption.is_none());
-        assert!(next[0].author.is_none() && next[0].tags.is_empty());
+        let first = cache.description(&original);
+        assert_eq!(first.caption.as_deref(), Some("Paint study"));
+        assert_eq!(first.author.as_deref(), Some("Sample artist"));
+        assert_eq!(first.tags, ["study"]);
+        assert!(Arc::ptr_eq(&first, &cache.description(&original)));
+        let next = cache.description(&replacement);
+        assert!(next.caption.is_none());
+        assert!(next.author.is_none() && next.tags.is_empty());
     }
 }

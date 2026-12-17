@@ -6624,6 +6624,7 @@ dependencies = [
  "image",
  "js-sys",
  "log",
+ "png 0.18.1",
  "pollster 0.4.0",
  "raw-window-handle",
  "rayon",
