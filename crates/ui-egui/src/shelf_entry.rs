@@ -220,7 +220,8 @@ impl ShelfEntry {
             ShelfEntry::Filter(filter) => Some(Asset::Filter(filter.id)),
             ShelfEntry::Alpha(alpha) => Some(Asset::Alpha(&alpha.id)),
             ShelfEntry::Image(name) => Some(Asset::Texture(name.clone())),
-            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) | ShelfEntry::Environment(_) => None,
+            ShelfEntry::Environment(name) => Some(Asset::Environment(name)),
+            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) => None,
         }
     }
 
@@ -256,9 +257,6 @@ impl ShelfEntry {
             ShelfEntry::Procedural(kind) => {
                 app.run("layer.add.fill", json!({"name": kind.label()}));
                 app.run("layer.fill.set", json!({"channel": "baseColor", "procedural": kind.label(), "low": [0.1, 0.1, 0.1], "high": [0.9, 0.9, 0.9]}));
-            }
-            ShelfEntry::Environment(name) => {
-                app.run("display.set", json!({"environment": name}));
             }
             entry => {
                 if let Some(asset) = entry.asset() {

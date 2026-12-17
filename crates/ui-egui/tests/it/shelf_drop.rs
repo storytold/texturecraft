@@ -5,6 +5,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Tool;
 use texturecraft_engine::core::Channel;
+use texturecraft_engine::core::project::ENVIRONMENTS;
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::shelf::{Asset, ShelfDrag};
@@ -356,4 +357,42 @@ fn a_material_dropped_on_a_layer_row_goes_directly_below_that_row() {
     let mut expected = before.clone();
     expected.insert(before.len() - 1, "Copper".into());
     assert_eq!(ball_stack_names(&harness), expected, "below the dropped-on row, which stays on top");
+}
+
+#[test]
+fn an_environment_drop_lights_the_scene_even_over_the_background() {
+    let mut harness = sample_app();
+    let name = *ENVIRONMENTS.iter().find(|&&name| name != harness.state().session.doc.project.display.environment).unwrap();
+    let stacks = stack_sizes(&harness);
+    let selected = harness.state().session.ts();
+    let history = harness.state().session.history_labels();
+    harness.state_mut().session.modified = false;
+    let background = point_over(&harness, None);
+
+    drop_asset(&mut harness, Asset::Environment(name), background);
+
+    let session = &harness.state().session;
+    assert_eq!(session.doc.project.display.environment, name);
+    assert!(session.modified, "the changed environment must be saved");
+    assert_eq!(session.ts(), selected);
+    assert_eq!(stack_sizes(&harness), stacks);
+    assert_eq!(session.history_labels(), history);
+
+    harness.state_mut().session.modified = false;
+    drop_asset(&mut harness, Asset::Environment(name), background);
+
+    assert!(!harness.state().session.modified, "dropping the active environment is not an edit");
+}
+
+#[test]
+fn an_environment_drop_in_the_2d_view_changes_nothing() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.layout = ViewLayout::Only2D;
+    harness.run_steps(3);
+    let before = harness.state().session.doc.project.display.environment.clone();
+    let name = *ENVIRONMENTS.iter().find(|&&name| name != before).unwrap();
+    let history = harness.state().session.history_labels();
+    drop_asset(&mut harness, Asset::Environment(name), egui::pos2(700.0, 420.0));
+    assert_eq!(harness.state().session.doc.project.display.environment, before);
+    assert_eq!(harness.state().session.history_labels(), history);
 }

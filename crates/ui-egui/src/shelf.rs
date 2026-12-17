@@ -93,6 +93,8 @@ pub enum Asset {
     Alpha(&'static str),
     Library(String),
     Texture(String),
+    /// A built-in lighting environment, applied to the whole scene.
+    Environment(&'static str),
 }
 
 impl Asset {
@@ -141,6 +143,14 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
+        Asset::Environment(name) => {
+            let changed = app.session.doc.project.display.environment != *name;
+            if app.run("display.set", json!({"environment": name})).is_some() && changed {
+                // The environment edit must be eligible for autosave
+                app.session.mark_modified();
+            }
+            return;
+        }
     };
 
     app.run(cmd, params);
@@ -215,12 +225,12 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
     let accepts = |drag: &ShelfDrag| match drag.asset {
         Asset::Alpha(_) => true,
         Asset::Material(_) | Asset::Library(_) => zone != DropZone::Brush,
-        Asset::Texture(_) => zone == DropZone::View3d,
+        Asset::Texture(_) | Asset::Environment(_) => zone == DropZone::View3d,
         Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
     };
     let onto_set = |asset: &Asset| zone == DropZone::View3d && asset.goes_onto_set();
     if let Some(drag) = response.dnd_hover_payload::<ShelfDrag>().filter(|drag| accepts(drag)) {
-        // The 3D view outlines the set under the pointer itself; its background takes nothing
+        // The 3D view outlines the set under the pointer for set-specific drops.
         if !onto_set(&drag.asset) {
             crate::shelf_drag_ghost::outline_target(ui, response.rect);
         } else if set_under_pointer(app, ui, response).is_some() {
@@ -232,7 +242,7 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
     let Some(drag) = dnd_release::<ShelfDrag>(response).filter(|drag| accepts(drag)) else { return };
 
     match (&drag.asset, pointer) {
-        // The background takes nothing
+        // A decal needs a surface at the drop point
         (Asset::Texture(name), Some(position)) => {
             let Some(texture_set) = set_under_pointer(app, ui, response) else { return };
 
