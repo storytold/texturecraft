@@ -1141,9 +1141,10 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.run_steps(4);
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
-        let at = h.get_by_label(row).rect().center();
-        right_click(h, at);
-        h.get_by_label("Geometry mask").click();
+        let row = h.get_by_role_and_label(egui::Role::ListItem, row).rect();
+        // The thumbnails have their own menus inside the row.
+        right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
+        h.get_by_role_and_label(egui::Role::Button, "Geometry mask").click();
         h.run_steps(3);
     };
     let selected = h.state().session.selected_layer();
