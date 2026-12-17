@@ -6508,6 +6508,7 @@ dependencies = [
  "cap-primitives",
  "cap-std",
  "craft-cms",
+ "craft-font-catalog",
  "craft-image-codecs",
  "craft-materialx",
  "craft-mcmat",
