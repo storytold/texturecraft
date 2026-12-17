@@ -1144,7 +1144,12 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
         let row = h.get_by_role_and_label(egui::Role::ListItem, row).rect();
         // The thumbnails have their own menus inside the row.
         right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
-        h.get_by_role_and_label(egui::Role::Button, "Geometry mask").click();
+        // The toolbar tool has the same name. Scope the action to the row's popup.
+        let row_action = h.get_by_role_and_label(egui::Role::Button, "Flatten all instances");
+        let row_menu = std::iter::successors(row_action.parent(), NodeT::parent)
+            .find(|node| node.accesskit_node().role() == egui::Role::Menu)
+            .expect("layer row context menu");
+        row_menu.get_by_role_and_label(egui::Role::Button, "Geometry mask").click();
         h.run_steps(3);
     };
     let selected = h.state().session.selected_layer();
