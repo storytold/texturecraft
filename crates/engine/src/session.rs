@@ -1469,9 +1469,18 @@ impl Session {
         // Layers picked together belong to the stack they were picked in
         self.multi.clear();
 
-        // An undone add or duplicate takes the selected effect away
+        // History can remove an effect or move it away from the selected occurrence.
         if let StackTarget::Effect(effect_id) = self.target
-            && self.doc.project.effect(effect_id).is_none()
+            && !self.selected_layer().is_some_and(|layer| {
+                let project = &self.doc.project;
+                let content = project.content_layer(layer).is_some_and(|owner| owner.content_effects.iter().any(|effect| effect.id == effect_id));
+                let mask = project
+                    .layers
+                    .get(&project.mask_owner(layer))
+                    .and_then(|owner| owner.mask.as_ref())
+                    .is_some_and(|mask| mask.effects.iter().any(|effect| effect.id == effect_id));
+                content || mask
+            })
         {
             let previous_project = &other.project;
             let content = previous_project

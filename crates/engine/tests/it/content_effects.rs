@@ -60,6 +60,24 @@ fn transferring_mask_paint_keeps_the_pixels_and_undoes_new_mask_creation() {
 }
 
 #[test]
+fn undo_transfer_into_an_existing_stack_settles_the_selected_effect() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"target": "content"})).unwrap(), "effect");
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "effect.add.fill", &json!({"target": "content"})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": source, "target": effect})).unwrap();
+    execute(&mut s, "effect.transfer", &json!({"effect": effect, "layer": destination, "target": "content", "index": 0})).unwrap();
+    assert_eq!(s.target, StackTarget::Effect(LayerId(effect)));
+    s.undo().unwrap();
+    assert_eq!(s.doc.project.effect(LayerId(effect)).unwrap().0, LayerId(source));
+    assert_eq!(s.selected_layer(), Some(LayerId(destination)));
+    assert_eq!(s.target, StackTarget::Content);
+    s.redo().unwrap();
+    assert_eq!(s.target, StackTarget::Content);
+}
+
+#[test]
 fn an_anchor_can_move_between_layers_below_all_of_its_readers() {
     let mut s = session();
     let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
