@@ -146,6 +146,17 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
     app.run(cmd, params);
 }
 
+/// Append a smart mask to the selected layer, creating its mask when needed.
+pub(crate) fn append_mask(app: &mut TextureCraftApp, asset: &Asset) {
+    let Some(layer) = app.session.selected_layer() else { return };
+    let params = match asset {
+        Asset::SmartMask(id) => json!({"name": id, "layer": layer.0}),
+        Asset::SavedMask(path) => json!({"path": path, "layer": layer.0}),
+        _ => return,
+    };
+    app.run("mask.smart.append", params);
+}
+
 /// Apply `asset` the way a drop on a view does: a material becomes a new fill layer (a smart
 /// material a folder) at the top of the stack; everything else as a click
 fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset) {
@@ -483,6 +494,7 @@ fn library(app: &mut TextureCraftApp, ui: &mut Ui, filter: &str, masks: bool) {
     }
 
     let mut selected = Vec::new();
+    let mut append_path = None;
     for path in paths {
         let label = saved_material_name(path);
 
@@ -502,6 +514,12 @@ fn library(app: &mut TextureCraftApp, ui: &mut Ui, filter: &str, masks: bool) {
             };
             ui.label(crate::i18n::trf(hover, &[("file", &path.display())]));
         });
+        if masks {
+            let append = crate::i18n::trf("Append {mask} to mask", &[("mask", &label)]);
+            if ui.add_enabled(app.session.selected_layer().is_some(), egui::Button::new(append)).clicked() {
+                append_path = Some(path.display().to_string());
+            }
+        }
         if response.drag_started() || response.clicked() {
             let location = path.display().to_string();
             let asset = if masks { Asset::SavedMask(location) } else { Asset::Library(location) };
@@ -519,6 +537,9 @@ fn library(app: &mut TextureCraftApp, ui: &mut Ui, filter: &str, masks: bool) {
 
     for asset in selected {
         apply(app, &asset);
+    }
+    if let Some(path) = append_path {
+        append_mask(app, &Asset::SavedMask(path));
     }
 
     ui.add_space(SECTION_GAP);

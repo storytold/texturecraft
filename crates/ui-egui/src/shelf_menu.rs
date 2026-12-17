@@ -94,6 +94,16 @@ pub(crate) fn show(app: &mut TextureCraftApp, response: &Response, entry: &Shelf
         info_block(ui, width, column, shown_info, &tokens);
         separator(ui, &tokens);
 
+        if let ShelfEntry::SmartMask(_) = entry {
+            let enabled = app.session.selected_layer().is_some();
+            if row(ui, width, tr("Append to mask"), enabled, &tokens).clicked()
+                && let Some(asset) = entry.asset()
+            {
+                crate::shelf::append_mask(app, &asset);
+                ui.close();
+            }
+        }
+
         match entry {
             ShelfEntry::Image(name) => {
                 let reloadable = app.session.doc.project.resource_sources.contains_key(name);
@@ -205,6 +215,7 @@ fn row_labels(entry: &ShelfEntry) -> Vec<&'static str> {
         tr("Close"),
     ];
     match entry {
+        ShelfEntry::SmartMask(_) => labels.push(tr("Append to mask")),
         ShelfEntry::Image(_) => labels.extend([tr("Reload"), tr("Delete"), tr("Add as decal (view center)")]),
         ShelfEntry::SavedBrush { .. } => labels.extend([tr("Replace with the current brush"), tr("Delete")]),
         _ => {}

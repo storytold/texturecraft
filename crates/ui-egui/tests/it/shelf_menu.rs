@@ -10,6 +10,7 @@ use texturecraft_ui_egui::file_dialogs::Answer;
 
 /// The types' positions in the shelf's type row (its table is crate-private)
 const MATERIALS_TYPE: usize = 0;
+const MASKS_TYPE: usize = 2;
 const BRUSHES_TYPE: usize = 4;
 const TEXTURES_TYPE: usize = 6;
 
@@ -349,4 +350,26 @@ fn the_shelf_uploads_only_the_project_thumbnails_in_view() {
         .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel));
     println!("Shelf of {RESOURCE_COUNT} textures: {} uploads retained, {} bytes", allocated.0, allocated.1);
     assert!(allocated.0 > 0 && allocated.0 < RESOURCE_COUNT);
+}
+
+#[test]
+fn a_focused_smart_mask_can_append_without_replacing_the_existing_mask() {
+    let mut harness = shelf(MASKS_TYPE);
+    let mask = texturecraft_engine::smart_masks::SMART_MASKS.iter().min_by_key(|mask| mask.label.to_lowercase()).unwrap();
+    let layer = harness.state().session.selected_layer().unwrap();
+    texturecraft_engine::execute(&mut harness.state_mut().session, "mask.smart.apply", &json!({"name": mask.id, "layer": layer.0})).unwrap();
+    harness.run_steps(3);
+    let before = harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects.clone();
+
+    harness.get_all_by_label(mask.label).next().unwrap().focus();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Append to mask").is_focused());
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+
+    let after = &harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects;
+    assert!(after.len() > before.len());
+    assert_eq!(&after[..before.len()], &before);
 }
