@@ -91,3 +91,35 @@ fn external_anchor_is_checked_at_the_destination_before_paste() {
     assert_eq!(session.doc.project.layer(anchor_layer).unwrap(), &before_anchor);
     assert_eq!(session.history_labels().len(), steps);
 }
+
+#[test]
+fn copied_anchor_gets_a_fresh_id_without_redirecting_external_readers() {
+    use texturecraft_engine::core::EffectKind;
+
+    let mut session = Session::new_project("Clipboard", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let add = |session: &mut Session| LayerId(execute(session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+    let source = add(&mut session);
+    let anchor = LayerId(execute(&mut session, "effect.add.anchor", &json!({"layer": source.0, "target": "content"})).unwrap()["effect"].as_u64().unwrap());
+    let reader = add(&mut session);
+    execute(&mut session, "mask.add.black", &json!({"layer": reader.0})).unwrap();
+    let read = LayerId(
+        execute(&mut session, "effect.add.fill", &json!({"layer": reader.0, "target": "mask", "anchor": anchor.0})).unwrap()["effect"].as_u64().unwrap(),
+    );
+    execute(&mut session, "layer.copyContent", &json!({"layer": source.0})).unwrap();
+    let target = add(&mut session);
+    let before = session.doc.project.layer(target).unwrap().clone();
+    let reader_before = session.doc.project.effect(read).unwrap().1.clone();
+    let steps = session.history_labels().len();
+
+    execute(&mut session, "layer.pasteContent", &json!({"layer": target.0})).unwrap();
+
+    let copied = &session.doc.project.layer(target).unwrap().content_effects[0];
+    assert!(matches!(copied.kind, EffectKind::Anchor));
+    assert_ne!(copied.id, anchor);
+    assert_eq!(session.doc.project.effect(read).unwrap().1, &reader_before);
+    assert!(reader_before.reads(Some(anchor)));
+    assert_eq!(session.history_labels().len(), steps + 1);
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(session.doc.project.layer(target).unwrap(), &before);
+    assert_eq!(session.doc.project.effect(read).unwrap().1, &reader_before);
+}

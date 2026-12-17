@@ -28,9 +28,6 @@ impl Session {
         if !matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_)) {
             return Err(EngineError::Other("only independent paint and fill layers support content copying".into()));
         }
-        if layer.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
-            return Err(EngineError::Other("anchor points cannot be copied independently".into()));
-        }
         Ok(())
     }
 }
@@ -71,15 +68,16 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
                 LayerKind::Fill(fill) => fill.sources.values().any(|source| source.reads_anchor(Some(anchor.id))),
                 _ => false,
             };
-            fill_reads || layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)).any(|effect| effect.reads(Some(anchor.id)))
+            let retained_content_reads = layer.id != id && layer.content_effects.iter().any(|effect| effect.reads(Some(anchor.id)));
+            let mask_reads = layer.mask.iter().flat_map(|mask| &mask.effects).any(|effect| effect.reads(Some(anchor.id)));
+            fill_reads || retained_content_reads || mask_reads
         }) {
             return Err(EngineError::Other("destination anchor is still read by the project".into()));
         }
     }
     let effects = source.project.layer(from)?.content_effects.clone();
-    if effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
-        return Err(EngineError::Other("anchor points cannot be copied independently".into()));
-    }
+    // Anchor readers must be on a higher layer in the same texture set.
+    // Copying an anchor does not redirect readers of its original.
     for name in effects.iter().flat_map(|effect| effect.images_read()) {
         let original = source.resources.get(name);
         let current = s.doc.resources.get(name);
