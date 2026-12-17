@@ -80,10 +80,20 @@ fn a_saved_smart_mask_is_listed_with_the_smart_masks_and_applies_to_the_selected
 
     harness.state_mut().ui.shelf_tab = SMART_MASKS_TYPE;
     harness.run_steps(3);
-    harness.get_by_label_contains("Zebra Saved").click();
+    let tile_label = format!("{}  Zebra Saved", egui_phosphor::regular::CIRCLE_HALF);
+    harness.get_by_role_and_label(egui::Role::Button, &tile_label).click();
+    harness.run_steps(3);
+    assert_ne!(before, 2, "the layer did not already have the two effects");
+    assert_eq!(mask_effect_count(&harness, target), 2, "the click replaces the selected layer's mask with the saved one");
+    let replaced = harness.state().session.doc.project.layer(target).unwrap().mask.as_ref().unwrap().effects.clone();
+
+    harness.get_by_role_and_label(egui::Role::Button, "Append Zebra Saved to mask").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
     std::fs::remove_dir_all(&dir).unwrap();
 
-    assert_ne!(before, 2, "the layer did not already have the two effects");
-    assert_eq!(mask_effect_count(&harness, target), 2, "the click replaces the selected layer's mask with the saved one");
+    let appended = &harness.state().session.doc.project.layer(target).unwrap().mask.as_ref().unwrap().effects;
+    assert_eq!(appended.len(), replaced.len() + 2, "keyboard append adds the saved effects once");
+    assert_eq!(&appended[..replaced.len()], &replaced, "keyboard append preserves the existing effects");
 }
