@@ -104,8 +104,8 @@ pub struct Stencil {
     pub center: [f32; 2],
     pub half: [f32; 2],
     pub rotation: f32,
-    /// Repeat the image beyond its bounds (otherwise nothing is painted outside it)
-    pub tile: bool,
+    /// Which screen axes repeat the image beyond its bounds.
+    pub tile: crate::stencil_tile::StencilTile,
     /// The Projection tool paints the image's colors; every other tool paints through its gray
     pub colors: bool,
     /// Stroke-local RGB and mask factor where several surfaces share one texture coordinate.
@@ -154,11 +154,13 @@ impl Stencil {
         let (sine, cosine) = (-self.rotation).sin_cos();
         let local_x = (offset_x * cosine - offset_y * sine) / self.half[0].max(STENCIL_EPSILON);
         let local_y = (offset_x * sine + offset_y * cosine) / self.half[1].max(STENCIL_EPSILON);
-        if !self.tile && (local_x.abs() > 1.0 || local_y.abs() > 1.0) {
+        let outside_x = !self.tile.horizontal() && local_x.abs() > 1.0;
+        let outside_y = !self.tile.vertical() && local_y.abs() > 1.0;
+        if outside_x || outside_y {
             return None;
         }
 
-        Some(self.image.sample(local_x * 0.5 + 0.5, 0.5 - local_y * 0.5))
+        Some(self.image.sample_with_wrap(local_x * 0.5 + 0.5, 0.5 - local_y * 0.5, self.tile.axes()))
     }
 }
 

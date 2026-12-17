@@ -97,7 +97,7 @@ fn the_stencil_placement_carries_over_to_the_next_stencil() {
     execute(&mut session, "tool.stencil", &json!({"image": image})).unwrap();
 
     let stencil = session.tool.stencil.as_ref().unwrap();
-    assert_eq!((stencil.scale, stencil.rotation, stencil.tile, stencil.opacity), (2.0, 30.0, true, 0.9));
+    assert_eq!((stencil.scale, stencil.rotation, stencil.tile, stencil.opacity), (2.0, 30.0, texturecraft_engine::StencilTile::Both, 0.9));
 }
 
 #[test]
@@ -147,6 +147,22 @@ fn restored_stencil_and_smudge_settings_use_the_tool_limits() {
     assert_eq!(session.tool.smudge_strength, 1.0);
     let look = session.tool.stencil_look;
     assert_eq!((look.center, look.scale, look.opacity, look.rotation), ([-4.0, 4.0], 0.01, 0.0, 345.0));
+}
+
+#[test]
+fn settings_saved_with_legacy_boolean_stencil_tile_deserialize() {
+    let mut saved = serde_json::to_value(ToolSettings::of(&tuned().tool)).unwrap();
+    saved["stencil"]["tile"] = json!(true);
+    let loaded: ToolSettings = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded.stencil.tile, texturecraft_engine::StencilTile::Both);
+
+    let mut session = another_project();
+    let image = import_image(&mut session, "stamp.png");
+    execute(&mut session, "tool.stencil", &json!({"image": image, "tile": "horizontal"})).unwrap();
+    assert_eq!(session.tool.stencil.as_ref().unwrap().tile, texturecraft_engine::StencilTile::Horizontal);
+    execute(&mut session, "tool.stencil", &json!({"tile": "vertical"})).unwrap();
+    assert_eq!(session.tool.stencil.as_ref().unwrap().tile, texturecraft_engine::StencilTile::Vertical);
+    assert!(execute(&mut session, "tool.stencil", &json!({"tile": "diagonal"})).is_err());
 }
 
 #[test]

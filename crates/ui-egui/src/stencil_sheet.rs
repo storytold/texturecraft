@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, TextureId, pos2, vec2};
 use egui_phosphor::regular as ic;
 use serde_json::{Value, json};
+use texturecraft_engine::StencilTile;
 use texturecraft_engine::session::StencilState;
 
 use crate::TextureCraftApp;
@@ -49,12 +50,12 @@ pub(crate) fn stencil_section(app: &mut TextureCraftApp, sheet: &mut PropertyShe
     stencil_slot(app, sheet);
     let Some(stencil) = app.session.tool.stencil.clone() else { return };
 
-    let tile_name = |tile: bool| if tile { tr("H and V Tiling") } else { tr("No Tiling") }.to_owned();
+    let tile_name = |tile: StencilTile| tr(tile.label()).to_owned();
     let text = Tokens::get(sheet.ui.ctx()).text;
-    let tile_picture = |painter: &Painter, rect: Rect, tile: bool| paint_tiling(painter, rect, tile, text);
-    let (picked, _) = sheet.dropdown(tr("Tiling mode"), stencil.tile, &[false, true], tile_name, Some(&tile_picture));
+    let tile_picture = |painter: &Painter, rect: Rect, tile: StencilTile| paint_tiling(painter, rect, tile, text);
+    let (picked, _) = sheet.dropdown(tr("Tiling mode"), stencil.tile, &StencilTile::ALL, tile_name, Some(&tile_picture));
     if let Some(tile) = picked {
-        app.run("tool.stencil", json!({ "tile": tile }));
+        app.run("tool.stencil", json!({ "tile": tile.id() }));
     }
 
     placement_rows(app, sheet, &stencil);
@@ -171,7 +172,7 @@ fn fit(outer: Rect, aspect: f32) -> Rect {
     Rect::from_center_size(outer.center(), vec2(width, width / aspect.max(f32::EPSILON)))
 }
 
-/// Paints the stencil's image where it sits in the view `rect`, `tint`ed: one copy, or every copy that reaches the view when `tiled`; returns the middle copy's corners (top left, top right, bottom right, bottom left)
+/// Paints the stencil's image where it sits in the view `rect`, `tint`ed: one copy, or repeated along the axes enabled in `tile`; returns the middle copy's corners (top left, top right, bottom right, bottom left)
 pub(crate) fn paint_stencil(
     painter: &Painter,
     rect: Rect,
@@ -179,30 +180,55 @@ pub(crate) fn paint_stencil(
     stencil: &StencilState,
     image_aspect: f32,
     tint: Color32,
-    tiled: bool,
+    tile: StencilTile,
 ) -> [Pos2; 4] {
     let aspect = rect.width() / rect.height().max(1.0);
     let (center, half_size, rotation) = stencil.placement(image_aspect, aspect);
     let to_screen = |x: f32, y: f32| pos2(rect.left() + (x * 0.5 + 0.5) * rect.width(), rect.top() + (0.5 - y * 0.5) * rect.height());
     let (sine, cosine) = rotation.sin_cos();
+    let local_to_screen = |lx: f32, ly: f32| {
+        let (x, y) = (lx * half_size[0], ly * half_size[1]);
+        to_screen(center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine)
+    };
 
     let square = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
-    let corners = square.map(|(x, y)| {
-        let (x, y) = (x * half_size[0], y * half_size[1]);
-        to_screen(center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine)
-    });
+    let corners = square.map(|(lx, ly)| local_to_screen(lx, ly));
+
+    let view_local = |vx: f32, vy: f32| {
+        let (dx, dy) = (vx - center[0], vy - center[1]);
+        ((dx * cosine + dy * sine) / half_size[0].max(f32::EPSILON), (dy * cosine - dx * sine) / half_size[1].max(f32::EPSILON))
+    };
 
     let mut mesh = egui::Mesh::with_texture(texture);
-    for ((x, y), corner) in square.into_iter().zip(corners) {
-        let (position, local_x, local_y) = if tiled {
+    match tile {
+        StencilTile::None => {
+            for ((lx, ly), corner) in square.into_iter().zip(corners) {
+                let uv = pos2(0.5 + lx * 0.5, 0.5 - ly * 0.5);
+                mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv, color: tint });
+            }
+        }
+        StencilTile::Both => {
             // Map view corners back into stencil space so the sampler repeats at any scale
-            let (dx, dy) = (x - center[0], y - center[1]);
-            (to_screen(x, y), (dx * cosine + dy * sine) / half_size[0].max(f32::EPSILON), (dy * cosine - dx * sine) / half_size[1].max(f32::EPSILON))
-        } else {
-            (corner, x, y)
-        };
-        let uv = pos2(0.5 + local_x * 0.5, 0.5 - local_y * 0.5);
-        mesh.vertices.push(egui::epaint::Vertex { pos: position, uv, color: tint });
+            for (vx, vy) in square {
+                let (local_x, local_y) = view_local(vx, vy);
+                let uv = pos2(0.5 + local_x * 0.5, 0.5 - local_y * 0.5);
+                mesh.vertices.push(egui::epaint::Vertex { pos: to_screen(vx, vy), uv, color: tint });
+            }
+        }
+        StencilTile::Horizontal => {
+            let (min_x, max_x) = square.iter().map(|&(vx, vy)| view_local(vx, vy).0).fold((-1.0_f32, 1.0_f32), |(lo, hi), lx| (lo.min(lx), hi.max(lx)));
+            for (lx, ly) in [(min_x, 1.0), (max_x, 1.0), (max_x, -1.0), (min_x, -1.0)] {
+                let uv = pos2(0.5 + lx * 0.5, 0.5 - ly * 0.5);
+                mesh.vertices.push(egui::epaint::Vertex { pos: local_to_screen(lx, ly), uv, color: tint });
+            }
+        }
+        StencilTile::Vertical => {
+            let (min_y, max_y) = square.iter().map(|&(vx, vy)| view_local(vx, vy).1).fold((-1.0_f32, 1.0_f32), |(lo, hi), ly| (lo.min(ly), hi.max(ly)));
+            for (lx, ly) in [(-1.0, max_y), (1.0, max_y), (1.0, min_y), (-1.0, min_y)] {
+                let uv = pos2(0.5 + lx * 0.5, 0.5 - ly * 0.5);
+                mesh.vertices.push(egui::epaint::Vertex { pos: local_to_screen(lx, ly), uv, color: tint });
+            }
+        }
     }
 
     mesh.indices.extend([0, 1, 2, 0, 2, 3]);
@@ -210,16 +236,17 @@ pub(crate) fn paint_stencil(
     corners
 }
 
-/// A Tiling mode's picture: one square for No Tiling, four for H and V Tiling
-fn paint_tiling(painter: &Painter, rect: Rect, tile: bool, color: Color32) {
+/// A Tiling mode's picture: 1 square for None, 2 for Horizontal or Vertical, 4 for Both
+fn paint_tiling(painter: &Painter, rect: Rect, tile: StencilTile, color: Color32) {
     let cell = rect.width() * TILE_CELL_FRACTION;
-    if !tile {
-        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(cell, cell)), CornerRadius::ZERO, color);
-        return;
-    }
-
     let half_step = (cell + TILE_CELL_GAP) / 2.0;
-    for (direction_x, direction_y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+    let offsets: &[(f32, f32)] = match tile {
+        StencilTile::None => &[(0.0, 0.0)],
+        StencilTile::Horizontal => &[(-1.0, 0.0), (1.0, 0.0)],
+        StencilTile::Vertical => &[(0.0, -1.0), (0.0, 1.0)],
+        StencilTile::Both => &[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)],
+    };
+    for &(direction_x, direction_y) in offsets {
         let center = rect.center() + vec2(direction_x * half_step, direction_y * half_step);
         painter.rect_filled(Rect::from_center_size(center, vec2(cell, cell)), CornerRadius::ZERO, color);
     }
@@ -234,11 +261,11 @@ mod tests {
         let ctx = egui::Context::default();
         let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
         let image = std::sync::Arc::new(texturecraft_engine::compose::ImageRes::new(2, 8, vec![[1.0; 4]; 16], false));
-        let stencil = StencilState { center: [2.0, 2.0], scale: 0.05, rotation: 90.0, tile: true, ..StencilState::new("offset") };
+        let stencil = StencilState { center: [2.0, 2.0], scale: 0.05, rotation: 90.0, tile: StencilTile::Both, ..StencilState::new("offset") };
         let texture = crate::thumbs::Thumbs::default().stencil(&ctx, "offset", &image);
 
         let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-            paint_stencil(ui.painter(), view, texture.id(), &stencil, 0.25, Color32::WHITE, true);
+            paint_stencil(ui.painter(), view, texture.id(), &stencil, 0.25, Color32::WHITE, StencilTile::Both);
         });
         let options = frame.textures_delta.set[&texture.id()][0].options;
         frame.textures_delta.clear();
@@ -255,6 +282,40 @@ mod tests {
         assert!(mesh.calc_bounds().contains_rect(view), "the rotated tiles reach the entire view");
         if mesh.vertices.iter().any(|vertex| !(0.0..=1.0).contains(&vertex.uv.x) || !(0.0..=1.0).contains(&vertex.uv.y)) {
             assert_eq!(options.wrap_mode, egui::TextureWrapMode::Repeat, "the image repeats outside its first tile");
+        }
+    }
+
+    #[test]
+    fn single_axis_tiling_repeats_only_along_its_chosen_axis() {
+        let ctx = egui::Context::default();
+        let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
+        let image = std::sync::Arc::new(texturecraft_engine::compose::ImageRes::new(4, 4, vec![[1.0; 4]; 16], false));
+        let texture = crate::thumbs::Thumbs::default().stencil(&ctx, "axis", &image);
+
+        for mode in [StencilTile::Horizontal, StencilTile::Vertical] {
+            let stencil = StencilState { scale: 0.25, tile: mode, ..StencilState::new("axis") };
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                paint_stencil(ui.painter(), view, texture.id(), &stencil, 1.0, Color32::WHITE, mode);
+            });
+            frame.textures_delta.clear();
+            let mesh = frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh) if mesh.texture_id == texture.id() => Some(mesh),
+                    _ => None,
+                })
+                .expect("the stencil overlay mesh");
+
+            let xs: Vec<f32> = mesh.vertices.iter().map(|v| v.uv.x).collect();
+            let ys: Vec<f32> = mesh.vertices.iter().map(|v| v.uv.y).collect();
+            if mode == StencilTile::Horizontal {
+                assert!(xs.iter().any(|&u| u < 0.0 || u > 1.0), "horizontal tiling spans past 0..1 U: {xs:?}");
+                assert!(ys.iter().all(|&v| (0.0..=1.0).contains(&v)), "horizontal tiling keeps V in 0..1: {ys:?}");
+            } else {
+                assert!(ys.iter().any(|&v| v < 0.0 || v > 1.0), "vertical tiling spans past 0..1 V: {ys:?}");
+                assert!(xs.iter().all(|&u| (0.0..=1.0).contains(&u)), "vertical tiling keeps U in 0..1: {xs:?}");
+            }
         }
     }
 }
