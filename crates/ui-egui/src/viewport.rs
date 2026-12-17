@@ -287,9 +287,8 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
         }
         let bounds = ui.input(|input| {
             let viewport = input.viewport();
-            viewport
-                .inner_rect
-                .map(|inner| CanvasBounds { position: viewport.outer_rect.map(|outer| [outer.min.x, outer.min.y]), size: [inner.width(), inner.height()] })
+            let size = viewport.inner_rect.map_or_else(|| ui.max_rect().size(), |inner| inner.size());
+            Some(CanvasBounds { position: viewport.outer_rect.map(|outer| [outer.min.x, outer.min.y]), size: [size.x, size.y] })
         });
         if let Some(bounds) = bounds {
             app.ui.detached_canvases.remember_bounds(canvas, bounds);
@@ -297,6 +296,7 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
         let rect = ui.available_rect_before_wrap();
         let mut sync = PendingSync::default();
         let active_before = app.session.stroke_active();
+        path_keys(app, ui);
         match canvas {
             Canvas::ThreeD => view_3d(app, ui, rect, &mut sync),
             Canvas::TwoD => {
@@ -304,6 +304,8 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
                 view_2d(app, ui, rect, &mut sync);
             }
         }
+        crate::properties_popup::show(app, ui.ctx());
+        crate::layer_pick_list::show(app, ui.ctx());
         app.ui.detached_canvases.update_child_stroke(active_before, app.session.stroke_active());
         sync.finish(app, ui, aux);
         if canvas == Canvas::ThreeD && app.ui.mode == crate::state::Mode::Baking {
@@ -313,7 +315,9 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
             let failed = crate::bake_mode::failed_maps_line(app, ui.ctx(), rect, below);
             crate::bake_mode::bake_warnings(app, ui.ctx(), rect, failed.unwrap_or(below));
         }
-        crate::docking::note_focus(ui.ctx(), &mut focused);
+        if crate::framework::widget_has_keyboard(ui.ctx()) {
+            crate::docking::note_focus(ui.ctx(), &mut focused);
+        }
         let accumulating = canvas == Canvas::ThreeD
             && app.render_state.as_ref().is_some_and(|render_state| {
                 render_state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
@@ -331,6 +335,11 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
                 app.release_paint(context, endpoint.map_or(crate::paint_release::AfterPaintCommit::None, crate::paint_release::AfterPaintCommit::UvAnchor))
         {
             app.toast(error.to_string(), true);
+        }
+        if app.viewport_popup_owner == Some(window) {
+            app.properties_popup = None;
+            app.layer_pick_list = None;
+            app.viewport_popup_owner = None;
         }
         app.ui.detached_canvases.set_detached(canvas, false);
         context.request_repaint();
@@ -1217,7 +1226,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && response.clicked_by(PointerButton::Primary)
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        crate::layer_pick_list::click(app, pointer, local(pointer), rect);
+        crate::layer_pick_list::click(app, ui.ctx().viewport_id(), pointer, local(pointer), rect);
     }
 
     // The layer list consumes clicks before any armed picker

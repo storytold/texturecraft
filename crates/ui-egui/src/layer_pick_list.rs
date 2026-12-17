@@ -61,10 +61,11 @@ pub struct LayerPickList {
 type HoverLabel = ((usize, (u32, u32), u64, ViewMode), String);
 
 /// Pick at `at` (`point` in viewport pixels) in the view `bounds`: one layer there is selected straight away, several open the list
-pub(crate) fn click(app: &mut TextureCraftApp, at: Pos2, point: Vec2, bounds: Rect) {
+pub(crate) fn click(app: &mut TextureCraftApp, viewport_id: egui::ViewportId, at: Pos2, point: Vec2, bounds: Rect) {
     let viewport = app.session.viewport;
     match app.session.layers_under(point, viewport) {
         Ok((_, rows)) if rows.len() > 1 => {
+            app.viewport_popup_owner = Some(viewport_id);
             app.layer_pick_list = Some(LayerPickList {
                 at,
                 point,
@@ -117,6 +118,9 @@ fn area_id() -> egui::Id {
 
 /// Draws the open list; a row click selects its layer; Esc, a press outside or a document or view change closes it
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    if app.viewport_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ctx.viewport_id() {
+        return;
+    }
     let (any_down, pressed_at, escape) =
         ctx.input(|input| (input.pointer.any_down(), input.pointer.press_origin().filter(|_| input.pointer.any_pressed()), input.key_pressed(Key::Escape)));
     let shown = ctx.memory(|memory| memory.area_rect(area_id()));

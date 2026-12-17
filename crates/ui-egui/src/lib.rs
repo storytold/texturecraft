@@ -416,6 +416,7 @@ pub struct TextureCraftApp {
     pub moving_on_model: Option<move_on_model::MoveOnModel>,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: Option<properties_popup::PropertiesPopup>,
+    pub(crate) viewport_popup_owner: Option<egui::ViewportId>,
     /// The layers under an R + click in the 3D view to pick one from
     pub layer_pick_list: Option<layer_pick_list::LayerPickList>,
     properties_scroll: property_sheet::PropertiesScroll,
@@ -647,6 +648,7 @@ impl TextureCraftApp {
             last_paint_uv: None,
             moving_on_model: None,
             properties_popup: None,
+            viewport_popup_owner: None,
             layer_pick_list: None,
             properties_scroll: property_sheet::PropertiesScroll::default(),
             picking_id_color: None,

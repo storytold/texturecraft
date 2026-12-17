@@ -523,6 +523,8 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                         app.library = None;
                     }
 
+                    ui.detached_canvases = std::mem::take(&mut app.ui.detached_canvases);
+
                     // Pending dialogs and editor text do not appear in the serialized state
                     if params.get("windows").is_none() {
                         ui.windows = std::mem::take(&mut app.ui.windows);
@@ -600,6 +602,20 @@ pub fn screenshot(app: &TextureCraftApp, view: u64) -> Option<(u32, u32, Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_set_keeps_the_live_detached_canvas() {
+        let _language_guard = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session = texturecraft_engine::sample_session(256, 64).unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .build_eframe(|context| crate::TextureCraftApp::new(context, session));
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        harness.state_mut().ui.detached_canvases.set_detached(canvas, true);
+        let reply = handle(harness.state_mut(), &egui::Context::default(), "ui.set", &serde_json::json!({"hide_ui": true}));
+        assert_eq!(reply["ok"], true);
+        assert!(harness.state().ui.detached_canvases.detached(canvas));
+    }
 
     #[test]
     fn encodes_rgba_buffer_to_png() {
