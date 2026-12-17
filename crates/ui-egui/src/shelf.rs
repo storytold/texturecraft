@@ -215,10 +215,12 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
     }
 
     let accepts = |drag: &ShelfDrag| match drag.asset {
+        // A procedural may be dragged for a fill slot even when the view cannot place it.
+        Asset::Procedural(_) if !drag.asset.goes_onto_set() => false,
         Asset::Alpha(_) => true,
         Asset::Material(_) | Asset::Library(_) => zone != DropZone::Brush,
-        Asset::Texture(_) => zone == DropZone::View3d,
-        _ => false,
+        Asset::Texture(_) | Asset::Procedural(_) => zone == DropZone::View3d,
+        Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
     };
     let onto_set = |asset: &Asset| zone == DropZone::View3d && asset.goes_onto_set();
     if let Some(drag) = response.dnd_hover_payload::<ShelfDrag>().filter(|drag| accepts(drag)) {
