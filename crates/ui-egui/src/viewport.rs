@@ -239,7 +239,8 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     // Keep drawing until the 3D view finishes accumulating anti-aliasing samples
-    let accumulating = layout != ViewLayout::Only2D
+    let accumulating = (layout != ViewLayout::Only2D
+        || (mode != crate::state::Mode::Rendering && app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::ThreeD)))
         && app.render_state.as_ref().is_some_and(|render_state| {
             render_state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
         });
@@ -254,13 +255,14 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
     use crate::detached_canvases::{Canvas, CanvasBounds};
 
     let Some(canvas) = app.ui.detached_canvases.owner() else { return };
-    let (id, title) = match canvas {
-        Canvas::ThreeD => ("detached-3d-canvas", "TextureCraft 3D View"),
-        Canvas::TwoD => ("detached-2d-canvas", "TextureCraft 2D View"),
+    let title = match canvas {
+        Canvas::ThreeD => "TextureCraft 3D View",
+        Canvas::TwoD => "TextureCraft 2D View",
     };
-    let window = egui::ViewportId::from_hash_of(id);
+    // Swapping changes the canvas, while the native window keeps its identity.
+    let window = egui::ViewportId::from_hash_of("detached-canvas");
     let mut builder = crate::os_window::builder().with_title(title);
-    if let Some(bounds) = app.ui.detached_canvases.bounds(canvas) {
+    if let Some(bounds) = app.ui.detached_canvases.window_bounds() {
         builder = builder.with_inner_size(vec2(bounds.size[0], bounds.size[1]));
         if let Some(position) = bounds.position {
             builder = builder.with_position(pos2(position[0], position[1]));
@@ -301,11 +303,22 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
             crate::bake_mode::bake_warnings(app, ui.ctx(), rect, failed.unwrap_or(below));
         }
         crate::docking::note_focus(ui.ctx(), &mut focused);
-        if app.session.stroke_active() || !ui.input(|input| input.events.is_empty()) {
+        let accumulating = canvas == Canvas::ThreeD
+            && app.render_state.as_ref().is_some_and(|render_state| {
+                render_state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
+            });
+        let bake_pending = app.gpu.as_ref().is_some_and(|gpu| gpu.bake_busy() || gpu.gpu_composite_pending() || gpu.display_pending(&app.session));
+        if app.session.stroke_active() || accumulating || bake_pending || !ui.input(|input| input.events.is_empty()) {
             ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
         }
     });
     if native.is_none() || closed {
+        // Closing a window during a stroke must finish the shared paint transaction.
+        if app.session.stroke_active()
+            && let Err(error) = app.release_paint(context, crate::paint_release::AfterPaintCommit::None)
+        {
+            app.toast(error.to_string(), true);
+        }
         app.ui.detached_canvases.set_detached(canvas, false);
         context.request_repaint();
         return;

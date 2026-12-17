@@ -26,6 +26,9 @@ impl CanvasBounds {
 pub struct DetachedCanvases {
     #[serde(skip)]
     owner: Option<Canvas>,
+    /// Bounds of the current native window, retained while its contents are swapped.
+    #[serde(skip)]
+    window_bounds: Option<CanvasBounds>,
     #[serde(default)]
     three_d_bounds: Option<CanvasBounds>,
     #[serde(default)]
@@ -39,9 +42,13 @@ impl DetachedCanvases {
 
     pub fn set_detached(&mut self, canvas: Canvas, detached: bool) {
         if detached {
+            if self.owner.is_none() {
+                self.window_bounds = self.bounds(canvas);
+            }
             self.owner = Some(canvas);
         } else if self.detached(canvas) {
             self.owner = None;
+            self.window_bounds = None;
         }
     }
 
@@ -60,6 +67,10 @@ impl DetachedCanvases {
         self.owner.is_some()
     }
 
+    pub fn window_bounds(&self) -> Option<CanvasBounds> {
+        self.window_bounds
+    }
+
     pub fn bounds(&self, canvas: Canvas) -> Option<CanvasBounds> {
         let bounds = match canvas {
             Canvas::ThreeD => self.three_d_bounds,
@@ -71,6 +82,9 @@ impl DetachedCanvases {
     pub fn remember_bounds(&mut self, canvas: Canvas, bounds: CanvasBounds) {
         if !bounds.valid() {
             return;
+        }
+        if self.detached(canvas) {
+            self.window_bounds = Some(bounds);
         }
         match canvas {
             Canvas::ThreeD => self.three_d_bounds = Some(bounds),
@@ -103,6 +117,23 @@ mod tests {
         canvases.swap();
         canvases.set_detached(Canvas::TwoD, false);
         assert!(!canvases.any_detached());
+    }
+
+    #[test]
+    fn swap_keeps_the_current_window_and_reopen_uses_canvas_bounds() {
+        let mut canvases = DetachedCanvases::default();
+        let first = CanvasBounds { position: Some([10.0, 20.0]), size: [640.0, 480.0] };
+        let second = CanvasBounds { position: None, size: [800.0, 600.0] };
+        canvases.remember_bounds(Canvas::TwoD, second);
+        canvases.set_detached(Canvas::ThreeD, true);
+        canvases.remember_bounds(Canvas::ThreeD, first);
+
+        canvases.swap();
+        assert_eq!(canvases.window_bounds(), Some(first));
+        canvases.set_detached(Canvas::TwoD, false);
+        canvases.set_detached(Canvas::TwoD, true);
+        assert_eq!(canvases.window_bounds(), Some(second));
+        assert_eq!(canvases.bounds(Canvas::ThreeD), Some(first));
     }
 
     #[test]
