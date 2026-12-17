@@ -864,7 +864,8 @@ fn linked_effect_additions_use_the_requested_content_or_mask_owner() {
     assert!(execute(&mut s, "effect.add.fill", &json!({"layer": instance, "above": inherited})).is_err());
     let added =
         id(execute(&mut s, "effect.add.filter", &json!({"layer": instance, "target": "content", "filter": "invert", "above": content})).unwrap(), "effect");
-    execute(&mut s, "layer.select", &json!({"layer": instance, "target": added})).unwrap();
+    assert_eq!(s.doc.project.effect(LayerId(added)).unwrap().0, LayerId(source));
+    execute(&mut s, "layer.select", &json!({"layer": source, "target": added})).unwrap();
     assert_eq!(s.target, StackTarget::Effect(LayerId(added)));
     let own = id(execute(&mut s, "mask.add.colorSelection", &json!({"layer": instance})).unwrap(), "effect");
     assert_eq!(s.doc.project.effect(LayerId(own)).unwrap().0, LayerId(instance));

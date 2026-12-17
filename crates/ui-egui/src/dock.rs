@@ -177,7 +177,7 @@ pub(crate) fn finish_hidden_effect_rename(app: &mut TextureCraftApp) {
             let effects = if in_mask {
                 mask_effects(project, layer)
             } else {
-                project.content_layer(layer).map(|layer| layer.content_effects.as_slice()).unwrap_or_default()
+                project.layers.get(&layer).map(|layer| layer.content_effects.as_slice()).unwrap_or_default()
             };
             !effects.iter().any(|effect| effect.id.0 == *id)
         })
@@ -396,14 +396,11 @@ fn layer_tree(app: &mut TextureCraftApp, ui: &mut Ui, id: LayerId, depth: usize,
     if let Some((open_layer, in_mask)) = app.layer_panel.expanded_effects
         && open_layer == id
     {
-        // Snapshot inherited effects before their rows can edit the project
-        let stack_snapshot;
+        // Read the mask after the layer row has handled its controls
+        let mask_snapshot;
         let stack: &[Effect] = if in_mask {
-            stack_snapshot = mask_effects(&app.session.doc.project, id).to_vec();
-            &stack_snapshot
-        } else if layer.instance_source().is_some() {
-            stack_snapshot = app.session.doc.project.content_layer(id).map_or_else(Vec::new, |content| content.content_effects.clone());
-            &stack_snapshot
+            mask_snapshot = mask_effects(&app.session.doc.project, id).to_vec();
+            &mask_snapshot
         } else {
             &layer.content_effects
         };
@@ -574,12 +571,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     let content_label = tr("Select the layer content");
     let content_response = ui.interact(thumbnail, ui.scope_id().with(("content", layer.id.0)), Sense::click()).on_hover_text(content_label);
     painter.rect_stroke(thumbnail, THUMBNAIL_ROUNDING, target_stroke(&tokens, content_target), egui::StrokeKind::Outside);
-    let shows_content_effects = if layer.instance_source().is_some() {
-        app.session.doc.project.content_layer(layer.id).is_some_and(|content| !content.content_effects.is_empty())
-    } else {
-        !layer.content_effects.is_empty()
-    };
-    let content_stack = shows_content_effects.then_some((layer.id, false));
+    let content_stack = (!layer.content_effects.is_empty()).then_some((layer.id, false));
     if content_response.clicked() {
         let modifiers = ui.input(|input| input.modifiers);
         click_layer(app, modifiers, layer.id.0, Some("content"));

@@ -413,10 +413,7 @@ fn run_with_layer(app: &mut TextureCraftApp, ui: &Ui, layer: LayerId, command: &
 fn effect_items(app: &TextureCraftApp, layer: Option<&Layer>, content_thumbnail: bool, force_mask: bool) -> Vec<AddItem> {
     let content = !force_mask
         && layer.is_some_and(|layer| {
-            content_thumbnail
-                || (app.session.selected_layer() == Some(layer.id)
-                    && crate::dock::targets_content(app)
-                    && app.session.doc.project.content_layer(layer.id).is_some_and(|content_layer| !content_layer.is_group()))
+            content_thumbnail || (!layer.is_group() && app.session.selected_layer() == Some(layer.id) && crate::dock::targets_content(app))
         });
     let target = if content { "content" } else { "mask" };
 

@@ -387,7 +387,6 @@ fn selectable_effect(project: &Project, layer: LayerId, effect_id: LayerId) -> b
     let Some((owner, _)) = project.effect(effect_id) else { return false };
 
     owner == layer
-        || project.content_layer(layer).is_some_and(|content| content.id == owner && content.content_effects.iter().any(|effect| effect.id == effect_id))
         || (owner == project.mask_owner(layer)
             && project.layers.get(&owner).and_then(|layer| layer.mask.as_ref()).is_some_and(|mask| mask.effects.iter().any(|effect| effect.id == effect_id)))
 }
