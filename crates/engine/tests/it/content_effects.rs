@@ -105,11 +105,19 @@ fn transferring_a_mask_anchor_to_an_instance_replaces_its_inherited_reader() {
     let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
     let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
     execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
     let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
     execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
+    let before = s.doc.project.clone();
+    let history = s.history_labels();
+    let rejected = execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "mask", "index": 0}));
+    assert!(rejected.is_err(), "the earlier instance draws the reader's mask");
+    assert_eq!(s.doc.project, before);
+    assert_eq!(s.history_labels(), history);
+
     execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": instance, "target": "mask", "index": 0})).unwrap();
     assert_eq!(s.doc.project.effect(LayerId(anchor)).unwrap().0, LayerId(instance));
     assert!(s.doc.project.layer(LayerId(source)).unwrap().mask.is_some());
