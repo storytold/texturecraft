@@ -57,32 +57,29 @@ fn with_effect(session: &mut Session, target: &str, command: &str, params: Value
 }
 
 /// The screens with lists in Properties, each named for the failure messages
-fn screens() -> Vec<(&'static str, Harness<'static, TextureCraftApp>)> {
-    vec![
-        ("paint tool", screen(|_| {})),
-        (
-            "fill layer",
-            screen(|session| {
-                execute(session, "layer.add.fill", &json!({})).unwrap();
-            }),
-        ),
-        (
-            "folder",
-            screen(|session| {
-                let folder = execute(session, "layer.add.group", &json!({})).unwrap()["layer"].clone();
-                execute(session, "layer.select", &json!({"layer": folder, "target": "content"})).unwrap();
-            }),
-        ),
-        ("mask fill", screen(|session| with_effect(session, "mask", "effect.add.fill", json!({})))),
-        ("mask paint", screen(|session| with_effect(session, "mask", "effect.add.paint", json!({})))),
-        ("colour selection", screen(|session| with_effect(session, "mask", "effect.add.colorSelection", json!({})))),
-        ("compare mask", screen(|session| with_effect(session, "mask", "effect.add.compare", json!({})))),
-        ("levels", screen(|session| with_effect(session, "content", "effect.add.levels", json!({})))),
-        ("generator", screen(|session| with_effect(session, "mask", "effect.add.generator", json!({"generator": "curvature"})))),
-        ("blur filter", screen(|session| with_effect(session, "content", "effect.add.filter", json!({"filter": "blur"})))),
-        ("gradient filter", screen(|session| with_effect(session, "content", "effect.add.filter", json!({"filter": "gradient"})))),
-        ("warp filter", screen(|session| with_effect(session, "mask", "effect.add.filter", json!({"filter": "warp"})))),
-    ]
+fn screens() -> impl Iterator<Item = (&'static str, Harness<'static, TextureCraftApp>)> {
+    let setups: [(&str, fn(&mut Session)); 12] = [
+        ("paint tool", |_| {}),
+        ("fill layer", |session| {
+            execute(session, "layer.add.fill", &json!({})).unwrap();
+        }),
+        ("folder", |session| {
+            let folder = execute(session, "layer.add.group", &json!({})).unwrap()["layer"].clone();
+            execute(session, "layer.select", &json!({"layer": folder, "target": "content"})).unwrap();
+        }),
+        ("mask fill", |session| with_effect(session, "mask", "effect.add.fill", json!({}))),
+        ("mask paint", |session| with_effect(session, "mask", "effect.add.paint", json!({}))),
+        ("colour selection", |session| with_effect(session, "mask", "effect.add.colorSelection", json!({}))),
+        ("compare mask", |session| with_effect(session, "mask", "effect.add.compare", json!({}))),
+        ("levels", |session| with_effect(session, "content", "effect.add.levels", json!({}))),
+        ("generator", |session| with_effect(session, "mask", "effect.add.generator", json!({"generator": "curvature"}))),
+        ("blur filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "blur"}))),
+        ("gradient filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "gradient"}))),
+        ("warp filter", |session| with_effect(session, "mask", "effect.add.filter", json!({"filter": "warp"}))),
+    ];
+
+    // Build each screen only when the preceding one has been checked
+    setups.into_iter().map(|(name, setup)| (name, screen(setup)))
 }
 
 /// The lists right of the view (the docked panels), top to bottom, each as its rect and what it shows
