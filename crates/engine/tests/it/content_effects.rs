@@ -817,3 +817,56 @@ fn successive_effect_steps_can_share_one_undo_step() {
 
     assert_eq!(order(&session), [bottom, middle, top]);
 }
+
+#[test]
+fn adding_effects_respects_the_selected_or_explicit_stack_position() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let add = |s: &mut Session, params: Value| id(execute(s, "effect.add.filter", &params).unwrap(), "effect");
+    let a = add(&mut s, json!({"target": "content", "filter": "invert"}));
+    let b = add(&mut s, json!({"target": "content", "filter": "invert"}));
+    execute(&mut s, "layer.select", &json!({"layer": layer, "target": a})).unwrap();
+    let appended = add(&mut s, json!({"target": "content", "filter": "invert"}));
+    let c = add(&mut s, json!({"target": "content", "filter": "invert", "above": a}));
+    let order = |s: &Session| s.doc.project.layer(LayerId(layer)).unwrap().content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
+    assert_eq!(order(&s), [a, c, b, appended]);
+    let d = add(&mut s, json!({"layer": layer, "target": "content", "filter": "invert", "above": a}));
+    assert_eq!(order(&s), [a, d, c, b, appended]);
+    s.undo().unwrap();
+    assert_eq!(order(&s), [a, c, b, appended]);
+
+    // A mask selection does not move content insertion away from the top.
+    let mask = id(execute(&mut s, "effect.add.fill", &json!({"layer": layer, "value": 0.5})).unwrap(), "effect");
+    execute(&mut s, "layer.select", &json!({"layer": layer, "target": mask})).unwrap();
+    let top = add(&mut s, json!({"layer": layer, "target": "content", "filter": "invert"}));
+    assert_eq!(order(&s), [a, c, b, appended, top]);
+    let before = s.doc.project.clone();
+    let target = s.target;
+    let selected = s.selected_layer();
+    for reference in [json!(mask), json!(u64::MAX), json!("bad")] {
+        assert!(execute(&mut s, "effect.add.filter", &json!({"layer": layer, "target": "content", "filter": "invert", "above": reference})).is_err());
+        assert_eq!(s.doc.project, before);
+        assert_eq!(s.target, target);
+        assert_eq!(s.selected_layer(), selected);
+    }
+}
+
+#[test]
+fn linked_effect_additions_use_the_requested_content_or_mask_owner() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source})).unwrap(), "layer");
+    let content = id(execute(&mut s, "effect.add.filter", &json!({"layer": source, "target": "content", "filter": "invert"})).unwrap(), "effect");
+    let inherited = id(execute(&mut s, "effect.add.fill", &json!({"layer": source, "value": 0.5})).unwrap(), "effect");
+    let next = id(execute(&mut s, "effect.add.fill", &json!({"layer": instance, "above": inherited, "value": 0.3})).unwrap(), "effect");
+    assert_eq!(s.doc.project.effect(LayerId(next)).unwrap().0, LayerId(source));
+    execute(&mut s, "mask.add.black", &json!({"layer": instance})).unwrap();
+    assert!(execute(&mut s, "effect.add.fill", &json!({"layer": instance, "above": inherited})).is_err());
+    let added =
+        id(execute(&mut s, "effect.add.filter", &json!({"layer": instance, "target": "content", "filter": "invert", "above": content})).unwrap(), "effect");
+    assert_eq!(s.doc.project.effect(LayerId(added)).unwrap().0, LayerId(source));
+    execute(&mut s, "layer.select", &json!({"layer": source, "target": added})).unwrap();
+    assert_eq!(s.target, StackTarget::Effect(LayerId(added)));
+    let own = id(execute(&mut s, "mask.add.colorSelection", &json!({"layer": instance})).unwrap(), "effect");
+    assert_eq!(s.doc.project.effect(LayerId(own)).unwrap().0, LayerId(instance));
+}

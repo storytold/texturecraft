@@ -773,8 +773,12 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
             app.run("mask.smart.apply", json!({"path": path, "layer": layer.id.0}));
         }
         Some(Asset::Filter(filter)) => {
+            let mut params = json!({"layer": layer.id.0, "filter": filter, "target": "content"});
+            if let Some(effect) = crate::layer_toolbar::selected_effect_in(app, layer.id, true) {
+                params["above"] = json!(effect.0);
+            }
             app.run("layer.select", json!({"layer": layer.id.0}));
-            app.run("effect.add.filter", json!({"layer": layer.id.0, "filter": filter, "target": "content"}));
+            app.run("effect.add.filter", params);
         }
         Some(Asset::Alpha(_) | Asset::Texture(_)) | None => {}
     }
@@ -1082,6 +1086,10 @@ fn effect_row(
     }
 
     row.context_menu(|ui| {
+        ui.menu_button(tr("Add above"), |ui| {
+            crate::layer_toolbar::effect_row_menu_items(app, ui, layer, effect_id, in_mask);
+        });
+        ui.separator();
         if ui.button(tr("Rename effect")).clicked() {
             app.ui.rename = Some((effect_id.0, effect.name.clone()));
             ui.close();
