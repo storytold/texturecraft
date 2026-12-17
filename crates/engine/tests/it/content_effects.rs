@@ -850,6 +850,16 @@ fn enabling_a_content_fill_channel_creates_and_preserves_its_source() {
     let mut s = session();
     let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "roughness": 0.2})).unwrap(), "layer");
     let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": layer, "target": "content"})).unwrap(), "effect");
+    let has_roughness = |s: &Session| {
+        let (_, effect) = s.doc.project.effect(LayerId(effect)).unwrap();
+        matches!(&effect.kind, EffectKind::Material(fill) if fill.sources.get(&Channel::Roughness) == Some(&Source::uniform_of(Channel::Roughness)))
+    };
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
+    assert!(has_roughness(&s));
+    assert!(close(center(&mut s, Channel::Roughness), [0.5; 3]), "enabling writes the default over the 0.2 underlay");
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert!(!has_roughness(&s));
+    assert!(close(center(&mut s, Channel::Roughness), [0.2; 3]));
     execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
     execute(&mut s, "layer.fill.set", &json!({"effect": effect, "channel": "roughness", "value": 0.8})).unwrap();
     assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
