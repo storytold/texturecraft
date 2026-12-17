@@ -28,7 +28,8 @@ layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's
 
 `effect.transfer {effect, layer, target, index}` moves an effect to the corresponding
 `content` or `mask` stack of a layer in the same texture set. Index 0 places it at the
-bottom, and a layer without its own mask gets one when it receives a mask effect.
+bottom. A layer without its own mask gets one with the source mask's background
+when it receives a mask effect.
 Moves preserve the effect ID and paint and take one undo step. An anchor has to stay
 below its readers, and an effect has to stay above any anchors it reads.
 

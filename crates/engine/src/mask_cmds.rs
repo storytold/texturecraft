@@ -279,15 +279,6 @@ fn name_param(p: &Value) -> Option<&str> {
     strp(p, "name").filter(|n| !n.trim().is_empty() && n.chars().count() <= MAX_EFFECT_NAME_CHARS)
 }
 
-/// Match the background used when starting a mask with this effect.
-fn new_mask_background(kind: &EffectKind) -> MaskBackground {
-    if matches!(kind, EffectKind::Generator(_) | EffectKind::Fill { .. } | EffectKind::ColorSelection(_)) {
-        MaskBackground::Black
-    } else {
-        MaskBackground::White
-    }
-}
-
 /// Add an effect to the selected layer's mask (creating a mask if there is none) or, with `target: "content"` or a content-only effect, to its content stack
 fn push_effect(s: &mut Session, p: &Value, kind: EffectKind, blend: BlendMode) -> Result<Value> {
     let label = format!("Add {}", kind.name().to_ascii_lowercase());
@@ -335,7 +326,11 @@ fn push_effect_in(
             (false, MaskOwner::Shared) => s.doc.project.mask_owner(id),
         };
         let layer = s.doc.project.layer_mut(id)?;
-        let background = new_mask_background(&kind);
+        let background = if matches!(kind, EffectKind::Generator(_) | EffectKind::Fill { .. } | EffectKind::ColorSelection(_)) {
+            MaskBackground::Black
+        } else {
+            MaskBackground::White
+        };
         let mut effect = Effect::new(new_effect, kind);
         effect.blend = blend;
         if let Some(name) = name_param(p) {
@@ -1526,7 +1521,12 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
             anchor_source(s, CMD, destination, *anchor, *channel)?;
         }
     }
-    let source_stack = if content { &source_layer.content_effects } else { &source_layer.mask.as_ref().ok_or_else(|| bad(CMD, "source has no mask"))?.effects };
+    let (source_stack, background) = if content {
+        (&source_layer.content_effects, MaskBackground::White)
+    } else {
+        let mask = source_layer.mask.as_ref().ok_or_else(|| bad(CMD, "source has no mask"))?;
+        (&mask.effects, mask.background)
+    };
     let source_index = source_stack.iter().position(|e| e.id == eid).ok_or_else(|| bad(CMD, "effect is not in its source stack"))?;
     let destination_len = if content { destination_layer.content_effects.len() } else { destination_layer.mask.as_ref().map_or(0, |mask| mask.effects.len()) };
     let length_after_removal = destination_len.saturating_sub(usize::from(source == destination));
@@ -1539,16 +1539,11 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
         let stack = if content { &mut layer.content_effects } else { &mut layer.mask.as_mut().ok_or_else(|| bad(CMD, "source has no mask"))?.effects };
         let effect = stack.remove(source_index);
         let layer = s.doc.project.layer_mut(destination)?;
-        let stack = if content {
-            &mut layer.content_effects
-        } else {
-            let background = new_mask_background(&effect.kind);
-            &mut layer.mask.get_or_insert_with(|| Mask::new(background)).effects
-        };
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.get_or_insert_with(|| Mask::new(background)).effects };
         stack.insert(to, effect);
         Ok(())
     })?;
-    if s.target == StackTarget::Effect(eid) {
+    if source != destination && s.target == StackTarget::Effect(eid) {
         s.select_one(destination_set, destination);
         s.target = StackTarget::Effect(eid);
     }

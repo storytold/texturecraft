@@ -103,6 +103,49 @@ fn hovering_an_effect_over_another_layers_thumbnail_opens_it_for_insertion() {
     assert_eq!(order, [lower, moved, upper]);
 }
 
+#[test]
+fn a_mask_effect_drop_creates_a_mask_and_refuses_the_other_thumbnail() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let destination = LayerId(id(execute(&mut session, "layer.add.fill", &json!({"name": "Destination"})).unwrap(), "layer"));
+    let source = LayerId(id(execute(&mut session, "layer.add.fill", &json!({"name": "Source"})).unwrap(), "layer"));
+    let effect = id(execute(&mut session, "effect.add.filter", &json!({"target": "mask", "filter": "invert", "name": "To transfer"})).unwrap(), "effect");
+    let before = session.history_labels();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+
+    let start = harness.get_by_label("To transfer").rect().center();
+    let wrong = harness.get_by_label("Select the layer content (Destination)").rect().center();
+    harness.drag_at(start);
+    harness.run_steps(2);
+    harness.hover_at(wrong);
+    harness.run_steps(3);
+    harness.drop_at(wrong);
+    harness.run_steps(3);
+    assert!(harness.state().session.doc.project.layers[&destination].mask.is_none());
+    assert_eq!(harness.state().session.history_labels(), before);
+
+    let start = harness.get_by_label("To transfer").rect().center();
+    let target = harness.get_by_label("Destination").rect().center();
+    harness.drag_at(start);
+    harness.run_steps(2);
+    harness.hover_at(target);
+    harness.run_steps(2);
+    harness.drop_at(target);
+    harness.run_steps(3);
+    let project = &harness.state().session.doc.project;
+    assert_eq!(project.layers[&destination].mask.as_ref().unwrap().effects[0].id.0, effect);
+    assert!(project.layers[&source].mask.as_ref().unwrap().effects.is_empty());
+    assert_eq!(harness.state().session.history_labels().len(), before.len() + 1);
+
+    harness.state_mut().session.undo().unwrap();
+    let project = &harness.state().session.doc.project;
+    assert!(project.layers[&destination].mask.is_none());
+    assert_eq!(project.layers[&source].mask.as_ref().unwrap().effects[0].id.0, effect);
+}
+
 /// An effect row's menu moves it one step or to an end of its stack; a move past an end is greyed
 #[test]
 fn an_effect_rows_menu_moves_it_within_its_stack() {

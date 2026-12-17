@@ -1,7 +1,7 @@
 //! Content effects, HSL and anchor points through engine commands.
 
 use serde_json::{Value, json};
-use texturecraft_engine::core::{Channel, EffectKind, LayerId, Projection, Source};
+use texturecraft_engine::core::{Channel, EffectKind, LayerId, MaskBackground, Projection, Source};
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, StackTarget, execute};
 
@@ -33,6 +33,7 @@ fn id(reply: Value, key: &str) -> u64 {
 fn transferring_mask_paint_keeps_the_pixels_and_undoes_new_mask_creation() {
     let mut s = session();
     let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &Value::Null).unwrap();
     let paint = id(execute(&mut s, "effect.add.paint", &json!({"target": "mask"})).unwrap(), "effect");
     let paint_id = LayerId(paint);
     s.doc.pixels.mask_mut(paint_id, (256, 256)).set(5, 5, &[20000, 65535]);
@@ -45,7 +46,9 @@ fn transferring_mask_paint_keeps_the_pixels_and_undoes_new_mask_creation() {
     assert_eq!(reply["moved"], true);
     assert_eq!(s.doc.project.effect(paint_id).unwrap().0, destination_id);
     assert_eq!(s.doc.pixels.masks[&paint_id], pixels);
-    assert_eq!(s.doc.project.layer(destination_id).unwrap().mask.as_ref().unwrap().effects[0].id, paint_id);
+    let mask = s.doc.project.layer(destination_id).unwrap().mask.as_ref().unwrap();
+    assert_eq!(mask.effects[0].id, paint_id);
+    assert_eq!(mask.background, MaskBackground::Black);
 
     s.undo().unwrap();
     assert_eq!(s.doc.project.effect(paint_id).unwrap().0, LayerId(source));
