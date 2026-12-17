@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use texturecraft_core::PROJECT_EXT;
@@ -55,7 +55,7 @@ impl SaveTask {
         let mut reservation = reserve()?;
         let path = Path::new(&self.target.path);
 
-        // The reservation prevents another save from replacing the file between these lookups
+        // Other saves in this process cannot replace the archive between the identity reads
         if self.target.copy_from.as_deref().is_some_and(|current| same_archive(Path::new(current), path)) {
             return Err(bad("file.saveCopy", "Choose a different file for the project copy"));
         }
@@ -77,7 +77,16 @@ impl SaveTask {
 }
 
 fn same_archive(current: &Path, target: &Path) -> bool {
-    current == target || same_file_identity(current, target)
+    current == target
+        || matches!((archive_location(current), archive_location(target)), (Some(current), Some(target)) if current == target)
+        || same_file_identity(current, target)
+}
+
+// Resolve the directory independently so replacing the archive cannot change its location
+fn archive_location(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    Some(directory.canonicalize().ok()?.join(name))
 }
 
 // Use the filesystem's identity for aliases and spelling without assuming case rules for the volume
@@ -98,12 +107,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn save_copy_rechecks_the_alias_after_an_earlier_save_creates_the_archive() {
+    fn a_missing_archive_still_has_a_location() {
+        let directory = tempfile::tempdir().unwrap();
+        let other = directory.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let original = directory.path().join("project.tcraft");
+        let alias = other.join("..").join("project.tcraft");
+
+        assert!(!original.exists());
+        assert!(same_archive(&original, &alias));
+        assert!(!same_archive(&original, &directory.path().join("copy.tcraft")));
+    }
+
+    #[test]
+    fn save_copy_rechecks_file_identity_after_an_earlier_save() {
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("project.tcraft");
-        let subfolder = directory.path().join("other");
-        std::fs::create_dir(&subfolder).unwrap();
-        let alias = subfolder.join("..").join("project");
+        let alias = directory.path().join("copy.tcraft");
 
         let mut session = Session::new_project("Earlier save", texturecraft_geom::primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 128).unwrap();
         session.path = Some(original.to_str().unwrap().to_owned());
@@ -121,16 +141,20 @@ mod tests {
                 })
             });
 
-            // The destination does not exist until the earlier writer publishes it
+            // Give the copy a new filesystem alias before it can acquire the save reservation
             entered_reservation.recv().unwrap();
             let published = earlier_save.save(&original, &earlier_archive);
+            let linked = std::fs::hard_link(&original, &alias);
             let earlier_bytes = std::fs::read(&original);
             drop(earlier_save);
 
             published.unwrap();
+            linked.unwrap();
             let error = copy_worker.join().unwrap().err().expect("the copy must reject the archive created by the earlier save");
             assert!(error.to_string().contains("Choose a different file"), "{error}");
-            assert_eq!(std::fs::read(&original).unwrap(), earlier_bytes.unwrap());
+            let earlier_bytes = earlier_bytes.unwrap();
+            assert_eq!(std::fs::read(&original).unwrap(), earlier_bytes);
+            assert_eq!(std::fs::read(&alias).unwrap(), earlier_bytes);
         });
     }
 }
