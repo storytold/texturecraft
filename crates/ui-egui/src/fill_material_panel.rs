@@ -266,19 +266,22 @@ pub(crate) fn source_card(
     match source {
         Source::Uniform(value) => uniform_rows(app, sheet, slot_of, value, &set),
         Source::Procedural { pattern, low, high, .. } => procedural_rows(app, sheet, slot_of, &pattern, [low, high], slot.reset, &set),
-        Source::Image { normal_format, .. } | Source::ImageTiles { normal_format, .. } if slot_of.kind() == ChannelKind::NormalMap => {
+        Source::Image { normal_format, .. } | Source::ImageTiles { normal_format, .. } => {
             if sheet.fold(tr("Attributes"), None, false) {
-                let formats = [tr("OpenGL"), tr("DirectX")];
-                let chosen = usize::from(normal_format == NormalFormat::DirectX);
-                if let Some(picked) = sheet.switch(tr("Normal format"), &formats, chosen) {
-                    app.run("layer.fill.set", set(json!({"normalFormat": if picked == 1 { "directX" } else { "openGl" }})));
+                crate::picture_attributes::show(app, sheet, &source);
+                if slot_of.kind() == ChannelKind::NormalMap {
+                    let formats = [tr("OpenGL"), tr("DirectX")];
+                    let chosen = usize::from(normal_format == NormalFormat::DirectX);
+                    if let Some(picked) = sheet.switch(tr("Normal format"), &formats, chosen) {
+                        app.run("layer.fill.set", set(json!({"normalFormat": if picked == 1 { "directX" } else { "openGl" }})));
+                    }
                 }
             }
         }
         Source::Anchor { anchor, channel, .. } if slot_of == SourceSlot::Grayscale && !crate::dock::anchor_in_mask(app, anchor) => {
             anchor_channel_row(app, sheet, base, reader, channel);
         }
-        Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } => {}
+        Source::Anchor { .. } => {}
     }
     sheet.close_card();
 }

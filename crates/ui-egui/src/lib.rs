@@ -149,6 +149,7 @@ mod pattern_target;
 pub mod pbr_import;
 mod picker_group;
 mod picker_tab;
+mod picture_attributes;
 mod placed_fill_slot;
 mod placement;
 mod pointer_lock;

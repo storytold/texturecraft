@@ -30,6 +30,7 @@ log = { workspace = true }
 base64 = "0.22"
 image = { workspace = true }
 craft-image-codecs = { workspace = true }
+craft-metadata = { workspace = true }
 
 # The OS UI language for the first run (MIT OR Apache-2.0; the browser asks `navigator.language`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

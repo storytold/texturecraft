@@ -6607,6 +6607,7 @@ dependencies = [
  "craft-i18n",
  "craft-image-codecs",
  "craft-keymap",
+ "craft-metadata",
  "craft-menu",
  "craft-tablet",
  "craft-theme",
