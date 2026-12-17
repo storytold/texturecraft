@@ -889,7 +889,7 @@ fn blend_controls(
     let menu = ui.interact(mode_rect, id, Sense::click()).on_hover_text(hover);
     menu.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), trf("Blend mode of {name}", &[("name", &row_name)]));
-        info.current_text_value = Some(tr(mode.label()));
+        info.current_text_value = Some(tr(mode.label()).to_string());
         info
     });
     let mut picked = blend_step(ui, &menu, mode);
@@ -2927,7 +2927,7 @@ mod blend_step_tests {
                 }
                 ui.add_space(800.0);
             });
-            offset = area.state.offset.y;
+            offset = area.state.offset().y;
         });
         offset
     }
