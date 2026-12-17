@@ -75,6 +75,10 @@ tile number before the extension, such as `mask.1001.tif`. The result is `{files
 All tiles are staged before any are written to their final names. If publication fails after some
 tiles have been written, those files remain in place and the error lists them.
 
+Mask export leaves an existing directory or a link to a directory in place. It also preserves
+links that cannot be resolved within the export folder, including dangling links. Choose
+another output filename if a destination is rejected.
+
 A layer without an enabled mask is an error. Disk export is available through the desktop layer
 and mask thumbnail menus, local CLI `run`, and trusted desktop control. It is unavailable through
 confined automation and browser file commands. **Copy mask to clipboard** copies the same mask
