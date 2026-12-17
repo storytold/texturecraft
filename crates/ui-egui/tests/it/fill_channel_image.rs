@@ -198,3 +198,38 @@ fn a_normal_image_can_be_marked_directx() {
     let LayerKind::Fill(fill) = &h.state().session.doc.project.layers[&layer].kind else { panic!("a fill layer") };
     assert_eq!(fill.source(Channel::Normal), Source::Image { name, normal_format: texturecraft_engine::core::NormalFormat::DirectX });
 }
+
+#[test]
+fn two_picture_cards_expose_independent_size_attributes() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255])).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+    let name = session.import_resource_bytes("shared.png", bytes).unwrap();
+    let layer = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].as_u64().unwrap();
+    for channel in ["baseColor", "roughness"] {
+        texturecraft_engine::execute(&mut session, "layer.fill.set", &json!({"layer": layer, "channel": channel, "image": name})).unwrap();
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1800.0, 2400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+    click_node(&mut harness, egui::Role::Tab, "Material");
+    harness.run_steps(4);
+    let first =
+        harness.get_all_by_role_and_label(egui::Role::Button, "Attributes").map(|node| node.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    crate::filter_support::click_at(&mut harness, first);
+    harness.run_steps(4);
+    let second = harness
+        .get_all_by_role_and_label(egui::Role::Button, "Attributes")
+        .map(|node| node.rect().center())
+        .filter(|point| point.y > first.y)
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap();
+    crate::filter_support::click_at(&mut harness, second);
+    harness.run_steps(4);
+    let sizes: Vec<_> = harness.get_all_by_label("Size: 4 \u{00d7} 4").map(|node| node.rect().center()).collect();
+    assert_eq!(sizes.len(), 2, "both picture cards expose their size");
+    assert_ne!(sizes[0], sizes[1], "each attribute has its own reachable node");
+}
