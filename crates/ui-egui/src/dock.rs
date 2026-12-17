@@ -679,7 +679,26 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     x = mask_rect.right() + THUMBNAIL_GAP;
 
     // Name (or rename editor) with the quieter subtitle under it
-    let (name_rect, show_blend) = layer_name_layout(rect, x);
+    let (mut name_rect, show_blend) = layer_name_layout(rect, x);
+    let mut geometry_control = false;
+    const GEOMETRY_BADGE_WIDTH: f32 = 36.0;
+    if let Some(mask) = &layer.geometry_mask
+        && name_rect.width() >= GEOMETRY_BADGE_WIDTH
+        && let Some((set, _, _)) = app.session.doc.project.locate(layer.id)
+    {
+        let parts = texturecraft_engine::set_cmds::parts(&app.session, set);
+        let shown = parts.iter().filter(|part| mask.contains(part)).count();
+        let total = parts.len();
+        let size = vec2(GEOMETRY_BADGE_WIDTH, ROW_CONTROL_HEIGHT + ROW_STACK_GAP);
+        let badge = Rect::from_min_size(pos2(name_rect.right() - size.x, rect.center().y - size.y / 2.0), size);
+        name_rect.max.x = badge.left() - ROW_CONTROL_GAP;
+        let label = trf("Geometry mask: {shown} of {total} parts ({layer})", &[("shown", &shown), ("total", &total), ("layer", &layer.name)]);
+        let response = ui.put(badge, egui::Button::new(format!("{shown}/{total}"))).on_hover_text(&label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_has_popup(egui::accesskit::HasPopup::Menu));
+        geometry_control = response.clicked();
+        egui::Popup::menu(&response).show(|ui| geometry_mask_controls(app, ui, layer, &parts));
+    }
     let show_name = name_rect.width() >= MIN_NAME_WIDTH;
     if !show_name {
         row.clone().on_hover_text(&layer.name);
@@ -762,7 +781,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     }
 
     // Interaction: select, rename, drag & drop, context menu
-    let on_control = eye_response.clicked() || content_response.clicked();
+    let on_control = eye_response.clicked() || content_response.clicked() || geometry_control;
 
     // Shift or Ctrl/Cmd clicks in quick succession pick layers; only a plain double click renames
     let modifiers = ui.input(|input| input.modifiers);
@@ -1257,32 +1276,46 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// Geometry mask: the mesh parts of the layer's texture set it shows on (when the set has
-/// several parts).
+/// Geometry mask for the parts of this layer's texture set.
 fn geometry_mask_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer) {
-    let ts = app.session.doc.project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
-    let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
-    if parts.len() < 2 {
-        return;
+    let Some((set, _, _)) = app.session.doc.project.locate(layer.id) else { return };
+    let parts = texturecraft_engine::set_cmds::parts(&app.session, set);
+    if !parts.is_empty() {
+        ui.menu_button(tr("Geometry mask"), |ui| geometry_mask_controls(app, ui, layer, &parts));
     }
+}
 
+fn geometry_mask_controls(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, parts: &[String]) {
     let lid = layer.id.0;
-    let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
-    ui.menu_button(tr("Geometry mask"), |ui| {
-        for part in &parts {
-            let mut on = shown.contains(part);
-            if ui.checkbox(&mut on, part.as_str()).changed() {
-                let next: Vec<&String> = parts.iter().filter(|q| if *q == part { on } else { shown.contains(q) }).collect();
-                let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
-                app.run("layer.set", json!({"layer": lid, "geometryMask": value}));
-            }
+    let shown = layer.geometry_mask.as_deref().unwrap_or(parts);
+    for part in parts {
+        let mut on = shown.contains(part);
+        if ui.checkbox(&mut on, part.as_str()).on_hover_text(tr("Alt+click to show only this part.")).changed() {
+            let solo = ui.input(|input| input.modifiers.alt);
+            let next: Vec<_> = parts.iter().filter(|other| if *other == part { solo || on } else { !solo && shown.contains(other) }).collect();
+            let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
+            app.run("layer.set", json!({"layer": lid, "geometryMask": value}));
         }
-        ui.separator();
-        if ui.add_enabled(layer.geometry_mask.is_some(), egui::Button::new(tr("Show on all parts"))).clicked() {
-            app.run("layer.set", json!({"layer": lid, "geometryMask": null}));
-            ui.close();
-        }
-    });
+    }
+    ui.separator();
+    if ui.add_enabled(layer.geometry_mask.is_some(), egui::Button::new(tr("Show on all parts"))).clicked() {
+        app.run("layer.set", json!({"layer": lid, "geometryMask": null}));
+        ui.close();
+    }
+    if ui.add_enabled(!shown.is_empty(), egui::Button::new(tr("Exclude all parts"))).clicked() {
+        app.run("layer.set", json!({"layer": lid, "geometryMask": []}));
+    }
+    ui.separator();
+    if ui.button(tr("Copy geometry mask")).clicked() {
+        app.ui.geometry_mask_clipboard = Some(json!(layer.geometry_mask));
+        ui.close();
+    }
+    if ui.add_enabled(app.ui.geometry_mask_clipboard.is_some(), egui::Button::new(tr("Paste geometry mask"))).clicked()
+        && let Some(mask) = app.ui.geometry_mask_clipboard.clone()
+        && app.run("layer.set", json!({"layer": lid, "geometryMask": mask})).is_some()
+    {
+        ui.close();
+    }
 }
 
 /// Ask for a file and write `layer`'s evaluated mask there as a 16-bit grayscale PNG (one file per

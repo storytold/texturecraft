@@ -622,6 +622,9 @@ pub struct UiState {
     /// Layer menu ▸ Blending options ▸ Copy: each channel's blend mode and opacity of the copied layer.
     #[serde(skip)]
     pub blend_clipboard: Option<Vec<(Channel, ChannelBlend)>>,
+    /// A copied part mask. JSON null means all parts and an empty array means none.
+    #[serde(skip)]
+    pub geometry_mask_clipboard: Option<serde_json::Value>,
     pub mode: Mode,
     pub layout: ViewLayout,
     /// The split layout shows the 2D view on the left and the 3D view on the right
@@ -927,6 +930,7 @@ impl Default for UiState {
             uv_rotation: 0.0,
             layer_channel: Channel::BaseColor,
             blend_clipboard: None,
+            geometry_mask_clipboard: None,
             layer_material_view: true,
             shelf_filter: String::new(),
             shelf_tab: 0,
