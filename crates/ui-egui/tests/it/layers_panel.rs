@@ -1122,3 +1122,30 @@ fn the_row_menu_flattens_all_instances_of_the_clicked_layer() {
     assert!(matches!(project.layers[&instance].kind, LayerKind::Paint), "the instance is flattened");
     assert!(matches!(project.layers[&source].kind, LayerKind::Fill(_)), "the clicked layer stays");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn dropping_built_in_and_saved_smart_masks_appends_their_effects() {
+    use texturecraft_ui_egui::shelf::{Asset, ShelfDrag};
+
+    let (mut h, layer) = harness();
+    let bytes = h.state().session.smart_mask_bytes(layer, "Stencil").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Stencil.tcmask");
+    std::fs::write(&path, bytes).unwrap();
+
+    let position = thumb(&h, "Masked fill", true);
+    let drops = [(Asset::SmartMask("edge_chipped"), 3), (Asset::SavedMask(path.to_str().unwrap().to_owned()), 1)];
+    for (asset, additional) in drops {
+        let before = h.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
+        egui::DragAndDrop::set_payload(&h.ctx, ShelfDrag { asset, label: "Dragged".into(), thumb: None });
+        h.hover_at(position);
+        h.run_steps(2);
+        h.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+
+        let after = h.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap();
+        assert_eq!(&after.effects[..before.effects.len()], &before.effects);
+        assert_eq!(after.effects.len(), before.effects.len() + additional);
+    }
+}

@@ -721,7 +721,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         crate::shelf_drag_ghost::start_layer(ui.ctx(), &layer.name);
     }
 
-    // A folder midpoint accepts child drops; a smart mask replaces the current mask
+    // A folder midpoint accepts child drops; a smart mask appends its effects
     let inside = layer.is_group()
         && ui.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| (pointer.y - rect.center().y).abs() < row_height * FOLDER_DROP_ZONE);
     let shelf = row.dnd_hover_payload::<ShelfDrag>().map(|drag| drag.asset.clone());
@@ -767,10 +767,10 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
             app.run("material.load", shelf_drop_place(json!({"path": path}), layer.id, inside));
         }
         Some(Asset::SmartMask(smart_mask)) => {
-            app.run("mask.smart.apply", json!({"name": smart_mask, "layer": layer.id.0}));
+            app.run("mask.smart.append", json!({"name": smart_mask, "layer": layer.id.0}));
         }
         Some(Asset::SavedMask(path)) => {
-            app.run("mask.smart.apply", json!({"path": path, "layer": layer.id.0}));
+            app.run("mask.smart.append", json!({"path": path, "layer": layer.id.0}));
         }
         Some(Asset::Filter(filter)) => {
             app.run("layer.select", json!({"layer": layer.id.0}));

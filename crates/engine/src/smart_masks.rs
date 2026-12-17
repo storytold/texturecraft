@@ -1,5 +1,5 @@
 //! Smart masks: procedural mask presets (generators and patterns driven by the baked mesh maps)
-//! that replace a layer's mask in one step. Smart materials build their masks from the same
+//! that replace or append to a layer's mask in one step. Smart materials build their masks from the same
 //! presets. A user smart mask is a layer's mask saved to a `.tcmask` file (the `.tcraft`
 //! container holding one layer that carries the mask) and applied back like a preset.
 
@@ -19,6 +19,15 @@ use crate::{EngineError, Result, Session, cmd};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("mask.smart.apply", "Apply smart mask", [], None, "{name: smart mask id or label, layer?} or {path: .tcmask file, layer?}", has_layer, apply_cmd),
+        cmd!(
+            "mask.smart.append",
+            "Append smart mask",
+            [],
+            None,
+            "{name: smart mask id or label, layer?} or {path: .tcmask file, layer?} — appends effects to the layer mask, or creates it if absent",
+            has_layer,
+            append_cmd
+        ),
         cmd!(
             "mask.smart.create",
             "Create smart mask",
@@ -222,10 +231,16 @@ impl Session {
     /// Replace layer `layer`'s mask with the one in a user smart mask file (one undo step).
     pub fn apply_smart_mask_bytes(&mut self, layer: LayerId, bytes: &[u8]) -> Result<()> {
         let pf = texturecraft_formats::load_project_bytes(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
-        self.apply_smart_mask_file(layer, pf)
+        self.apply_smart_mask_file(layer, pf, false)
     }
 
-    fn apply_smart_mask_file(&mut self, layer: LayerId, pf: texturecraft_formats::ProjectFile) -> Result<()> {
+    /// Append a saved mask's effects to the layer's own or inherited mask.
+    pub fn append_smart_mask_bytes(&mut self, layer: LayerId, bytes: &[u8]) -> Result<()> {
+        let pf = texturecraft_formats::load_project_bytes(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
+        self.apply_smart_mask_file(layer, pf, true)
+    }
+
+    fn apply_smart_mask_file(&mut self, layer: LayerId, pf: texturecraft_formats::ProjectFile, append: bool) -> Result<()> {
         let mask = pf
             .project
             .texture_sets
@@ -234,6 +249,10 @@ impl Session {
             .and_then(|root| pf.project.layers.get(&root))
             .and_then(|l| l.mask.clone())
             .ok_or_else(|| EngineError::Other("the smart mask file has no mask".into()))?;
+
+        if append && mask.effects.is_empty() && self.doc.project.layer(self.doc.project.mask_owner(layer))?.mask.is_some() {
+            return Ok(());
+        }
 
         let resources: BTreeMap<String, Arc<Vec<u8>>> = pf.resources.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
         let src = crate::session::Document {
@@ -268,16 +287,18 @@ impl Session {
                 }
             }
             let mut new = copy_mask(&src, &mask, &mut s.doc, size)?;
-            for source in new.effects.iter_mut().flat_map(|effect| sources_mut(&mut effect.kind)) {
-                if let Source::Image { name, .. } = source
-                    && let Some(renamed) = renames.get(name.as_str())
-                {
+            for name in new.effects.iter_mut().flat_map(Effect::images_mut) {
+                if let Some(renamed) = renames.get(name) {
                     *name = renamed.clone();
                 }
             }
-            let old = s.doc.project.layer_mut(layer)?.mask.replace(new);
-            for e in old.map(|m| m.effects).unwrap_or_default() {
-                s.doc.pixels.masks.remove(&e.id);
+            if append {
+                append_mask(s, layer, new)?;
+            } else {
+                let old = s.doc.project.layer_mut(layer)?.mask.replace(new);
+                for e in old.map(|m| m.effects).unwrap_or_default() {
+                    s.doc.pixels.masks.remove(&e.id);
+                }
             }
             s.target = StackTarget::Mask;
             Ok(())
@@ -292,9 +313,65 @@ fn sources_mut(kind: &mut EffectKind) -> Vec<&mut Source> {
     match kind {
         EffectKind::Fill { source, .. } => vec![source],
         EffectKind::Material(fill) => fill.sources.values_mut().collect(),
-        EffectKind::Generator(generator) => generator.inputs.values_mut().collect(),
+        EffectKind::Generator(generator) => generator.sources_mut().collect(),
         _ => Vec::new(),
     }
+}
+
+fn effect_sources_mut(effect: &mut Effect) -> impl Iterator<Item = &mut Source> {
+    sources_mut(&mut effect.kind).into_iter().chain(effect.inputs.values_mut())
+}
+
+/// Give an instance its own copy of the effective mask before appending. References
+/// within that mask follow the copy; external anchors must still be valid below
+/// the destination in this texture set.
+fn append_mask(s: &mut Session, layer: LayerId, incoming: Mask) -> Result<()> {
+    let owner = s.doc.project.mask_owner(layer);
+    if owner != layer {
+        let inherited = s.doc.project.layer(owner)?.mask.clone();
+        if let Some(mut mask) = inherited {
+            let (set, _, _) = s.doc.project.locate(layer).ok_or_else(|| EngineError::Other("layer not in a stack".into()))?;
+            let size = s.doc.project.texture_set(set)?.size();
+            let mut anchors = BTreeMap::new();
+            for effect in &mut mask.effects {
+                let old = effect.id;
+                effect.id = s.doc.project.alloc_id();
+                if matches!(effect.kind, EffectKind::Anchor) {
+                    anchors.insert(old, effect.id);
+                }
+                if let Some(image) = s.doc.pixels.masks.get(&old).cloned() {
+                    s.doc.pixels.masks.insert(effect.id, crate::layer_ops::fit(&image, size, &[0, 0]));
+                }
+            }
+            for source in mask.effects.iter_mut().flat_map(effect_sources_mut) {
+                if let Source::Anchor { anchor, channel, .. } = source {
+                    if let Some(new) = anchors.get(anchor) {
+                        *anchor = *new;
+                    } else {
+                        crate::mask_cmds::anchor_source(s, "mask.smart.append", layer, *anchor, *channel)?;
+                    }
+                }
+            }
+            s.doc.project.layer_mut(layer)?.mask = Some(mask);
+        }
+    }
+    let target = s.doc.project.layer_mut(layer)?;
+    match &mut target.mask {
+        Some(mask) => mask.effects.extend(incoming.effects),
+        None => target.mask = Some(incoming),
+    }
+    Ok(())
+}
+
+/// Append the built-in preset's authored effects in one undo step.
+pub fn append(s: &mut Session, layer: LayerId, name: &str) -> Result<()> {
+    let sm = find(name).ok_or_else(|| EngineError::Other(format!("unknown smart mask {name}")))?;
+    s.edit(&crate::session::history_label(crate::session::APPLY_SMART_MASK_TEMPLATE, sm.label), |s| {
+        let incoming = mask(&mut s.doc.project, sm.id, false)?;
+        append_mask(s, layer, incoming)?;
+        s.target = StackTarget::Mask;
+        Ok(())
+    })
 }
 
 /// `mask` of document `src` with fresh effect ids from `dst` (anchor sources follow), its painted pixels moved to `dst` at `size`.
@@ -313,12 +390,34 @@ fn copy_mask(src: &crate::session::Document, mask: &Mask, dst: &mut crate::sessi
     }
 
     // Sources that read an anchor effect of this mask follow it to its new id
-    for source in copy.effects.iter_mut().flat_map(|effect| sources_mut(&mut effect.kind)) {
+    for source in copy.effects.iter_mut().flat_map(effect_sources_mut) {
         if let Source::Anchor { anchor, .. } = source {
             *anchor = *moved.get(anchor).ok_or_else(|| EngineError::Other(format!("smart mask refers to anchor {} outside this mask", anchor.0)))?;
         }
     }
     Ok(copy)
+}
+
+fn append_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let layer = layer_param(s, "mask.smart.append", p)?;
+    if let Some(path) = strp(p, "path") {
+        append_file(s, layer, path)?;
+    } else {
+        let name = strp(p, "name").ok_or_else(|| bad("mask.smart.append", "name or path is required"))?;
+        append(s, layer, name)?;
+    }
+    Ok(json!({ "layer": layer.0 }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn append_file(s: &mut Session, layer: LayerId, path: &str) -> Result<()> {
+    let file = texturecraft_formats::load_project(std::path::Path::new(path)).map_err(|e| bad("mask.smart.append", format!("cannot read {path}: {e}")))?;
+    s.apply_smart_mask_file(layer, file, true)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn append_file(_: &mut Session, _: LayerId, _: &str) -> Result<()> {
+    Err(EngineError::Other("file paths are not available in the browser".into()))
 }
 
 fn apply_cmd(s: &mut Session, p: &Value) -> Result<Value> {
@@ -335,7 +434,7 @@ fn apply_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_file(s: &mut Session, layer: LayerId, path: &str) -> Result<()> {
     let file = texturecraft_formats::load_project(std::path::Path::new(path)).map_err(|e| bad("mask.smart.apply", format!("cannot read {path}: {e}")))?;
-    s.apply_smart_mask_file(layer, file)
+    s.apply_smart_mask_file(layer, file, false)
 }
 
 #[cfg(target_arch = "wasm32")]
