@@ -123,13 +123,13 @@ fn dimensions(image: Option<&texturecraft_engine::compose::ImageRes>) -> Option<
 }
 
 /// Inspect one source picture at a time, including any tile the user chooses.
-pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source: &Source) {
+pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source: &Source, tile_selection: egui::Id) {
     let name = match source {
         Source::Image { name, .. } => Some(name.as_str()),
         Source::ImageTiles { tiles, .. } => {
             let options: Vec<_> = tiles.keys().copied().collect();
             let Some(first) = options.first() else { return };
-            let id = sheet.ui.make_persistent_id(("picture_metadata_tile", tiles));
+            let id = tile_selection;
             let selected = sheet.ui.data(|data| data.get_temp::<u32>(id)).filter(|tile| tiles.contains_key(tile)).unwrap_or(*first);
             let picked = sheet.dropdown(tr("Picture tile"), selected, &options, |tile| tile.to_string(), None).0.unwrap_or(selected);
             sheet.ui.data_mut(|data| data.insert_temp(id, picked));

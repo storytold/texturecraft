@@ -269,7 +269,8 @@ pub(crate) fn source_card(
         Source::Image { normal_format, .. } | Source::ImageTiles { normal_format, .. } => {
             if sheet.fold(tr("Attributes"), None, false) {
                 sheet.with_attribute_scope(("picture_attributes", fill_key(base), slot_of.key()), |sheet| {
-                    crate::picture_attributes::show(app, sheet, &source);
+                    let tile_selection = sheet.ui.make_persistent_id(("picture_metadata_tile", fill_key(base), slot_of.key()));
+                    crate::picture_attributes::show(app, sheet, &source, tile_selection);
                 });
                 if slot_of.kind() == ChannelKind::NormalMap {
                     let formats = [tr("OpenGL"), tr("DirectX")];

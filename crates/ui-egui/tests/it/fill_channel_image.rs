@@ -233,3 +233,43 @@ fn two_picture_cards_expose_independent_size_attributes() {
     assert_eq!(sizes.len(), 2, "both picture cards expose their size");
     assert_ne!(sizes[0], sizes[1], "each attribute has its own reachable node");
 }
+
+#[test]
+fn tiled_picture_cards_keep_independent_tile_selections() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut names = Vec::new();
+    for side in [4, 8] {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(side, side, image::Rgba([90, 90, 90, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        names.push(session.import_resource_bytes(&format!("tile-{side}.png"), bytes).unwrap());
+    }
+    let layer = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].as_u64().unwrap();
+    let LayerKind::Fill(fill) = &mut session.doc.project.layer_mut(LayerId(layer)).unwrap().kind else { panic!("a fill layer") };
+    let tiles = [(1001, names[0].clone()), (1002, names[1].clone())].into();
+    let source = Source::ImageTiles { tiles, normal_format: Default::default() };
+    fill.sources.insert(Channel::BaseColor, source.clone());
+    fill.sources.insert(Channel::Roughness, source);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1800.0, 2400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+    click_node(&mut harness, egui::Role::Tab, "Material");
+    for _ in 0..2 {
+        let at =
+            harness.get_all_by_role_and_label(egui::Role::Button, "Attributes").map(|node| node.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        crate::filter_support::click_at(&mut harness, at);
+        harness.run_steps(4);
+    }
+    let first =
+        harness.get_all_by_role_and_label(egui::Role::ComboBox, "Picture tile").map(|node| node.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    crate::filter_support::click_at(&mut harness, first);
+    harness.run_steps(4);
+    click_node(&mut harness, egui::Role::ListBoxOption, "1002");
+    harness.run_steps(4);
+    assert_eq!(harness.get_all_by_label("Size: 8 \u{00d7} 8").count(), 1);
+    assert_eq!(harness.get_all_by_label("Size: 4 \u{00d7} 4").count(), 1);
+}
