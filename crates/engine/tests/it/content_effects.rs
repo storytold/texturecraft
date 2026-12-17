@@ -63,7 +63,7 @@ fn transferring_mask_paint_keeps_the_pixels_and_undoes_new_mask_creation() {
 fn undo_transfer_into_an_existing_stack_settles_the_selected_effect() {
     let mut s = session();
     let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
-    let effect = id(execute(&mut s, "effect.add.fill", &json!({"target": "content"})).unwrap(), "effect");
+    let effect = id(execute(&mut s, "effect.add.paint", &json!({"target": "content"})).unwrap(), "effect");
     let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     execute(&mut s, "effect.add.fill", &json!({"target": "content"})).unwrap();
     execute(&mut s, "layer.select", &json!({"layer": source, "target": effect})).unwrap();
@@ -75,6 +75,22 @@ fn undo_transfer_into_an_existing_stack_settles_the_selected_effect() {
     assert_eq!(s.target, StackTarget::Content);
     s.redo().unwrap();
     assert_eq!(s.target, StackTarget::Content);
+}
+
+#[test]
+fn history_preserves_a_selected_inherited_mask_effect() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &json!({"layer": source})).unwrap();
+    let effect = id(execute(&mut s, "effect.add.paint", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source})).unwrap(), "layer");
+    execute(&mut s, "layer.select", &json!({"layer": instance, "target": effect})).unwrap();
+    execute(&mut s, "layer.rename", &json!({"name": "Renamed instance"})).unwrap();
+    s.undo().unwrap();
+    assert_eq!(s.selected_layer(), Some(LayerId(instance)));
+    assert_eq!(s.target, StackTarget::Effect(LayerId(effect)));
+    s.redo().unwrap();
+    assert_eq!(s.target, StackTarget::Effect(LayerId(effect)));
 }
 
 #[test]
