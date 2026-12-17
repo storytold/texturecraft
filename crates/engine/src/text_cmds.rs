@@ -115,7 +115,10 @@ fn font_bytes(family: Option<&str>, style: Option<&str>) -> Result<(std::borrow:
             None => DEFAULT_FAMILIES.iter().find_map(|f| pick(f)),
         };
         if let Some(face) = face {
-            let size = std::fs::metadata(&face.path).map(|m| m.len()).unwrap_or(u64::MAX);
+            let size = match std::fs::metadata(&face.path) {
+                Ok(metadata) => metadata.len(),
+                Err(e) => return Err(bad("resource.text", format!("cannot read {}: {e}", face.path.display()))),
+            };
             if size > MAX_FONT_BYTES {
                 return Err(bad("resource.text", format!("{} is too large", face.path.display())));
             }

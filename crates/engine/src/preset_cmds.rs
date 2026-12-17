@@ -151,7 +151,11 @@ impl UserPresets {
     fn delete(&self, name: &str) {
         if let Some(path) = self.file(name) {
             // A file that is already gone is fine.
-            let _ = std::fs::remove_file(path);
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("cannot remove preset file {}: {e}", path.display());
+            }
         }
     }
 
@@ -184,9 +188,15 @@ impl Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_export_presets(&mut self, dir: std::path::PathBuf) -> Vec<String> {
         let mut warnings = Vec::new();
-        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).collect())
-            .unwrap_or_default();
+        let mut files: Vec<std::path::PathBuf> = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).collect(),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warnings.push(format!("{}: {e}", dir.display()));
+                }
+                Vec::new()
+            }
+        };
         files.sort();
         let mut lib = UserPresets { list: Vec::new(), dir: Some(dir) };
         let mut taken = TakenNames::default();
