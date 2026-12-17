@@ -2918,7 +2918,7 @@ mod blend_step_tests {
             let area = egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                 ui.set_min_width(220.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(80.0, 24.0), Sense::hover());
-                let menu = ui.interact(rect, ui.id().with("blend"), Sense::click());
+                let menu = ui.interact(rect, ui.scope_id().with("blend"), Sense::click());
                 if focus {
                     menu.request_focus();
                 }
@@ -2927,7 +2927,7 @@ mod blend_step_tests {
                 }
                 ui.add_space(800.0);
             });
-            offset = area.state.offset().y;
+            offset = area.state.clamped_offset().y;
         });
         offset
     }
