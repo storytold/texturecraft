@@ -90,6 +90,11 @@ fn view_widget(ui: &Ui, rect: Rect, id: egui::Id, sense: Sense) -> egui::Respons
 
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays
 pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
+    // A hidden native child cannot service its popups after a reset or mode change.
+    if !app.ui.detached_canvases.any_detached() || app.ui.mode == crate::state::Mode::Rendering || !app.session.project_open {
+        app.clear_canvas_popups(egui::ViewportId::from_hash_of("detached-canvas"));
+    }
+
     let mode = app.ui.mode;
     let bake_painting = mode == crate::state::Mode::Baking
         && app.ui.bake_paint_brush.on
@@ -288,11 +293,9 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
         let bounds = ui.input(|input| {
             let viewport = input.viewport();
             let size = viewport.inner_rect.map_or_else(|| ui.max_rect().size(), |inner| inner.size());
-            Some(CanvasBounds { position: viewport.outer_rect.map(|outer| [outer.min.x, outer.min.y]), size: [size.x, size.y] })
+            CanvasBounds { position: viewport.outer_rect.map(|outer| [outer.min.x, outer.min.y]), size: [size.x, size.y] }
         });
-        if let Some(bounds) = bounds {
-            app.ui.detached_canvases.remember_bounds(canvas, bounds);
-        }
+        app.ui.detached_canvases.remember_bounds(canvas, bounds);
         let rect = ui.available_rect_before_wrap();
         let mut sync = PendingSync::default();
         let active_before = app.session.stroke_active();
@@ -336,11 +339,7 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
         {
             app.toast(error.to_string(), true);
         }
-        if app.viewport_popup_owner == Some(window) {
-            app.properties_popup = None;
-            app.layer_pick_list = None;
-            app.viewport_popup_owner = None;
-        }
+        app.clear_canvas_popups(window);
         app.ui.detached_canvases.set_detached(canvas, false);
         context.request_repaint();
         return;

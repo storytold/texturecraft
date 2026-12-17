@@ -47,14 +47,14 @@ pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, ui: &Ui, response: 
     }
 
     if let Some(at) = response.interact_pointer_pos() {
-        app.viewport_popup_owner = Some(ui.ctx().viewport_id());
+        app.properties_popup_owner = Some(ui.ctx().viewport_id());
         app.properties_popup = Some(PropertiesPopup::Open { at, bounds: view });
     }
 }
 
 /// Draws the open popup when it owns input, with outside presses and mode changes closing it
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if app.viewport_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ctx.viewport_id() || !app.session.project_open || app.properties_popup.is_none() {
+    if app.properties_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ctx.viewport_id() || !app.session.project_open || app.properties_popup.is_none() {
         return;
     }
 

@@ -65,7 +65,7 @@ pub(crate) fn click(app: &mut TextureCraftApp, viewport_id: egui::ViewportId, at
     let viewport = app.session.viewport;
     match app.session.layers_under(point, viewport) {
         Ok((_, rows)) if rows.len() > 1 => {
-            app.viewport_popup_owner = Some(viewport_id);
+            app.layer_popup_owner = Some(viewport_id);
             app.layer_pick_list = Some(LayerPickList {
                 at,
                 point,
@@ -118,7 +118,7 @@ fn area_id() -> egui::Id {
 
 /// Draws the open list; a row click selects its layer; Esc, a press outside or a document or view change closes it
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if app.viewport_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ctx.viewport_id() {
+    if app.layer_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ctx.viewport_id() {
         return;
     }
     let (any_down, pressed_at, escape) =

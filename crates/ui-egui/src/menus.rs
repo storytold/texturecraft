@@ -343,6 +343,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.viewport.detach2d" => toggle_canvas(app, crate::detached_canvases::Canvas::TwoD),
         "ui.layout.swap" => {
             if app.ui.detached_canvases.any_detached() {
+                app.clear_canvas_popups(egui::ViewportId::from_hash_of("detached-canvas"));
                 app.ui.detached_canvases.swap();
             }
             app.ui.swap_views = !app.ui.swap_views;
@@ -780,6 +781,9 @@ fn shift_only(held: Modifiers) -> bool {
 
 /// Toggle the single detached canvas while retaining its last native bounds.
 fn toggle_canvas(app: &mut TextureCraftApp, canvas: crate::detached_canvases::Canvas) {
+    if app.ui.detached_canvases.any_detached() {
+        app.clear_canvas_popups(egui::ViewportId::from_hash_of("detached-canvas"));
+    }
     let detached = !app.ui.detached_canvases.detached(canvas);
     app.ui.detached_canvases.set_detached(canvas, detached);
     if detached {

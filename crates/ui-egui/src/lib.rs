@@ -416,7 +416,8 @@ pub struct TextureCraftApp {
     pub moving_on_model: Option<move_on_model::MoveOnModel>,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: Option<properties_popup::PropertiesPopup>,
-    pub(crate) viewport_popup_owner: Option<egui::ViewportId>,
+    pub(crate) properties_popup_owner: Option<egui::ViewportId>,
+    pub(crate) layer_popup_owner: Option<egui::ViewportId>,
     /// The layers under an R + click in the 3D view to pick one from
     pub layer_pick_list: Option<layer_pick_list::LayerPickList>,
     properties_scroll: property_sheet::PropertiesScroll,
@@ -550,6 +551,19 @@ fn uses_wayland(ctx: &egui::Context) -> bool {
 }
 
 impl TextureCraftApp {
+    pub(crate) fn clear_canvas_popups(&mut self, window: egui::ViewportId) {
+        if self.properties_popup_owner == Some(window) {
+            self.properties_popup = None;
+            self.properties_popup_owner = None;
+        }
+        if self.layer_popup_owner == Some(window) {
+            self.layer_pick_list = None;
+            self.layer_popup_owner = None;
+        }
+    }
+}
+
+impl TextureCraftApp {
     /// The app around `session`, with the saved UI state (or defaults in the OS language) and the GPU viewport.
     pub fn new(cc: &eframe::CreationContext<'_>, mut session: Session) -> TextureCraftApp {
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -648,7 +662,8 @@ impl TextureCraftApp {
             last_paint_uv: None,
             moving_on_model: None,
             properties_popup: None,
-            viewport_popup_owner: None,
+            properties_popup_owner: None,
+            layer_popup_owner: None,
             layer_pick_list: None,
             properties_scroll: property_sheet::PropertiesScroll::default(),
             picking_id_color: None,

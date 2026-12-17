@@ -523,7 +523,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                         app.library = None;
                     }
 
-                    ui.detached_canvases = std::mem::take(&mut app.ui.detached_canvases);
+                    ui.detached_canvases.restore_runtime_from(&app.ui.detached_canvases);
 
                     // Pending dialogs and editor text do not appear in the serialized state
                     if params.get("windows").is_none() {
@@ -615,6 +615,17 @@ mod tests {
         let reply = handle(harness.state_mut(), &egui::Context::default(), "ui.set", &serde_json::json!({"hide_ui": true}));
         assert_eq!(reply["ok"], true);
         assert!(harness.state().ui.detached_canvases.detached(canvas));
+        let reply = handle(
+            harness.state_mut(),
+            &egui::Context::default(),
+            "ui.set",
+            &serde_json::json!({
+                "detached_canvases": {"two_d_bounds": {"position": null, "size": [800.0, 600.0]}}
+            }),
+        );
+        assert_eq!(reply["ok"], true);
+        assert!(harness.state().ui.detached_canvases.detached(canvas));
+        assert_eq!(harness.state().ui.detached_canvases.bounds(canvas).map(|bounds| bounds.size), Some([800.0, 600.0]));
     }
 
     #[test]

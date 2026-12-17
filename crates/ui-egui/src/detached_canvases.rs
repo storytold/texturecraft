@@ -70,6 +70,12 @@ impl DetachedCanvases {
         self.owner.is_some()
     }
 
+    pub fn restore_runtime_from(&mut self, previous: &Self) {
+        self.owner = previous.owner;
+        self.window_bounds = previous.window_bounds;
+        self.child_stroke = previous.child_stroke;
+    }
+
     pub fn child_stroke(&self) -> bool {
         self.child_stroke
     }
