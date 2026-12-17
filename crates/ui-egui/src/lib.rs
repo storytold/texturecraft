@@ -268,6 +268,8 @@ pub use high_poly_job::HighPolyJob;
 pub use running_bake::RunningBake;
 pub use state::UiState;
 pub use texturecraft_render::gpu_memory;
+#[cfg(not(target_arch = "wasm32"))]
+pub use texturecraft_render::headless::choose_backends;
 
 /// The app as the updater knows it: its releases, and the icon and color of its update prompt.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1762,6 +1764,10 @@ impl eframe::App for TextureCraftApp {
         if self.gpu_was_reset() {
             return;
         }
+
+        // First, under every widget: the grips stack above the rest themselves, but the container drawn last took every press
+        #[cfg(not(target_arch = "wasm32"))]
+        titlebar::window_edges(ui);
 
         let ctx = ui.ctx().clone();
         self.histograms.shown = false;

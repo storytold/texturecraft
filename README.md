@@ -168,6 +168,10 @@ build input (releases always use it): `CRAFT_FONTS_DIR="$PWD/../craft-fonts" car
 If the app cannot start (no usable GPU, say) or has to close, it says why in a message box and
 appends the details to `errors.log` beside its settings (`%APPDATA%\TextureCraft\data` on Windows,
 `~/Library/Application Support/TextureCraft` on macOS, `~/.local/share/texturecraft` on Linux).
+On Windows and Linux, if the graphics driver ends the start before the window opens, TextureCraft starts again on
+OpenGL, says so under the menu bar and keeps using OpenGL until the next update; deleting `opengl-fallback.txt`
+beside `errors.log` makes it try the default again. `--gpu`, `--power-pref`, `WGPU_BACKEND`, `WGPU_ADAPTER_NAME` and
+`WGPU_POWER_PREF` skip this.
 On a machine with several GPUs, `--gpu <part of the name>` or `--power-pref high` picks one.
 
 ### Use it from Claude Code and other agents

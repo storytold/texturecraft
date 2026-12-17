@@ -49,13 +49,26 @@ pub fn relaunch(arguments: &[std::ffi::OsString]) -> Result<(), String> {
         return Err(tr("TextureCraft already restarted once after the graphics driver reset the GPU").to_owned());
     }
 
+    start_again(arguments, RELAUNCHED_ENV)
+}
+
+/// Marks a process the start watcher started on OpenGL after the default graphics API crashed its start
+pub const OPENGL_RESTART_ENV: &str = "TEXTURECRAFT_RESTARTED_ON_OPENGL";
+
+/// Start this program (an AppImage's image) again with `arguments` and of the restart markers only `marker` set, without waiting
+pub fn start_again(arguments: &[std::ffi::OsString], marker: &str) -> Result<(), String> {
+    let mut command = this_program()?;
+    command.args(arguments).env_remove(RELAUNCHED_ENV).env_remove(OPENGL_RESTART_ENV).env(marker, "1");
+    craft_update::process::spawn_detached(command)
+}
+
+/// A command that runs this program: an AppImage's image, not its mounted copy that goes away when this process exits
+pub fn this_program() -> Result<std::process::Command, String> {
     let program = match std::env::var_os("APPIMAGE").filter(|image| !image.is_empty()) {
         Some(image) => PathBuf::from(image),
         None => std::env::current_exe().map_err(|error| error.to_string())?,
     };
-    let mut command = craft_update::process::command(&program);
-    command.args(arguments).env(RELAUNCHED_ENV, "1");
-    craft_update::process::spawn_detached(command)
+    Ok(craft_update::process::command(&program))
 }
 
 /// Save the project to its recovery folder once the viewport's device was reset. Whether the GPU is gone, so

@@ -3703,3 +3703,41 @@ fn export_window_snapshots() {
     harness.state_mut().ui.export.tab = 2;
     save(&mut harness, &output_dir, &format!("ep-list-{theme}"));
 }
+
+/// The notice a start on the OpenGL fallback shows under the menu bar (#1052)
+#[test]
+#[ignore]
+fn opengl_fallback_notice_snapshots() {
+    let Some(output_dir) = std::env::var_os("TC_UI_SNAPSHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let notice = texturecraft_ui_egui::i18n::tr(
+        "TextureCraft is using OpenGL because the graphics driver failed to start it the usual way. It will start with OpenGL from now on; the reason is in errors.log.",
+    );
+
+    let session = texturecraft_engine::Session::closed().unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|context| TextureCraftApp::new(context, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.state_mut().banner = Some(notice);
+    for (brightness, name) in [(Brightness::MediumDark, "medium"), (Brightness::Dark, "dark"), (Brightness::Light, "light")] {
+        harness.state_mut().ui.prefs.brightness = brightness;
+        save(&mut harness, &output_dir, &format!("gl-notice-empty-{name}"));
+    }
+    harness.state_mut().ui.prefs.brightness = Brightness::MediumDark;
+    let dismiss = harness.get_by_label("Dismiss").rect().center();
+    harness.hover_at(dismiss);
+    harness.run_steps(3);
+    save(&mut harness, &output_dir, "gl-notice-dismiss-hover");
+
+    let session =
+        texturecraft_engine::Session::new_project("Fallback start", texturecraft_engine::geom::primitives::cube(2.0), "builtin:cube", None, 128).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|context| TextureCraftApp::new(context, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.state_mut().banner = Some(notice);
+    save(&mut harness, &output_dir, "gl-notice-project");
+}

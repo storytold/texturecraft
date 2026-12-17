@@ -2,8 +2,8 @@
 //! and the window's title bar unless the system draws one. As the title bar it is craft-ui's
 //! `shell::TitleBar`: its free area moves the window and follows the system's double-click
 //! setting, and on a window without an OS frame it has the caption buttons of the desktop's
-//! layout; the window keeps invisible resize zones along its edges where the runtime does not
-//! answer the window's hit test itself (everywhere but Windows).
+//! layout. Where the app draws the frame, [`window_edges`] puts craft-ui's resize grips on the
+//! window's edges and corners on every system (on Windows they answer the window's hit test)
 //!
 //! Who draws the frame is decided once at startup ([`TitleBar::decide`]): Windows draws no OS
 //! frame, macOS keeps its traffic lights over the strip (a full-size content view with a hidden
@@ -12,12 +12,18 @@
 //! overrides that, and Settings › Interface › System title bar brings the OS frame back on the
 //! next start. The web build has no window frame: the strip is the menu bar.
 
-use craft_ui::contract::ShowContainer as _;
+use craft_ui::contract::overlay::{Resize, ResizeEdges};
+use craft_ui::contract::{Common, ContainerProps, Mount, Props as _, ShowContainer as _};
 use craft_ui::runtime::windows::WindowHost;
 use craft_window::policy::{Decision, TitleBarPref};
 use craft_window::{Frame, Layout};
 use egui::emath::GuiRounding as _;
-use egui::{Color32, CursorIcon, Id, LayerId, Order, PointerButton, Rect, ResizeDirection, Sense, Ui, ViewportCommand, pos2, vec2};
+use egui::{Color32, Id, Rect, Ui, ViewportCommand, pos2, vec2};
+
+mod window_edges;
+mod window_edges_style;
+
+use window_edges::WindowEdges;
 
 use crate::TextureCraftApp;
 use crate::theme::Tokens;
@@ -38,9 +44,6 @@ pub enum TitleBar {
 const ICON: f32 = 16.0;
 /// The space between the icon and the menus.
 const PAD: f32 = 8.0;
-/// Resize zone thickness along an edge, and the side of a corner zone.
-const EDGE: f32 = 5.0;
-const CORNER: f32 = 12.0;
 
 /// The app icon's PNGs (`assets/app-icon/hicolor`), smallest first: the strip draws the one that
 /// fills [`ICON`] points at the screen's scale without being stretched.
@@ -125,14 +128,12 @@ pub fn height(ui: &Ui) -> f32 {
     (ui.text_style_height(&egui::TextStyle::Body) + 14.0).clamp(28.0, 32.0)
 }
 
-/// The strip: the app icon, then the menus. Where the system draws the frame it is the menu bar;
-/// otherwise it is the window's title bar (craft-ui's), with the caption buttons where the frame
-/// has them and resize zones along the window's edges.
+/// The strip: the app icon, then the menus; the menu bar, or craft-ui's title bar where the app draws the frame
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let tk = Tokens::get(ui.ctx());
+    let tokens = Tokens::get(ui.ctx());
     let frame = WindowHost::of(ui.ctx()).frame();
     if matches!(frame, craft_window::policy::Frame::Native) {
-        egui::Panel::top("menu_bar").exact_size(height(ui)).show_separator_line(false).frame(egui::Frame::NONE.fill(tk.chrome)).show(ui, |ui| {
+        egui::Panel::top("menu_bar").exact_size(height(ui)).show_separator_line(false).frame(egui::Frame::NONE.fill(tokens.chrome)).show(ui, |ui| {
             let rect = ui.max_rect();
             let content = Rect::from_min_max(pos2(rect.left() + PAD, rect.top()), pos2(rect.right() - PAD, rect.bottom()));
             ui.scope_builder(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
@@ -143,7 +144,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         return;
     }
 
-    egui::Panel::top("menu_bar").show_separator_line(false).frame(egui::Frame::NONE.fill(tk.chrome)).show(ui, |ui| {
+    egui::Panel::top("menu_bar").show_separator_line(false).frame(egui::Frame::NONE.fill(tokens.chrome)).show(ui, |ui| {
         let bar = craft_ui::shell::TitleBar::new()
             .show(ui, |ui, _| {
                 paint_icon(ui);
@@ -154,10 +155,6 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
     });
-    // Windows' frame answers the resize edges itself (the runtime's hit test).
-    if matches!(frame, craft_window::policy::Frame::Integrated(_)) && !cfg!(windows) {
-        resize_zones(ui);
-    }
 }
 
 /// The app icon at the cursor, [`ICON`] points square, centred on the row and on whole pixels.
@@ -189,54 +186,27 @@ fn paint_icon(ui: &mut Ui) {
     ui.add_space(ICON + PAD);
 }
 
-fn maximized(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.viewport().maximized.unwrap_or(false))
-}
-
-fn zones(w: Rect) -> [(Rect, ResizeDirection, CursorIcon); 8] {
-    use ResizeDirection::*;
-    let (e, c) = (EDGE, CORNER);
-    [
-        (Rect::from_min_max(w.left_top(), pos2(w.right(), w.top() + e)), North, CursorIcon::ResizeVertical),
-        (Rect::from_min_max(pos2(w.left(), w.bottom() - e), w.right_bottom()), South, CursorIcon::ResizeVertical),
-        (Rect::from_min_max(w.left_top(), pos2(w.left() + e, w.bottom())), West, CursorIcon::ResizeHorizontal),
-        (Rect::from_min_max(pos2(w.right() - e, w.top()), w.right_bottom()), East, CursorIcon::ResizeHorizontal),
-        (Rect::from_min_size(w.left_top(), vec2(c, c)), NorthWest, CursorIcon::ResizeNwSe),
-        (Rect::from_min_size(w.right_top() - vec2(c, 0.0), vec2(c, c)), NorthEast, CursorIcon::ResizeNeSw),
-        (Rect::from_min_size(w.left_bottom() - vec2(0.0, c), vec2(c, c)), SouthWest, CursorIcon::ResizeNeSw),
-        (Rect::from_min_size(w.right_bottom() - vec2(c, c), vec2(c, c)), SouthEast, CursorIcon::ResizeNwSe),
-    ]
-}
-
-/// Invisible zones along the window's edges, above everything else; a press in one starts the
-/// system's resize in that direction. None while the window is maximized or full screen.
-fn resize_zones(ui: &mut Ui) {
+/// The window's resize grips; first in the root pass, so the empty container lies under every widget
+pub fn window_edges(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    if maximized(&ctx) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+
+    // The system's frame has its own edges, and craft-ui lays no grips there: the container would cost every frame for nothing
+    if matches!(WindowHost::of(&ctx).frame(), craft_window::policy::Frame::Native) {
         return;
     }
 
-    let w = ctx.content_rect();
-    let zui = ui.new_child(egui::UiBuilder::new().layer_id(LayerId::new(Order::Foreground, Id::unique("titlebar_resize"))).max_rect(w));
-    for (i, (r, dir, cursor)) in zones(w).into_iter().enumerate() {
-        // Drag only (not focusable): Tab does not stop on the zones.
-        let resp = zui.interact(r, Id::unique(("titlebar_resize", i)), Sense::DRAG).on_hover_cursor(cursor);
-        if resp.drag_started_by(PointerButton::Primary) {
-            ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
-            // The window manager runs the resize and, on X11 and Wayland, keeps the button
-            // release: end egui's drag now, or the next press would start nothing.
-            ctx.stop_dragging();
-            ctx.input_mut(|i| i.pointer = Default::default());
-        }
-    }
+    // An open popup keeps its presses: Windows' hit test would answer an edge before the popup saw them
+    let edges = if egui::Popup::is_any_open(&ctx) { Resize::edges(ResizeEdges::NONE) } else { Resize::GRIPS };
+    let mut window = ui.new_child(egui::UiBuilder::new().max_rect(ctx.content_rect()));
+    let props = ContainerProps::new().mount(Mount::window(edges));
+    WindowEdges { common: Common::new(), props }.id_salt("window_edges").show(&mut window, |_, _| {});
 }
 
-/// Once per frame after the UI, on macOS with the integrated strip: the traffic lights centred on
-/// the strip, inset from its left as far as from its top, and AppKit's `movable` flag following
-/// what is under the pointer (`movable` keeps the value last set).
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    use egui_kittest::kittest::Queryable as _;
 
     #[test]
     fn the_override_wins_then_the_setting_then_the_platform() {
@@ -265,13 +235,94 @@ mod tests {
         assert_eq!(desktop, expected);
     }
 
+    /// How far in from an edge the tests press: as deep as the old resize zones of the other systems reached
+    #[cfg(not(target_arch = "wasm32"))]
+    const EDGE_INSET_POINTS: f32 = 5.0;
+
+    /// TextureCraft's whole window, framed by the app, at `ppp` physical pixels per point
+    #[cfg(not(target_arch = "wasm32"))]
+    fn framed_app(ppp: f32) -> egui_kittest::Harness<'static, TextureCraftApp> {
+        app_window(ppp, crate::framework::install_framed)
+    }
+
+    /// TextureCraft's whole window at `ppp` physical pixels per point, its runtime installed by `install`
+    #[cfg(not(target_arch = "wasm32"))]
+    fn app_window(ppp: f32, install: fn(&egui::Context)) -> egui_kittest::Harness<'static, TextureCraftApp> {
+        let session = texturecraft_engine::sample_session(256, 64).expect("the sample project opens");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(1000.0, 700.0))
+            .with_pixels_per_point(ppp)
+            .with_context_setup(install)
+            .build_eframe(|cc| TextureCraftApp::new(cc, session));
+        harness.run_steps(4);
+        harness
+    }
+
+    /// What the window's hit test answers at `at` (on Windows the window procedure asks the same)
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hit(harness: &egui_kittest::Harness<'_, TextureCraftApp>, at: egui::Pos2) -> Option<craft_ui::runtime::windows::WindowHit> {
+        WindowHost::of(&harness.ctx).caption_regions(egui::ViewportId::ROOT).and_then(|regions| regions.hit(at))
+    }
+
+    /// Windows had no resize zones at all (#1017): a window the app frames resizes from its edges and corners
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn resize_corners_win_over_edges() {
-        let w = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0));
-        let at = |p: egui::Pos2| zones(w).into_iter().rev().find(|(r, ..)| r.contains(p)).map(|(_, d, _)| d);
-        assert_eq!(at(pos2(2.0, 2.0)), Some(ResizeDirection::NorthWest));
-        assert_eq!(at(pos2(500.0, 1.0)), Some(ResizeDirection::North));
-        assert_eq!(at(pos2(998.0, 300.0)), Some(ResizeDirection::East));
-        assert_eq!(at(pos2(500.0, 300.0)), None);
+    fn the_window_resizes_from_every_edge_and_corner() {
+        use craft_ui::runtime::windows::{ResizeEdge, WindowHit};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for ppp in [1.0, 1.5, 2.0] {
+            let harness = framed_app(ppp);
+            let window = harness.ctx.content_rect();
+            let center = window.center();
+            let cases = [
+                (pos2(center.x, window.top() + EDGE_INSET_POINTS), ResizeEdge::Top),
+                (pos2(center.x, window.bottom() - EDGE_INSET_POINTS), ResizeEdge::Bottom),
+                (pos2(window.left() + EDGE_INSET_POINTS, center.y), ResizeEdge::Left),
+                (pos2(window.right() - EDGE_INSET_POINTS, center.y), ResizeEdge::Right),
+                (window.left_top() + vec2(EDGE_INSET_POINTS, EDGE_INSET_POINTS), ResizeEdge::TopLeft),
+                (window.right_top() + vec2(-EDGE_INSET_POINTS, EDGE_INSET_POINTS), ResizeEdge::TopRight),
+                (window.left_bottom() + vec2(EDGE_INSET_POINTS, -EDGE_INSET_POINTS), ResizeEdge::BottomLeft),
+                (window.right_bottom() + vec2(-EDGE_INSET_POINTS, -EDGE_INSET_POINTS), ResizeEdge::BottomRight),
+            ];
+
+            for (at, edge) in cases {
+                assert_eq!(hit(&harness, at), Some(WindowHit::Resize(edge)), "{at:?} at {ppp}x resizes from {edge:?}");
+            }
+            assert!(!matches!(hit(&harness, center), Some(WindowHit::Resize(_))), "the middle of the window resizes nothing at {ppp}x");
+        }
+    }
+
+    /// An open menu keeps its presses at the window's edge, and the edge resizes again once it closes
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_open_menu_takes_the_window_edges() {
+        use craft_ui::runtime::windows::WindowHit;
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut harness = framed_app(1.0);
+        let window = harness.ctx.content_rect();
+        let edge = pos2(window.left() + EDGE_INSET_POINTS, window.center().y);
+        assert!(matches!(hit(&harness, edge), Some(WindowHit::Resize(_))), "the left edge resizes with no menu open");
+
+        harness.get_by_label("File").click();
+        harness.run_steps(3);
+        assert!(egui::Popup::is_any_open(&harness.ctx), "the File menu opened");
+        assert!(!matches!(hit(&harness, edge), Some(WindowHit::Resize(_))), "the left edge is the menu's while it is open");
+
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(!egui::Popup::is_any_open(&harness.ctx), "Escape closed the menu");
+        assert!(matches!(hit(&harness, edge), Some(WindowHit::Resize(_))), "the left edge resizes again");
+    }
+
+    /// A window the system frames keeps the system's edges: the app lays no grips of its own there
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_system_frame_keeps_its_own_edges() {
+        use craft_ui::runtime::windows::WindowHit;
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let harness = app_window(1.0, crate::framework::install_headless);
+        let window = harness.ctx.content_rect();
+        let edge = pos2(window.left() + EDGE_INSET_POINTS, window.center().y);
+        assert!(!matches!(hit(&harness, edge), Some(WindowHit::Resize(_))), "the left edge is the system's");
     }
 }

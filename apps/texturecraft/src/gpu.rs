@@ -190,6 +190,14 @@ pub fn configure(options: &mut NativeOptions, cli_gpu: Option<String>, cli_power
     Ok(())
 }
 
+/// Opens the window on OpenGL and keeps bakes and background renders there too (the fallback, `backend_fallback`)
+pub fn use_opengl(options: &mut NativeOptions) {
+    if let WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
+        create.instance_descriptor.backends = wgpu::Backends::GL;
+    }
+    texturecraft_ui_egui::choose_backends(wgpu::Backends::GL);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -34,12 +34,24 @@ fn instance(backends: wgpu::Backends) -> wgpu::Instance {
     wgpu::Instance::new(descriptor)
 }
 
-/// The adapter for work without a window (renders, path tracing, GPU baking). Like the desktop app,
-/// it honours `WGPU_ADAPTER_NAME` (part of the adapter's name or backend, any case) and `WGPU_POWER_PREF`
-/// (`high`, the default, `low` or `none`); the instance reads wgpu's other variables
-/// (`WGPU_BACKEND`, `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`, ...).
+// The backends the process chose without `WGPU_BACKEND` (the desktop app's OpenGL fallback)
+static CHOSEN: std::sync::OnceLock<wgpu::Backends> = std::sync::OnceLock::new();
+
+/// Limits [`adapter`] to `backends` for the rest of the process (set once; `WGPU_BACKEND` still wins)
+pub fn choose_backends(backends: wgpu::Backends) {
+    if CHOSEN.set(backends).is_err() {
+        log::warn!("the graphics backends for work without a window were already chosen");
+    }
+}
+
+/// The backends to look at: `WGPU_BACKEND` (`env`), else the process's choice, else all that this build has
+fn backends(env: Option<wgpu::Backends>, chosen: Option<wgpu::Backends>) -> wgpu::Backends {
+    env.or(chosen).unwrap_or_default() & wgpu::Instance::enabled_backend_features()
+}
+
+/// The adapter for work without a window (renders, path tracing, GPU baking), honouring `WGPU_ADAPTER_NAME`, `WGPU_POWER_PREF` (`high` by default) and wgpu's other variables like the desktop app
 pub fn adapter() -> Result<wgpu::Adapter, String> {
-    let enabled = wgpu::Backends::from_env().unwrap_or_default() & wgpu::Instance::enabled_backend_features();
+    let enabled = backends(wgpu::Backends::from_env(), CHOSEN.get().copied());
     let shared = enabled - wgpu::Backends::GL;
     let mut adapters = Vec::new();
     if !shared.is_empty() {
@@ -294,7 +306,22 @@ pub(crate) fn shares_test_device(info: &wgpu::AdapterInfo) -> bool {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::{Headless, Renderer, device, pick_adapter};
+    use super::{Headless, Renderer, backends, device, pick_adapter};
+
+    #[test]
+    fn the_chosen_backends_limit_the_adapters_unless_the_environment_names_one() {
+        use wgpu::Backends;
+        let built = wgpu::Instance::enabled_backend_features();
+
+        // Nothing chosen: every backend this build has
+        assert_eq!(backends(None, None), Backends::all() & built);
+
+        // The OpenGL fallback keeps bakes on OpenGL
+        assert!((backends(None, Some(Backends::GL)) - Backends::GL).is_empty());
+
+        // WGPU_BACKEND wins over the choice
+        assert!(!backends(Some(Backends::VULKAN), Some(Backends::GL)).contains(Backends::GL));
+    }
 
     /// A run explicitly requesting Lavapipe must exercise the Vulkan software adapter.
     #[test]
