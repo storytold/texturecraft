@@ -108,23 +108,31 @@ pub fn specs() -> Vec<CommandSpec> {
             has_layer,
             set
         ),
-        cmd!("effect.remove", "Remove effect", [], None, "{effect?: the selected effect}", has_layer, remove_effect),
+        cmd!("effect.remove", "Remove effect", [], None, "{effect?: one effect (default: selected effects)}", has_layer, remove_effect),
         cmd!(
             "effect.duplicate",
             "Duplicate effect",
             [],
             None,
-            "{effect?: the selected effect} → {effect} (the copy, just above it, pixels included)",
+            "{effect?: one effect (default: selected effects)} → {effect} (the copy, just above it, pixels included)",
             has_layer,
             duplicate_effect
         ),
-        cmd!("effect.move", "Move effect", [], None, "{effect, index: position in its stack, 0 = bottom (applied first)}", has_layer, move_effect),
+        cmd!(
+            "effect.move",
+            "Move effect",
+            [],
+            None,
+            "{effect?: one effect (default: selected effects), index: bottom of the block after moving, 0 = bottom (applied first)}",
+            has_layer,
+            move_effect
+        ),
         cmd!(
             "effect.moveUp",
             "Move effect up",
             ["Layers"],
             None,
-            "{effect?: the selected effect} — one place up its stack (applied later)",
+            "{effect?: one effect (default: selected effects)} — one place up its stack (applied later)",
             has_layer,
             |s, p| step_effect(s, p, EffectStep::Up)
         ),
@@ -133,7 +141,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move effect down",
             ["Layers"],
             None,
-            "{effect?: the selected effect} — one place down its stack (applied earlier)",
+            "{effect?: one effect (default: selected effects)} — one place down its stack (applied earlier)",
             has_layer,
             |s, p| step_effect(s, p, EffectStep::Down)
         ),
@@ -1042,6 +1050,7 @@ fn compare_from(cmd: &str, p: &Value, kind: &mut EffectKind) -> Result<()> {
 pub(crate) fn effect_id(s: &Session, p: &Value, cmd: &str) -> Result<LayerId> {
     match (u64p(p, "effect"), s.target) {
         (Some(e), _) => Ok(LayerId(e)),
+        (None, _) if p.get("effect").is_some_and(|effect| !effect.is_null()) => Err(bad(cmd, "`effect` must be an effect id")),
         (None, StackTarget::Effect(e)) => Ok(e),
         (None, _) => Err(bad(cmd, "`effect` is required (no effect is selected)")),
     }
@@ -1436,84 +1445,95 @@ fn stack_of(project: &mut Project, eid: LayerId) -> Option<(&mut Vec<Effect>, us
 
 fn duplicate_effect(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "effect.duplicate";
-    let eid = effect_id(s, p, CMD)?;
-    let new = s.edit("Duplicate effect", |s| {
-        let new = s.doc.project.alloc_id();
-        let (list, i) = stack_of(&mut s.doc.project, eid).ok_or_else(|| bad(CMD, format!("no effect {}", eid.0)))?;
-        let mut e = list.get(i).cloned().ok_or_else(|| bad(CMD, format!("no effect {}", eid.0)))?;
-        e.id = new;
-        e.name = format!("{} copy", e.name);
-        list.insert(i + 1, e);
-        // Painted effects keep their pixels (copy-on-write tiles: cheap).
+    let ids = crate::effect_selection::batch(s, p, CMD)?;
+    let first = *ids.first().ok_or_else(|| bad(CMD, "no effect selected"))?;
+    let copies = s.edit("Duplicate effect", |s| {
+        let copies: Vec<_> = ids.iter().map(|_| s.doc.project.alloc_id()).collect();
+        let (list, _) = stack_of(&mut s.doc.project, first).ok_or_else(|| bad(CMD, "no such effect"))?;
+        let above = list.iter().rposition(|e| ids.contains(&e.id)).ok_or_else(|| bad(CMD, "no such effect"))? + 1;
+        let block: Vec<_> =
+            list.iter().filter(|e| ids.contains(&e.id)).zip(&copies).map(|(e, &id)| Effect { id, name: format!("{} copy", e.name), ..e.clone() }).collect();
+        list.splice(above..above, block);
         let px = &mut s.doc.pixels;
-        if let Some(img) = px.masks.get(&eid).cloned() {
-            px.masks.insert(new, img);
-        }
-        for c in Channel::ALL {
-            if let Some(img) = px.layer(eid, c).cloned() {
-                px.layers.insert((new, c), img);
+        for (&eid, &new) in ids.iter().zip(&copies) {
+            if let Some(img) = px.masks.get(&eid).cloned() {
+                px.masks.insert(new, img);
+            }
+            for c in Channel::ALL {
+                if let Some(img) = px.layer(eid, c).cloned() {
+                    px.layers.insert((new, c), img);
+                }
             }
         }
-        Ok(new)
+        Ok(copies)
     })?;
-    if s.target == StackTarget::Effect(eid) {
-        s.target = StackTarget::Effect(new);
+    let new = *copies.last().ok_or_else(|| bad(CMD, "no effect duplicated"))?;
+    if ids.iter().any(|&id| s.target == StackTarget::Effect(id)) {
+        s.pick_effects(new, new, copies);
     }
     Ok(json!({ "effect": new.0 }))
 }
 
 fn move_effect(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "effect.move";
-    let eid = effect_id(s, p, CMD)?;
+    let ids = crate::effect_selection::batch(s, p, CMD)?;
+    let first = *ids.first().ok_or_else(|| bad(CMD, "no effect selected"))?;
     let index = u64p(p, "index").ok_or_else(|| bad(CMD, "`index` is required"))?;
     s.edit("Move effect", |s| {
-        let (list, i) = stack_of(&mut s.doc.project, eid).ok_or_else(|| bad(CMD, format!("no effect {}", eid.0)))?;
-        let e = list.remove(i);
+        let (list, _) = stack_of(&mut s.doc.project, first).ok_or_else(|| bad(CMD, "no such effect"))?;
+        let block: Vec<_> = list.extract_if(.., |e| ids.contains(&e.id)).collect();
         let to = usize::try_from(index).unwrap_or(usize::MAX).min(list.len());
-        list.insert(to, e);
+        list.splice(to..to, block);
         Ok(())
     })?;
     Ok(Value::Null)
 }
 
-/// Move an effect one place in its stack (one undo step; nothing at its end)
+/// Move selected effects one row, preserving gaps where possible.
 fn step_effect(s: &mut Session, p: &Value, step: EffectStep) -> Result<Value> {
     let cmd = match step {
         EffectStep::Up => "effect.moveUp",
         EffectStep::Down => "effect.moveDown",
     };
-    if p.get("effect").is_some_and(|effect| !effect.is_null()) && u64p(p, "effect").is_none() {
-        return Err(bad(cmd, "`effect` must be an effect id"));
-    }
 
-    let effect = effect_id(s, p, cmd)?;
-    let (list, index) = stack_of(&mut s.doc.project, effect).ok_or_else(|| bad(cmd, format!("no effect {}", effect.0)))?;
-    let to = match step {
-        EffectStep::Up if index + 1 < list.len() => index + 1,
-        EffectStep::Down if index > 0 => index - 1,
-        _ => return Ok(json!({ "moved": false })),
-    };
-
-    move_effect(s, &json!({ "effect": effect.0, "index": to }))?;
-    Ok(json!({ "moved": true }))
+    let ids = crate::effect_selection::batch(s, p, cmd)?;
+    let first = *ids.first().ok_or_else(|| bad(cmd, "no effect selected"))?;
+    let moved = s.edit_if_changed("Move effect", s.merge_edits, |s| {
+        let (list, _) = stack_of(&mut s.doc.project, first).ok_or_else(|| bad(cmd, "no such effect"))?;
+        let count = list.len();
+        let mut moved = false;
+        let mut swap = |from: usize, to: usize| {
+            if ids.contains(&list[from].id) && !ids.contains(&list[to].id) {
+                list.swap(from, to);
+                moved = true;
+            }
+        };
+        match step {
+            EffectStep::Up => (1..count).rev().for_each(|i| swap(i - 1, i)),
+            EffectStep::Down => (1..count).for_each(|i| swap(i, i - 1)),
+        }
+        Ok((moved, moved))
+    })?;
+    Ok(json!({ "moved": moved }))
 }
 
 fn remove_effect(s: &mut Session, p: &Value) -> Result<Value> {
-    let eid = effect_id(s, p, "effect.remove")?;
+    const CMD: &str = "effect.remove";
+    let ids = crate::effect_selection::batch(s, p, CMD)?;
+    let first = *ids.first().ok_or_else(|| bad(CMD, "no effect selected"))?;
     s.edit("Remove effect", |s| {
-        let content = match s.doc.project.effect(eid) {
-            Some((owner, _)) => s.doc.project.layer(owner)?.content_effects.iter().any(|e| e.id == eid),
-            None => return Err(bad("effect.remove", format!("no effect {}", eid.0))),
-        };
-        for l in s.doc.project.layers.values_mut() {
-            for list in l.mask.iter_mut().map(|m| &mut m.effects).chain(std::iter::once(&mut l.content_effects)) {
-                list.retain(|e| e.id != eid);
-            }
+        let (owner, _) = s.doc.project.effect(first).ok_or_else(|| bad(CMD, "no such effect"))?;
+        let layer = s.doc.project.layer_mut(owner)?;
+        let content = layer.content_effects.iter().any(|e| e.id == first);
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.as_mut().ok_or_else(|| bad(CMD, "no mask"))?.effects };
+        stack.retain(|e| !ids.contains(&e.id));
+        for id in &ids {
+            s.doc.pixels.masks.remove(id);
         }
-        s.doc.pixels.masks.remove(&eid);
-        s.doc.pixels.layers.retain(|(id, _), _| *id != eid);
-        if s.target == StackTarget::Effect(eid) {
+        s.doc.pixels.layers.retain(|(id, _), _| !ids.contains(id));
+        if ids.iter().any(|&id| s.target == StackTarget::Effect(id)) {
             s.target = if content { StackTarget::Content } else { StackTarget::Mask };
+            s.selected_effect_group = None;
         }
         Ok(())
     })?;

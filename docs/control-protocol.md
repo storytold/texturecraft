@@ -20,9 +20,9 @@ characters after trimming and contain no control characters. Renaming is undoabl
 Submitting the current name leaves history unchanged. The project file keeps its own name.
 
 `effect.histogram {effect, channel?, bins?}` counts the values an effect reads (a levels
-effect's input), so an agent can pick its input range from the data. `effect.move {effect,
-index}` reorders an effect within its stack (0 = bottom) and `effect.duplicate {effect}` copies
-one just above itself. `effect.moveUp {effect?}` / `effect.moveDown {effect?}` move the named (or
+effect's input), so an agent can pick its input range from the data. `effect.move {effect?,
+index}` reorders effects within a stack (0 = bottom, counted after lifting the selection).
+`effect.duplicate {effect?}` copies the picked rows just above the highest one. `effect.moveUp {effect?}` / `effect.moveDown {effect?}` move the named (or
 selected) effect one place and reply `{moved}` (false at that end). `effect.copy {effect?}` and `effect.cut {effect?}` put an effect on the
 layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's content or mask.
 
@@ -38,7 +38,11 @@ existing `clamp` setting applies to the combined and modified component curves.
 `layer.select {layers: [id], layer?}` selects several layers of one texture set at once (`layer`
 is the active one), and `{layer, range: true}` / `{layer, toggle: true}` do what Shift+click and
 Ctrl+click do in the Layers panel. `layer.select {layer, target}` takes `content`, `mask`, or
-the ID of an effect on the layer or on the mask it draws with. `layer.select {all: true}`
+the ID of an effect on the layer or on the mask it draws with. With an effect ID, `toggle`
+and `range` select effects in the same content or mask stack. Without an explicit `effect`,
+move, duplicate, copy, cut and remove act on that selection. Pasting inserts the block
+above the highest selected effect or at the top of the destination stack.
+`layer.select {all: true}`
 selects every shown row of the active texture
 set, including folder rows and layers in open folders. `{layer, toggle: true}` on the only selected
 layer leaves nothing selected. `layer.visible {layers, layer}` gives every listed layer the
@@ -46,9 +50,9 @@ opposite of `layer`'s visibility (the Layers panel's eye uses `{layer}` and acts
 only). `layer.group` puts the new folder at the place and in the folder of the topmost selected
 layer, the others in stack order; `layer.duplicate` puts the copies in one block above the
 topmost selected layer. Without `layer`, `layer.remove`, `layer.duplicate`,
-`layer.group` and `layer.visible` act on every selected layer; each of them and `layer.move
+`layer.copy`, `layer.cut`, `layer.group` and `layer.visible` act on every selected layer; each of them and `layer.move
 {layers, above | index}` also take an explicit `layers` list. `session.inspect` lists the
-selection as `selectedLayers` (top row first). A command that takes `layer` is checked against
+selection as `selectedLayers` (top row first) and `selectedEffects` (bottom first). A command that takes `layer` is checked against
 the named layer of the active texture set, so it runs even with nothing selected.
 
 `layer.layersAt {x, y, viewport?}` lists the layers laying something down where the mesh is under a

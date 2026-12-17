@@ -518,7 +518,7 @@ pub(crate) fn forwarded_press(bindings: &crate::keymap::Bindings, event: egui::E
 
 /// Layer shortcuts act on the selected effect instead of its layer (copy, cut, duplicate,
 /// remove), and paste a copied effect onto the selection.
-fn effect_command<'a>(app: &TextureCraftApp, id: &'a str) -> &'a str {
+pub(crate) fn effect_command<'a>(app: &TextureCraftApp, id: &'a str) -> &'a str {
     let effect = matches!(app.session.target, texturecraft_engine::StackTarget::Effect(_));
     match id {
         "layer.copy" if effect => "effect.copy",

@@ -210,7 +210,13 @@ fn check_enabled_for(spec: &CommandSpec, s: &mut Session, params: &Value) -> std
     let ts = s.ts();
     let project = &s.doc.project;
     let in_active_set = |id| project.locate(id).is_some_and(|(found, _, _)| found == ts);
-    let named_layer = id_param("layer").filter(|_| spec.params.contains("layer?")).filter(|id| in_active_set(*id));
+    let named_layer = id_param("layer")
+        .filter(|_| spec.params.contains("layer?"))
+        .or_else(|| {
+            let first = params.get("layers")?.as_array()?.first()?.as_u64()?;
+            spec.params.contains("layers?").then_some(texturecraft_core::LayerId(first))
+        })
+        .filter(|id| in_active_set(*id));
     let named_effect = id_param("effect").filter(|_| spec.params.starts_with("{effect"));
 
     // An effect's layer may sit in another texture set, drawn here by an instance

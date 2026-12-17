@@ -31,8 +31,7 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: &str, to: &str, below:
     harness.run_steps(3);
 }
 
-#[test]
-fn dragging_an_effect_row_reorders_its_stack() {
+fn effect_rows() -> (Harness<'static, TextureCraftApp>, LayerId, [u64; 3]) {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
     let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
     let mut add =
@@ -41,10 +40,92 @@ fn dragging_an_effect_row_reorders_its_stack() {
     execute(&mut session, "layer.select", &json!({"layer": layer.0})).unwrap();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 1400.0))
+        .with_step_dt(1.0 / 60.0)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
     harness.run_steps(4);
     click_selected_content_thumbnail(&mut harness);
+    (harness, layer, [a, b, c])
+}
+
+#[test]
+fn only_a_plain_double_click_renames_an_effect() {
+    use super::layer_multi_select::click;
+    use egui::{Event, Modifiers, PointerButton};
+
+    for modifiers in [Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::NONE] {
+        let (mut h, _, [a, b, c]) = effect_rows();
+        click(&mut h, "Effect C", Modifiers::NONE);
+
+        // Keep the first selection outside the double-click interval
+        h.run_steps(25);
+        let pos = h.get_by_label("Effect A").rect().center();
+        h.event(Event::ModifiersChanged(modifiers));
+        h.hover_at(pos);
+        h.run_steps(1);
+        for pressed in [true, false, true, false] {
+            h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
+            h.run_steps(1);
+        }
+
+        assert_eq!(h.state().ui.rename.is_some(), modifiers.is_none());
+        let selected = h.state().session.selected_effects().into_iter().map(|effect| effect.0).collect::<Vec<_>>();
+        let expected = if modifiers.command {
+            vec![c]
+        } else if modifiers.shift {
+            vec![a, b, c]
+        } else {
+            vec![a]
+        };
+        assert_eq!(selected, expected);
+    }
+}
+
+#[test]
+fn toolbar_trash_removes_only_the_selected_effect() {
+    let (mut h, layer, [a, _, c]) = effect_rows();
+    super::layer_multi_select::click(&mut h, "Effect B", egui::Modifiers::NONE);
+    let depth = h.state().session.history_labels().len();
+    h.get_by(|node| node.label().is_some_and(|label| label.starts_with("Remove ") && !label.starts_with("Remove effect Effect") && label.contains("Del")))
+        .click();
+    h.run_steps(3);
+    let s = &h.state().session;
+    assert_eq!(s.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>(), [a, c]);
+    assert_eq!(s.history_labels().len(), depth + 1);
+}
+
+#[test]
+fn effect_selection_drag_menu_copy_paste_and_delete_keep_stack_order() {
+    use super::layer_multi_select::{click, highlighted, row_menu};
+    use egui::{Event, Key, Modifiers};
+    let (mut h, layer, _) = effect_rows();
+    let names =
+        |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+    let depth = h.state().session.history_labels().len();
+    click(&mut h, "Effect C", Modifiers::NONE);
+    click(&mut h, "Effect A", Modifiers::COMMAND);
+    assert!(highlighted(&h, "Effect C") && highlighted(&h, "Effect A") && !highlighted(&h, "Effect B"));
+    drag(&mut h, "Effect C", "Effect B", false);
+    assert_eq!(names(&h), ["Effect B", "Effect A", "Effect C"]);
+    row_menu(&mut h, "Effect C", "Copy effect");
+    h.event(Event::Paste("Effect".into()));
+    h.run_steps(3);
+    assert_eq!(names(&h), ["Effect B", "Effect A", "Effect C", "Effect A", "Effect C"]);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(names(&h), ["Effect B", "Effect A", "Effect C"]);
+    click(&mut h, "Effect B", Modifiers::NONE);
+    click(&mut h, "Effect C", Modifiers::SHIFT);
+    assert!(highlighted(&h, "Effect A"));
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert!(names(&h).is_empty());
+    assert_eq!(h.state().session.history_labels().len(), depth + 4);
+}
+
+#[test]
+fn dragging_an_effect_row_reorders_its_stack() {
+    let (mut harness, layer, [a, b, c]) = effect_rows();
     let order =
         |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
     assert_eq!(order(&harness), [a, b, c]);

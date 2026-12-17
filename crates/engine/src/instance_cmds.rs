@@ -43,16 +43,20 @@ pub fn specs() -> Vec<CommandSpec> {
 /// Insert an instance of `source` (an instance's own source) into texture set `ts` above that
 /// set's selection, and select it.
 pub(crate) fn make_instance(s: &mut Session, source: LayerId, ts: usize) -> Result<LayerId> {
-    let src = s.doc.project.content_layer(source).ok_or_else(|| EngineError::Other(format!("layer {} has no source to instance", source.0)))?;
-    let (src_id, name) = (src.id, src.name.clone());
-    let id = s.doc.project.alloc_id();
     let sel = s.selected.get(&ts).copied().filter(|l| s.doc.project.locate(*l).is_some_and(|(t, _, _)| t == ts));
-    let inside = sel.and_then(|l| s.doc.project.layer(l).ok()).is_some_and(Layer::is_group);
-    s.doc.project.insert_layer(ts, Layer::new(id, name, LayerKind::Instance { source: src_id }, &[]), sel, inside)?;
+    let id = insert_instance(&mut s.doc, source, ts, sel, true)?;
     s.select_one(ts, id);
     if ts == s.ts() {
         s.target = StackTarget::Content;
     }
+    Ok(id)
+}
+
+fn insert_instance(doc: &mut Document, source: LayerId, ts: usize, above: Option<LayerId>, inside: bool) -> Result<LayerId> {
+    let src = doc.project.content_layer(source).ok_or_else(|| EngineError::Other(format!("layer {} has no source to instance", source.0)))?;
+    let (src_id, name) = (src.id, src.name.clone());
+    let id = doc.project.alloc_id();
+    doc.project.insert_layer(ts, Layer::new(id, name, LayerKind::Instance { source: src_id }, &[]), above, inside)?;
     Ok(id)
 }
 
@@ -68,7 +72,7 @@ fn instance(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn can_paste_instance(s: &Session) -> std::result::Result<(), String> {
     match &s.clipboard {
-        Some((_, id)) if s.doc.project.locate(*id).is_some() => Ok(()),
+        Some((_, id)) if std::iter::once(id).chain(&s.clipboard_rest).all(|id| s.doc.project.locate(*id).is_some()) => Ok(()),
         Some((doc, id)) if doc.project.effect(*id).is_some() => Err("the clipboard holds an effect (effect.paste)".into()),
         Some(_) => Err("the copied layer is no longer in the project (paste it instead)".into()),
         None => Err("the layer clipboard is empty".into()),
@@ -78,8 +82,13 @@ fn can_paste_instance(s: &Session) -> std::result::Result<(), String> {
 fn paste_instance(s: &mut Session, _: &Value) -> Result<Value> {
     let id = s.clipboard.as_ref().map(|(_, id)| *id).ok_or_else(|| EngineError::Other("the layer clipboard is empty".into()))?;
     let ts = s.ts();
-    let new = s.edit("Paste layer as instance", |s| make_instance(s, id, ts))?;
-    Ok(json!({ "layer": new.0 }))
+    let copies = s.edit("Paste layer as instance", |s| {
+        crate::layer_ops::paste_block(s, id, |doc, source, above, inside| insert_instance(doc, source, ts, above, inside))
+    })?;
+    let active = copies.first().copied().ok_or_else(|| EngineError::Other("no layer pasted".into()))?;
+    s.select_several(ts, active, active, copies);
+    s.target = StackTarget::Content;
+    Ok(json!({ "layer": active.0 }))
 }
 
 /// Replace instance `inst` with an independent copy of its source taken from `src` (its name,

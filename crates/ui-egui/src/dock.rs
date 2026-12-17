@@ -957,7 +957,7 @@ fn effect_row(
 ) {
     let tokens = Tokens::get(ui.ctx());
     let (effect_id, visible) = (effect.id, effect.visible);
-    let selected = app.session.selected_layer() == Some(layer.id) && app.session.target == StackTarget::Effect(effect_id);
+    let selected = app.session.selected_layer() == Some(layer.id) && app.session.is_effect_selected(effect_id);
     let layer_preview = layer_preview_size(app);
     let preview_size = effect_preview_size(layer_preview);
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), effect_row_height(layer_preview)));
@@ -1047,38 +1047,38 @@ fn effect_row(
         }
     }
 
+    let modifiers = ui.input(|input| input.modifiers);
     if eye_response.clicked() {
         app.run("effect.set", json!({"effect": effect_id.0, "visible": !visible}));
     } else if remove_response.clicked() {
-        app.run("effect.remove", json!({"effect": effect_id.0}));
+        app.run("effect.remove", if selected { Value::Null } else { json!({"effect": effect_id.0}) });
         return;
-    } else if row.double_clicked() && !renaming {
+    } else if row.double_clicked() && !renaming && !modifiers.shift && !modifiers.command {
         app.ui.rename = Some((effect_id.0, effect.name.clone()));
     } else if row.clicked() {
-        app.run("layer.select", json!({"layer": layer.id.0, "target": effect_id.0}));
+        app.run("layer.select", json!({"layer": layer.id.0, "target": effect_id.0, "toggle": modifiers.command, "range": modifiers.shift}));
     }
 
     // The half of the target row under the pointer determines the insertion side
     if row.drag_started() {
         row.dnd_set_drag_payload(EffectDrag(effect_id.0));
     }
-    let position = |id: u64| stack.iter().position(|other| other.id.0 == id);
+    let dragging_selection = |id| app.session.selected_layer() == Some(layer.id) && app.session.is_effect_selected(LayerId(id));
+    let can_drop = |id| stack.iter().any(|e| e.id.0 == id) && id != effect_id.0 && !(selected && dragging_selection(id));
     let below = ui.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| pointer.y > rect.center().y);
-    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|dragged| dragged.0 != effect_id.0 && position(dragged.0).is_some()) {
+    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|dragged| can_drop(dragged.0)) {
         let y = if below { rect.bottom() } else { rect.top() };
         painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(DROP_LINE_WIDTH, tokens.accent));
     }
     if let Some(dragged) = dnd_release::<EffectDrag>(&row)
-        && let (Some(from), Some(to)) = (position(dragged.0), position(effect_id.0))
-        && from != to
+        && can_drop(dragged.0)
     {
-        // Rows list the stack top first, so above this row is the next index up
-        let index = match (from < to, below) {
-            (true, false) | (false, true) => to,
-            (true, true) => to - 1,
-            (false, false) => to + 1,
-        };
-        app.run("effect.move", json!({"effect": dragged.0, "index": index}));
+        // Count only rows remaining below the destination after lifting the dragged block.
+        let group = dragging_selection(dragged.0);
+        let remaining =
+            stack.iter().take_while(|e| e.id != effect_id).filter(|e| if group { !app.session.is_effect_selected(e.id) } else { e.id.0 != dragged.0 }).count();
+        let index = remaining + usize::from(!below);
+        app.run("effect.move", if group { json!({"index":index}) } else { json!({"effect":dragged.0,"index":index}) });
     }
 
     row.context_menu(|ui| {
@@ -1103,27 +1103,36 @@ fn effect_row(
                 button = button.shortcut_text(shortcut.as_ref());
             }
             if ui.add_enabled(enabled, button).clicked() {
-                // Select the row so it anchors a paste and its duplicate takes focus
-                app.run("layer.select", json!({"layer": layer.id.0, "target": effect_id.0}));
-                app.run(command, json!({"effect": effect_id.0}));
+                if !selected {
+                    app.run("layer.select", json!({"layer": layer.id.0, "target": effect_id.0}));
+                }
+                app.run(command, Value::Null);
                 ui.close();
             }
         }
 
         // Rows list the stack top first and index 0 is its bottom, so up is one index higher
         ui.separator();
-        if let Some(index) = position(effect_id.0) {
-            let top = stack.len() - 1;
-            for (label, to, enabled) in [
-                (tr("Move up"), index + 1, index < top),
-                (tr("Move down"), index.saturating_sub(1), index > 0),
-                (tr("Move to top"), top, index < top),
-                (tr("Move to bottom"), 0, index > 0),
-            ] {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                    app.run("effect.move", json!({"effect": effect_id.0, "index": to}));
-                    ui.close();
+        let picked = |id| if selected { app.session.is_effect_selected(id) } else { id == effect_id };
+        let up = stack.windows(2).any(|pair| picked(pair[0].id) && !picked(pair[1].id));
+        let down = stack.windows(2).any(|pair| !picked(pair[0].id) && picked(pair[1].id));
+        let top = stack.iter().filter(|e| !picked(e.id)).count();
+        for (label, command, index, enabled) in [
+            (tr("Move up"), "effect.moveUp", None, up),
+            (tr("Move down"), "effect.moveDown", None, down),
+            (tr("Move to top"), "effect.move", Some(top), up),
+            (tr("Move to bottom"), "effect.move", Some(0), down),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                let mut params = json!({});
+                if !selected {
+                    params["effect"] = json!(effect_id.0);
                 }
+                if let Some(index) = index {
+                    params["index"] = json!(index);
+                }
+                app.run(command, params);
+                ui.close();
             }
         }
 
@@ -1348,7 +1357,7 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
             button = button.shortcut_text(shortcut.as_ref());
         }
         if ui.add_enabled(enabled, button).clicked() {
-            let batch = matches!(id, "layer.remove" | "layer.duplicate" | "layer.group");
+            let batch = matches!(id, "layer.copy" | "layer.cut" | "layer.remove" | "layer.duplicate" | "layer.group");
             match several.as_ref().filter(|_| batch) {
                 Some(layers) => app.run(id, json!({"layers": layers})),
                 None => {
@@ -1401,8 +1410,7 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     run(app, ui, tr("Paste layer(s)"), "layer.paste", json!({}), paste_layer);
     let has_content_stack = app.session.doc.project.content_layer(layer.id).is_some_and(|owner| !owner.is_group());
     let (params, paste_effect) = if content_thumbnail {
-        let compatible =
-            app.session.clipboard.as_ref().and_then(|(doc, id)| doc.project.effect(*id)).is_some_and(|(_, effect)| effect.kind.content_only() != Some(false));
+        let compatible = texturecraft_engine::effect_clipboard::can_paste_on_content(&app.session);
         (json!({"layer": layer_id, "target": "content"}), has_content_stack && compatible)
     } else {
         (json!({}), texturecraft_engine::effect_clipboard::clipboard_effect(&app.session).is_some())

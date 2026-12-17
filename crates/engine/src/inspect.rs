@@ -316,6 +316,7 @@ pub fn session(session: &Session) -> Value {
         "activeTextureSet": texture_set,
         "selectedLayer": session.selected_layer().map(|layer| layer.0),
         "selectedLayers": crate::layer_selection::ids_json(&session.selected_layers()),
+        "selectedEffects": crate::layer_selection::ids_json(&session.selected_effects()),
         "target": match session.target { StackTarget::Content => json!("content"), StackTarget::Mask => json!("mask"), StackTarget::Effect(effect) => json!(effect.0) },
         "layers": stack(session, texture_set),
         "tool": { "tool": session.tool.tool.id(), "brush": crate::tool_cmds::brush_json(session) },

@@ -15,13 +15,14 @@ use texturecraft_texel::{TILE, TileImage, from_u16, from_u16_signed, linear_to_s
 use crate::commands::{CommandSpec, boolp, has_layer, layer_param};
 use crate::flatten_device::DeviceError;
 use crate::flatten_plan::FlattenPlan;
+use crate::layer_selection::{batch_param, ids_json};
 use crate::session::{Document, StackTarget};
 use crate::{EngineError, Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("layer.copy", "Copy layer(s)", ["Layers"], Some("Ctrl+C"), "{layer?}", has_layer, copy),
-        cmd!("layer.cut", "Cut layer(s)", ["Layers"], Some("Ctrl+X"), "{layer?}", has_layer, cut),
+        cmd!("layer.copy", "Copy layer(s)", ["Layers"], Some("Ctrl+C"), "{layer? | layers?: [id]} — defaults to the selection", has_layer, copy),
+        cmd!("layer.cut", "Cut layer(s)", ["Layers"], Some("Ctrl+X"), "{layer? | layers?: [id]} — defaults to the selection", has_layer, cut),
         cmd!("layer.paste", "Paste layer(s)", ["Layers"], Some("Ctrl+V"), "{} — above the selection, in the active texture set", can_paste, paste),
         cmd!(
             "layer.flatten",
@@ -170,31 +171,108 @@ fn remap_seed_records(source: &texturecraft_core::Project, destination: &mut tex
     Ok(())
 }
 
+impl Session {
+    pub(crate) fn store_clipboard(&mut self, snapshot: Document, first: LayerId, rest: &[LayerId]) {
+        self.clipboard = Some((snapshot, first));
+        self.clipboard_rest = rest.to_vec();
+    }
+}
+
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = layer_param(s, "layer.copy", p)?;
-    s.clipboard = Some((s.doc.clone(), id));
-    Ok(json!({ "copied": id.0 }))
+    let ids = batch_param(s, "layer.copy", p, true)?;
+    let Some((&first, rest)) = ids.split_first() else { return Err(EngineError::Other("no layer to copy".into())) };
+    s.store_clipboard(s.doc.clone(), first, rest);
+    Ok(json!({ "copied": first.0, "layers": ids_json(&ids) }))
 }
 
 fn cut(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = layer_param(s, "layer.cut", p)?;
-    s.clipboard = Some((s.doc.clone(), id));
-    crate::execute(s, "layer.remove", &json!({ "layer": id.0 }))?;
-    Ok(json!({ "cut": id.0 }))
+    let ids = batch_param(s, "layer.cut", p, true)?;
+    let Some((&first, rest)) = ids.split_first() else { return Err(EngineError::Other("no layer to cut".into())) };
+    let snapshot = s.doc.clone();
+    crate::execute(s, "layer.remove", &json!({ "layers": ids_json(&ids) }))?;
+    s.store_clipboard(snapshot, first, rest);
+    Ok(json!({ "cut": first.0, "layers": ids_json(&ids) }))
+}
+
+/// Reconnect references inside the pasted trees, including links across sibling folders.
+/// References to sources outside the clipboard still point to the existing originals.
+fn relink_pasted_layers(src: &Project, dst: &mut Project, mut pending: Vec<(LayerId, LayerId)>) -> Result<()> {
+    let mut ids = BTreeMap::new();
+    let mut layers = Vec::new();
+    while let Some((old, new)) = pending.pop() {
+        let original = src.layer(old)?;
+        let copy = dst.layer(new)?;
+        ids.insert(old, new);
+        layers.push(new);
+        pending.extend(original.children().iter().copied().zip(copy.children().iter().copied()));
+        let original_effects = original.content_effects.iter().chain(original.mask.iter().flat_map(|m| &m.effects));
+        let copied_effects = copy.content_effects.iter().chain(copy.mask.iter().flat_map(|m| &m.effects));
+        ids.extend(original_effects.zip(copied_effects).map(|(a, b)| (a.id, b.id)));
+    }
+    let relink = |source: &mut Source| {
+        if let Source::Anchor { anchor, .. } = source
+            && let Some(&new) = ids.get(anchor)
+        {
+            *anchor = new;
+        }
+    };
+    for id in layers {
+        let layer = dst.layer_mut(id)?;
+        match &mut layer.kind {
+            LayerKind::Instance { source } => {
+                if let Some(&new) = ids.get(source) {
+                    *source = new;
+                }
+            }
+            LayerKind::Fill(fill) => fill.sources.values_mut().for_each(relink),
+            _ => {}
+        }
+        for effect in layer.content_effects.iter_mut().chain(layer.mask.iter_mut().flat_map(|m| &mut m.effects)) {
+            effect.inputs.values_mut().for_each(relink);
+            match &mut effect.kind {
+                EffectKind::Fill { source, .. } => relink(source),
+                EffectKind::Material(fill) => fill.sources.values_mut().for_each(relink),
+                EffectKind::Generator(generator) => generator.sources_mut().for_each(relink),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Place each copied root above the previous one. Only the bottom root can enter a selected folder.
+pub(crate) fn paste_block(
+    s: &mut Session,
+    first: LayerId,
+    mut insert: impl FnMut(&mut Document, LayerId, Option<LayerId>, bool) -> Result<LayerId>,
+) -> Result<Vec<LayerId>> {
+    let selected = s.selected_layers();
+    let mut above = selected.first().copied();
+    let mut inside = selected.len() == 1 && above.and_then(|id| s.doc.project.layer(id).ok()).is_some_and(Layer::is_group);
+    let mut copies = Vec::new();
+    for id in s.clipboard_rest.iter().rev().copied().chain([first]) {
+        let new = insert(&mut s.doc, id, above, inside)?;
+        copies.push(new);
+        above = Some(new);
+        inside = false;
+    }
+    copies.reverse();
+    Ok(copies)
 }
 
 fn paste(s: &mut Session, _: &Value) -> Result<Value> {
-    let (src, id) = s.clipboard.clone().ok_or_else(|| EngineError::Other("the layer clipboard is empty".into()))?;
-    let new = s.edit("Paste layer", |s| {
-        let ts = s.ts();
-        let sel = s.selected_layer();
-        let inside = sel.and_then(|l| s.doc.project.layer(l).ok()).is_some_and(|l| l.is_group());
-        let new = copy_tree(&src, id, &mut s.doc, ts, sel, inside, 0)?;
-        s.select_one(ts, new);
-        s.target = StackTarget::Content;
-        Ok(new)
+    let (src, first) = s.clipboard.clone().ok_or_else(|| EngineError::Other("the layer clipboard is empty".into()))?;
+    let ts = s.ts();
+    let copies = s.edit("Paste layer", |s| {
+        let copies = paste_block(s, first, |doc, id, above, inside| copy_tree(&src, id, doc, ts, above, inside, 0))?;
+        let pairs = std::iter::once(first).chain(s.clipboard_rest.iter().copied()).zip(copies.iter().copied()).collect();
+        relink_pasted_layers(&src.project, &mut s.doc.project, pairs)?;
+        Ok(copies)
     })?;
-    Ok(json!({ "layer": new.0 }))
+    let active = copies.first().copied().ok_or_else(|| EngineError::Other("no layer pasted".into()))?;
+    s.select_several(ts, active, active, copies.clone());
+    s.target = StackTarget::Content;
+    Ok(json!({ "layer": active.0, "layers": ids_json(&copies) }))
 }
 
 fn to_all_sets(s: &mut Session, p: &Value) -> Result<Value> {

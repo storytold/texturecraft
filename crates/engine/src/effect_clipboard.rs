@@ -6,14 +6,14 @@ use texturecraft_core::{EffectKind, LayerId, Mask, MaskBackground};
 
 use crate::commands::{CommandSpec, bad, has_layer, layer_param, strp};
 use crate::layer_ops::{empty_texel, fit};
-use crate::mask_cmds::{anchor_source, content_target, effect_id};
+use crate::mask_cmds::{anchor_source, content_target};
 use crate::session::StackTarget;
 use crate::{EngineError, Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("effect.copy", "Copy effect", [], None, "{effect?: the selected effect}", has_layer, copy),
-        cmd!("effect.cut", "Cut effect", [], None, "{effect?: the selected effect}", has_layer, cut),
+        cmd!("effect.copy", "Copy effect", [], None, "{effect?: one effect (default: selected effects)}", has_layer, copy),
+        cmd!("effect.cut", "Cut effect", [], None, "{effect?: one effect (default: selected effects)}", has_layer, cut),
         cmd!(
             "effect.paste",
             "Paste effect",
@@ -31,6 +31,12 @@ pub fn clipboard_effect(s: &Session) -> Option<LayerId> {
     s.clipboard.as_ref().and_then(|(doc, id)| doc.project.effect(*id).map(|_| *id))
 }
 
+/// The content thumbnail requests content explicitly, so every effect must be compatible.
+pub fn can_paste_on_content(s: &Session) -> bool {
+    let Some((doc, first)) = &s.clipboard else { return false };
+    std::iter::once(first).chain(&s.clipboard_rest).all(|id| doc.project.effect(*id).is_some_and(|(_, effect)| effect.kind.content_only() != Some(false)))
+}
+
 fn can_paste(s: &Session) -> std::result::Result<(), String> {
     match clipboard_effect(s) {
         Some(_) if s.selected_layer().is_some() => Ok(()),
@@ -40,31 +46,33 @@ fn can_paste(s: &Session) -> std::result::Result<(), String> {
 }
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "effect.copy";
-    let eid = effect_id(s, p, CMD)?;
-    if s.doc.project.effect(eid).is_none() {
-        return Err(bad(CMD, format!("no effect {}", eid.0)));
-    }
-
-    s.clipboard = Some((s.doc.clone(), eid));
-    Ok(json!({ "copied": eid.0 }))
+    let ids = crate::effect_selection::batch(s, p, "effect.copy")?;
+    let Some((&first, rest)) = ids.split_first() else { return Err(bad("effect.copy", "no effect selected")) };
+    s.store_clipboard(s.doc.clone(), first, rest);
+    Ok(json!({ "copied": first.0 }))
 }
 
 fn cut(s: &mut Session, p: &Value) -> Result<Value> {
-    let eid = copy(s, p)?["copied"].clone();
-    crate::execute(s, "effect.remove", &json!({ "effect": eid }))?;
-    Ok(json!({ "cut": eid }))
+    let ids = crate::effect_selection::batch(s, p, "effect.cut")?;
+    let Some((&first, rest)) = ids.split_first() else { return Err(bad("effect.cut", "no effect selected")) };
+    let snapshot = s.doc.clone();
+    crate::execute(s, "effect.remove", p)?;
+    s.store_clipboard(snapshot, first, rest);
+    Ok(json!({ "cut": first.0 }))
 }
 
 fn paste(session: &mut Session, params: &Value) -> Result<Value> {
     const CMD: &str = "effect.paste";
-    let (copied, copied_id) = session.clipboard.clone().ok_or_else(|| bad(CMD, "the clipboard holds no effect"))?;
-    let effect = copied.project.effect(copied_id).map(|(_, effect)| effect.clone()).ok_or_else(|| bad(CMD, "the clipboard holds no effect"))?;
+    let (copied, first) = session.clipboard.clone().ok_or_else(|| bad(CMD, "the clipboard holds no effect"))?;
+    let effects = std::iter::once(first)
+        .chain(session.clipboard_rest.iter().copied())
+        .map(|id| copied.project.effect(id).map(|(_, effect)| effect).ok_or_else(|| bad(CMD, "the clipboard holds no effect")))
+        .collect::<Result<Vec<_>>>()?;
     let layer = layer_param(session, CMD, params)?;
 
     // The selected effect's stack, or the content or mask the selection targets
     let selected = match session.target {
-        StackTarget::Effect(selected) if session.selected_layer() == Some(layer) => Some(selected),
+        StackTarget::Effect(_) if session.selected_layer() == Some(layer) => session.selected_effects().last().copied(),
         _ => None,
     };
     let in_content = |session: &Session, effect_id: LayerId| {
@@ -79,14 +87,16 @@ fn paste(session: &mut Session, params: &Value) -> Result<Value> {
     };
 
     // Effects that fit one stack only go there, unless another was asked for
-    let content = match effect.kind.content_only() {
-        Some(only) if only != content && asked => {
-            return Err(bad(CMD, format!("{} effects go on the {}", effect.kind.name(), if only { "layer content" } else { "mask" })));
+    let mut required = asked.then_some(content);
+    for effect in &effects {
+        if let Some(only) = effect.kind.content_only() {
+            if required.is_some_and(|target| target != only) {
+                return Err(bad(CMD, format!("{} effects go on the {}", effect.kind.name(), if only { "layer content" } else { "mask" })));
+            }
+            required = Some(only);
         }
-
-        Some(only) => only,
-        None => content,
-    };
+    }
+    let content = required.unwrap_or(content);
 
     // An instance's content and (unless it has its own) mask belong to its source
     let owner = if content { session.doc.project.content_layer(layer).map_or(layer, |source| source.id) } else { session.doc.project.mask_owner(layer) };
@@ -96,45 +106,44 @@ fn paste(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     // Each anchor point the effect reads must be below its new layer
-    for (anchor, channel) in effect.kind.anchors_read() {
+    for (anchor, channel) in effects.iter().flat_map(|effect| effect.kind.anchors_read()) {
         anchor_source(session, CMD, owner, anchor, channel)?;
     }
 
     let (set, _, _) = session.doc.project.locate(owner).ok_or_else(|| bad(CMD, "the layer is not in a stack"))?;
     let (size, channels) = session.doc.project.texture_set(set).map(|texture_set| (texture_set.size(), texture_set.channel_list()))?;
-
     let pasted = session.edit("Paste effect", |session| {
-        let pasted = session.doc.project.alloc_id();
+        let ids: Vec<_> = effects.iter().map(|_| session.doc.project.alloc_id()).collect();
         let owner_layer = session.doc.project.layer_mut(owner)?;
         let stack = if content {
             &mut owner_layer.content_effects
         } else {
-            let background =
-                if matches!(effect.kind, EffectKind::Generator(_) | EffectKind::Fill { .. }) { MaskBackground::Black } else { MaskBackground::White };
+            let black = effects.iter().any(|effect| matches!(effect.kind, EffectKind::Generator(_) | EffectKind::Fill { .. }));
+            let background = if black { MaskBackground::Black } else { MaskBackground::White };
             &mut owner_layer.mask.get_or_insert_with(|| Mask::new(background)).effects
         };
         let index = selected.and_then(|selected| stack.iter().position(|effect| effect.id == selected)).map_or(stack.len(), |position| position + 1);
-        stack.insert(index, texturecraft_core::Effect { id: pasted, ..effect.clone() });
-
-        // Painted pixels come along, resampled to the set's size (a mask's paint stays a mask's)
-        if let Some(image) = copied.pixels.masks.get(&copied_id).filter(|_| !content) {
-            session.doc.pixels.masks.insert(pasted, fit(image, size, &[0, 0]));
-        }
-        for channel in channels.iter().copied().filter(|_| content) {
-            if let Some(image) = copied.pixels.layer(copied_id, channel) {
-                session.doc.pixels.layers.insert((pasted, channel), fit(image, size, &empty_texel(channel)));
+        let mut block = Vec::new();
+        for (&effect, &pasted) in effects.iter().zip(&ids) {
+            block.push(texturecraft_core::Effect { id: pasted, ..effect.clone() });
+            if let Some(image) = copied.pixels.masks.get(&effect.id).filter(|_| !content) {
+                session.doc.pixels.masks.insert(pasted, fit(image, size, &[0, 0]));
+            }
+            for channel in channels.iter().copied().filter(|_| content) {
+                if let Some(image) = copied.pixels.layer(effect.id, channel) {
+                    session.doc.pixels.layers.insert((pasted, channel), fit(image, size, &empty_texel(channel)));
+                }
             }
         }
-
-        // The target belongs to the active set's selection: a paste into another set leaves it
-        if let Some((layer_set, _, _)) = session.doc.project.locate(layer) {
-            session.select_one(layer_set, layer);
-            if layer_set == session.ts() {
-                session.target = StackTarget::Effect(pasted);
-            }
-        }
-        Ok(pasted)
+        stack.splice(index..index, block);
+        Ok(ids)
     })?;
-
-    Ok(json!({ "effect": pasted.0 }))
+    let active = pasted.last().copied().ok_or_else(|| bad(CMD, "no effect pasted"))?;
+    if let Some((layer_set, _, _)) = session.doc.project.locate(layer) {
+        session.select_one(layer_set, layer);
+        if layer_set == session.ts() {
+            session.pick_effects(active, active, pasted.clone());
+        }
+    }
+    Ok(json!({ "effect": active.0, "effects": crate::layer_selection::ids_json(&pasted) }))
 }

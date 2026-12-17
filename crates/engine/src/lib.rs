@@ -32,6 +32,7 @@ pub mod depth_device;
 pub mod distance_params;
 pub mod effect_blending_cmds;
 pub mod effect_clipboard;
+mod effect_selection;
 mod effect_step;
 pub mod file_cmds;
 pub mod fill_alpha;

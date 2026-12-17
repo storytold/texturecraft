@@ -624,6 +624,7 @@ pub struct Session {
     /// Counts only while the selected layer is the one they were picked with (see [`Session::selected_layers`]).
     pub(crate) multi: BTreeMap<usize, crate::layer_selection::MultiSelection>,
     pub target: StackTarget,
+    pub(crate) selected_effect_group: Option<crate::effect_selection::EffectSelection>,
     pub camera: OrbitCamera,
     pub(crate) selected_camera_name: Option<String>,
     pub view: ViewMode,
@@ -639,8 +640,10 @@ pub struct Session {
     pub viewport: Vec2,
     pub(crate) stroke: Option<ActiveStroke>,
     pub(crate) display_stroke_end: Option<DisplayStrokeEnd>,
-    /// Layer clipboard: a document snapshot and the copied layer (or effect).
+    /// Snapshot and first copied layer or effect. Further rows follow in stack order.
     pub clipboard: Option<(Document, LayerId)>,
+    /// Additional rows in the same snapshot, in paste order.
+    pub(crate) clipboard_rest: Vec<LayerId>,
     /// Channel blending copied from an effect (see [`crate::effect_blending_cmds`])
     pub blending_clipboard: Option<crate::effect_blending_cmds::CopiedBlending>,
     /// Mask copied from a layer (see [`crate::mask_clipboard`])
@@ -747,6 +750,7 @@ impl Session {
             cache_previous: None,
             selected,
             multi: BTreeMap::new(),
+            selected_effect_group: None,
             target: StackTarget::Content,
             camera,
             selected_camera_name: None,
@@ -759,6 +763,7 @@ impl Session {
             stroke: None,
             display_stroke_end: None,
             clipboard: None,
+            clipboard_rest: Vec::new(),
             blending_clipboard: None,
             mask_clipboard: None,
             images: Default::default(),
@@ -1465,6 +1470,7 @@ impl Session {
 
         // Layers picked together belong to the stack they were picked in
         self.multi.clear();
+        self.selected_effect_group = None;
 
         // An undone add or duplicate takes the selected effect away
         if let StackTarget::Effect(effect_id) = self.target

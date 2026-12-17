@@ -33,7 +33,7 @@ fn show_row(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
 }
 
 /// Click the row `name` while `modifiers` are held (pressed before and released after the click).
-fn click(harness: &mut Harness<'_, TextureCraftApp>, name: &str, modifiers: Modifiers) {
+pub(super) fn click(harness: &mut Harness<'_, TextureCraftApp>, name: &str, modifiers: Modifiers) {
     show_row(harness, name);
     let at: Pos2 = harness.get_by_label(name).rect().center();
 
@@ -48,7 +48,7 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, name: &str, modifiers: Modi
     harness.run_steps(2);
 }
 
-fn highlighted(h: &Harness<'_, TextureCraftApp>, name: &str) -> bool {
+pub(super) fn highlighted(h: &Harness<'_, TextureCraftApp>, name: &str) -> bool {
     // egui reports a selected list item as toggled on
     h.get_by_label(name).accesskit_node().toggled() == Some(Toggled::True)
 }
@@ -176,7 +176,7 @@ fn ctrl_a_leaves_text_fields_and_other_panels_alone() {
 }
 
 /// Right-click the row `name` and choose the menu item whose label starts with `item`.
-fn row_menu(harness: &mut Harness<'_, TextureCraftApp>, name: &str, item: &str) {
+pub(super) fn row_menu(harness: &mut Harness<'_, TextureCraftApp>, name: &str, item: &str) {
     show_row(harness, name);
 
     harness.get_by_label(name).click_secondary();
@@ -217,4 +217,25 @@ fn the_row_menu_of_an_unselected_row_acts_on_that_row_only() {
     assert_eq!(project.layers.values().filter(|layer| layer.name.ends_with(" copy")).count(), 1);
     assert!(project.layers.values().any(|layer| layer.name == "Row B copy"));
     assert!(project.layer(a).is_ok() && project.layer(b).is_ok() && project.layer(c).is_ok());
+}
+
+#[test]
+fn selected_layer_menu_copy_and_shortcut_cut_use_the_whole_selection() {
+    let (mut h, [a, _, c, _]) = harness();
+    click(&mut h, "Row C", Modifiers::NONE);
+    click(&mut h, "Row A", Modifiers::COMMAND);
+    let depth = h.state().session.history_labels().len();
+    row_menu(&mut h, "Row C", "Copy layer(s)");
+    h.event(Event::Paste("Layer".into()));
+    h.run_steps(3);
+    let s = &h.state().session;
+    let copies = s.selected_layers().to_vec();
+    assert_eq!(copies.iter().map(|id| s.doc.project.layers[id].name.as_str()).collect::<Vec<_>>(), ["Row C", "Row A"]);
+    assert_eq!(s.history_labels().len(), depth + 1);
+    h.event(Event::Cut);
+    h.run_steps(3);
+    let s = &h.state().session;
+    assert!(copies.iter().all(|id| s.doc.project.layer(*id).is_err()));
+    assert!(s.doc.project.layer(a).is_ok() && s.doc.project.layer(c).is_ok());
+    assert_eq!(s.history_labels().len(), depth + 2);
 }

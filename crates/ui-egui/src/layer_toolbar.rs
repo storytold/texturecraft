@@ -141,8 +141,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
     x += BUTTON_WIDTH + BUTTON_GAP;
     let remove = control((bar.right() - SIDE_PADDING - BUTTON_WIDTH).max(x), top, BUTTON_WIDTH);
-    if plain_button(ui, remove, ic::TRASH, &app.bindings.tip(tr("Remove layer"), "layer.remove"), &tokens).clicked() {
-        app.run("layer.remove", Value::Null);
+    let command = crate::menus::effect_command(app, "layer.remove");
+    let label = if command == "effect.remove" { tr("Remove effect") } else { tr("Remove layer") };
+    if plain_button(ui, remove, ic::TRASH, &app.bindings.tip(label, "layer.remove"), &tokens).clicked() {
+        app.run(command, Value::Null);
     }
 
     // Key the picker to its opening layer so a selection change discards its result

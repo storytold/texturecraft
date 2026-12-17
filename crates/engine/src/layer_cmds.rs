@@ -83,7 +83,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Select layer",
             [],
             None,
-            "{layer, target?: content|mask|<effect id>} | {layer, toggle: true} (Ctrl+click: add or take out one layer) | {layer, range: true} (Shift+click: the rows from the last clicked layer) | {all: true} (every shown row of the active texture set, folder rows and the layers of open folders included) | {layers: [id], layer?} (select several; `layer` is the active one)",
+            "{layer, target?: content|mask|<effect id>, toggle? or range? for effects in one stack} | {layer, toggle: true} (Ctrl+click: add or take out one layer) | {layer, range: true} (Shift+click: the rows from the last clicked layer) | {all: true} (every shown row of the active texture set, folder rows and the layers of open folders included) | {layers: [id], layer?} (select several; `layer` is the active one)",
             always,
             select
         ),
@@ -353,6 +353,12 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
     // Shift+click and Ctrl/Cmd+click select several layers, each on its content
     let range = boolp(p, "range") == Some(true);
     if range || boolp(p, "toggle") == Some(true) {
+        if let Some(target) = u64p(p, "target").map(LayerId) {
+            if !selectable_effect(&s.doc.project, id, target) {
+                return Err(bad("layer.select", "the effect is not on this layer"));
+            }
+            return crate::effect_selection::extend(s, ts, id, target, range);
+        }
         s.active_set = ts;
         let active = crate::layer_selection::extend(s, ts, id, range);
         s.target = StackTarget::Content;
