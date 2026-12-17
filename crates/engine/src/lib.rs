@@ -28,6 +28,7 @@ mod copied_mask;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod copy_claim;
 pub mod decal_cmds;
+mod decal_image;
 pub mod depth_device;
 pub mod distance_params;
 pub mod effect_blending_cmds;
@@ -77,6 +78,8 @@ pub mod meshmap_cmds;
 mod meshmap_file_name;
 pub mod meshmap_import_cmds;
 pub mod micro_params;
+pub mod normal_map_cmds;
+mod normal_map_picture;
 mod orb_camera;
 pub mod orb_preview;
 pub mod painting;
