@@ -66,11 +66,25 @@ pub(crate) fn layers(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.session.doc.project.texture_sets.get(set).map(|texture_set| texture_set.stack.iter().rev().copied().collect()).unwrap_or_default();
     let now = ui.input(|input| input.time);
     app.layer_panel.begin(&app.session, now);
-    let selected_stack = app.session.selected_layer().map(|layer| (layer, !targets_content(app)));
-    if matches!(app.session.target, StackTarget::Effect(_)) {
-        app.layer_panel.expanded_effects = selected_stack;
-    } else if app.layer_panel.expanded_effects != selected_stack {
-        app.layer_panel.expanded_effects = None;
+    // Hover expansion is temporary and never selects a layer or edits the document.
+    let drag_open_id = egui::Id::new("layer_effect_drag_open");
+    let effect_dragging = egui::DragAndDrop::has_payload_of_type::<EffectDrag>(ui.ctx());
+    let saved = ui.data(|data| data.get_temp::<Option<(LayerId, bool)>>(drag_open_id));
+    if effect_dragging {
+        if saved.is_none() {
+            ui.data_mut(|data| data.insert_temp(drag_open_id, app.layer_panel.expanded_effects));
+        }
+    } else {
+        if let Some(previous) = saved {
+            app.layer_panel.expanded_effects = previous;
+            ui.data_mut(|data| data.remove::<Option<(LayerId, bool)>>(drag_open_id));
+        }
+        let selected_stack = app.session.selected_layer().map(|layer| (layer, !targets_content(app)));
+        if matches!(app.session.target, StackTarget::Effect(_)) {
+            app.layer_panel.expanded_effects = selected_stack;
+        } else if app.layer_panel.expanded_effects != selected_stack {
+            app.layer_panel.expanded_effects = None;
+        }
     }
 
     // Collect once for the stack, including instances in other texture sets
@@ -592,6 +606,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         }
     }
 
+    hover_effect_stack(app, &content_response, layer.id, false);
     thumbnail_context_menu(ui, &content_response, content_label, &layer.name, content_target, |ui| layer_context_menu(app, ui, layer, true, picker));
     effect_stack_thumbnail(app, &painter, &tokens, &content_response, content_stack);
 
@@ -654,6 +669,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         if !mask_enabled {
             painter.line_segment([mask_rect.left_top(), mask_rect.right_bottom()], Stroke::new(HIDDEN_STRIKE_WIDTH, tokens.danger));
         }
+        hover_effect_stack(app, &mask_response, layer.id, true);
         thumbnail_context_menu(ui, &mask_response, mask_label, &layer.name, mask_target, |ui| {
             mask_management_menu(app, ui, layer, true);
             ui.separator();
@@ -680,6 +696,7 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         if slot.hovered() {
             painter.text(mask_rect.center(), egui::Align2::CENTER_CENTER, ic::PLUS, egui::FontId::proportional(EYE_FONT_SIZE), tokens.text);
         }
+        hover_effect_stack(app, &slot, layer.id, true);
         egui::Popup::menu(&slot).show(|ui| crate::layer_toolbar::mask_slot_menu(app, ui, layer, picker));
     }
 
@@ -805,6 +822,29 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
     // A folder midpoint accepts child drops; a smart mask replaces the current mask
     let inside = layer.is_group()
         && ui.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| (pointer.y - rect.center().y).abs() < row_height * FOLDER_DROP_ZONE);
+    // A layer drop appends to the corresponding stack, creating its mask if needed.
+    let accepts_effect = |drag: &EffectDrag| {
+        let (in_mask, _) = effect_drop_target(app, drag.0, layer.id)?;
+        let other_thumbnail = if in_mask { thumbnail } else { mask_rect };
+        let over_other = ui.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| other_thumbnail.contains(pointer));
+        (!over_other).then_some(in_mask)
+    };
+    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|drag| accepts_effect(&drag).is_some()) {
+        painter.rect_stroke(rect, THUMBNAIL_ROUNDING, Stroke::new(DROP_LINE_WIDTH, tokens.accent), egui::StrokeKind::Inside);
+    }
+    if let Some(drag) = dnd_release::<EffectDrag>(&row)
+        && let Some(in_mask) = accepts_effect(&drag)
+    {
+        let index = if in_mask {
+            app.session.doc.project.layers.get(&layer.id).and_then(|l| l.mask.as_ref()).map_or(0, |m| m.effects.len())
+        } else {
+            layer.content_effects.len()
+        };
+        // A same-stack layer drop places the effect at the top after removal.
+        let same = app.session.doc.project.effect(LayerId(drag.0)).is_some_and(|(owner, _)| owner == layer.id);
+        let index = index.saturating_sub(usize::from(same));
+        app.run("effect.transfer", json!({"effect": drag.0, "layer": layer.id.0, "target": if in_mask { "mask" } else { "content" }, "index": index}));
+    }
     let shelf = row.dnd_hover_payload::<ShelfDrag>().map(|drag| drag.asset.clone());
 
     // Several selected layers move together, so none of them is a place to drop them
@@ -955,6 +995,33 @@ fn effect_tree_line(painter: &egui::Painter, tokens: &Tokens, rect: Rect, indent
 
 /// The drag-and-drop payload of an effect row (the effect id).
 struct EffectDrag(u64);
+
+/// Resolve the source stack and check the destination without changing selection.
+fn effect_drop_target(app: &TextureCraftApp, effect: u64, destination: LayerId) -> Option<(bool, LayerId)> {
+    let project = &app.session.doc.project;
+    let (source, _) = project.effect(LayerId(effect))?;
+    let source_layer = project.layers.get(&source)?;
+    let in_mask = !source_layer.content_effects.iter().any(|e| e.id.0 == effect);
+    let target = project.layers.get(&destination)?;
+    if !in_mask && (target.is_group() || target.instance_source().is_some()) {
+        return None;
+    }
+    if project.locate(source)?.0 != project.locate(destination)?.0 {
+        return None;
+    }
+    Some((in_mask, source))
+}
+
+/// Open only the thumbnail matching the dragged effect's stack kind.
+fn hover_effect_stack(app: &mut TextureCraftApp, response: &egui::Response, layer: LayerId, in_mask: bool) {
+    if let Some(drag) = response.dnd_hover_payload::<EffectDrag>()
+        && effect_drop_target(app, drag.0, layer).is_some_and(|(source_mask, _)| source_mask == in_mask)
+        && app.layer_panel.expanded_effects != Some((layer, in_mask))
+    {
+        app.layer_panel.expanded_effects = Some((layer, in_mask));
+        response.ctx.request_repaint();
+    }
+}
 
 /// A stack row's blend mode menu and opacity field (percent, named after row `row_name`): the mode picked, and the opacity (0..1) set this frame with whether it continues a drag.
 fn blend_controls(
@@ -1145,21 +1212,36 @@ fn effect_row(
     }
     let position = |id: u64| stack.iter().position(|other| other.id.0 == id);
     let below = ui.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| pointer.y > rect.center().y);
-    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|dragged| dragged.0 != effect_id.0 && position(dragged.0).is_some()) {
+    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|dragged| {
+        dragged.0 != effect_id.0
+            && (!in_mask || layer.mask.is_some() || layer.instance_source().is_none())
+            && effect_drop_target(app, dragged.0, layer.id).is_some_and(|(mask, _)| mask == in_mask)
+    }) {
         let y = if below { rect.bottom() } else { rect.top() };
         painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(DROP_LINE_WIDTH, tokens.accent));
     }
     if let Some(dragged) = dnd_release::<EffectDrag>(&row)
-        && let (Some(from), Some(to)) = (position(dragged.0), position(effect_id.0))
-        && from != to
+        && dragged.0 != effect_id.0
+        && let Some((mask, source)) = effect_drop_target(app, dragged.0, layer.id)
+        && mask == in_mask
+        && (!in_mask || layer.mask.is_some() || layer.instance_source().is_none())
+        && let Some(to) = position(effect_id.0)
     {
-        // Rows list the stack top first, so above this row is the next index up
-        let index = match (from < to, below) {
-            (true, false) | (false, true) => to,
-            (true, true) => to - 1,
-            (false, false) => to + 1,
-        };
-        app.run("effect.move", json!({"effect": dragged.0, "index": index}));
+        if source == layer.id
+            && let Some(from) = position(dragged.0)
+            && from != to
+        {
+            // Rows list the stack top first, so above this row is the next index up.
+            let index = match (from < to, below) {
+                (true, false) | (false, true) => to,
+                (true, true) => to - 1,
+                (false, false) => to + 1,
+            };
+            app.run("effect.move", json!({"effect": dragged.0, "index": index}));
+        } else if source != layer.id {
+            let index = to + usize::from(!below);
+            app.run("effect.transfer", json!({"effect": dragged.0, "layer": layer.id.0, "target": if in_mask { "mask" } else { "content" }, "index": index}));
+        }
     }
 
     row.context_menu(|ui| {

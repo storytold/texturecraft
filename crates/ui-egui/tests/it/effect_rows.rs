@@ -65,6 +65,44 @@ fn dragging_an_effect_row_reorders_its_stack() {
     assert_eq!(order(&harness), [a, c, b]);
 }
 
+#[test]
+fn hovering_an_effect_over_another_layers_thumbnail_opens_it_for_insertion() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let destination = LayerId(id(execute(&mut session, "layer.add.fill", &json!({"name": "Destination"})).unwrap(), "layer"));
+    let lower = id(execute(&mut session, "effect.add.filter", &json!({"target": "content", "filter": "invert", "name": "Lower"})).unwrap(), "effect");
+    let upper = id(execute(&mut session, "effect.add.filter", &json!({"target": "content", "filter": "invert", "name": "Upper"})).unwrap(), "effect");
+    let source = LayerId(id(execute(&mut session, "layer.add.fill", &json!({"name": "Source"})).unwrap(), "layer"));
+    let moved = id(execute(&mut session, "effect.add.filter", &json!({"target": "content", "filter": "invert", "name": "To transfer"})).unwrap(), "effect");
+    execute(&mut session, "layer.select", &json!({"layer": source.0})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+    click_selected_content_thumbnail(&mut harness);
+
+    let start = harness.get_by_label("To transfer").rect().center();
+    let thumbnail = harness.get_by_label("Select the layer content (Destination)").rect().center();
+    harness.drag_at(start);
+    harness.run_steps(2);
+    harness.hover_at(thumbnail);
+    harness.run_steps(3);
+    assert_eq!(harness.state().session.selected_layer(), Some(source));
+    assert_eq!(harness.state().session.doc.project.effect(LayerId(moved)).unwrap().0, source);
+
+    let target = harness.get_by_label("Upper").rect();
+    let insertion = egui::pos2(target.center().x, target.bottom() - 4.0);
+    harness.hover_at(insertion);
+    harness.run_steps(2);
+    harness.drop_at(insertion);
+    harness.run_steps(3);
+
+    let project = &harness.state().session.doc.project;
+    assert!(project.layers[&source].content_effects.is_empty());
+    let order: Vec<_> = project.layers[&destination].content_effects.iter().map(|effect| effect.id.0).collect();
+    assert_eq!(order, [lower, moved, upper]);
+}
+
 /// An effect row's menu moves it one step or to an end of its stack; a move past an end is greyed
 #[test]
 fn an_effect_rows_menu_moves_it_within_its_stack() {
