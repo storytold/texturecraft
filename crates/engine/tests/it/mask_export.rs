@@ -9,10 +9,8 @@ use texturecraft_engine::geom::{NO_TRI, primitives};
 use texturecraft_engine::{Session, execute};
 
 /// A new folder for one test's files.
-fn temp_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("texturecraft-mask-export-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
 }
 
 /// A session of `mesh` with a fill layer whose mask is `value` wherever the mesh covers the texture.
@@ -86,7 +84,8 @@ fn inverting_changes_the_bitmap_and_a_switched_off_or_missing_mask_is_an_error()
 #[test]
 fn mask_export_writes_a_16_bit_gray_png() {
     let (mut s, layer) = session_with_mask(primitives::material_ball(), "builtin:material_ball", 128, 0.5);
-    let dir = temp_dir("png");
+    let folder = temp_dir();
+    let dir = folder.path().to_path_buf();
     let path = dir.join("ball_mask.png");
     let done = execute(&mut s, "mask.export", &json!({"layer": layer.0, "path": path.display().to_string()})).unwrap();
     assert_eq!(done["files"], json!([path.display().to_string()]));
@@ -106,7 +105,6 @@ fn mask_export_writes_a_16_bit_gray_png() {
     assert_eq!(done["files"], json!([dir.join("other.png").display().to_string()]));
     assert!(dir.join("other.png").exists());
     assert!(execute(&mut s, "mask.export", &json!({"layer": layer.0})).is_err(), "a path is required");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -136,13 +134,13 @@ fn a_tiled_set_exports_one_file_per_tile_at_each_tiles_size() {
     assert_eq!(atlas.len(), 1);
     assert_eq!((atlas[0].tile, atlas[0].width, atlas[0].height), (None, 512, 256), "the clipboard copy is the whole atlas");
 
-    let dir = temp_dir("tiles");
+    let folder = temp_dir();
+    let dir = folder.path().to_path_buf();
     let path = dir.join("plane_mask.png");
     let done = execute(&mut s, "mask.export", &json!({"layer": layer.0, "path": path.display().to_string()})).unwrap();
     assert_eq!(done["files"], json!([dir.join("plane_mask.1001.png").display().to_string(), dir.join("plane_mask.1002.png").display().to_string()]));
     assert_eq!(image::open(dir.join("plane_mask.1001.png")).unwrap().into_luma16().dimensions(), (256, 256));
     assert_eq!(image::open(dir.join("plane_mask.1002.png")).unwrap().into_luma16().dimensions(), (128, 128));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -157,7 +155,8 @@ fn selected_mask_export_uses_occurrences_and_leaves_selection_and_history_unchan
     execute(&mut s, "layer.select", &json!({"layers": [source.0, instance.0, missing.0, disabled.0]})).unwrap();
     let selected = s.selected_layers();
     let history = s.history_labels();
-    let dir = temp_dir("selected");
+    let folder = temp_dir();
+    let dir = folder.path().to_path_buf();
     let result = execute(&mut s, "mask.exportSelected", &json!({"dir": dir.display().to_string()})).unwrap();
 
     assert_eq!(s.selected_layers(), selected);
@@ -174,7 +173,6 @@ fn selected_mask_export_uses_occurrences_and_leaves_selection_and_history_unchan
     assert!(skipped.iter().any(|item| item["layer"] == missing.0 && item["reason"] == "missing mask"));
     assert!(skipped.iter().any(|item| item["layer"] == disabled.0 && item["reason"] == "disabled mask"));
     assert!(execute(&mut s, "mask.exportSelected", &json!({"dir": dir.display().to_string()})).is_err(), "existing files are protected in preflight");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -184,12 +182,12 @@ fn selected_mask_names_are_safe_and_distinct_for_duplicate_and_case_alias_names(
     s.doc.project.layers.get_mut(&first).unwrap().name = format!("CON/a:b{}", "X".repeat(250));
     s.doc.project.layers.get_mut(&second).unwrap().name = format!("con/A:B{}", "x".repeat(250));
     execute(&mut s, "layer.select", &json!({"layers": [first.0, second.0]})).unwrap();
-    let dir = temp_dir("names");
+    let folder = temp_dir();
+    let dir = folder.path().to_path_buf();
     let result = execute(&mut s, "mask.exportSelected", &json!({"dir": dir.display().to_string()})).unwrap();
     let files = result["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     let paths: Vec<_> = files.iter().map(|file| PathBuf::from(file.as_str().unwrap())).collect();
     assert!(paths.iter().all(|path| path.parent() == Some(dir.as_path())));
     assert!(!paths[0].file_name().unwrap().to_string_lossy().eq_ignore_ascii_case(&paths[1].file_name().unwrap().to_string_lossy()));
-    let _ = std::fs::remove_dir_all(dir);
 }

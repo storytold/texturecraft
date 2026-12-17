@@ -778,7 +778,17 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
         }
         Some(Asset::Alpha(_) | Asset::Texture(_)) | None => {}
     }
-    row.context_menu(|ui| layer_context_menu(app, ui, layer, false, picker));
+    let mut popup = egui::Popup::context_menu(&row).anchor(&row);
+    let return_focus = popup.is_open() && ui.input(|input| input.key_pressed(egui::Key::Escape));
+    if row.has_focus()
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::F10) || input.consume_key(egui::Modifiers::NONE, egui::Key::Menu))
+    {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(true)));
+    }
+    popup.show(|ui| layer_context_menu(app, ui, layer, false, picker));
+    if return_focus {
+        row.request_focus();
+    }
     crate::layer_toolbar::bitmap_picker(app, &row, picker, layer.id);
 }
 
@@ -1256,8 +1266,19 @@ fn export_selected_masks(app: &mut TextureCraftApp) {
         let Some(path) = paths.first() else { return };
         let Some(done) = app.run("mask.exportSelected", json!({"dir": path.display().to_string()})) else { return };
         let count = done["files"].as_array().map_or(0, Vec::len).to_string();
+        if let Some(items) = done["skipped"].as_array() {
+            for item in items {
+                let reason = match item["reason"].as_str() {
+                    Some("missing mask") => tr("Missing mask"),
+                    Some("disabled mask") => tr("Disabled mask"),
+                    _ => tr("Unknown reason"),
+                };
+                let name = item["name"].as_str().unwrap_or_default();
+                app.session.log.info("MapExporter", trf("Skipped {name} ({reason})", &[("name", name), ("reason", &reason)]));
+            }
+        }
         let skipped = done["skipped"].as_array().map_or(0, Vec::len).to_string();
-        app.toast(trf("Exported {count} masks. Skipped {skipped} masks", &[("count", &count), ("skipped", &skipped)]), false);
+        app.toast(trf("Exported {count} masks. Skipped {skipped} masks. See log for details", &[("count", &count), ("skipped", &skipped)]), false);
     });
 }
 

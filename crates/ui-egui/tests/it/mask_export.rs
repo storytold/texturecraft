@@ -1,7 +1,5 @@
 //! A layer's context menu saves its evaluated mask as an image file or copies it to the clipboard.
 
-use std::path::PathBuf;
-
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
@@ -35,13 +33,6 @@ fn open_menu(h: &mut Harness<'_, TextureCraftApp>) {
     h.run_steps(3);
 }
 
-/// A path in a new temporary folder.
-fn temp_file(test: &str, name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("texturecraft-mask-export-ui-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join(name)
-}
-
 fn copied_images(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::ColorImage> {
     h.output()
         .platform_output
@@ -57,7 +48,8 @@ fn copied_images(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::ColorImage> {
 #[test]
 fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     let mut h = harness(true);
-    let file = temp_file("file", "picked.png");
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("picked.png");
     let answer = file.clone();
     h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     open_menu(&mut h);
@@ -68,7 +60,6 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     assert_eq!(gray.dimensions(), (RESOLUTION, RESOLUTION), "the texture set's size");
     assert!(gray.pixels().any(|p| p.0[0] == 32768), "the mask's 0.5 as a 16-bit level");
     assert!(h.state().toasts.iter().any(|t| !t.error && t.text.contains("picked.png")), "{:?}", h.state().toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
-    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
 #[test]
@@ -103,15 +94,27 @@ fn selected_masks_menu_exports_without_changing_the_selection() {
     let session = &mut h.state_mut().session;
     let first = session.selected_layer().unwrap();
     let second = execute(session, "layer.duplicate", &json!({"layer": first.0})).unwrap()["layer"].as_u64().unwrap();
-    execute(session, "layer.select", &json!({"layers": [first.0, second], "layer": first.0})).unwrap();
+    let missing = execute(session, "layer.add.fill", &json!({"name": "Missing layer mask"})).unwrap()["layer"].as_u64().unwrap();
+    let disabled = execute(session, "layer.duplicate", &json!({"layer": first.0})).unwrap()["layer"].as_u64().unwrap();
+    execute(session, "layer.rename", &json!({"layer": disabled, "name": "Disabled layer mask"})).unwrap();
+    execute(session, "mask.toggle", &json!({"layer": disabled, "enabled": false})).unwrap();
+    execute(session, "layer.select", &json!({"layers": [first.0, second, missing, disabled], "layer": first.0})).unwrap();
     let selected = session.selected_layers();
-    let dir = temp_file("selected", "unused").parent().unwrap().to_path_buf();
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().to_path_buf();
     let answer = dir.clone();
     h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
-    open_menu(&mut h);
+    h.get_by_label(LAYER).focus();
+    h.run_steps(3);
+    assert!(h.get_by_label(LAYER).is_focused());
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    h.run_steps(3);
     h.get_by_label("Export selected masks to folder...").click();
     h.run_steps(4);
     assert_eq!(h.state().session.selected_layers(), selected);
+    let entries = h.state().session.log.entries();
+    assert!(entries.iter().any(|entry| entry.message == "Skipped Missing layer mask (Missing mask)"));
+    assert!(entries.iter().any(|entry| entry.message == "Skipped Disabled layer mask (Disabled mask)"));
     assert_eq!(
         std::fs::read_dir(&dir).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.path().extension().is_some_and(|ext| ext == "png"))).count(),
         2
