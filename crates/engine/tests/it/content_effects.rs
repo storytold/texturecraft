@@ -30,6 +30,54 @@ fn id(reply: Value, key: &str) -> u64 {
 }
 
 #[test]
+fn transferring_mask_paint_keeps_the_pixels_and_undoes_new_mask_creation() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let paint = id(execute(&mut s, "effect.add.paint", &json!({"target": "mask"})).unwrap(), "effect");
+    let paint_id = LayerId(paint);
+    s.doc.pixels.mask_mut(paint_id, (256, 256)).set(5, 5, &[20000, 65535]);
+    let pixels = s.doc.pixels.masks[&paint_id].clone();
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let destination_id = LayerId(destination);
+
+    let reply = execute(&mut s, "effect.transfer", &json!({"effect": paint, "layer": destination, "target": "mask", "index": 0})).unwrap();
+
+    assert_eq!(reply["moved"], true);
+    assert_eq!(s.doc.project.effect(paint_id).unwrap().0, destination_id);
+    assert_eq!(s.doc.pixels.masks[&paint_id], pixels);
+    assert_eq!(s.doc.project.layer(destination_id).unwrap().mask.as_ref().unwrap().effects[0].id, paint_id);
+
+    s.undo().unwrap();
+    assert_eq!(s.doc.project.effect(paint_id).unwrap().0, LayerId(source));
+    assert!(s.doc.project.layer(destination_id).unwrap().mask.is_none());
+    assert_eq!(s.doc.pixels.masks[&paint_id], pixels);
+    s.redo().unwrap();
+    assert_eq!(s.doc.project.effect(paint_id).unwrap().0, destination_id);
+    assert_eq!(s.doc.pixels.masks[&paint_id], pixels);
+}
+
+#[test]
+fn an_anchor_can_move_between_layers_below_all_of_its_readers() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"target": "content"})).unwrap(), "effect");
+    let anchor_id = LayerId(anchor);
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let reader_layer = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let reader = id(execute(&mut s, "effect.add.fill", &json!({"anchor": anchor, "anchorChannel": "height"})).unwrap(), "effect");
+    let before = s.doc.project.clone();
+
+    assert!(execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": reader_layer, "target": "content", "index": 0})).is_err());
+    assert!(execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "mask", "index": 0})).is_err());
+    assert_eq!(s.doc.project, before);
+    assert_eq!(s.doc.project.effect(anchor_id).unwrap().0, LayerId(source));
+
+    execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "content", "index": 0})).unwrap();
+    assert_eq!(s.doc.project.effect(anchor_id).unwrap().0, LayerId(destination));
+    assert_eq!(s.doc.project.anchor_readers(anchor_id), vec![(LayerId(reader_layer), Some(LayerId(reader)))]);
+}
+
+#[test]
 fn content_effects_commands_inspect_and_round_trip() {
     let mut s = session();
     let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "roughness": 0.2})).unwrap(), "layer");
