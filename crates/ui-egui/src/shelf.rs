@@ -93,6 +93,7 @@ pub enum Asset {
     Alpha(&'static str),
     Library(String),
     Texture(String),
+    Procedural(texturecraft_engine::core::ProceduralKind),
 }
 
 impl Asset {
@@ -140,6 +141,7 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
             return;
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
+        Asset::Procedural(_) => return,
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
     };
 
@@ -216,7 +218,7 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
         Asset::Alpha(_) => true,
         Asset::Material(_) | Asset::Library(_) => zone != DropZone::Brush,
         Asset::Texture(_) => zone == DropZone::View3d,
-        Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
+        _ => false,
     };
     let onto_set = |asset: &Asset| zone == DropZone::View3d && asset.goes_onto_set();
     if let Some(drag) = response.dnd_hover_payload::<ShelfDrag>().filter(|drag| accepts(drag)) {
