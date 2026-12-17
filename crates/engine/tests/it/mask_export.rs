@@ -144,3 +144,52 @@ fn a_tiled_set_exports_one_file_per_tile_at_each_tiles_size() {
     assert_eq!(image::open(dir.join("plane_mask.1002.png")).unwrap().into_luma16().dimensions(), (128, 128));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn selected_mask_export_uses_occurrences_and_leaves_selection_and_history_unchanged() {
+    let (mut s, source) = session_with_mask(primitives::udim_plane(), "builtin:udim_plane", 128, 0.5);
+    execute(&mut s, "layer.copy", &json!({"layer": source.0})).unwrap();
+    let instance = LayerId(execute(&mut s, "layer.pasteInstance", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+    let missing = LayerId(execute(&mut s, "layer.add.fill", &json!({"name": "Missing"})).unwrap()["layer"].as_u64().unwrap());
+    let disabled = LayerId(execute(&mut s, "layer.add.fill", &json!({"name": "Disabled"})).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut s, "mask.add.black", &Value::Null).unwrap();
+    execute(&mut s, "mask.toggle", &json!({"layer": disabled.0, "enabled": false})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layers": [source.0, instance.0, missing.0, disabled.0]})).unwrap();
+    let selected = s.selected_layers();
+    let history = s.history_labels();
+    let dir = temp_dir("selected");
+    let result = execute(&mut s, "mask.exportSelected", &json!({"dir": dir.display().to_string()})).unwrap();
+
+    assert_eq!(s.selected_layers(), selected);
+    assert_eq!(s.history_labels(), history);
+    let files = result["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "source and instance each get their own atlas");
+    let expected = s.mask_bitmaps(source, false).unwrap().remove(0);
+    for file in files {
+        let image = image::open(file.as_str().unwrap()).unwrap().into_luma16();
+        assert_eq!(image.dimensions(), (expected.width, expected.height));
+        assert_eq!(image.as_raw(), &expected.gray16());
+    }
+    let skipped = result["skipped"].as_array().unwrap();
+    assert!(skipped.iter().any(|item| item["layer"] == missing.0 && item["reason"] == "missing mask"));
+    assert!(skipped.iter().any(|item| item["layer"] == disabled.0 && item["reason"] == "disabled mask"));
+    assert!(execute(&mut s, "mask.exportSelected", &json!({"dir": dir.display().to_string()})).is_err(), "existing files are protected in preflight");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn selected_mask_names_are_safe_and_distinct_for_duplicate_and_case_alias_names() {
+    let (mut s, first) = session_with_mask(primitives::material_ball(), "builtin:material_ball", 128, 0.5);
+    let second = LayerId(execute(&mut s, "layer.duplicate", &json!({"layer": first.0})).unwrap()["layer"].as_u64().unwrap());
+    s.doc.project.layers.get_mut(&first).unwrap().name = format!("CON/a:b{}", "X".repeat(250));
+    s.doc.project.layers.get_mut(&second).unwrap().name = format!("con/A:B{}", "x".repeat(250));
+    execute(&mut s, "layer.select", &json!({"layers": [first.0, second.0]})).unwrap();
+    let dir = temp_dir("names");
+    let result = execute(&mut s, "mask.exportSelected", &json!({"dir": dir.display().to_string()})).unwrap();
+    let files = result["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let paths: Vec<_> = files.iter().map(|file| PathBuf::from(file.as_str().unwrap())).collect();
+    assert!(paths.iter().all(|path| path.parent() == Some(dir.as_path())));
+    assert!(!paths[0].file_name().unwrap().to_string_lossy().eq_ignore_ascii_case(&paths[1].file_name().unwrap().to_string_lossy()));
+    let _ = std::fs::remove_dir_all(dir);
+}

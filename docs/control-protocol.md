@@ -64,6 +64,17 @@ folder whose layers' blend modes go past a channel's range (an image would clip 
 source), in every texture set, as `layer.flatten` does, in one undo step, and replies `{layers}`;
 the source layer stays as it is.
 
+`mask.exportSelected {dir}` writes one 16-bit grayscale PNG atlas per explicitly selected layer
+with an enabled mask, in selected-row order. It returns `{files, skipped}`; skipped entries contain
+the layer ID, name and reason (`missing mask` or `disabled mask`). Instances use their own mask
+when present and otherwise their source mask. Names use a sanitized layer name and the occurrence
+ID. A tiled set produces one whole-set atlas per layer. Selection and document history remain unchanged.
+The folder is required. Existing destinations are rejected during preflight immediately before
+publication. Staging writes files one at a time and publication renames them individually, with
+rollback on a failed rename. Concurrent readers can see intermediate files, a crash can leave partial
+output, and a concurrent writer can race the collision check. Automation command dispatch refuses
+host paths; use the trusted native command or desktop folder action. The browser cannot write files.
+
 `mask.export {layer?, path}` writes the layer's evaluated mask as a 16-bit grayscale PNG at the
 texture set's resolution: black where the mesh does not cover the texture, with the orientation
 of the exported textures (top row first). A UV-tiled set writes one file per tile, each at its

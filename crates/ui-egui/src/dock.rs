@@ -1243,6 +1243,24 @@ fn export_mask_file(app: &mut TextureCraftApp, layer: &Layer) {
     });
 }
 
+/// Choose an output folder for the current selection without changing the selected rows.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_selected_masks(app: &mut TextureCraftApp) {
+    use crate::file_dialogs::{Bound, FileDialog};
+    let selected = app.session.selected_layers();
+    app.ask_file(FileDialog::folder(), Bound::Project, move |app, paths| {
+        if app.session.selected_layers() != selected {
+            app.toast(tr("Layer selection changed; choose the export again"), true);
+            return;
+        }
+        let Some(path) = paths.first() else { return };
+        let Some(done) = app.run("mask.exportSelected", json!({"dir": path.display().to_string()})) else { return };
+        let count = done["files"].as_array().map_or(0, Vec::len).to_string();
+        let skipped = done["skipped"].as_array().map_or(0, Vec::len).to_string();
+        app.toast(trf("Exported {count} masks. Skipped {skipped} masks", &[("count", &count), ("skipped", &skipped)]), false);
+    });
+}
+
 /// Put the evaluated mask of layer `id` on the system clipboard as an 8-bit grayscale image (the
 /// whole texture set; a UV-tiled set copies its tile atlas).
 fn copy_mask(app: &mut TextureCraftApp, ctx: &egui::Context, id: texturecraft_engine::core::LayerId) {
@@ -1372,6 +1390,11 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     if !content_thumbnail {
         ui.separator();
         mask_management_menu(app, ui, layer, false);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if several.is_some() && ui.button(tr("Export selected masks to folder...")).clicked() {
+        export_selected_masks(app);
+        ui.close();
     }
     geometry_mask_menu(app, ui, layer);
 

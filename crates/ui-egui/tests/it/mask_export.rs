@@ -96,3 +96,25 @@ fn a_layer_without_a_mask_cannot_export_or_copy_one() {
     assert!(copied_images(&h).is_empty(), "nothing to copy");
     assert_eq!(h.state().file_dialogs.pending(), 0);
 }
+
+#[test]
+fn selected_masks_menu_exports_without_changing_the_selection() {
+    let mut h = harness(true);
+    let session = &mut h.state_mut().session;
+    let first = session.selected_layer().unwrap();
+    let second = execute(session, "layer.duplicate", &json!({"layer": first.0})).unwrap()["layer"].as_u64().unwrap();
+    execute(session, "layer.select", &json!({"layers": [first.0, second], "layer": first.0})).unwrap();
+    let selected = session.selected_layers();
+    let dir = temp_file("selected", "unused").parent().unwrap().to_path_buf();
+    let answer = dir.clone();
+    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
+    open_menu(&mut h);
+    h.get_by_label("Export selected masks to folder...").click();
+    h.run_steps(4);
+    assert_eq!(h.state().session.selected_layers(), selected);
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.path().extension().is_some_and(|ext| ext == "png"))).count(),
+        2
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
