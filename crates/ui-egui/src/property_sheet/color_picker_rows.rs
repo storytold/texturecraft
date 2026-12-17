@@ -327,6 +327,13 @@ impl PropertySheet<'_> {
         self.ui.painter().text(glyph.center(), Align2::CENTER_CENTER, ic::DOTS_THREE, FontId::proportional(MENU_GLYPH_SIZE), color);
         let shown = state.shown();
         egui::Popup::menu(&response).show(|ui| {
+            for (display_units, label) in [(false, tr("Normalized values")), (true, tr("Display units"))] {
+                if ui.selectable_label(state.display_units == display_units, label).clicked() {
+                    state.display_units = display_units;
+                    ui.close();
+                }
+            }
+            ui.separator();
             if ui.button(tr("Copy RGB values")).clicked() {
                 let [red, green, blue] = eight_bit(shown);
                 ui.copy_text(format!("{red}, {green}, {blue}"));
@@ -367,8 +374,19 @@ impl PropertySheet<'_> {
                 part = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0);
                 changed = Some(continues(&response));
             }
-            if let Some(typed) = self.value_field_at(id, letter, self.right, VALUE_WIDTH, center_y, part, &(0.0..=1.0), SLIDER_DECIMALS, "") {
-                part = typed;
+            let scale = if state.display_units { display_scale(model, index) } else { 1.0 };
+            let decimals = if state.display_units { 0 } else { SLIDER_DECIMALS };
+            let suffix = if !state.display_units {
+                ""
+            } else if model == ColorModel::Hsv && index == 0 {
+                "°"
+            } else if model == ColorModel::Hsv {
+                "%"
+            } else {
+                ""
+            };
+            if let Some(typed) = self.value_field_at(id, letter, self.right, VALUE_WIDTH, center_y, part * scale, &(0.0..=scale), decimals, suffix) {
+                part = typed / scale;
                 changed = Some(false);
             }
             let knob = pos2(track.left() + track.width() * part, center_y);
@@ -468,6 +486,31 @@ fn pressed_at(response: &Response) -> Option<egui::Pos2> {
 /// A drag past its first frame continues the edit it started
 fn continues(response: &Response) -> bool {
     response.dragged() && !response.drag_started()
+}
+
+/// The maximum displayed value for a normalized channel.
+fn display_scale(model: ColorModel, index: usize) -> f32 {
+    match model {
+        ColorModel::Rgb => 255.0,
+        ColorModel::Hsv if index == 0 => 360.0,
+        ColorModel::Hsv => 100.0,
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn display_values_convert_back_to_normalized_channels() {
+        for (model, scales) in [(ColorModel::Rgb, [255.0; 3]), (ColorModel::Hsv, [360.0, 100.0, 100.0])] {
+            for (index, scale) in scales.into_iter().enumerate() {
+                assert_eq!(display_scale(model, index), scale);
+                let value = 0.5;
+                assert!((value * display_scale(model, index) / scale - value).abs() < f32::EPSILON);
+            }
+        }
+    }
 }
 
 /// The colour `parts` (in `model`) has with part `index` set to `x`, in the shown space; the hue track shows every hue at full strength

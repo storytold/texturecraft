@@ -14,6 +14,8 @@ pub(crate) struct PickerState {
     pub(crate) hsv: [f32; 3],
     pub(crate) space: ColorSpace,
     pub(crate) model: ColorModel,
+    /// Numeric display units for this open picker.
+    pub(crate) display_units: bool,
     /// Height of the picker outside its resizable colour field, in points
     pub(crate) fixed_height: Option<f32>,
     /// Where its title bar's drag left the window's top left corner; None while it stands beside the panel

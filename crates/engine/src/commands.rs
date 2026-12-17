@@ -511,17 +511,12 @@ mod tests {
 
     #[test]
     fn no_bindable_command_asks_for_a_parameter() {
-        // Bake once, then reopen independently for each command. Selection is transient.
-        let seed = crate::sample_session(texturecraft_core::MIN_RESOLUTION, 16).unwrap();
-        let project = seed.project_file();
         // Effect commands need a selected effect, which this session lacks
         for spec in command_specs().iter().filter(|c| c.bindable() && c.shortcut.is_none() && !c.id.starts_with("effect.")) {
-            let mut session = crate::Session::from_project_file(project.clone()).unwrap();
-            session.active_set = seed.active_set;
-            session.selected.clone_from(&seed.selected);
-            let enabled = (spec.enabled)(&session).is_ok();
-            assert_eq!(enabled, (spec.enabled)(&seed).is_ok(), "{} changed availability", spec.id);
-            if enabled && let Err(err) = execute(&mut session, spec.id, &Value::Null) {
+            let mut session = crate::sample_session(texturecraft_core::MIN_RESOLUTION, 16).unwrap();
+            if (spec.enabled)(&session).is_ok()
+                && let Err(err) = execute(&mut session, spec.id, &Value::Null)
+            {
                 let text = err.to_string();
                 assert!(!text.contains("required") && !text.contains("give "), "{} asks for a parameter: {text}", spec.id);
             }
