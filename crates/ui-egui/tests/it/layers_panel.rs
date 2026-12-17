@@ -1079,50 +1079,6 @@ fn the_row_menu_adds_a_bitmap_to_the_clicked_layers_mask() {
     assert!(mask.effects.iter().any(|effect| reads(&effect.kind)), "{:?}", mask.effects);
 }
 
-/// Ctrl+Alt+C copies the selected layer's mask and Ctrl+Alt+V pastes it on the layer selected then
-#[test]
-fn the_mask_shortcuts_copy_a_mask_to_another_layer() {
-    let (mut h, source) = harness();
-    let other = LayerId(id(execute(&mut h.state_mut().session, "layer.add.fill", &json!({"name": "Plain fill"})).unwrap(), "layer"));
-    h.state_mut().run("layer.select", json!({"layer": source.0}));
-    h.run_steps(SETTLE_FRAMES);
-    h.state_mut().ui.keymap.insert("mask.copy".into(), "Ctrl+Alt+C".into());
-    h.state_mut().ui.keymap.insert("mask.paste".into(), "Ctrl+Alt+V".into());
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::C);
-    h.run_steps(SETTLE_FRAMES);
-    h.state_mut().run("layer.select", json!({"layer": other.0}));
-    h.run_steps(SETTLE_FRAMES);
-    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::V);
-    h.run_steps(SETTLE_FRAMES);
-
-    let project = &h.state().session.doc.project;
-    let kinds = |layer: LayerId| project.layers[&layer].mask.as_ref().map(|mask| mask.effects.iter().map(|effect| effect.kind.clone()).collect::<Vec<_>>());
-    assert!(kinds(other).is_some_and(|pasted| !pasted.is_empty() && Some(pasted) == kinds(source)), "{:?}", kinds(other));
-}
-
-/// The row menu's Flatten all instances is greyed for a layer without instances, and flattens every instance of it
-#[test]
-fn the_row_menu_flattens_all_instances_of_the_clicked_layer() {
-    let (mut h, source) = harness();
-    let row = h.get_by_label("Masked fill").rect();
-    right_click(&mut h, row.center());
-    assert!(h.get_by_label("Flatten all instances").accesskit_node().is_disabled(), "nothing to flatten without instances");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(SETTLE_FRAMES);
-
-    let instance = LayerId(id(execute(&mut h.state_mut().session, "layer.instance", &json!({"layer": source.0})).unwrap(), "layer"));
-    execute(&mut h.state_mut().session, "layer.rename", &json!({"layer": instance.0, "name": "Instance row"})).unwrap();
-    h.run_steps(4);
-    let row = h.get_by_label("Masked fill").rect();
-    right_click(&mut h, row.center());
-    crate::click_widget(&mut h, egui::Role::Button, "Flatten all instances");
-
-    let project = &h.state().session.doc.project;
-    assert!(matches!(project.layers[&instance].kind, LayerKind::Paint), "the instance is flattened");
-    assert!(matches!(project.layers[&source].kind, LayerKind::Fill(_)), "the clicked layer stays");
-}
-
 #[test]
 fn geometry_mask_badge_and_row_menu_manage_parts() {
     let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
@@ -1187,4 +1143,48 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
     let part = h.get_by_label("Body").rect().center();
     click_with(&mut h, part, egui::Modifiers::ALT);
     assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec!["Body".into()]));
+}
+
+/// Ctrl+Alt+C copies the selected layer's mask and Ctrl+Alt+V pastes it on the layer selected then
+#[test]
+fn the_mask_shortcuts_copy_a_mask_to_another_layer() {
+    let (mut h, source) = harness();
+    let other = LayerId(id(execute(&mut h.state_mut().session, "layer.add.fill", &json!({"name": "Plain fill"})).unwrap(), "layer"));
+    h.state_mut().run("layer.select", json!({"layer": source.0}));
+    h.run_steps(SETTLE_FRAMES);
+    h.state_mut().ui.keymap.insert("mask.copy".into(), "Ctrl+Alt+C".into());
+    h.state_mut().ui.keymap.insert("mask.paste".into(), "Ctrl+Alt+V".into());
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::C);
+    h.run_steps(SETTLE_FRAMES);
+    h.state_mut().run("layer.select", json!({"layer": other.0}));
+    h.run_steps(SETTLE_FRAMES);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::V);
+    h.run_steps(SETTLE_FRAMES);
+
+    let project = &h.state().session.doc.project;
+    let kinds = |layer: LayerId| project.layers[&layer].mask.as_ref().map(|mask| mask.effects.iter().map(|effect| effect.kind.clone()).collect::<Vec<_>>());
+    assert!(kinds(other).is_some_and(|pasted| !pasted.is_empty() && Some(pasted) == kinds(source)), "{:?}", kinds(other));
+}
+
+/// The row menu's Flatten all instances is greyed for a layer without instances, and flattens every instance of it
+#[test]
+fn the_row_menu_flattens_all_instances_of_the_clicked_layer() {
+    let (mut h, source) = harness();
+    let row = h.get_by_label("Masked fill").rect();
+    right_click(&mut h, row.center());
+    assert!(h.get_by_label("Flatten all instances").accesskit_node().is_disabled(), "nothing to flatten without instances");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(SETTLE_FRAMES);
+
+    let instance = LayerId(id(execute(&mut h.state_mut().session, "layer.instance", &json!({"layer": source.0})).unwrap(), "layer"));
+    execute(&mut h.state_mut().session, "layer.rename", &json!({"layer": instance.0, "name": "Instance row"})).unwrap();
+    h.run_steps(4);
+    let row = h.get_by_label("Masked fill").rect();
+    right_click(&mut h, row.center());
+    crate::click_widget(&mut h, egui::Role::Button, "Flatten all instances");
+
+    let project = &h.state().session.doc.project;
+    assert!(matches!(project.layers[&instance].kind, LayerKind::Paint), "the instance is flattened");
+    assert!(matches!(project.layers[&source].kind, LayerKind::Fill(_)), "the clicked layer stays");
 }
