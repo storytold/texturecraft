@@ -3963,7 +3963,12 @@ impl Renderer {
         let fx = |v: f32| if s.post_effects && !data { v.clamp(0.0, 1.0) } else { 0.0 };
         let material_post = s.post_effects && s.view_mode == 0 && uv_view < 0.5;
         let glow = s.glow.bounded();
-        let gain = if material_post && glow.enabled { s.bloom.clamp(0.0, 1.0) * BLOOM_GAIN } else { 0.0 };
+        // The material view follows the glow controls; lit solo views keep the original amount, threshold and falloff
+        let (gain, threshold, carried) = if material_post {
+            (if glow.enabled { s.bloom.clamp(0.0, 1.0) * BLOOM_GAIN } else { 0.0 }, glow.threshold, 1.0 - glow.falloff)
+        } else {
+            (fx(s.bloom) * BLOOM_GAIN, BLOOM_THRESHOLD, 1.0)
+        };
         let bloom = gain > 0.0;
         let color = s.color_correction.bounded();
 
@@ -4047,9 +4052,9 @@ impl Renderer {
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         let post = PostRaw {
             a: [2f32.powf(s.exposure_ev), flag(s.aces), flag(data), gain],
-            b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), glow.threshold],
+            b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), threshold],
             correction: [color.contrast, color.brightness, color.saturation, color.gamma.recip()],
-            balance: [color.temperature, color.tint, flag(material_post && color.enabled), 1.0 - glow.falloff],
+            balance: [color.temperature, color.tint, flag(material_post && color.enabled), carried],
             c: dof_c,
             d: sss_d,
             e: [flag(cam.ortho), sample as f32, raw.set_hover[3], 0.0],

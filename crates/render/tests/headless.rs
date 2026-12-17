@@ -460,9 +460,7 @@ fn post_controls_change_the_material_but_leave_uv_and_solo_views_alone() {
     assert!(warm[0] > red && warm[2] < blue);
     assert!(correct(|c| c.tint = 0.5)[1] < green);
     assert!(correct(|c| c.gamma = 2.0)[2] > blue);
-    for (mode, lit, kind) in
-        [(0, false, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }), (1, false, ViewKind::Scene), (1, true, ViewKind::Scene)]
-    {
+    for (mode, lit, kind) in [(0, false, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }), (1, false, ViewKind::Scene)] {
         frame.kind = kind;
         frame.shade.view_mode = mode;
         frame.shade.solo_lit = lit;
@@ -475,6 +473,24 @@ fn post_controls_change_the_material_but_leave_uv_and_solo_views_alone() {
         });
         assert_same(&plain, &render(&mut h, &applied, "bypassed"), "only material views get adjustable glow and color correction");
     }
+
+    // A lit channel keeps the original Glow amount at the old threshold and falloff, but not the new controls
+    frame.kind = ViewKind::Scene;
+    frame.shade.view_mode = 1;
+    frame.shade.solo_lit = true;
+    frame.shade.exposure_ev = 2.0;
+    let unlit_glow = render(&mut h, &frame, "lit_no_glow");
+    frame.shade.bloom = 1.0;
+    let lit_glow = render(&mut h, &frame, "lit_glow");
+    assert_ne!(unlit_glow.px, lit_glow.px, "the Glow amount still applies to lit channels");
+    let controls = shaded(&frame, |s| {
+        s.color_correction.enabled = true;
+        s.color_correction.brightness = 0.5;
+        s.glow.enabled = false;
+        s.glow.threshold = 0.0;
+        s.glow.falloff = 1.0;
+    });
+    assert_same(&lit_glow, &render(&mut h, &controls, "lit_controls"), "the new glow controls and color correction leave lit channels alone");
 }
 
 #[test]
