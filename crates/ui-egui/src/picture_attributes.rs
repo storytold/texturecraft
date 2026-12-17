@@ -10,7 +10,6 @@ use crate::i18n::tr;
 use crate::property_sheet::PropertySheet;
 
 /// Only the descriptive fields shown in Properties are retained.
-#[derive(Clone, Default)]
 struct Description {
     author: Option<String>,
     caption: Option<String>,
@@ -25,7 +24,7 @@ impl Description {
             caption: display_text(metadata.caption.as_deref()),
             tags: metadata.keywords.iter().filter_map(|tag| display_text(Some(tag))).take(MAX_TAGS).collect(),
         };
-        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if (description.author.is_none() || description.caption.is_none() || description.tags.is_empty()) && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             description.png_fallback(bytes);
         }
         description
@@ -40,15 +39,16 @@ impl Description {
         let Ok(mut reader) = decoder.read_info() else { return };
         let _ = reader.finish();
         let info = reader.info();
+        let mut comment = None;
         for chunk in info.uncompressed_latin1_text.iter().filter(|chunk| Self::is_png_field(&chunk.keyword)).take(PNG_FIELDS_LIMIT) {
-            self.png_text(&chunk.keyword, &chunk.text);
+            self.png_text(&chunk.keyword, &chunk.text, &mut comment);
         }
         for chunk in info.compressed_latin1_text.iter().filter(|chunk| Self::is_png_field(&chunk.keyword)).take(PNG_FIELDS_LIMIT) {
             let mut chunk = chunk.clone();
             if chunk.decompress_text_with_limit(PNG_TEXT_LIMIT).is_ok()
                 && let Ok(text) = chunk.get_text()
             {
-                self.png_text(&chunk.keyword, &text);
+                self.png_text(&chunk.keyword, &text, &mut comment);
             }
         }
         for chunk in info.utf8_text.iter().filter(|chunk| Self::is_png_field(&chunk.keyword)).take(PNG_FIELDS_LIMIT) {
@@ -56,8 +56,11 @@ impl Description {
             if chunk.decompress_text_with_limit(PNG_TEXT_LIMIT).is_ok()
                 && let Ok(text) = chunk.get_text()
             {
-                self.png_text(&chunk.keyword, &text);
+                self.png_text(&chunk.keyword, &text, &mut comment);
             }
+        }
+        if self.caption.is_none() {
+            self.caption = comment;
         }
     }
 
@@ -65,11 +68,13 @@ impl Description {
         ["Author", "Description", "Comment", "Keywords"].iter().any(|field| key.eq_ignore_ascii_case(field))
     }
 
-    fn png_text(&mut self, key: &str, value: &str) {
+    fn png_text(&mut self, key: &str, value: &str, comment: &mut Option<String>) {
         if key.eq_ignore_ascii_case("Author") && self.author.is_none() {
             self.author = display_text(Some(value));
-        } else if (key.eq_ignore_ascii_case("Description") || key.eq_ignore_ascii_case("Comment")) && self.caption.is_none() {
+        } else if key.eq_ignore_ascii_case("Description") && self.caption.is_none() {
             self.caption = display_text(Some(value));
+        } else if key.eq_ignore_ascii_case("Comment") && comment.is_none() {
+            *comment = display_text(Some(value));
         } else if key.eq_ignore_ascii_case("Keywords") && self.tags.is_empty() {
             self.tags = value.split(',').filter_map(|tag| display_text(Some(tag))).take(MAX_TAGS).collect();
         }
@@ -117,24 +122,8 @@ fn dimensions(image: Option<&texturecraft_engine::compose::ImageRes>) -> Option<
     image.map(|image| (image.width, image.height))
 }
 
-/// Show each tile separately, since tiles may have different sizes and metadata.
+/// Inspect one source picture at a time, including any tile the user chooses.
 pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source: &Source) {
-    let pictures: Vec<(Option<u32>, &str)> = match source {
-        Source::Image { name, .. } => vec![(None, name)],
-        Source::ImageTiles { tiles, .. } => tiles.iter().map(|(tile, name)| (Some(*tile), name.as_str())).collect(),
-        _ => return,
-    };
-    for (tile, name) in &pictures {
-        let label = match tile {
-            Some(tile) => format!("{} {tile}", tr("Tile")),
-            None => tr("Size").to_owned(),
-        };
-        let size = dimensions(app.session.images.get(*name).map(Arc::as_ref));
-        sheet.attribute(&label, &size.map_or_else(|| tr("Unavailable").to_owned(), |(w, h)| format!("{w} \u{00d7} {h}")));
-    }
-
-    // Only the selected tile's metadata is read. This keeps large tiled sources
-    // responsive and lets every tile be inspected without retaining them all.
     let name = match source {
         Source::Image { name, .. } => Some(name.as_str()),
         Source::ImageTiles { tiles, .. } => {
@@ -148,7 +137,11 @@ pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source:
         }
         _ => None,
     };
-    let Some(bytes) = name.and_then(|name| app.session.doc.resources.get(name)) else { return };
+    let Some(name) = name else { return };
+    let size = dimensions(app.session.images.get(name).map(Arc::as_ref));
+    sheet.attribute(tr("Size"), &size.map_or_else(|| tr("Unavailable").to_owned(), |(w, h)| format!("{w} \u{00d7} {h}")));
+
+    let Some(bytes) = app.session.doc.resources.get(name) else { return };
     let cache_id = egui::Id::unique("texturecraft_picture_attributes_cache");
     let cache = sheet.ui.ctx().data_mut(|data| {
         if let Some(cache) = data.get_temp::<Arc<Mutex<PictureCache>>>(cache_id) {
@@ -202,6 +195,7 @@ mod tests {
             encoder.set_color(png::ColorType::Grayscale);
             encoder.set_depth(png::BitDepth::Eight);
             encoder.add_text_chunk("Author".into(), "Sample artist".into()).unwrap();
+            encoder.add_text_chunk("Comment".into(), "Comment before the actual description".into()).unwrap();
             encoder.add_ztxt_chunk("Keywords".into(), "study, paint".into()).unwrap();
             let mut writer = encoder.write_header().unwrap();
             writer.write_image_data(&[0]).unwrap();
