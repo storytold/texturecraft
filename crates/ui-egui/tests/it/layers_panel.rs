@@ -1513,12 +1513,6 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
 
     menu(&mut h, "Destination parts");
     let part = h.get_by_label("Body").rect().center();
-    h.input_mut().modifiers = egui::Modifiers::ALT;
-    h.hover_at(part);
-    for pressed in [true, false] {
-        h.event(egui::Event::PointerButton { pos: part, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::ALT });
-        h.run_steps(2);
-    }
-    h.input_mut().modifiers = egui::Modifiers::NONE;
+    click_with(&mut h, part, egui::Modifiers::ALT);
     assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec!["Body".into()]));
 }
