@@ -59,3 +59,35 @@ fn replaced_image_resource_refuses_paste_without_an_edit() {
     assert_eq!(session.doc.project.layer(target).unwrap(), &before);
     assert_eq!(session.history_labels().len(), steps);
 }
+
+#[test]
+fn external_anchor_is_checked_at_the_destination_before_paste() {
+    use texturecraft_engine::core::{Channel, Source};
+
+    let mut session = Session::new_project("Clipboard", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let add = |session: &mut Session| LayerId(execute(session, "layer.add.paint", &Value::Null).unwrap()["layer"].as_u64().unwrap());
+    let below = add(&mut session);
+    let anchor_layer = add(&mut session);
+    let anchor = execute(&mut session, "effect.add.anchor", &json!({"layer": anchor_layer.0, "target": "content"})).unwrap()["effect"].as_u64().unwrap();
+    let source = add(&mut session);
+    execute(&mut session, "effect.add.paint", &json!({"layer": source.0, "target": "content"})).unwrap();
+    session.doc.project.layer_mut(source).unwrap().content_effects[0]
+        .inputs
+        .insert("test".into(), Source::Anchor { anchor: LayerId(anchor), channel: Channel::Height, ramp: Vec::new() });
+    execute(&mut session, "layer.copyContent", &json!({"layer": source.0})).unwrap();
+    let above = add(&mut session);
+    let before = session.doc.project.layer(below).unwrap().clone();
+    let steps = session.history_labels().len();
+
+    assert!(execute(&mut session, "layer.pasteContent", &json!({"layer": below.0})).is_err());
+    assert_eq!(session.doc.project.layer(below).unwrap(), &before);
+    assert_eq!(session.history_labels().len(), steps);
+
+    execute(&mut session, "layer.pasteContent", &json!({"layer": above.0})).unwrap();
+    assert_eq!(session.doc.project.layer(above).unwrap().content_effects[0].inputs["test"].anchor(), Some(LayerId(anchor)));
+    let before_anchor = session.doc.project.layer(anchor_layer).unwrap().clone();
+    let steps = session.history_labels().len();
+    assert!(execute(&mut session, "layer.pasteContent", &json!({"layer": anchor_layer.0})).is_err());
+    assert_eq!(session.doc.project.layer(anchor_layer).unwrap(), &before_anchor);
+    assert_eq!(session.history_labels().len(), steps);
+}

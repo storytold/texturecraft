@@ -6,6 +6,7 @@ use texturecraft_core::{Channel, EffectKind, LayerId, LayerKind};
 
 use crate::commands::{CommandSpec, layer_param};
 use crate::layer_ops::{empty_texel, fit};
+use crate::mask_cmds::anchor_source;
 use crate::{EngineError, Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -26,9 +27,6 @@ impl Session {
         let layer = self.doc.project.layer(id)?;
         if !matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_)) {
             return Err(EngineError::Other("only independent paint and fill layers support content copying".into()));
-        }
-        if layer.content_effects.iter().any(|effect| effect.reads(None)) {
-            return Err(EngineError::Other("content with anchor references cannot be copied independently".into()));
         }
         if layer.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
             return Err(EngineError::Other("anchor points cannot be copied independently".into()));
@@ -67,8 +65,16 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
     if !matches!(target.kind, LayerKind::Paint | LayerKind::Fill(_)) {
         return Err(EngineError::Other("paste requires an independent paint or fill layer".into()));
     }
-    if target.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
-        return Err(EngineError::Other("destination contains an anchor point".into()));
+    for anchor in target.content_effects.iter().filter(|effect| matches!(effect.kind, EffectKind::Anchor)) {
+        if s.doc.project.layers.values().any(|layer| {
+            let fill_reads = match &layer.kind {
+                LayerKind::Fill(fill) => fill.sources.values().any(|source| source.reads_anchor(Some(anchor.id))),
+                _ => false,
+            };
+            fill_reads || layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)).any(|effect| effect.reads(Some(anchor.id)))
+        }) {
+            return Err(EngineError::Other("destination anchor is still read by the project".into()));
+        }
     }
     let effects = source.project.layer(from)?.content_effects.clone();
     if effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
@@ -81,8 +87,22 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(EngineError::Other(format!("content effect image '{name}' is missing or has changed")));
         }
     }
-    if effects.iter().any(|effect| effect.reads(None)) {
-        return Err(EngineError::Other("content has unresolved anchor references".into()));
+    for effect in &effects {
+        let anchors = effect.kind.anchors_read().into_iter().chain(effect.inputs.values().filter_map(|source| match source {
+            texturecraft_core::Source::Anchor { anchor, channel, .. } => Some((*anchor, *channel)),
+            _ => None,
+        }));
+        for (anchor, channel) in anchors {
+            if target.content_effects.iter().any(|effect| effect.id == anchor) {
+                return Err(EngineError::Other("paste would remove an anchor used by the copied content".into()));
+            }
+            let original = source.project.effect(anchor);
+            let current = s.doc.project.effect(anchor);
+            if !matches!((original, current), (Some((old_owner, old)), Some((owner, effect))) if old_owner == owner && old == effect) {
+                return Err(EngineError::Other("the copied content's anchor is missing or has changed".into()));
+            }
+            anchor_source(s, "layer.pasteContent", id, anchor, channel)?;
+        }
     }
     if matches!(target.kind, LayerKind::Fill(_)) && Channel::ALL.into_iter().any(|channel| source.pixels.layer(from, channel).is_some()) {
         return Err(EngineError::Other("paint cannot be pasted into a fill layer without changing its source".into()));
