@@ -554,7 +554,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// Records in `focused_windows` whether a widget of the running pass's window has the keyboard, after one of the window's
 /// panels drew
-fn note_focus(context: &egui::Context, focused_windows: &mut Vec<ViewportId>) {
+pub(crate) fn note_focus(context: &egui::Context, focused_windows: &mut Vec<ViewportId>) {
     let window = context.viewport_id();
     focused_windows.retain(|focused| *focused != window);
     if context.memory(|memory| memory.focused().is_some()) {
@@ -565,7 +565,7 @@ fn note_focus(context: &egui::Context, focused_windows: &mut Vec<ViewportId>) {
 /// The keys, text and clipboard events `window` hands to the app's shortcuts, with the modifiers held there: nothing
 /// while one of its widgets has the keyboard
 #[cfg(not(target_arch = "wasm32"))]
-fn forwarded_events(context: &egui::Context, window: ViewportId, focused_windows: &[ViewportId]) -> (Vec<egui::Event>, egui::Modifiers) {
+pub(crate) fn forwarded_events(context: &egui::Context, window: ViewportId, focused_windows: &[ViewportId]) -> (Vec<egui::Event>, egui::Modifiers) {
     use egui::Event;
     let focused = focused_windows.contains(&window);
     let forwarded = |event: &&Event| !focused && matches!(event, Event::Key { .. } | Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_));

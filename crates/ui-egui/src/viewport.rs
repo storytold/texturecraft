@@ -156,16 +156,36 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     let full = ui.available_rect_before_wrap();
     path_keys(app, ui);
 
-    // Keep both views available for skew painting in Baking mode
-    let layout = if mode == crate::state::Mode::Rendering { ViewLayout::Only3D } else { app.ui.layout };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(gpu) = app.gpu.as_mut() {
+        gpu.view_layout = if mode != crate::state::Mode::Rendering && app.ui.detached_canvases.any_detached() {
+            ViewLayout::Split
+        } else if mode == crate::state::Mode::Rendering {
+            ViewLayout::Only3D
+        } else {
+            app.ui.layout
+        };
+    }
+    // Draw the immediate child before the root so its GPU submission runs first.
+    // Rendering temporarily owns the 3D canvas without changing the saved placement.
+    #[cfg(not(target_arch = "wasm32"))]
+    if mode != crate::state::Mode::Rendering {
+        show_detached_canvas(app, ui.ctx(), aux_view);
+    }
+
+    let layout = if mode == crate::state::Mode::Rendering {
+        ViewLayout::Only3D
+    } else if app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::ThreeD) {
+        ViewLayout::Only2D
+    } else if app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::TwoD) {
+        ViewLayout::Only3D
+    } else {
+        app.ui.layout
+    };
 
     // Keep the bake controls in the 3D pane when it can fit the progress bar
     let mut bake_area = full;
 
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(gpu) = app.gpu.as_mut() {
-        gpu.view_layout = layout;
-    }
     match layout {
         ViewLayout::Only3D => view_3d(app, ui, full, &mut sync),
         ViewLayout::Only2D => {
@@ -202,7 +222,8 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     sync.finish(app, ui, aux_view);
 
     // The bake bar anchors the notices and warnings above it
-    let bake_bar = (mode == crate::state::Mode::Baking).then(|| crate::bake_mode::bake_bar(app, ui.ctx(), bake_area));
+    let bake_bar = (mode == crate::state::Mode::Baking && !app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::ThreeD))
+        .then(|| crate::bake_mode::bake_bar(app, ui.ctx(), bake_area));
     let notice = crate::shader_compile_notice::show(app, ui, bake_bar.map_or(full, |_| bake_area), bake_bar);
     crate::layer_pick_list::show(app, ui.ctx());
 
@@ -225,6 +246,72 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
     if app.session.stroke_active() || accumulating {
         ui.ctx().request_repaint();
     }
+}
+
+/// Render the detached canvas against the same application and GPU document as the root.
+#[cfg(not(target_arch = "wasm32"))]
+fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux: Option<crate::gpu::AuxView>) {
+    use crate::detached_canvases::{Canvas, CanvasBounds};
+
+    let Some(canvas) = app.ui.detached_canvases.owner() else { return };
+    let (id, title) = match canvas {
+        Canvas::ThreeD => ("detached-3d-canvas", "TextureCraft 3D View"),
+        Canvas::TwoD => ("detached-2d-canvas", "TextureCraft 2D View"),
+    };
+    let window = egui::ViewportId::from_hash_of(id);
+    let mut builder = crate::os_window::builder().with_title(title);
+    if let Some(bounds) = app.ui.detached_canvases.bounds(canvas) {
+        builder = builder.with_inner_size(vec2(bounds.size[0], bounds.size[1]));
+        if let Some(position) = bounds.position {
+            builder = builder.with_position(pos2(position[0], position[1]));
+        }
+    }
+
+    let mut closed = false;
+    let mut focused = Vec::new();
+    let native = context.try_show_viewport_immediate(window, builder, |ui, class| {
+        if class != egui::ViewportClass::Immediate || ui.input(|input| input.viewport().close_requested()) {
+            closed = true;
+            return;
+        }
+        let bounds = ui.input(|input| {
+            let viewport = input.viewport();
+            viewport
+                .inner_rect
+                .map(|inner| CanvasBounds { position: viewport.outer_rect.map(|outer| [outer.min.x, outer.min.y]), size: [inner.width(), inner.height()] })
+        });
+        if let Some(bounds) = bounds {
+            app.ui.detached_canvases.remember_bounds(canvas, bounds);
+        }
+        let rect = ui.available_rect_before_wrap();
+        let mut sync = PendingSync::default();
+        match canvas {
+            Canvas::ThreeD => view_3d(app, ui, rect, &mut sync),
+            Canvas::TwoD => {
+                sync.uv_size = Some(frame_size_in_pixels(ui, rect));
+                view_2d(app, ui, rect, &mut sync);
+            }
+        }
+        sync.finish(app, ui, aux);
+        if canvas == Canvas::ThreeD && app.ui.mode == crate::state::Mode::Baking {
+            let bar = crate::bake_mode::bake_bar(app, ui.ctx(), rect);
+            let notice = crate::shader_compile_notice::show(app, ui, rect, Some(bar));
+            let below = notice.unwrap_or(bar);
+            let failed = crate::bake_mode::failed_maps_line(app, ui.ctx(), rect, below);
+            crate::bake_mode::bake_warnings(app, ui.ctx(), rect, failed.unwrap_or(below));
+        }
+        crate::docking::note_focus(ui.ctx(), &mut focused);
+        if app.session.stroke_active() || !ui.input(|input| input.events.is_empty()) {
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+    });
+    if native.is_none() || closed {
+        app.ui.detached_canvases.set_detached(canvas, false);
+        context.request_repaint();
+        return;
+    }
+    let (events, held) = crate::docking::forwarded_events(context, window, &focused);
+    crate::menus::forwarded_shortcuts(app, context, events, held);
 }
 
 /// The views while no project is open: no mesh, no texture, each with its view-mode picker

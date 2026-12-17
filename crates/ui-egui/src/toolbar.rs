@@ -137,7 +137,12 @@ fn layout_dropdown(app: &mut TextureCraftApp, ui: &mut egui::Ui) -> egui::Respon
     let mut chosen = None;
     let response = icon_dropdown(ui, "view_layout", icon, &tooltip, |ui| {
         for (layout, icon, label, command) in LAYOUTS {
-            if dropdown_row(ui, icon, tr(label), app.bindings.hint(command), app.ui.layout == layout) {
+            if ui
+                .add_enabled_ui(!app.ui.detached_canvases.any_detached(), |ui| {
+                    dropdown_row(ui, icon, tr(label), app.bindings.hint(command), app.ui.layout == layout)
+                })
+                .inner
+            {
                 chosen = Some(command);
             }
         }

@@ -94,6 +94,10 @@ pub const CATALOG: &[Item] = &[
     sep("Window"),
     it("Window", "Hide UI", "ui.hideUi", Some("Tab")),
     it("Window", "Reset UI", "ui.resetUi", None),
+    it("Viewport", "Detach 3D View", "ui.viewport.detach3d", None),
+    it("Viewport", "Detach 2D View", "ui.viewport.detach2d", None),
+    it("Viewport", "Swap Views", "ui.layout.swap", None),
+    sep("Viewport"),
     it("Viewport", "Display Material", "viewport.displayMaterial", Some("M")),
     it("Viewport", "Display Next Channel", "viewport.nextChannel", Some("C")),
     it("Viewport", "Display Previous Channel", "viewport.previousChannel", Some("Shift+C")),
@@ -209,6 +213,14 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
 
     if id == "ui.layout.manage" {
         return !app.ui.named_layouts.is_empty();
+    }
+
+    if matches!(id, "ui.viewport.detach3d" | "ui.viewport.detach2d") {
+        return cfg!(not(target_arch = "wasm32")) && app.session.project_open && app.ui.mode != Mode::Rendering && !app.session.stroke_active();
+    }
+
+    if matches!(id, "ui.layout.split" | "ui.layout.3d" | "ui.layout.2d") && app.ui.detached_canvases.any_detached() {
+        return false;
     }
 
     if id == "ui.layout.swap" && app.session.stroke_active() {
@@ -327,7 +339,14 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.layout.split" => app.ui.layout = ViewLayout::Split,
         "ui.layout.3d" => app.ui.layout = ViewLayout::Only3D,
         "ui.layout.2d" => app.ui.layout = ViewLayout::Only2D,
-        "ui.layout.swap" => app.ui.swap_views = !app.ui.swap_views,
+        "ui.viewport.detach3d" => toggle_canvas(app, crate::detached_canvases::Canvas::ThreeD),
+        "ui.viewport.detach2d" => toggle_canvas(app, crate::detached_canvases::Canvas::TwoD),
+        "ui.layout.swap" => {
+            if app.ui.detached_canvases.any_detached() {
+                app.ui.detached_canvases.swap();
+            }
+            app.ui.swap_views = !app.ui.swap_views;
+        }
         "ui.bake.highPolyCage" => app.ui.bake_visualization.toggle_hiding(),
         "ui.help.shortcuts" => {
             app.ui.windows.shortcuts = false;
@@ -420,6 +439,8 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
 /// The check mark an item shows: view items, toolbars and Hide UI (None: not checkable)
 pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
     match id {
+        "ui.viewport.detach3d" => Some(app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::ThreeD)),
+        "ui.viewport.detach2d" => Some(app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::TwoD)),
         "viewport.quickMask" => Some(!app.session.project_open || app.session.quick_mask.enabled),
         "ui.navButtons" => Some(app.ui.nav_buttons),
         "ui.hideUi" => Some(app.ui.hide_ui),
@@ -755,4 +776,13 @@ fn clipboard_key(event: &egui::Event, held: Modifiers) -> Option<egui::Event> {
 /// Shift alone is held: a clipboard event that came from Shift+Delete or Shift+Insert.
 fn shift_only(held: Modifiers) -> bool {
     held.shift && !(held.command || held.ctrl || held.mac_cmd || held.alt)
+}
+
+/// Toggle the single detached canvas while retaining its last native bounds.
+fn toggle_canvas(app: &mut TextureCraftApp, canvas: crate::detached_canvases::Canvas) {
+    let detached = !app.ui.detached_canvases.detached(canvas);
+    app.ui.detached_canvases.set_detached(canvas, detached);
+    if detached {
+        app.ui.layout = ViewLayout::Split;
+    }
 }
