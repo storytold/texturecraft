@@ -2914,7 +2914,7 @@ mod blend_step_tests {
 
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>, mode: &mut BlendMode, focus: bool) -> f32 {
         let mut offset = 0.0;
-        let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+        let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             let area = egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                 ui.set_min_width(220.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(80.0, 24.0), Sense::hover());
@@ -2929,6 +2929,7 @@ mod blend_step_tests {
             });
             offset = area.state.clamped_offset().y;
         });
+        output.textures_delta.clear();
         offset
     }
 
@@ -2946,6 +2947,8 @@ mod blend_step_tests {
     fn wheel_over_blend_steps_without_scrolling_the_list() {
         let ctx = egui::Context::default();
         let mut mode = BlendMode::Normal;
+        // Register the control before sending pointer and wheel input.
+        frame(&ctx, Vec::new(), &mut mode, false);
         frame(&ctx, vec![egui::Event::PointerMoved(pos2(20.0, 20.0))], &mut mode, false);
         let offset = frame(&ctx, vec![wheel()], &mut mode, false);
         assert_ne!(mode, BlendMode::Normal);
