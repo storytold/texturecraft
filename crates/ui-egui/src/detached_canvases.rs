@@ -29,6 +29,8 @@ pub struct DetachedCanvases {
     /// Bounds of the current native window, retained while its contents are swapped.
     #[serde(skip)]
     window_bounds: Option<CanvasBounds>,
+    #[serde(skip)]
+    child_stroke: bool,
     #[serde(default)]
     three_d_bounds: Option<CanvasBounds>,
     #[serde(default)]
@@ -49,6 +51,7 @@ impl DetachedCanvases {
         } else if self.detached(canvas) {
             self.owner = None;
             self.window_bounds = None;
+            self.child_stroke = false;
         }
     }
 
@@ -65,6 +68,14 @@ impl DetachedCanvases {
 
     pub fn any_detached(&self) -> bool {
         self.owner.is_some()
+    }
+
+    pub fn child_stroke(&self) -> bool {
+        self.child_stroke
+    }
+
+    pub fn update_child_stroke(&mut self, active_before: bool, active_after: bool) {
+        self.child_stroke = active_after && (self.child_stroke || !active_before);
     }
 
     pub fn window_bounds(&self) -> Option<CanvasBounds> {
@@ -134,6 +145,17 @@ mod tests {
         canvases.set_detached(Canvas::TwoD, true);
         assert_eq!(canvases.window_bounds(), Some(second));
         assert_eq!(canvases.bounds(Canvas::ThreeD), Some(first));
+    }
+
+    #[test]
+    fn only_a_stroke_started_in_the_child_is_owned_by_it() {
+        let mut canvases = DetachedCanvases::default();
+        canvases.update_child_stroke(true, true);
+        assert!(!canvases.child_stroke());
+        canvases.update_child_stroke(false, true);
+        assert!(canvases.child_stroke());
+        canvases.update_child_stroke(true, false);
+        assert!(!canvases.child_stroke());
     }
 
     #[test]

@@ -270,10 +270,19 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
     }
 
     let mut closed = false;
+    let mut endpoint = None;
     let mut focused = Vec::new();
     let native = context.try_show_viewport_immediate(window, builder, |ui, class| {
         if class != egui::ViewportClass::Immediate || ui.input(|input| input.viewport().close_requested()) {
             closed = true;
+            if canvas == Canvas::TwoD && app.ui.detached_canvases.child_stroke() {
+                let id = ui.scope_id().with("paint_2d_stroke_end");
+                endpoint = ui.data_mut(|data| {
+                    let endpoint = data.get_temp(id);
+                    data.remove::<crate::uv_paint_point::UvPaintPoint>(id);
+                    endpoint
+                });
+            }
             return;
         }
         let bounds = ui.input(|input| {
@@ -287,6 +296,7 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
         }
         let rect = ui.available_rect_before_wrap();
         let mut sync = PendingSync::default();
+        let active_before = app.session.stroke_active();
         match canvas {
             Canvas::ThreeD => view_3d(app, ui, rect, &mut sync),
             Canvas::TwoD => {
@@ -294,6 +304,7 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
                 view_2d(app, ui, rect, &mut sync);
             }
         }
+        app.ui.detached_canvases.update_child_stroke(active_before, app.session.stroke_active());
         sync.finish(app, ui, aux);
         if canvas == Canvas::ThreeD && app.ui.mode == crate::state::Mode::Baking {
             let bar = crate::bake_mode::bake_bar(app, ui.ctx(), rect);
@@ -314,8 +325,10 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context, aux:
     });
     if native.is_none() || closed {
         // Closing a window during a stroke must finish the shared paint transaction.
-        if app.session.stroke_active()
-            && let Err(error) = app.release_paint(context, crate::paint_release::AfterPaintCommit::None)
+        if app.ui.detached_canvases.child_stroke()
+            && app.session.stroke_active()
+            && let Err(error) =
+                app.release_paint(context, endpoint.map_or(crate::paint_release::AfterPaintCommit::None, crate::paint_release::AfterPaintCommit::UvAnchor))
         {
             app.toast(error.to_string(), true);
         }
