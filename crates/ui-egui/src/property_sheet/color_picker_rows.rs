@@ -333,6 +333,10 @@ impl PropertySheet<'_> {
                     ui.close();
                 }
             }
+            if ui.selectable_label(state.fixed_tracks, tr("Fixed slider backgrounds")).clicked() {
+                state.fixed_tracks = !state.fixed_tracks;
+                ui.close();
+            }
             ui.separator();
             if ui.button(tr("Copy RGB values")).clicked() {
                 let [red, green, blue] = eight_bit(shown);
@@ -362,19 +366,19 @@ impl PropertySheet<'_> {
             );
             let space = state.space;
             let model = state.model;
-            gradient(self.ui.painter(), track, |x, _| space.display(model_color(model, parts, index, x)));
+            gradient(self.ui.painter(), track, |x, _| space.display(model_color(model, parts, index, x, state.fixed_tracks)));
 
             let id = self.next_id();
             let reach = Rect::from_x_y_ranges(track.left() - KNOB_RADIUS..=track.right() + KNOB_RADIUS, row.y_range());
             let response = self.ui.interact(reach, id, Sense::click_and_drag());
-            response.widget_info(|| WidgetInfo::slider(true, f64::from(parts.get(index).copied().unwrap_or_default()), letter));
+            let scale = if state.display_units { display_scale(model, index) } else { 1.0 };
             let mut part = parts.get(index).copied().unwrap_or_default();
+            response.widget_info(|| WidgetInfo::slider(true, f64::from(part * scale), letter));
             let mut changed = None;
             if let Some(at) = pressed_at(&response) {
                 part = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0);
                 changed = Some(continues(&response));
             }
-            let scale = if state.display_units { display_scale(model, index) } else { 1.0 };
             let decimals = if state.display_units { 0 } else { SLIDER_DECIMALS };
             let suffix = if !state.display_units {
                 ""
@@ -497,25 +501,14 @@ fn display_scale(model: ColorModel, index: usize) -> f32 {
     }
 }
 
-#[cfg(test)]
-mod unit_tests {
-    use super::*;
-
-    #[test]
-    fn display_values_convert_back_to_normalized_channels() {
-        for (model, scales) in [(ColorModel::Rgb, [255.0; 3]), (ColorModel::Hsv, [360.0, 100.0, 100.0])] {
-            for (index, scale) in scales.into_iter().enumerate() {
-                assert_eq!(display_scale(model, index), scale);
-                let value = 0.5;
-                assert!((value * display_scale(model, index) / scale - value).abs() < f32::EPSILON);
-            }
-        }
-    }
-}
-
 /// The colour `parts` (in `model`) has with part `index` set to `x`, in the shown space; the hue track shows every hue at full strength
-fn model_color(model: ColorModel, parts: [f32; 3], index: usize, x: f32) -> [f32; 3] {
-    let mut parts = if model == ColorModel::Hsv && index == 0 { [0.0, 1.0, 1.0] } else { parts };
+fn model_color(model: ColorModel, parts: [f32; 3], index: usize, x: f32, fixed: bool) -> [f32; 3] {
+    let mut parts = match (model, index, fixed) {
+        (ColorModel::Rgb, _, true) => [0.0; 3],
+        (ColorModel::Hsv, 0, _) | (ColorModel::Hsv, 2, true) => [0.0, 1.0, 1.0],
+        (ColorModel::Hsv, 1, true) => [0.0, 0.0, 1.0],
+        _ => parts,
+    };
     if let Some(part) = parts.get_mut(index) {
         *part = x;
     }
@@ -544,5 +537,45 @@ fn set_part(state: &mut PickerState, index: usize, part: f32) {
             state.linear = state.space.linear(shown);
             state.hsv = [hue, saturation, value];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_values_convert_back_to_normalized_channels() {
+        for (model, scales) in [(ColorModel::Rgb, [255.0; 3]), (ColorModel::Hsv, [360.0, 100.0, 100.0])] {
+            for (index, scale) in scales.into_iter().enumerate() {
+                assert_eq!(display_scale(model, index), scale);
+                let value = 0.5;
+                assert!((value * display_scale(model, index) / scale - value).abs() < f32::EPSILON);
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_tracks_ignore_the_selected_colour() {
+        for parts in [[0.0; 3], [0.5; 3], [1.0, 0.0, 0.0]] {
+            for index in 0..3 {
+                let mut primary = [0.0; 3];
+                primary[index] = 0.5;
+                assert_eq!(model_color(ColorModel::Rgb, parts, index, 0.5, true), primary);
+            }
+            for (index, x, expected) in
+                [(0, 1.0 / 3.0, [0.0, 1.0, 0.0]), (1, 0.0, [1.0; 3]), (1, 1.0, [1.0, 0.0, 0.0]), (2, 0.0, [0.0; 3]), (2, 1.0, [1.0, 0.0, 0.0])]
+            {
+                let actual = model_color(ColorModel::Hsv, parts, index, x, true);
+                assert!(actual.into_iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5));
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_tracks_keep_other_channels() {
+        assert_eq!(model_color(ColorModel::Rgb, [0.2, 0.4, 0.6], 1, 0.8, false), [0.2, 0.8, 0.6]);
+        let actual = model_color(ColorModel::Hsv, [0.0, 0.5, 0.4], 2, 0.8, false);
+        assert!(actual.into_iter().zip([0.8, 0.4, 0.4]).all(|(a, b)| (a - b).abs() < 1e-5));
     }
 }

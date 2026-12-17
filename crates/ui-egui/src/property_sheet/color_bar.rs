@@ -54,7 +54,7 @@ const PICKER_RADIUS: u8 = 7;
 /// The picker's shadow: offset down-right, no blur
 const PICKER_SHADOW: Shadow = Shadow { offset: [2, 4], blur: 0, spread: 0, color: HARD_SHADOW };
 
-/// Where the space and model last picked are kept, so the next picker opens with them
+/// Where the space, model and slider background last picked are kept
 const PREFERENCES_KEY: &str = "color_picker_preferences";
 
 /// Where the size a resize left (width, field height) is kept, so every picker opens with it, in this run and the next
@@ -74,11 +74,12 @@ fn picker_state(ctx: &egui::Context, state_id: Id) -> PickerState {
     ctx.memory_mut(|memory| memory.caches.cache::<VisiblePickers>().get(&state_id).copied()).unwrap_or_default()
 }
 
-/// Opens `state` on `linear` in the colour space and model the user last picked in any picker
+/// Opens `state` on `linear` with the preferences the user last picked
 fn open_picker(ctx: &egui::Context, state: &mut PickerState, linear: [f32; 3]) {
-    let (space, model) = ctx.data(|data| data.get_temp::<(ColorSpace, ColorModel)>(Id::unique(PREFERENCES_KEY)).unwrap_or_default());
+    let (space, model, fixed_tracks) = ctx.data(|data| data.get_temp::<(ColorSpace, ColorModel, bool)>(Id::unique(PREFERENCES_KEY)).unwrap_or_default());
     state.space = space;
     state.model = model;
+    state.fixed_tracks = fixed_tracks;
     state.open_on(linear);
 }
 
@@ -200,7 +201,7 @@ impl PropertySheet<'_> {
         // A press that picks from one of the picker's own lists must not close it
         let list_open = egui::Popup::is_any_open(&ctx);
         let tokens = self.tokens;
-        let shown_in = (state.space, state.model);
+        let shown_in = (state.space, state.model, state.fixed_tracks);
 
         let shown = egui::Area::new(id.with("picker_area")).order(Order::Foreground).fixed_pos(corner).show(&ctx, |ui| {
             let background = ui.painter().add(egui::Shape::Noop);
@@ -260,8 +261,8 @@ impl PropertySheet<'_> {
             ctx.request_repaint();
         }
         state.fixed_height = Some(measured_fixed_height);
-        if (state.space, state.model) != shown_in {
-            ctx.data_mut(|data| data.insert_temp(Id::unique(PREFERENCES_KEY), (state.space, state.model)));
+        if (state.space, state.model, state.fixed_tracks) != shown_in {
+            ctx.data_mut(|data| data.insert_temp(Id::unique(PREFERENCES_KEY), (state.space, state.model, state.fixed_tracks)));
         }
         if let Some(delta) = dragged {
             state.moved_to = Some(corner + delta);

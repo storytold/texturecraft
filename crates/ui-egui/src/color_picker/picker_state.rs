@@ -16,6 +16,8 @@ pub(crate) struct PickerState {
     pub(crate) model: ColorModel,
     /// Numeric display units for this open picker.
     pub(crate) display_units: bool,
+    /// Use fixed reference colors for the model slider tracks.
+    pub(crate) fixed_tracks: bool,
     /// Height of the picker outside its resizable colour field, in points
     pub(crate) fixed_height: Option<f32>,
     /// Where its title bar's drag left the window's top left corner; None while it stands beside the panel
