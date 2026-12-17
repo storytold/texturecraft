@@ -1274,7 +1274,7 @@ fn export_selected_masks(app: &mut TextureCraftApp) {
                     _ => tr("Unknown reason"),
                 };
                 let name = item["name"].as_str().unwrap_or_default();
-                app.session.log.info("MapExporter", trf("Skipped {name} ({reason})", &[("name", name), ("reason", &reason)]));
+                app.session.log.info("MapExporter", trf("Skipped {name} ({reason})", &[("name", &name), ("reason", &reason)]));
             }
         }
         let skipped = done["skipped"].as_array().map_or(0, Vec::len).to_string();
