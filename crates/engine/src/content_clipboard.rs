@@ -90,6 +90,7 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
     let (set, _, _) = s.doc.project.locate(id).ok_or_else(|| EngineError::Other("target is no longer in a stack".into()))?;
     let texture_set = s.doc.project.texture_set(set)?;
     let size = texture_set.size();
+    let material = texture_set.material;
     let channels = texture_set.channel_list();
     let (source_set, _, _) = source.project.locate(from).ok_or_else(|| EngineError::Other("copied layer was not in a stack".into()))?;
     let original_set = source.project.texture_set(source_set)?;
@@ -126,16 +127,7 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
                     s.doc.pixels.layers.insert((new, channel), fit(image, size, &empty_texel(channel)));
                 }
             }
-            let material = s.doc.project.texture_set(set)?.material;
-            s.doc.stroke_replays.copy_target(
-                &source.stroke_replays,
-                PaintTarget::Layer(old),
-                PaintTarget::Layer(new),
-                &source.pixels,
-                &s.doc.pixels,
-                &s.mesh,
-                material,
-            );
+            s.doc.stroke_replays.copy_target(&source, PaintTarget::Layer(old), PaintTarget::Layer(new), &s.doc.pixels, &s.mesh, material);
         }
         Ok(())
     })?;
