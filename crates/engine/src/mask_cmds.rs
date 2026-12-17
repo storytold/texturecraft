@@ -50,7 +50,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add fill",
             ["Layers", "Effects"],
             None,
-            "{layer?, target?: mask|content, name?, mask: value?: 0..1 | image?: resource name | procedural?: kind, scale?, seed?, contrast?, balance?, invert?, resolution?: auto|textureSet|uvTile|custom, customResolution?, resolutionFactor?: -3..3, tile?: {Tile Generator settings in camelCase, as project.inspect shows them}, tileDefaults?: true | anchor?: anchor effect id, anchorChannel?: channel (height); content: color? ([r,g,b] linear or \"#rrggbb\" sRGB), roughness?, metallic?, height?, opacity? (default: every layer channel); projection?; filtering?: bilinearHq|bilinearSharp|nearest; wrap?: repeat|repeatHorizontally|repeatVertically|none}",
+            "{layer?, target?: mask|content, name?, mask: value?: 0..1 | image?: resource name | procedural?: kind, scale?, seed?, contrast?, balance?, invert?, resolution?: auto|textureSet|uvTile|custom, customResolution?, resolutionFactor?: -3..3, tile?: {Tile Generator settings in camelCase, as project.inspect shows them}, tileDefaults?: true | anchor?: anchor effect id, anchorChannel?: channel (height); content: color? ([r,g,b] linear or \"#rrggbb\" sRGB), roughness?, metallic?, height?, opacity? (default: Base Color or first enabled layer channel); projection?; filtering?: bilinearHq|bilinearSharp|nearest; wrap?: repeat|repeatHorizontally|repeatVertically|none}",
             has_layer,
             add_fill
         ),
@@ -385,7 +385,12 @@ fn add_fill(session: &mut Session, params: &Value) -> Result<Value> {
         let mut fill = crate::layer_cmds::fill_from(CMD, params)?;
         fill.sampling = sampling;
         if fill.sources.is_empty() {
-            fill.sources = session.doc.project.layer(layer)?.channels.keys().map(|channel| (*channel, Source::uniform_of(*channel))).collect();
+            let owner = session.doc.project.content_layer(layer).map_or(layer, |source| source.id);
+            let channels = &session.doc.project.layer(owner)?.channels;
+            let channel = channels.get_key_value(&Channel::BaseColor).map(|(channel, _)| channel).or_else(|| channels.keys().next());
+            if let Some(channel) = channel {
+                fill.sources.insert(*channel, Source::uniform_of(*channel));
+            }
         }
 
         fill.projection = projection_from(params, CMD, None, || crate::warp_cmds::fitted_frame(&session.mesh))?;

@@ -818,3 +818,29 @@ fn successive_effect_steps_can_share_one_undo_step() {
 
     assert_eq!(order(&session), [bottom, middle, top]);
 }
+
+#[test]
+fn new_content_fills_default_to_one_available_channel() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap(), "layer");
+    let add = |s: &mut Session, params: Value| id(execute(s, "effect.add.fill", &params).unwrap(), "effect");
+    let channels = |s: &Session, effect: u64| {
+        let (_, effect) = s.doc.project.effect(LayerId(effect)).unwrap();
+        match &effect.kind {
+            EffectKind::Material(fill) => fill.sources.keys().copied().collect::<Vec<_>>(),
+            _ => panic!("expected content fill"),
+        }
+    };
+    let plain = add(&mut s, json!({"layer": layer, "target": "content"}));
+    assert_eq!(channels(&s, plain), [Channel::BaseColor]);
+    let explicit = add(&mut s, json!({"layer": layer, "target": "content", "roughness": 0.7}));
+    assert_eq!(channels(&s, explicit), [Channel::Roughness]);
+
+    let mask = add(&mut s, json!({"layer": layer, "target": "mask"}));
+    assert!(matches!(&s.doc.project.effect(LayerId(mask)).unwrap().1.kind, EffectKind::Fill { .. }));
+
+    s.doc.project.layer_mut(LayerId(layer)).unwrap().channels.remove(&Channel::BaseColor);
+    let fallback = add(&mut s, json!({"layer": layer, "target": "content"}));
+    let first = *s.doc.project.layer(LayerId(layer)).unwrap().channels.keys().next().unwrap();
+    assert_eq!(channels(&s, fallback), [first]);
+}
