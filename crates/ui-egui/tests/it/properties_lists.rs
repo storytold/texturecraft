@@ -58,7 +58,8 @@ fn with_effect(session: &mut Session, target: &str, command: &str, params: Value
 
 /// The screens with lists in Properties, each named for the failure messages
 fn screens() -> impl Iterator<Item = (&'static str, Harness<'static, TextureCraftApp>)> {
-    let setups: [(&str, fn(&mut Session)); 12] = [
+    type ScreenSetup = (&'static str, fn(&mut Session));
+    let setups: [ScreenSetup; 12] = [
         ("paint tool", |_| {}),
         ("fill layer", |session| {
             execute(session, "layer.add.fill", &json!({})).unwrap();
