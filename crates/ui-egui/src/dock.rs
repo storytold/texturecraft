@@ -177,7 +177,7 @@ pub(crate) fn finish_hidden_effect_rename(app: &mut TextureCraftApp) {
             let effects = if in_mask {
                 mask_effects(project, layer)
             } else {
-                project.layers.get(&layer).map(|layer| layer.content_effects.as_slice()).unwrap_or_default()
+                project.content_layer(layer).map(|layer| layer.content_effects.as_slice()).unwrap_or_default()
             };
             !effects.iter().any(|effect| effect.id.0 == *id)
         })
@@ -838,8 +838,12 @@ fn layer_row(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, depth: usize
             app.run("mask.smart.apply", json!({"path": path, "layer": layer.id.0}));
         }
         Some(Asset::Filter(filter)) => {
+            let mut params = json!({"layer": layer.id.0, "filter": filter, "target": "content"});
+            if let Some(effect) = crate::layer_toolbar::selected_effect_in(app, layer.id, true) {
+                params["above"] = json!(effect.0);
+            }
             app.run("layer.select", json!({"layer": layer.id.0}));
-            app.run("effect.add.filter", json!({"layer": layer.id.0, "filter": filter, "target": "content"}));
+            app.run("effect.add.filter", params);
         }
         Some(Asset::Alpha(_) | Asset::Texture(_)) | None => {}
     }

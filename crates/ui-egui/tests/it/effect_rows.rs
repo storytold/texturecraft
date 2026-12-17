@@ -324,7 +324,6 @@ fn adding_from_an_unselected_effect_row_targets_that_row() {
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
     harness.run_steps(4);
-    click_selected_content_thumbnail(&mut harness);
     harness.get_by_label("Effect B").click();
     harness.run_steps(2);
     assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(LayerId(b)));
@@ -344,4 +343,55 @@ fn adding_from_an_unselected_effect_row_targets_that_row() {
     assert_eq!(harness.state().session.history_labels().len(), undo_steps + 1);
     harness.state_mut().session.undo().unwrap();
     assert_eq!(harness.state().session.doc.project.layers[&layer].content_effects.len(), 2);
+}
+
+#[test]
+fn toolbar_add_places_an_effect_above_the_selected_effect() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "content", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, b) = (add("Effect A"), add("Effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": a})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    harness.get_by_role_and_label(egui::Role::Button, "Add effect").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::Button, "Filter").click();
+    harness.run_steps(3);
+    let effects = &harness.state().session.doc.project.layers[&layer].content_effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+}
+
+#[test]
+fn an_inherited_content_effect_keeps_its_rename_editor_open_until_collapsed() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let source = id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let effect = id(
+        execute(&mut session, "effect.add.filter", &json!({"layer": source, "target": "content", "filter": "invert", "name": "Source effect"})).unwrap(),
+        "effect",
+    );
+    let instance = id(execute(&mut session, "layer.instance", &json!({"layer": source})).unwrap(), "layer");
+    execute(&mut session, "layer.select", &json!({"layer": instance})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    click_selected_content_thumbnail(&mut harness);
+    assert!(harness.query_by_label("Source effect").is_some());
+    harness.get_by_label("Source effect").click_secondary();
+    harness.run_steps(2);
+    harness.get_by_label("Rename effect").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.rename.as_ref().map(|(id, _)| *id), Some(effect));
+
+    click_selected_content_thumbnail(&mut harness);
+    assert!(harness.state().ui.rename.is_none());
+    assert!(harness.query_by_label("Source effect").is_none());
 }

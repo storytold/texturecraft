@@ -438,7 +438,24 @@ fn effect_items(app: &TextureCraftApp, layer: Option<&Layer>, content_thumbnail:
     if !force_mask {
         items.push(item(ic::ANCHOR, n_("Anchor point"), n_("Add anchor point"), "effect.add.anchor", json!({"target": target}), anywhere));
     }
+    if let Some(effect) = layer.and_then(|layer| selected_effect_in(app, layer.id, content)) {
+        for item in &mut items {
+            item.params["above"] = json!(effect.0);
+        }
+    }
     items
+}
+
+/// The selected effect when it lies in the requested layer and stack.
+pub(crate) fn selected_effect_in(app: &TextureCraftApp, layer: LayerId, content: bool) -> Option<LayerId> {
+    if app.session.selected_layer() != Some(layer) {
+        return None;
+    }
+    let texturecraft_engine::StackTarget::Effect(id) = app.session.target else { return None };
+    let project = &app.session.doc.project;
+    let effects =
+        if content { &project.content_layer(layer)?.content_effects } else { &project.layers.get(&project.mask_owner(layer))?.mask.as_ref()?.effects };
+    effects.iter().any(|effect| effect.id == id).then_some(id)
 }
 
 /// The command of Add mask's Bitmap: the texture picker opens first and adds the mask with the picked texture

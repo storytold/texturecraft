@@ -320,10 +320,6 @@ fn push_effect_in(
             let id = value.as_u64().map(LayerId).ok_or_else(|| bad("effect.add", "above must be an effect id"))?;
             Some(effects.iter().position(|effect| effect.id == id).ok_or_else(|| bad("effect.add", "above is not an effect in the target stack"))?)
         }
-        (MaskOwner::Shared, None) if s.selected_layer() == Some(layer_id) => match s.target {
-            StackTarget::Effect(id) => effects.iter().position(|effect| effect.id == id),
-            _ => None,
-        },
         _ => None,
     };
     let insertion = above.map(|index| index + 1);

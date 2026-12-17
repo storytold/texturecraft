@@ -992,9 +992,9 @@ to Copper Hammered can add Height.
 ## Folders, effect blending and masks
 
 Effect Add commands accept `above`, an effect ID in the requested content or mask stack.
-The new effect is inserted immediately above it. Without `above`, a selected effect
-in that layer's matching stack is the insertion point, and otherwise the effect is
-added at the top. Invalid or stale explicit IDs are rejected without editing.
+The new effect is inserted immediately above it. Without `above`, the command
+appends at the top, regardless of selection. The Layers panel supplies the selected
+or clicked effect when adding within its matching stack. Invalid or stale explicit IDs are rejected without editing.
 Linked content and inherited masks use their source's stack. Mask creation commands
 continue to create or edit the layer's own mask.
 

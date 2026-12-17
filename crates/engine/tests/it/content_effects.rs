@@ -826,19 +826,20 @@ fn adding_effects_respects_the_selected_or_explicit_stack_position() {
     let a = add(&mut s, json!({"target": "content", "filter": "invert"}));
     let b = add(&mut s, json!({"target": "content", "filter": "invert"}));
     execute(&mut s, "layer.select", &json!({"layer": layer, "target": a})).unwrap();
-    let c = add(&mut s, json!({"target": "content", "filter": "invert"}));
+    let appended = add(&mut s, json!({"target": "content", "filter": "invert"}));
+    let c = add(&mut s, json!({"target": "content", "filter": "invert", "above": a}));
     let order = |s: &Session| s.doc.project.layer(LayerId(layer)).unwrap().content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
-    assert_eq!(order(&s), [a, c, b]);
+    assert_eq!(order(&s), [a, c, b, appended]);
     let d = add(&mut s, json!({"layer": layer, "target": "content", "filter": "invert", "above": a}));
-    assert_eq!(order(&s), [a, d, c, b]);
+    assert_eq!(order(&s), [a, d, c, b, appended]);
     s.undo().unwrap();
-    assert_eq!(order(&s), [a, c, b]);
+    assert_eq!(order(&s), [a, c, b, appended]);
 
     // A mask selection does not move content insertion away from the top.
     let mask = id(execute(&mut s, "effect.add.fill", &json!({"layer": layer, "value": 0.5})).unwrap(), "effect");
     execute(&mut s, "layer.select", &json!({"layer": layer, "target": mask})).unwrap();
     let top = add(&mut s, json!({"layer": layer, "target": "content", "filter": "invert"}));
-    assert_eq!(order(&s), [a, c, b, top]);
+    assert_eq!(order(&s), [a, c, b, appended, top]);
     let before = s.doc.project.clone();
     let target = s.target;
     let selected = s.selected_layer();
