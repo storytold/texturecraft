@@ -64,6 +64,7 @@ mod mask_bitmap;
 pub mod mask_clipboard;
 pub mod mask_cmds;
 pub mod mask_export;
+mod mask_selected_export;
 mod mask_owner;
 mod mask_preview_pixel;
 pub mod material_lib;
