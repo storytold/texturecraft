@@ -1122,6 +1122,8 @@ pub(crate) fn set(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     let current_effect = session.doc.project.effect(effect);
+    let available_channels: Vec<_> =
+        current_effect.and_then(|(owner, _)| session.doc.project.layer(owner).ok()).map(|layer| layer.channels.keys().copied().collect()).unwrap_or_default();
 
     // `anchor` picks a fill's anchor point, `anchorChannel` alone re-targets the current one
     let anchor = match current_effect {
@@ -1201,6 +1203,13 @@ pub(crate) fn set(session: &mut Session, params: &Value) -> Result<Value> {
         for (channel, on) in &switched {
             if *on {
                 edited.off_channels.remove(channel);
+                if let EffectKind::Material(fill) = &mut edited.kind
+                    && fill.link.is_none()
+                    && fill.material.is_none()
+                    && available_channels.contains(channel)
+                {
+                    fill.sources.entry(*channel).or_insert_with(|| Source::uniform_of(*channel));
+                }
             } else {
                 edited.off_channels.insert(*channel);
             }

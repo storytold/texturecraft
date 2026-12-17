@@ -268,7 +268,9 @@ pub(crate) fn source_card(
         Source::Procedural { pattern, low, high, .. } => procedural_rows(app, sheet, slot_of, &pattern, [low, high], slot.reset, &set),
         Source::Image { normal_format, .. } | Source::ImageTiles { normal_format, .. } => {
             if sheet.fold(tr("Attributes"), None, false) {
-                crate::picture_attributes::show(app, sheet, &source);
+                sheet.with_attribute_scope(("picture_attributes", fill_key(base), slot_of.key()), |sheet| {
+                    crate::picture_attributes::show(app, sheet, &source);
+                });
                 if slot_of.kind() == ChannelKind::NormalMap {
                     let formats = [tr("OpenGL"), tr("DirectX")];
                     let chosen = usize::from(normal_format == NormalFormat::DirectX);

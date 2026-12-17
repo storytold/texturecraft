@@ -22,6 +22,15 @@ const TEXT_LINE_HEIGHT: f32 = 18.0;
 const TEXT_AIR_BELOW: f32 = 6.0;
 
 impl PropertySheet<'_> {
+    /// Give repeated attribute labels their own widget identities within a card.
+    pub(crate) fn with_attribute_scope<R>(&mut self, salt: impl egui::AsIdSalt, body: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = self.id;
+        self.id = self.id.with(salt);
+        let result = body(self);
+        self.id = previous;
+        result
+    }
+
     /// `label` beside its value as dim text, cut with "…" where it would pass the right edge (the whole value then shows on hover)
     pub(crate) fn attribute(&mut self, label: &str, value: &str) {
         let (rect, center_y) = self.row(label);

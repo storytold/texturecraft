@@ -844,3 +844,22 @@ fn new_content_fills_default_to_one_available_channel() {
     let first = *s.doc.project.layer(LayerId(layer)).unwrap().channels.keys().next().unwrap();
     assert_eq!(channels(&s, fallback), [first]);
 }
+
+#[test]
+fn enabling_a_content_fill_channel_creates_and_preserves_its_source() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "roughness": 0.2})).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": layer, "target": "content"})).unwrap(), "effect");
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect, "channel": "roughness", "value": 0.8})).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
+
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": false}})).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.2; 3]));
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
+
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": false}})).unwrap();
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
+}
