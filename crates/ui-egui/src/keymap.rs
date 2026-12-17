@@ -55,23 +55,11 @@ pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 2] = [
 ];
 
 /// Shortcut reference rows shown before Reimport mesh. Their example keys stay available to bind.
-pub const REFERENCE_ACTIONS: [Binding; 7] = [
+pub const REFERENCE_ACTIONS: [Binding; 5] = [
     Binding { id: "ui.particles.paint", group: "Tools", label: "Paint with particles", default: Some("Ctrl+1") },
     Binding { id: "ui.particles.erase", group: "Tools", label: "Erase with particles", default: Some("Ctrl+2") },
     Binding { id: "ui.particles.project", group: "Tools", label: "Project with particles", default: Some("Ctrl+3") },
     Binding { id: "ui.warpEdit", group: "Viewport", label: "Toggle warp editing", default: Some("Shift+V") },
-    Binding {
-        id: "ui.layer.copyContent",
-        group: "Layers",
-        label: "Copy paint and effects only",
-        default: Some(if cfg!(target_os = "macos") { "Ctrl+Alt+C" } else { "Ctrl+Shift+C" }),
-    },
-    Binding {
-        id: "ui.layer.pasteContent",
-        group: "Layers",
-        label: "Paste paint and effects only",
-        default: Some(if cfg!(target_os = "macos") { "Ctrl+Alt+V" } else { "Ctrl+Shift+V" }),
-    },
     Binding { id: "ui.geometry.exclude", group: "Viewport", label: "Hide excluded geometry", default: Some("Alt+H") },
 ];
 
@@ -184,10 +172,10 @@ pub fn bindings() -> &'static [Binding] {
 }
 
 fn default_for(binding: &Binding, platform: Platform) -> Option<&'static str> {
-    if matches!(binding.id, "ui.layer.copyContent" | "ui.layer.pasteContent") {
+    if matches!(binding.id, "layer.copyContent" | "layer.pasteContent") {
         return Some(match (binding.id, platform.is_mac()) {
-            ("ui.layer.copyContent", true) => "Ctrl+Alt+C",
-            ("ui.layer.copyContent", false) => "Ctrl+Shift+C",
+            ("layer.copyContent", true) => "Ctrl+Alt+C",
+            ("layer.copyContent", false) => "Ctrl+Shift+C",
             (_, true) => "Ctrl+Alt+V",
             (_, false) => "Ctrl+Shift+V",
         });
@@ -1184,6 +1172,8 @@ mod tests {
         let actions = [
             "file.close",
             "ui.quit",
+            "layer.copyContent",
+            "layer.pasteContent",
             "ui.manipulator.toggle",
             "ui.manipulator.grow",
             "ui.manipulator.shrink",

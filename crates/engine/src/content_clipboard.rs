@@ -2,17 +2,44 @@
 
 use serde_json::{Value, json};
 use texturecraft_compose::PaintTarget;
-use texturecraft_core::{Channel, EffectKind, LayerKind};
+use texturecraft_core::{Channel, EffectKind, LayerId, LayerKind};
 
-use crate::commands::{CommandSpec, has_layer, layer_param};
+use crate::commands::{CommandSpec, layer_param};
 use crate::layer_ops::{empty_texel, fit};
 use crate::{EngineError, Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("layer.copyContent", "Copy paint and effects only", ["Layers"], None, "{layer?}", has_layer, copy),
+        cmd!("layer.copyContent", "Copy paint and effects only", ["Layers"], None, "{layer?}", can_copy, copy),
         cmd!("layer.pasteContent", "Paste paint and effects only", ["Layers"], None, "{layer?}", can_paste, paste),
     ]
+}
+
+impl Session {
+    /// Whether a copy of paint and content effects is available to paste.
+    pub fn has_copied_layer_content(&self) -> bool {
+        self.content_clipboard.is_some()
+    }
+
+    /// Whether this layer can be copied without dropping a source relationship.
+    pub fn check_copy_layer_content(&self, id: LayerId) -> Result<()> {
+        let layer = self.doc.project.layer(id)?;
+        if !matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_)) {
+            return Err(EngineError::Other("only independent paint and fill layers support content copying".into()));
+        }
+        if layer.content_effects.iter().any(|effect| effect.reads(None)) {
+            return Err(EngineError::Other("content with anchor references cannot be copied independently".into()));
+        }
+        if layer.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
+            return Err(EngineError::Other("anchor points cannot be copied independently".into()));
+        }
+        Ok(())
+    }
+}
+
+fn can_copy(s: &Session) -> std::result::Result<(), String> {
+    let id = s.selected_layer().ok_or("no layer selected")?;
+    s.check_copy_layer_content(id).map_err(|error| error.to_string())
 }
 
 fn can_paste(s: &Session) -> std::result::Result<(), String> {
@@ -28,16 +55,7 @@ fn can_paste(s: &Session) -> std::result::Result<(), String> {
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     let id = layer_param(s, "layer.copyContent", p)?;
-    let layer = s.doc.project.layer(id)?;
-    if !matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_)) {
-        return Err(EngineError::Other("only independent paint and fill layers support content copying".into()));
-    }
-    if layer.content_effects.iter().any(|effect| effect.reads(None)) {
-        return Err(EngineError::Other("content with anchor references cannot be copied independently".into()));
-    }
-    if layer.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor)) {
-        return Err(EngineError::Other("anchor points cannot be copied independently".into()));
-    }
+    s.check_copy_layer_content(id)?;
     s.content_clipboard = Some((s.doc.clone(), id));
     Ok(json!({"copied": id.0}))
 }

@@ -1399,6 +1399,24 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     run(app, ui, tr("Copy layer(s)"), "layer.copy", json!({"layer": layer_id}), true);
     let paste_layer = crate::menus::enabled(app, "layer.paste");
     run(app, ui, tr("Paste layer(s)"), "layer.paste", json!({}), paste_layer);
+    let copy_content = app.session.check_copy_layer_content(layer.id).is_ok();
+    let paste_content = app.session.has_copied_layer_content()
+        && matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_))
+        && !layer.content_effects.iter().any(|effect| matches!(effect.kind, EffectKind::Anchor));
+    for (id, label, enabled) in
+        [("layer.copyContent", tr("Copy paint and effects only"), copy_content), ("layer.pasteContent", tr("Paste paint and effects only"), paste_content)]
+    {
+        let mut button = egui::Button::new(label);
+        if let Some(shortcut) = app.bindings.hint(id) {
+            button = button.shortcut_text(shortcut.as_ref());
+        }
+        if ui.add_enabled(enabled, button).clicked() {
+            if app.run(id, json!({"layer": layer_id})).is_some() && id == "layer.copyContent" {
+                ui.ctx().copy_text(layer.name.clone());
+            }
+            ui.close();
+        }
+    }
     let has_content_stack = app.session.doc.project.content_layer(layer.id).is_some_and(|owner| !owner.is_group());
     let (params, paste_effect) = if content_thumbnail {
         let compatible =

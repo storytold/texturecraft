@@ -1005,6 +1005,10 @@ with `material.apply` instead. The command rejects linked MaterialCraft fills. T
 
 ## Folders, effect blending and masks
 
+- `layer.copyContent {layer?}` puts paint and content effects on a separate in-app clipboard.
+  `layer.pasteContent {layer?}` replaces that content in one undo step and keeps the destination
+  layer's name, blending, color and mask. A fill keeps its input and projection. The command refuses
+  incompatible UV layouts, missing or replaced effect images, and changes that would break anchors.
 - `folder.contents.set {layer?, scale?, rotation?}` lays a Scale (multiplying every fill's tiling inside)
   and a Rotation (degrees added to every fill's angle) on a folder's contents, never written into the fills;
   `folder.contents.reset {layer?}` drops them and puts back the seeds `folder.randomizeSeeds {layer?}` changed.
