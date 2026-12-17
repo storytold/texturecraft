@@ -292,7 +292,8 @@ fn alternate_for(id: &str) -> Option<Chord> {
 
 /// A new default must not displace an explicit assignment later in the action list.
 fn yields_to_saved(id: &str) -> bool {
-    id.starts_with("ui.manipulator.")
+    matches!(id, "layer.copyContent" | "layer.pasteContent")
+        || id.starts_with("ui.manipulator.")
         || id.starts_with("ui.hold.")
         || id.starts_with("viewport.quickMask.")
         || id.starts_with("tool.clone.")
@@ -1207,6 +1208,40 @@ mod tests {
                 assert_eq!(keys.map.holder(&parse(key).unwrap()), Some(CommandRef::new(saved)), "{action} on {platform:?}");
                 assert!(keys.conflict(binding(saved)).is_none(), "{action} on {platform:?}");
                 assert!(keys.hint(action).is_none(), "{action} on {platform:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn content_shortcuts_preserve_legacy_and_saved_bindings_on_both_platforms() {
+        for (platform, modifiers) in [
+            (Platform::Mac, Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::ALT),
+            (Platform::Windows, Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT),
+        ] {
+            let mut keys = Bindings::default();
+            keys.sync(&Keymap::new(), platform);
+            let primary = if platform.is_mac() { Modifiers::MAC_CMD | Modifiers::COMMAND } else { Modifiers::CTRL | Modifiers::COMMAND };
+            for (key, content, legacy) in [(Key::C, "layer.copyContent", "layer.copy"), (Key::V, "layer.pasteContent", "layer.paste")] {
+                assert_eq!(keys.command_of(&press(key, modifiers)).as_deref(), Some(content), "{platform:?}");
+                assert_eq!(keys.command_of(&press(key, primary)).as_deref(), Some(legacy), "{platform:?}");
+
+                let shortcut = default_for(binding(content), platform).unwrap();
+                let saved = Keymap::from([("viewport.frameSelection".into(), shortcut.into()), (content.into(), "K".into())]);
+                keys.sync(&saved, platform);
+                assert_eq!(keys.command_of(&press(key, modifiers)).as_deref(), Some("viewport.frameSelection"), "{platform:?}");
+                assert_eq!(keys.command_of(&press(Key::K, Modifiers::NONE)).as_deref(), Some(content), "{platform:?}");
+
+                keys.sync(&Keymap::new(), platform);
+                let saved = Keymap::from([("viewport.frameSelection".into(), shortcut.into())]);
+                keys.sync(&saved, platform);
+                assert_eq!(keys.command_of(&press(key, modifiers)).as_deref(), Some("viewport.frameSelection"), "{platform:?}");
+                assert!(keys.hint(content).is_none());
+
+                let saved = Keymap::from([(legacy.into(), shortcut.into())]);
+                keys.sync(&saved, platform);
+                assert_eq!(keys.command_of(&press(key, modifiers)).as_deref(), Some(legacy), "{platform:?}");
+                assert!(keys.hint(content).is_none());
+                keys.sync(&Keymap::new(), platform);
             }
         }
     }

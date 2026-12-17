@@ -2916,6 +2916,7 @@ mod blend_step_tests {
         let mut offset = 0.0;
         let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             let area = egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                ui.set_min_width(220.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(80.0, 24.0), Sense::hover());
                 let menu = ui.interact(rect, ui.id().with("blend"), Sense::click());
                 if focus {
