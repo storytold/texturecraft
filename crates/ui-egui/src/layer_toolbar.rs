@@ -388,7 +388,11 @@ fn run_on(app: &mut TextureCraftApp, ui: &Ui, layer: LayerId, command: &str, par
     if app.session.selected_layer() != Some(layer) {
         app.run("layer.select", json!({"layer": layer.0}));
     }
-    let mut params = params;
+    run_with_layer(app, ui, layer, command, params);
+}
+
+/// Run on a layer without changing selection before command validation.
+fn run_with_layer(app: &mut TextureCraftApp, ui: &Ui, layer: LayerId, command: &str, mut params: Value) -> Option<Value> {
     if let Some(object) = params.as_object_mut() {
         object.insert("layer".into(), json!(layer.0));
     }
@@ -399,6 +403,7 @@ fn run_on(app: &mut TextureCraftApp, ui: &Ui, layer: LayerId, command: &str, par
         app.ui.dock.focus(crate::docking::Panel::Properties);
         crate::filter_slot::open_picker_when_shown(ui.ctx(), effect);
     }
+    added
 }
 
 /// The Add effect items for `layer`: on its content when `content_thumbnail` (the menu of the
@@ -408,7 +413,10 @@ fn run_on(app: &mut TextureCraftApp, ui: &Ui, layer: LayerId, command: &str, par
 fn effect_items(app: &TextureCraftApp, layer: Option<&Layer>, content_thumbnail: bool, force_mask: bool) -> Vec<AddItem> {
     let content = !force_mask
         && layer.is_some_and(|layer| {
-            content_thumbnail || (!layer.is_group() && app.session.selected_layer() == Some(layer.id) && crate::dock::targets_content(app))
+            content_thumbnail
+                || (app.session.selected_layer() == Some(layer.id)
+                    && crate::dock::targets_content(app)
+                    && app.session.doc.project.content_layer(layer.id).is_some_and(|content_layer| !content_layer.is_group()))
         });
     let target = if content { "content" } else { "mask" };
 
@@ -460,6 +468,24 @@ pub(crate) fn effect_menu_items(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
                 app.run("layer.select", json!({"layer": layer.id.0, "target": "mask"}));
             }
             run_on(app, ui, layer.id, item.command, item.params);
+            ui.close();
+        }
+    }
+}
+
+/// Add immediately above the clicked effect, including when another row is selected.
+pub(crate) fn effect_row_menu_items(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, effect: LayerId, in_mask: bool) {
+    for mut item in effect_items(app, Some(layer), !in_mask, in_mask) {
+        let text = format!("{}  {}", icon_of(item.icon), tr(item.long));
+        if ui.add_enabled(item.enabled, egui::Button::new(text)).clicked() {
+            if let Some(params) = item.params.as_object_mut() {
+                params.insert("above".into(), json!(effect.0));
+            }
+            if let Some(added) = run_with_layer(app, ui, layer.id, item.command, item.params)
+                && let Some(id) = added["effect"].as_u64()
+            {
+                app.run("layer.select", json!({"layer": layer.id.0, "target": id}));
+            }
             ui.close();
         }
     }

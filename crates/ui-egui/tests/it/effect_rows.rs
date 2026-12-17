@@ -309,3 +309,39 @@ fn an_effect_rows_blending_options_reach_every_channel() {
 
     assert!(!harness.get_by_label("Paste channel blending").accesskit_node().is_disabled(), "a copy can be pasted");
 }
+
+#[test]
+fn adding_from_an_unselected_effect_row_targets_that_row() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "content", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, b) = (add("Effect A"), add("Effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": b})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+    click_selected_content_thumbnail(&mut harness);
+    harness.get_by_label("Effect B").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(LayerId(b)));
+    let undo_steps = harness.state().session.history_labels().len();
+
+    harness.get_by_label("Effect A").click_secondary();
+    harness.run_steps(3);
+    harness.get_by_label("Add above").click();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Add filter").click();
+    harness.run_steps(3);
+
+    let effects = &harness.state().session.doc.project.layers[&layer].content_effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
+    assert_eq!(harness.state().session.history_labels().len(), undo_steps + 1);
+    harness.state_mut().session.undo().unwrap();
+    assert_eq!(harness.state().session.doc.project.layers[&layer].content_effects.len(), 2);
+}
