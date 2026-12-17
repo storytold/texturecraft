@@ -219,3 +219,35 @@ impl StrokeReplays {
         (Self(Arc::new(journal)), ignored)
     }
 }
+
+impl StrokeReplays {
+    /// Copy a verified replay only when its raster is unchanged and its world
+    /// material still identifies the same set. Otherwise retain the raster alone.
+    pub(crate) fn copy_target(
+        &mut self,
+        source: &Self,
+        from: PaintTarget,
+        to: PaintTarget,
+        source_pixels: &PixelStore,
+        pixels: &PixelStore,
+        mesh: &Arc<Mesh>,
+        material: usize,
+    ) {
+        self.forget(to);
+        let Some(record) = source.0.targets.get(&from) else { return };
+        let mut destination = images(to, pixels);
+        let unchanged = images(from, source_pixels).all(|(channel, image)| {
+            destination.next().is_some_and(|(other_channel, other)| channel == other_channel && other.matches_identity(&image.identity()))
+        }) && destination.next().is_none();
+        if !record.describes(from, source_pixels) || !source.compatible_world(record, mesh, material) || !unchanged {
+            return;
+        }
+        let journal = Arc::make_mut(&mut self.0);
+        if record.world_material.is_some() {
+            journal.world_mesh = source.0.world_mesh.clone();
+        }
+        let mut record = record.clone();
+        record.output = output_of(to, pixels);
+        journal.targets.insert(to, record);
+    }
+}
