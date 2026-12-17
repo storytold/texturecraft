@@ -271,11 +271,8 @@ mod tests {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut harness, layer) = fill_app("planar");
         let app = harness.state_mut();
-        app.run(
-            "layer.fill.projection",
-            json!({"layer": layer.0, "tiling": [2, 3], "rotation": 20, "uvOffset": [0.15, -0.4], "backfaceCulling": true}),
-        )
-        .unwrap();
+        app.run("layer.fill.projection", json!({"layer": layer.0, "tiling": [2, 3], "rotation": 20, "uvOffset": [0.15, -0.4], "backfaceCulling": true}))
+            .unwrap();
         app.run("layer.decal.set", json!({"layer": layer.0, "frameOffset": [0.1, 0.05, 0], "frameScale": [0.3, 0.3, 0.5]})).unwrap();
         harness.run_steps(2);
         let before = projection(&harness, layer);

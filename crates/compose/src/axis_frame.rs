@@ -107,12 +107,9 @@ mod tests {
         let center = (lo + hi) * 0.5;
         let radius = (hi - lo).length() * 0.5;
         for axis in 0..3 {
-            for (rotation, stretch) in [
-                ([0.0; 3], [1.0; 3]),
-                ([20.0, -35.0, 50.0], [1.5, 0.7, 2.0]),
-                ([20.0, -35.0, 50.0], [-1.5, 0.7, 2.0]),
-                ([20.0, -35.0, 50.0], [1.5, 0.7, -2.0]),
-            ] {
+            for (rotation, stretch) in
+                [([0.0; 3], [1.0; 3]), ([20.0, -35.0, 50.0], [1.5, 0.7, 2.0]), ([20.0, -35.0, 50.0], [-1.5, 0.7, 2.0]), ([20.0, -35.0, 50.0], [1.5, 0.7, -2.0])]
+            {
                 for crop in [ShapeCrop::ExtendsOutside, ShapeCrop::Cropped] {
                     let projector = Projector { rotation, scale: stretch, crop, ..Projector::default() };
                     let uv = UvTransform { tiling: [2.0, 3.0], rotation: 30.0, offset: [0.1, -0.2] };

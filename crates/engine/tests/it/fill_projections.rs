@@ -816,12 +816,7 @@ fn a_frame_takes_its_offset_rotation_and_scale_and_folds_its_projector_in_first(
 fn resetting_a_dropped_mask_removes_its_frame_and_keeps_its_source_and_sampling() {
     let mut session = session();
     let image = session.import_resource_bytes("ramp.png", ramp_png()).unwrap();
-    let added = execute(
-        &mut session,
-        "layer.add.decal",
-        &json!({"image": image, "channel": "mask", "position": [0, 0, 1], "normal": [0, 0, 1]}),
-    )
-    .unwrap();
+    let added = execute(&mut session, "layer.add.decal", &json!({"image": image, "channel": "mask", "position": [0, 0, 1], "normal": [0, 0, 1]})).unwrap();
     let effect = LayerId(added["maskEffect"].as_u64().unwrap());
     let mask = |session: &Session| session.doc.project.effect(effect).unwrap().1.kind.clone();
     let params = json!({"effect": effect.0});
