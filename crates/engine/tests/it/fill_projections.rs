@@ -992,3 +992,25 @@ fn malformed_warp_corners_copy_flips_and_a_warps_own_placement_are_rejected_and_
     assert_eq!(projection(&s, layer), before);
     assert_eq!(s.history_labels().len(), steps, "no undo step for a rejected edit");
 }
+
+/// The hover frame matches the default viewport command and does not edit the project.
+#[test]
+fn a_texture_drag_previews_the_frame_placed_at_the_same_viewport_point() {
+    use texturecraft_engine::geom::glam::Vec2;
+    let mut s = session();
+    let image = s.import_resource_bytes("ramp.png", ramp_png()).unwrap();
+    let viewport = Vec2::new(800.0, 600.0);
+    let point = viewport * 0.5;
+    let project = s.doc.project.clone();
+    let steps = s.history_labels().len();
+    let frame = texturecraft_engine::decal_cmds::preview_decal(&s, &image, point, viewport).expect("sphere at view center");
+    assert_eq!(s.history_labels().len(), steps);
+    assert!(texturecraft_engine::decal_cmds::preview_decal(&s, &image, Vec2::new(-1.0, 0.0), viewport).is_none());
+    assert!(texturecraft_engine::decal_cmds::preview_decal(&s, &image, point, Vec2::ZERO).is_none());
+    assert!(texturecraft_engine::decal_cmds::preview_decal(&s, &image, Vec2::ZERO, Vec2::splat(800.0)).is_none(), "background has no surface");
+    assert!(texturecraft_engine::decal_cmds::preview_decal(&s, "missing image", point, viewport).is_none());
+    assert_eq!(s.doc.project, project);
+    let added = execute(&mut s, "layer.add.decal", &json!({"image": image, "x": point.x, "y": point.y, "viewport": [800, 600]})).unwrap();
+    let Projection::Planar { placed: Some(placed), .. } = projection(&s, LayerId(added["layer"].as_u64().unwrap())) else { panic!("placed decal") };
+    assert_eq!(frame, placed);
+}

@@ -220,11 +220,16 @@ pub fn drop_target(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response
     };
     let onto_set = |asset: &Asset| zone == DropZone::View3d && asset.goes_onto_set();
     if let Some(drag) = response.dnd_hover_payload::<ShelfDrag>().filter(|drag| accepts(drag)) {
-        // The 3D view outlines the set under the pointer itself; its background takes nothing
         if !onto_set(&drag.asset) {
             crate::shelf_drag_ghost::outline_target(ui, response.rect);
-        } else if set_under_pointer(app, ui, response).is_some() {
-            crate::shelf_drag_ghost::accept(ui.ctx());
+        } else {
+            let accepted = match &drag.asset {
+                Asset::Texture(image) => crate::decal_drop::show_decal_footprint(app, ui, response, image),
+                _ => set_under_pointer(app, ui, response).is_some(),
+            };
+            if accepted {
+                crate::shelf_drag_ghost::accept(ui.ctx());
+            }
         }
     }
 

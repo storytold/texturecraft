@@ -30,6 +30,35 @@ pub struct DecalDrop {
     pub screen_position: Pos2,
 }
 
+/// Paint the default image frame under a shelf drag, clipped to the 3D view.
+pub(crate) fn show_decal_footprint(app: &TextureCraftApp, ui: &Ui, response: &egui::Response, image: &str) -> bool {
+    let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else { return false };
+    let rect = response.rect;
+    let point = pointer - rect.min;
+    let size = rect.size();
+    let Some(frame) = texturecraft_engine::decal_cmds::preview_decal(
+        &app.session,
+        image,
+        texturecraft_engine::geom::glam::Vec2::new(point.x, point.y),
+        texturecraft_engine::geom::glam::Vec2::new(size.x, size.y),
+    ) else {
+        return false;
+    };
+    let Some(corners) = texturecraft_engine::compose::pattern::decal_corners(&frame) else { return true };
+    let [a, b, c, d] = corners.map(|corner| crate::viewport::project(app, rect, corner).filter(|position| position.x.is_finite() && position.y.is_finite()));
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) {
+        crate::frame_gizmo::dashed_outline(&painter, &[a, b, c, d, a]);
+    } else {
+        for &[from, to] in [a, b, c, d, a].array_windows() {
+            if let (Some(from), Some(to)) = (from, to) {
+                crate::frame_gizmo::dashed_outline(&painter, &[from, to]);
+            }
+        }
+    }
+    true
+}
+
 impl DecalDrop {
     /// Where the waiting drop and its menu's state are kept
     fn menu_id() -> Id {

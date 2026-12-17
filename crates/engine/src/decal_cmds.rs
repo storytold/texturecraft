@@ -154,6 +154,44 @@ fn carried_up(s: &Session, from: (Vec3, Vec3), to: Vec3) -> Vec3 {
     Quat::from_rotation_arc(old_normal, new_normal) * old_up
 }
 
+/// Resolve the frame used by decal creation and the texture-drop preview.
+fn decal_frame(session: &Session, command: &str, params: &Value, center: Vec3, normal: Vec3, aspect: f32) -> Result<Decal> {
+    let bounds = session.mesh.bounds();
+    let mesh_diagonal = diagonal_of(bounds);
+    let height = mesh_diagonal * DEFAULT_HEIGHT;
+    let mut size = size_param(command, params, aspect, mesh_diagonal)?.unwrap_or([height * aspect, height]);
+    if boolp(params, "keepProportions") == Some(true) && params.get("size").is_some_and(Value::is_array) {
+        size[1] = (size[0] / aspect).clamp(mesh_diagonal * MIN_SIZE, mesh_diagonal * MAX_SIZE);
+    }
+    Ok(Decal {
+        center: center.to_array(),
+        normal: normal.to_array(),
+        up: decal_up(session, command, params, normal)?.to_array(),
+        size,
+        rotation: f32p(params, "rotation").unwrap_or(0.0).rem_euclid(FULL_TURN_DEGREES),
+        offset: [0.0; 2],
+        flip: [boolp(params, "flipU").unwrap_or(false), boolp(params, "flipV").unwrap_or(false)],
+
+        // By default it reaches half its larger side into the surface
+        depth: f32p(params, "depth").map_or(size[0].max(size[1]) * 0.5, |depth| depth.clamp(mesh_diagonal * MIN_SIZE, mesh_diagonal * MAX_SIZE)),
+        symmetry: symmetry_param(command, params, None, bounds)?,
+    })
+}
+
+/// Resolve the same frame and surface as a default viewport drop without editing the session.
+pub fn preview_decal(session: &Session, image: &str, point: Vec2, viewport: Vec2) -> Option<Decal> {
+    if !point.is_finite() || point.min_element() < 0.0 || point.x >= viewport.x || point.y >= viewport.y {
+        return None;
+    }
+
+    let viewport = crate::tool_cmds::checked_viewport_size(viewport)?;
+    let resource = session.images.get(image)?;
+    let hit = session.pick(point, viewport)?;
+    session.texture_set_of_material(hit.material)?;
+    let aspect = resource.width as f32 / resource.height.max(1) as f32;
+    decal_frame(session, "layer.add.decal", &Value::Null, hit.pos, hit.nrm, aspect).ok()
+}
+
 fn add(session: &mut Session, params: &Value) -> Result<Value> {
     let command = "layer.add.decal";
     let image = strp(params, "image").ok_or_else(|| bad(command, "`image` is required"))?.to_string();
@@ -173,26 +211,7 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
         return Err(bad(command, format!("the texture set has no {} channel", channel.label())));
     }
 
-    let bounds = session.mesh.bounds();
-    let mesh_diagonal = diagonal_of(bounds);
-    let default_height = mesh_diagonal * DEFAULT_HEIGHT;
-    let mut size = size_param(command, params, aspect, mesh_diagonal)?.unwrap_or([default_height * aspect, default_height]);
-    if boolp(params, "keepProportions") == Some(true) && params.get("size").is_some_and(Value::is_array) {
-        size[1] = (size[0] / aspect).clamp(mesh_diagonal * MIN_SIZE, mesh_diagonal * MAX_SIZE);
-    }
-    let decal = Decal {
-        center: center.to_array(),
-        normal: normal.to_array(),
-        up: decal_up(session, command, params, normal)?.to_array(),
-        size,
-        rotation: f32p(params, "rotation").unwrap_or(0.0).rem_euclid(FULL_TURN_DEGREES),
-        offset: [0.0; 2],
-        flip: [boolp(params, "flipU").unwrap_or(false), boolp(params, "flipV").unwrap_or(false)],
-
-        // By default it reaches half its larger side into the surface
-        depth: f32p(params, "depth").map_or(size[0].max(size[1]) * 0.5, |depth| depth.clamp(mesh_diagonal * MIN_SIZE, mesh_diagonal * MAX_SIZE)),
-        symmetry: symmetry_param(command, params, None, bounds)?,
-    };
+    let decal = decal_frame(session, command, params, center, normal, aspect)?;
 
     // A decal dropped on another texture set goes there and selects it, as a dropped material does
     if texture_set != session.ts() {
