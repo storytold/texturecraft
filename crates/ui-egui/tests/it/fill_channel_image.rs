@@ -258,12 +258,18 @@ fn tiled_picture_cards_keep_independent_tile_selections() {
     harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(4);
     click_node(&mut harness, egui::Role::Tab, "Material");
-    for _ in 0..2 {
-        let at =
-            harness.get_all_by_role_and_label(egui::Role::Button, "Attributes").map(|node| node.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
-        crate::filter_support::click_at(&mut harness, at);
-        harness.run_steps(4);
-    }
+    let upper =
+        harness.get_all_by_role_and_label(egui::Role::Button, "Attributes").map(|node| node.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    crate::filter_support::click_at(&mut harness, upper);
+    harness.run_steps(4);
+    let lower = harness
+        .get_all_by_role_and_label(egui::Role::Button, "Attributes")
+        .map(|node| node.rect().center())
+        .filter(|point| point.y > upper.y)
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap();
+    crate::filter_support::click_at(&mut harness, lower);
+    harness.run_steps(4);
     let first =
         harness.get_all_by_role_and_label(egui::Role::ComboBox, "Picture tile").map(|node| node.rect().center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
     crate::filter_support::click_at(&mut harness, first);
