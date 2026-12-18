@@ -67,7 +67,7 @@ impl Agents {
             save,
             channel: None,
             scope: None,
-            default_folder: texturecraft_automation::desktop_prefs::documents_dir().join("ArtCraft").join("Agents").join(APP_NAME),
+            default_folder: craft::control::agents::default_folder(APP_NAME),
         }
     }
 
