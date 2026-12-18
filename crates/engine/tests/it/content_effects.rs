@@ -174,8 +174,12 @@ fn transferring_an_unrelated_effect_to_an_instance_preserves_inherited_anchor_re
     let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
     execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
 
+    let before = s.doc.project.clone();
+    let history = s.history_labels();
     let rejected = execute(&mut s, "effect.transfer", &json!({"effect": unrelated, "layer": instance, "target": "mask", "index": 0}));
-    assert!(rejected.is_err(), "a new instance mask must not silently discard an inherited anchor provider");
+    assert!(rejected.is_err(), "a new instance mask must not silently discard an inherited anchor read");
+    assert_eq!(s.doc.project, before, "a rejected transfer must leave the inherited mask intact");
+    assert_eq!(s.history_labels(), history, "a rejected transfer must not create an undo step");
 }
 
 #[test]

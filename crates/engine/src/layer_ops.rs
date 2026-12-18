@@ -540,7 +540,7 @@ fn anchor_coverage_intersection(left: &AnchorCoverage, right: &AnchorCoverage) -
     }
 }
 
-pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project, ts: usize, anchor: LayerId) -> bool {
+pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project, ts: usize, anchor: LayerId, transferred: LayerId) -> bool {
     let Some(set) = before.texture_sets.get(ts) else { return false };
     let provider = |project: &Project| {
         let (owner, effect) = project.effect(anchor)?;
@@ -605,11 +605,17 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
         }
 
         let Some(content) = before.content_layer(id) else { continue };
+        let old_reads = readers(before, id);
         let new_reads = readers(after, id);
-        if !new_reads.is_empty() {
+        if !old_reads.is_empty() || !new_reads.is_empty() {
             let needed = coverage(after, id);
             let previously_covered = anchor_coverage_intersection(&old_available, &needed);
-            if !anchor_coverage_contains(&new_available, &previously_covered) || !new_reads.is_subset(&readers(before, id)) {
+            let read_change = if transferred == anchor {
+                !new_reads.is_subset(&old_reads)
+            } else {
+                old_reads.symmetric_difference(&new_reads).any(|reader| *reader != transferred)
+            };
+            if !anchor_coverage_contains(&new_available, &previously_covered) || read_change {
                 return false;
             }
         }
