@@ -24,7 +24,7 @@ pub(crate) fn paint_loop_preview(ui: &Ui, rect: Rect, preview: Option<LoopPrevie
     let label_size = galley.size() + egui::vec2(12.0, 8.0);
     let anchor = (preview.end + egui::vec2(12.0, 12.0)).clamp(rect.min, rect.min.max(rect.max - label_size));
     let background = Rect::from_min_size(anchor, label_size);
-    painter.rect_filled(background, 4.0, tokens.viewport);
+    painter.rect_filled(background, 4.0, colors.field);
     painter.galley(anchor + egui::vec2(6.0, 4.0), galley, colors.text);
     let notice = ui.interact(background, Id::unique("polygon_fill_preview_count"), Sense::empty());
     notice.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, label.as_str()));

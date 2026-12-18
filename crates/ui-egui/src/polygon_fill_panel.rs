@@ -114,8 +114,7 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
             let blend = blend_field(fill.blend, ui);
             (opacity.value().copied(), blend)
         })
-        .inner
-        .flatten();
+        .inner;
     if let Some((Some(percent), _)) = blend_edits {
         app.run("tool.fillBlending", json!({"opacity": percent / f64::from(PERCENT)}));
     }
@@ -181,7 +180,9 @@ fn channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
                 app.run("tool.material", json!({"target": "polygonFill", "channel": channel.id(), "value": value, "merge": merge}));
             }
         }
-        ChannelKind::NormalMap => Text::new(tr("Normal: polygon fill uses the flat normal")).shade(Shade::Muted).show(ui),
+        ChannelKind::NormalMap => {
+            Text::new(tr("Normal: polygon fill uses the flat normal")).shade(Shade::Muted).show(ui);
+        }
     }
 }
 
