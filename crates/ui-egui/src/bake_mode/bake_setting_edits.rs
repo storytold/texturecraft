@@ -1,11 +1,10 @@
 use std::ops::RangeInclusive;
 
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 use texturecraft_engine::Session;
 use texturecraft_engine::bake::BakeDistanceLimits;
 use texturecraft_engine::core::BakeSettings;
-
-use super::bake_fields::BakeFields;
 
 /// Explicit edits in a range, including choices that already match the active texture set
 pub(super) struct BakeSettingEdits {
@@ -34,8 +33,43 @@ impl BakeSettingEdits {
             .collect();
     }
 
-    pub(super) fn fields(&mut self, prefix: String) -> BakeFields<'_> {
-        BakeFields::new(self, prefix)
+    /// Whether the edits reach other texture sets than the active one
+    pub(super) fn in_range(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    /// Whether another selected set holds something else than `value` at `field`
+    pub(super) fn is_mixed(&self, field: &str, value: impl Serialize) -> bool {
+        if self.others.is_empty() {
+            return false;
+        }
+
+        let value = json!(value);
+        self.any_other(field, |other| other != &value)
+    }
+
+    /// Whether `differs` holds for another selected set's value at `field`; a set without the field differs
+    pub(super) fn any_other(&self, field: &str, differs: impl Fn(&Value) -> bool) -> bool {
+        self.others.iter().any(|other| field.split('.').try_fold(other, |model, key| model.get(key)).is_none_or(&differs))
+    }
+
+    /// Explicitly applying the same value still needs a patch when another selected set differs; `prefix` is where
+    /// `field` sits in the settings patch
+    pub(super) fn set(&mut self, prefix: &str, field: &str, value: impl Serialize) {
+        if self.others.is_empty() {
+            return;
+        }
+
+        let parts: Vec<_> = prefix.split('.').filter(|part| !part.is_empty()).chain(field.split('.')).map(str::to_owned).collect();
+        let Some((leaf, parents)) = parts.split_last() else { return };
+
+        let mut group = &mut self.patch;
+        for parent in parents {
+            let Some(nested) = group.entry(parent.clone()).or_insert_with(|| json!({})).as_object_mut() else { return };
+
+            group = nested;
+        }
+        group.insert(leaf.clone(), json!(value));
     }
 
     pub(super) fn has_edits(&self) -> bool {

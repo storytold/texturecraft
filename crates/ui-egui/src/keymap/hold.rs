@@ -1,4 +1,4 @@
-use super::{Binding, CommandRef, Platform};
+use super::{Binding, CommandRef};
 
 /// Viewport modes that last while their key is down. These never run a command on release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,21 +24,12 @@ impl Hold {
         Binding { id, group: "Viewport", label, default }
     }
 
-    pub(super) fn keys(map: &craft_keymap::Keymap) -> [Vec<craft_keymap::Chord>; Self::ALL.len()] {
-        Self::ALL.map(|action| map.bindings(&CommandRef::new(action.binding().id)).iter().map(|binding| binding.trigger.chord).collect())
+    /// The chord the hold has before the user changes it.
+    pub(super) fn default_chord(self, platform: craft::keymap::Platform) -> Option<craft::keymap::Chord> {
+        super::default_for(&self.binding(), platform).and_then(super::parse)
     }
 
-    pub(super) fn held(self, key: craft_keymap::Chord, input: &egui::InputState, platform: Platform, layout: &craft_keymap::Layout) -> bool {
-        let mut mods = craft_keymap::Mods::from_egui(&input.modifiers, platform);
-        let expected = key.mods.effective(platform);
-        // Shift can snap the stencil or the stroke being continued
-        if matches!(self, Self::Stencil | Self::IgnoreStencil | Self::Resume) && !expected.shift {
-            mods.shift = false;
-        }
-        input
-            .keys_down
-            .iter()
-            .filter_map(|key| craft_keymap::Key::from_egui(*key))
-            .any(|typed| layout.matches(&key, &craft_keymap::KeyInput::new(mods).with_typed(typed), platform))
+    pub(super) fn keys(map: &craft::keymap::Keymap) -> [Vec<craft::keymap::Chord>; Self::ALL.len()] {
+        Self::ALL.map(|action| map.bindings(&CommandRef::new(action.binding().id)).iter().filter_map(|binding| binding.trigger.chord()).collect())
     }
 }

@@ -38,7 +38,7 @@ fn harness_with_preview(size: BakeResolution, ao_rays: Option<u32>) -> Harness<'
     harness.state_mut().ui.mode = Mode::Baking;
     harness.state_mut().ui.bake_visualization.map_preview_size = size;
     harness.run_steps(4);
-    harness.get(egui_kittest::kittest::by().role(Role::Button).label("Ambient Occlusion")).click();
+    harness.get(egui_kittest::kittest::by().role(Role::ListItem).label("Ambient Occlusion")).click();
     harness.state_mut().ui.dock.focus(Panel::MeshMapSettings);
     harness.run_steps(3);
     harness
