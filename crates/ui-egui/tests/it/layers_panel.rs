@@ -1029,7 +1029,7 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
     h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
     h.run_steps(4);
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
-        let row = h.get_by_role_and_label(egui::Role::ListItem, row).rect();
+        let row = super::layer_row(h, row).rect();
         right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
         let row_action = h.get_by_role_and_label(egui::Role::Button, "Flatten all instances");
         let row_menu = std::iter::successors(row_action.parent(), NodeT::parent)
