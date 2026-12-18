@@ -306,10 +306,13 @@ fn a_library_location_is_added_removed_and_kept() {
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
+    assert!(h.query_by_label("Locations:").is_some(), "the locations remain in their own boxed table");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
         assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
     }
+    let remove_positions: Vec<_> = ["your_assets", "starter_assets"].into_iter().map(|name| h.get_by_label(&format!("Remove {name}")).rect().left()).collect();
+    assert_eq!(remove_positions[0], remove_positions[1], "the remove column is aligned across location rows");
 
     type_into(&mut h, "Name", "my_assets");
     type_into(&mut h, "Path", &folder.display().to_string());
@@ -329,6 +332,34 @@ fn a_library_location_is_added_removed_and_kept() {
     click(&mut h, "Remove my_assets");
     click(&mut h, "OK");
     assert!(h.state().ui.prefs.libraries.is_empty());
+}
+
+#[test]
+fn general_settings_keep_the_searchable_camera_and_uv_sliders_and_inverse_controls() {
+    let mut h = harness(Session::closed().unwrap());
+    open_settings(&mut h);
+
+    for label in ["Rotation speed", "Zoom speed", "Wheel speed", "Default UV scale for materials"] {
+        assert!(h.query_by_role_and_label(Role::Slider, label).is_some(), "{label} is a slider");
+    }
+    assert!(h.query_by_label("The keyboard helper and selected-material view preferences are saved for future use.").is_some());
+    assert_eq!(h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").count(), 2);
+    let axes_label = h.get_by_role_and_label(Role::Label, "Show world axes").rect();
+    let axes_checkbox = h.get_by_role_and_label(Role::CheckBox, "Show world axes").rect();
+    assert!(axes_checkbox.left() > axes_label.left(), "the control follows its left-column label");
+
+    let zoom_y = h.get_by_role_and_label(Role::Slider, "Zoom speed").rect().center().y;
+    let wheel_y = h.get_by_role_and_label(Role::Slider, "Wheel speed").rect().center().y;
+    let inverse_y: Vec<_> = h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").map(|checkbox| checkbox.rect().center().y).collect();
+    assert!(inverse_y.iter().any(|y| (y - zoom_y).abs() < 8.0), "Zoom's inverse control shares its row");
+    assert!(inverse_y.iter().any(|y| (y - wheel_y).abs() < 8.0), "Wheel's inverse control shares its row");
+
+    let search = h.get_by_role_and_label(Role::TextInput, "Search settings");
+    assert!(search.rect().width() > 0.0, "the preferences search remains available");
+    search.type_text("Wheel speed");
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Slider, "Wheel speed").is_some());
+    assert!(h.query_by_role_and_label(Role::Slider, "Rotation speed").is_none());
 }
 
 #[test]
