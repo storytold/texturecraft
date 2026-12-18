@@ -11,7 +11,6 @@ use texturecraft_ui_egui::TextureCraftApp;
 
 use crate::fill_support::{click_label, click_node, fill_app, fill_app_in, fill_of};
 use crate::filter_support::{along, click_at, drag, undo, undo_depth};
-use texturecraft_ui_egui::shelf::{Asset, ShelfDrag};
 // PLAN: `notices(h) -> Vec<(String, bool)>` is hub-state's helper in tests/it/main.rs (chrome-w20 writer note 2), not yet written
 use crate::{SETTLE_FRAMES, TEXTURE_RESOLUTION, notices};
 
@@ -123,7 +122,18 @@ fn dropping_a_shelf_pattern_changes_only_the_destination_fill_slot() {
     let history = undo_depth(&harness);
     let target = harness.get_by_role_and_label(Role::ComboBox, "Metallic").rect().center();
 
-    egui::DragAndDrop::set_payload(&harness.ctx, ShelfDrag { asset: Asset::Procedural(ProceduralKind::Checker), label: "Checker".into() });
+    // Exercise the real tile-to-payload path. A synthetic ShelfDrag would skip ShelfKey::dragged,
+    // which resolves the tile's identity when the pointer first grabs it.
+    harness.state_mut().ui.shelf_tab = 6;
+    harness.state_mut().ui.shelf_filter = "Checker".into();
+    harness.run_steps(3);
+    let tile = crate::shelf_tile(&harness, "Checker").rect().center();
+    harness.hover_at(tile);
+    harness.run_steps(1);
+    harness.event(egui::Event::PointerButton { pos: tile, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(tile + egui::vec2(24.0, 0.0));
+    harness.run_steps(1);
     harness.hover_at(target);
     harness.run_steps(2);
     assert_eq!(fill_of(&harness, layer), before, "hover leaves the fill untouched");

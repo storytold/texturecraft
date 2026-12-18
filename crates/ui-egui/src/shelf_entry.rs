@@ -63,6 +63,7 @@ impl ShelfKey {
             "mask" => SMART_MASKS.iter().find(|mask| mask.id == self.id).map(ShelfEntry::SmartMask),
             "filter" => FILTERS.iter().find(|filter| filter.id == self.id).map(ShelfEntry::Filter),
             "alpha" => alphas::library().iter().find(|alpha| alpha.id == self.id).map(ShelfEntry::Alpha),
+            "procedural" => ProceduralKind::ALL.into_iter().find(|kind| kind.label() == self.id.as_str()).map(ShelfEntry::Procedural),
             "image" => Some(ShelfEntry::Image(self.id.clone())),
             _ => None,
         }
