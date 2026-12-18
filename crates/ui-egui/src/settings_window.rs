@@ -831,7 +831,7 @@ fn camera_speed_row(ui: &mut Ui, label: &'static str, value: f32, inverse: Optio
     let mut edited = None;
     let mut direction = None;
     Row::new().show(ui, |ui, _| {
-        let slider = SliderField::new(tr(label), Bind::bound(&mut shown), range)
+        let slider = SliderField::new(tr(label), Bind::bound(&mut shown), range.clone())
             .layout(SliderFieldLayout::Inline)
             .step(0.1)
             .field_decimals(FieldDecimals::Fixed(1))
