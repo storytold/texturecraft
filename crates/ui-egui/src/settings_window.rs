@@ -512,7 +512,7 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     let interface = vec![
         RowSpec::new(key::LANGUAGE, tr("Language"), RowKind::choice(language, languages)).keywords("language locale"),
         RowSpec::new(key::KEYBOARD_HELPER, tr("Show keyboard helper"), RowKind::Custom),
-        RowSpec::new(key::WORLD_AXES, tr("Show world axes"), RowKind::Custom),
+        RowSpec::new(key::WORLD_AXES, tr("Show world axes"), RowKind::Bool(prefs.show_world_axes)),
         RowSpec::new(key::BACKGROUND, tr("Background color"), RowKind::Custom).keywords("top bottom background colour eyedropper"),
         RowSpec::new(key::ONLY_SELECTED, tr("Only display the selected material when painting"), RowKind::Custom)
             .help(tr("The keyboard helper and selected-material view preferences are saved for future use.")),
@@ -553,7 +553,14 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
             .visible(cfg!(not(target_arch = "wasm32")))
             .tooltip(tr("Keeps the prepared high poly meshes in the local cache directory, so loading the same files again starts sooner.")),
         RowSpec::new(key::LIVE_PREVIEW_BAKING, tr("Enable live preview baking process"), RowKind::Custom),
-        RowSpec::new(key::GPU_RAYTRACING, tr("Enable GPU raytracing"), RowKind::Custom).keywords(&shown.gpu_raytracing_search).enabled(gpu_raytracing_enabled),
+        RowSpec::new(key::GPU_RAYTRACING, tr("Enable GPU raytracing"), RowKind::Bool(prefs.gpu_raytracing && gpu_raytracing_enabled))
+            .keywords(&shown.gpu_raytracing_search)
+            .enabled(gpu_raytracing_enabled)
+            .tooltip(if gpu_raytracing_enabled {
+                tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU.")
+            } else {
+                tr(GPU_RAYTRACING_UNAVAILABLE)
+            }),
         RowSpec::new(key::GPU_RAYTRACING_NOTE, tr(GPU_RAYTRACING_UNAVAILABLE), RowKind::CustomRows).visible(!gpu_raytracing_enabled),
     ];
 
@@ -696,7 +703,6 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
         key::BACKGROUND => background_row(host, ui),
         key::KEYBOARD_HELPER => set_checkbox(ui, &mut host.draft.prefs.show_keyboard_helper, None),
-        key::WORLD_AXES => set_checkbox(ui, &mut host.draft.prefs.show_world_axes, None),
         key::ONLY_SELECTED => set_checkbox(ui, &mut host.draft.prefs.only_selected_material_when_painting, None),
         key::START_PREVIEW => set_checkbox(
             ui,
@@ -757,23 +763,6 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
         }
         key::SAVE_PREPROCESSED => set_checkbox(ui, &mut host.draft.prefs.save_preprocessed_scene_files, None),
         key::LIVE_PREVIEW_BAKING => set_checkbox(ui, &mut host.draft.prefs.live_preview_baking, None),
-        key::GPU_RAYTRACING => {
-            let on = host.draft.prefs.gpu_raytracing && host.shown.gpu_raytracing_supported;
-            let tip = tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU.");
-            let mut control = Checkbox::new(Bind::given(on)).enabled(host.shown.gpu_raytracing_supported);
-            if !host.shown.gpu_raytracing_supported {
-                control = control.tooltip(TooltipSpec::new(tr(GPU_RAYTRACING_UNAVAILABLE)));
-            } else {
-                control = control.tooltip(TooltipSpec::new(tip));
-            }
-            if let Some(value) = control.show(ui).events.landed().copied() {
-                let changed = value != host.draft.prefs.gpu_raytracing;
-                host.draft.prefs.gpu_raytracing = value;
-                changed
-            } else {
-                false
-            }
-        }
         key::HARDWARE_ACCELERATION => {
             let _ = Checkbox::new(Bind::given(true)).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
             false

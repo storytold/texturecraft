@@ -413,6 +413,8 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     open_page(&mut h, "Libraries");
     assert!(h.query_by_label(PROJECT_OPEN_NOTE).is_none());
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_some());
+    h.get_by_label("Remove your_assets").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Remove your_assets").hover();
     h.run_steps(60);
     assert!(h.query_by_label(DEFAULT_LIBRARY_NOTE).is_some(), "the default library's minus says why it is off");
