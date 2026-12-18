@@ -335,6 +335,8 @@ fn a_library_location_is_added_removed_and_kept() {
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
     click(&mut h, "Remove my_assets");
+    assert!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.libraries.is_empty(), "removal updates the working copy");
+    assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()], "removal waits for OK");
     click(&mut h, "OK");
     assert!(h.state().ui.prefs.libraries.is_empty());
 }
