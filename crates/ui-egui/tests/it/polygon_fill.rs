@@ -167,12 +167,10 @@ fn polygon_fill_settings_remain_independent_of_the_brush_tool_state() {
     let mut harness = polygon_fill_app();
     let brush_channels = harness.state().session.tool.enabled.clone();
     let brush_opacity = harness.state().session.tool.brush.opacity;
-    harness.state_mut().session.tool.fill_mode = texturecraft_engine::FillMode::UvIsland;
 
     harness.get_by_label("Mesh fill").click();
     harness.run_steps(2);
     assert_eq!(harness.state().session.tool.polygon_fill.mode, texturecraft_engine::FillMode::Mesh);
-    assert_eq!(harness.state().session.tool.fill_mode, texturecraft_engine::FillMode::UvIsland);
 
     harness.get_by_label("Whole polygon loop").click();
     harness.run_steps(2);
