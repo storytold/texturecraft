@@ -29,6 +29,9 @@ pub struct DetachedCanvases {
     /// Bounds of the current native window, retained while its contents are swapped.
     #[serde(skip)]
     window_bounds: Option<CanvasBounds>,
+    /// A serialized active-window bounds update awaiting the native viewport readback.
+    #[serde(skip)]
+    pending_window_bounds: Option<CanvasBounds>,
     #[serde(skip)]
     child_stroke: bool,
     #[serde(default)]
@@ -72,7 +75,12 @@ impl DetachedCanvases {
 
     pub fn restore_runtime_from(&mut self, previous: &Self) {
         self.owner = previous.owner;
-        self.window_bounds = self.owner.and_then(|canvas| self.bounds(canvas)).or(previous.window_bounds);
+        let bounds = self.owner.and_then(|canvas| self.bounds(canvas));
+        self.pending_window_bounds = self.owner.and_then(|canvas| {
+            let bounds = bounds?;
+            (previous.bounds(canvas) != Some(bounds)).then_some(bounds)
+        });
+        self.window_bounds = bounds.or(previous.window_bounds);
         self.child_stroke = previous.child_stroke;
     }
 
@@ -101,6 +109,12 @@ impl DetachedCanvases {
             return;
         }
         if self.detached(canvas) {
+            if let Some(requested) = self.pending_window_bounds {
+                if !readback_matches(requested, bounds) {
+                    return;
+                }
+                self.pending_window_bounds = None;
+            }
             self.window_bounds = Some(bounds);
         }
         match canvas {
@@ -108,6 +122,14 @@ impl DetachedCanvases {
             Canvas::TwoD => self.two_d_bounds = Some(bounds),
         }
     }
+}
+
+/// Native viewport readback may round requested bounds to the nearest logical point.
+fn readback_matches(requested: CanvasBounds, actual: CanvasBounds) -> bool {
+    const TOLERANCE: f32 = 1.0;
+    let close = |a: f32, b: f32| (a - b).abs() <= TOLERANCE;
+    requested.size.into_iter().zip(actual.size).all(|(a, b)| close(a, b))
+        && requested.position.is_none_or(|position| actual.position.is_some_and(|actual| position.into_iter().zip(actual).all(|(a, b)| close(a, b))))
 }
 
 #[cfg(test)]
@@ -172,6 +194,34 @@ mod tests {
         canvases.remember_bounds(Canvas::TwoD, CanvasBounds { position: Some([f32::NAN, 0.0]), ..bounds });
         canvases.remember_bounds(Canvas::TwoD, CanvasBounds { size: [0.0, 480.0], ..bounds });
         assert_eq!(canvases.bounds(Canvas::TwoD), Some(bounds));
+    }
+
+    #[test]
+    fn active_bounds_patch_waits_for_native_readback_before_accepting_geometry() {
+        let mut previous = DetachedCanvases::default();
+        let old = CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let requested = CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
+        previous.set_detached(Canvas::TwoD, true);
+        previous.remember_bounds(Canvas::TwoD, old);
+        previous.update_child_stroke(false, true);
+
+        let mut updated = DetachedCanvases::default();
+        updated.remember_bounds(Canvas::TwoD, requested);
+        updated.restore_runtime_from(&previous);
+        assert_eq!(updated.window_bounds(), Some(requested));
+        assert!(updated.detached(Canvas::TwoD), "runtime ownership remains active");
+        assert!(updated.child_stroke(), "runtime stroke ownership is retained");
+
+        updated.remember_bounds(Canvas::TwoD, old);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "stale viewport input cannot undo the explicit patch");
+        assert_eq!(updated.window_bounds(), Some(requested));
+
+        let rounded = CanvasBounds { position: Some([30.5, 40.0]), size: [640.0, 480.0] };
+        updated.remember_bounds(Canvas::TwoD, rounded);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(rounded), "a matching native readback clears the pending request");
+        let moved = CanvasBounds { position: Some([50.0, 60.0]), size: [640.0, 480.0] };
+        updated.remember_bounds(Canvas::TwoD, moved);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(moved), "later user movement is tracked normally");
     }
 
     #[test]
