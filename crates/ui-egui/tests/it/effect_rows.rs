@@ -315,6 +315,45 @@ fn adding_from_an_unselected_effect_row_targets_that_row() {
 }
 
 #[test]
+fn effect_row_add_above_menu_opens_and_restores_keyboard_focus() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "content", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, _) = (add("Effect A"), add("Effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": a})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+
+    super::layer_row(&harness, "Effect A").focus();
+    harness.run_steps(3);
+    assert!(super::layer_row(&harness, "Effect A").is_focused(), "the effect row starts with keyboard focus");
+
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Rename effect").is_focused(), "Shift+F10 opens the row menu at its first item");
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Add above").is_focused(), "the arrow keys reach Add above");
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Add filter").is_some(), "the Add above submenu opens from the keyboard");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    if harness.query_by_label("Rename effect").is_some() {
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+    }
+    assert!(harness.query_by_label("Rename effect").is_none(), "Escape dismisses the effect row menu");
+    assert!(super::layer_row(&harness, "Effect A").is_focused(), "keyboard focus returns to the effect row");
+}
+
+#[test]
 fn adding_from_a_mask_thumbnail_inserts_above_its_selected_effect() {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
     let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
