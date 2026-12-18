@@ -2,9 +2,11 @@
 //! opens the colour picker (beside the panel or hanging from the bar), with the project's swatches under the picker and
 //! its eyedropper routed through the app's one screen pick
 
-use craft::behavior::{EditEvent, IconId};
-use craft::color_ui::ui::{ColorPicker, ColorPopover, ColorPopoverKind, PickedColor, ScreenPick, ScreenPickGesture, ShownSpace};
-use craft::theme::Srgba;
+use craft::behavior::{EditEvent, IconId, Mixed};
+use craft::color_ui::ui::{
+    AreaMode, ChannelRow, ChannelRule, ChannelUnit, ColorPicker, ColorPopover, ColorPopoverKind, PickedColor, ScreenPick, ScreenPickGesture, ShownSpace,
+};
+use craft::theme::{ColorModel, ModelValues, Srgba, builtin_models};
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Swatch;
 use craft::ui::contract::overlay::{Dismiss, Outside};
@@ -96,7 +98,14 @@ pub(crate) fn color_bar(
     let swatches = app.session.doc.project.swatches.clone();
     let (armed, busy) = (app.screen_pick.armed(), app.screen_pick.busy());
     let space = app.picker_space;
-    let setup = picker_setup(space, app.picker_model);
+    let mut picker_model = app.picker_model.unwrap_or("hsb");
+    let mut picker_mode = app.picker_area_mode;
+    if picker_mode.model().id() != picker_model {
+        picker_mode = default_area_mode(picker_model);
+    }
+    let mut display_units = app.picker_display_units;
+    let mut fixed_tracks = app.picker_fixed_tracks;
+    let models = builtin_models();
     let ctx = ui.ctx().clone();
 
     let body = Stack::new().fill_width().show(ui, |ui, cx| {
@@ -122,6 +131,11 @@ pub(crate) fn color_bar(
         }
         let was_open = session.open;
         let mut swatch = None;
+        let mut channel_events = Vec::new();
+        let mut row_values = None;
+        let model_for_picker = picker_model;
+        let mode_for_picker = picker_mode;
+        let fixed_for_picker = fixed_tracks;
         let out = ColorPopover::new(label.clone(), Bind::given(PickedColor::rgb(shown)))
             .anchor(&bar.response, Bind::bound(&mut session.open))
             .kind(kind)
@@ -130,8 +144,28 @@ pub(crate) fn color_bar(
             // the press on the model is the pick's
             .dismiss(Dismiss::new().outside(if waiting { Outside::Keep } else { Outside::Ask }))
             .remember(PICKER_SIZE)
-            .picker(|picker| setup(picker).eyedropper(true).eyedropper_busy(busy))
+            .picker(|picker| {
+                picker_setup(space, Some(model_for_picker))(picker)
+                    .models(std::iter::empty::<&'static dyn ColorModel>())
+                    .mode(Bind::given(mode_for_picker))
+                    .dynamic_tracks(!fixed_for_picker)
+                    .eyedropper(true)
+                    .eyedropper_busy(busy)
+            })
             .below(|ui| {
+                picker_host_controls(
+                    ui,
+                    owner,
+                    shown,
+                    &models,
+                    &mut picker_model,
+                    &mut picker_mode,
+                    &mut display_units,
+                    &mut fixed_tracks,
+                    &ctx,
+                    &mut channel_events,
+                    &mut row_values,
+                );
                 if let Some(edit) = swatch_row(ui, &swatches, linear, space) {
                     swatch = Some(edit);
                 }
@@ -149,25 +183,28 @@ pub(crate) fn color_bar(
         if cancel_pick && out.closed == Some(CloseReason::Escape) {
             session.open = true;
         }
-        Some(BarPass {
-            owner,
-            events: out.events.map(|picked| picked.color.to_linear_rgb()).into_iter().collect(),
-            screen_pick: out.screen_pick,
-            eyedropper,
-            space: out.space,
-            model: out.model,
-            swatch,
-            cancel_pick,
-        })
+        let mut events = Vec::new();
+        let mut output_values = None;
+        for picked in out.events {
+            output_values = picked.model.filter(|values| values.model == picker_model).or(output_values);
+            events.push(picked.color.to_linear_rgb());
+        }
+        events.extend(channel_events.into_iter().map(|event: EditEvent<PickedColor>| event.map(|picked| picked.color.to_linear_rgb())));
+        let values = row_values.or(output_values);
+        if let Some(values) = values {
+            ctx.data_mut(|data| data.insert_temp(owner.with(("picker_model_values", picker_model)), values));
+        }
+        Some(BarPass { owner, events, screen_pick: out.screen_pick, eyedropper, space: out.space, model: Some(picker_model), swatch, cancel_pick })
     });
     let pass = body.inner.flatten()?;
 
     if let Some(space) = pass.space {
         app.picker_space = space;
     }
-    if let Some(model) = pass.model {
-        app.picker_model = Some(model);
-    }
+    app.picker_model = pass.model;
+    app.picker_area_mode = picker_mode;
+    app.picker_display_units = display_units;
+    app.picker_fixed_tracks = fixed_tracks;
     if pass.cancel_pick {
         app.screen_pick.cancel();
     }
@@ -212,6 +249,145 @@ pub(crate) fn color_bar(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
+fn picker_host_controls(
+    ui: &mut Ui,
+    owner: Id,
+    shown: Srgba,
+    models: &[&'static dyn ColorModel],
+    selected_model: &mut &'static str,
+    mode: &mut AreaMode,
+    display_units: &mut bool,
+    fixed_tracks: &mut bool,
+    ctx: &egui::Context,
+    events: &mut Vec<EditEvent<PickedColor>>,
+    row_values: &mut Option<ModelValues>,
+) {
+    let previous_model = *selected_model;
+    let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
+    ui.horizontal(|ui| {
+        ui.label(tr("Model"));
+        egui::ComboBox::from_id_salt(owner.with("picker_model")).selected_text(selected.name()).show_ui(ui, |ui| {
+            for model in models {
+                ui.selectable_value(selected_model, model.id(), model.name());
+            }
+        });
+    });
+    if *selected_model != previous_model || mode.model().id() != *selected_model {
+        *mode = default_area_mode(*selected_model);
+    }
+    let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
+    let available_modes: Vec<_> = AreaMode::ALL.into_iter().filter(|candidate| candidate.model().id() == *selected_model).collect();
+    ui.horizontal(|ui| {
+        ui.label(tr("Field shows"));
+        egui::ComboBox::from_id_salt(owner.with("picker_area_mode")).selected_text(mode.name()).show_ui(ui, |ui| {
+            for candidate in available_modes {
+                ui.selectable_value(mode, candidate, candidate.name());
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        if matches!(selected.id(), "rgb" | "hsb") {
+            ui.checkbox(display_units, tr("Display units"));
+            ui.checkbox(fixed_tracks, tr("Fixed slider backgrounds"));
+        }
+    });
+    ui.separator();
+    ui.label(tr("Channels"));
+
+    let cache_key = owner.with(("picker_model_values", selected.id()));
+    let mut values = ctx
+        .data(|data| data.get_temp::<ModelValues>(cache_key))
+        .filter(|values| values.model == selected.id() && close_color(selected.to_srgb(&values.values), shown))
+        .unwrap_or_else(|| selected.from_srgb(shown));
+    let mut next_units = *display_units;
+    for (index, channel) in selected.channels().iter().enumerate() {
+        let scale = channel_scale(selected.id(), index, *display_units);
+        let mut rule = ChannelRule::in_model(selected, channel);
+        if scale != 1.0 {
+            rule.range = f64::from(channel.min) / scale..=f64::from(channel.max) / scale;
+            rule.step = f64::from(channel.step) / scale;
+            rule.decimals = 2;
+            rule.typed_decimals = None;
+            rule.round_trip_f32 = false;
+            rule.track_range = None;
+        }
+        let unit = if *display_units { ChannelUnit::of(channel.unit) } else { ChannelUnit::None };
+        let track_values = fixed_track_values(selected, values, index, *fixed_tracks);
+        let row = ChannelRow::new(channel.name, Bind::given(f64::from(values.values[index]) / scale), rule)
+            .short(channel.label)
+            .unit(unit)
+            .track(selected.track(index, &track_values));
+        let output = if matches!(selected.id(), "rgb" | "hsb") {
+            let output = row.show_with_units(ui);
+            if output.units_double_clicked {
+                next_units = !*display_units;
+            }
+            output.edit
+        } else {
+            row.show(ui)
+        };
+        for event in output.into_iter().flat_map(|edit| edit.events) {
+            let mut next = values;
+            let model_value = event.map(|value| {
+                next.values[index] = (value * scale) as f32;
+                next
+            });
+            let picked = model_value.map(|next| PickedColor::in_model(selected.to_srgb(&next.values), next));
+            match &picked {
+                EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => {
+                    values = value.model.unwrap_or(values);
+                    *row_values = Some(values);
+                }
+                EditEvent::Cancel { before: Some(Mixed::Same(value)), .. } => {
+                    values = value.model.unwrap_or(values);
+                    *row_values = Some(values);
+                }
+                _ => {}
+            }
+            events.push(picked);
+        }
+    }
+    *display_units = next_units;
+}
+
+fn default_area_mode(model: &str) -> AreaMode {
+    match model {
+        "rgb" => AreaMode::Red,
+        "lab" => AreaMode::LabL,
+        "oklch" => AreaMode::OklchL,
+        _ => AreaMode::Hue,
+    }
+}
+
+fn channel_scale(model: &str, channel: usize, display_units: bool) -> f64 {
+    if display_units {
+        return 1.0;
+    }
+    match (model, channel) {
+        ("rgb", _) => 255.0,
+        ("hsb", 0) => 360.0,
+        ("hsb", _) => 100.0,
+        _ => 1.0,
+    }
+}
+
+fn fixed_track_values(model: &dyn ColorModel, current: ModelValues, channel: usize, fixed: bool) -> ModelValues {
+    if !fixed {
+        return current;
+    }
+    match (model.id(), channel) {
+        ("rgb", _) => ModelValues::new("rgb", &[0.0, 0.0, 0.0]),
+        ("hsb", 0 | 2) => ModelValues::new("hsb", &[0.0, 100.0, 100.0]),
+        ("hsb", 1) => ModelValues::new("hsb", &[0.0, 0.0, 100.0]),
+        _ => current,
+    }
+}
+
+fn close_color(left: Srgba, right: Srgba) -> bool {
+    left.to_rgba().0.into_iter().zip(right.to_rgba().0).all(|(a, b)| (a - b).abs() <= 1e-4)
+}
+
 /// The picker's setup for the app's shown `space` and `model`, which every picker shares; the host writes back the
 /// space and model a picker reports (`ColorPopoverOutput::space`, `::model`)
 pub(crate) fn picker_setup(space: ShownSpace, model: Option<&'static str>) -> impl for<'b> Fn(ColorPicker<'b>) -> ColorPicker<'b> {
@@ -229,6 +405,41 @@ pub(crate) fn take_picked(app: &mut TextureCraftApp, owner: impl Hash) -> Option
 fn one_step(steps: &[([f32; 3], bool)]) -> Option<([f32; 3], bool)> {
     let (last, _) = steps.last()?;
     Some((*last, steps.iter().all(|(_, merge)| *merge)))
+}
+
+#[cfg(test)]
+mod picker_host_tests {
+    use super::*;
+    use craft::theme::{HsbModel, RgbModel};
+
+    #[test]
+    fn normalized_rgb_and_hsb_values_round_trip_through_display_units() {
+        for (model, scales) in [(&RgbModel as &dyn ColorModel, [255.0, 255.0, 255.0]), (&HsbModel as &dyn ColorModel, [360.0, 100.0, 100.0])] {
+            for (index, scale) in scales.into_iter().enumerate() {
+                assert_eq!(channel_scale(model.id(), index, false), f64::from(scale));
+                assert_eq!(channel_scale(model.id(), index, true), 1.0);
+                let normalized = 0.5_f64;
+                let shown = normalized * f64::from(scale);
+                assert!((shown / channel_scale(model.id(), index, false) - normalized).abs() < f64::EPSILON);
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_rgb_and_hsb_tracks_use_stable_reference_values() {
+        let rgb = &RgbModel as &dyn ColorModel;
+        let hsb = &HsbModel as &dyn ColorModel;
+        for current in [rgb.from_srgb(Srgba::BLACK), rgb.from_srgb(Srgba::WHITE)] {
+            for channel in 0..3 {
+                assert_eq!(fixed_track_values(rgb, current, channel, true), ModelValues::new("rgb", &[0.0, 0.0, 0.0]));
+            }
+        }
+        let current = hsb.from_srgb(Srgba::BLACK);
+        assert_eq!(fixed_track_values(hsb, current, 0, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
+        assert_eq!(fixed_track_values(hsb, current, 1, true), ModelValues::new("hsb", &[0.0, 0.0, 100.0]));
+        assert_eq!(fixed_track_values(hsb, current, 2, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
+        assert_eq!(fixed_track_values(hsb, current, 2, false), current);
+    }
 }
 
 /// A swatch's name: its colour's hex code as the picker shows it in `space`

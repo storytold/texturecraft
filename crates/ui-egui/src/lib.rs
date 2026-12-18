@@ -529,6 +529,12 @@ pub struct TextureCraftApp {
     pub(crate) picker_space: craft::color_ui::ui::ShownSpace,
     /// The colour model every colour picker shows.
     pub(crate) picker_model: Option<&'static str>,
+    /// The area mode every colour picker shows, selected by the app host.
+    pub(crate) picker_area_mode: craft::color_ui::ui::AreaMode,
+    /// Whether the picker shows RGB/HSB channels in their model units.
+    pub(crate) picker_display_units: bool,
+    /// Whether RGB/HSB channel tracks use fixed reference colours.
+    pub(crate) picker_fixed_tracks: bool,
     /// The wgpu state (screenshots read the renderer's targets).
     pub render_state: Option<eframe::egui_wgpu::RenderState>,
     /// The UI fonts installed for the UI language, with the fallbacks it needs.
@@ -778,6 +784,9 @@ impl TextureCraftApp {
             screen_pick: craft::color_ui::ui::ScreenPick::new(),
             picker_space: Default::default(),
             picker_model: None,
+            picker_area_mode: Default::default(),
+            picker_display_units: false,
+            picker_fixed_tracks: false,
             render_state: cc.wgpu_render_state.clone(),
             fonts: installed_fonts,
             banner: None,
