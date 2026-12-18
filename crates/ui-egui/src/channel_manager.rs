@@ -286,6 +286,6 @@ mod tests {
         let mut ticked = vec![true; Channel::ALL.len()];
         set_group(&mut ticked, ChannelGroup::Base, false);
         assert!(ticked[Channel::BaseColor.index()]);
-        assert!(ChannelGroup::Base.channels().iter().skip(1).all(|channel| !ticked[channel.index()]));
+        assert!(ChannelGroup::Base.channels().iter().filter(|channel| **channel != Channel::BaseColor).all(|channel| !ticked[channel.index()]));
     }
 }
