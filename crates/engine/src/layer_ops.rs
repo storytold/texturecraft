@@ -531,7 +531,9 @@ fn subtree_has_visible_anchor(project: &Project, root: LayerId, channels: &[Chan
         if depth > 2 * texturecraft_core::project::MAX_DEPTH || !visited.insert((id, depth)) {
             return false;
         }
-        let Some(own) = project.layers.get(&id).filter(|layer| layer.visible) else { return false };
+        if !project.layers.get(&id).is_some_and(|layer| layer.visible) {
+            return false;
+        }
         let Some(content) = project.content_layer(id) else { return false };
         let mask_anchor = project
             .layers
