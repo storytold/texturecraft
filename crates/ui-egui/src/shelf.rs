@@ -66,6 +66,8 @@ pub enum Asset {
     Alpha(&'static str),
     Library(String),
     Texture(String),
+    /// A built-in lighting environment, applied to the whole scene.
+    Environment(&'static str),
 }
 
 impl Asset {
@@ -112,6 +114,14 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
+        Asset::Environment(name) => {
+            let changed = app.session.doc.project.display.environment != *name;
+            let save_revision = app.session.saved_data_revision();
+            if app.run("display.set", json!({"environment": name})).is_some() && changed && app.session.saved_data_revision() == save_revision {
+                app.session.mark_modified();
+            }
+            return;
+        }
     };
 
     app.run(cmd, params);

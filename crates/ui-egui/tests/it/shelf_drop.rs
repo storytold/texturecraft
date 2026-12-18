@@ -5,6 +5,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Tool;
 use texturecraft_engine::core::Channel;
+use texturecraft_engine::core::project::ENVIRONMENTS;
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::materials::MATERIALS;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -13,6 +14,7 @@ use texturecraft_ui_egui::state::ViewLayout;
 
 /// Distance between the view points searched for a set or the background
 const SEARCH_STEP: f32 = 8.0;
+const VIEW_FURNITURE_INSET: f32 = 64.0;
 
 /// How far from the drop point the drop menu's items can be
 const MENU_REACH: f32 = 60.0;
@@ -21,6 +23,7 @@ const MENU_REACH: f32 = 60.0;
 const MATERIALS_TYPE: usize = 0;
 const SMART_MATERIALS_TYPE: usize = 1;
 const TEXTURES_TYPE: usize = 6;
+const ENVIRONMENTS_TYPE: usize = 7;
 
 /// How far the pointer moves from the tile before it counts as a drag
 const DRAG_START: f32 = 24.0;
@@ -50,6 +53,20 @@ fn point_over(harness: &Harness<'_, TextureCraftApp>, set: Option<usize>) -> Pos
         .unwrap()
 }
 
+/// A background point away from the view's edge furniture, which can sit over the viewport without taking asset drops.
+fn point_over_background(harness: &Harness<'_, TextureCraftApp>) -> Pos2 {
+    let app = harness.state();
+    let rect = app.viewport_rect;
+    let inset = VIEW_FURNITURE_INSET;
+    let steps = |start: f32, length: f32| (0..((length - start * 2.0) / SEARCH_STEP) as usize).map(move |step| start + step as f32 * SEARCH_STEP);
+
+    steps(inset, rect.height())
+        .flat_map(|y| steps(inset, rect.width()).map(move |x| (x, y)))
+        .find(|&(x, y)| app.session.texture_set_at(Vec2::new(x, y), app.session.viewport).is_none())
+        .map(|(x, y)| rect.min + egui::vec2(x, y))
+        .unwrap()
+}
+
 /// Drop a built-in shelf material at `position`, as a drag from the shelf ends there
 fn drop_material(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
     drop_asset(harness, Asset::Material("iron_rusted"), position);
@@ -63,6 +80,7 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
             (if material.smart { SMART_MATERIALS_TYPE } else { MATERIALS_TYPE }, material.label.to_string())
         }
         Asset::Texture(name) => (TEXTURES_TYPE, name.clone()),
+        Asset::Environment(name) => (ENVIRONMENTS_TYPE, name.to_string()),
         _ => panic!("the helper knows the tiles of materials and images only"),
     };
     // Only this tile shows, so it is in view whatever the grid holds
@@ -300,4 +318,44 @@ fn a_material_dropped_on_a_layer_row_goes_directly_below_that_row() {
     let mut expected = before.clone();
     expected.insert(before.len() - 1, "Copper".into());
     assert_eq!(ball_stack_names(&harness), expected, "below the dropped-on row, which stays on top");
+}
+
+#[test]
+fn an_environment_drop_lights_the_scene_even_over_the_background() {
+    let mut harness = sample_app();
+    let name = *ENVIRONMENTS.iter().find(|&&name| name != harness.state().session.doc.project.display.environment).unwrap();
+    let stacks = stack_sizes(&harness);
+    let selected = harness.state().session.ts();
+    let history = harness.state().session.history_labels();
+    let save_revision = harness.state().session.saved_data_revision();
+    harness.state_mut().session.modified = false;
+    let background = point_over_background(&harness);
+
+    drop_asset(&mut harness, Asset::Environment(name), background);
+
+    let session = &harness.state().session;
+    assert_eq!(session.doc.project.display.environment, name);
+    assert!(session.modified, "the changed environment must be saved");
+    assert_eq!(session.saved_data_revision(), save_revision.wrapping_add(1));
+    assert_eq!(session.ts(), selected);
+    assert_eq!(stack_sizes(&harness), stacks);
+    assert_eq!(session.history_labels(), history);
+
+    harness.state_mut().session.modified = false;
+    drop_asset(&mut harness, Asset::Environment(name), background);
+
+    assert!(!harness.state().session.modified, "dropping the active environment is not an edit");
+}
+
+#[test]
+fn an_environment_drop_in_the_2d_view_changes_nothing() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.layout = ViewLayout::Only2D;
+    harness.run_steps(3);
+    let before = harness.state().session.doc.project.display.environment.clone();
+    let name = *ENVIRONMENTS.iter().find(|&&name| name != before).unwrap();
+    let history = harness.state().session.history_labels();
+    drop_asset(&mut harness, Asset::Environment(name), egui::pos2(700.0, 420.0));
+    assert_eq!(harness.state().session.doc.project.display.environment, before);
+    assert_eq!(harness.state().session.history_labels(), history);
 }
