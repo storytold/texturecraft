@@ -2,7 +2,6 @@
 //! these keys as clipboard events, not key presses, so the tests send those events.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
 use texturecraft_engine::core::LayerId;
 use texturecraft_ui_egui::TextureCraftApp;
 
@@ -16,7 +15,7 @@ fn harness() -> (Harness<'static, TextureCraftApp>, LayerId) {
     h.run_steps(4);
     let layer = h.state().session.selected_layer().unwrap();
     let name = h.state().session.doc.project.layers[&layer].name.clone();
-    h.get_by_label(&name).click();
+    super::layer_row(&h, &name).click();
     h.run_steps(3);
     (h, layer)
 }
@@ -25,16 +24,8 @@ fn count(h: &Harness<'_, TextureCraftApp>) -> usize {
     h.state().session.doc.project.layers.len()
 }
 
-#[test]
-fn ctrl_x_cuts_the_clicked_layer() {
-    let (mut h, layer) = harness();
-    h.event(egui::Event::Cut);
-    h.run_steps(3);
-    assert!(!h.state().session.doc.project.layers.contains_key(&layer), "Ctrl+X removes the layer");
-    assert!(h.state().session.clipboard.is_some(), "and keeps it on the layer clipboard");
-}
-
-/// Windows reports Shift+Delete and Shift+Insert as Cut and Paste with Shift held.
+/// egui-winit reports Shift+Delete and Shift+Insert as Cut and Paste with Shift held on Windows only; elsewhere they
+/// arrive as key events that the keymap's own bindings take. The test drives the Windows form on every OS.
 #[test]
 fn shift_delete_cuts_and_shift_insert_pastes() {
     let (mut h, layer) = harness();
@@ -108,6 +99,32 @@ fn content_clipboard_shortcuts_paste_into_the_chosen_layer_without_creating_a_la
     assert_eq!(layer.name, "Clipboard target");
     assert!(matches!(layer.content_effects.as_slice(), [effect] if matches!(effect.kind, EffectKind::Filter(_))));
     assert_eq!(count(&h), before);
+}
+
+#[test]
+fn layer_menu_copies_and_pastes_content_without_replacing_the_target_layer() {
+    use serde_json::json;
+    use texturecraft_engine::core::EffectKind;
+
+    let (mut h, source) = harness();
+    h.state_mut().run("effect.add.filter", json!({"layer": source.0, "target": "content", "filter": "invert"})).unwrap();
+    let target = h.state_mut().run("layer.add.fill", json!({"name": "Content target"})).unwrap()["layer"].as_u64().unwrap();
+    h.run_steps(3);
+
+    super::layer_row(&h, "Layer").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Copy paint and effects only").click();
+    h.run_steps(3);
+    assert!(h.state().session.has_copied_layer_content());
+
+    super::layer_row(&h, "Content target").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Paste paint and effects only").click();
+    h.run_steps(3);
+
+    let target = h.state().session.doc.project.layer(texturecraft_engine::core::LayerId(target)).unwrap();
+    assert_eq!(target.name, "Content target");
+    assert!(matches!(target.content_effects.as_slice(), [effect] if matches!(effect.kind, EffectKind::Filter(_))));
 }
 
 #[test]
