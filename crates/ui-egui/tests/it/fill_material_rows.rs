@@ -11,7 +11,7 @@ use texturecraft_ui_egui::TextureCraftApp;
 
 use crate::fill_support::{click_label, click_node, fill_app, fill_app_in, fill_of};
 use crate::filter_support::{along, click_at, drag, undo, undo_depth};
-use crate::shelf::{Asset, ShelfDrag};
+use texturecraft_ui_egui::shelf::{Asset, ShelfDrag};
 // PLAN: `notices(h) -> Vec<(String, bool)>` is hub-state's helper in tests/it/main.rs (chrome-w20 writer note 2), not yet written
 use crate::{SETTLE_FRAMES, TEXTURE_RESOLUTION, notices};
 
