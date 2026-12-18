@@ -430,7 +430,7 @@ fn a_paused_cpu_display_edit_resolves_at_the_sample_limit_without_another_pass()
     let mut request = super::request(&app);
     request.budget.samples = 1;
 
-    let first = work.advance(request, || 0.0).unwrap().unwrap();
+    let first = work.advance(request, || 0.0).unwrap().unwrap_or_else(|_| panic!("the first frame resolves"));
     assert_eq!(first.samples, 1);
 
     let mut edited = request;
@@ -439,7 +439,7 @@ fn a_paused_cpu_display_edit_resolves_at_the_sample_limit_without_another_pass()
     assert!(work.advance(edited, || 0.0).is_none(), "Pause keeps the previous image visible");
 
     edited.paused = false;
-    let resolved = work.advance(edited, || 0.0).expect("Resume resolves changed display settings").unwrap();
+    let resolved = work.advance(edited, || 0.0).expect("Resume resolves changed display settings").unwrap_or_else(|_| panic!("the edited frame resolves"));
     assert_eq!(resolved.samples, 1, "resolving the existing accumulation does not trace another pass");
     assert_eq!(resolved.output, edited.output);
 }
@@ -1550,7 +1550,7 @@ fn a_dropped_noop_prepare_keeps_an_earlier_submitted_timestamp_query() {
     // A surface miss now drops only this no-op frame.
     let (_commands, _encoder) = prepare_gpu_frame(&render, &context, queued);
     let view = app.render.gpu.as_ref().unwrap();
-    let mut status = view.status.lock().unwrap();
+    let status = view.status.lock().unwrap();
     assert!(!status.frame_prepared, "a no-op callback is not unsubmitted tracer work");
     assert!(!status.retry_trace, "the previous accumulation does not need a reset");
     assert!(status.time.pending(), "the earlier submitted query remains available to poll");
