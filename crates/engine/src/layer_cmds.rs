@@ -702,8 +702,14 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     let current = fill_mut(session, target)?.sources.get(&channel);
     let colors = if init_ramp { initial_ramp(channel, source.as_ref(), current)? } else { colors };
     let mut source = with_ramp(channel, current, source, colors)?;
+    let before_fill = fill_mut(session, target)?.clone();
+    let before_channels = match target {
+        FillTarget::Layer(id) => Some(session.doc.project.layer(id)?.channels.clone()),
+        FillTarget::Effect(_) => None,
+        FillTarget::Mask(_) => unreachable!("mask fills are handled above"),
+    };
 
-    session.edit("Set fill", |session| {
+    session.edit_if_changed("Set fill", session.merge_edits, |session| {
         if let (Some(alpha), Some(Source::Image { name, .. })) = (library_alpha, &mut source) {
             *name = session.add_library_alpha(alpha)?;
         }
@@ -769,7 +775,17 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
                 }
             }
         }
-        Ok(())
+        let fill_changed = {
+            let fill = fill_mut(session, target)?;
+            fill != &before_fill
+        };
+        let channels_changed = match (target, before_channels.as_ref()) {
+            (FillTarget::Layer(id), Some(before)) => &session.doc.project.layer(id)?.channels != before,
+            (FillTarget::Effect(_), None) => false,
+            _ => unreachable!("fill target shape is unchanged"),
+        };
+
+        Ok((Value::Null, fill_changed || channels_changed))
     })?;
 
     Ok(Value::Null)

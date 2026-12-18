@@ -163,6 +163,53 @@ fn alt_solo_starts_from_empty_and_switches_instance_only_channels() {
 }
 
 #[test]
+fn repeating_an_unchanged_solo_does_not_record_an_empty_undo() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let params = json!({"layer": layer.0, "channel": "roughness", "value": 0.4, "solo": true});
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+
+    let LayerKind::Fill(before_fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    let before_fill = before_fill.clone();
+    let before_channels = s.doc.project.layer(layer).unwrap().channels.clone();
+    let history = s.history_labels();
+
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+
+    let LayerKind::Fill(after_fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    assert_eq!(after_fill, &before_fill);
+    assert_eq!(s.doc.project.layer(layer).unwrap().channels, before_channels);
+    assert_eq!(s.history_labels(), history, "an unchanged solo adds no undo step");
+}
+
+#[test]
+fn clearing_material_on_an_unchanged_source_is_still_undoable() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let params = json!({"layer": layer.0, "channel": "roughness", "value": 0.4});
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+    let LayerKind::Fill(fill) = &mut s.doc.project.layer_mut(layer).unwrap().kind else { panic!("expected fill layer") };
+    fill.material = Some("builtin:test".into());
+    let before_fill = fill.clone();
+    let mut after_fill = before_fill.clone();
+    after_fill.material = None;
+    let before_channels = s.doc.project.layer(layer).unwrap().channels.clone();
+    let history = s.history_labels().len();
+
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+
+    let LayerKind::Fill(fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    assert_eq!(fill, &after_fill, "only the linked-material marker is cleared");
+    assert_eq!(s.doc.project.layer(layer).unwrap().channels, before_channels);
+    assert_eq!(s.history_labels().len(), history + 1, "clearing material is a document change");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    let LayerKind::Fill(fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    assert_eq!(fill, &before_fill, "undo restores the complete material-backed fill");
+    assert_eq!(s.doc.project.layer(layer).unwrap().channels, before_channels);
+}
+
+#[test]
 fn painting_a_source_paints_its_instances() {
     let mut s = session();
     let paint = s.selected_layer().unwrap();
