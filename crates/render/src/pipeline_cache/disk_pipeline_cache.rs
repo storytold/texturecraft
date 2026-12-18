@@ -25,9 +25,8 @@ pub(crate) struct DiskPipelineCache {
 }
 
 impl DiskPipelineCache {
-    /// The cache for `device` from its file in `folder`, when the device keeps pipeline caches. A
-    /// missing file, or one the device rejects (damaged, from another adapter or driver), starts
-    /// an empty cache: pipelines then compile as without one.
+    /// A fresh in-memory cache for `device`, when the device supports pipeline caches. Existing
+    /// snapshots are deliberately ignored because they are untrusted input to the driver parser.
     pub(crate) fn open(device: &wgpu::Device, folder: &Path, app_version: &str) -> Option<Self> {
         if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
             return None;
@@ -35,28 +34,18 @@ impl DiskPipelineCache {
 
         let path = folder.join(file_name(&device.adapter_info(), app_version)?);
         let writer = std::fs::create_dir_all(folder).ok().and_then(|()| Self::lock_file(&path).ok()).filter(|file| file.try_lock().is_ok());
-        let file = std::fs::read(&path).ok();
-        let mut aggregate_keys = BTreeSet::new();
-        let mut loaded_bytes = 0;
-        let cache = file
-            .as_deref()
-            .and_then(|file| {
-                let (keys, data) = Self::snapshot(file)?;
-                let cache = Self::load(device, &path, data)?;
-                aggregate_keys.extend(keys.as_chunks::<8>().0.iter().copied().map(u64::from_le_bytes));
-                loaded_bytes = file.len() as u64;
-                Some(cache)
-            })
-            .unwrap_or_else(|| create(device, None));
+        // Disk snapshots are untrusted input to an unsafe driver parser, even when their
+        // application-level checksum is valid. Start empty and compile pipelines afresh.
+        let cache = create(device, None);
 
         Some(Self {
             cache,
             path,
-            aggregate_keys: Mutex::new(aggregate_keys),
+            aggregate_keys: Mutex::new(BTreeSet::new()),
             unsaved: AtomicBool::new(false),
             save_lock: Mutex::new(()),
             writer,
-            persisted_bytes: AtomicU64::new(loaded_bytes),
+            persisted_bytes: AtomicU64::new(0),
         })
     }
 
@@ -64,40 +53,18 @@ impl DiskPipelineCache {
         std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path.with_extension("lock"))
     }
 
-    fn load(device: &wgpu::Device, path: &Path, data: &[u8]) -> Option<wgpu::PipelineCache> {
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let cache = create(device, Some(data));
-        match pollster::block_on(scope.pop()) {
-            None => Some(cache),
-            Some(error) => {
-                log::info!("the pipeline cache {} does not fit this GPU and starts empty: {error}", path.display());
-                None
-            }
-        }
-    }
-
     fn part_path(&self, key: u64) -> PathBuf {
         self.path.with_extension("parts").join(format!("{key:016x}.bin"))
     }
 
-    fn load_part(device: &wgpu::Device, path: &Path) -> Option<wgpu::PipelineCache> {
-        let file = std::fs::read(path).ok()?;
-        let (_, data) = Self::snapshot(&file)?;
-        Self::load(device, path, data)
-    }
-
-    /// The aggregate serves known variants without filesystem access. Overlapping sessions
-    /// persist new variants independently, so each supplemental file contains one pipeline.
+    /// The aggregate serves variants compiled in this process without filesystem access.
+    /// Overlapping sessions persist new variants independently, so each supplemental file contains one pipeline.
     pub(crate) fn build<T>(&self, device: &wgpu::Device, key: u64, record: impl FnOnce(), build: impl FnOnce(&wgpu::PipelineCache) -> T) -> T {
         if self.aggregate_keys.lock().unwrap_or_else(PoisonError::into_inner).contains(&key) {
             return build(&self.cache);
         }
 
         let path = self.part_path(key);
-        if let Some(cache) = Self::load_part(device, &path) {
-            return build(&cache);
-        }
-
         if self.writer.is_some() {
             let pipeline = build(&self.cache);
             record();
@@ -107,10 +74,6 @@ impl DiskPipelineCache {
         // A peer saving this variant must never block the viewport
         let lock = path.parent().and_then(|parts| std::fs::create_dir_all(parts).ok()).and_then(|()| Self::lock_file(&path).ok());
         let Some(_lock) = lock.filter(|file| file.try_lock().is_ok()) else { return build(&self.cache) };
-        if let Some(cache) = Self::load_part(device, &path) {
-            return build(&cache);
-        }
-
         let cache = create(device, None);
         let empty = cache.get_data();
         let pipeline = build(&cache);
@@ -515,14 +478,14 @@ mod tests {
         }
     }
 
-    /// A damaged file opens as an empty cache that pipelines compile with, and the next save
-    /// replaces it
+    /// Even a checksum-valid cache wrapper may contain hostile driver bytes. Startup ignores it
+    /// and builds with a fresh in-memory cache instead of passing it to wgpu's unsafe parser.
     #[test]
-    fn a_damaged_cache_file_compiles_as_without_one() {
+    fn a_validly_wrapped_untrusted_driver_blob_is_never_loaded() {
         let Some(gpu) = device() else { return };
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(file_name(&gpu.device.adapter_info(), "test").unwrap());
-        std::fs::write(&path, b"not a pipeline cache").unwrap();
+        DiskPipelineCache::write_snapshot(&path, &BTreeSet::new(), b"untrusted driver payload").unwrap();
 
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let cache = DiskPipelineCache::open(&gpu.device, folder.path(), "test").unwrap();
@@ -531,7 +494,7 @@ mod tests {
         assert!(error.is_none(), "{error:?}");
 
         cache.save().unwrap();
-        assert_ne!(std::fs::read(&path).unwrap(), b"not a pipeline cache", "the save replaced the damaged file");
+        assert_ne!(std::fs::read(&path).unwrap(), b"untrusted driver payload", "a later save replaces the ignored snapshot");
     }
 
     #[test]
@@ -567,6 +530,6 @@ mod tests {
         assert_eq!(cache.persisted_bytes(), Some(std::fs::metadata(&cache.path).unwrap().len()), "the size includes the snapshot header and keys");
 
         let reopened = DiskPipelineCache::open(&gpu.device, folder.path(), "test").unwrap();
-        assert_eq!(reopened.persisted_bytes(), cache.persisted_bytes());
+        assert_eq!(reopened.persisted_bytes(), None, "reopening does not trust the persisted driver blob");
     }
 }

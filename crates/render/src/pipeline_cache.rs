@@ -1,7 +1,7 @@
 //! The app's own pipeline cache on disk. Vulkan drivers hand out what they compiled for a
-//! [`wgpu::PipelineCache`]; kept in a file per adapter, driver and app version, the next start
-//! reads it back instead of compiling the composite pipelines again. Other backends have no such
-//! cache in wgpu and keep relying on the driver's own.
+//! [`wgpu::PipelineCache`]; snapshots are kept per adapter, driver and app version for diagnostics
+//! and recovery. Disk snapshots are not loaded because their bytes reach an unsafe driver parser.
+//! Other backends have no such cache in wgpu and keep relying on the driver's own.
 //!
 //! The one module of the workspace with `unsafe`: wgpu marks creating a pipeline cache from data
 //! unsafe, since the data reaches the driver.
