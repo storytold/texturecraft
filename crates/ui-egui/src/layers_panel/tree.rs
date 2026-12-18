@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn descendant_inherits_folder_color_unless_it_has_its_own_tag() {
-        let mut session = Session::new_project("tags", primitives::plane(1.0, 1), "builtin:plane", None, 64).unwrap();
+        let mut session = Session::new_project("tags", primitives::plane(1.0, 1), "builtin:plane", None, texturecraft_engine::core::MIN_RESOLUTION).unwrap();
         let child = session.selected_layer().unwrap();
         let folder = LayerId(execute(&mut session, "layer.group", &json!({"layer": child.0})).unwrap()["layer"].as_u64().unwrap());
         execute(&mut session, "layer.colorTag", &json!({"layer": folder.0, "tag": 2})).unwrap();
@@ -491,8 +491,9 @@ mod tests {
     }
 
     #[test]
-    fn missing_anchor_warning_clears_when_its_provider_is_restored() {
-        let mut session = Session::new_project("anchors", primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 64).unwrap();
+    fn missing_anchor_warning_appears_when_its_provider_is_removed() {
+        let mut session =
+            Session::new_project("anchors", primitives::sphere(1.0, 16, 8), "builtin:sphere", None, texturecraft_engine::core::MIN_RESOLUTION).unwrap();
         let provider = session.selected_layer().unwrap();
         execute(&mut session, "mask.add.black", &json!({"layer": provider.0})).unwrap();
         let anchor = execute(&mut session, "effect.add.anchor", &json!({"layer": provider.0, "target": "mask"})).unwrap()["effect"].as_u64().unwrap();
