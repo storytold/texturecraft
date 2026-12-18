@@ -285,8 +285,8 @@ fn save(session: &mut Session, params: &Value) -> Result<Value> {
         preset.name = library.unique_name(&preset.name, target_index).ok_or_else(|| bad(CMD, "no unique export preset name is available"))?;
     }
 
-    let previous_name = target_index.and_then(|index| library.list.get(index)).map(|previous| previous.name.as_str());
-    library.write(&preset, previous_name).map_err(|error| bad(CMD, error))?;
+    let previous_name = target_index.and_then(|index| library.list.get(index)).map(|previous| previous.name.clone());
+    library.write(&preset, previous_name.as_deref()).map_err(|error| bad(CMD, error))?;
 
     let response = json!({ "name": preset.name });
     match target_index.and_then(|index| library.list.get_mut(index)) {
