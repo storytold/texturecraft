@@ -325,7 +325,7 @@ fn forget_gone(view: &mut TextureSetView, rows: &[SetRow], active: usize) {
     }
 }
 
-fn any_folded_tiled_group(rows: impl Iterator<Item = (usize, bool)>, folded: &BTreeSet<usize>) -> bool {
+fn any_folded_tiled_group(mut rows: impl Iterator<Item = (usize, bool)>, folded: &BTreeSet<usize>) -> bool {
     rows.any(|(set, has_tiles)| has_tiles && folded.contains(&set))
 }
 
