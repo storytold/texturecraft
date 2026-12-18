@@ -968,6 +968,7 @@ struct GpuFrame {
 fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Option<GpuFrame> {
     let render_state = app.render_state.clone()?;
     let desired_output = output(app);
+    let gpu_work_unavailable = gpu_time_blocked(app);
     if let Some(view) = &mut app.render.gpu {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
         // The callback confirms a resolved image during paint, while its owning texture stays
@@ -984,7 +985,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
             status.time.abandon_unsubmitted(&render_state.device);
         }
         let shown_output_is_current = status.resolved_output.is_some_and(|(_, resolved)| resolved == desired_output);
-        let can_copy_shown_image = view.held.is_some() || status.paused || shown_output_is_current;
+        let can_copy_shown_image = view.held.is_some() || status.paused || shown_output_is_current || gpu_work_unavailable;
         drop(status);
         // Submit the copy independently after the frame that requested it. A callback's encoder
         // can still be dropped by the renderer, leaving a readback that can never be mapped.

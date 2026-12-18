@@ -1264,6 +1264,12 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     assert_eq!(status["result"]["renderStatus"]["timeLimitBlocked"], true);
     assert!(!app.ui.render.cpu && app.render.job.is_none(), "the limit must preserve the selected GPU");
     assert_eq!(traced(), stopped, "an unavailable limit holds even an already queued GPU pass");
+    texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"postEffects": true, "vignette": 1.0})).unwrap();
+    draw(&mut app, 10.345);
+    let view = app.render.gpu.as_ref().unwrap();
+    let resolved_output = view.status.lock().unwrap().resolved_output.map(|(_, resolved)| resolved).unwrap();
+    assert_ne!(resolved_output, super::output(&app), "the exhausted time budget leaves the previous output shown");
+    assert!(super::gpu_time_blocked(&app));
     let view = app.render.gpu.as_ref().unwrap();
     let saved = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
     view.request_save(&render);
