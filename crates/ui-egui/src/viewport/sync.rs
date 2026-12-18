@@ -248,7 +248,7 @@ impl PendingSync {
         }
         let set_heights =
             if frame.kind == ViewKind::Scene { app.session.doc.project.texture_sets.iter().map(ViewportHeight::from).collect() } else { Vec::new() };
-        let callback = ViewCallback { frame, set_heights, sync: Mutex::new(None), rect, lost: gpu.lost.clone() };
+        let callback = ViewCallback { frame, set_heights, sync: Mutex::new(None), rect, lost: gpu.lost.clone(), dropped: gpu.dropped.clone() };
         if self.first.is_none() {
             self.first = Some((slot, callback));
         } else {
