@@ -569,31 +569,15 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
     let mut start = 0;
     while start < zip.len() {
         let end = load_threads::window_end(&zip, start, workers, pending_bytes);
-        let has_pixel_entries = (start..end).any(|index| {
-            zip.by_index(index).ok().is_some_and(|entry| entry.name().is_ok_and(|name| name.starts_with("pixels/layer_") || name.starts_with("pixels/mask_")))
-        });
-
-        // TileImage allocates its full slot table before the codec reports decoded bytes. Keep
-        // these entries ordered so each table is charged before allocation and before the next
-        // image sees the remaining budget. Other windows retain parallel decoding.
-        if has_pixel_entries {
-            for index in start..end {
-                let entry = zip.by_index(index);
-                let table_bytes = match &entry {
-                    Ok(entry) => match entry.name() {
-                        Ok(name) => pixel_table_bytes(&project_file.project, &name)?,
-                        Err(_) => None,
-                    },
-                    Err(_) => None,
-                };
-                if let Some(bytes) = table_bytes {
-                    budget.take(bytes).map_err(FormatError::TooLarge)?;
-                }
-                let decoded = decode_entry(entry, &project_file.project, version, &budget);
-                charge(&mut budget, decoded)?.apply(&mut project_file, &mut recovered)?;
+        // Reserve every pixel table in the window before workers allocate any of them.
+        // The remaining budget is then shared with the existing parallel payload decoder.
+        for index in start..end {
+            if let Ok(entry) = zip.by_index(index)
+                && let Ok(name) = entry.name()
+                && let Some(bytes) = pixel_table_bytes(&project_file.project, &name)?
+            {
+                budget.take(bytes).map_err(FormatError::TooLarge)?;
             }
-            start = end;
-            continue;
         }
 
         let mut decoded =
