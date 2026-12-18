@@ -990,6 +990,8 @@ free camera level. `camera.snapRotate {yaw?, pitch?}`
 camera, the first or the last). The commands have no default keys and are bindable in Settings ▸ Shortcuts.
 None is an undo step.
 
+`display.set` accepts `fringe` and `lensFlare` from 0 to 1 for radial color separation, glare and reflected bright spots. Both default to zero and are gated by `postEffects`. They affect the material view and path-traced renders, while UV and flat data views remain unchanged.
+
 `display.set` also takes `alignment` (`world` or `camera`: the environment, and the key light with it,
 turns with the camera about the vertical axis), `shadowMode` (`intensive`, `average` or `lightweight`, the
 default: the shadow map's resolution) and `shadowOpacity` (0 to 1, default 1: how dark the shadows are).
