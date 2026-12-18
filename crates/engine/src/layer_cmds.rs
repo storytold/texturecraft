@@ -1316,6 +1316,11 @@ fn fill_mirror_axis(session: &mut Session, params: &Value) -> Result<Value> {
         _ => return Err(bad(FILL_MIRROR_AXIS, "`axis` must be x, y or z")),
     };
     let target = fill_target(session, params, FILL_MIRROR_AXIS)?;
+    let (projection, _) = placement_mut(session, target)?;
+    if !matches!(projection, Projection::Planar { .. } | Projection::Triplanar { .. } | Projection::Spherical { .. } | Projection::Cylindrical { .. }) {
+        return Err(bad(FILL_MIRROR_AXIS, "the fill needs a planar, tri-planar, spherical or cylindrical projection"));
+    }
+
     session.edit("Mirror fill projection", |session| {
         let (projection, _) = placement_mut(session, target)?;
         let projector = match projection {

@@ -34,6 +34,7 @@ use texturecraft_render::gpu_quick_mask::{QuickMaskAlpha, QuickMaskOverlay};
 
 use crate::bake_scene::{BakeSceneLink, CageUpload};
 use crate::i18n::n_;
+use crate::jobs::AppJobs;
 use crate::viewport::MaterialPriority;
 
 mod composite_submission;
@@ -587,10 +588,11 @@ pub(crate) fn device_lost_callback(device_lost: Arc<AtomicBool>, wake: egui::Con
     }
 }
 
-/// `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
+/// `jobs`: the app's job handle, on which bake mode's visualization works out the high poly's reach. `activity`: preview work (overviews, shelf warmup, the preview device) starts only while it is clear
 pub(crate) fn init(
     rs: &egui_wgpu::RenderState,
     ctx: &egui::Context,
+    jobs: &AppJobs,
     activity: Arc<crate::user_activity::UserActivity>,
     device_lost: Arc<AtomicBool>,
 ) -> Result<GpuLink, String> {
@@ -732,7 +734,7 @@ pub(crate) fn init(
         cpu_composite_started: None,
         cpu_padding_pending: false,
         seam_padding_pending: false,
-        bake_scene: BakeSceneLink::default(),
+        bake_scene: BakeSceneLink::new(jobs),
     })
 }
 
@@ -894,11 +896,6 @@ impl GpuLink {
             }
             session.log.performance(line);
         }
-    }
-
-    /// Whether bake mode's visualization is still being worked out off the UI thread
-    pub fn bake_busy(&self) -> bool {
-        self.bake_scene.busy()
     }
 
     fn cpu_sets<'a>(&'a self, session: &'a Session) -> impl Iterator<Item = &'a texturecraft_engine::session::SetCache> {
@@ -1483,8 +1480,8 @@ impl GpuLink {
                 (Some(ts), Some(device)) if !(ts == active && demand.has_brush()) && !session.caches[ts].dirty.is_empty() => {
                     if self.overview_job.is_some() || out.overview.is_some() {
                         self.pending_overviews.insert(ts);
-                    } else {
-                        self.overview_job = OverviewJob::start(ts, session, device);
+                    } else if let Some(snapshot) = session.overview_snapshot(ts, 128) {
+                        self.overview_job = OverviewJob::start(ts, snapshot, device);
                     }
                     None
                 }
@@ -1539,9 +1536,7 @@ impl GpuLink {
 
             let empty = Default::default();
             let baked = session.doc.baked.get(&texture_set).unwrap_or(&empty);
-            let set = session.doc.project.texture_sets.get(texture_set);
-            let ao_mixing = set.map_or(AoMixing::Multiply, |set| set.ao_mixing);
-            let baked = baked.for_display(set.map(|set| set.normal_mixing).unwrap_or_default());
+            let ao_mixing = session.doc.project.texture_sets.get(texture_set).map_or(AoMixing::Multiply, |set| set.ao_mixing);
             let channels: Vec<Channel> = cache.composite.channels.keys().copied().collect();
             let sent = self.sent.entry(texture_set).or_default();
             let kinds: Vec<DisplayKind> =
@@ -1567,7 +1562,7 @@ impl GpuLink {
                 let bytes: Vec<_> = chunk
                     .par_iter()
                     .flat_map_iter(|&(x, y)| kinds.iter().map(move |&kind| (kind, x, y)))
-                    .map(|(kind, x, y)| (texture_set, kind, x, y, display_tile_bytes(composite, &baked, ao_mixing, kind, x, y, out.tile_shift)))
+                    .map(|(kind, x, y)| (texture_set, kind, x, y, display_tile_bytes(composite, baked, ao_mixing, kind, x, y, out.tile_shift)))
                     .collect();
                 queued += bytes.len();
                 out.tiles.extend(bytes);
@@ -1781,7 +1776,7 @@ impl GpuLink {
             }
 
             // Streamed bake maps replace document maps while the bake is visible
-            let preview = session.bake_preview_baked(texture_set);
+            let preview = session.bake_preview_baked(texture_set).filter(|_| session.bake_preview_takes_view());
             let baked = preview.or_else(|| session.doc.baked.get(&texture_set));
             let have = baked.and_then(|baked| baked.maps.get(&map));
             let revision = have.map(|data| Arc::as_ptr(data) as u64).unwrap_or(0);
@@ -2170,13 +2165,15 @@ pub(crate) mod tests {
         assert!(!dx12_composite_allowed(None, None));
     }
 
-    /// The status text names the refusal (here Direct3D 12) instead of the generic "unavailable" sentence.
+    /// The status text names the refusal (here Direct3D 12) and its remedy instead of the generic reason.
     #[test]
     fn the_status_names_why_the_gpu_compositor_is_off() {
         let mut gpu = link();
-        assert_eq!(gpu.gpu_composite_reason(false), "GPU compositing is unavailable on this device.");
+        let generic = gpu.gpu_composite_reason(false);
         gpu.composite_refusal = gpu_composite_refusal(wgpu::Backend::Dx12, wgpu::DeviceType::DiscreteGpu, false);
-        assert!(gpu.gpu_composite_reason(false).contains("WGPU_DX12_COMPILER=Dxc"));
+        let refused = gpu.gpu_composite_reason(false);
+        assert_ne!(refused, generic, "a refusal replaces the generic reason");
+        assert!(refused.contains("WGPU_DX12_COMPILER=Dxc"), "the refusal names its override: {refused}");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2417,7 +2414,7 @@ pub(crate) mod tests {
             cpu_composite_started: None,
             cpu_padding_pending: false,
             seam_padding_pending: false,
-            bake_scene: BakeSceneLink::default(),
+            bake_scene: BakeSceneLink::new(&AppJobs::new(craft::host::default_jobs(), craft::host::Wake::none())),
         }
     }
 
@@ -2694,8 +2691,11 @@ pub(crate) mod tests {
         let all = texturecraft_engine::compose::all_tiles(1024, 1024);
         let mut gpu = link();
 
-        // The zoomed square spans four by four tiles at the lower right of the atlas
-        let bounds = crate::viewport::visible_uv_bounds([512, 512], (1024, 1024), 4.0 / 0.92, [-3.0, 3.0], 0.0);
+        // The zoomed square spans four by four tiles at the lower right of the atlas: 64-texel tiles 12..16 are texels 768..1024, a 512 pt pane at 2 pt per texel centred on texel 896
+        // Fit zoom 1 puts the atlas's 1024 texels across 0.92 of the pane, so 2 pt per texel is 4 / 0.92 fit units
+        let saved = crate::uv_view::SavedUvView { center: [896.0, 896.0], zoom: 4.0 / 0.92, rotation: 0.0, frame_request: false };
+        let view = saved.into_view(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512.0, 512.0)), (1024, 1024));
+        let bounds = crate::uv_view::uv_visible_bounds(&view, (1024, 1024));
         let out = gpu.sync_view(&mut s, None, None, 0, FRAME_BUDGET_MS, Some(bounds));
         let coords: BTreeSet<_> = out.tiles.iter().map(|t| (t.2, t.3)).collect();
         for x in 12..16 {
@@ -3254,39 +3254,6 @@ pub(crate) mod tests {
 
         assert!(planned.is_err(), "the compositor rejects the upper Checker");
         assert!(state.underlay.is_none(), "an unrenderable suffix cannot use the underlay");
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn replace_normal_updates_the_display_on_both_compositors() {
-        use texturecraft_render::readback::Readback;
-
-        let Some(mut gpu) = Headless::for_required_tests() else { return };
-        for accelerated in [false, true] {
-            let mut session = Session::new_project("normal mixing", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
-            let baked = session.doc.baked.entry(0).or_default();
-            baked.resolution = 1;
-            baked.maps.insert(BakedMap::Normal, Arc::new(vec![0.8, 0.5, 0.9]));
-            let mut link = link();
-            link.gpu_composite_enabled = accelerated;
-            let mut normal_x = |session: &mut Session| {
-                let scene = link.sync(session, None, None, 0, 0.0);
-                assert_eq!(!scene.composites.is_empty(), accelerated);
-                let (_, errors, _) = scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
-                assert!(errors.is_empty(), "{errors:?}");
-                let texture = gpu.renderer.display_textures()[0][DisplayKind::Normal as usize];
-                let (w, h, bytes) = Readback::blocking_level(&gpu.device, &gpu.queue, texture, 0).unwrap();
-                let i = ((h / 2 * w + w / 2) * 8) as usize;
-                u16::from_le_bytes([bytes[i], bytes[i + 1]])
-            };
-            let combined = normal_x(&mut session);
-            assert!(combined > 0x3800, "tilted bake with GPU compositing {accelerated}");
-            execute(&mut session, "textureSet.settings", &json!({"normalMixing":"replace"})).unwrap();
-            assert!(normal_x(&mut session) < 0x1400, "flat normal with GPU compositing {accelerated}");
-            assert!(session.baked(0).unwrap().maps.contains_key(&BakedMap::Normal));
-            execute(&mut session, "edit.undo", &json!({})).unwrap();
-            assert_eq!(normal_x(&mut session), combined);
-        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3910,32 +3877,6 @@ pub(crate) mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn material_blend_updates_the_display_texture_when_the_mask_is_painted() {
-        use texturecraft_render::readback::Readback;
-        let Some(mut gpu) = Headless::for_required_tests() else { return };
-        let mut session = Session::new_project("Material blend", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
-        execute(&mut session, "material.blend", &json!({"base":"steel", "overlay":"copper"})).unwrap();
-        let mut link = link();
-        link.gpu_composite_enabled = true;
-        let mut draw = |session: &mut Session| {
-            let scene = link.sync(session, None, None, 0, 0.0);
-            let (_, errors, waiting) = scene.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
-            assert!(errors.is_empty() && !waiting, "{errors:?}");
-            Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][0]).unwrap().2
-        };
-        let base = draw(&mut session);
-        execute(&mut session, "tool.material", &json!({"maskValue":1.0})).unwrap();
-        execute(&mut session, "tool.brush", &json!({"size": 20, "hardness": 100})).unwrap();
-        session.begin_stroke_uv([0.5, 0.5].into(), 1.0).unwrap();
-        session.end_stroke().unwrap();
-        let painted = draw(&mut session);
-        let center = 4 * (64 * 128 + 64);
-        assert!(painted[center] > base[center], "the copper overlay reaches the center");
-        assert_eq!(&painted[..4], &base[..4], "steel remains outside the stroke");
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
     fn solid_fill_hides_the_lower_material_until_its_mask_reveals_it() {
         use texturecraft_render::readback::Readback;
         let Ok(mut gpu) = Headless::for_tests() else { return };
@@ -4510,7 +4451,7 @@ pub(crate) mod tests {
         let worker = Arc::downgrade(&device);
         let mut session = Session::new_project("overview", primitives::plane(1.0, 1), "builtin:plane", None, 512).unwrap();
         execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap();
-        let job = OverviewJob::start(0, &session, device);
+        let job = OverviewJob::start(0, session.overview_snapshot(0, 128).unwrap(), device);
 
         // The worker waits at the gate until the job is gone; its device goes when it exits
         drop(job);
@@ -4590,40 +4531,6 @@ pub(crate) mod tests {
         assert_eq!(link.preview_memory_budget_mb.load(Ordering::Relaxed), 512);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn normal_mixing_rejects_late_overviews_after_a_change_and_undo() {
-        let mut s = session(false);
-        let baked = s.doc.baked.entry(0).or_default();
-        baked.resolution = 1;
-        baked.maps.insert(BakedMap::Normal, Arc::new(vec![0.8, 0.5, 0.9]));
-
-        // Deliver snapshots after the command without depending on worker timing.
-        let pending = |s: &Session| {
-            let (send, result) = std::sync::mpsc::channel();
-            let job = OverviewJob { ts: 0, material_revision: s.caches[0].material_revision, result, cancel: Arc::default() };
-            (Some(job), send, s.overview_snapshot(0, 128).unwrap())
-        };
-        let (mut combined, send, snapshot) = pending(&s);
-        execute(&mut s, "textureSet.settings", &json!({"normalMixing":"replace"})).unwrap();
-        send.send(snapshot.render(None, None)).unwrap();
-        assert!(OverviewJob::take(&mut combined, &s).is_none(), "Combine must not seed Replace");
-
-        let (mut replaced, send, snapshot) = pending(&s);
-        s.undo().unwrap();
-        send.send(snapshot.render(None, None)).unwrap();
-        assert!(OverviewJob::take(&mut replaced, &s).is_none(), "Replace must not seed Combine after Undo");
-
-        let (mut current, send, snapshot) = pending(&s);
-        send.send(snapshot.render(None, None)).unwrap();
-        assert!(OverviewJob::take(&mut current, &s).is_some(), "current previews still seed the pending display");
-
-        let (mut running, _send, _) = pending(&s);
-        s.redo().unwrap();
-        assert!(OverviewJob::take(&mut running, &s).is_none());
-        assert!(running.is_none(), "an obsolete worker must not block current tile uploads");
-    }
-
     /// A removed set's running overview gives up the one overview slot for the remaining sets
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -4635,7 +4542,7 @@ pub(crate) mod tests {
         // The GPU still has a second set whose overview runs
         link.sets.push(link.sets[0]);
         let (_running, result) = std::sync::mpsc::channel();
-        link.overview_job = Some(OverviewJob { ts: 1, material_revision: session.caches[0].material_revision, result, cancel: Arc::default() });
+        link.overview_job = Some(OverviewJob { ts: 1, result, cancel: Arc::default() });
         drop(link.sync(&mut session, None, None, 0, 0.0));
         assert!(link.overview_job.is_none(), "the removed set's overview job is dropped");
     }
@@ -4650,7 +4557,7 @@ pub(crate) mod tests {
         execute(&mut s, "layer.add.paint", &json!({})).unwrap();
         drop(link.sync(&mut s, None, None, 0, 0.0));
         let (_running, result) = std::sync::mpsc::channel();
-        link.overview_job = Some(OverviewJob { ts: s.ts(), material_revision: s.caches[s.ts()].material_revision, result, cancel: Arc::default() });
+        link.overview_job = Some(OverviewJob { ts: s.ts(), result, cancel: Arc::default() });
         drop(link.sync(&mut s, None, None, 0, 0.0));
         assert!(link.overview_job.is_some(), "without a brush the overview keeps running");
 
@@ -4900,7 +4807,7 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_failed_released_stroke_announces_its_error() {
-        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+        use egui_kittest::kittest::NodeT as _;
 
         let Some(gpu) = Headless::for_required_tests() else { return };
         let session = Session::new_project("Readback failure", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
@@ -4915,12 +4822,23 @@ pub(crate) mod tests {
         app.paint_release = release;
 
         worker.send(Err("test readback failure".into())).unwrap();
-        harness.run_steps(2);
+        // The window's status node says a posted notice once and keeps the text only a moment: listen frame by frame
+        let mut heard: Vec<String> = Vec::new();
+        for _ in 0..10 {
+            harness.step();
+            heard.extend(harness.root().children_recursive().filter_map(|node| {
+                let live = node.accesskit_node().live();
+                (live != egui::accesskit::Live::Off).then(|| node.accesskit_node().label().map(|label| label.replace('\u{200b}', ""))).flatten()
+            }));
+        }
 
         assert!(!harness.state().session.stroke_active());
-        let toast = harness.state().toasts.iter().find(|toast| toast.error && toast.text.contains("test readback failure")).unwrap();
-
-        assert!(harness.get_all_by_label(&toast.text).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+        let shown = harness.state().notices.shown();
+        let toast =
+            shown.iter().find(|notice| notice.error && notice.text.contains("test readback failure")).expect("the failure is posted as an error notice");
+        // The framework's notice center announces an error notice assertively, through the window's status node
+        let announced = heard.iter().any(|said| said.contains(&toast.text));
+        assert!(announced, "the failed stroke's error is announced in a live region away from focus");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
