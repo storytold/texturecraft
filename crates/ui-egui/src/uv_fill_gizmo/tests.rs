@@ -193,7 +193,8 @@ fn boundary_drag_uses_the_frame_tile_for_both_endpoints() {
     let start = view.screen(start_uv, frame_anchor);
     let end = view.screen(end_uv, frame_anchor);
 
-    let delta = view.rendered_mesh_uv(end).unwrap().0 - view.rendered_mesh_uv(start).unwrap().0;
+    let frame_tile = frame_anchor.floor();
+    let delta = view.mesh_uv_on_tile(end, frame_tile) - view.mesh_uv_on_tile(start, frame_tile);
     near(delta, end_uv - start_uv);
 }
 
@@ -237,7 +238,7 @@ fn initial_move_hit_uses_the_tile_under_the_pointer_not_the_projection_anchor() 
     let set = &mut harness.state_mut().session.doc.project.texture_sets[0];
     set.uv_tiles = vec![1001, 1002];
     set.tile_resolutions.insert(1002, 128);
-    harness.state_mut().run("layer.fill.projection", json!({"layer": layer.0, "tiling": [0.5, 1.0], "offset": [-0.25, 0.0]})).unwrap();
+    harness.state_mut().run("layer.fill.projection", json!({"layer": layer.0, "tiling": [0.5, 1.0], "rotation": 0, "offset": [-0.25, 0.0]})).unwrap();
     harness.run_steps(3);
 
     let frame = gizmo(&harness);
