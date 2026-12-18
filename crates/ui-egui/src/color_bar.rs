@@ -109,12 +109,14 @@ pub(crate) fn color_bar(
     let mut fixed_tracks = app.picker_fixed_tracks;
     let models = builtin_models();
     let ctx = ui.ctx().clone();
+    // Labels can repeat in one panel, so salt each bar from its call position as well.
+    let color_bar_id = ui.auto_id_with(("texturecraft.color_bar", label.as_str()));
 
     let body = Stack::new().fill_width().show(ui, |ui, cx| {
         let line = Row::new()
             .fill_width()
             .show(ui, |ui, _| {
-                let mut well = Swatch::new(label.clone(), shown).id_salt(("color_bar", label.as_str())).sizing(Sizing::FillWidth);
+                let mut well = Swatch::new(label.clone(), shown).id_salt(("color_bar", color_bar_id)).sizing(Sizing::FillWidth);
                 if let Some(description) = &description {
                     well = well.tooltip(description.clone());
                 }
