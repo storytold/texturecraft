@@ -349,7 +349,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
 
     let mut failed = Vec::new();
     let files = selected.into_iter().filter_map(|(name, source, stored, decoded)| {
-        match crate::reloaded_file::ReloadedFile::read_changed(CMD, &name, &source, &stored, decoded) {
+        match crate::reloaded_file::ReloadedFile::read_changed(CMD, &name, &source, &stored, decoded, texturecraft_formats::configured_ram_budget()) {
             Ok(file) => file,
             Err(error) => {
                 failed.push(json!({"name": name, "error": error.to_string()}));
@@ -378,7 +378,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // A relinked mesh map file still feeds its mesh map
-    let mut file = crate::reloaded_file::ReloadedFile::read(CMD, name.clone(), path)?;
+    let mut file = crate::reloaded_file::ReloadedFile::read(CMD, name.clone(), path, texturecraft_formats::configured_ram_budget())?;
     file.source.mesh_map = s.doc.project.resource_sources.get(&name).and_then(|source| source.mesh_map);
     let path = file.source.path.clone();
     s.install_reloaded("Relink resource", std::iter::once(file))?;
