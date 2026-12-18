@@ -82,12 +82,6 @@ pub(crate) struct BrushStrokePreview {
 }
 
 impl BrushStrokePreview {
-    /// Paint the brush's stroke across `rect`, each pixel column coloured by `tint` of its position 0..1; it renders again only on a new brush, alpha image, colour or size
-    #[cfg(test)]
-    pub(crate) fn paint(ctx: &Context, painter: &Painter, rect: Rect, brush: &BrushSettings, image: Option<&Arc<ImageRes>>, tint: impl Fn(f32) -> [u8; 3]) {
-        Self::paint_stroke(ctx, painter, rect, (brush, image), tint, None);
-    }
-
     /// Draw the example gesture or the temporary test stroke owned by this preview.
     pub(crate) fn paint_stroke(
         ctx: &Context,
@@ -103,19 +97,6 @@ impl BrushStrokePreview {
             _ => stroke_image(brush, image, size, scale, tints),
         };
         Self::paint_cached(ctx, painter, rect, ("brush_stroke_preview", identity), (brush, image), tint, render);
-    }
-
-    /// Paint `render`'s picture of the brush across `rect`, kept under `key` until the brush, alpha image, colour or size change
-    pub(crate) fn paint_picture(
-        ctx: &Context,
-        painter: &Painter,
-        rect: Rect,
-        key: &'static str,
-        (brush, image): (&BrushSettings, Option<&Arc<ImageRes>>),
-        tint: impl Fn(f32) -> [u8; 3],
-        render: impl FnOnce(&BrushSettings, Option<&ImageRes>, [usize; 2], f32, &[[u8; 3]]) -> ColorImage,
-    ) {
-        Self::paint_cached(ctx, painter, rect, (key, None), (brush, image), tint, render);
     }
 
     fn paint_cached(
