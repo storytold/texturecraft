@@ -325,7 +325,7 @@ fn a_library_location_is_added_removed_and_kept() {
     assert!(h.query_by_label("my_assets").is_some(), "the new location is listed");
     click(&mut h, "OK");
     let added = LibraryLocation { name: "my_assets".into(), path: folder.display().to_string() };
-    assert_eq!(h.state().ui.prefs.libraries, vec![added]);
+    assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()]);
 
     let mut storage = MemoryStorage::default();
     eframe::App::save(h.state_mut(), &mut storage);
