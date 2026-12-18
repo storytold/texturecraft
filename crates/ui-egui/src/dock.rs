@@ -4,8 +4,8 @@
 use serde_json::Value;
 use texturecraft_engine::core::{Channel, EffectKind, LayerId};
 
-use crate::i18n::{tr, trf};
 use crate::TextureCraftApp;
+use crate::i18n::{tr, trf};
 
 /// Writes the material's package to a temporary file and opens it in MaterialCraft
 #[cfg(not(target_arch = "wasm32"))]
@@ -99,9 +99,5 @@ pub(crate) fn mask_anchor_enabled(app: &TextureCraftApp, anchor: LayerId) -> Opt
 pub(crate) fn anchor_label(app: &TextureCraftApp, anchor: LayerId, channel: Channel) -> String {
     let name = app.session.doc.project.effect(anchor).map(|(_, e)| e.name.clone()).unwrap_or_else(|| tr("missing").into());
     let label = trf("Anchor: {name} ({channel})", &[("name", &name), ("channel", &tr(channel.label()))]);
-    if mask_anchor_enabled(app, anchor) == Some(false) {
-        format!("{label} ({})", tr("Off"))
-    } else {
-        label
-    }
+    if mask_anchor_enabled(app, anchor) == Some(false) { format!("{label} ({})", tr("Off")) } else { label }
 }
