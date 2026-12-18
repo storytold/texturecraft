@@ -1534,9 +1534,9 @@ impl Session {
         // Layers picked together belong to the stack they were picked in
         self.multi.clear();
 
-        // An undone add or duplicate takes the selected effect away
+        // History can remove an effect or move it away from the selected occurrence.
         if let StackTarget::Effect(effect_id) = self.target
-            && self.doc.project.effect(effect_id).is_none()
+            && !self.selected_layer().is_some_and(|layer| crate::layer_cmds::selectable_effect(&self.doc.project, layer, effect_id))
         {
             let previous_project = &other.project;
             let content = previous_project
