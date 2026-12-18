@@ -289,10 +289,13 @@ mod tests {
         let Projection::Planar { projector, .. } = projection(&harness, layer) else { panic!("a planar projection") };
         assert!(projector.scale[0].is_sign_positive(), "Mirror X toggles the selected signed axis");
 
+        let mut expected = projector;
+        expected.rotation = Projector::default().rotation;
+        expected.scale = Projector::default().scale;
         click_label(&mut harness, "Reset placement");
         let Projection::Planar { offset, projector, .. } = projection(&harness, layer) else { panic!("a planar projection") };
         assert_eq!(offset, [0.0; 3]);
-        assert_eq!(projector, Projector::default());
+        assert_eq!(projector, expected, "reset preserves projection sampling and depth settings");
     }
 
     #[test]
