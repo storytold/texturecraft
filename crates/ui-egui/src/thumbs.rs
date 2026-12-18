@@ -588,7 +588,7 @@ pub(crate) struct Thumbs {
     /// Versions and makes every picture of the three stores
     pub(crate) source: Arc<AppThumbs>,
     /// Custom preview paths still referenced by shelf settings. Cloned handles share this snapshot.
-    custom_previews: Arc<Mutex<Option<HashSet<PathBuf>>>>,
+    custom_previews: Arc<Mutex<Option<Vec<PathBuf>>>>,
     /// The browser runs jobs on the UI thread, so the pictures made on the orb or the device sit in a store of their
     /// own that is held while the user works; the cheap swatches and brush pictures in `pictures` never wait.
     #[cfg(target_arch = "wasm32")]
@@ -700,17 +700,17 @@ impl Thumbs {
 
         // Custom previews share one texture per file path. Keep that picture while any asset still references it,
         // then release it when the last shelf assignment disappears.
-        let active: HashSet<PathBuf> = custom_previews.iter().map(|preview| preview.file.clone()).collect();
         let changed = {
             let mut previous = self.custom_previews.lock().unwrap_or_else(PoisonError::into_inner);
-            if previous.as_ref() == Some(&active) {
+            if previous.as_ref().is_some_and(|paths| paths.iter().eq(custom_previews.iter().map(|preview| &preview.file))) {
                 false
             } else {
-                *previous = Some(active.clone());
+                *previous = Some(custom_previews.iter().map(|preview| preview.file.clone()).collect());
                 true
             }
         };
         if changed {
+            let active: HashSet<PathBuf> = custom_previews.iter().map(|preview| preview.file.clone()).collect();
             self.pictures.retain(&self.ctx, |key| match &key.picture {
                 AppPicture::Custom(file) => active.contains(file),
                 _ => true,
