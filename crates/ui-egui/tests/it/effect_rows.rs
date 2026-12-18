@@ -341,7 +341,7 @@ fn effect_row_add_above_menu_opens_and_restores_keyboard_focus() {
     assert!(harness.get_by_label("Add above").is_focused(), "the arrow keys reach Add above");
     harness.key_press(egui::Key::ArrowRight);
     harness.run_steps(3);
-    assert!(harness.query_by_label("Add filter").is_some(), "the Add above submenu opens from the keyboard");
+    harness.get_by_label_contains("Add filter");
 
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
