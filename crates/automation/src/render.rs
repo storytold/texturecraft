@@ -462,9 +462,11 @@ mod tests {
             cpu.pass(&scene, &camera, settings);
         }
         let cpu_pixels = cpu.try_rgba8(&display).map_err(|error| error.to_string())?;
+        let gpu_pixels = gpu_pixels.as_chunks::<4>().0;
+        let cpu_pixels = cpu_pixels.as_chunks::<4>().0;
         let pixel_delta = gpu_pixels
-            .chunks_exact(4)
-            .zip(cpu_pixels.chunks_exact(4))
+            .iter()
+            .zip(cpu_pixels)
             .map(|(gpu, cpu)| (0..3).map(|channel| gpu[channel].abs_diff(cpu[channel]) as u16).max().unwrap_or(0))
             .max()
             .unwrap_or(0);
