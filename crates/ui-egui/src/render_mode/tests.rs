@@ -1059,6 +1059,8 @@ fn queue_gpu_save(app: &mut crate::TextureCraftApp, context: &egui::Context) -> 
 
 #[cfg(not(target_arch = "wasm32"))]
 fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
+    // The direct viewport harness must supply the same frame commands as the app hook.
+    app.before_input(context);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
     context
         .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui, true))
