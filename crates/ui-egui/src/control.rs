@@ -892,7 +892,34 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             let mut current_state = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
             if let Some(object) = current_state.as_object_mut() {
                 for (key, value) in patch {
+                    if key == "detached_canvases"
+                        && let Some(fields) = value.as_object()
+                        && let Some(current) = object.get_mut(key).and_then(Value::as_object_mut)
+                    {
+                        for (field, value) in fields {
+                            current.insert(field.clone(), value.clone());
+                        }
+                        continue;
+                    }
                     object.insert(key.clone(), value.clone());
+                }
+            }
+
+            // An invalid explicit bounds value must not erase the last usable placement. Keep
+            // partial `detached_canvases` patches scoped to the named canvas and retain the
+            // previous valid geometry when a caller supplies unusable dimensions.
+            if let Some(bounds_patch) = patch.get("detached_canvases").and_then(Value::as_object)
+                && let Some(bounds_state) = current_state.get_mut("detached_canvases").and_then(Value::as_object_mut)
+            {
+                for (field, canvas) in [("three_d_bounds", crate::detached_canvases::Canvas::ThreeD), ("two_d_bounds", crate::detached_canvases::Canvas::TwoD)] {
+                    let Some(requested) = bounds_patch.get(field) else { continue };
+                    let Ok(requested) = serde_json::from_value::<crate::detached_canvases::CanvasBounds>(requested.clone()) else { continue };
+                    if requested.valid() {
+                        continue;
+                    }
+
+                    let previous = app.ui.detached_canvases.bounds(canvas).map_or(Value::Null, |bounds| json!(bounds));
+                    bounds_state.insert(field.to_owned(), previous);
                 }
             }
 
@@ -1076,8 +1103,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = app();
         let canvas = crate::detached_canvases::Canvas::TwoD;
+        let other_canvas = crate::detached_canvases::Canvas::ThreeD;
         app.ui.detached_canvases.set_detached(canvas, true);
         app.ui.detached_canvases.remember_bounds(canvas, crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] });
+        let other_bounds = crate::detached_canvases::CanvasBounds { position: Some([50.0, 60.0]), size: [800.0, 600.0] };
+        app.ui.detached_canvases.remember_bounds(other_canvas, other_bounds);
 
         let set = handle(
             &mut app,
@@ -1098,6 +1128,32 @@ mod tests {
             Some(crate::detached_canvases::CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] }),
             "a patch to serialized bounds is still applied",
         );
+        assert_eq!(app.ui.detached_canvases.bounds(other_canvas), Some(other_bounds), "the other canvas keeps its saved placement");
+    }
+
+    #[test]
+    fn ui_set_keeps_previous_bounds_when_an_explicit_canvas_size_is_invalid() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        let other_canvas = crate::detached_canvases::Canvas::ThreeD;
+        let previous = crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let other_bounds = crate::detached_canvases::CanvasBounds { position: Some([50.0, 60.0]), size: [800.0, 600.0] };
+        app.ui.detached_canvases.set_detached(canvas, true);
+        app.ui.detached_canvases.remember_bounds(canvas, previous);
+        app.ui.detached_canvases.remember_bounds(other_canvas, other_bounds);
+        app.ui.detached_canvases.update_child_stroke(false, true);
+
+        let set =
+            handle(&mut app, &ctx, "ui.set", &json!({"hide_ui": true, "detached_canvases": {"two_d_bounds": {"position": [30.0, 40.0], "size": [0.0, -1.0]}}}));
+
+        assert_eq!(set["ok"], true, "an invalid placement does not prevent unrelated UI updates: {set}");
+        assert!(app.ui.hide_ui, "the unrelated field in the patch is applied");
+        assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(previous), "the last valid placement remains available");
+        assert_eq!(app.ui.detached_canvases.bounds(other_canvas), Some(other_bounds), "the other canvas is unchanged");
+        assert_eq!(app.ui.detached_canvases.window_bounds(), Some(previous), "the active native window keeps its live geometry");
+        assert_eq!(app.ui.detached_canvases.owner(), Some(canvas), "the patch keeps the active canvas owner");
+        assert!(app.ui.detached_canvases.child_stroke(), "the patch keeps the active canvas stroke");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
