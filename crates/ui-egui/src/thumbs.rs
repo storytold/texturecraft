@@ -795,7 +795,7 @@ mod tests {
         let hovered = tile.hovered();
 
         assert_eq!(hovered.id.as_ref(), "hover:asset:checker");
-        assert_ne!(tile, hovered, "the hover request cannot replace the tile's cached picture");
+        assert!(tile != hovered, "the hover request cannot replace the tile's cached picture");
         assert_eq!(hovered.priority.0, tile.priority.0 + HOVER_PRIORITY_BOOST);
     }
 

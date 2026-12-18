@@ -55,7 +55,7 @@ use crate::resource_panel::output_size_label;
 use crate::resource_picker;
 use crate::resource_picker_item::ResourcePickerItem;
 use crate::seed_field::seed_field;
-use crate::shelf::{Asset, ShelfDrag};
+use crate::shelf::Asset;
 use crate::shelf_drop::{AssetZone, slot_takes};
 use crate::source_choice::SourceChoice;
 use crate::source_slot::SourceSlot;

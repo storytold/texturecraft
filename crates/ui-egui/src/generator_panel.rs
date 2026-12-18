@@ -15,7 +15,7 @@ use texturecraft_engine::core::{
 };
 
 use crate::TextureCraftApp;
-use crate::fill_material_panel::{band_size, texture_set_size};
+use crate::fill_material_panel::texture_set_size;
 use crate::generator_input_card::input_card;
 use crate::generator_input_slot::GeneratorInputSlot;
 use crate::generator_params::{defaults_of, differs_from_defaults};
@@ -77,7 +77,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
     }
 
     let texture_set = texture_set_size(app, FALLBACK_TEXTURE_SET_SIZE);
-    if let Some(picked) = crate::resolution_band::resolution_band(ui, band_size(generator.resolution, texture_set), texture_set) {
+    if let Some(picked) = crate::resolution_band::resolution_band(ui, generator.resolution.size(texture_set), texture_set) {
         let size = match picked {
             CookResolution::Relative(factor) => json!({"resolution": format!("{:?}", ResolutionMode::Auto), "resolutionFactor": factor}),
             CookResolution::Fixed(size) => json!({"resolution": format!("{:?}", ResolutionMode::Custom), "customResolution": size, "resolutionFactor": 0}),
