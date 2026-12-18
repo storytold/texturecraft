@@ -483,7 +483,7 @@ pub struct DisplaySettings {
     /// Parallax depth, scaled by 1/16 in UV space. None follows the set's height strength.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallax_strength: Option<f32>,
-    /// Number of parallax ray-march steps. None uses 16; both fields absent retain legacy tracing.
+    /// Number of parallax ray-march steps. None uses 16.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallax_samples: Option<u32>,
     /// Displacement: the viewport moves the surface by the height channel (a finer copy of the

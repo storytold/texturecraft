@@ -85,6 +85,8 @@ mod tests {
     fn the_json_names_the_shader_its_settings_and_its_texture_sets() {
         let mut session = crate::sample_session(128, 32).unwrap();
         session.doc.project.display.ior = 1.33;
+        session.doc.project.display.parallax_strength = Some(2.5);
+        session.doc.project.display.parallax_samples = Some(32);
 
         let value = shader_parameters(&session.doc.project, &[1]);
 
@@ -92,6 +94,8 @@ mod tests {
 
         assert_eq!(shader["model"], "metallicRoughness");
         assert!((shader["parameters"]["ior"].as_f64().unwrap() - 1.33).abs() < 1e-6);
+        assert_eq!(shader["parameters"]["parallaxStrength"], json!(2.5));
+        assert_eq!(shader["parameters"]["parallaxSamples"], json!(32));
         assert_eq!(shader["textureSets"], json!([session.doc.project.texture_sets[1].name]));
         assert!(shader_parameters_file("Material Ball").ends_with("_shaders.json"));
     }

@@ -380,10 +380,6 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let shader_before = shader_fields(settings);
 
     let parallax_before = (settings.parallax_strength, settings.parallax_samples);
-    // An explicit enable selects the shared tracer as well as the viewport.
-    if boolp(p, "parallax") == Some(true) && settings.parallax_samples.is_none() {
-        settings.parallax_samples = Some(16);
-    }
     if let Some(value) = parallax_strength {
         settings.parallax_strength = value;
     }

@@ -81,8 +81,7 @@ pub struct TraceScene {
     pub(crate) light: Option<Arc<EnvSampler>>,
     /// Specular/glossiness shading (Specular color is F0, base color is diffuse).
     pub spec_gloss: bool,
-    /// Explicit parallax settings opt into view-dependent material sampling in the tracer.
-    /// Old projects used viewport-only parallax and retain that behavior until edited.
+    /// View-dependent material sampling, with optional depth override and sample count.
     pub parallax: Option<(Option<f32>, u32)>,
     /// Ray offset off surfaces, scaled to the mesh.
     pub(crate) eps: f32,
@@ -168,8 +167,7 @@ impl TraceScene {
         let mut scene = TraceScene::new(mesh, bvh, sets, env, display.env_rotation.to_radians());
         scene.env_camera = display.env_alignment == EnvAlignment::Camera;
         scene.spec_gloss = display.spec_gloss;
-        scene.parallax = (display.parallax && (display.parallax_strength.is_some() || display.parallax_samples.is_some()))
-            .then_some((display.parallax_strength, display.parallax_samples.unwrap_or(16).clamp(1, 64)));
+        scene.parallax = display.parallax.then_some((display.parallax_strength, display.parallax_samples.unwrap_or(16).clamp(1, 64)));
         scene.set_scatter(display.scatter_color, display.scatter_radius);
         scene.ior = display.ior;
         scene.dielectric_f0_scale = display.dielectric_f0_scale();
