@@ -913,6 +913,9 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                         }
                     }
                     ui.bake_preset_name = std::mem::take(&mut app.ui.bake_preset_name);
+                    // Detached window ownership and its live geometry are runtime-only fields.
+                    // Keep them while applying serialized settings such as saved canvas bounds.
+                    ui.detached_canvases.restore_runtime_from(&app.ui.detached_canvases);
                     keep_unnamed_session_fields(&mut ui, &mut app.ui, patch);
 
                     // Live changes take precedence only for the fields they affect
@@ -1052,6 +1055,35 @@ mod tests {
         assert_eq!(set["ok"], true, "{set}");
         assert_eq!(app.ui.swap_views, swap);
         assert_eq!(app.ui.log_selection, selection, "an unrelated patch reset the Log selection");
+    }
+
+    #[test]
+    fn ui_set_preserves_live_detached_canvas_and_applies_saved_bounds() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        app.ui.detached_canvases.set_detached(canvas, true);
+        app.ui.detached_canvases.remember_bounds(canvas, crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] });
+
+        let set = handle(
+            &mut app,
+            &ctx,
+            "ui.set",
+            &json!({
+                "hide_ui": true,
+                "detached_canvases": {
+                    "two_d_bounds": {"position": [30.0, 40.0], "size": [640.0, 480.0]}
+                }
+            }),
+        );
+
+        assert_eq!(set["ok"], true, "{set}");
+        assert!(app.ui.detached_canvases.detached(canvas), "an unrelated settings patch retains the live detached owner");
+        assert_eq!(
+            app.ui.detached_canvases.bounds(canvas),
+            Some(crate::detached_canvases::CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] }),
+            "a patch to serialized bounds is still applied",
+        );
     }
 
     /// With `--read-root`/`--write-root`, the person's `--control` channel refuses commands that
