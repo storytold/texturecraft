@@ -81,6 +81,7 @@ struct PostRaw {
     back_top: [f32; 4],
     back_bottom: [f32; 4],
     effects: [f32; 4],
+    optics: [f32; 4],
     bloom_from: [u32; 4],
     bloom_to: [u32; 4],
 }
@@ -791,6 +792,7 @@ impl GpuTracer {
             back_top: [top[0], top[1], top[2], BLOOM_THRESHOLD],
             back_bottom: [bottom[0], bottom[1], bottom[2], 0.0],
             effects: [effects.bloom * BLOOM_GAIN, effects.vignette, effects.sharpen, effects.grain],
+            optics: [effects.fringe, effects.lens_flare, 0.0, 0.0],
             bloom_from: levels.map_or([0; 4], |levels| levels[0]),
             bloom_to: [0; 4],
         };

@@ -91,6 +91,10 @@ pub(crate) fn assert_each_effect(mut output: impl FnMut(TraceEffects) -> Vec<u8>
     assert!((0..width).any(|x| pixel(&grain, x, 2) > pixel(&plain, x, 2)), "grain lightens some midtone pixels");
     assert!((0..width).any(|x| pixel(&grain, x, 2) < pixel(&plain, x, 2)), "grain darkens other midtone pixels");
     assert_eq!(output(grain_effect), grain, "film grain is stable on the same frame");
+    let fringe = output(TraceEffects { fringe: 1.0, ..disabled });
+    assert_ne!(fringe, plain, "radial color separation changes edges");
+    let flare = output(TraceEffects { lens_flare: 1.0, ..disabled });
+    assert_ne!(flare, plain, "bright regions produce a reflected flare");
     assert_eq!(output(disabled), plain, "disabling effects restores the original output");
 }
 

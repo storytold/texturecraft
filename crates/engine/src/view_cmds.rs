@@ -339,6 +339,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         ("vignette", &mut settings.vignette, 0.0, 1.0),
         ("sharpen", &mut settings.sharpen, 0.0, 1.0),
         ("grain", &mut settings.grain, 0.0, 1.0),
+        ("fringe", &mut settings.fringe, 0.0, 1.0),
+        ("lensFlare", &mut settings.lens_flare, 0.0, 1.0),
         ("scatterRadius", &mut settings.scatter_radius, 0.0, 1.0),
         ("ior", &mut settings.ior, MIN_INDEX_OF_REFRACTION, MAX_INDEX_OF_REFRACTION),
         ("shadowOpacity", &mut settings.shadow_opacity, 0.0, 1.0),
