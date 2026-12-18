@@ -277,8 +277,9 @@ fn picker_host_controls(
     events: &mut Vec<EditEvent<PickedColor>>,
     row_values: &mut Option<ModelValues>,
 ) {
-    // Labels and controls inside a picker use generated IDs; scope them to the owning bar so multiple color pickers do not collide.
-    ui.push_id(owner, |ui| {
+    // Keep generated controls scoped to both the owning bar and this invocation.
+    let controls_id = ui.next_auto_id();
+    ui.push_id((owner, controls_id), |ui| {
         picker_host_controls_scoped(ui, owner, shown, space, models, selected_model, mode, display_units, fixed_tracks, ctx, events, row_values);
     });
 }
