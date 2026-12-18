@@ -2,7 +2,7 @@
 //! document, and the row and thumbnail menus act on the layer they were opened on.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable, by};
+use egui_kittest::kittest::{Queryable, by};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, EffectKind, LayerId, LayerKind, Source};
 use texturecraft_engine::{StackTarget, execute};
@@ -1031,12 +1031,7 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
         let row = super::layer_row(h, row).rect();
         right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
-        // This fixture has no instances, so Flatten all instances is absent from the accessibility tree.
-        let row_action = h.get_by_role_and_label(egui::Role::MenuItem, "Flatten layer");
-        let row_menu = std::iter::successors(row_action.parent(), NodeT::parent)
-            .find(|node| node.accesskit_node().role() == egui::Role::Menu)
-            .expect("layer row context menu");
-        row_menu.get_by_role_and_label(egui::Role::MenuItem, "Geometry mask").click();
+        h.get_by_role_and_label(egui::Role::MenuItem, "Geometry mask").click();
         h.run_steps(3);
     };
     let selected = h.state().session.selected_layer();
