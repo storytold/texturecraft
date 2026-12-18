@@ -12,7 +12,7 @@ $hashMarker = "`$trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de
 $downloadMarker = 'Invoke-WebRequest -Uri $packageUri -OutFile $pkg'
 $verifyMarker = 'Get-FileHash -LiteralPath $pkg -Algorithm SHA256'
 $extractMarker = 'Expand-Archive -Path $pkg'
-Assert-Policy ($signSource.Contains($versionMarker) -and $signSource.Contains($hashMarker)) 'Trusted Signing client must use its pinned version and SHA-512'
+Assert-Policy ($signSource.Contains($versionMarker) -and $signSource.Contains($hashMarker)) 'Trusted Signing client must use its pinned version and SHA-256'
 Assert-Policy ($signSource.Contains('api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/')) 'Trusted Signing client must use the NuGet v3 flat container'
 Assert-Policy ($signSource.IndexOf($downloadMarker) -lt $signSource.IndexOf($verifyMarker) -and $signSource.IndexOf($verifyMarker) -lt $signSource.IndexOf($extractMarker)) 'Trusted Signing package must be verified before extraction'
 Write-Output 'PASS: trusted-signing-client-pinned-and-verified-before-extraction'
