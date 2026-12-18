@@ -473,13 +473,13 @@ mod tests {
             let preset = UserBrush { name: name.into(), brush, channels: None, file: None };
             std::fs::write(path, serde_json::to_vec(&preset).unwrap()).unwrap();
         };
-        write(&current.join("Shared.tcbrush"), "Shared", 12.0);
-        write(&legacy.join("Shared.tcbrush"), "Shared", 24.0);
-        write(&legacy.join("Legacy.tcbrush"), "Legacy", 36.0);
+        write(&current.join("Shared.tcbrush"), "Shared", 0.12);
+        write(&legacy.join("Shared.tcbrush"), "Shared", 0.24);
+        write(&legacy.join("Legacy.tcbrush"), "Legacy", 0.36);
 
         let mut session = session();
         let warnings = session.load_brush_presets_from(&[current.clone(), legacy.clone()], current.clone());
-        assert_eq!(session.brush_presets.find("Shared").map(|index| session.brush_presets.list[index].brush.size), Some(12.0));
+        assert_eq!(session.brush_presets.find("Shared").map(|index| session.brush_presets.list[index].brush.size), Some(0.12));
         assert!(session.brush_presets.find("Legacy").is_some());
         assert!(warnings.iter().any(|warning| warning.contains("Shared.tcbrush")));
         assert_eq!(session.brush_presets.file_for("Legacy").as_deref(), Some(legacy.join("Legacy.tcbrush").as_path()));

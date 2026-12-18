@@ -381,18 +381,18 @@ fn write(session: &mut Session, template: &ProjectTemplate, chosen_path: Option<
         return Ok(None);
     };
 
+    if let Some(directory) = directory
+        && path.parent() == Some(directory)
+    {
+        std::fs::create_dir_all(directory).map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
+    }
+
     if chosen_path.is_none() && backing_file.is_none() {
         match std::fs::symlink_metadata(&path) {
             Ok(_) => return Err(format!("{} already exists and is not the backing file for this template", path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("cannot check {}: {error}", path.display())),
         }
-    }
-
-    if let Some(directory) = directory
-        && path.parent() == Some(directory)
-    {
-        std::fs::create_dir_all(directory).map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
     }
 
     let json = serde_json::to_string_pretty(template).map_err(|e| e.to_string())?;
