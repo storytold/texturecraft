@@ -28,8 +28,8 @@ fn documents_dir_from(documents: Option<PathBuf>, home: Option<PathBuf>) -> Path
     documents.or_else(|| home.map(|home| home.join("Documents"))).unwrap_or_else(|| PathBuf::from("Documents"))
 }
 
-/// The previous default data folder, retained for folders that have not yet been created under a
-/// redirected Documents location. An absolute user-selected folder has no legacy fallback.
+/// The previous default data folder, used for children without data under a redirected Documents
+/// location. An absolute user-selected folder has no legacy fallback.
 pub fn legacy_data_dir(data_folder: &str) -> Option<PathBuf> {
     if Path::new(data_folder.trim()).is_absolute() {
         return None;
@@ -41,7 +41,7 @@ pub fn legacy_data_dir(data_folder: &str) -> Option<PathBuf> {
 }
 
 /// The path for a data-folder child, retaining an existing child in the previous default folder
-/// until that child has been created in the current default folder.
+/// until the current child contains data.
 pub fn data_dir_for(data_folder: &str, child: &str) -> PathBuf {
     let current = DesktopPrefs { data_folder: data_folder.to_owned(), ..DesktopPrefs::default() }.data_dir().join(child);
     let Some(legacy) = legacy_data_dir(data_folder).map(|folder| folder.join(child)) else { return current };
@@ -369,7 +369,10 @@ mod tests {
         assert!(current.parent().is_some_and(|parent| !parent.exists()), "the fallback does not copy or move user data");
 
         std::fs::create_dir_all(&current).unwrap();
-        assert_eq!(existing_data_child(current.clone(), legacy.clone()), current, "a child created under the current default takes precedence");
+        assert_eq!(existing_data_child(current.clone(), legacy.clone()), legacy, "an empty current child does not hide legacy data");
+        std::fs::write(current.join("brush"), b"current").unwrap();
+        assert_eq!(existing_data_child(current.clone(), legacy.clone()), current, "a populated current child takes precedence");
+        assert_eq!(std::fs::read(legacy.join("brush")).unwrap(), b"legacy", "the legacy data remains untouched");
     }
 
     #[test]
