@@ -184,15 +184,33 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
     let mut materials: Vec<_> = MATERIALS.iter().filter(|material| !material.smart).collect();
     materials.sort_by_key(|material| material.label.to_lowercase());
     let (first, second) = (materials[0].label, materials[1].label);
-    let mut harness = shelf(MATERIALS_TYPE);
     let directory = super::temp_dir::TempDir::new("shared-shelf-preview");
     let shared = directory.join("shared.png");
     let replacement = directory.join("replacement.png");
     let last = directory.join("last.png");
-    for path in [&shared, &replacement, &last] {
+    let background = directory.join("background.png");
+    for path in [&shared, &replacement, &last, &background] {
         image::RgbaImage::from_pixel(164, 164, image::Rgba([40, 160, 90, 255])).save(path).unwrap();
     }
-    let mut answers = vec![shared.clone(), shared, replacement, last].into_iter();
+
+    // Keep unrelated material thumbnails stable and shared, so the counts below describe only the preview files
+    // added and released by this test.
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.shelf_tab = MATERIALS_TYPE;
+    harness.state_mut().ui.shelf_custom_previews = MATERIALS
+        .iter()
+        .filter(|material| material.label != first && material.label != second)
+        .map(|material| texturecraft_ui_egui::shelf_custom_preview::ShelfCustomPreview {
+            kind: "material".into(),
+            id: material.id.into(),
+            file: background.clone(),
+        })
+        .collect();
+    harness.run_steps(12);
 
     let allocated = |harness: &Harness<'_, TextureCraftApp>| {
         harness
@@ -203,6 +221,9 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
             .filter(|(_, texture)| texture.name.starts_with("thumbs:pictures/"))
             .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel))
     };
+
+    let baseline = allocated(&harness);
+    let mut answers = vec![shared.clone(), shared, replacement, last].into_iter();
 
     pick_from_menu(&mut harness, first, "Set custom preview...");
     let path = answers.next().unwrap();
@@ -227,12 +248,13 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
     println!(
         "Custom preview (textures, bytes): shared {shared:?}, replaced {separate:?}, removed {remaining:?}, replaced last {replaced_last:?}, cleared {cleared:?}"
     );
-    assert_eq!(shared.0, 1);
-    assert!(shared.1 > 0);
-    assert_eq!(separate, (2, 2 * shared.1));
-    assert_eq!(remaining, shared);
-    assert_eq!(replaced_last, shared);
-    assert_eq!(cleared, (0, 0));
+    let shared_size = shared.1 - baseline.1;
+    assert_eq!(shared.0 - baseline.0, 1, "two tiles sharing a custom preview allocate one texture");
+    assert!(shared_size > 0);
+    assert_eq!((separate.0 - baseline.0, separate.1 - baseline.1), (2, 2 * shared_size));
+    assert_eq!((remaining.0 - baseline.0, remaining.1 - baseline.1), (1, shared_size));
+    assert_eq!((replaced_last.0 - baseline.0, replaced_last.1 - baseline.1), (1, shared_size));
+    assert_eq!(cleared, baseline, "the custom textures are released after their last shelf reference is removed");
 }
 
 #[test]

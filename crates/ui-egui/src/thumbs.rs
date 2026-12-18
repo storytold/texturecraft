@@ -3,7 +3,7 @@
 //! the tiled `stencil` overlay and the pixel-exact `id_maps`.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -587,6 +587,8 @@ pub(crate) struct Thumbs {
     pub(crate) id_maps: Thumbnails<AppThumbKey>,
     /// Versions and makes every picture of the three stores
     pub(crate) source: Arc<AppThumbs>,
+    /// Custom preview paths still referenced by shelf settings. Cloned handles share this snapshot.
+    custom_previews: Arc<Mutex<Option<HashSet<PathBuf>>>>,
     /// The browser runs jobs on the UI thread, so the pictures made on the orb or the device sit in a store of their
     /// own that is held while the user works; the cheap swatches and brush pictures in `pictures` never wait.
     #[cfg(target_arch = "wasm32")]
@@ -615,6 +617,7 @@ impl Thumbs {
                 on_lanes(ThumbnailOptions::new().max_side(orb_side).renders_per_pass(RENDERS_PER_PASS), 1),
             ),
             source: Arc::new(AppThumbs::new(activity)),
+            custom_previews: Arc::new(Mutex::new(None)),
             ctx: ctx.clone(),
         }
     }
@@ -682,17 +685,36 @@ impl Thumbs {
 
     /// Follows `session`, once per frame: the pictures start nothing while the user works, and when the project
     /// changed, pictures of removed or replaced resources, bakes, stencils and generators go.
-    pub(crate) fn sync(&self, session: &Session) {
+    pub(crate) fn sync(&self, session: &Session, custom_previews: &[crate::shelf_custom_preview::ShelfCustomPreview]) {
         // Native jobs wait for an idle user on their lane (`AppThumbs::later`); the browser runs them on the UI thread,
         // so its worker store is held instead
         let held = self.source.held.load(Ordering::Acquire);
         self.pictures.hold(held);
         #[cfg(target_arch = "wasm32")]
         self.workers.hold(held || self.source.activity.is_active());
-        let Some(project_changed) = self.source.observe(session) else { return };
+        if let Some(project_changed) = self.source.observe(session) {
+            for store in self.stores() {
+                store.retain(&self.ctx, |key| key.lives_in(session, project_changed));
+            }
+        }
 
-        for store in self.stores() {
-            store.retain(&self.ctx, |key| key.lives_in(session, project_changed));
+        // Custom previews share one texture per file path. Keep that picture while any asset still references it,
+        // then release it when the last shelf assignment disappears.
+        let active: HashSet<PathBuf> = custom_previews.iter().map(|preview| preview.file.clone()).collect();
+        let changed = {
+            let mut previous = self.custom_previews.lock().unwrap_or_else(PoisonError::into_inner);
+            if previous.as_ref() == Some(&active) {
+                false
+            } else {
+                *previous = Some(active.clone());
+                true
+            }
+        };
+        if changed {
+            self.pictures.retain(&self.ctx, |key| match &key.picture {
+                AppPicture::Custom(file) => active.contains(file),
+                _ => true,
+            });
         }
     }
 
@@ -981,7 +1003,7 @@ mod tests {
         let mut first = project("First");
         let first_image = image(0.5);
         first.images.insert("plate.png".into(), Arc::clone(&first_image));
-        thumbs.sync(&first);
+        thumbs.sync(&first, &[]);
         let before = revisions(&first);
         let guard = thumbs.source.revision_guard(&AppThumbKey::shelf(ShelfPreview::Image("plate.png".into(), Arc::clone(&first_image))), &request());
         let released = Arc::downgrade(&first_image);
@@ -991,7 +1013,7 @@ mod tests {
         let mut second = project("Second");
         second.revision = revision;
         second.images.insert("plate.png".into(), image(0.5));
-        thumbs.sync(&second);
+        thumbs.sync(&second, &[]);
         let after = revisions(&second);
 
         assert_ne!(after.0, before.0, "the generator of another project at an equal revision is another picture");
