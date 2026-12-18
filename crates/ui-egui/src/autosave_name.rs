@@ -12,7 +12,7 @@ use texturecraft_engine::core::PROJECT_EXT;
 use texturecraft_engine::formats::export::sanitize_library_stem;
 
 use crate::autosave_claim::AutosaveClaim;
-use crate::{TextureCraftApp, user_dir, user_dirs};
+use crate::{TextureCraftApp, user_dirs};
 
 /// Name of the data subfolder holding autosave copies
 pub(super) const AUTOSAVE_DIR: &str = "autosave";
@@ -236,6 +236,7 @@ fn hash(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use crate::user_dir;
     use texturecraft_engine::Session;
     use texturecraft_engine::autosave_cmds::record_origin;
     use texturecraft_engine::geom::primitives;
