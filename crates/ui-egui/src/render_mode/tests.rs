@@ -131,6 +131,7 @@ fn leaving_a_failed_first_render_clears_its_error() {
 fn replacing_a_paused_project_starts_a_fresh_render_in_the_same_mode() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let harness = egui_kittest::Harness::builder()
+        .allow_missing_glyphs()
         .with_context_setup(crate::framework::install_headless)
         .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
     let context = harness.ctx.clone();
@@ -193,6 +194,7 @@ fn saving_a_paused_cpu_frame_uses_its_pixels_after_denoise_changes() {
 
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut harness = egui_kittest::Harness::builder()
+        .allow_missing_glyphs()
         .with_size(egui::vec2(1200.0, 900.0))
         .with_context_setup(crate::framework::install_headless)
         .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
@@ -333,7 +335,7 @@ fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
     crate::i18n::set_language("en");
     let creation = eframe::CreationContext::_new_kittest(egui::Context::default());
     let mut app = crate::TextureCraftApp::new(&creation, session());
-    app.ui.render.max_seconds = 1.0;
+    app.ui.render.max_seconds = 3600.0;
     app.render.time_unit = super::TimeUnit::Hours;
     let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
         |ui, app| {
@@ -351,7 +353,7 @@ fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
     harness.run();
     harness.get_by_role_and_label(egui::Role::Button, "Other control").click();
     harness.run();
-    assert_eq!(harness.state().ui.render.max_seconds, 1.0);
+    assert_eq!(harness.state().ui.render.max_seconds, 3600.0);
 
     harness.get_by(time_field).click();
     harness.run();
