@@ -2497,4 +2497,76 @@ mod tests {
         assert_eq!((s.target, s.tool.tool), (target, tool));
         assert!(!s.painting_paths);
     }
+
+    #[test]
+    fn failed_uv_path_start_propagates_before_a_stale_stroke_can_finish() {
+        let mut session = Session::new_project("UV stroke failure", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        session.tool.enabled.clear();
+        let document = format!("{:?}", session.doc);
+
+        let error = session.stroke_uv_points_scaled(std::iter::once((Vec2::new(0.5, 0.5), DabScales::NEUTRAL))).unwrap_err();
+
+        assert!(error.to_string().contains("no channel enabled to paint"));
+        assert!(session.stroke.is_none());
+        assert_eq!(format!("{:?}", session.doc), document);
+    }
+
+    #[test]
+    fn failed_corner_repaint_restores_custom_handles_and_point_history() {
+        let (mut session, effect) = with_paths(&[0.45]);
+        execute(&mut session, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+        execute(
+            &mut session,
+            "path.pointStyle",
+            &json!({"index": 1, "tangents": {"outgoing": [0.0, 0.1, 0.0], "incoming": [0.0, -0.1, 0.0], "aligned": false}}),
+        )
+        .unwrap();
+        let before_path = session.tool.path.clone();
+        let before_steps = session.path_steps.clone();
+        let before_document = format!("{:?}", session.doc);
+        session.tool.enabled.clear();
+
+        assert!(execute(&mut session, "path.corner", &json!({"index": 1, "corner": true})).is_err());
+
+        assert!(session.tool.path.same_curve(&before_path));
+        assert_eq!(session.tool.path.point_style(1), before_path.point_style(1));
+        assert_eq!(session.path_steps, before_steps);
+        assert_eq!(format!("{:?}", session.doc), before_document);
+    }
+
+    #[test]
+    fn failed_bulk_corner_repaint_restores_the_curve_and_point_history() {
+        let (mut session, effect) = with_paths(&[0.45]);
+        execute(&mut session, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+        let before_path = session.tool.path.clone();
+        let before_steps = session.path_steps.clone();
+        let before_document = format!("{:?}", session.doc);
+        session.tool.enabled.clear();
+
+        assert!(execute(&mut session, "tool.path", &json!({"corners": [false, true]})).is_err());
+
+        assert!(session.tool.path.same_curve(&before_path));
+        assert_eq!(session.path_steps, before_steps);
+        assert_eq!(format!("{:?}", session.doc), before_document);
+    }
+
+    #[test]
+    fn clicking_a_point_checkpoints_only_when_it_clears_group_selection() {
+        let mut session = Session::new_project("Point selection", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        session.tool.tool = Tool::Path;
+        session.tool.path.points = vec![Vec3::ZERO, Vec3::X];
+        session.tool.path.selected = Some(0);
+        session.tool.path.group_selection = BTreeSet::from([0, 1]);
+        let group = session.tool.path.clone();
+
+        session.select_path_point(1);
+
+        assert_eq!(session.path_steps.0.back(), Some(&group));
+        assert_eq!(session.tool.path.group_selection, BTreeSet::new());
+        assert_eq!(session.tool.path.selected, Some(1));
+
+        let checkpoints = session.path_steps.0.len();
+        session.select_path_point(0);
+        assert_eq!(session.path_steps.0.len(), checkpoints, "an ordinary single-point click is transient");
+    }
 }
