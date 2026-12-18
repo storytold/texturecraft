@@ -130,7 +130,7 @@ pub(crate) fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset) {
         Asset::Library(path) => {
             app.run("material.load", json!({"path": path, "top": true}));
         }
-        Asset::Procedural(_) => return,
+        Asset::Procedural(_) => (),
         _ => apply(app, asset),
     }
 }

@@ -129,6 +129,7 @@ impl AppThumbKey {
     }
 
     /// The same shelf picture requested ahead of its tile while its hover tip is shown.
+    #[cfg(test)]
     pub(crate) fn hovered(&self) -> Self {
         AppThumbKey { id: format!("hover:{}", self.id).into(), priority: Priority(self.priority.0 + HOVER_PRIORITY_BOOST), ..self.clone() }
     }
