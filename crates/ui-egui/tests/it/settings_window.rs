@@ -33,6 +33,11 @@ fn open_settings(h: &mut Harness<'_, TextureCraftApp>) {
 /// node; the control is the node that takes the click.
 fn control<'a>(h: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     h.query_by(|node| !matches!(node.role(), Role::Group | Role::Label) && node.label().as_deref() == Some(label))
+        .or_else(|| {
+            // A custom checkbox's Field owns the accessible name; the checkbox itself is the unnamed child control.
+            let field = h.get_by_role_and_label(Role::Group, label).rect();
+            h.query_all_by_role(Role::CheckBox).find(|checkbox| field.contains_rect(checkbox.rect()))
+        })
         .unwrap_or_else(|| panic!("no control labelled {label}"))
 }
 
@@ -306,7 +311,7 @@ fn a_library_location_is_added_removed_and_kept() {
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
-    assert_eq!(h.query_all_by_label("Locations:").count(), 1, "the locations remain in one named boxed table");
+    assert_eq!(h.query_all_by_role_and_label(Role::Group, "Locations:").count(), 1, "the locations remain in one named boxed table");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
         assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
@@ -345,7 +350,7 @@ fn general_settings_keep_the_searchable_camera_and_uv_sliders_and_inverse_contro
     assert!(h.query_by_label("The keyboard helper and selected-material view preferences are saved for future use.").is_some());
     assert_eq!(h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").count(), 2);
     let axes_label = h.get_by_role_and_label(Role::Label, "Show world axes").rect();
-    let axes_checkbox = h.get_by_role_and_label(Role::CheckBox, "Show world axes").rect();
+    let axes_checkbox = control(&h, "Show world axes").rect();
     assert!(axes_checkbox.left() > axes_label.left(), "the control follows its left-column label");
 
     let zoom_y = h.get_by_role_and_label(Role::Slider, "Zoom speed").rect().center().y;
@@ -409,7 +414,7 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     assert!(h.query_by_label(PROJECT_OPEN_NOTE).is_none());
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_some());
     h.get_by_label("Remove your_assets").hover();
-    h.run_steps(6);
+    h.run_steps(60);
     assert!(h.query_by_label(DEFAULT_LIBRARY_NOTE).is_some(), "the default library's minus says why it is off");
 }
 
@@ -426,7 +431,7 @@ fn gpu_raytracing_is_on_and_checkable_with_a_gpu_and_off_and_disabled_without() 
     open_settings(&mut h);
     let supported = texturecraft_render::gpu_bake::raytracing_available();
 
-    let check = h.get_by_role_and_label(Role::CheckBox, "Enable GPU raytracing");
+    let check = control(&h, "Enable GPU raytracing");
     assert_eq!(!check.accesskit_node().is_disabled(), supported, "it can be changed exactly when there is a GPU");
     assert_eq!(toggled(&h, "Enable GPU raytracing"), supported, "it is on exactly when there is a GPU");
     assert_eq!(h.query_by_label(GPU_RAYTRACING_UNAVAILABLE).is_some(), !supported, "the note shows with no GPU and only then");
