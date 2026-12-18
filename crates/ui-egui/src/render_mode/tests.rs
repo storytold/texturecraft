@@ -1518,12 +1518,14 @@ fn a_prepared_but_unpainted_gpu_resolve_is_not_a_displayed_image() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_dropped_noop_prepare_keeps_an_earlier_submitted_timestamp_query() {
-    let Some((mut app, context)) = gpu_app() else { return };
+    let Some((mut app, context)) = gpu_app_with_timestamps(true) else { return };
     let render = app.render_state.clone().unwrap();
-    draw_settled_gpu_frame(&mut app, &context, &render);
-    if !app.render.gpu.as_ref().unwrap().status.lock().unwrap().time.available() {
+    if !super::GpuTime::supported(&render.device, &render.queue) {
+        let info = render.adapter.get_info();
+        eprintln!("skipping: no timestamp queries for {} ({:?})", info.name, info.backend);
         return;
     }
+    draw_settled_gpu_frame(&mut app, &context, &render);
 
     // Finish the settled frame's query before installing a distinct submitted query for the
     // callback that will be blocked below.
@@ -1548,7 +1550,9 @@ fn a_dropped_noop_prepare_keeps_an_earlier_submitted_timestamp_query() {
 
     // The callback sees the already-submitted map as pending and encodes no new trace work.
     // A surface miss now drops only this no-op frame.
-    let (_commands, _encoder) = prepare_gpu_frame(&render, &context, queued);
+    let (commands, encoder) = prepare_gpu_frame(&render, &context, queued);
+    drop(commands);
+    drop(encoder);
     let view = app.render.gpu.as_ref().unwrap();
     let status = view.status.lock().unwrap();
     assert!(!status.frame_prepared, "a no-op callback is not unsubmitted tracer work");
@@ -1558,7 +1562,15 @@ fn a_dropped_noop_prepare_keeps_an_earlier_submitted_timestamp_query() {
     drop(status);
 
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
-    app.render.gpu.as_ref().unwrap().status.lock().unwrap().time.poll(&render.device);
+    {
+        let mut status = app.render.gpu.as_ref().unwrap().status.lock().unwrap();
+        status.time.poll(&render.device);
+        assert!(!status.time.pending(), "the submitted query drains after the dropped no-op encoder");
+    }
+
+    app.ui.render.max_samples = samples + 1;
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.21));
+    assert_eq!(app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples, samples + 1, "sampling resumes after the earlier query drains");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
