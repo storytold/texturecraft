@@ -214,7 +214,7 @@ fn occluded(o: vec3<f32>, d: vec3<f32>) -> bool {
 // retain the path tracer's wrapped sampling.
 fn height_slope_texel(layer: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
     let parallax = P.env.w > 0.0;
-    return texture_texel(layer, 3u, uv, dx, dy, band_height, parallax, !parallax);
+    return texture_texel(layer, 3u, uv, dx, dy, band_height, false, !parallax);
 }
 
 fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
@@ -234,7 +234,7 @@ fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
     return vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
 }
 
-// Keep the viewport's ClampToEdge sampling for parallax lookups and slope neighbors.
+// Keep the viewport's ClampToEdge sampling for parallax lookups and each offset slope tap.
 fn texture_texel(
     layer: u32,
     k: u32,

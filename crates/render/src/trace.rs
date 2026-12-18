@@ -670,10 +670,12 @@ fn material_texel(uv: Vec2, width: u32, height: u32, parallax: bool) -> (u32, u3
     (x, y)
 }
 
-fn height_slope_texel(center: u32, offset: i32, extent: u32, parallax: bool) -> u32 {
-    let extent = extent.max(1) as i32;
-    let index = center as i32 + offset;
-    if parallax { index.clamp(0, extent - 1) as u32 } else { index.rem_euclid(extent) as u32 }
+fn height_slope_texel(uv: Vec2, dx: i32, dy: i32, width: u32, height: u32, parallax: bool) -> (u32, u32) {
+    let width = width.max(1) as i32;
+    let height = height.max(1) as i32;
+    let x = (uv.x * width as f32).floor() as i32 + dx;
+    let y = (uv.y * height as f32).floor() as i32 + dy;
+    if parallax { (x.clamp(0, width - 1) as u32, y.clamp(0, height - 1) as u32) } else { (x.rem_euclid(width) as u32, y.rem_euclid(height) as u32) }
 }
 
 fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, direction: Vec3, distance: f32) -> Option<Surface> {
@@ -738,8 +740,7 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
         }
 
         let [slope_x, slope_y] = set.height_to_normal.slope(|dx, dy| {
-            let x = height_slope_texel(x, dx, width, scene.parallax.is_some());
-            let y = height_slope_texel(y, dy, height, scene.parallax.is_some());
+            let (x, y) = height_slope_texel(uv, dx, dy, width, height, scene.parallax.is_some());
             set.composite.value(Channel::Height, x, y)[0]
         });
         let scale_y = height as f32 * set.height_y_factor;
@@ -1285,10 +1286,12 @@ mod tests {
 
     #[test]
     fn parallax_height_slope_offsets_clamp_while_disabled_offsets_wrap() {
-        assert_eq!(height_slope_texel(0, -1, 4, true), 0);
-        assert_eq!(height_slope_texel(0, -1, 4, false), 3);
-        assert_eq!(height_slope_texel(3, 1, 4, true), 3);
-        assert_eq!(height_slope_texel(3, 1, 4, false), 0);
+        assert_eq!(height_slope_texel(Vec2::new(0.0, 0.5), -1, 0, 4, 2, true), (0, 1));
+        assert_eq!(height_slope_texel(Vec2::new(0.0, 0.5), -1, 0, 4, 2, false), (3, 1));
+        assert_eq!(height_slope_texel(Vec2::new(1.0, 0.5), 1, 0, 4, 2, true), (3, 1));
+        assert_eq!(height_slope_texel(Vec2::new(1.0, 0.5), 1, 0, 4, 2, false), (0, 1));
+        assert_eq!(height_slope_texel(Vec2::new(1.2, 0.5), -1, 0, 4, 2, true), (3, 1));
+        assert_eq!(height_slope_texel(Vec2::new(-0.2, 0.5), 1, 0, 4, 2, true), (0, 1));
     }
 
     fn scene(env: &str) -> TraceScene {
