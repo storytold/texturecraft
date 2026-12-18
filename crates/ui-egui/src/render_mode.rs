@@ -1551,8 +1551,11 @@ fn time_limit_edit(ui: &mut Ui, seconds: f64, mut unit: TimeUnit) -> (Option<f64
     let original_unit = unit;
     let seconds_per_unit = unit.seconds();
     let mut value = seconds / seconds_per_unit;
+    // The container runs this body in an invisible sizing pass before it paints. Keep that raw egui row's widgets in
+    // a separate ID scope so they cannot clash with the visible controls in the same frame.
+    let id = if ui.is_sizing_pass() { "render-time-limit-measure" } else { "render-time-limit" };
     let changed = ui
-        .push_id("render-time-limit", |ui| {
+        .push_id(id, |ui| {
             ui.horizontal_wrapped(|ui| {
                 Text::new(tr("Maximum time")).show(ui);
                 let edit = ui
