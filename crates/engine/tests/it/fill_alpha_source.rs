@@ -38,6 +38,10 @@ fn an_alpha_becomes_the_channels_image_once_and_its_set_is_one_undo_step() {
     assert_eq!(library_alpha_of(&name).map(|alpha| alpha.id.as_str()), Some("scratches"), "the slot can name the alpha it came from");
     assert!(library_alpha_of("scratches.png").is_none(), "an imported image is not a library alpha");
 
+    let history = session.history_labels();
+    set(&mut session, "roughness", "scratches");
+    assert_eq!(session.history_labels(), history, "selecting an alpha whose resource is already present is a no-op");
+
     // One undo takes the source and the resource back together
     execute(&mut session, "edit.undo", &Value::Null).unwrap();
 
@@ -51,6 +55,35 @@ fn an_alpha_becomes_the_channels_image_once_and_its_set_is_one_undo_step() {
 
     assert_eq!(source(&session, layer, Channel::Metallic), Source::image(name.clone()));
     assert_eq!(session.doc.resources.len(), count);
+}
+
+#[test]
+fn restoring_a_missing_alpha_resource_is_an_undoable_fill_change() {
+    let (mut session, layer) = fill();
+    let alpha = alphas::find("scratches").unwrap();
+    let name = resource_name(alpha);
+    let set_alpha = |session: &mut Session| {
+        execute(session, "layer.fill.set", &json!({"layer": layer.0, "channel": "roughness", "alpha": alpha.id})).unwrap();
+    };
+
+    set_alpha(&mut session);
+    let original_source = source(&session, layer, Channel::Roughness);
+    assert!(session.doc.resources.contains_key(&name));
+
+    execute(&mut session, "resource.remove", &json!({"name": name})).unwrap();
+    assert_eq!(source(&session, layer, Channel::Roughness), original_source, "removing the resource leaves the fill source in place");
+    assert!(!session.doc.resources.contains_key(&name));
+
+    let history = session.history_labels().len();
+    set_alpha(&mut session);
+
+    assert_eq!(source(&session, layer, Channel::Roughness), original_source, "the selected source need not change");
+    assert!(session.doc.resources.contains_key(&name), "picking the alpha restores its image resource");
+    assert_eq!(session.history_labels().len(), history + 1, "the restored resource is recorded as one undoable change");
+
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(source(&session, layer, Channel::Roughness), original_source);
+    assert!(!session.doc.resources.contains_key(&name), "undo removes the restored resource");
 }
 
 #[test]
