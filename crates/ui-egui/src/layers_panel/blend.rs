@@ -66,7 +66,7 @@ impl Outcome for GeometryBlendOutput {
 impl Component for GeometryBlendCell {
     const ROLE: Role = Role::GROUP;
     const PARTS: bool = false;
-    const STOPS: bool = false;
+    const STOPS: bool = true;
     type Style = GeometryBlendCellStyle;
     type Output = GeometryBlendOutput;
 
