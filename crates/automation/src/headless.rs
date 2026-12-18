@@ -110,8 +110,7 @@ impl Headless {
     /// templates and export templates come from its data folder, its library locations name saved
     /// smart materials and masks, renders use its background
     pub fn with_prefs(session: Session, fs: Filesystem, prefs: &DesktopPrefs) -> Headless {
-        let data_dir = prefs.data_dir();
-        let mut headless = Self::new_with_brush_dir(session, fs, data_dir.join("brushes"));
+        let mut headless = Self::new_with_brush_dir(session, fs, prefs.data_dir_for("brushes"));
         headless.background = prefs.background;
 
         // Agents reach only their roots, so the user's folders stay with local use
@@ -120,13 +119,13 @@ impl Headless {
 
             let session = &mut headless.session;
             if session.templates.dir.is_none() {
-                let skipped = session.load_templates(data_dir.join("templates"));
+                let skipped = session.load_templates(prefs.data_dir_for("templates"));
                 session
                     .log
                     .warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|warning| format!("Project template skipped: {warning}")));
             }
             if session.export_presets.dir.is_none() {
-                let skipped = session.load_export_presets(data_dir.join("export-presets"));
+                let skipped = session.load_export_presets(prefs.data_dir_for("export-presets"));
                 session
                     .log
                     .warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|warning| format!("Export template skipped: {warning}")));

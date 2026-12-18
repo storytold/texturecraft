@@ -28,6 +28,38 @@ fn documents_dir_from(documents: Option<PathBuf>, home: Option<PathBuf>) -> Path
     documents.or_else(|| home.map(|home| home.join("Documents"))).unwrap_or_else(|| PathBuf::from("Documents"))
 }
 
+/// The previous default data folder, retained for folders that have not yet been created under a
+/// redirected Documents location. An absolute user-selected folder has no legacy fallback.
+pub fn legacy_data_dir(data_folder: &str) -> Option<PathBuf> {
+    if Path::new(data_folder.trim()).is_absolute() {
+        return None;
+    }
+
+    let home = dirs::home_dir()?;
+    let legacy = home.join("Documents").join(APP_NAME);
+    (legacy != documents_dir().join(APP_NAME)).then_some(legacy)
+}
+
+/// The path for a data-folder child, retaining an existing child in the previous default folder
+/// until that child has been created in the current default folder.
+pub fn data_dir_for(data_folder: &str, child: &str) -> PathBuf {
+    let current = DesktopPrefs { data_folder: data_folder.to_owned(), ..DesktopPrefs::default() }.data_dir().join(child);
+    let Some(legacy) = legacy_data_dir(data_folder).map(|folder| folder.join(child)) else { return current };
+
+    existing_data_child(current, legacy)
+}
+
+fn existing_data_child(current: PathBuf, legacy: PathBuf) -> PathBuf {
+    if directory_is_empty(&current) && !directory_is_empty(&legacy) { legacy } else { current }
+}
+
+fn directory_is_empty(path: &Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// The settings that decide what file work, caches, undo and renders may use, with the app's defaults
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -177,7 +209,7 @@ impl DesktopPrefs {
     /// folder, then each absolute location added in Settings › Libraries
     pub fn library_folders(&self) -> Vec<PathBuf> {
         let added = self.libraries.iter().map(|location| PathBuf::from(location.path.trim())).filter(|path| path.is_absolute());
-        std::iter::once(self.data_dir().join(LIBRARY_SUBFOLDER)).chain(added).collect()
+        std::iter::once(self.data_dir_for(LIBRARY_SUBFOLDER)).chain(added).collect()
     }
 
     /// The data folder: the chosen one when it is absolute, else the OS Documents folder's `TextureCraft`
@@ -188,6 +220,12 @@ impl DesktopPrefs {
         }
 
         documents_dir().join(APP_NAME)
+    }
+
+    /// The current or still-existing child folder, preserving data from the previous default
+    /// Documents location without moving it or changing the selected data root.
+    pub fn data_dir_for(&self, child: &str) -> PathBuf {
+        data_dir_for(&self.data_folder, child)
     }
 }
 
@@ -317,5 +355,26 @@ mod tests {
         assert_eq!(documents_dir_from(Some(platform.clone()), Some(PathBuf::from("home"))), platform);
         assert_eq!(documents_dir_from(None, Some(PathBuf::from("home"))), PathBuf::from("home/Documents"));
         assert_eq!(documents_dir_from(None, None), PathBuf::from("Documents"));
+    }
+
+    #[test]
+    fn an_existing_child_in_the_previous_default_remains_selected_without_moving_it() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("redirected").join(APP_NAME).join("brushes");
+        let legacy = root.path().join("home").join("Documents").join(APP_NAME).join("brushes");
+        std::fs::create_dir_all(&legacy).unwrap();
+
+        assert_eq!(existing_data_child(current.clone(), legacy.clone()), legacy);
+        assert!(current.parent().is_some_and(|parent| !parent.exists()), "the fallback does not copy or move user data");
+
+        std::fs::create_dir_all(&current).unwrap();
+        assert_eq!(existing_data_child(current.clone(), legacy.clone()), current, "a child created under the current default takes precedence");
+    }
+
+    #[test]
+    fn an_explicit_data_folder_does_not_gain_a_home_documents_fallback() {
+        let chosen = std::env::temp_dir().join("tc-selected-data");
+
+        assert!(legacy_data_dir(&chosen.display().to_string()).is_none());
     }
 }
