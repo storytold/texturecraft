@@ -205,6 +205,22 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
             app.run("display.set", json!({"scatterColor": edit.color}));
         }
     });
+    let defaults = DisplaySettings::default();
+    let at_default = display.ao_intensity == defaults.ao_intensity
+        && display.spec_gloss == defaults.spec_gloss
+        && display.ior == defaults.ior
+        && display.ior_specular == defaults.ior_specular
+        && display.scatter_color == defaults.scatter_color
+        && display.scatter_radius == defaults.scatter_radius
+        && display.displacement == defaults.displacement
+        && display.parallax == defaults.parallax
+        && display.parallax_strength == defaults.parallax_strength
+        && display.parallax_samples == defaults.parallax_samples;
+    let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+        if Button::new(tr("Restore shader defaults")).enabled(!at_default).show(ui).clicked() {
+            app.run("shader.restoreDefaults", json!({}));
+        }
+    });
 }
 
 /// TextureCraft's two material models, with what each reads and how it lights
@@ -251,18 +267,26 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         display.parallax,
         tr("Offsets the textures by the height channel, at the height to normal strength"),
     );
-    display_slider(
-        app,
-        ui,
-        "parallaxStrength",
-        display.parallax_strength.unwrap_or(1.0),
-        SliderLook {
-            label: tr("Parallax strength"),
-            range: 0.0..=16.0,
-            decimals: 2,
-            hint: Some(tr("Scales parallax depth independently of height-to-normal strength")),
-        },
-    );
+    let mut override_strength = display.parallax_strength.is_some();
+    let shown = Checkbox::new(Bind::bound(&mut override_strength)).label(tr("Override height strength")).show(ui);
+    if let Some(&enabled) = shown.events.committed() {
+        let height = app.session.doc.project.texture_sets.get(app.session.ts()).map_or(1.0, |set| set.height_strength).clamp(0.0, 16.0);
+        app.run("display.set", json!({"parallaxStrength": if enabled { Some(height) } else { None }}));
+    }
+    if let Some(strength) = display.parallax_strength {
+        display_slider(
+            app,
+            ui,
+            "parallaxStrength",
+            strength,
+            SliderLook {
+                label: tr("Parallax strength"),
+                range: 0.0..=16.0,
+                decimals: 2,
+                hint: Some(tr("Scales parallax depth independently of height-to-normal strength")),
+            },
+        );
+    }
     let shown = SliderField::new(tr("Parallax samples").to_string(), Bind::given(f64::from(display.parallax_samples.unwrap_or(16))), 1.0..=64.0)
         .field_decimals(FieldDecimals::Fixed(0))
         .show(ui);
@@ -283,19 +307,17 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
 
     let defaults = DisplaySettings::default();
-    let at_default = display.ao_intensity == defaults.ao_intensity
-        && display.spec_gloss == defaults.spec_gloss
-        && display.ior == defaults.ior
-        && display.ior_specular == defaults.ior_specular
-        && display.scatter_color == defaults.scatter_color
-        && display.scatter_radius == defaults.scatter_radius
-        && display.displacement == defaults.displacement
+    let at_default = display.displacement == defaults.displacement
         && display.parallax == defaults.parallax
         && display.parallax_strength == defaults.parallax_strength
         && display.parallax_samples == defaults.parallax_samples;
     let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
-        if Button::new(tr("Restore shader defaults")).enabled(!at_default).show(ui).clicked() {
-            app.run("shader.restoreDefaults", json!({}));
+        if Button::new(tr("Restore defaults")).enabled(!at_default).show(ui).clicked() {
+            app.run(
+                "display.set",
+                json!({"displacement": defaults.displacement, "parallax": defaults.parallax,
+                "parallaxStrength": null, "parallaxSamples": null}),
+            );
         }
     });
 }
