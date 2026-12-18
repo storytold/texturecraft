@@ -203,7 +203,8 @@ fn stamp_texture(app: &TextureCraftApp, draw: &Draw<'_>) -> egui::TextureId {
 }
 
 fn paint_scene_stamp_at(app: &TextureCraftApp, draw: &Draw<'_>, rect: Rect, position: Vec3, normal: Vec3, pressure: f32) {
-    paint_one_scene_stamp_at(app, draw, rect, position, normal, pressure, None);
+    let radius = app.session.tool.brush.world_stamp_radius(surface_radius(app), &app.session.camera, position, pressure);
+    paint_one_scene_stamp_at(app, draw, rect, position, normal, radius, None);
     let display = app.ui.symmetry;
     if !crate::symmetry::shown(app) || !display.show_cursor || (display.hide_while_painting && app.session.stroke_active()) {
         return;
@@ -215,7 +216,7 @@ fn paint_scene_stamp_at(app: &TextureCraftApp, draw: &Draw<'_>, rect: Rect, posi
     for map in symmetry.transforms().iter().skip(1) {
         let copy = origin + *map * (position - origin);
         if crate::symmetry::view_overlay::on_visible_surface(app, rect, copy, tolerance) {
-            paint_one_scene_stamp_at(app, draw, rect, copy, (*map * normal).normalize_or_zero(), pressure, Some(*map));
+            paint_one_scene_stamp_at(app, draw, rect, copy, normal, radius, Some(*map));
         }
     }
 }
@@ -226,12 +227,11 @@ fn paint_one_scene_stamp_at(
     rect: Rect,
     position: Vec3,
     hit_normal: Vec3,
-    pressure: f32,
+    radius: f32,
     symmetry_map: Option<texturecraft_engine::geom::glam::Mat3>,
 ) {
     let brush = &app.session.tool.brush;
     let camera = &app.session.camera;
-    let radius = brush.world_stamp_radius(surface_radius(app), camera, position, pressure);
     let (normal, tangent) = if let Some(dab) = app.session.world_brush_cursor_dab() {
         (dab.normal, dab.tangent)
     } else {
@@ -247,7 +247,7 @@ fn paint_one_scene_stamp_at(
 fn paint_uv_stamp_at(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>, space: &CanvasSpace, at: Pos2) {
     let brush = &app.session.tool.brush;
     let pressure = cx.pointer.map_or(1.0, |pointer| pointer.sample.pressure);
-    let (atlas_width, atlas_height) = atlas(app);
+    let (atlas_width, _) = atlas(app);
     let radius = brush.uv_stamp_radius(pressure) * atlas_width as f32;
     let center = space.view.to_doc(at);
     let angle = app.session.uv_brush_cursor_angle().unwrap_or(brush.angle).to_radians();
@@ -256,10 +256,7 @@ fn paint_uv_stamp_at(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_
     stamp_quadrants(draw, texture, |u, v| {
         let x = u * Stamp::PLANAR_RADIUS_SCALE;
         let y = v * Stamp::PLANAR_RADIUS_SCALE;
-        let doc = craft::behavior::kurbo::Point::new(
-            center.x + f64::from((x * cos - y * sin) * radius),
-            center.y - f64::from((x * sin + y * cos) * radius * atlas_width as f32 / atlas_height.max(1) as f32),
-        );
+        let doc = craft::behavior::kurbo::Point::new(center.x + f64::from((x * cos - y * sin) * radius), center.y - f64::from((x * sin + y * cos) * radius));
         Some(space.view.to_screen(doc))
     });
 }
