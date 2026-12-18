@@ -244,6 +244,10 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Reject the import before decoding if its file and overlapping pixel buffers exceed the allowance.
 pub(crate) fn check_decode_budget(file_name: &str, bytes: &[u8], budget: u64, following_bytes_per_texel: u64) -> Result<()> {
+    // OpenEXR fills a separate float-pixel buffer, then copies it into the
+    // image crate's output buffer. Both are live during that copy.
+    let following_bytes_per_texel =
+        if bytes.starts_with(EXR_SIGNATURE) { following_bytes_per_texel.max(size_of::<[f32; 4]>() as u64) } else { following_bytes_per_texel };
     let (_, peak) =
         texturecraft_formats::image_pixel_bytes(bytes, following_bytes_per_texel).map_err(|error| EngineError::Other(format!("{file_name}: {error}")))?;
     if budget.checked_sub(bytes.len() as u64).is_none_or(|left| peak > left) {
@@ -597,6 +601,19 @@ mod tests {
         let image = &session.images["reopen.png"];
         assert_eq!((image.width, image.height), (4, 4));
         assert!((image.rgba[0][0] - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn exr_decode_budget_accounts_for_the_live_decoder_float_buffer() {
+        let pixels = image::Rgba32FImage::from_pixel(4, 4, image::Rgba([0.25, 0.5, 0.75, 1.0]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba32F(pixels).write_to(&mut cursor, image::ImageFormat::OpenExr).unwrap();
+        let bytes = cursor.into_inner();
+        let pixel_bytes = 16 * size_of::<[f32; 4]>() as u64;
+        let budget = bytes.len() as u64 + pixel_bytes * 2;
+
+        assert!(check_decode_budget("rgba.exr", &bytes, budget - 1, 0).is_err(), "the decoder's float buffer overlaps the retained RGBA output");
+        assert!(check_decode_budget("rgba.exr", &bytes, budget, 0).is_ok(), "the exact encoded plus two-buffer budget is sufficient");
     }
 
     #[test]

@@ -33,7 +33,7 @@ impl ReloadedFile {
 
         source.mesh_map = previous.mesh_map;
         let file = Self::decode(cmd, name.to_owned(), source, bytes, budget)?;
-        Ok((!unchanged).then_some(file))
+        Ok((!unchanged || !decoded).then_some(file))
     }
 
     fn decode(cmd: &str, name: String, source: ResourceSource, bytes: Vec<u8>, budget: u64) -> Result<Self> {
@@ -69,6 +69,26 @@ mod tests {
 
         let updated = ReloadedFile::read_changed("resource.update", "image.png", &source, &previous_bytes, true, working_set).unwrap().unwrap();
         assert_eq!(updated.image.rgba[0], relinked.image.rgba[0]);
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn update_returns_unchanged_bytes_when_the_decoded_cache_is_missing() {
+        let path = std::env::temp_dir().join(format!("texturecraft-reload-undecoded-{}.png", std::process::id()));
+        let bytes = texturecraft_formats::gray16_png(2, 2, [0.25; 4].into_iter()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let path_text = path.to_str().unwrap();
+        let source = file_source(path_text);
+        let budget = bytes.len() as u64 + 4 * size_of::<[f32; 4]>() as u64 + 4 * size_of::<u16>() as u64;
+
+        let rebuilt = ReloadedFile::read_changed("resource.update", "image.png", &source, &bytes, false, budget).unwrap().unwrap();
+        assert_eq!((rebuilt.image.width, rebuilt.image.height), (2, 2));
+        assert_eq!(rebuilt.bytes, bytes, "the decoded cache is rebuilt from the unchanged file");
+        assert!(
+            ReloadedFile::read_changed("resource.update", "image.png", &source, &bytes, true, budget).unwrap().is_none(),
+            "an already-decoded unchanged image remains a no-op"
+        );
 
         std::fs::remove_file(path).unwrap();
     }
