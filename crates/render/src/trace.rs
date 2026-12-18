@@ -1088,6 +1088,23 @@ fn clamp_firefly(c: Vec3) -> Vec3 {
     if lum > 32.0 { c * (32.0 / lum) } else { c }
 }
 
+/// Whether an opacity-aware visibility ray is stopped by the scene's cutout surfaces.
+/// Match primary-ray opacity by sampling each hit and continuing through rejected hits.
+pub(super) fn occluded(scene: &TraceScene, origin: Vec3, direction: Vec3, rng: &mut Rng) -> bool {
+    let mut origin = origin;
+    // As with camera paths, cap successive transparent surfaces so pathological layered
+    // geometry cannot make a visibility query unbounded.
+    for _ in 0..24 {
+        let Some(hit) = scene.bvh.closest(origin, direction, f32::MAX) else { return false };
+        let Some(s) = surface(scene, hit.tri, hit.u, hit.v, origin, direction, hit.t) else { return true };
+        if s.opacity > 0.0 && rng.next() < s.opacity {
+            return true;
+        }
+        origin = s.pos + direction * scene.eps;
+    }
+    false
+}
+
 /// Next-event estimation toward the environment from `pos` (geometric normal `geo`): `eval`
 /// gives the BRDF × cos toward a direction and the density of the path's own sampling of it.
 fn next_event(scene: &TraceScene, pos: Vec3, geo: Vec3, thr: Vec3, env_rotation: (f32, f32), rng: &mut Rng, eval: impl Fn(Vec3) -> (Vec3, f32)) -> Vec3 {
@@ -1098,7 +1115,7 @@ fn next_event(scene: &TraceScene, pos: Vec3, geo: Vec3, thr: Vec3, env_rotation:
     }
 
     let (f, pdf_brdf) = eval(wl);
-    if f.max_element() <= 0.0 || scene.bvh.occluded(pos + geo * scene.eps, wl, f32::MAX) {
+    if f.max_element() <= 0.0 || occluded(scene, pos + geo * scene.eps, wl, rng) {
         return Vec3::ZERO;
     }
 
@@ -1419,6 +1436,18 @@ mod tests {
             env,
             0.0,
         )
+    }
+
+    #[test]
+    fn visibility_rays_respect_material_opacity() {
+        let env = Arc::new(crate::ibl::environment("Studio Soft", 8));
+        let ray_origin = Vec3::new(0.0, 0.0, 3.0);
+        let ray_direction = Vec3::NEG_Z;
+        let transparent = material_scene(env.clone(), &[(Channel::Opacity, [0.0; 3])]);
+        let opaque_default = scene("Studio Soft");
+
+        assert!(!occluded(&transparent, ray_origin, ray_direction, &mut Rng::new(0, 0, 0)));
+        assert!(occluded(&opaque_default, ray_origin, ray_direction, &mut Rng::new(0, 0, 0)));
     }
 
     /// How far the shaded normal of a plane leans from straight up under a height ramp along x or along y over `texture_set`'s atlas

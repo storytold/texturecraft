@@ -206,7 +206,20 @@ fn traverse(o: vec3<f32>, d: vec3<f32>, tmax: f32, any_hit: bool) -> Hit {
 }
 
 fn occluded(o: vec3<f32>, d: vec3<f32>) -> bool {
-    return traverse(o, d, BIG, true).idx != NONE;
+    var origin = o;
+    // Match primary-ray opacity sampling and bound layered cutout traversal.
+    for (var layer = 0u; layer < 24u; layer++) {
+        let hit = traverse(origin, d, BIG, false);
+        if (hit.idx == NONE) {
+            return false;
+        }
+        let opacity = surface(hit, origin, d).opacity;
+        if (opacity > 0.0 && rnd() < opacity) {
+            return true;
+        }
+        origin += d * (hit.t + P.forward.w);
+    }
+    return false;
 }
 
 // ---- Materials ----

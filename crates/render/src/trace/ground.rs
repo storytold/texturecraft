@@ -1,7 +1,7 @@
 use texturecraft_core::project::GroundSettings;
 use texturecraft_geom::glam::{Vec2, Vec3};
 
-use super::{Rng, Sample, TraceScene, TraceSettings, cosine_around, trace};
+use super::{Rng, Sample, TraceScene, TraceSettings, cosine_around, occluded, trace};
 
 /// A catcher anchored to the actual traced geometry, including displacement.
 #[derive(Clone, Copy)]
@@ -91,7 +91,7 @@ impl Ground {
             }
         }
         // The same top-side contact shadow can be viewed from either side of the ground
-        let shadow = if self.shadow_strength > 0.0 && scene.bvh.occluded(point + Vec3::Y * scene.eps, cosine_around(Vec3::Y, rng), f32::MAX) {
+        let shadow = if self.shadow_strength > 0.0 && occluded(scene, point + Vec3::Y * scene.eps, cosine_around(Vec3::Y, rng), rng) {
             self.shadow_strength * weight
         } else {
             0.0
