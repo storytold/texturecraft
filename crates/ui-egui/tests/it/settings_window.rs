@@ -335,7 +335,8 @@ fn a_library_location_is_added_removed_and_kept() {
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
     click(&mut h, "Remove my_assets");
-    assert!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.libraries.is_empty(), "removal updates the working copy");
+    let draft_libraries = &h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.libraries;
+    assert!(draft_libraries.is_empty(), "removal updates the working copy; remaining locations: {draft_libraries:?}");
     assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()], "removal waits for OK");
     click(&mut h, "OK");
     assert!(h.state().ui.prefs.libraries.is_empty());
@@ -419,7 +420,8 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     h.run_steps(3);
     h.get_by_label("Remove your_assets").hover();
     h.run_steps(60);
-    assert!(h.query_by_label(DEFAULT_LIBRARY_NOTE).is_some(), "the default library's minus says why it is off");
+    let reason = h.get_by_label("Remove your_assets").accesskit_node().description();
+    assert_eq!(reason, Some(DEFAULT_LIBRARY_NOTE), "the disabled default-library button exposes its reason");
 }
 
 #[test]
