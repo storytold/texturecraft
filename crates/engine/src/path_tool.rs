@@ -570,10 +570,7 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
     if path.is_corner(index) == corner {
         return Ok(json!({ "index": index, "corner": corner }));
     }
-    s.edit_live_path_points(|s| {
-        s.path_checkpoint();
-        Ok(s.set_path_point_corner(index, corner))
-    })?;
+    s.edit_live_path_points(|s| Ok(s.set_path_point_corner(index, corner)))?;
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
 }
 
