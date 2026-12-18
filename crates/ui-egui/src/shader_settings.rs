@@ -289,10 +289,12 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         );
     }
     let shown = SliderField::new(tr("Parallax samples").to_string(), Bind::given(f64::from(display.parallax_samples.unwrap_or(16))), 1.0..=64.0)
+        .step(1.0)
+        .pointer_model_step(1.0)
         .field_decimals(FieldDecimals::Fixed(0))
         .show(ui);
     if let Some(&value) = shown.events.committed() {
-        app.run("display.set", json!({"parallaxSamples": value as u32}));
+        app.run("display.set", json!({"parallaxSamples": parallax_sample_count(value)}));
     }
 
     let _ = Section::new(tr("Displacement")).show(ui, |ui, _| {
@@ -321,4 +323,21 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
             );
         }
     });
+}
+
+/// Keep the integer sample count when a committed number has a fractional floating-point representation.
+fn parallax_sample_count(value: f64) -> u32 {
+    value.round().clamp(1.0, 64.0) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parallax_sample_count;
+
+    #[test]
+    fn parallax_samples_round_to_the_nearest_supported_integer() {
+        assert_eq!(parallax_sample_count(16.7), 17);
+        assert_eq!(parallax_sample_count(16.0), 16);
+        assert_eq!(parallax_sample_count(64.0), 64);
+    }
 }
