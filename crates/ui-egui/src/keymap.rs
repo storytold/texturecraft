@@ -1094,7 +1094,14 @@ mod tests {
                 assert_eq!(keys.command_of(&press(key, modifiers)).as_deref(), Some(content), "{platform:?}");
                 assert_eq!(keys.command_of(&press(key, primary)).as_deref(), Some(legacy), "{platform:?}");
 
-                let shortcut = default_for(binding(content), platform).unwrap();
+                let shortcut = match (content, platform.is_mac()) {
+                    ("layer.copyContent", true) => "Ctrl+Alt+C",
+                    ("layer.copyContent", false) => "Ctrl+Shift+C",
+                    ("layer.pasteContent", true) => "Ctrl+Alt+V",
+                    ("layer.pasteContent", false) => "Ctrl+Shift+V",
+                    _ => unreachable!("the test covers only copy and paste content"),
+                };
+                assert_eq!(default_for(binding(content), platform), Some(shortcut));
                 let saved = Keymap::from([("viewport.frameSelection".into(), shortcut.into()), (content.into(), "K".into())]);
                 keys.sync(&saved, platform);
                 assert_eq!(keys.command_of(&press(key, modifiers)).as_deref(), Some("viewport.frameSelection"), "{platform:?}");
