@@ -652,31 +652,24 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     let solo = boolp(params, "solo") == Some(true);
     let enabled = if solo { Some(true) } else { boolp(params, "enabled") };
     let owner_channels = fill_owner_channels(session, target);
-    let active_owner_channels: Vec<_> = match target {
-        FillTarget::Layer(id) => session
-            .doc
-            .project
-            .layer(id)
-            .map(|layer| layer.channels.keys().copied().filter(|channel| owner_channels.contains(channel)).collect())
-            .unwrap_or_default(),
+    let active_channels: Vec<_> = match target {
+        FillTarget::Layer(id) => session.doc.project.layer(id).map(|layer| layer.channels.keys().copied().collect()).unwrap_or_default(),
         FillTarget::Effect(effect) => session
             .doc
             .project
             .effect(effect)
             .and_then(|(_, found)| match &found.kind {
-                EffectKind::Material(fill) => Some(fill.sources.keys().copied().filter(|channel| owner_channels.contains(channel)).collect()),
+                EffectKind::Material(fill) => Some(fill.sources.keys().copied().collect()),
                 _ => None,
             })
             .unwrap_or_default(),
         FillTarget::Mask(_) => Vec::new(),
     };
     // The UI opts into this on Alt-click. A repeated toggleSolo restores the owner's channels.
-    // When the selected channel belongs only to the displayed instance's set, it is not counted
-    // in the owner set, so zero owner channels is the same solo state as one owner channel enabled.
-    let restore_solo = boolp(params, "toggleSolo") == Some(true)
-        && solo
-        && !owner_channels.is_empty()
-        && (active_owner_channels.is_empty() || (active_owner_channels.len() == 1 && active_owner_channels.contains(&channel)));
+    // Compare every enabled channel, including channels available only through an instance.
+    // An empty selection or a different solo channel starts a new solo.
+    let restore_solo =
+        boolp(params, "toggleSolo") == Some(true) && solo && !owner_channels.is_empty() && active_channels.len() == 1 && active_channels.contains(&channel);
     let normal_format = normal_format_param(FILL_SET, params)?;
     let colors = ramp_param(params, channel)?;
     let init_ramp = boolp(params, "gradientMap") == Some(true);

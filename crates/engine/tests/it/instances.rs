@@ -111,6 +111,58 @@ fn alt_solo_on_an_instance_only_channel_restores_the_owner_fill_effect() {
 }
 
 #[test]
+fn alt_solo_starts_from_empty_and_switches_instance_only_channels() {
+    for effect_target in [false, true] {
+        let mut s = session();
+        s.doc.project.texture_sets[0].channels.retain(|(channel, _)| ![Channel::AmbientOcclusion, Channel::Height].contains(channel));
+        let source = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+        let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": source.0, "target": "content"})).unwrap(), "effect");
+        let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap(), "layer");
+        for channel in [Channel::AmbientOcclusion, Channel::Height] {
+            if !s.doc.project.texture_sets[1].has_channel(channel) {
+                s.doc.project.texture_sets[1].channels.push((channel, ChannelFormat::default_for(channel)));
+            }
+        }
+        execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+        execute(&mut s, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
+        if effect_target {
+            let EffectKind::Material(fill) = &mut s.doc.project.effect_mut(effect).unwrap().kind else { panic!("expected fill effect") };
+            fill.sources.clear();
+        } else {
+            s.doc.project.layer_mut(source).unwrap().channels.clear();
+        }
+        let target = if effect_target { json!({"effect": effect.0}) } else { json!({"layer": instance.0}) };
+        for channel in [Channel::BaseColor, Channel::AmbientOcclusion, Channel::Height] {
+            let mut params = target.clone();
+            params["channel"] = json!(channel.id());
+            params["solo"] = json!(true);
+            params["toggleSolo"] = json!(true);
+            execute(&mut s, "layer.fill.set", &params).unwrap();
+            let keys: Vec<_> = if effect_target {
+                let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("expected fill effect") };
+                fill.sources.keys().copied().collect()
+            } else {
+                s.doc.project.layer(source).unwrap().channels.keys().copied().collect()
+            };
+            assert_eq!(keys, [channel], "Alt-click starts or switches the solo");
+        }
+        let mut params = target;
+        params["channel"] = json!(Channel::Height.id());
+        params["solo"] = json!(true);
+        params["toggleSolo"] = json!(true);
+        execute(&mut s, "layer.fill.set", &params).unwrap();
+        let owner_channels = s.doc.project.texture_sets[0].channel_list();
+        if effect_target {
+            let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("expected fill effect") };
+            assert!(owner_channels.iter().all(|channel| fill.sources.contains_key(channel)));
+        } else {
+            let layer = s.doc.project.layer(source).unwrap();
+            assert!(owner_channels.iter().all(|channel| layer.channels.contains_key(channel)));
+        }
+    }
+}
+
+#[test]
 fn painting_a_source_paints_its_instances() {
     let mut s = session();
     let paint = s.selected_layer().unwrap();
