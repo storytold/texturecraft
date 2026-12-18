@@ -829,9 +829,17 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
     assert_eq!(trace_work(), before_edit, "the edited callback neither resets nor traces again");
     let (_, _, shown) = super::Readback::blocking(&render.device, &render.queue, &view.out).unwrap();
     assert!(shown[0] < before[0], "effect edits refresh the output texture after sampling ends");
-    let read = view.read.lock().unwrap();
-    let super::Read::Copied(readback) = &*read else { panic!("Save render did not copy the updated texture") };
-    readback.map();
+    assert!(matches!(*view.read.lock().unwrap(), super::Read::Wanted), "the save waits for the updated resolve to be shown");
+    draw(&mut app, MOTION_SETTLE_S + 0.21);
+    let view = app.render.gpu.as_ref().unwrap();
+    let readback = match std::mem::take(&mut *view.read.lock().unwrap()) {
+        super::Read::Copied(readback) => {
+            readback.map();
+            readback
+        }
+        super::Read::Mapping(readback) => readback,
+        _ => panic!("Save render copies the updated texture after its resolve is shown"),
+    };
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
     assert_eq!(readback.take().flatten().unwrap().2, shown);
 }
@@ -1262,10 +1270,14 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     assert!(matches!(*view.read.lock().unwrap(), super::Read::Wanted));
     draw(&mut app, 10.35);
     let view = app.render.gpu.as_ref().unwrap();
-    let super::Read::Copied(readback) = std::mem::take(&mut *view.read.lock().unwrap()) else {
-        panic!("the next submitted callback must copy the shown frame");
+    let readback = match std::mem::take(&mut *view.read.lock().unwrap()) {
+        super::Read::Copied(readback) => {
+            readback.map();
+            readback
+        }
+        super::Read::Mapping(readback) => readback,
+        _ => panic!("the next submitted callback must copy the shown frame"),
     };
-    readback.map();
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
     assert_eq!(readback.take().flatten().unwrap(), saved);
 
@@ -1701,7 +1713,8 @@ fn a_failed_gpu_render_still_reads_its_image_back_for_saving() {
 #[test]
 fn a_failed_render_saves_the_image_it_shows() {
     let Some((mut app, context)) = gpu_app() else { return };
-    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let render = app.render_state.clone().unwrap();
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.0));
     let view = app.render.gpu.as_ref().unwrap();
     let retained = (view.out.width(), view.out.height());
     view.status.lock().unwrap().samples = 1;
