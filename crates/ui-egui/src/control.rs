@@ -1111,12 +1111,14 @@ mod tests {
         app.ui.detached_canvases.set_detached(canvas, true);
         app.ui.detached_canvases.remember_bounds(canvas, old);
 
+        ctx.set_embed_viewports(false);
+        let child = egui::ViewportId::from_hash_of("detached-canvas");
         let output = ctx.run_ui(egui::RawInput::default(), |_| {
+            ctx.show_viewport_deferred(child, egui::ViewportBuilder::default(), |_, _| {});
             let set = handle(&mut app, &ctx, "ui.set", &json!({"detached_canvases": {"two_d_bounds": requested}}));
             assert_eq!(set["ok"], true, "{set}");
         });
 
-        let child = egui::ViewportId::from_hash_of("detached-canvas");
         let commands = &output.viewport_output.get(&child).expect("the active child receives commands").commands;
         assert!(commands.contains(&egui::ViewportCommand::InnerSize(egui::vec2(640.0, 480.0))));
         assert!(commands.contains(&egui::ViewportCommand::OuterPosition(egui::pos2(30.0, 40.0))));
