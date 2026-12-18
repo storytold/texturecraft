@@ -35,7 +35,10 @@ pub(crate) enum ToastAction {
     },
     /// "Open Log": show the Log panel on its General channel (a bake that failed points there).
     OpenLog,
-    AddPaintLayer { project: u64, fill: LayerId },
+    AddPaintLayer {
+        project: u64,
+        fill: LayerId,
+    },
 }
 
 impl ToastAction {
@@ -83,7 +86,6 @@ impl ToastAction {
         let layer = session.doc.project.layer(fill).ok()?;
         matches!(layer.kind, LayerKind::Fill(_)).then_some(Self::AddPaintLayer { project: session.project_id, fill })
     }
-
 }
 
 pub(crate) fn offer_fill_paint(app: &mut TextureCraftApp, response: &egui::Response) {

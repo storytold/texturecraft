@@ -376,9 +376,10 @@ fn mask_management(app: &TextureCraftApp, layer: &Layer) -> Vec<MenuRow<String>>
     #[cfg(not(target_arch = "wasm32"))]
     {
         rows.push(item(app, "Create smart mask", UI_SMART_MASK, None, has_mask, false));
-        let formats = FileFormat::ALL.into_iter().map(|format| {
-            MenuRow::Entry(Entry::new(format!("{UI_EXPORT_MASK}#{}", format.extension()), format.name().to_ascii_uppercase()).enabled(mask_on))
-        }).collect();
+        let formats = FileFormat::ALL
+            .into_iter()
+            .map(|format| MenuRow::Entry(Entry::new(format!("{UI_EXPORT_MASK}#{}", format.extension()), format.name().to_ascii_uppercase()).enabled(mask_on)))
+            .collect();
         rows.push(MenuRow::Submenu(tr("Export mask to file...").into(), formats));
     }
     rows.push(plain(app, "Copy mask", "mask.copy", has_mask));
@@ -603,12 +604,16 @@ fn export_mask_file(app: &mut TextureCraftApp, layer: &Layer, format: FileFormat
     let lid = layer.id.0;
     let extension = format.extension();
     let name = format!("{}_mask.{extension}", texturecraft_engine::formats::export::sanitize_file_stem(&layer.name));
-    app.ask_file(PickRequest::save("mask.export").filter(format.name().to_ascii_uppercase(), &[extension]).file_name(name), Bound::Project, move |app, paths| {
-        let Some(path) = paths.first() else { return };
-        let Some(done) = app.run("mask.export", json!({"layer": lid, "path": path.display().to_string(), "format": extension})) else { return };
-        let files = done.get("files").and_then(Value::as_array).map(|files| files.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
-        app.toast(trf("Saved {path}", &[("path", &files.unwrap_or_default())]), false);
-    });
+    app.ask_file(
+        PickRequest::save("mask.export").filter(format.name().to_ascii_uppercase(), &[extension]).file_name(name),
+        Bound::Project,
+        move |app, paths| {
+            let Some(path) = paths.first() else { return };
+            let Some(done) = app.run("mask.export", json!({"layer": lid, "path": path.display().to_string(), "format": extension})) else { return };
+            let files = done.get("files").and_then(Value::as_array).map(|files| files.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+            app.toast(trf("Saved {path}", &[("path", &files.unwrap_or_default())]), false);
+        },
+    );
 }
 
 /// Put the evaluated mask of layer `id` on the system clipboard as an 8-bit grayscale image (the whole texture set; a
