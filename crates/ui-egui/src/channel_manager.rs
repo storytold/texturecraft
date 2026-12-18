@@ -241,7 +241,7 @@ fn footer(ui: &mut Ui, all_sets: &mut bool) {
 
 #[cfg(test)]
 mod tests {
-    use texturecraft_engine::core::{Channel, TextureSet};
+    use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
 
     use super::{ChannelsDialog, set_group};
 

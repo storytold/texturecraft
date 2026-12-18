@@ -418,7 +418,7 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
             ListMenu::HideSize(hidden) => app.ui.texture_sets.hide_size = hidden,
             ListMenu::HideShader(hidden) => app.ui.texture_sets.hide_shader = hidden,
             ListMenu::FoldTiles(folded) => {
-                for (set, row) in rows.iter().enumerate().filter(|(_, row)| !row.tiles.is_empty()) {
+                for (set, _) in rows.iter().enumerate().filter(|(_, row)| !row.tiles.is_empty()) {
                     if folded {
                         app.ui.texture_sets.folded.insert(set);
                     } else {
