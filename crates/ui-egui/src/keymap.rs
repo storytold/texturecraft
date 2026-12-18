@@ -1098,17 +1098,14 @@ mod tests {
             let mut keys = Bindings::default();
             keys.sync(&Keymap::new(), platform);
             let primary = if platform.is_mac() { Modifiers::MAC_CMD | Modifiers::COMMAND } else { Modifiers::CTRL | Modifiers::COMMAND };
-            for (key, content, legacy) in [(K::C, "layer.copyContent", "layer.copy"), (K::V, "layer.pasteContent", "layer.paste")] {
+            for (key, content, legacy, mac_shortcut, other_shortcut) in [
+                (K::C, "layer.copyContent", "layer.copy", "Ctrl+Alt+C", "Ctrl+Shift+C"),
+                (K::V, "layer.pasteContent", "layer.paste", "Ctrl+Alt+V", "Ctrl+Shift+V"),
+            ] {
                 assert_eq!(command_for(&keys, key, modifiers, platform).as_deref(), Some(content), "{platform:?}");
                 assert_eq!(command_for(&keys, key, primary, platform).as_deref(), Some(legacy), "{platform:?}");
 
-                let shortcut = match (content, platform.is_mac()) {
-                    ("layer.copyContent", true) => "Ctrl+Alt+C",
-                    ("layer.copyContent", false) => "Ctrl+Shift+C",
-                    ("layer.pasteContent", true) => "Ctrl+Alt+V",
-                    ("layer.pasteContent", false) => "Ctrl+Shift+V",
-                    _ => unreachable!("the test covers only copy and paste content"),
-                };
+                let shortcut = if platform.is_mac() { mac_shortcut } else { other_shortcut };
                 assert_eq!(default_for(binding(content), platform), Some(shortcut));
                 let saved = Keymap::from([("viewport.frameSelection".into(), shortcut.into()), (content.into(), "K".into())]);
                 keys.sync(&saved, platform);
