@@ -159,10 +159,10 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         return;
     }
 
-    let rect = shown.response.rect;
+    let rect = shown.rect;
     let half_width = rect.width() * 0.5;
     let stroke_rect = Rect::from_min_size(rect.min, vec2(half_width, rect.height()));
-    let stroke_response = ui.interact(stroke_rect, shown.response.id.with("test_stroke"), Sense::click_and_drag());
+    let stroke_response = ui.interact(stroke_rect, shown.id.with("test_stroke"), Sense::click_and_drag());
     let reset = ui.button(tr("Reset brush preview")).clicked();
     if reset {
         ui.data_mut(|data| data.get_temp_mut_or_default::<TestStroke>(stroke_response.id).clear());
@@ -189,7 +189,7 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
         let light_rect = Rect::from_center_size(center, vec2(rect.height() * SPHERE_HEIGHT_SHARE * 2.0, rect.height() * SPHERE_HEIGHT_SHARE * 2.0))
             .intersect(Rect::from_min_max(stroke_rect.right_top(), rect.max));
-        let light_response = ui.interact(light_rect, shown.response.id.with("preview_light"), Sense::click_and_drag());
+        let light_response = ui.interact(light_rect, shown.id.with("preview_light"), Sense::click_and_drag());
         let light = preview_light::update(ui, &light_response, reset);
         paint_material_sphere_with_light(
             ui.painter(),

@@ -24,7 +24,7 @@ impl PreviewPointer {
     fn read(ui: &Ui, response: &Response) -> Self {
         let id = response.id.with("preview_pointer");
         let (focused, pressed, down) = ui.input(|input| (input.focused, input.pointer.primary_pressed(), input.pointer.primary_down()));
-        if !focused || crate::viewport::focus_lost(ui.ctx()) || !response.enabled() {
+        if !focused || !response.enabled() {
             ui.data_mut(|data| data.remove::<(u64, bool)>(id));
             return Self::default();
         }

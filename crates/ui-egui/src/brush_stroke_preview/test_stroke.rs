@@ -129,7 +129,7 @@ fn preview_pressure(ui: &Ui) -> Option<f32> {
         })
     });
     #[cfg(not(target_arch = "wasm32"))]
-    let pressure = pressure.or_else(|| craft_tablet::egui::pen_force(ui.ctx()));
+    let pressure = pressure.or_else(|| craft::tablet::egui::pen_force(ui.ctx()));
     pressure.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, 1.0))
 }
 
