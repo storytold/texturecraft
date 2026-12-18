@@ -1011,23 +1011,24 @@ fn an_effect_name_cut_short_shows_in_full_on_hover() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn dropping_built_in_and_saved_smart_masks_appends_their_effects() {
-    use texturecraft_ui_egui::shelf::{Asset, ShelfDrag};
-
     let (mut h, layer) = harness();
     let bytes = h.state().session.smart_mask_bytes(layer, "Stencil").unwrap();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Stencil.tcmask");
     std::fs::write(&path, bytes).unwrap();
 
+    h.state_mut().ui.shelf_tab = 2;
+    h.state_mut().ui.shelf_path = vec!["user".into()];
+    h.state_mut().library = Some(vec![path.clone()]);
+    h.run_steps(4);
     let position = thumb(&h, "Masked fill", true);
-    let drops = [(Asset::SmartMask("edge_chipped"), 3), (Asset::SavedMask(path.to_str().unwrap().to_owned()), 1)];
-    for (asset, additional) in drops {
+    let drags = [("Edges Chipped", 3), ("Stencil", 1)];
+    for (label, additional) in drags {
         let before = h.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
-        egui::DragAndDrop::set_payload(&h.ctx, ShelfDrag { asset, label: "Dragged".into() });
-        h.hover_at(position);
-        h.run_steps(2);
-        h.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-        h.run_steps(2);
+        let source = h.get_by_role_and_label(egui::accesskit::Role::ListItem, label).rect().center();
+        h.drag_at(source);
+        h.drop_at(position);
+        h.run_steps(3);
 
         let after = h.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap();
         assert_eq!(&after.effects[..before.effects.len()], &before.effects);

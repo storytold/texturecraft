@@ -200,7 +200,7 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
             .tex_manager()
             .read()
             .allocated()
-            .filter(|(_, texture)| texture.name.starts_with("custom_preview_"))
+            .filter(|(_, texture)| texture.name.starts_with("thumbs:pictures/"))
             .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel))
     };
 
@@ -253,7 +253,7 @@ fn the_shelf_uploads_only_the_project_thumbnails_in_view() {
         .tex_manager()
         .read()
         .allocated()
-        .filter(|(_, texture)| texture.name.starts_with("res_visible-tile-"))
+        .filter(|(_, texture)| texture.name.starts_with("thumbs:pictures/"))
         .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel));
     println!("Shelf of {RESOURCE_COUNT} textures: {} uploads retained, {} bytes", allocated.0, allocated.1);
     assert!(allocated.0 > 0 && allocated.0 < RESOURCE_COUNT);
