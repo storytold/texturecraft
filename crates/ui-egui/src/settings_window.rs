@@ -9,7 +9,7 @@ use craft::theme::Srgba;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec, clicked};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
 use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
@@ -678,7 +678,6 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
         key::SIMPLIFIED_THUMBNAILS => {
             let _ = Checkbox::new(Bind::given(true))
                 .label(tr("Use simplified thumbnails (improves performance)"))
-                .side(SideLabel::new().kind(LabelKind::Hidden))
                 .enabled(false)
                 .tooltip(TooltipSpec::new(tr(NOT_AVAILABLE)))
                 .show(ui);
@@ -735,10 +734,7 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
         key::GPU_RAYTRACING => {
             let on = host.draft.prefs.gpu_raytracing && host.shown.gpu_raytracing_supported;
             let tip = tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU.");
-            let mut control = Checkbox::new(Bind::given(on))
-                .label(tr("Enable GPU raytracing"))
-                .side(SideLabel::new().kind(LabelKind::Hidden))
-                .enabled(host.shown.gpu_raytracing_supported);
+            let mut control = Checkbox::new(Bind::given(on)).label(tr("Enable GPU raytracing")).enabled(host.shown.gpu_raytracing_supported);
             if !host.shown.gpu_raytracing_supported {
                 control = control.tooltip(TooltipSpec::new(tr(GPU_RAYTRACING_UNAVAILABLE)));
             } else {
@@ -753,12 +749,7 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
             }
         }
         key::HARDWARE_ACCELERATION => {
-            let _ = Checkbox::new(Bind::given(true))
-                .label(tr("Hardware acceleration"))
-                .side(SideLabel::new().kind(LabelKind::Hidden))
-                .enabled(false)
-                .tooltip(TooltipSpec::new(tr(NOT_AVAILABLE)))
-                .show(ui);
+            let _ = Checkbox::new(Bind::given(true)).label(tr("Hardware acceleration")).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
             false
         }
         key::GPU_BUDGET => {
@@ -827,7 +818,7 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
 
 /// The Boolean control of a labelled preference row, whose outer `Field` supplies its visible and accessible name.
 fn set_checkbox(ui: &mut Ui, value: &mut bool, label: &'static str, tooltip: Option<TooltipSpec>) -> bool {
-    let mut checkbox = Checkbox::new(Bind::given(*value)).label(tr(label)).side(SideLabel::new().kind(LabelKind::Hidden));
+    let mut checkbox = Checkbox::new(Bind::given(*value)).label(tr(label));
     if let Some(tooltip) = tooltip {
         checkbox = checkbox.tooltip(tooltip);
     }
