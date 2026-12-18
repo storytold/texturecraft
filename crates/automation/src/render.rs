@@ -23,6 +23,7 @@ use refused::Refused;
 /// A headless GPU device that remembers what it already holds of the session.
 pub struct Gpu {
     h: texturecraft_render::headless::Headless,
+    device_lost: Arc<std::sync::atomic::AtomicBool>,
     mesh_id: u64,
     sets: Vec<((u32, u32), usize)>,
     env: (String, Option<Weak<ImageRes>>),
@@ -45,12 +46,23 @@ impl Gpu {
     /// Errors when there is no GPU (or software) adapter.
     pub fn new() -> Result<Gpu, String> {
         let h = texturecraft_render::headless::Headless::new()?;
+        let device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lost = Arc::clone(&device_lost);
+        h.device.set_device_lost_callback(move |reason, message| {
+            log::warn!("headless GPU device lost ({reason:?}): {message}");
+            lost.store(true, std::sync::atomic::Ordering::Release);
+        });
 
         // A software or GL adapter is no GPU to composite on: like the desktop app, the CPU does
         let info = h.device.adapter_info();
         let gpu_views = info.device_type != texturecraft_render::wgpu::DeviceType::Cpu;
         let gpu_compositing = gpu_views && info.backend != texturecraft_render::wgpu::Backend::Gl;
-        Ok(Gpu { h, mesh_id: 0, sets: Vec::new(), env: Default::default(), tracer: None, gpu_compositing, composited: Vec::new(), gpu_views })
+        Ok(Gpu { h, device_lost, mesh_id: 0, sets: Vec::new(), env: Default::default(), tracer: None, gpu_compositing, composited: Vec::new(), gpu_views })
+    }
+
+    /// Whether wgpu reported actual loss of this device.
+    pub fn device_lost(&self) -> bool {
+        self.device_lost.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Composite layers on the GPU (the default on a hardware adapter) or on the CPU only.
@@ -463,6 +475,7 @@ mod tests {
         let Some(headless) = texturecraft_render::headless::Headless::for_required_tests() else { return };
         let mut gpu = Gpu {
             h: headless,
+            device_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mesh_id: 0,
             sets: Vec::new(),
             env: Default::default(),
@@ -497,6 +510,7 @@ mod tests {
         execute(&mut session, "textureSet.settings", &json!({"ts": 1, "heightStrength": 0.0})).unwrap();
         let mut gpu = Gpu {
             h: headless,
+            device_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mesh_id: 0,
             sets: Vec::new(),
             env: Default::default(),
@@ -546,6 +560,7 @@ mod tests {
             let headless = texturecraft_render::headless::Headless::for_tests_with_limits(limits).expect("create the capped device on the available adapter");
             let mut gpu = Gpu {
                 h: headless,
+                device_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 mesh_id: 0,
                 sets: Vec::new(),
                 env: Default::default(),
@@ -579,6 +594,7 @@ mod tests {
         let Some(headless) = texturecraft_render::headless::Headless::for_required_tests() else { return };
         let mut gpu = Gpu {
             h: headless,
+            device_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mesh_id: 0,
             sets: Vec::new(),
             env: Default::default(),
