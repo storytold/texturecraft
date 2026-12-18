@@ -437,6 +437,44 @@ mod tests {
     use texturecraft_engine::execute;
     use texturecraft_render::headless::TestGpuTurn;
 
+    /// Re-render only after the denoised comparison fails, so a hosted failure identifies
+    /// whether the divergence is already present in the raw tracer output.
+    fn raw_trace_diagnostic(
+        gpu: &mut Gpu,
+        session: &mut Session,
+        size: [u32; 2],
+        camera: texturecraft_engine::geom::OrbitCamera,
+        samples: u32,
+        settings: &TraceSettings,
+        background: [[f32; 3]; 2],
+    ) -> Result<String, String> {
+        gpu.sync(session)?;
+        let (scene, mut display) = trace_inputs(session, background, false);
+        display.denoise = false;
+        let gpu_pixels = gpu
+            .tracer
+            .as_mut()
+            .ok_or_else(|| "GPU tracer was not initialized by the primary render".to_string())?
+            .render(&gpu.h.device, &gpu.h.queue, &gpu.h.renderer, &scene, &camera, settings, &display, size, samples)?
+            .2;
+        let mut cpu = Tracer::try_new(size[0], size[1]).map_err(|error| error.to_string())?;
+        for _ in 0..samples {
+            cpu.pass(&scene, &camera, settings);
+        }
+        let cpu_pixels = cpu.try_rgba8(&display).map_err(|error| error.to_string())?;
+        let pixel_delta = gpu_pixels
+            .chunks_exact(4)
+            .zip(cpu_pixels.chunks_exact(4))
+            .map(|(gpu, cpu)| (0..3).map(|channel| gpu[channel].abs_diff(cpu[channel]) as u16).max().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        let info = gpu.h.device.adapter_info();
+        Ok(format!(
+            "raw undenoised diagnostic adapter={:?} backend={:?} driver={:?} device_type={:?} max_rgb_delta={pixel_delta}",
+            info.name, info.backend, info.driver, info.device_type
+        ))
+    }
+
     /// A 64×32 Radiance `.hdr` (flat RGBE scanlines): a hot orange sky over a dim blue ground.
     fn sky_hdr() -> Vec<u8> {
         let rgbe = |c: [f32; 3]| {
@@ -770,7 +808,9 @@ mod tests {
         let block = |img: &[u8], bx: usize, by: usize| (0..64).map(|i| lum(img, bx * 8 + i % 8, by * 8 + i / 8)).sum::<f32>() / 64.0;
         let worst = (0..6).flat_map(|by| (0..8).map(move |bx| (bx, by))).map(|(bx, by)| (block(&g, bx, by) - block(&c, bx, by)).abs()).fold(0.0, f32::max);
 
-        assert!(worst < 4.0, "worst block differs by {worst} levels");
+        let diagnostic =
+            (worst >= 4.0).then(|| raw_trace_diagnostic(&mut gpu, &mut s, size, cam, 384, &settings, texturecraft_render::DEFAULT_BACKGROUND)).transpose();
+        assert!(worst < 4.0, "worst denoised block differs by {worst} levels; {diagnostic:?}");
         assert!(g.chunks(4).any(|p| p[0] > p[2] + 40), "the orange fill shows");
     }
 
@@ -825,17 +865,18 @@ mod tests {
         let gpu_dark = pixels_changed(&gpu_off, &gpu_shadow, darker);
         let cpu_red = pixels_changed(&cpu_off, &cpu_reflection, redder);
         let gpu_red = pixels_changed(&gpu_off, &gpu_reflection, redder);
-        assert!(cpu_dark > 12 && gpu_dark > 12, "visible ground shadow: CPU {cpu_dark}, GPU {gpu_dark}");
-        assert!(cpu_dark.abs_diff(gpu_dark) < cpu_dark / 2, "comparable shadow area: CPU {cpu_dark}, GPU {gpu_dark}");
-        assert!(cpu_red > 0 && gpu_red > 0, "visible red ground reflection: CPU {cpu_red}, GPU {gpu_red}");
         let info = gpu.h.device.adapter_info();
         let _ = writeln!(
             std::io::stderr().lock(),
-            "Ground CLI passed on adapter={:?} backend={:?} driver={:?} shadows CPU={cpu_dark} GPU={gpu_dark} reflections CPU={cpu_red} GPU={gpu_red}",
+            "Ground CLI adapter={:?} backend={:?} driver={:?} device_type={:?} shadows CPU={cpu_dark} GPU={gpu_dark} reflections CPU={cpu_red} GPU={gpu_red}",
             info.name,
             info.backend,
-            info.driver
+            info.driver,
+            info.device_type
         );
+        assert!(cpu_dark > 12 && gpu_dark > 12, "visible ground shadow: CPU {cpu_dark}, GPU {gpu_dark}");
+        assert!(cpu_dark.abs_diff(gpu_dark) < cpu_dark / 2, "comparable shadow area: CPU {cpu_dark}, GPU {gpu_dark}");
+        assert!(cpu_red > 0 && gpu_red > 0, "visible red ground reflection: CPU {cpu_red}, GPU {gpu_red}");
     }
 
     #[test]
