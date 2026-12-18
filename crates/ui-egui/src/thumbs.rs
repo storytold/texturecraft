@@ -463,7 +463,10 @@ impl ThumbSource<AppThumbKey> for AppThumbs {
             AppPicture::Shelf(preview) => self.shelf_revision(preview),
             AppPicture::Stencil(image) => Revision::of(&address(image)),
             AppPicture::IdMap(map, _) => Revision::of(&address(map)),
-            AppPicture::Custom(file) => Revision::of(&(file, self.files())),
+            AppPicture::Custom(file) => {
+                let freshness = std::fs::metadata(file).ok().map(|metadata| (metadata.len(), metadata.modified().ok()));
+                Revision::of(&(file, freshness))
+            }
             // PLAN: assumed `BrushPicture::revision(&self) -> Revision` (pt.T10, tools-w3)
             AppPicture::Brush(picture) => picture.revision(),
             // PLAN: assumed `OrbMaterial::revision(&self) -> Revision` (pp.A11, properties-w8)
