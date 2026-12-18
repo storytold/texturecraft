@@ -75,7 +75,7 @@ impl Component for GeometryBlendCell {
     }
 
     fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
-        self.pair_size = cx.child("blend", self.pair.as_mut().expect("blend pair is present before painting"), Proposal::Min);
+        self.pair_size = self.pair.as_mut().map_or(Vec2::ZERO, |pair| cx.child("blend", pair, Proposal::Min));
         self.badge_size = self.badge.as_mut().map_or(Vec2::ZERO, |badge| cx.child("geometry", badge, Proposal::Min));
         if self.badge.is_some() {
             Vec2::new(self.pair_size.x + cx.style.gap + self.badge_size.x, self.pair_size.y.max(self.badge_size.y))
@@ -93,9 +93,10 @@ impl Component for GeometryBlendCell {
         let (pair_x, badge_x) = if rtl { (rect.min.x + badge_width + gap, rect.min.x) } else { (rect.min.x, rect.max.x - badge_width) };
         let pair_rect =
             Rect::from_min_size(egui::pos2(pair_x, rect.center().y - self.pair_size.y * 0.5), Vec2::new(pair_width, self.pair_size.y.min(rect.height())));
-        let pair = self.pair.take().expect("blend pair is present before painting");
-        let pair_out = ui.child("blend", pair_rect, pair);
-        self.events.extend(pair_out.events);
+        if let Some(pair) = self.pair.take() {
+            let pair_out = ui.child("blend", pair_rect, pair);
+            self.events.extend(pair_out.events);
+        }
         self.badge_response = None;
         if let Some(badge) = self.badge.take() {
             let badge_rect = Rect::from_min_size(
@@ -108,15 +109,9 @@ impl Component for GeometryBlendCell {
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> GeometryBlendOutput {
-        let badge = self.badge_response.map(|response| {
+        let badge = self.badge_response.zip(self.badge_layer).zip(self.badge_set).zip(self.badge_parts).map(|(((response, layer), set), parts)| {
             let clicked = response.clicked();
-            (
-                self.badge_layer.expect("badge layer accompanies badge"),
-                self.badge_set.expect("badge set accompanies badge"),
-                self.badge_parts.clone().expect("badge parts accompany badge"),
-                response,
-                clicked,
-            )
+            (layer, set, parts, response, clicked)
         });
         GeometryBlendOutput { response: cx.response.clone(), events: self.events, badge }
     }
