@@ -128,6 +128,11 @@ impl AppThumbKey {
         }
     }
 
+    /// The same shelf picture requested ahead of its tile while an item tip is shown.
+    pub(crate) fn hovered(&self) -> Self {
+        AppThumbKey { id: format!("hover:{}", self.id).into(), priority: Priority(self.priority.0 + HOVER_PRIORITY_BOOST), ..self.clone() }
+    }
+
     /// The preview of generator `effect` as set (`preview` a [`ShelfPreview::GeneratorSet`] or
     /// [`ShelfPreview::Curvature`]): one key per shown preview, so the last finished picture stands in while the next
     /// renders.
@@ -788,6 +793,16 @@ mod tests {
 
     fn request() -> ThumbRequest {
         ThumbRequest::for_cell(32.0, 1.0)
+    }
+
+    #[test]
+    fn an_item_tip_uses_a_distinct_higher_priority_picture_key() {
+        let preview = ShelfPreview::Image("sample.png".into(), image(0.5));
+        let tile = AppThumbKey::shelf(preview);
+        let tip = tile.hovered();
+
+        assert_ne!(tile.id, tip.id, "the tip cannot replace the tile's cached picture");
+        assert!(tip.priority.0 > tile.priority.0, "the hovered picture is requested sooner");
     }
 
     fn image(value: f32) -> Arc<ImageRes> {

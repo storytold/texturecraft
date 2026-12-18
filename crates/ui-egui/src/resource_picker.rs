@@ -3,19 +3,22 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
 use craft::i18n::matcher::Matcher;
 use craft::theme::Srgba;
 use craft::theme::variant::Tone;
-use craft::ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
+use craft::ui::contract::{Bind, BodyCx, CollectionEvent, LeastWidth, MemoKey, MemoProps, ShowCollection as _};
+use craft::ui::display::PictureSize;
+use craft::ui::layout_components::Stack;
 use craft::ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
 use craft::ui::primitives::{ContentPainterCx, WellFill};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::memory::with_session;
 use craft::ui::tabs::{Tab as TabItem, TabKind, TabStrip};
 use craft::ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, TileBadge};
-use egui::{CornerRadius, Rect, Ui};
+use egui::{Color32, CornerRadius, Rect, Sense, Ui};
 
 use crate::i18n::tr;
 use crate::picker_tab::PickerTab;
@@ -70,7 +73,7 @@ impl<K> Default for ResourcePickerMemory<K> {
 /// The inputs of the picker's source: the open tab's rows and the picture of each item
 struct PickerRows<'t, K> {
     rows: Vec<PresetRow<RowKey<K>>>,
-    pictures: Vec<(RowKey<K>, TilePicture)>,
+    pictures: Arc<Vec<(RowKey<K>, TilePicture)>>,
     /// Each picture's place in `pictures`, so a tile finds its picture without a scan
     index: HashMap<RowKey<K>, usize>,
     thumbs: &'t Thumbs,
@@ -113,6 +116,28 @@ fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, 
             }
         }
     }
+}
+
+/// Shows a tile's picture at the popover size while its row is hovered.
+fn paint_tip<K: Eq + Hash>(ui: &mut Ui, pictures: &[(RowKey<K>, TilePicture)], thumbs: &Thumbs, key: &RowKey<K>) {
+    let Some(picture) = pictures.iter().find(|(picture_key, _)| picture_key == key).map(|(_, picture)| picture) else { return };
+    Stack::new().width(LeastWidth::Popover).show(ui, |ui, _| match picture {
+        TilePicture::Swatch(color) => {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(180.0, 120.0), Sense::hover());
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, *color);
+        }
+        TilePicture::Shape(alpha, hardness) => {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(180.0, 120.0), Sense::hover());
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
+            crate::thumbs::paint_alpha(ui.painter(), rect, *alpha, *hardness);
+        }
+        TilePicture::Glyph(_) | TilePicture::Import => {}
+        other => {
+            if let Some(key) = other.thumb_key() {
+                thumbs.picture("", key.hovered()).extent(PictureSize::Fill).show(ui);
+            }
+        }
+    });
 }
 
 /// A tab's rows, and the picture of each item row
@@ -213,9 +238,10 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     // The face shows the current item's picture from the rows, which are the open tab's: while the popover is on
     // another tab than the current item's, the face shows the empty well under it
     let (rows, pictures) = tabs.get(open_tab).map(tab_rows).unwrap_or_default();
+    let pictures = Arc::new(pictures);
     let index = pictures.iter().enumerate().map(|(at, (key, _))| (key.clone(), at)).collect();
     let source = PresetSource::new(
-        PickerRows { rows, pictures, index, thumbs },
+        PickerRows { rows, pictures: Arc::clone(&pictures), index, thumbs },
         PresetFns::new(build_rows::<K>).can_rename(never::<K>).can_delete(never::<K>).can_move(never::<K>).thumb(paint_thumb::<K>),
     );
 
@@ -257,7 +283,8 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
         .caption_place(CaptionPlace::BelowWrapped)
         .toolbar(true)
         .search(true);
-    let out = configure(picker).show(ui).map_keys(|key| match key {
+    let tip_pictures = Arc::clone(&pictures);
+    let out = configure(picker.tip(move |ui, key| paint_tip(ui, &tip_pictures, thumbs, key))).show(ui).map_keys(|key| match key {
         RowKey::Item(id) => Some(id),
         RowKey::Group(_) => None,
     });
