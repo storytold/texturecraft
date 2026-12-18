@@ -773,7 +773,8 @@ Mesh export supports OBJ, GLB, USDA, USDC and USDZ. Use `triangulate: false` to 
 polygons where the format and UVs allow. GLB always uses triangles. Separate glTF, FBX,
 COLLADA and PLY export remains pending compatible writer APIs in the official pinned mesh
 SDK. These formats remain available for mesh import. `displaced: true` exports the
-height-displaced surface with matching normals. It requires displacement to be enabled in
+height-displaced surface with matching normals. Displaced OBJ and USD exports
+use triangles even when `triangulate: false` is set. It requires displacement to be enabled in
 the 3D view and at least one texture set with a Height channel and nonzero displacement
 strength; each material uses its own texture set's strength. The Mesh Export Options dialog
 keeps edits as a project-bound draft until Export, while Cancel discards them.
