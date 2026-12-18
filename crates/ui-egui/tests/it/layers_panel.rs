@@ -1022,8 +1022,10 @@ fn dropping_built_in_and_saved_smart_masks_appends_their_effects() {
     h.state_mut().library = Some(vec![path.clone()]);
     h.run_steps(4);
     let position = thumb(&h, "Masked fill", true);
-    let drags = [("Edges Chipped", 3), ("Stencil", 1)];
-    for (label, additional) in drags {
+    let drags = [("Edges Chipped", 3, "starter"), ("Stencil", 1, "user")];
+    for (label, additional, library) in drags {
+        h.state_mut().ui.shelf_path = vec![library.into()];
+        h.run_steps(3);
         let before = h.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
         let source = h.get_by_role_and_label(egui::accesskit::Role::ListItem, label).rect().center();
         h.drag_at(source);
