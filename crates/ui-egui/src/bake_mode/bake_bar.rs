@@ -85,7 +85,7 @@ pub(crate) fn bar<'c>(app: &'c TextureCraftApp, out: &'c mut Option<BarOutput>) 
         let mut output = None;
         ui.horizontal_wrapped(|ui| {
             if let Some(fraction) = progress {
-                Progress::new(fraction).show(ui);
+                Progress::new(fraction).label(tr("Bake progress")).show(ui);
                 if let Some(percent) = &percent {
                     Text::new(percent.clone()).show(ui);
                 }

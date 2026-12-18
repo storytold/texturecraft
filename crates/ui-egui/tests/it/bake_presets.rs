@@ -229,7 +229,7 @@ fn a_running_bake_keeps_its_controls_visible_in_a_narrow_split_view() {
     harness.run_steps(1);
 
     assert!(harness.state().bake_progress().is_some(), "the bake is still in progress");
-    assert!(harness.query_by_role(egui::Role::ProgressIndicator).is_some(), "the view shows progress");
+    assert!(harness.query_by_role_and_label(egui::Role::ProgressIndicator, "Bake progress").is_some(), "the view shows the bake progress");
     assert!(harness.query_by_label("Cancel").is_some(), "the view offers Cancel");
     assert!(harness.get_all_by_value("Follow Newest Map").next().is_some(), "the view offers the preview choice");
     assert!(harness.query_by_label("Return to Painting Mode").is_some(), "the view offers a return to painting");
