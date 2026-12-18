@@ -916,6 +916,20 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     // Detached window ownership and its live geometry are runtime-only fields.
                     // Keep them while applying serialized settings such as saved canvas bounds.
                     ui.detached_canvases.restore_runtime_from(&app.ui.detached_canvases);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if params.get("detached_canvases").is_some()
+                        && let Some(canvas) = app.ui.detached_canvases.owner()
+                        && let Some(bounds) = ui.detached_canvases.bounds(canvas)
+                        && app.ui.detached_canvases.bounds(canvas) != Some(bounds)
+                    {
+                        // A builder only supplies initial geometry to an existing child viewport.
+                        // Apply an explicit active-canvas patch to the live native window too.
+                        let viewport = egui::ViewportId::from_hash_of("detached-canvas");
+                        ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::InnerSize(egui::vec2(bounds.size[0], bounds.size[1])));
+                        if let Some(position) = bounds.position {
+                            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::OuterPosition(egui::pos2(position[0], position[1])));
+                        }
+                    }
                     keep_unnamed_session_fields(&mut ui, &mut app.ui, patch);
 
                     // Live changes take precedence only for the fields they affect
@@ -1084,6 +1098,36 @@ mod tests {
             Some(crate::detached_canvases::CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] }),
             "a patch to serialized bounds is still applied",
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_active_canvas_bounds_patch_commands_the_existing_child_viewport() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        let old = crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let requested = crate::detached_canvases::CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
+        app.ui.detached_canvases.set_detached(canvas, true);
+        app.ui.detached_canvases.remember_bounds(canvas, old);
+
+        let output = ctx.run_ui(egui::RawInput::default(), |_| {
+            let set = handle(&mut app, &ctx, "ui.set", &json!({"detached_canvases": {"two_d_bounds": requested}}));
+            assert_eq!(set["ok"], true, "{set}");
+        });
+
+        let child = egui::ViewportId::from_hash_of("detached-canvas");
+        let commands = &output.viewport_output.get(&child).expect("the active child receives commands").commands;
+        assert!(commands.contains(&egui::ViewportCommand::InnerSize(egui::vec2(640.0, 480.0))));
+        assert!(commands.contains(&egui::ViewportCommand::OuterPosition(egui::pos2(30.0, 40.0))));
+        assert!(app.ui.detached_canvases.detached(canvas), "the update preserves the active child owner");
+        assert_eq!(app.ui.detached_canvases.window_bounds(), Some(requested));
+
+        // The next child frame reads the commanded geometry, and a later reopen uses that readback.
+        app.ui.detached_canvases.remember_bounds(canvas, requested);
+        app.ui.detached_canvases.set_detached(canvas, false);
+        app.ui.detached_canvases.set_detached(canvas, true);
+        assert_eq!(app.ui.detached_canvases.window_bounds(), Some(requested));
     }
 
     /// With `--read-root`/`--write-root`, the person's `--control` channel refuses commands that
