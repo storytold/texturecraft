@@ -135,7 +135,7 @@ impl Headless {
     }
 
     fn new_with_brush_dir(session: Session, fs: Filesystem, brush_dir: std::path::PathBuf) -> Headless {
-        Self::new_with_brush_dirs(session, fs, std::slice::from_ref(&brush_dir), brush_dir)
+        Self::new_with_brush_dirs(session, fs, std::slice::from_ref(&brush_dir), brush_dir.clone())
     }
 
     fn new_with_brush_dirs(mut session: Session, fs: Filesystem, brush_dirs: &[std::path::PathBuf], brush_dir: std::path::PathBuf) -> Headless {
