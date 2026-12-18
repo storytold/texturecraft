@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use serde_json::json;
+use texturecraft_engine::formats::RamReservation;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
 use texturecraft_ui_egui::TextureCraftApp;
@@ -58,9 +59,22 @@ fn two_projects_of_one_name_keep_two_autosave_copies() {
     let second = autosave(unsaved_hero(2), &folder, 2);
     drop((first, second));
 
+    // The final file can become visible before the worker releases its save reservation.
+    // Hold the reservation to ensure no worker can still be writing when the fixture is removed.
+    let started = Instant::now();
+    let _reservation = loop {
+        if let Some(reservation) = RamReservation::try_for_save() {
+            break reservation;
+        }
+        assert!(started.elapsed() < WRITE_TIMEOUT, "autosave worker did not finish");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let copies = copies(&folder);
+    assert_eq!(copies.len(), 2, "both projects have one completed autosave copy");
+
     // Each copy opens as the project that wrote it
     let mut layers: Vec<usize> =
-        copies(&folder).iter().map(|path| texturecraft_engine::file_cmds::open_path(path.to_str().unwrap()).unwrap().doc.project.layers.len()).collect();
+        copies.iter().map(|path| texturecraft_engine::file_cmds::open_path(path.to_str().unwrap()).unwrap().doc.project.layers.len()).collect();
     layers.sort_unstable();
     assert_eq!(layers[1], layers[0] + 1, "{layers:?}");
 
