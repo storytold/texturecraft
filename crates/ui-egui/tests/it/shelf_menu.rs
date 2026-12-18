@@ -9,6 +9,7 @@ use texturecraft_ui_egui::TextureCraftApp;
 
 /// The types' positions in the shelf's type row (its table is crate-private)
 const MATERIALS_TYPE: usize = 0;
+const MASKS_TYPE: usize = 2;
 const BRUSHES_TYPE: usize = 4;
 const TEXTURES_TYPE: usize = 6;
 
@@ -176,4 +177,164 @@ fn set_custom_preview_shows_a_picked_picture_until_removed() {
     assert!(picked(&harness).is_empty(), "the tile shows its own thumbnail again");
     right_click(&mut harness, material.label);
     assert!(harness.query_by_label("Remove custom preview").is_none(), "only a tile with a custom preview offers to remove it");
+}
+
+#[test]
+fn custom_preview_textures_live_until_their_last_tile_releases_them() {
+    let mut materials: Vec<_> = MATERIALS.iter().filter(|material| !material.smart).collect();
+    materials.sort_by_key(|material| material.label.to_lowercase());
+    let (first, second) = (materials[0].label, materials[1].label);
+    let directory = super::temp_dir::TempDir::new("shared-shelf-preview");
+    let shared = directory.join("shared.png");
+    let replacement = directory.join("replacement.png");
+    let last = directory.join("last.png");
+    let background = directory.join("background.png");
+    for path in [&shared, &replacement, &last, &background] {
+        image::RgbaImage::from_pixel(164, 164, image::Rgba([40, 160, 90, 255])).save(path).unwrap();
+    }
+
+    // Keep unrelated material thumbnails stable and shared, so the counts below describe only the preview files
+    // added and released by this test.
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.shelf_tab = MATERIALS_TYPE;
+    harness.state_mut().ui.shelf_custom_previews = MATERIALS
+        .iter()
+        .filter(|material| material.label != first && material.label != second)
+        .map(|material| texturecraft_ui_egui::shelf_custom_preview::ShelfCustomPreview {
+            kind: "material".into(),
+            id: material.id.into(),
+            file: background.clone(),
+        })
+        .collect();
+    harness.run_steps(12);
+
+    // Each tile's delayed hover tip has its own material preview texture. Prime both before the
+    // allocation baseline, since the menu interactions below hover these tiles too.
+    for label in [first, second] {
+        let at = harness.get_by_role_and_label(egui::accesskit::Role::ListItem, label).rect().center();
+        harness.hover_at(at);
+        harness.run_steps(60);
+    }
+    harness.hover_at(egui::pos2(-100.0, -100.0));
+    harness.run_steps(3);
+
+    let allocated = |harness: &Harness<'_, TextureCraftApp>| {
+        harness
+            .ctx
+            .tex_manager()
+            .read()
+            .allocated()
+            .filter(|(_, texture)| texture.name.starts_with("thumbs:pictures/"))
+            .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel))
+    };
+
+    // The shared background preview is decoded on the thumbnail worker. Establish the baseline
+    // only after its texture, and any other visible thumbnail work, has settled.
+    let mut previous = allocated(&harness);
+    let mut stable_frames = 0;
+    for _ in 0..120 {
+        harness.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let current = allocated(&harness);
+        if current == previous {
+            stable_frames += 1;
+            if stable_frames == 6 {
+                break;
+            }
+        } else {
+            previous = current;
+            stable_frames = 0;
+        }
+    }
+    assert_eq!(stable_frames, 6, "the preview fixture settles before measuring allocations");
+
+    // The final cleared state also accounts for ordinary thumbnails loaded during the interaction.
+    let mut answers = vec![shared.clone(), shared, replacement, last].into_iter();
+
+    pick_from_menu(&mut harness, first, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
+    pick_from_menu(&mut harness, second, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
+    let shared = allocated(&harness);
+    pick_from_menu(&mut harness, first, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
+    let separate = allocated(&harness);
+    pick_from_menu(&mut harness, second, "Remove custom preview");
+    let remaining = allocated(&harness);
+    pick_from_menu(&mut harness, first, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
+    let replaced_last = allocated(&harness);
+    pick_from_menu(&mut harness, first, "Remove custom preview");
+    let cleared = allocated(&harness);
+
+    println!(
+        "Custom preview (textures, bytes): shared {shared:?}, replaced {separate:?}, removed {remaining:?}, replaced last {replaced_last:?}, cleared {cleared:?}"
+    );
+    let shared_size = shared.1 - cleared.1;
+    assert_eq!(shared.0 - cleared.0, 1, "two tiles sharing a custom preview allocate one texture");
+    assert!(shared_size > 0);
+    assert_eq!((separate.0 - cleared.0, separate.1 - cleared.1), (2, 2 * shared_size));
+    assert_eq!((remaining.0 - cleared.0, remaining.1 - cleared.1), (1, shared_size));
+    assert_eq!((replaced_last.0 - cleared.0, replaced_last.1 - cleared.1), (1, shared_size));
+    assert!(harness.state().ui.shelf_custom_previews.iter().all(|preview| preview.file == background), "the last custom references are removed");
+}
+
+#[test]
+fn the_shelf_uploads_only_the_project_thumbnails_in_view() {
+    const RESOURCE_COUNT: usize = 100;
+    let mut harness = shelf(TEXTURES_TYPE);
+    harness.state_mut().ui.shelf_filter = "visible-tile".into();
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([80, 140, 40, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    for index in 0..RESOURCE_COUNT {
+        harness.state_mut().session.import_resource_bytes(&format!("visible-tile-{index:03}.png"), png.clone()).unwrap();
+    }
+
+    harness.run_steps(3);
+
+    let allocated = harness
+        .ctx
+        .tex_manager()
+        .read()
+        .allocated()
+        .filter(|(_, texture)| texture.name.starts_with("thumbs:pictures/"))
+        .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel));
+    println!("Shelf of {RESOURCE_COUNT} textures: {} uploads retained, {} bytes", allocated.0, allocated.1);
+    assert!(allocated.0 > 0 && allocated.0 < RESOURCE_COUNT);
+}
+
+#[test]
+fn a_focused_smart_mask_can_append_without_replacing_the_existing_mask() {
+    let mut harness = shelf(MASKS_TYPE);
+    let mask = texturecraft_engine::smart_masks::SMART_MASKS.iter().min_by_key(|mask| mask.label.to_lowercase()).unwrap();
+    let layer = harness.state().session.selected_layer().unwrap();
+    texturecraft_engine::execute(&mut harness.state_mut().session, "mask.smart.apply", &json!({"name": mask.id, "layer": layer.0})).unwrap();
+    harness.run_steps(3);
+    let before = harness.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
+    let history = harness.state().session.history_labels().len();
+
+    harness.get_all_by_label(mask.label).next().unwrap().focus();
+    harness.run_steps(2);
+    assert!(harness.get_all_by_label(mask.label).next().unwrap().is_focused());
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Append to mask").is_focused());
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert!(harness.get_all_by_label(mask.label).next().unwrap().is_focused(), "keyboard focus returns to the tile after appending");
+
+    let after = harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref().unwrap().effects.clone();
+    assert!(after.len() > before.effects.len());
+    assert_eq!(&after[..before.effects.len()], &before.effects);
+    assert_eq!(harness.state().session.history_labels().len(), history + 1);
+    texturecraft_engine::execute(&mut harness.state_mut().session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(harness.state().session.doc.project.layer(layer).unwrap().mask.as_ref(), Some(&before));
 }

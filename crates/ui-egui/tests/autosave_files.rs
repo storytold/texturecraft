@@ -32,6 +32,20 @@ fn copies(folder: &Path) -> Vec<PathBuf> {
     files.into_iter().filter(|path| path.extension().is_some_and(|extension| extension == "tcraft")).collect()
 }
 
+/// Wait for the detached writers to release their copy claims before opening or removing the files
+fn wait_for_writers(copies: &[PathBuf]) {
+    let started = Instant::now();
+    loop {
+        let pending: Vec<_> =
+            copies.iter().filter(|path| !texturecraft_engine::copy_claim::CopyClaim::is_available(path).expect("inspect autosave writer claim")).collect();
+        if pending.is_empty() {
+            return;
+        }
+        assert!(started.elapsed() < WRITE_TIMEOUT, "autosave writers still hold {pending:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Runs an app on `session` until the autosave folder holds `count` copies
 fn autosave(session: Session, folder: &Path, count: usize) -> Harness<'static, TextureCraftApp> {
     let mut harness = Harness::builder()
@@ -56,11 +70,13 @@ fn two_projects_of_one_name_keep_two_autosave_copies() {
 
     let first = autosave(unsaved_hero(1), &folder, 1);
     let second = autosave(unsaved_hero(2), &folder, 2);
+    let written = copies(&folder);
     drop((first, second));
+    wait_for_writers(&written);
 
     // Each copy opens as the project that wrote it
     let mut layers: Vec<usize> =
-        copies(&folder).iter().map(|path| texturecraft_engine::file_cmds::open_path(path.to_str().unwrap()).unwrap().doc.project.layers.len()).collect();
+        written.iter().map(|path| texturecraft_engine::file_cmds::open_path(path.to_str().unwrap()).unwrap().doc.project.layers.len()).collect();
     layers.sort_unstable();
     assert_eq!(layers[1], layers[0] + 1, "{layers:?}");
 

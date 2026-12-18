@@ -72,12 +72,12 @@ fn ext_of(path: &str) -> String {
     Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
 
-/// Give `material.load` or `mask.smart.apply` the `path` of the saved asset its `name` names in the
+/// Give an asset command the `path` of the saved asset its `name` names in the
 /// libraries, as a click on the shelf's row does; a built-in smart mask keeps its name
 fn name_library_file(folders: &[PathBuf], id: &str, params: &mut Value) {
     let masks = match id {
         "material.load" => false,
-        "mask.smart.apply" => true,
+        "mask.smart.apply" | "mask.smart.append" => true,
         _ => return,
     };
     let Some(object) = params.as_object_mut() else { return };
@@ -788,5 +788,21 @@ mod tests {
         preloaded_client.command_run("brush.preset.delete", json!({"name": "Ink"})).unwrap();
         assert!(brush_dir.join("Ink.tcbrush").exists());
         let _ = std::fs::remove_dir_all(&brush_dir);
+    }
+
+    #[test]
+    fn append_resolves_saved_masks_only_on_the_trusted_library_route() {
+        let root = tempfile::tempdir().unwrap();
+        let folders = [root.path().to_path_buf()];
+        let path = root.path().join("Stencil.tcmask");
+        std::fs::write(&path, b"fixture").unwrap();
+        let mut saved = json!({"name": "Stencil"});
+        name_library_file(&folders, "mask.smart.append", &mut saved);
+        assert_eq!(saved["path"], path.display().to_string());
+        assert!(saved.get("name").is_none());
+        let mut builtin = json!({"name": "edge_wear"});
+        name_library_file(&folders, "mask.smart.append", &mut builtin);
+        assert_eq!(builtin, json!({"name": "edge_wear"}));
+        assert!(authorize_command("mask.smart.append", &saved).is_err());
     }
 }

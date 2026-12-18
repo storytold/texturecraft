@@ -211,3 +211,158 @@ fn an_external_anchor_cannot_be_saved_or_rebound_in_another_project() {
     assert_eq!(s.doc.project, before);
     assert_eq!(s.history_labels(), history);
 }
+
+#[test]
+fn rejected_external_anchor_rolls_back_imported_resources_and_history() {
+    let mut src = session(128);
+    let (source, _) = multi_effect_mask(&mut src);
+    let mut file = texturecraft_engine::formats::load_project_bytes(&src.smart_mask_bytes(source, "Stencil").unwrap()).unwrap();
+    let holder = file.project.texture_sets[0].stack[0];
+    let mask = file.project.layer_mut(holder).unwrap().mask.as_mut().unwrap();
+    let fill = mask.effects.iter_mut().find(|effect| matches!(effect.kind, EffectKind::Fill { .. })).unwrap();
+    fill.kind = EffectKind::Fill {
+        source: Source::Anchor { anchor: LayerId(999999), channel: texturecraft_engine::core::Channel::Height, ramp: Vec::new() },
+        projection: Default::default(),
+        sampling: Default::default(),
+    };
+    let bytes = texturecraft_engine::formats::save_project_bytes(&file).unwrap();
+    let mut s = session(128);
+    let target = layer(&mut s);
+    execute(&mut s, "mask.add.white", &json!({"layer": target.0})).unwrap();
+    let project = s.doc.project.clone();
+    let resources = s.doc.resources.clone();
+    let history = s.history_labels();
+    let error = s.append_smart_mask_bytes(target, &bytes).unwrap_err();
+    assert!(error.to_string().contains("outside this mask"), "{error}");
+    assert_eq!(s.doc.project, project);
+    assert_eq!(s.doc.resources, resources);
+    assert_eq!(s.history_labels(), history);
+}
+
+#[test]
+fn append_preserves_the_existing_mask_and_is_one_undo_step() {
+    let mut s = session(128);
+    let (target, _) = multi_effect_mask(&mut s);
+    s.doc.project.layer_mut(target).unwrap().mask.as_mut().unwrap().enabled = false;
+    let before = s.doc.project.layer(target).unwrap().mask.clone().unwrap();
+    let pixels = painted(&s, target);
+    let steps = s.history_labels().len();
+    execute(&mut s, "mask.smart.append", &json!({"layer": target.0, "name": "edge_chipped"})).unwrap();
+    let after = s.doc.project.layer(target).unwrap().mask.clone().unwrap();
+    assert_eq!(after.enabled, before.enabled);
+    assert_eq!(after.background, before.background);
+    assert_eq!(&after.effects[..before.effects.len()], &before.effects);
+    assert_eq!(after.effects.len(), before.effects.len() + 3);
+    assert_eq!(painted(&s, target), pixels);
+    assert_eq!(s.history_labels().len(), steps + 1);
+    s.undo().unwrap();
+    assert_eq!(s.doc.project.layer(target).unwrap().mask.as_ref(), Some(&before));
+    assert_eq!(painted(&s, target), pixels);
+    s.redo().unwrap();
+    assert_eq!(s.doc.project.layer(target).unwrap().mask.as_ref(), Some(&after));
+    assert_eq!(painted(&s, target), pixels);
+    s.doc.project.validate().unwrap();
+}
+
+#[test]
+fn saved_append_remaps_colliding_resources_without_changing_the_original() {
+    let mut src = session(128);
+    let (source, image) = multi_effect_mask(&mut src);
+    let bytes = src.smart_mask_bytes(source, "Stencil").unwrap();
+    let mut s = session(128);
+    let mut png = Vec::new();
+    image::RgbaImage::from_fn(4, 4, |_, _| image::Rgba([1, 2, 3, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    assert_eq!(s.import_resource_bytes("stencil.png", png).unwrap(), image);
+    let original = s.doc.resources[&image].clone();
+    let target = layer(&mut s);
+    execute(&mut s, "mask.add.white", &json!({"layer": target.0})).unwrap();
+    let before = s.doc.project.layer(target).unwrap().mask.clone().unwrap();
+    s.append_smart_mask_bytes(target, &bytes).unwrap();
+    let after = s.doc.project.layer(target).unwrap().mask.clone().unwrap();
+    assert_eq!(after.background, before.background);
+    let read = after.effects.iter().flat_map(|effect| effect.images_read()).next().unwrap();
+    assert_ne!(read, image);
+    assert_eq!(s.doc.resources[read], src.doc.resources[&image]);
+    assert_eq!(s.doc.resources[&image], original);
+    assert_eq!(painted(&s, target), painted(&src, source));
+    s.undo().unwrap();
+    assert_eq!(s.doc.project.layer(target).unwrap().mask.as_ref(), Some(&before));
+    s.redo().unwrap();
+    assert_eq!(s.doc.project.layer(target).unwrap().mask.as_ref(), Some(&after));
+    s.doc.project.validate().unwrap();
+}
+
+#[test]
+fn unmasked_append_creates_the_preset_and_apply_still_replaces() {
+    let mut s = session(128);
+    let target = layer(&mut s);
+    execute(&mut s, "mask.smart.append", &json!({"layer": target.0, "name": "edge_chipped"})).unwrap();
+    let mask = s.doc.project.layer(target).unwrap().mask.clone().unwrap();
+    assert!(mask.enabled);
+    assert_eq!(mask.background, texturecraft_engine::core::MaskBackground::Black);
+    assert_eq!(mask.effects.len(), 3);
+    execute(&mut s, "mask.smart.apply", &json!({"layer": target.0, "name": "edge_wear"})).unwrap();
+    assert_eq!(s.doc.project.layer(target).unwrap().mask.as_ref().unwrap().effects.len(), 1);
+    s.undo().unwrap();
+    assert_eq!(s.doc.project.layer(target).unwrap().mask.as_ref(), Some(&mask));
+}
+
+#[test]
+fn append_on_an_instance_copies_inherited_pixels_and_anchors_locally() {
+    let mut s = session(128);
+    let (source, _) = multi_effect_mask(&mut s);
+    let anchor = execute(&mut s, "effect.add.anchor", &json!({"layer": source.0, "target": "mask"})).unwrap()["effect"].as_u64().unwrap();
+    let fill = execute(&mut s, "effect.add.fill", &json!({"layer": source.0, "target": "mask"})).unwrap()["effect"].as_u64().unwrap();
+    let mask = s.doc.project.layer_mut(source).unwrap().mask.as_mut().unwrap();
+    mask.effects.iter_mut().find(|e| e.id.0 == fill).unwrap().kind = EffectKind::Fill {
+        source: Source::Anchor { anchor: LayerId(anchor), channel: texturecraft_engine::core::Channel::Height, ramp: Vec::new() },
+        projection: Default::default(),
+        sampling: Default::default(),
+    };
+    let instance = LayerId(execute(&mut s, "layer.instance", &json!({"layer": source.0})).unwrap()["layer"].as_u64().unwrap());
+    let original = s.doc.project.layer(source).unwrap().mask.clone().unwrap();
+    assert!(s.doc.project.layer(instance).unwrap().mask.is_none());
+    execute(&mut s, "mask.smart.append", &json!({"layer": instance.0, "name": "edge_wear"})).unwrap();
+    assert_eq!(s.doc.project.layer(source).unwrap().mask.as_ref(), Some(&original));
+    let local = s.doc.project.layer(instance).unwrap().mask.clone().unwrap();
+    let new_anchor = local.effects.iter().find(|e| matches!(e.kind, EffectKind::Anchor)).unwrap().id;
+    assert_ne!(new_anchor, LayerId(anchor));
+    assert!(local.effects.iter().any(|e| matches!(&e.kind, EffectKind::Fill { source: Source::Anchor { anchor, .. }, .. } if *anchor == new_anchor)));
+    assert_eq!(painted(&s, instance), painted(&s, source));
+    s.undo().unwrap();
+    assert!(s.doc.project.layer(instance).unwrap().mask.is_none());
+    s.redo().unwrap();
+    assert_eq!(s.doc.project.layer(instance).unwrap().mask.as_ref(), Some(&local));
+    s.doc.project.validate().unwrap();
+}
+
+#[test]
+fn failed_saved_append_leaves_document_and_history_unchanged() {
+    let mut s = session(128);
+    let target = layer(&mut s);
+    execute(&mut s, "mask.add.white", &json!({"layer": target.0})).unwrap();
+    let before = s.doc.project.clone();
+    let history = s.history_labels();
+    assert!(s.append_smart_mask_bytes(target, b"invalid").is_err());
+    assert!(execute(&mut s, "mask.smart.append", &json!({"layer": target.0, "name": "missing"})).is_err());
+    assert_eq!(s.doc.project, before);
+    assert_eq!(s.history_labels(), history);
+}
+
+#[test]
+fn appending_an_empty_saved_mask_is_a_no_op_on_an_existing_mask() {
+    let mut source = session(128);
+    let empty = layer(&mut source);
+    execute(&mut source, "mask.add.white", &json!({"layer": empty.0})).unwrap();
+    let bytes = source.smart_mask_bytes(empty, "Empty").unwrap();
+
+    let mut s = session(128);
+    let (target, _) = multi_effect_mask(&mut s);
+    let before = s.doc.project.clone();
+    let history = s.history_labels();
+
+    s.append_smart_mask_bytes(target, &bytes).unwrap();
+
+    assert_eq!(s.doc.project, before);
+    assert_eq!(s.history_labels(), history);
+}

@@ -1811,7 +1811,7 @@ impl eframe::App for TextureCraftApp {
         channel_manager::poll(self, ctx);
 
         // Resources removed or replaced drop their pictures; another project drops the generator window and its point pick
-        self.thumbs.sync(&self.session);
+        self.thumbs.sync(&self.session, &self.ui.shelf_custom_previews);
         if self.last_project != Some(self.session.project_id) {
             self.last_project = Some(self.session.project_id);
             self.ui.windows.generator_preview = None;

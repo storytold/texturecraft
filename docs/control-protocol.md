@@ -879,11 +879,15 @@ images they read.
 |---|---|
 | `mask.smart.create` | `{layer?, path, name?}`: save the layer's mask (an instance without its own mask saves its source's) to `path` (`.tcmask` is appended if missing, folders are made); `name` defaults to the layer's name. Returns `{path}` |
 | `mask.smart.apply` | `{path, layer?}`: replace the layer's mask with the one in a `.tcmask` file (one undo step; images it needs are added to the project, painted pixels are fitted to the texture set) |
+| `mask.smart.append` | `{name?, path?, layer?}`: append the effects of the named built-in preset or saved `.tcmask` to the layer mask (one undo step). An unmasked layer receives the full preset. |
 
 In the app: right-click a layer > *Create smart mask* saves into the library folder next to the smart
 materials (never over an earlier file), and the shelf lists it under *My smart masks* (Smart masks tab,
-*Your assets*): click it or drop it on a layer. Like `material.save`, both forms with `path` are not
-available through `command_run` on the MCP server, which rejects host paths.
+*Your assets*): click a preset to replace the mask or drop it on a layer to append its effects in
+their saved order and blend modes. Appending keeps the existing mask's background and enabled
+state. An instance with an inherited mask gets its own copy before the append.
+Like `material.save`, forms with `path` are unavailable through `command_run` on the MCP server,
+which rejects host paths.
 
 ## Geometry decals
 

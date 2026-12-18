@@ -88,6 +88,16 @@ pub struct ShelfDrag {
 }
 
 /// Apply `asset` the way a shelf click does: a simple material becomes the brush's material (no
+pub(crate) fn append_mask(app: &mut TextureCraftApp, asset: &Asset) {
+    let Some(layer) = app.session.selected_layer() else { return };
+    let params = match asset {
+        Asset::SmartMask(id) => json!({"name": id, "layer": layer.0}),
+        Asset::SavedMask(path) => json!({"path": path, "layer": layer.0}),
+        _ => return,
+    };
+    app.run("mask.smart.append", params);
+}
+
 /// layer), a smart material does nothing (its tile is highlighted), a smart mask on the selected layer, a filter on the selection (its mask when the mask is selected), an alpha
 /// on the brush, a texture as an image fill.
 pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {

@@ -37,6 +37,8 @@ pub(crate) enum MenuAction {
     ShowIn(PathBuf),
     /// Add the asset to the favorites or take it out.
     Favorite,
+    /// Append a smart mask to the selected layer.
+    AppendMask,
     /// Add the image as a decal at the view's center.
     AddDecal,
 }
@@ -86,6 +88,9 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
     }
     let _ = Divider::horizontal().show(ui);
 
+    if matches!(entry, ShelfEntry::SmartMask(_)) && app.session.selected_layer().is_some() {
+        row(ui, ran, tr("Append to mask"), MenuAction::AppendMask);
+    }
     match &entry {
         ShelfEntry::Image(name) => {
             let reload = MenuItem::new(tr("Reload"));
@@ -141,6 +146,11 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfK
 
     for action in actions {
         match action {
+            MenuAction::AppendMask => {
+                if let Some(asset) = entry.asset() {
+                    crate::shelf::append_mask(app, &asset);
+                }
+            }
             MenuAction::Rename(to) => rename(app, &entry, &to),
             MenuAction::Reload => {
                 if let ShelfEntry::Image(name) = &entry {
