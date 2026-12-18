@@ -282,7 +282,7 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
             strength,
             SliderLook {
                 label: tr("Parallax strength"),
-                range: 0.0..=f64::from(MAX_PARALLAX_STRENGTH),
+                range: 0.0..=MAX_PARALLAX_STRENGTH,
                 decimals: 2,
                 hint: Some(tr("Scales parallax depth independently of height-to-normal strength")),
             },
