@@ -1258,7 +1258,7 @@ fn psd_keeps_small_layers_at_the_requested_size() {
 #[test]
 fn a_psd_mask_contains_one_opaque_layer_with_linear_samples() {
     let bytes = encode_mask((2, 2), vec![0.0, 0.25, 0.5, 1.0], FileFormat::Psd).unwrap();
-    let psd = craft_psd::PsdFile::from_bytes(&bytes).unwrap();
+    let psd = craft::psd::PsdFile::from_bytes(&bytes).unwrap();
     let layers: Vec<_> = psd.iter_layers().collect();
 
     assert_eq!(layers.len(), 1);
