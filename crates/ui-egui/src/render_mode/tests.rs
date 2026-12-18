@@ -17,6 +17,13 @@ fn session() -> Session {
     session
 }
 
+#[test]
+fn a_retained_gpu_image_remains_saveable_before_the_new_view_has_samples() {
+    assert!(super::gpu_save_ready(0, true, false), "the held image can be saved while a new output is starting");
+    assert!(!super::gpu_save_ready(0, false, false), "an empty view is not saveable");
+    assert!(!super::gpu_save_ready(0, true, true), "a save already in progress disables another save");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn answer_save(app: &mut crate::TextureCraftApp, path: std::path::PathBuf) {
     craft::host::Files::answer_next(app.framework_host.files(), craft::host::Picked::Saved { path, file_type: None }).unwrap();
@@ -66,6 +73,38 @@ fn a_failed_cpu_resize_cannot_save_the_previous_frame() {
     assert!(app.render.cpu_error.is_some(), "the replacement render refuses a dimension that cannot fit");
     assert!(app.render.shown.is_none(), "Save cannot reuse the previous render's pixels");
     assert_eq!(app.render.texture.as_ref().map(egui::TextureHandle::id), Some(texture_id));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_paused_cpu_render_keeps_its_frame_and_defers_material_preparation() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(48.0, 32.0));
+    let render_key = super::key(&app, &super::scene_key(&app.session, true), (48, 32));
+    let job = super::start(&app, &context, render_key, (48, 32)).unwrap();
+    let latest = job.latest.clone();
+    app.render.job = Some(job);
+    app.render.shown = Some((1, 1, vec![10, 20, 30, 255]));
+    app.render.texture =
+        Some(context.load_texture("paused render", egui::ColorImage::filled([1, 1], egui::Color32::from_rgb(10, 20, 30)), egui::TextureOptions::LINEAR));
+    super::set_paused(&mut app, &context, true);
+
+    let revision = app.session.caches[0].revision;
+    texturecraft_engine::execute(&mut app.session, "layer.add.fill", &serde_json::json!({"color": [0.9, 0.1, 0.1]})).unwrap();
+    let dirty = app.session.caches[0].dirty.clone();
+    assert!(!dirty.is_empty(), "the new fill is awaiting CPU material preparation");
+
+    super::advance_cpu(&mut app, &context, rect);
+
+    assert_eq!(app.session.caches[0].revision, revision, "a paused view does not composite changed materials");
+    assert_eq!(app.session.caches[0].dirty, dirty, "the pending material edit remains untouched");
+    assert!(std::sync::Arc::ptr_eq(&latest, &app.render.job.as_ref().unwrap().latest), "the CPU worker remains held");
+    assert_eq!(app.render.shown.as_ref().unwrap().2.as_slice(), &[10, 20, 30, 255]);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1062,6 +1101,35 @@ fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn a_queued_gpu_scene_change_does_not_reset_after_pause() {
+    let Some((mut app, context)) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    let trace_work = || {
+        let renderer = render.renderer.read();
+        let trace = renderer.callback_resources.get::<super::TraceState>().unwrap();
+        (trace.resets, trace.sampling_passes)
+    };
+    app.ui.mode = crate::state::Mode::Rendering;
+    app.ui.render.max_samples = 1;
+    super::prepare_viewport(&mut app, &context);
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1));
+    let before = trace_work();
+
+    app.ui.render.bounces += 1;
+    let queued = draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.11);
+    super::set_paused(&mut app, &context, true);
+    submit_gpu_frame(&render, &context, queued);
+    assert_eq!(trace_work(), before, "a queued callback cannot sync or reset its changed scene after Pause");
+
+    super::set_paused(&mut app, &context, false);
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.12));
+    let after_resume = trace_work();
+    assert_eq!(after_resume.0, before.0 + 1, "the changed scene resets once after Resume");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
@@ -1261,6 +1329,7 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     status.lock().unwrap().time.record_test_ticks(&[(1 << 36) - 1, 1]);
     draw(&mut app, 2000.08);
     assert!(super::gpu_time_blocked(&app), "the unknown duration holds this accumulation");
+    assert_eq!(app.render.elapsed, status.lock().unwrap().time.elapsed(), "elapsed GPU time is published after polling even when the sample limit is reached");
     app.ui.render.bounces += 1;
     draw(&mut app, 2000.09);
     let status = status.lock().unwrap();
@@ -1368,6 +1437,32 @@ fn post_effect_edit_retries_a_failed_gpu_render() {
 
     assert!(app.render.gpu_failure.is_none(), "the changed settings can render after a failure");
     assert!(jobs.iter().any(|job| matches!(job.primitive, egui::epaint::Primitive::Callback(_))), "the failed render gets a new tracing callback");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_paused_denoise_edit_resolves_the_new_output_after_resume_at_the_sample_limit() {
+    let Some((mut app, context)) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    app.ui.render.max_samples = 1;
+    app.ui.render.denoise = false;
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1));
+    let before = render.renderer.read().callback_resources.get::<super::TraceState>().unwrap().resolved;
+    assert_eq!(before, Some((1, super::output(&app))));
+
+    super::set_paused(&mut app, &context, true);
+    app.ui.render.denoise = true;
+    draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.2).drop_without_applying_deltas();
+    assert_eq!(render.renderer.read().callback_resources.get::<super::TraceState>().unwrap().resolved, before, "Pause preserves the last resolved output");
+
+    super::set_paused(&mut app, &context, false);
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.3));
+    assert_eq!(
+        render.renderer.read().callback_resources.get::<super::TraceState>().unwrap().resolved,
+        Some((1, super::output(&app))),
+        "Resume resolves the changed display settings without another sample"
+    );
 }
 
 /// After a GPU error the retained image can still be saved: the save reads it back although

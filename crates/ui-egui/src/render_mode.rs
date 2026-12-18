@@ -520,8 +520,7 @@ fn sync_project(app: &mut TextureCraftApp) {
     let project_id = app.session.project_open.then_some(app.session.project_id);
     if app.render.project_id.is_some() && app.render.project_id != project_id {
         let _ = retire_gpu(app);
-        let retired_save = app.render.retired_save.take();
-        app.render = RenderView { project_id, retired_save, ..RenderView::default() };
+        app.render = RenderView { project_id, ..RenderView::default() };
     }
     app.render.project_id = project_id;
 }
@@ -788,6 +787,10 @@ fn advance_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
 
 /// One CPU pass of [`advance_cpu`]: starts, polls or restarts the render and uploads a new frame.
 fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Option<egui::TextureId> {
+    if app.render.is_paused() {
+        return app.render.texture.as_ref().map(TextureHandle::id);
+    }
+
     if !prepare_cpu_materials(&mut app.session, false) {
         app.render.job = None;
         app.render.shown = None;
@@ -906,6 +909,10 @@ fn show_image(has_image: bool, samples: u32) -> bool {
     has_image || samples > 0
 }
 
+fn gpu_save_ready(samples: u32, has_image: bool, saving: bool) -> bool {
+    (samples > 0 || has_image) && !saving
+}
+
 /// The shapes of `frame` over `rect` for the 3D canvas's picture slot: the render's texture, and on the GPU the trace
 /// callback after it (it draws nothing itself and only adds samples to the texture).
 pub(crate) fn paint(frame: &RenderFrame, rect: Rect) -> Vec<egui::Shape> {
@@ -959,6 +966,9 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         let texture = show_image(view.has_image, app.render.samples).then_some(view.held.unwrap_or(view.texture));
         app.render.gpu = Some(view);
         return Some(GpuFrame { texture, callback: None });
+    }
+    if app.render.gpu.is_none() && gpu_time_blocked(app) {
+        return None;
     }
     if !GpuTracer::supported(&render_state.device) || app.render.gpu_error.as_ref().is_some_and(|(failed_key, _)| *failed_key == gpu_scene_key(&app.session)) {
         return None;
@@ -1035,9 +1045,9 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
             let old_has_image = old.as_ref().is_some_and(|previous| previous.has_image);
             let old_spp = old.as_ref().map_or(1, |previous| rescale_spp(previous.spp, previous.size, size));
             let mut held_since = old.as_ref().map_or(now, |previous| previous.held_since);
-            let growing = old.as_ref().is_some_and(|previous| u64::from(previous.size.0) * u64::from(previous.size.1) < u64::from(size.0) * u64::from(size.1));
             let mut held = None;
             let mut held_out = None;
+            let read = old.as_ref().map_or_else(Arc::default, |previous| previous.read.clone());
             let status = old.as_ref().map_or_else(
                 || Arc::new(Mutex::new(GpuStatus { time: GpuTime::new(&render_state.device, &render_state.queue), ..Default::default() })),
                 |previous| previous.status.clone(),
@@ -1045,20 +1055,22 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
             let budget_state = old.as_ref().map_or_else(|| Arc::new(Mutex::new(budget(app))), |previous| previous.budget.clone());
             let (texture, scene_key, scene, spp_control) = match old {
                 // Returning to full size: the old image stays up under its own texture id
-                Some(old) if growing && old.has_image => {
+                Some(mut old) if old.has_image => {
                     let mut renderer = render_state.renderer.write();
-                    if let Some(texture) = old.held {
-                        renderer.free_texture(&texture);
+                    let shown = old.held.take().unwrap_or(old.texture);
+                    let shown_out = old.held_out.take().unwrap_or(old.out);
+                    if shown != old.texture {
+                        renderer.free_texture(&old.texture);
                     }
 
-                    held = Some(old.texture);
-                    held_out = Some(old.out);
+                    held = Some(shown);
+                    held_out = Some(shown_out);
                     held_since = now;
                     (renderer.register_native_texture(&render_state.device, &out_view, wgpu::FilterMode::Linear), old.scene_key, old.scene, old.spp_control)
                 }
-                Some(old) => {
+                Some(mut old) => {
                     let mut renderer = render_state.renderer.write();
-                    if let Some(texture) = old.held {
+                    if let Some(texture) = old.held.take() {
                         renderer.free_texture(&texture);
                     }
 
@@ -1086,7 +1098,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
                 budget: budget_state,
                 spp: old_spp,
                 spp_control,
-                read: Arc::default(),
+                read,
                 has_image: old_has_image,
                 held,
                 held_out,
@@ -1133,10 +1145,12 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     if let Ok(mut shared_budget) = view.budget.lock() {
         *shared_budget = current_budget;
     }
-    let time_pending = {
+    let (time_pending, elapsed) = {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
-        status.time.poll(&render_state.device)
+        let pending = status.time.poll(&render_state.device);
+        (pending, status.time.elapsed())
     };
+    app.render.elapsed = elapsed;
     if time_pending {
         ctx.request_repaint();
     }
@@ -1263,6 +1277,11 @@ impl TraceCallback {
         encoder: &mut wgpu::CommandEncoder,
         renderer: &Renderer,
     ) -> Result<(), String> {
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if status.paused || status.time.pending() {
+            return Ok(());
+        }
+
         let tracer = &mut state.tracer;
         if !state.scene.as_ref().is_some_and(|scene| Arc::ptr_eq(scene, &self.scene)) {
             tracer.set_scene(device, queue, &self.scene)?;
@@ -1273,8 +1292,10 @@ impl TraceCallback {
         if sync_textures {
             state.last_sync = self.now;
         }
-        if (sync_textures && tracer.sync_materials(device, queue, encoder, renderer)?) || state.key != self.key {
+        let reset = (sync_textures && tracer.sync_materials(device, queue, encoder, renderer)?) || state.key != self.key;
+        if reset {
             tracer.reset(device, encoder, self.size.0, self.size.1)?;
+            status.time.reset();
             #[cfg(test)]
             {
                 state.resets += 1;
@@ -1283,10 +1304,6 @@ impl TraceCallback {
             state.resolved = None;
         }
 
-        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        if status.paused || status.time.pending() {
-            return Ok(());
-        }
         let budget = *self.budget.lock().unwrap_or_else(PoisonError::into_inner);
         let samples = tracer.samples();
         let do_trace = status.time.remaining(budget, samples) > 0;
@@ -1492,7 +1509,6 @@ fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, current: Budget) {
     refresh_gpu_budget(app);
 }
 
-#[cfg(test)]
 pub(crate) fn prepare_viewport(app: &mut TextureCraftApp, ctx: &egui::Context) {
     sync_project(app);
     let Some(read) = app.render.retired_save.take() else { return };
@@ -1594,7 +1610,7 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         .map(|(_, error)| trf("The GPU couldn't render this scene: {error}", &[("error", error)]));
     let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
     let ready = if on_gpu {
-        samples > 0 && !saving
+        app.render.gpu.as_ref().is_some_and(|view| gpu_save_ready(samples, view.has_image, saving))
     } else {
         app.render.shown.is_some() && (paused || gpu_time_blocked(app) || (!failed && app.render.shown_output == Some(output(app))))
     };

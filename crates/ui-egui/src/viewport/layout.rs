@@ -34,6 +34,7 @@ pub(super) const VIEWS_NAME: &str = "3D and 2D views";
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays.
 /// `chrome_hidden` is the shell's chrome-hidden state, under which the paint bar goes with the rest of the chrome.
 pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
+    crate::render_mode::prepare_viewport(app, ui.ctx());
     let mode = app.ui.mode;
     let bake_painting = mode == Mode::Baking
         && app.ui.bake_paint_brush.on
