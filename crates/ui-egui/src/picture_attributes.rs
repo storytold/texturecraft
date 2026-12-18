@@ -6,8 +6,13 @@ use std::sync::{Arc, Mutex, Weak};
 use texturecraft_engine::core::Source;
 
 use crate::TextureCraftApp;
+use crate::filter_properties::attribute;
 use crate::i18n::tr;
-use crate::property_sheet::PropertySheet;
+use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::form::Field;
+use craft::ui::pickers::Select;
+use craft::ui::text::SelectableText;
+use egui::Ui;
 
 /// Only the descriptive fields shown in Properties are retained.
 struct Description {
@@ -18,7 +23,7 @@ struct Description {
 
 impl Description {
     fn read(bytes: &[u8]) -> Self {
-        let metadata = craft_metadata::extract(bytes);
+        let metadata = craft::metadata::extract(bytes);
         let mut description = Self {
             author: display_text(metadata.artist.as_deref()),
             caption: display_text(metadata.caption.as_deref()),
@@ -123,27 +128,28 @@ fn dimensions(image: Option<&texturecraft_engine::compose::ImageRes>) -> Option<
 }
 
 /// Inspect one source picture at a time, including any tile the user chooses.
-pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source: &Source, tile_selection: egui::Id) {
+pub(crate) fn show(app: &TextureCraftApp, ui: &mut Ui, source: &Source, tile_selection: egui::Id) {
     let name = match source {
         Source::Image { name, .. } => Some(name.as_str()),
         Source::ImageTiles { tiles, .. } => {
             let options: Vec<_> = tiles.keys().copied().collect();
             let Some(first) = options.first() else { return };
             let id = tile_selection;
-            let selected = sheet.ui.data(|data| data.get_temp::<u32>(id)).filter(|tile| tiles.contains_key(tile)).unwrap_or(*first);
-            let picked = sheet.dropdown(tr("Picture tile"), selected, &options, |tile| tile.to_string(), None).0.unwrap_or(selected);
-            sheet.ui.data_mut(|data| data.insert_temp(id, picked));
+            let selected = ui.data(|data| data.get_temp::<u32>(id)).filter(|tile| tiles.contains_key(tile)).unwrap_or(*first);
+            let entries: Vec<_> = options.iter().map(|tile| Entry::new(*tile, tile.to_string())).collect();
+            let picked = Select::new(tr("Picture tile"), Bind::given(selected), &entries).show(ui).events.committed().copied().unwrap_or(selected);
+            ui.data_mut(|data| data.insert_temp(id, picked));
             tiles.get(&picked).map(String::as_str)
         }
         _ => None,
     };
     let Some(name) = name else { return };
     let size = dimensions(app.session.images.get(name).map(Arc::as_ref));
-    sheet.attribute(tr("Size"), &size.map_or_else(|| tr("Unavailable").to_owned(), |(w, h)| format!("{w} \u{00d7} {h}")));
+    attribute(ui, tr("Size"), size.map_or_else(|| tr("Unavailable").to_owned(), |(w, h)| format!("{w} \u{00d7} {h}")));
 
     let Some(bytes) = app.session.doc.resources.get(name) else { return };
     let cache_id = egui::Id::unique("texturecraft_picture_attributes_cache");
-    let cache = sheet.ui.ctx().data_mut(|data| {
+    let cache = ui.ctx().data_mut(|data| {
         if let Some(cache) = data.get_temp::<Arc<Mutex<PictureCache>>>(cache_id) {
             cache
         } else {
@@ -154,13 +160,15 @@ pub(crate) fn show(app: &TextureCraftApp, sheet: &mut PropertySheet<'_>, source:
     });
     let description = cache.lock().map(|mut cache| cache.description(bytes)).unwrap_or_else(|_| Arc::new(Description::read(bytes)));
     if let Some(author) = &description.author {
-        sheet.attribute(tr("Author"), author);
+        attribute(ui, tr("Author"), author.clone());
     }
     if let Some(caption) = &description.caption {
-        sheet.attribute_text(tr("Description"), caption);
+        Field::new(tr("Description")).show(ui, |ui, _| {
+            SelectableText::new(tr("Description"), caption.clone()).multiline().show(ui);
+        });
     }
     if !description.tags.is_empty() {
-        sheet.attribute(tr("Tags"), &description.tags.join(", "));
+        attribute(ui, tr("Tags"), description.tags.join(", "));
     }
 }
 

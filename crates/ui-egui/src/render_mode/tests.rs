@@ -3,7 +3,7 @@
 use super::frame_floor::{FLOOR_FRAMES, FLOOR_RANGE_S, FrameFloor};
 use super::spp_control::{MAX_SPP, SPP_GROW_PAUSE_FRAMES, SppControl, next_spp, rescale_spp};
 use super::{
-    LOADING_RESTART_S, MOTION_SETTLE_S, Motion, OrbitCamera, SETTLE_HOLD_MAX_S, SETTLE_HOLD_SAMPLES, gpu_scene_key, holds_previous, scene_key, show_image,
+    LOADING_RESTART_S, MOTION_SETTLE_S, Motion, OrbitCamera, SETTLE_HOLD_MAX_S, SETTLE_HOLD_SAMPLES, gpu_scene_key, holds_previous, scene_key,
     take_in_textures, textures_loading, traced_size,
 };
 use texturecraft_engine::Session;
@@ -46,7 +46,9 @@ fn a_failed_cpu_resize_cannot_save_the_previous_frame() {
     app.render.texture = Some(texture);
     let oversized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(u32::MAX as f32));
 
-    let mut output = context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, oversized));
+    let mut output = context.run_ui(Default::default(), |ui| {
+        super::advance_cpu(&mut app, ui.ctx(), oversized);
+    });
     output.textures_delta.clear();
 
     assert!(app.render.cpu_error.is_some(), "the replacement render refuses a dimension that cannot fit");
@@ -65,7 +67,11 @@ fn post_effect_edit_retries_a_failed_cpu_start() {
     let mut app = harness.into_state();
     let oversized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(u32::MAX as f32));
     let draw = |app: &mut crate::TextureCraftApp| {
-        context.run_ui(Default::default(), |ui| super::show_cpu(app, ui, oversized)).drop_without_applying_deltas();
+        context
+            .run_ui(Default::default(), |ui| {
+                let _ = super::advance_cpu(app, ui.ctx(), oversized);
+            })
+            .drop_without_applying_deltas();
     };
     draw(&mut app);
     let previous_error = "previous render failure";
@@ -93,12 +99,17 @@ fn leaving_a_failed_first_render_clears_its_error() {
     let oversized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(u32::MAX as f32));
 
     app.ui.mode = crate::state::Mode::Rendering;
-    context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, oversized)).textures_delta.clear();
+    context
+        .run_ui(Default::default(), |ui| {
+            super::advance_cpu(&mut app, ui.ctx(), oversized);
+        })
+        .textures_delta
+        .clear();
     assert!(app.render.cpu_error.is_some());
     assert!(app.render.texture.is_none());
 
     app.ui.mode = crate::state::Mode::Painting;
-    context.run_ui(Default::default(), |ui| crate::viewport::central(&mut app, ui)).textures_delta.clear();
+    context.run_ui(Default::default(), |ui| crate::viewport::central(&mut app, ui, false)).textures_delta.clear();
 
     assert!(app.render.cpu_error.is_none(), "a new render of the same scene must be able to retry");
 }
@@ -106,11 +117,11 @@ fn leaving_a_failed_first_render_clears_its_error() {
 #[test]
 fn saving_a_cpu_frame_twice_preserves_its_pixels() {
     let pixels = vec![10, 20, 30, 255, 40, 50, 60, 255];
-    let mut view = super::RenderView { shown: Some((2, 1, pixels.clone())), ..Default::default() };
+    let view = super::RenderView { shown: Some((2, 1, pixels.clone())), ..Default::default() };
 
     for _ in 0..2 {
         let png = view.encode_shown_png().unwrap();
-        let decoded = craft_image_codecs::decode(&png).unwrap();
+        let decoded = craft::image_codecs::decode(&png).unwrap();
 
         assert_eq!(decoded.dimensions(), (2, 1));
         assert_eq!(decoded.to_rgba8(), pixels);
@@ -136,7 +147,11 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
         let deadline = Instant::now() + Duration::from_secs(10);
         let effects = super::display(app).effects;
         loop {
-            context.run_ui(Default::default(), |ui| super::show_cpu(app, ui, rect)).drop_without_applying_deltas();
+            context
+                .run_ui(Default::default(), |ui| {
+                    let _ = super::advance_cpu(app, ui.ctx(), rect);
+                })
+                .drop_without_applying_deltas();
             assert!(app.render.cpu_error.is_none(), "{:?}", app.render.cpu_error);
             if app.render.samples == 2 && app.render.shown_effects == Some(effects) {
                 break;
@@ -155,18 +170,20 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     };
     let disabled = super::display(&app).effects;
 
+    // The pass that meets the failure speaks it once through the window's status node, away from the focus
     inject_failure(disabled);
-    context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
-    assert!(app.render.effect_error(disabled).is_some(), "even the default resolve can fail recoverably");
-    assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "a default resolve failure must keep the finished render");
-
     context.enable_accesskit();
-    let status = context.run_ui(Default::default(), |ui| super::overlay(&mut app, ui, rect, false));
+    let status = context.run_ui(Default::default(), |ui| {
+        let _ = super::advance_cpu(&mut app, ui.ctx(), rect);
+    });
     let announcement = status.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().any(|(_, node)| {
-        node.value().is_some_and(|value| value.contains("injected resolve allocation failure")) && node.live() == Some(egui::accesskit::Live::Polite)
+        node.label().is_some_and(|label| label.contains("injected resolve allocation failure")) && node.live() == Some(egui::accesskit::Live::Polite)
     });
     status.drop_without_applying_deltas();
+    assert!(app.render.effect_error(disabled).is_some(), "even the default resolve can fail recoverably");
+    assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "a default resolve failure must keep the finished render");
     assert!(announcement, "the CPU resolve error is announced away from focus");
+    assert!(app.render.cpu_failure_news.is_none(), "it is spoken once");
 
     texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"postEffects": true, "vignette": 1.0})).unwrap();
     frame(&mut app);
@@ -176,11 +193,15 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     let shown = &app.render.shown.as_ref().unwrap().2;
     assert!(shown[0] < baseline[0], "the completed render's corners get darker");
     let png = app.render.encode_shown_png().unwrap();
-    assert_eq!(craft_image_codecs::decode(&png).unwrap().to_rgba8(), app.render.shown.as_ref().unwrap().2);
+    assert_eq!(craft::image_codecs::decode(&png).unwrap().to_rgba8(), app.render.shown.as_ref().unwrap().2);
 
     let failed = super::display(&app).effects;
     inject_failure(failed);
-    context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
+    context
+        .run_ui(Default::default(), |ui| {
+            let _ = super::advance_cpu(&mut app, ui.ctx(), rect);
+        })
+        .drop_without_applying_deltas();
     assert!(app.render.effect_error(failed).is_some());
     assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "a post-processing failure must keep the finished render");
 
@@ -193,7 +214,11 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "changing effects recovers without tracing again");
 
     inject_failure(failed);
-    context.run_ui(Default::default(), |ui| super::show_cpu(&mut app, ui, rect)).drop_without_applying_deltas();
+    context
+        .run_ui(Default::default(), |ui| {
+            let _ = super::advance_cpu(&mut app, ui.ctx(), rect);
+        })
+        .drop_without_applying_deltas();
     assert!(app.render.effect_error(current).is_none(), "a late failure cannot invalidate the frame for new settings");
     assert!(app.render.effect_error(failed).is_some(), "a late failure remains associated with the settings that produced it");
     assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
@@ -296,8 +321,15 @@ fn gpu_app() -> Option<crate::TextureCraftApp> {
 /// Build a GPU rendering frame at a controlled time without executing its callback.
 #[cfg(not(target_arch = "wasm32"))]
 fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64) -> egui::FullOutput {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
     context.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
-        assert!(super::show_gpu(app, ui, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0))));
+        // The pass paints what it advanced, as the 3D view does: the texture, and the callback that traces
+        let frame = super::advance_gpu(app, ui.ctx(), rect).expect("the GPU traces");
+        let frame = match frame.callback {
+            Some(callback) => super::RenderFrame::Gpu { texture: frame.texture, callback: Box::new(callback) },
+            None => super::RenderFrame::Texture { texture: frame.texture },
+        };
+        ui.painter().extend(super::paint(&frame, rect));
     })
 }
 
@@ -391,6 +423,44 @@ fn independent_viewports_can_render_while_both_are_open() {
     assert!(second.gpu.is_some(), "the second viewport has a renderer");
 }
 
+/// A frame that runs a second pass steers the samples per frame once, as a frame of one pass does: the second pass
+/// has the same frame time, and counting it again would grow the samples twice as fast.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
+    let Some(mut once) = gpu_app() else { return };
+    let mut twice = gpu_app().expect("the second app can use the same adapter");
+    let (one_pass, two_passes) = (egui::Context::default(), egui::Context::default());
+    // The samples per frame follow the framework's pass clock (`pass_elapsed`), which its pass hooks keep
+    crate::framework::install_headless(&one_pass);
+    crate::framework::install_headless(&two_passes);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
+
+    for frame in 0..8 {
+        let input = || egui::RawInput { time: Some(f64::from(frame) / 60.0), ..Default::default() };
+        one_pass
+            .run_ui(input(), |ui| {
+                assert!(super::advance_gpu(&mut once, ui.ctx(), rect).is_some());
+            })
+            .drop_without_applying_deltas();
+        let mut passes = 0;
+        two_passes
+            .run_ui(input(), |ui| {
+                passes += 1;
+                if ui.ctx().current_pass_index() == 0 {
+                    ui.ctx().request_discard("a second pass of the same frame");
+                }
+                assert!(super::advance_gpu(&mut twice, ui.ctx(), rect).is_some());
+            })
+            .drop_without_applying_deltas();
+        assert_eq!(passes, 2, "the frame reran its pass");
+    }
+
+    let (spp_once, spp_twice) = (once.render.gpu.as_ref().unwrap().spp, twice.render.gpu.as_ref().unwrap().spp);
+    assert!(spp_once > 1, "quick frames grow the samples per frame");
+    assert_eq!(spp_twice, spp_once, "the second passes did not steer them again");
+}
+
 /// A first completed callback must survive a slow frame's switch to full resolution.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -430,7 +500,8 @@ fn a_gpu_trace_error_is_shown_without_a_cpu_render() {
         assert!(app.render.job.is_none(), "frame {frame}: no CPU render");
         assert_eq!(app.render.gpu_failure.as_ref().map(|(_, shown)| shown.as_str()), Some(error));
     }
-    assert!(app.toasts.iter().any(|toast| toast.text.contains(error)));
+    let raised = app.notices.shown().iter().filter(|notice| notice.error && notice.text.contains(error)).count();
+    assert_eq!(raised, 1, "the error is told once, not on every frame");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -636,23 +707,30 @@ fn textures_load_until_their_tiles_are_uploaded() {
     assert!(textures_loading(&session), "tiles wait to be composited");
 }
 
-/// Orbiting restarts the render every frame (samples back to 0): the last image stays up.
-#[test]
-fn a_restart_keeps_the_previous_image_on_screen() {
-    assert!(show_image(true, 0), "restart with an earlier frame must not show the placeholder");
-    assert!(show_image(true, 5));
-    assert!(show_image(false, 1));
-}
-
-/// Motion halves each dimension without shrinking already tiny views.
+/// Motion traces fewer pixels in the view's shape, without shrinking views already at the floor.
 #[test]
 fn a_moving_camera_traces_smaller_and_a_still_one_at_full_size() {
-    assert_eq!(traced_size((1600, 900), false), (1600, 900));
-    assert_eq!(traced_size((1600, 900), true), (800, 450));
+    for full in [(1600, 900), (1001, 601), (20, 400), (16, 16), (8, 12)] {
+        assert_eq!(traced_size(full, false), full, "a still camera traces the whole view");
 
-    // Tiny views are never made smaller than they are or than 16 pixels
-    assert_eq!(traced_size((10, 10), true), (10, 10));
-    assert_eq!(traced_size((20, 400), true), (16, 200));
+        let moving = traced_size(full, true);
+        assert!(moving.0 <= full.0 && moving.1 <= full.1, "a moving camera never traces more: {full:?} -> {moving:?}");
+    }
+
+    for full in [(1600, 900), (1001, 601)] {
+        let moving = traced_size(full, true);
+        assert!(moving.0 < full.0 && moving.1 < full.1, "a large moving view is traced smaller: {full:?} -> {moving:?}");
+
+        // The traced image is stretched over the view: its shape stays within a pixel of the view's
+        let (width_share, height_share) = (f64::from(moving.0) / f64::from(full.0), f64::from(moving.1) / f64::from(full.1));
+        assert!((width_share - height_share).abs() * f64::from(full.0.max(full.1)) <= 1.0, "{full:?} -> {moving:?}");
+    }
+
+    for tiny in [(16, 16), (8, 12)] {
+        assert_eq!(traced_size(tiny, true), tiny, "a view at or under the floor is not shrunk");
+    }
+    let narrow = traced_size((20, 400), true);
+    assert!(narrow.0 >= traced_size((16, 16), true).0, "the narrow side stays at the floor: {narrow:?}");
 }
 
 /// Camera changes and unfinished uploads keep the preview small until activity settles.
