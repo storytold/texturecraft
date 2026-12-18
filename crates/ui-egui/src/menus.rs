@@ -859,14 +859,14 @@ mod forwarded_shortcut_tests {
     use egui::{Event, Key, Modifiers};
     use egui_kittest::Harness;
 
-    fn harness() -> Harness<'static, TextureCraftApp> {
-        let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    fn harness() -> texturecraft_engine::Result<Harness<'static, TextureCraftApp>> {
+        let session = texturecraft_engine::sample_session(256, 64)?;
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1600.0, 960.0))
             .with_context_setup(crate::framework::install_headless)
             .build_eframe(|context| TextureCraftApp::new(context, session));
         harness.run_steps(4);
-        harness
+        Ok(harness)
     }
 
     fn forward(harness: &mut Harness<'_, TextureCraftApp>, event: Event, held: Modifiers) {
@@ -883,19 +883,20 @@ mod forwarded_shortcut_tests {
     }
 
     #[test]
-    fn forwarded_tab_toggles_the_root_shell() {
-        let mut harness = harness();
+    fn forwarded_tab_toggles_the_root_shell() -> texturecraft_engine::Result<()> {
+        let mut harness = harness()?;
         let hidden = |harness: &Harness<'_, TextureCraftApp>| craft::ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden;
         assert!(!hidden(&harness), "the panels are shown before the forwarded shortcut");
 
         forward(&mut harness, Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }, Modifiers::NONE);
         assert!(hidden(&harness), "the forwarded Hide UI shortcut reaches the shell command path");
+        Ok(())
     }
 
     #[test]
-    fn shifted_clipboard_events_resolve_insert_and_delete_bindings() {
+    fn shifted_clipboard_events_resolve_insert_and_delete_bindings() -> texturecraft_engine::Result<()> {
         for (event, binding) in [(Event::Paste("Layer".into()), "Shift+Insert"), (Event::Cut, "Shift+Delete")] {
-            let mut harness = harness();
+            let mut harness = harness()?;
             bind(&mut harness, binding);
             harness.run_steps(2);
             assert_ne!(harness.state().ui.layout, crate::state::ViewLayout::Only3D, "{binding} did not run before its event");
@@ -904,16 +905,18 @@ mod forwarded_shortcut_tests {
 
             assert_eq!(harness.state().ui.layout, crate::state::ViewLayout::Only3D, "the child event resolves the stored {binding} chord");
         }
+        Ok(())
     }
 
     #[test]
-    fn shifted_clipboard_events_keep_command_shift_paste_binding() {
-        let mut harness = harness();
+    fn shifted_clipboard_events_keep_command_shift_paste_binding() -> texturecraft_engine::Result<()> {
+        let mut harness = harness()?;
         bind(&mut harness, "Ctrl+Shift+V");
         harness.run_steps(2);
 
         forward(&mut harness, Event::Paste("Layer".into()), Modifiers::COMMAND | Modifiers::SHIFT);
 
         assert_eq!(harness.state().ui.layout, crate::state::ViewLayout::Only3D, "Ctrl+Shift+V remains distinct from Shift+Insert");
+        Ok(())
     }
 }
