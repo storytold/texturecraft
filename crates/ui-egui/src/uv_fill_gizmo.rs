@@ -112,14 +112,22 @@ impl ProjectionView {
         }
     }
 
-    fn mesh_uv(&self, pointer: Pos2, anchor: Vec2) -> Vec2 {
+    fn mesh_uv(&self, pointer: Pos2) -> Option<Vec2> {
         let view_uv = self.map.to_uv(pointer);
-        let Some((grid, scales)) = &self.tiles else { return view_uv };
+        let Some((grid, scales)) = &self.tiles else { return Some(view_uv) };
         let packed = Vec2::from_array(grid.from_atlas(view_uv.to_array()));
-        // Match `screen`: an edge point belongs to the frame's tile, even when
-        // the adjacent tile uses a different packed resolution.
-        let frame_origin = anchor.floor();
-        frame_origin + (packed - frame_origin) / Self::block_scale(grid, scales, frame_origin)
+        let tile_origin = packed.floor();
+        let local = packed - tile_origin;
+        let scale = Self::block_scale(grid, scales, tile_origin);
+        // Compact tiles use only the leading part of their atlas block. Do not
+        // let pointer hits in the unused padding masquerade as mesh UVs.
+        let extent = Vec2::splat(scale);
+        let tolerance = 1e-5;
+        if local.cmpgt(extent + Vec2::splat(tolerance)).any() {
+            return None;
+        }
+
+        Some(tile_origin + local.min(extent) / scale)
     }
 
     fn screen(&self, mesh: Vec2, anchor: Vec2) -> Pos2 {
@@ -279,27 +287,36 @@ impl UvFillGizmo {
         // The viewport handles are drawn rather than built from widgets. Give
         // each drawn target a truthful named node and point users to its
         // editable Properties control, which remains the keyboard alternative.
+        let tiling_value = format!("{:.3}, {:.3}", self.placement.tiling.x, self.placement.tiling.y);
+        let rotation_value = format!("{:.3}°", self.placement.rotation);
+        let pivot_value = format!("{:.3}, {:.3}", self.placement.pivot.x, self.placement.pivot.y);
         let handles = [
-            (self.handles[0], "UV top-left scale handle", "Tiling"),
-            (self.handles[1], "UV top-right scale handle", "Tiling"),
-            (self.handles[2], "UV bottom-right scale handle", "Tiling"),
-            (self.handles[3], "UV bottom-left scale handle", "Tiling"),
-            (self.handles[4], "UV top scale handle", "Tiling"),
-            (self.handles[5], "UV right scale handle", "Tiling"),
-            (self.handles[6], "UV bottom scale handle", "Tiling"),
-            (self.handles[7], "UV left scale handle", "Tiling"),
-            (self.rotate, "UV rotation handle", "Rotation"),
-            (self.pivot, "UV pivot handle", "Pivot"),
+            (self.handles[0], "Tiling", "top-left scale handle", tiling_value.as_str()),
+            (self.handles[1], "Tiling", "top-right scale handle", tiling_value.as_str()),
+            (self.handles[2], "Tiling", "bottom-right scale handle", tiling_value.as_str()),
+            (self.handles[3], "Tiling", "bottom-left scale handle", tiling_value.as_str()),
+            (self.handles[4], "Tiling", "top scale handle", tiling_value.as_str()),
+            (self.handles[5], "Tiling", "right scale handle", tiling_value.as_str()),
+            (self.handles[6], "Tiling", "bottom scale handle", tiling_value.as_str()),
+            (self.handles[7], "Tiling", "left scale handle", tiling_value.as_str()),
+            (self.rotate, "Rotation", "handle", rotation_value.as_str()),
+            (self.pivot, "Pivot", "handle", pivot_value.as_str()),
         ];
-        for (index, (center, name, control)) in handles.into_iter().enumerate() {
+        for (index, (center, control, handle, value)) in handles.into_iter().enumerate() {
             let rect = Rect::from_center_size(center, egui::vec2(self.radius * 2.0, self.radius * 2.0));
             let id = ui.make_persistent_id(("uv_fill_gizmo_accessible_handle", self.target.selected.0, self.target.effect.map(|effect| effect.0), index));
             let response = ui.interact(rect, id, egui::Sense::hover());
-            let name = crate::i18n::tr(name);
             let control = crate::i18n::tr(control);
+            let handle = crate::i18n::tr(handle);
+            let name = crate::i18n::trf("{control} {handle}", &[("control", &control), ("handle", &handle)]);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, name));
             ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_description(crate::i18n::trf("Edit this handle with the {control} control in Properties.", &[("control", control)]));
+                node.set_value(crate::i18n::trf("Current value: {value}", &[("value", &value)]));
+                node.set_read_only(true);
+                node.set_description(crate::i18n::trf(
+                    "Pointer-draggable handle. Use the {control} control in Properties for keyboard editing.",
+                    &[("control", &control)],
+                ));
             });
         }
     }
@@ -331,8 +348,7 @@ impl Gizmo for UvFillGizmo {
             return Some(Grab::Scale(index));
         }
 
-        let anchor = self.placement.mesh(Vec2::splat(0.5));
-        let source = self.placement.linear(self.view.mesh_uv(at, anchor)) + self.placement.offset;
+        let source = self.placement.linear(self.view.mesh_uv(at)?) + self.placement.offset;
         (source.cmpge(Vec2::ZERO).all() && source.cmple(Vec2::ONE).all()).then_some(Grab::Move)
     }
 
@@ -347,9 +363,8 @@ impl Gizmo for UvFillGizmo {
     }
 
     fn edit(&self, _app: &TextureCraftApp, _rect: Rect, grab: Grab, from: Pos2, to: Pos2) -> Option<(&'static str, Value)> {
-        let anchor = self.placement.mesh(Vec2::splat(0.5));
-        let start = self.view.mesh_uv(from, anchor);
-        let end = self.view.mesh_uv(to, anchor);
+        let start = self.view.mesh_uv(from)?;
+        let end = self.view.mesh_uv(to)?;
         let delta = end - start;
         if !delta.is_finite() {
             return None;

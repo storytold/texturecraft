@@ -31,9 +31,14 @@ fn drawn_uv_handles_have_named_accessible_nodes_linked_to_properties_controls() 
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (harness, _) = uv_harness();
 
-    for label in ["UV top-left scale handle", "UV rotation handle", "UV pivot handle"] {
+    for label in ["Tiling top-left scale handle", "Rotation handle", "Pivot handle"] {
         assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, label).is_some(), "missing accessible node {label}");
     }
+    let handle = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Tiling top-left scale handle").accesskit_node();
+    assert_eq!(handle.role(), egui::accesskit::Role::Label);
+    assert!(handle.value().is_some_and(|value| value.starts_with("Current value:")), "the node reports its current control state");
+    assert!(handle.is_read_only(), "the drawn handle has no direct assistive-technology edit action");
+    assert!(handle.description().is_some_and(|description| description.contains("keyboard editing")), "the keyboard-editable Properties control is identified");
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Tiling").is_some());
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Rotation").is_some());
 }
@@ -170,7 +175,7 @@ fn uv_frame_tracks_a_small_packed_tile_and_full_size_tile_view() {
         let at = view.screen(mesh, anchor);
 
         assert!(at.distance(map.to_screen(expected[0], expected[1])) < 1e-3);
-        near(view.mesh_uv(at, anchor), mesh);
+        near(view.mesh_uv(at).unwrap(), mesh);
     }
 }
 
@@ -187,23 +192,32 @@ fn boundary_drag_uses_the_frame_tile_for_both_endpoints() {
     let start = view.screen(start_uv, frame_anchor);
     let end = view.screen(end_uv, frame_anchor);
 
-    let delta = view.mesh_uv(end, frame_anchor) - view.mesh_uv(start, frame_anchor);
+    let delta = view.mesh_uv(end).unwrap() - view.mesh_uv(start).unwrap();
     near(delta, end_uv - start_uv);
 }
 
 #[test]
-fn crossing_a_packed_tile_edge_keeps_the_frame_mapping_and_does_not_grab_padding() {
+fn crossing_a_packed_tile_edge_uses_each_rendered_tile_mapping_and_rejects_padding() {
     let map = UvViewMap { rect: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)), scale: [1.0, 1.0], pan: [0.0, 0.0], rotation: 0.0 };
     let mut set = TextureSet::new("Two tiles", 0, 512);
     set.uv_tiles = vec![1001, 1002];
     set.tile_resolutions.insert(1002, 128);
     let view = ProjectionView::new(map, Some(&set), false);
-    let frame_anchor = Vec2::new(1.5, 0.5);
-    let start = view.screen(Vec2::new(2.0, 0.5), frame_anchor);
-    let across_edge = view.screen(Vec2::new(2.01, 0.5), frame_anchor);
+    let frame_anchor = Vec2::splat(0.5);
+    let start_uv = Vec2::new(0.99, 0.5);
+    let across_edge_uv = Vec2::new(1.01, 0.5);
+    let start = view.screen(start_uv, frame_anchor);
+    let across_edge = view.screen(across_edge_uv, frame_anchor);
 
-    near(view.mesh_uv(across_edge, frame_anchor) - view.mesh_uv(start, frame_anchor), Vec2::new(0.04, 0.0));
-    assert!(view.mesh_uv(across_edge, frame_anchor).x > 1.0, "padding stays outside the frame's Move source region");
+    assert!(start.distance(across_edge) < 1.0, "the endpoints are neighboring points on the rendered atlas");
+    near(view.mesh_uv(across_edge).unwrap() - view.mesh_uv(start).unwrap(), across_edge_uv - start_uv);
+
+    let nearby_small_tile_uv = Vec2::new(1.125, 0.5);
+    let nearby_small_tile = view.screen(nearby_small_tile_uv, Vec2::new(1.5, 0.5));
+    near(view.mesh_uv(nearby_small_tile).unwrap(), nearby_small_tile_uv);
+
+    let padding = map.to_screen(1.3 / 2.0, 0.5);
+    assert!(view.mesh_uv(padding).is_none(), "unused block space cannot start a move hit");
 }
 
 #[test]
