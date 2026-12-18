@@ -80,6 +80,10 @@ pub(super) fn decode_entry(
         Ok(name) => name.into_owned(),
         Err(error) => return (0, Err(zip_err(error))),
     };
+    // The project JSON was read and charged before the payload loop. Do not drain and charge it again.
+    if name == "project.json" {
+        return (0, Ok(DecodedEntry::Skip));
+    }
     let mut entry = DeclaredEntryReader::new(entry, declared_bytes, budget.remaining());
 
     let bad = |message: String| (0, Err(malformed(KIND, message)));
@@ -177,8 +181,12 @@ pub(super) fn decode_entry(
     if entry.exceeded {
         return (entry.bytes, Err(FormatError::TooLarge(format!("{name} exceeds its declared size or remaining project byte budget"))));
     }
+    let decode_succeeded = match &decoded.1 {
+        Ok(DecodedEntry::StrokeReplay(Err(FormatError::Malformed { .. }))) => false,
+        result => result.is_ok(),
+    };
     if let Err(error) = drain
-        && decoded.1.is_ok()
+        && decode_succeeded
     {
         return (entry.bytes, Err(FormatError::Io(error)));
     }

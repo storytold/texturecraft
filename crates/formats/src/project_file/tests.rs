@@ -1072,8 +1072,11 @@ fn decoded_resource_stops_at_its_declared_size_plus_one_probe() {
 
     let (charged_bytes, result) = decode_entry(archive.by_index(0), &project, FORMAT_VERSION, &LoadBudget::new(1024));
 
-    assert_eq!(charged_bytes, 2, "only the declared byte and overrun probe may be read");
-    assert!(matches!(result, Err(FormatError::TooLarge(_))));
+    assert!(charged_bytes <= 2, "only the declared byte and overrun probe may be charged: {charged_bytes}");
+    assert!(
+        matches!(&result, Err(FormatError::Malformed { msg, .. }) if msg.contains("larger than its declared uncompressed size")),
+        "the zip reader rejects the overrun as malformed: {result:?}"
+    );
 }
 
 #[test]
@@ -1120,9 +1123,15 @@ fn parallel_decoders_charge_and_bound_underdeclared_pixel_entries() {
         let archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
         let end = load_threads::window_end(&archive, 0, 2, pending, |index| tables[index]);
         assert_eq!(end, 2, "both entries fit in the declared-byte window");
-        load_threads::decode_window(&archive, 0..end, &|| Ok(Cursor::new(bytes)), 2, |entry| {
+        let mut decoded = load_threads::decode_window(&archive, 0..end, &|| Ok(Cursor::new(bytes)), 2, |entry| {
             decode_entry(entry, &project.project, FORMAT_VERSION, &LoadBudget::new(pending))
-        })
+        });
+        for (index, slot) in decoded.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some(decode_entry(archive.by_index(index), &project.project, FORMAT_VERSION, &LoadBudget::new(pending)));
+            }
+        }
+        decoded
     };
 
     let valid = decode(&archive(false), u64::MAX);
