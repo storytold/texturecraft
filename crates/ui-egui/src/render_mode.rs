@@ -1482,7 +1482,7 @@ fn time_limit_edit(ui: &mut Ui, seconds: f64, mut unit: TimeUnit) -> (Option<f64
     let changed = ui
         .push_id("render-time-limit", |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr("Maximum time"));
+                Text::new(tr("Maximum time")).show(ui);
                 let edit = ui
                     .add(egui::DragValue::new(&mut value).range(0.0..=f64::from(u32::MAX) / seconds_per_unit).max_decimals(3))
                     .on_hover_text(tr("Use zero for no time limit"));
