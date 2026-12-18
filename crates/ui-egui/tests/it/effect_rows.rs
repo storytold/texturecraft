@@ -329,6 +329,7 @@ fn adding_from_a_mask_thumbnail_inserts_above_its_selected_effect() {
         .with_size(egui::vec2(1600.0, 1400.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
     harness.run_steps(4);
 
     harness.get_by_label("Select the mask (Alt+click: show it in the viewport, Shift+click: switch it on or off) (Mask insertion target)").click_secondary();
