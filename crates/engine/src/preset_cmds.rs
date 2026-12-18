@@ -386,8 +386,11 @@ mod tests {
         session.export_presets.write(&renamed, Some("Legacy only")).unwrap();
         assert!(!legacy.join("legacy.json").exists());
         assert_eq!(session.export_presets.files["renamed legacy"].parent(), Some(legacy.as_path()));
-        run(&mut session, "export.preset.remove", json!({"name": "Legacy only"})).unwrap();
+        let index = session.export_presets.find("Legacy only").unwrap();
+        session.export_presets.list[index].name = "Renamed legacy".into();
+        run(&mut session, "export.preset.remove", json!({"name": "Renamed legacy"})).unwrap();
         assert!(!legacy.join("legacy.json").exists(), "removal follows the selected source file");
+        assert!(!session.export_presets.files.contains_key("renamed legacy"));
     }
 
     fn run(s: &mut Session, id: &str, p: Value) -> Result<Value> {
