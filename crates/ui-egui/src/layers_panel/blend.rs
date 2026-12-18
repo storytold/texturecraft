@@ -75,7 +75,7 @@ impl Component for GeometryBlendCell {
     }
 
     fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
-        self.pair_size = self.pair.as_mut().map_or(Vec2::ZERO, |pair| cx.child("blend", pair, Proposal::Min));
+        self.pair_size = self.pair.as_mut().map_or(Vec2::ZERO, |pair| cx.child("blend", pair, cx.proposal));
         self.badge_size = self.badge.as_mut().map_or(Vec2::ZERO, |badge| cx.child("geometry", badge, Proposal::Min));
         if self.badge.is_some() {
             Vec2::new(self.pair_size.x + cx.style.gap + self.badge_size.x, self.pair_size.y.max(self.badge_size.y))
