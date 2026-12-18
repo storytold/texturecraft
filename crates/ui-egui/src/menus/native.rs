@@ -1,22 +1,28 @@
-//! Native macOS menus from TextureCraft's catalog and current shortcut assignments.
+//! Native macOS menus from the same menu model the in-window bar shows ([`super::model`]), with the current shortcut
+//! assignments and command states.
 
-use craft_keymap::{CommandRef, Platform};
-use craft_menu::{Gate, Item, ItemKind, ItemRole, LanguageChoice, LanguageLabels, LanguageMenu, LanguageRow, Layout, LayoutOptions, MenuRole, Node, Row};
-use craft_ui::runtime::windows::WindowHost;
-use serde_json::json;
+use craft::keymap::{CommandRef, Platform};
+use craft::menu::{Gate, Item, ItemRole, LanguageChoice, LanguageLabels, LanguageMenu, LanguageRow, Layout, LayoutOptions, MenuBar, MenuRole, Node};
+use craft::ui::runtime::overlay::{OpenFilter, any_open};
+use craft::ui::runtime::windows::WindowHost;
+use serde_json::{Value, json};
 
-use super::{CATALOG, TOP, checked, enabled, invoke, item_label, submenu_enabled};
+use super::{CATALOG, RECENT_OPEN, checked, enabled, invoke};
 use crate::TextureCraftApp;
 use crate::i18n::{self, tr};
 use crate::theme::Brightness;
 
+/// The Help items the app menu shows after About, with the labels they have there.
+const APP_MENU_LINKS: [(&str, &str); 2] = [("ui.help.checkForUpdates", "Check for Updates…"), ("ui.help.discord", "Join the ArtCraft Discord…")];
+
 pub(crate) fn install(app: &mut TextureCraftApp, ctx: &egui::Context) {
     app.bindings.sync(&app.ui.keymap, Platform::Mac);
-    let bar = layout(app, &states(app)).bar;
-    app.native_menu = craft_menu::mac::install(ctx, &bar);
+    super::sync(app, ctx);
+    let bar = layout(app).bar;
+    app.native_menu = craft::menu::mac::install(ctx, &bar);
     // The minimal menu still sends Quit through the window's unsaved-changes prompt.
     if app.native_menu.is_none()
-        && let Err(error) = craft_menu::mac::install_app_menu(ctx, crate::os_window::name())
+        && let Err(error) = craft::menu::mac::install_app_menu(ctx, crate::os_window::name())
     {
         log::warn!("could not install the app menu: {error}");
     }
@@ -53,68 +59,38 @@ fn states(app: &TextureCraftApp) -> States {
     })
 }
 
-fn layout(app: &TextureCraftApp, states: &States) -> Layout {
-    let keymap = app.bindings.menu_keymap();
-    let mut rows = Vec::with_capacity(CATALOG.len() + app.ui.recent.len());
-    let mut updates = None;
-    let mut discord = None;
-    for (item, &(enabled, checked)) in CATALOG.iter().zip(states) {
-        let path: Vec<_> = std::iter::once(item.menu).chain(item.sub).collect();
-        if item.label == "-" {
-            rows.push(Row::separator(&path));
-            continue;
-        }
-        if item.id == "ui.recent.clear" && !app.ui.recent.is_empty() {
-            for path_name in &app.ui.recent {
-                let open = CommandRef::with_params("ui.openRecent", json!({"path": path_name}));
-                rows.push(Row::new(&path, open, path_name));
-            }
-            rows.push(Row::separator(&path));
-        }
-        let command = CommandRef::new(item.id);
-        let shortcut = keymap.shown_chord(&command);
-        let link = match item.id {
-            "ui.help.checkForUpdates" => Some((&mut updates, "Check for Updates…")),
-            "ui.help.discord" => Some((&mut discord, "Join the ArtCraft Discord…")),
-            _ => None,
-        };
-        if let Some((slot, label)) = link {
-            let mut link = Item::new(command, tr(label)).english(label).enabled(enabled);
-            link.shortcut = shortcut;
-            *slot = Some(Node::Item(link));
-            continue;
-        }
-        let mut row = Row::new(&path, command, item_label(app, item)).english(item.label).enabled(enabled);
-        row.shortcut = shortcut;
-        if let Some(on) = checked {
-            row.kind = ItemKind::Check(on);
-        }
-        rows.push(row);
+/// The menu bar the window shows (its states and keys applied by [`super::sync`]), laid out as a Mac app's: the app
+/// menu takes About, Settings and Quit, and the Help links after About; Edit ends with the language and appearance.
+fn layout(app: &TextureCraftApp) -> Layout {
+    let keymap = app.bindings.map();
+    let mut bar: MenuBar = (*app.menu_bar).clone();
+    let mut links: Vec<Node> = Vec::new();
+    for menu in &mut bar.menus {
+        menu.children.retain(|node| !matches!(node, Node::Item(item) if APP_MENU_LINKS.iter().any(|(id, _)| item.command.id == *id)));
     }
-
-    let mut bar = craft_menu::from_items(&TOP, &rows);
+    for (id, label) in APP_MENU_LINKS {
+        if CATALOG.iter().any(|item| item.id == id) {
+            let command = CommandRef::new(id);
+            let mut link = Item::new(command.clone(), tr(label)).english(label).enabled(enabled(app, id));
+            link.shortcut = keymap.shown_chord(&command);
+            links.push(Node::Item(link));
+        }
+    }
     for (name, role) in [("File", MenuRole::File), ("Edit", MenuRole::Edit), ("Window", MenuRole::Window), ("Help", MenuRole::Help)] {
-        bar.tag_menu(name, role);
+        bar.tag_menu(tr(name), role);
     }
     bar.tag_item(&CommandRef::new("ui.about"), ItemRole::About);
     bar.tag_item(&CommandRef::new("ui.settings"), ItemRole::Settings);
     bar.tag_item(&CommandRef::new("ui.quit"), ItemRole::Quit);
     for menu in &mut bar.menus {
-        menu.title = tr(&menu.title).to_owned();
-        for node in &mut menu.children {
-            if let Node::Submenu { label, enabled, .. } = node {
-                *enabled = submenu_enabled(app, label);
-                *label = tr(label).to_owned();
-            }
-        }
         if menu.role == MenuRole::Edit {
             menu.children.extend([language(app), brightness(app)]);
         }
     }
     let label = |s| tr(s).to_owned();
-    let keys = |chord: &craft_keymap::Chord| keymap.holder(chord);
+    let keys = |chord: &craft::keymap::Chord| keymap.holder(chord);
     let options = LayoutOptions::new(crate::os_window::name()).label(&label).keys(&keys);
-    let mut layout = craft_menu::mac_layout(&bar, &options);
+    let mut layout = craft::menu::mac_layout(&bar, &options);
     if let Some(menu) = layout.bar.menus.first_mut() {
         // mac_layout supplies Cmd+Q. An explicit replacement or removal still belongs to the user.
         for node in &mut menu.children {
@@ -127,17 +103,17 @@ fn layout(app: &TextureCraftApp, states: &States) -> Layout {
             }
         }
         if let Some(at) = menu.children.iter().position(|n| matches!(n, Node::Item(item) if item.role == Some(ItemRole::About))) {
-            menu.children.splice(at + 1..at + 1, updates.into_iter().chain(discord));
+            menu.children.splice(at + 1..at + 1, links);
         }
     }
     layout
 }
 
+/// What the native menus may run now: nothing but the system items while a modal dialog is open or the shortcuts dialog
+/// records a chord.
 fn gate(app: &TextureCraftApp, ctx: &egui::Context) -> Gate {
-    Gate::default()
-        .modal(crate::docking::input_blocked(app, ctx) || app.ui.windows.unsaved.is_some())
-        .recording_shortcut(app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx))
-        .text_editing(WindowHost::of(ctx).typing())
+    let recording = app.ui.windows.settings_draft.as_ref().is_some_and(crate::settings_window::shortcuts_page::recording);
+    Gate::default().modal(any_open(ctx, OpenFilter::Modal)).recording_shortcut(recording).text_editing(WindowHost::of(ctx).typing())
 }
 
 pub(crate) fn clicks(app: &mut TextureCraftApp, ctx: &egui::Context) {
@@ -147,7 +123,7 @@ pub(crate) fn clicks(app: &mut TextureCraftApp, ctx: &egui::Context) {
             continue;
         }
         match command.id.as_str() {
-            craft_menu::LANGUAGE_COMMAND => {
+            craft::menu::LANGUAGE_COMMAND => {
                 let code = match LanguageChoice::from_command(&command) {
                     Some(LanguageChoice::Automatic) => i18n::SYSTEM_LANGUAGE.into(),
                     Some(LanguageChoice::Code(code)) => code,
@@ -161,8 +137,8 @@ pub(crate) fn clicks(app: &mut TextureCraftApp, ctx: &egui::Context) {
                     app.ui.prefs.brightness = level;
                 }
             }
-            "ui.openRecent" => {
-                if let Some(path) = command.params["path"].as_str() {
+            RECENT_OPEN => {
+                if let Some(path) = command.params.get("path").and_then(Value::as_str) {
                     crate::windows::open_path(app, path);
                 }
             }
@@ -174,13 +150,13 @@ pub(crate) fn clicks(app: &mut TextureCraftApp, ctx: &egui::Context) {
 pub(crate) fn sync(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let Some(mut native) = app.native_menu.take() else { return };
     native.set_gate(gate(app, ctx));
-    // Settings can apply a new binding in the UI pass, after the frame's keyboard dispatch.
+    // Settings can apply a new binding in the UI pass, after the frame's key stage.
     app.bindings.sync(&app.ui.keymap, Platform::Mac);
     let states = states(app);
     let prefs = &app.ui.prefs;
     let project = (app.session.project_open, app.session.tool.tool.label(), &app.ui.recent);
     let inputs = (project, prefs.language.as_str(), prefs.brightness.label(), &app.ui.keymap, &states);
-    native.sync_with(&inputs, || layout(app, &states));
+    native.sync_with(&inputs, || layout(app));
     app.native_menu = Some(native);
 }
 
@@ -193,18 +169,20 @@ mod tests {
         let session = texturecraft_engine::Session::closed().unwrap();
         let mut harness =
             egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
+        let ctx = harness.ctx.clone();
         let app = harness.state_mut();
         let recent = "recent.tcraft";
         app.ui.recent.push(recent.into());
         app.ui.keymap.insert("file.open".into(), "Ctrl+Comma".into());
         app.ui.keymap.insert("ui.quit".into(), String::new());
         app.bindings.sync(&app.ui.keymap, Platform::Mac);
-        let bar = layout(app, &states(app)).bar;
+        super::super::sync(app, &ctx);
+        let bar = layout(app).bar;
         let [application, file, ..] = &bar.menus[..] else { panic!("missing menu") };
         assert_eq!(application.role, MenuRole::App);
         assert_eq!(file.role, MenuRole::File);
-        let file = craft_menu::MenuBar::new(vec![file.clone()]);
-        assert!(file.find(&CommandRef::with_params("ui.openRecent", json!({"path": recent}))).is_some());
+        let file = MenuBar::new(vec![file.clone()]);
+        assert!(file.find(&CommandRef::with_params(RECENT_OPEN, json!({"path": recent}))).is_some());
         assert_eq!(file.find(&CommandRef::new("file.open")).unwrap().shortcut, crate::keymap::parse("Ctrl+Comma"));
         assert!(bar.find(&CommandRef::new("ui.settings")).unwrap().shortcut.is_none());
         assert!(bar.find(&CommandRef::new("ui.quit")).unwrap().shortcut.is_none());
