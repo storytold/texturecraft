@@ -1224,7 +1224,6 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         loading,
         now,
         size,
-        out: view.out.clone(),
         out_view: view.out_view.clone(),
         status: view.status.clone(),
     };
@@ -1299,7 +1298,6 @@ pub(crate) struct TraceCallback {
     loading: bool,
     now: f64,
     size: (u32, u32),
-    out: wgpu::Texture,
     out_view: wgpu::TextureView,
     status: Arc<Mutex<GpuStatus>>,
 }

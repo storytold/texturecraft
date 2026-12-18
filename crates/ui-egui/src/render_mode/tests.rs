@@ -1576,7 +1576,7 @@ fn pausing_after_a_resolve_keeps_the_last_painted_image_visible_and_saveable() {
     };
     super::set_paused(&mut app, &context, true);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
-    context.run_ui(egui::RawInput { time: Some(MOTION_SETTLE_S + 0.2), ..Default::default() }, |ui| {
+    let _ = context.run_ui(egui::RawInput { time: Some(MOTION_SETTLE_S + 0.2), ..Default::default() }, |ui| {
         let frame = super::advance_gpu(&mut app, ui.ctx(), rect).expect("the paused GPU view remains active");
         assert_eq!(frame.texture, Some(texture), "Pause keeps the last resolved image on screen");
     });
