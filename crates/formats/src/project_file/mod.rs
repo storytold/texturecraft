@@ -577,7 +577,7 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
             metadata
                 .entry(index)
                 .ok()
-                .and_then(|entry| entry.name().ok().map(str::to_owned))
+                .and_then(|entry| entry.name().ok().map(|name| name.into_owned()))
                 .and_then(|name| pixel_table_bytes(&project_file.project, &name).ok().flatten())
                 .unwrap_or(u64::MAX)
         });
