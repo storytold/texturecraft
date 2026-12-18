@@ -1,7 +1,7 @@
 //! Edit › Settings › Libraries: the library locations, the built-in ones first, and the Name and Path rows that add
 //! one while no project is open.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use craft::behavior::{ColumnKey, ColumnWidth, IconId, keyed};
 use craft::ui::buttons::IconButton;
@@ -108,7 +108,7 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
     // Keys are positions in `rows`, which lives for this pass only: a press is turned into the location's name below
     let keys: Vec<usize> = (0..rows.len()).collect();
     let source = keyed(&keys, |at| *at);
-    let removed: RefCell<Option<String>> = RefCell::new(None);
+    let removed: Cell<Option<usize>> = Cell::new(None);
     // New assets are saved to the user's assets, which is always the default: another default needs the asset model
     // to choose, so the group holds row 0 and its one radio is inert.
     let mut default_row = 0_usize;
@@ -146,13 +146,13 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
                     }
                     row.trailing_field(remove, move |pressed| {
                         if clicked(&pressed) {
-                            removed.replace(Some(name.clone()));
+                            removed.set(Some(at));
                         }
                     })
                 });
         });
     });
-    removed.into_inner().filter(|name| !built_in.iter().any(|(built_in, _)| built_in == name)).map(Change::Remove)
+    removed.get().filter(|at| *at >= built_in.len()).and_then(|at| rows.get(at)).map(|(name, _)| Change::Remove(name.clone()))
 }
 
 /// The built-in library locations as (name, path): the user's assets in the data folder, the
