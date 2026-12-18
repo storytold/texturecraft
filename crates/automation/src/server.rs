@@ -159,10 +159,10 @@ pub struct ReimportParams {
 pub struct MeshExportParams {
     /// Output file relative to the write root; the format's extension is appended if missing.
     pub path: String,
-    /// obj, glb, gltf, fbx, dae, ply, usda, usdc or usdz. Defaults to the path extension, then obj.
+    /// obj, glb, usda, usdc or usdz. Defaults to the path extension, then obj.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// Set false to preserve polygons where UVs and the format allow it. glTF and GLB use triangles.
+    /// Set false to preserve polygons where UVs and the format allow it. GLB uses triangles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triangulate: Option<bool>,
     /// Export the tessellated height-displaced surface, when displacement is enabled in the 3D view (default false).
@@ -410,8 +410,19 @@ impl TexturecraftMcp {
                 "mesh.reimport" if p.get("path").is_none() => {
                     b.call("command.run", json!({"id": "file.reimportMesh", "params": {"preserveStrokes": p.get("preserveStrokes")}})).await
                 }
-                "project.save" | "project.open" | "mesh.import" | "mesh.reimport" | "mesh.export" | "mesh.exportNoOverwrite" | "bake.mesh.add"
-                | "resource.import" | "material.save" | "material.load" | "textures.export" | "command.batch" | "render" => {
+                "project.save"
+                | "project.open"
+                | "mesh.import"
+                | "mesh.reimport"
+                | "mesh.export"
+                | "mesh.exportNoOverwrite"
+                | "bake.mesh.add"
+                | "resource.import"
+                | "material.save"
+                | "material.load"
+                | "textures.export"
+                | "command.batch"
+                | "render" => {
                     Err(bad(format!("`{method}` with paths works in headless mode only: the running app reads and writes its own files (use ui_menu_invoke)")))
                 }
                 _ => b.call(method, p).await,
@@ -567,7 +578,7 @@ impl TexturecraftMcp {
         to_result(self.call("mesh.reimport", params(&p)).await)
     }
 
-    #[tool(description = "Export the mesh (obj, glb, gltf, fbx, dae, ply, usda, usdc or usdz; path relative to the write root). \
+    #[tool(description = "Export the mesh (obj, glb, usda, usdc or usdz; path relative to the write root). \
         May replace output files. Use mesh_export_no_overwrite if existing files must be preserved. \
         Returns {path, textures?, warnings?}; textures lists any companion files.")]
     async fn mesh_export(&self, Parameters(p): Parameters<MeshExportWithReplacementParams>) -> Result<CallToolResult, McpError> {
