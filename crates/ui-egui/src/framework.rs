@@ -16,7 +16,7 @@ use std::sync::Arc;
 use craft::host::target::ShellInfo;
 use craft::host::{AppIconSource, AppInfo, Host};
 use craft::ui::runtime::commands::CommandInput;
-use craft::ui::runtime::env::{RootEnv, Scale};
+use craft::ui::runtime::env::{Direction, RootEnv, Scale};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::keys::{Intent, with_window_intents};
 use craft::ui::runtime::overlay::{self, OpenFilter};
@@ -140,7 +140,8 @@ impl TextureCraftApp {
         crate::menus::sync(self, ctx);
 
         let (theme, mode) = self.ui.prefs.brightness.theme();
-        let mut root = RootEnv::new().theme(theme).mode(mode).scale(Scale::new(scale)).accents(Some(self.ui.prefs.accent.seeds()));
+        let dir = if crate::i18n::is_rtl() { Direction::Rtl } else { Direction::Ltr };
+        let mut root = RootEnv::new().theme(theme).mode(mode).scale(Scale::new(scale)).direction(dir).accents(Some(self.ui.prefs.accent.seeds()));
         // As the shortcuts always did, a held key runs its command again on each repeat
         root.shortcuts_repeat = true;
 

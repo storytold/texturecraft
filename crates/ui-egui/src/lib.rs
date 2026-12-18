@@ -1860,6 +1860,10 @@ impl eframe::App for TextureCraftApp {
             autosave_notice::poll(self);
         }
         i18n::set_language(&self.ui.prefs.language);
+        let rtl = i18n::is_rtl();
+        if ctx.global_style().right_to_left != rtl {
+            ctx.all_styles_mut(|s| s.right_to_left = rtl);
+        }
         #[cfg(target_arch = "wasm32")]
         {
             self.bindings.sync_captured();

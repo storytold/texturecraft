@@ -37,7 +37,7 @@ pub struct Language {
     pub english: &'static str,
 }
 
-const COUNT: usize = 11;
+const COUNT: usize = 12;
 
 pub static LANGUAGES: [Language; COUNT] = [
     Language { code: "en", name: "English", english: "English" },
@@ -51,6 +51,7 @@ pub static LANGUAGES: [Language; COUNT] = [
     Language { code: "zh-Hans", name: "简体中文", english: "Chinese (Simplified)" },
     Language { code: "ko", name: "한국어", english: "Korean" },
     Language { code: "ar", name: "العربية", english: "Arabic" },
+    Language { code: "he", name: "עברית", english: "Hebrew" },
 ];
 
 // Rendering and preferences use the UI thread, including independent test harnesses.
@@ -115,8 +116,19 @@ pub const SYSTEM_LANGUAGE: &str = "";
 
 /// Switch the calling UI thread's language. [`SYSTEM_LANGUAGE`] follows the system.
 pub fn set_language(code: &str) {
-    let code = if code == SYSTEM_LANGUAGE { system_language() } else { code };
+    let code = if code == SYSTEM_LANGUAGE {
+        system_language()
+    } else if code.eq_ignore_ascii_case("iw") {
+        "he"
+    } else {
+        code
+    };
     CURRENT.set(LANGUAGES.iter().position(|l| l.code.eq_ignore_ascii_case(code) && available(l.code)).unwrap_or(0));
+}
+
+/// Whether the active UI language reads right to left.
+pub fn is_rtl() -> bool {
+    matches!(current().code, "ar" | "he")
 }
 
 /// The current UI language.
@@ -180,6 +192,7 @@ pub fn language_for_locale(locale: &str) -> &'static str {
     match lang.as_str() {
         "pt" => "pt-BR",
         "zh" => "zh-Hans",
+        "iw" | "he" => "he",
         l => LANGUAGES.iter().find(|x| x.code == l).map_or("en", |x| x.code),
     }
 }
@@ -425,6 +438,8 @@ mod tests",
             ("ja", "ja"),
             ("ko_KR", "ko"),
             ("ar-EG", "ar"),
+            ("he-IL", "he"),
+            ("iw_IL", "he"),
             ("ru-SK", "ru"),
             ("ru_RU.UTF-8", "ru"),
             ("nl-NL", "en"),
@@ -432,8 +447,17 @@ mod tests",
         ] {
             assert_eq!(language_for_locale(locale), code, "{locale}");
         }
+        // Hebrew is always listed, but the interface only switches when its catalog is embedded
+        set_language("he");
+        let embedded = CRAFT_I18N.iter().any(|&(locale, ..)| locale == "he");
+        assert_eq!(available("he"), embedded);
+        assert_eq!(current().code, if embedded { "he" } else { "en" });
+        assert_eq!(is_rtl(), embedded);
+        set_language("iw");
+        assert_eq!(current().code, if embedded { "he" } else { "en" });
         set_language("de");
         assert_eq!(current().code, if available("de") { "de" } else { "en" });
+        assert!(!is_rtl());
         set_language("en");
     }
 
