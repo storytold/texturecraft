@@ -363,6 +363,7 @@ mod tests {
         let current = root.path().join("redirected").join(APP_NAME).join("brushes");
         let legacy = root.path().join("home").join("Documents").join(APP_NAME).join("brushes");
         std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("brush"), b"legacy").unwrap();
 
         assert_eq!(existing_data_child(current.clone(), legacy.clone()), legacy);
         assert!(current.parent().is_some_and(|parent| !parent.exists()), "the fallback does not copy or move user data");
