@@ -1023,6 +1023,7 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
         .with_size(egui::vec2(1600.0, 1200.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
     h.run_steps(4);
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
         let row = h.get_by_role_and_label(egui::Role::ListItem, row).rect();
