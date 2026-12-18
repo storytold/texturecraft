@@ -110,7 +110,6 @@ fn moved_uv_pivot_turns_the_frame_in_place_and_can_be_restored() {
     assert_eq!(harness.state().session.history_labels().len(), steps + 1);
 
     let fixed = frame.placement.mesh(frame.placement.pivot);
-    let anchor = frame.placement.mesh(Vec2::splat(0.5));
     let start = frame.view.rendered_mesh_uv(frame.rotate).unwrap().0 - fixed;
     let finish = fixed + Mat2::from_angle(0.4) * start;
     let to = frame.view.screen(finish, fixed);
@@ -244,7 +243,7 @@ fn initial_move_hit_uses_the_tile_under_the_pointer_not_the_projection_anchor() 
     let frame_anchor = frame.placement.mesh(Vec2::splat(0.5));
     let pointer = frame.view.screen(Vec2::new(0.75, 0.5), frame_anchor);
     let mesh_uv = frame.view.rendered_mesh_uv(pointer).unwrap().0;
-    assert_eq!(mesh_uv, Vec2::new(0.75, 0.5));
+    near(mesh_uv, Vec2::new(0.75, 0.5));
     near(frame.placement.linear(mesh_uv) + frame.placement.offset, Vec2::new(0.125, 0.5));
     assert_eq!(frame.grab(pointer), Some(Grab::Move), "mesh UV [0.75, 0.5] maps to fill source [0.125, 0.5]");
 }

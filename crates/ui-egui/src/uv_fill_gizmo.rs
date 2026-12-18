@@ -326,7 +326,7 @@ impl UvFillGizmo {
             response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, name));
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_value(crate::i18n::trf("Current value: {value}", &[("value", &value)]));
-                node.set_read_only(true);
+                node.set_read_only();
                 node.set_description(crate::i18n::trf(
                     "Pointer-draggable handle. Use the {control} control in Properties for keyboard editing.",
                     &[("control", &control)],
