@@ -197,6 +197,73 @@ impl BatchFile {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl BatchRoot<'_> {
+    fn publish_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        #[cfg(windows)]
+        {
+            match self {
+                Self::Ambient => windows_export::with_ambient_child(from, |source| {
+                    windows_export::with_ambient_child(to, |target| windows_export::rename_new(source, target))
+                }),
+                Self::Dir(dir) => {
+                    windows_export::with_child(dir, from, |source| windows_export::with_child(dir, to, |target| windows_export::rename_new(source, target)))
+                }
+            }
+        }
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+        {
+            self.publish_new_unix(from, to)
+        }
+        #[cfg(not(any(windows, target_os = "android", target_os = "linux", target_os = "macos")))]
+        {
+            self.link_new(from, to)
+        }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+    fn publish_new_unix(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+
+        let result = match self {
+            Self::Ambient => renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE),
+            Self::Dir(dir) => {
+                let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected a staged export and destination filename");
+                let source = from.file_name().ok_or_else(invalid)?;
+                let target = to.file_name().ok_or_else(invalid)?;
+                let parent = to.parent().filter(|path| !path.as_os_str().is_empty());
+
+                // Capability batches keep all staged files at the root
+                if from.parent() != Some(std::path::Path::new(".")) {
+                    return Err(invalid());
+                }
+
+                match parent {
+                    Some(path) => renameat_with(dir, source, dir.open_dir(path)?, target, RenameFlags::NOREPLACE),
+                    None => renameat_with(dir, source, dir, target, RenameFlags::NOREPLACE),
+                }
+            }
+        };
+        match result {
+            Err(error) if [Errno::NOSYS, Errno::INVAL, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error) => self.link_new(from, to),
+            result => result.map_err(Into::into),
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn link_new(self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        // Older kernels and file systems can still publish without replacing a concurrent writer
+        match self {
+            Self::Ambient => std::fs::hard_link(from, to),
+            Self::Dir(dir) => dir.hard_link(from, dir, to),
+        }?;
+        let _ = self.remove_file(from);
+        Ok(())
+    }
+
+    fn publish(self, from: &std::path::Path, to: &std::path::Path, overwrite: bool) -> std::io::Result<()> {
+        if overwrite { self.rename(from, to) } else { self.publish_new(from, to) }
+    }
+
     fn is_dir(self, path: &std::path::Path) -> bool {
         match self {
             Self::Ambient => path.is_dir(),

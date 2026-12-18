@@ -36,6 +36,8 @@ const UI_GEOMETRY: &str = "ui.geometry";
 const UI_GEOMETRY_ALL: &str = "ui.geometryAll";
 #[cfg(not(target_arch = "wasm32"))]
 const UI_EXPORT_MASK: &str = "ui.exportMask";
+#[cfg(not(target_arch = "wasm32"))]
+const UI_EXPORT_SELECTED_MASKS: &str = "ui.exportSelectedMasks";
 const UI_COPY_MASK_IMAGE: &str = "ui.copyMaskImage";
 #[cfg(not(target_arch = "wasm32"))]
 const UI_SMART_MASK: &str = "ui.smartMask";
@@ -255,7 +257,7 @@ pub(crate) fn rows(app: &TextureCraftApp, target: &MenuTarget<LayerKey>) -> Vec<
                     rows.extend(effect_items(app, Some(layer), false, true).iter().map(|item| MenuRow::Entry(item.entry(true))));
                     rows
                 }
-                menu => layer_rows(app, layer, menu == Menu::Content),
+                menu => layer_rows(app, layer, menu == Menu::Content, target.on_selection && menu == Menu::Row && app.session.selected_layers().len() > 1),
             }
         }
         Some(row @ (LayerRowKey::Effects(..) | LayerRowKey::MaskEffects(..))) => effect_rows(app, row),
@@ -264,7 +266,7 @@ pub(crate) fn rows(app: &TextureCraftApp, target: &MenuTarget<LayerKey>) -> Vec<
 }
 
 /// The row menu of a layer, or of its content thumbnail (`content_thumbnail`, which always acts on its own layer).
-fn layer_rows(app: &TextureCraftApp, layer: &Layer, content_thumbnail: bool) -> Vec<MenuRow<String>> {
+fn layer_rows(app: &TextureCraftApp, layer: &Layer, content_thumbnail: bool, export_selected_masks: bool) -> Vec<MenuRow<String>> {
     let project = &app.session.doc.project;
     let mut rows: Vec<MenuRow<String>> = Vec::new();
 
@@ -279,6 +281,10 @@ fn layer_rows(app: &TextureCraftApp, layer: &Layer, content_thumbnail: bool) -> 
     if !content_thumbnail {
         rows.push(separator());
         rows.extend(mask_management(app, layer));
+        #[cfg(not(target_arch = "wasm32"))]
+        if export_selected_masks {
+            rows.push(item(app, "Export selected masks to folder...", UI_EXPORT_SELECTED_MASKS, None, true, false));
+        }
     }
     rows.extend(geometry_mask_rows(app, layer));
 
@@ -517,6 +523,8 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
         }
         #[cfg(not(target_arch = "wasm32"))]
         UI_EXPORT_MASK => export_mask_file(app, &layer),
+        #[cfg(not(target_arch = "wasm32"))]
+        UI_EXPORT_SELECTED_MASKS if target.on_selection && menu == Menu::Row => export_selected_masks(app),
         UI_COPY_MASK_IMAGE => copy_mask(app, ctx, id),
         _ => {
             // Deleting, duplicating and grouping act on every selected row when the clicked one is among them
@@ -598,6 +606,37 @@ fn export_mask_file(app: &mut TextureCraftApp, layer: &Layer) {
         let Some(done) = app.run("mask.export", json!({"layer": lid, "path": path.display().to_string()})) else { return };
         let files = done.get("files").and_then(Value::as_array).map(|files| files.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
         app.toast(trf("Saved {path}", &[("path", &files.unwrap_or_default())]), false);
+    });
+}
+
+/// Choose an output folder for the current selection without changing the selected rows.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_selected_masks(app: &mut TextureCraftApp) {
+    use craft::host::PickRequest;
+
+    use crate::file_dialogs::Bound;
+    let selected = app.session.selected_layers();
+    app.ask_file(PickRequest::folder("mask.exportSelected"), Bound::Project, move |app, paths| {
+        if app.session.selected_layers() != selected {
+            app.toast(tr("Layer selection changed; choose the export again"), true);
+            return;
+        }
+        let Some(path) = paths.first() else { return };
+        let Some(done) = app.run("mask.exportSelected", json!({"dir": path.display().to_string()})) else { return };
+        let count = done["files"].as_array().map_or(0, Vec::len).to_string();
+        if let Some(items) = done["skipped"].as_array() {
+            for item in items {
+                let reason = match item["reason"].as_str() {
+                    Some("missing mask") => tr("Missing mask"),
+                    Some("disabled mask") => tr("Disabled mask"),
+                    _ => tr("Unknown reason"),
+                };
+                let name = item["name"].as_str().unwrap_or_default();
+                app.session.log.info("MapExporter", trf("Skipped {name} ({reason})", &[("name", &name), ("reason", &reason)]));
+            }
+        }
+        let skipped = done["skipped"].as_array().map_or(0, Vec::len).to_string();
+        app.toast(trf("Exported {count} masks. Skipped {skipped} masks. See log for details", &[("count", &count), ("skipped", &skipped)]), false);
     });
 }
 

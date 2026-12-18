@@ -1150,3 +1150,16 @@ list as JSON where it prints a table without it.
   and its bash, zsh and fish completions. Nightly packages ship no CLI, so none; macOS and Windows are outside
   RFC-0018's scope.
 - **Not yet.** The ast-grep scan of RFC-0018 section 3 is not switched on.
+
+## Selected mask export
+
+`mask.exportSelected {dir}` writes one 16-bit grayscale PNG atlas per explicitly selected layer
+with an enabled mask, in selected-row order. It returns `{files, skipped}`; skipped entries contain
+the layer ID, name and reason (`missing mask` or `disabled mask`). Instances use their own mask
+when present and otherwise their source mask. Names use a sanitized layer name and the occurrence
+ID. A tiled set produces one whole-set atlas per layer. Selection and document history remain unchanged.
+The folder is required. Staging writes files one at a time. Publication refuses an existing
+destination, including one created after preflight. If publishing a later file fails, the command
+lists any files it already published and leaves them in place. Concurrent readers can see those
+files, and a crash can leave partial output. Automation command dispatch refuses host paths. Use
+the trusted native command or desktop folder action. The browser cannot write files.

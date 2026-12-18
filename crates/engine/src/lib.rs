@@ -68,6 +68,7 @@ pub mod mask_cmds;
 pub mod mask_export;
 mod mask_owner;
 mod mask_preview_pixel;
+mod mask_selected_export;
 pub mod material_lib;
 mod material_overview;
 pub use material_overview::{HistogramInput, HistogramRequest, MaterialOverview, OverviewSnapshot, PanelHistogram};
