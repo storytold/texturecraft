@@ -180,8 +180,7 @@ fn solo_keeps_one_material_channel() {
     execute(&mut s, "layer.fill.set", &json!({"channel": "metallic", "solo": true})).unwrap();
     assert_eq!(s.doc.project.layer(fill).unwrap().channels.keys().copied().collect::<Vec<_>>(), [Channel::Metallic], "ordinary solo remains idempotent");
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
-    execute(&mut s, "edit.undo", &Value::Null).unwrap();
-    assert!(s.doc.project.layer(fill).unwrap().channels.len() > 1, "undo restores the earlier channel set");
+    assert!(s.doc.project.layer(fill).unwrap().channels.len() > 1, "undo restores the earlier channel set after the repeated solo adds no history step");
 }
 
 #[test]
