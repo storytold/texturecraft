@@ -495,8 +495,23 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
     if s.tool.tool != Tool::Path {
         set_tool(s, Tool::Path)?;
     }
+    let before_path = s.tool.path.clone();
+    let before_steps = s.path_steps.clone();
+    let before_revision = s.revision;
     if clear {
         s.cancel_path();
+    }
+    let corner_edit = placed.is_none()
+        && !clear
+        && corners.as_ref().is_some_and(|flags| {
+            let mut next = s.tool.path.corner_flags();
+            next.resize(point_count, false);
+            let mut supplied = flags.clone();
+            supplied.resize(point_count, false);
+            next != supplied
+        });
+    if corner_edit {
+        s.path_checkpoint();
     }
     if let Some((points, uv)) = placed {
         s.tool.path.points = points;
@@ -523,8 +538,15 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
         s.update();
         report
     } else {
-        if s.path_live_in_view(viewport)? {
-            s.update();
+        match s.path_live_in_view(viewport) {
+            Ok(true) => s.update(),
+            Ok(false) => {}
+            Err(error) => {
+                s.tool.path = before_path;
+                s.path_steps = before_steps;
+                s.revision = before_revision;
+                return Err(error);
+            }
         }
         Value::Null
     };
@@ -545,11 +567,13 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
     }
     .ok_or_else(|| bad(CMD, "no such point: pass `index` or select a point of the Path tool's curve"))?;
     let corner = boolp(p, "corner").unwrap_or(!path.is_corner(index));
-    s.set_path_point_corner(index, corner);
-    s.revision = s.revision.wrapping_add(1);
-    if s.path_live()? {
-        s.update();
+    if path.is_corner(index) == corner {
+        return Ok(json!({ "index": index, "corner": corner }));
     }
+    s.edit_live_path_points(|s| {
+        s.path_checkpoint();
+        Ok(s.set_path_point_corner(index, corner))
+    })?;
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
 }
 
@@ -1064,6 +1088,9 @@ impl Session {
     /// Select a point without changing its geometry or clearing redo
     pub fn select_path_point(&mut self, index: usize) {
         let selected = (index < self.tool.path.points.len()).then_some(index);
+        if !self.tool.path.group_selection.is_empty() {
+            self.path_checkpoint();
+        }
         self.tool.path.select_only(selected);
     }
 
