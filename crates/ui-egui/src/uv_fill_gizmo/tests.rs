@@ -1,4 +1,5 @@
 use egui::{Modifiers, pos2, vec2};
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::properties::{HandleSize, Settings};
 use super::*;
