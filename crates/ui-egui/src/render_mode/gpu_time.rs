@@ -65,6 +65,16 @@ impl GpuTime {
         self.clock.reset();
     }
 
+    /// Discard timing work encoded in a callback frame that never reached a paint pass.
+    pub(super) fn abandon_unsubmitted(&mut self, device: &wgpu::Device) {
+        self.pending = None;
+        self.clock.reset();
+        if let Some(query) = &mut self.query {
+            query.read.unmap();
+            query.read = timestamp_buffer(device, "tc_render_time_read", wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+        }
+    }
+
     pub(super) fn pending(&self) -> bool {
         self.pending.is_some()
     }

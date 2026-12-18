@@ -19,9 +19,10 @@ fn session() -> Session {
 
 #[test]
 fn a_retained_gpu_image_remains_saveable_before_the_new_view_has_samples() {
-    assert!(super::gpu_save_ready(0, true, false), "the held image can be saved while a new output is starting");
-    assert!(!super::gpu_save_ready(0, false, false), "an empty view is not saveable");
-    assert!(!super::gpu_save_ready(0, true, true), "a save already in progress disables another save");
+    assert!(super::gpu_save_ready(true, false), "the held image can be saved while a new output is starting");
+    assert!(!super::gpu_save_ready(false, false), "an empty view is not saveable");
+    assert!(!super::gpu_save_ready(false, true), "samples without a resolved image are not saveable");
+    assert!(!super::gpu_save_ready(true, true), "a save already in progress disables another save");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -702,23 +703,67 @@ fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64
 
 #[cfg(not(target_arch = "wasm32"))]
 fn submit_gpu_frame(render: &eframe::egui_wgpu::RenderState, context: &egui::Context, output: egui::FullOutput) {
-    let (commands, encoder) = prepare_gpu_frame(render, context, output);
+    let (commands, encoder, target) = encode_gpu_frame(render, context, output, true);
     render.queue.submit(commands.into_iter().chain([encoder.finish()]));
+    drop(target);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn prepare_gpu_frame(
     render: &eframe::egui_wgpu::RenderState,
     context: &egui::Context,
-    mut output: egui::FullOutput,
+    output: egui::FullOutput,
 ) -> (Vec<texturecraft_render::wgpu::CommandBuffer>, texturecraft_render::wgpu::CommandEncoder) {
-    // These frames execute callback buffers without painting egui's textured meshes
+    let (commands, encoder, _) = encode_gpu_frame(render, context, output, false);
+    (commands, encoder)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_gpu_frame(
+    render: &eframe::egui_wgpu::RenderState,
+    context: &egui::Context,
+    mut output: egui::FullOutput,
+    paint: bool,
+) -> (Vec<texturecraft_render::wgpu::CommandBuffer>, texturecraft_render::wgpu::CommandEncoder, Option<texturecraft_render::wgpu::Texture>) {
+    // The prepare-only path models a surface failure after callback preparation but before a render pass.
     output.textures_delta.clear();
     let screen = super::ScreenDescriptor { size_in_pixels: [128, 96], pixels_per_point: output.pixels_per_point };
     let jobs = context.tessellate(output.shapes, output.pixels_per_point);
     let mut encoder = render.device.create_command_encoder(&Default::default());
-    let commands = render.renderer.write().update_buffers(&render.device, &render.queue, &mut encoder, &jobs, &screen);
-    (commands, encoder)
+    let target = paint.then(|| {
+        render.device.create_texture(&texturecraft_render::wgpu::TextureDescriptor {
+            label: Some("render-mode-test-target"),
+            size: texturecraft_render::wgpu::Extent3d { width: screen.size_in_pixels[0], height: screen.size_in_pixels[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: texturecraft_render::wgpu::TextureDimension::D2,
+            format: render.target_format,
+            usage: texturecraft_render::wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[render.target_format],
+        })
+    });
+    let mut renderer = render.renderer.write();
+    let commands = renderer.update_buffers(&render.device, &render.queue, &mut encoder, &jobs, &screen);
+    if let Some(target) = &target {
+        let view = target.create_view(&Default::default());
+        let mut pass = encoder
+            .begin_render_pass(&texturecraft_render::wgpu::RenderPassDescriptor {
+                label: Some("render-mode-test-pass"),
+                color_attachments: &[Some(texturecraft_render::wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: texturecraft_render::wgpu::Operations {
+                        load: texturecraft_render::wgpu::LoadOp::Clear(texturecraft_render::wgpu::Color::TRANSPARENT),
+                        store: texturecraft_render::wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &jobs, &screen);
+    }
+    (commands, encoder, target)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1315,8 +1360,7 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     app.ui.render.max_samples = 1;
     app.ui.render.max_seconds = 10.0;
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
-    // A hidden or reconfigured surface can delay submitting a frame after its callback prepared timestamps
-    let (commands, encoder) = prepare_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.3));
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.3));
     let status = app.render.gpu.as_ref().unwrap().status.clone();
     assert!(status.lock().unwrap().time.pending(), "the trace and resolve submit a timestamp copy");
 
@@ -1331,7 +1375,6 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
         let renderer = render.renderer.read();
         assert_eq!(renderer.callback_resources.get::<super::TraceState>().unwrap().resolved, resolved);
     }
-    render.queue.submit(commands.into_iter().chain([encoder.finish()]));
 
     super::set_paused(&mut app, &context, true);
     render.device.poll(PollType::Wait { submission_index: None, timeout: None }).unwrap();
@@ -1443,6 +1486,33 @@ fn settling_after_the_first_gpu_frame_keeps_its_image() {
     assert_eq!(view.size, (128, 96));
     assert!(view.has_image, "resizing must read the completed callback before replacing its status");
     assert_eq!(view.held, Some(previous_texture));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_prepared_but_unpainted_gpu_resolve_is_not_a_displayed_image() {
+    let Some((mut app, context)) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+
+    let (_commands, _encoder) = prepare_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1));
+    let view = app.render.gpu.as_ref().unwrap();
+    let status = view.status.lock().unwrap();
+    assert!(status.prepared_resolved.is_some(), "the callback prepared a resolve");
+    assert!(status.resolved_output.is_none() && !status.has_image, "no render pass has submitted that resolve yet");
+    drop(status);
+
+    let resized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 48.0));
+    context
+        .run_ui(egui::RawInput { time: Some(MOTION_SETTLE_S + 0.11), ..Default::default() }, |ui| {
+            assert!(super::advance_gpu(&mut app, ui.ctx(), resized).is_some());
+        })
+        .drop_without_applying_deltas();
+    let view = app.render.gpu.as_ref().unwrap();
+    assert!(!view.has_image && view.held.is_none(), "resize does not preserve the blank replacement output");
+    let status = view.status.lock().unwrap();
+    assert!(status.retry_trace, "the next callback will reset and retrace work from the dropped encoder");
+    assert!(!status.time.pending(), "the abandoned encoder's timestamp readback cannot block the retry");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

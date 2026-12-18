@@ -151,6 +151,7 @@ impl Work {
 
 type FrameResult = Result<Frame, FrameError>;
 type Output = (bool, TraceEffects);
+type Resolved = (u32, Output);
 
 /// The running CPU render of one scene state.
 struct Job {
@@ -183,6 +184,11 @@ struct GpuStatus {
     paused: bool,
     samples: u32,
     has_image: bool,
+    resolved_output: Option<Resolved>,
+    prepared_resolved: Option<Resolved>,
+    prepared_samples: Option<u32>,
+    frame_prepared: bool,
+    retry_trace: bool,
     error: Option<(TraceEffects, String)>,
 }
 
@@ -236,6 +242,10 @@ impl GpuView {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
 
+    fn image_available(&self) -> bool {
+        self.has_image || self.status.lock().unwrap_or_else(PoisonError::into_inner).has_image
+    }
+
     fn request_save(&self, render: &eframe::egui_wgpu::RenderState) {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*read, Read::Idle) {
@@ -249,7 +259,7 @@ impl GpuView {
 
     fn copy_requested_image(&self, render: &eframe::egui_wgpu::RenderState) {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*read, Read::Wanted) {
+        if matches!(*read, Read::Wanted) && self.image_available() {
             let mut encoder = render.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
             *read = Read::Copied(Readback::new(&render.device, &mut encoder, self.shown_texture()));
             render.queue.submit([encoder.finish()]);
@@ -910,15 +920,15 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
 }
 
 /// Whether the view shows the render image rather than the "Starting render..." placeholder.
-/// `has_image`: an earlier frame of this render is on screen. A restart (the camera moved) resets
-/// the sample count to 0 but keeps that frame up, so orbiting doesn't flash the placeholder.
-/// Only the very first frame, before anything was traced, has nothing to show.
-fn show_image(has_image: bool, samples: u32) -> bool {
-    has_image || samples > 0
+/// `has_image`: an earlier resolved frame is on screen. A restart (the camera moved) resets the
+/// sample count but keeps that frame up, so orbiting doesn't flash the placeholder. The first
+/// GPU output stays a placeholder until its resolve reaches a rendered callback.
+fn show_image(has_image: bool) -> bool {
+    has_image
 }
 
-fn gpu_save_ready(samples: u32, has_image: bool, saving: bool) -> bool {
-    (samples > 0 || has_image) && !saving
+fn gpu_save_ready(has_image: bool, saving: bool) -> bool {
+    has_image && !saving
 }
 
 /// The shapes of `frame` over `rect` for the 3D canvas's picture slot: the render's texture, and on the GPU the trace
@@ -958,6 +968,18 @@ struct GpuFrame {
 fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Option<GpuFrame> {
     let render_state = app.render_state.clone()?;
     if let Some(view) = &app.render.gpu {
+        let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if status.frame_prepared {
+            // eframe prepares callbacks before acquiring a surface. If there was no paint pass,
+            // discard the uncommitted sample/query bookkeeping and trace again on the next pass.
+            status.frame_prepared = false;
+            status.prepared_resolved = None;
+            status.prepared_samples = None;
+            status.retry_trace = true;
+            status.samples = 0;
+            status.time.abandon_unsubmitted(&render_state.device);
+        }
+        drop(status);
         // Submit the copy independently after the frame that requested it. A callback's encoder
         // can still be dropped by the renderer, leaving a readback that can never be mapped.
         view.copy_requested_image(&render_state);
@@ -976,7 +998,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         if poll_read(app, &render_state.device, &view.read, true) {
             ctx.request_repaint();
         }
-        let texture = show_image(view.has_image, app.render.samples).then_some(view.held.unwrap_or(view.texture));
+        let texture = show_image(view.has_image).then_some(view.held.unwrap_or(view.texture));
         app.render.gpu = Some(view);
         return Some(GpuFrame { texture, callback: None });
     }
@@ -1134,7 +1156,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     if let Some((failed_effects, error)) = error.filter(|(failed_effects, _)| view.scene_key == scene_key && *failed_effects == display.effects) {
         if texturecraft_render::gpu_memory::is_device_error(&error) {
             fail_gpu(app, (scene_key, failed_effects), error);
-            let shown = show_image(view.has_image, samples).then_some(view.held.unwrap_or(view.texture));
+            let shown = show_image(view.has_image).then_some(view.held.unwrap_or(view.texture));
             app.render.gpu = Some(view);
             return Some(GpuFrame { texture: shown, callback: None });
         }
@@ -1215,7 +1237,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         }
     }
 
-    let shown = show_image(view.has_image, samples).then_some(view.held.unwrap_or(view.texture));
+    let shown = show_image(view.has_image).then_some(view.held.unwrap_or(view.texture));
     app.render.gpu = Some(view);
     Some(GpuFrame { texture: shown, callback: Some(callback) })
 }
@@ -1246,7 +1268,7 @@ fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, source: &Mutex<Re
             None
         }
     };
-    let pending = !matches!(*read, Read::Idle);
+    let pending = matches!(*read, Read::Copied(_) | Read::Mapping(_));
     drop(read);
     match pixels {
         Some(Some((width, height, pixels))) if allow_save => {
@@ -1288,11 +1310,12 @@ impl TraceCallback {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         renderer: &Renderer,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Resolved>, String> {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         if status.paused || status.time.pending() {
-            return Ok(());
+            return Ok(None);
         }
+        let retry_unsubmitted = std::mem::take(&mut status.retry_trace);
 
         let tracer = &mut state.tracer;
         if !state.scene.as_ref().is_some_and(|scene| Arc::ptr_eq(scene, &self.scene)) {
@@ -1304,7 +1327,8 @@ impl TraceCallback {
         if sync_textures {
             state.last_sync = self.now;
         }
-        let reset = (sync_textures && tracer.sync_materials(device, queue, encoder, renderer)?) || state.key != self.key;
+        let sync_materials = sync_textures && tracer.sync_materials(device, queue, encoder, renderer)?;
+        let reset = retry_unsubmitted || sync_materials || state.key != self.key;
         if reset {
             tracer.reset(device, encoder, self.size.0, self.size.1)?;
             status.time.reset();
@@ -1330,7 +1354,7 @@ impl TraceCallback {
         }
 
         let output = (tracer.samples(), (self.display.denoise, self.display.effects));
-        let do_resolve = !status.time.blocked(budget) && state.resolved != Some(output);
+        let do_resolve = !status.time.blocked(budget) && (state.resolved != Some(output) || status.resolved_output != Some(output));
         if do_resolve {
             let writes = status.time.writes(if do_trace { 2 } else { 0 });
             tracer.resolve_with_timestamps(device, queue, encoder, &self.display, &self.out_view, writes);
@@ -1339,9 +1363,10 @@ impl TraceCallback {
         if do_trace || do_resolve {
             status.time.submit(encoder, do_trace && do_resolve);
         }
+        let resolved = do_resolve.then_some(output).or_else(|| (status.resolved_output == Some(output)).then_some(output));
         drop(status);
 
-        Ok(())
+        Ok(resolved)
     }
 }
 
@@ -1392,15 +1417,17 @@ impl CallbackTrait for TraceCallback {
             };
 
             let samples = trace_state.tracer.samples();
-            let has_image = trace_state.resolved.is_some();
             resources.insert(trace_state);
-            render_result.map(|()| (samples, has_image))
+            render_result.map(|resolved| (samples, resolved))
         });
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        status.prepared_resolved = None;
+        status.prepared_samples = None;
+        status.frame_prepared = true;
         match result {
-            Ok((samples, has_image)) => {
-                status.samples = samples;
-                status.has_image |= has_image;
+            Ok((samples, resolved)) => {
+                status.prepared_samples = Some(samples);
+                status.prepared_resolved = resolved;
             }
             Err(error) => status.error = Some((self.display.effects, error)),
         }
@@ -1408,7 +1435,17 @@ impl CallbackTrait for TraceCallback {
         Vec::new()
     }
 
-    fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &CallbackResources) {}
+    fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &CallbackResources) {
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        status.frame_prepared = false;
+        if let Some(samples) = status.prepared_samples.take() {
+            status.samples = samples;
+        }
+        if let Some(resolved) = status.prepared_resolved.take() {
+            status.resolved_output = Some(resolved);
+            status.has_image = true;
+        }
+    }
 }
 
 fn release_gpu(app: &mut TextureCraftApp) -> Option<Arc<Mutex<Read>>> {
@@ -1634,7 +1671,7 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         .map(|(_, error)| trf("The GPU couldn't render this scene: {error}", &[("error", error)]));
     let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
     let ready = if on_gpu {
-        app.render.gpu.as_ref().is_some_and(|view| gpu_save_ready(samples, view.has_image, saving))
+        app.render.gpu.as_ref().is_some_and(|view| gpu_save_ready(view.has_image, saving))
     } else {
         app.render.shown.is_some() && (paused || gpu_time_blocked(app) || (!failed && app.render.shown_output == Some(output(app))))
     };
