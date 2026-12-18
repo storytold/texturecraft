@@ -2,8 +2,9 @@
 
 use egui::{Id, Pos2, Rect, Sense, Stroke, Ui, WidgetInfo};
 
+use craft::ui::runtime::env::Env;
+
 use crate::i18n::trf;
-use crate::theme::Tokens;
 
 /// A partial-loop selection being dragged in the 3D viewport.
 pub(crate) struct LoopPreview {
@@ -15,7 +16,7 @@ pub(crate) struct LoopPreview {
 /// Paint and announce the live polygon count for a partial-loop drag.
 pub(crate) fn paint_loop_preview(ui: &Ui, rect: Rect, preview: Option<LoopPreview>) {
     let Some(preview) = preview else { return };
-    let tokens = Tokens::get(ui.ctx());
+    let tokens = Env::of(ui).tokens.clone();
     let painter = ui.painter_at(rect);
     painter.line_segment([preview.start, preview.end], Stroke::new(2.0, tokens.viewport_accent));
     let label = trf("{count} polygons", &[("count", &preview.polygons)]);

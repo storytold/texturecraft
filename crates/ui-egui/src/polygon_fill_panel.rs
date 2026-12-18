@@ -11,8 +11,9 @@ use craft::ui::sections::Section;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::brush_ranges::PERCENT;
+use texturecraft_engine::core::BlendMode;
 use texturecraft_engine::core::{Channel, ChannelKind, LayerKind};
-use texturecraft_engine::{BlendMode, FillHitTest, FillSelection, PolygonFillSettings, StackTarget};
+use texturecraft_engine::{FillHitTest, FillSelection, PolygonFillSettings, StackTarget};
 
 use crate::TextureCraftApp;
 use crate::channel_pills::{channel_pills, pill_name};
@@ -43,7 +44,9 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
                 app.run("tool.material", json!({"target": "polygonFill", "channel": Channel::BaseColor.id(), "color": edit.color, "merge": edit.merge}));
             }
         }
-        Err(note) => Text::new(note).shade(Shade::Muted).show(ui),
+        Err(note) => {
+            Text::new(note).shade(Shade::Muted).show(ui);
+        }
     }
 }
 
@@ -123,7 +126,9 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     match polygon_fill_paints_mask(app) {
         Ok(false) => material_controls(app, ui),
         Ok(true) => mask_controls(app, ui, fill.mask_value),
-        Err(note) => Text::new(note).shade(Shade::Muted).show(ui),
+        Err(note) => {
+            Text::new(note).shade(Shade::Muted).show(ui);
+        }
     }
 }
 
@@ -157,7 +162,8 @@ fn material_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
         );
     }
 
-    for channel in channels.into_iter().filter(|channel| app.session.tool.polygon_fill.enabled.contains(channel)) {
+    let enabled_channels = app.session.tool.polygon_fill.enabled.clone();
+    for channel in channels.into_iter().filter(|channel| enabled_channels.contains(channel)) {
         channel_value(app, ui, channel);
     }
 }
