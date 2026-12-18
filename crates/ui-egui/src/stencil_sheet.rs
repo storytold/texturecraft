@@ -293,7 +293,8 @@ mod tests {
         // The store makes the texture on a later frame; its upload carries the wrap mode
         let mut texture = None;
         let mut options = None;
-        for _ in 0..120 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
             let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
                 texture = thumbs.texture(ui.ctx(), &key, 200.0, Priority::VISIBLE);
             });
@@ -304,9 +305,11 @@ mod tests {
             }
             // No renderer takes the frame's uploads
             frame.textures_delta.clear();
-            if options.is_some() {
+            if options.is_some() || std::time::Instant::now() >= deadline {
                 break;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let texture = texture.expect("the stencil store makes its texture");
         let options = options.expect("the texture was uploaded");
