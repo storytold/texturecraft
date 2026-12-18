@@ -2,7 +2,8 @@
 //! panel's view state, which the framework panel reads through `LayerTree`. The rules that number
 //! a layer's effect rows and map its colour tag live here, beside the data they read.
 
-use std::collections::BTreeMap;
+use egui::Color32;
+use std::collections::{BTreeMap, BTreeSet};
 
 use craft::behavior::IconId;
 use craft::keymap::Mods;
@@ -11,6 +12,7 @@ use craft::layers::ui::tree::{
 };
 use craft::theme::LabelColor;
 use craft::ui::contract::{Entry, PlainData, ReorderMove};
+use craft::ui::style::DataColor;
 use texturecraft_engine::core::project::MAX_DEPTH;
 use texturecraft_engine::core::{Channel, Effect, Layer, LayerId, LayerKind, Project};
 use texturecraft_engine::{Session, StackTarget, ViewMode};
@@ -133,15 +135,25 @@ impl LayersModel {
         let mut model = LayersModel { stack, channel: Some(channel), ..LayersModel::default() };
         if let Some(set) = project.texture_sets.get(session.ts()) {
             model.top = set.stack.iter().rev().map(|id| LayerKey(*id)).collect();
+            let anchors = project_anchor_ids(project);
             for id in set.stack.iter().rev() {
-                model.add(session, *id, None, 0, false);
+                model.add(session, *id, None, 0, false, None, &anchors);
             }
         }
         model.selection = selection(session);
         model
     }
 
-    fn add(&mut self, session: &Session, id: LayerId, parent: Option<LayerKey>, depth: usize, hidden_above: bool) {
+    fn add(
+        &mut self,
+        session: &Session,
+        id: LayerId,
+        parent: Option<LayerKey>,
+        depth: usize,
+        hidden_above: bool,
+        inherited_tag: Option<Color32>,
+        anchors: &BTreeSet<LayerId>,
+    ) {
         let project = &session.doc.project;
         let Some(layer) = project.layers.get(&id) else { return };
         let hidden = hidden_above || !layer.visible;
@@ -154,10 +166,12 @@ impl LayersModel {
         };
         let effects = effect_rows(project, id, SubRowGroup::Effects).map(EffectRow::of).collect::<Vec<_>>();
         let mask_effects = effect_rows(project, id, SubRowGroup::MaskEffects).map(EffectRow::of).collect::<Vec<_>>();
-        let info = layer_info(session, layer, hidden, &effects, &mask_effects);
+        let own_tag = layer.color_tag.and_then(|tag| TAG_COLORS.get(tag as usize)).copied();
+        let row_tag = own_tag.or_else(|| inherited_tag.map(|tag| tag.lerp_to_gamma(Color32::BLACK, 0.35)));
+        let info = layer_info(session, layer, hidden, &effects, &mask_effects, row_tag, anchors);
         self.rows.insert(LayerKey(id), LayerRow { parent, children: children.clone(), folder, info, effects, mask_effects });
         for child in children {
-            self.add(session, child.0, Some(LayerKey(id)), depth + 1, hidden);
+            self.add(session, child.0, Some(LayerKey(id)), depth + 1, hidden, own_tag.or(inherited_tag), anchors);
         }
     }
 
@@ -265,12 +279,32 @@ fn row_kind(kind: &LayerKind) -> RowKind {
     }
 }
 
-fn layer_info(session: &Session, layer: &Layer, hidden: bool, effects: &[EffectRow], mask_effects: &[EffectRow]) -> LayerInfo {
+const TAG_COLORS: [Color32; 8] = [
+    Color32::from_rgb(0xc0, 0x40, 0x40),
+    Color32::from_rgb(0xd0, 0x80, 0x30),
+    Color32::from_rgb(0xc8, 0xb0, 0x30),
+    Color32::from_rgb(0x58, 0xa0, 0x40),
+    Color32::from_rgb(0x30, 0xa0, 0x90),
+    Color32::from_rgb(0x40, 0x78, 0xd0),
+    Color32::from_rgb(0x80, 0x58, 0xc8),
+    Color32::from_rgb(0xb0, 0x50, 0xa0),
+];
+
+fn layer_info(
+    session: &Session,
+    layer: &Layer,
+    hidden: bool,
+    effects: &[EffectRow],
+    mask_effects: &[EffectRow],
+    row_tag: Option<Color32>,
+    anchors: &BTreeSet<LayerId>,
+) -> LayerInfo {
     let project = &session.doc.project;
     let mut info = LayerInfo::new(layer.name.clone(), row_kind(&layer.kind));
     info.visible = layer.visible;
     info.dimmed = hidden;
     info.label = label_of(layer.color_tag);
+    info.color = row_tag.map(DataColor::new);
     info.thumb_loads_selection = false;
     info.soloed = session.solo.is_some_and(|solo| solo.layer == layer.id);
     match mask_of(project, layer.id) {
@@ -287,8 +321,42 @@ fn layer_info(session: &Session, layer: &Layer, hidden: bool, effects: &[EffectR
     if !mask_effects.is_empty() {
         info.stack_thumbs.push((LayerPart::LayerMask, SubRowGroup::MaskEffects));
     }
-    info.detail = Some(detail(project, layer, effects.len() + mask_effects.len()));
+    let description = detail(project, layer, effects.len() + mask_effects.len());
+    let missing_anchor = has_missing_anchor(project, layer.id, anchors);
+    if missing_anchor {
+        let warning = tr("An anchor point used by this layer is missing.");
+        info.warning = Some(warning.clone());
+        info.description = Some(format!("{description}\n{warning}"));
+    } else {
+        info.description = Some(description.clone());
+    }
+    info.detail = Some(description);
     info
+}
+
+fn project_anchor_ids(project: &Project) -> BTreeSet<LayerId> {
+    project
+        .layers
+        .values()
+        .flat_map(|layer| layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| mask.effects.iter())))
+        .filter(|effect| matches!(effect.kind, texturecraft_engine::core::EffectKind::Anchor))
+        .map(|effect| effect.id)
+        .collect()
+}
+
+fn has_missing_anchor(project: &Project, layer: LayerId, anchors: &BTreeSet<LayerId>) -> bool {
+    let content = project.content_layer(layer);
+    let missing = |anchor| !anchors.contains(&anchor);
+    if let Some(LayerKind::Fill(fill)) = content.map(|layer| &layer.kind)
+        && fill.sources.values().filter_map(texturecraft_engine::core::Source::anchor).any(missing)
+    {
+        return true;
+    }
+    let content_effects = content.into_iter().flat_map(|layer| layer.content_effects.iter());
+    content_effects.chain(mask_of(project, layer).into_iter().flat_map(|mask| mask.effects.iter())).any(|effect| {
+        effect.kind.anchors_read().into_iter().any(|(anchor, _)| missing(anchor))
+            || effect.inputs.values().filter_map(texturecraft_engine::core::Source::anchor).any(missing)
+    })
 }
 
 /// The second line of a layer row: its kind, then an instance's source and set or its effect count.
