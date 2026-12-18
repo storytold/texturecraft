@@ -75,7 +75,7 @@ impl UserBrushes {
         }
 
         let bytes = serde_json::to_vec_pretty(brush).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
 
         if self.list.iter().any(|other| {
             other.file.as_ref().is_some_and(|source| {

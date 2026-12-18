@@ -188,15 +188,15 @@ mod native {
 
     /// Copies across ordered current and legacy roots, newest first.
     pub fn copies_from(folders: &[PathBuf]) -> std::io::Result<Vec<AutosaveCopy>> {
-        let mut copies = Vec::new();
+        let mut all_copies = Vec::new();
         for folder in folders {
-            copies.extend(copies(folder)?);
+            all_copies.extend(copies(folder)?);
         }
-        copies.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
-        if copies.len() > MAX_COPIES {
+        all_copies.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+        if all_copies.len() > MAX_COPIES {
             return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
         }
-        Ok(copies)
+        Ok(all_copies)
     }
 
     /// Newer copies from the runs claimed for recovery, newest first

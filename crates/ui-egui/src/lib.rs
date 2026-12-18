@@ -869,7 +869,7 @@ impl TextureCraftApp {
             app.startup_autosave = app.detach_autosave_copy();
 
             // An export folder still at the default follows the data folder
-            if is_default_export_folder(&app.ui.export.dir, &data_folder(&app.ui.prefs.data_folder), LEGACY_DATA_FOLDER.get()) {
+            if is_default_export_folder(&app.ui.export.dir, &data_folder(&app.ui.prefs.data_folder), LEGACY_DATA_FOLDER.get(), &data_folder("")) {
                 app.ui.export.dir = data_dir().join("export").display().to_string();
             }
 
@@ -2136,8 +2136,10 @@ pub fn user_dirs(sub: &str) -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn is_default_export_folder(saved: &str, current: &std::path::Path, legacy: Option<&std::path::PathBuf>) -> bool {
-    saved == current.join("export").display().to_string() || legacy.is_some_and(|legacy| saved == legacy.join("export").display().to_string())
+fn is_default_export_folder(saved: &str, current: &std::path::Path, legacy: Option<&std::path::PathBuf>, previous_default: &std::path::Path) -> bool {
+    saved == current.join("export").display().to_string()
+        || legacy.is_some_and(|legacy| saved == legacy.join("export").display().to_string())
+        || saved == previous_default.join("export").display().to_string()
 }
 
 /// Folder holding the user's smart materials.
@@ -2168,11 +2170,17 @@ mod data_folder_tests {
     fn the_saved_export_default_moves_with_redirected_documents_but_custom_paths_stay() {
         let current = Path::new("D:/OneDrive/Documents/TextureCraft");
         let legacy = Path::new("C:/Users/example/Documents/TextureCraft").to_path_buf();
+        let previous_default = Path::new("C:/Users/example/Documents/TextureCraft");
         let old_default = legacy.join("export").display().to_string();
+        let explicit_folder_default = previous_default.join("export").display().to_string();
         let custom = "D:/Exports/Client";
 
-        assert!(is_default_export_folder(&old_default, current, Some(&legacy)));
-        assert!(is_default_export_folder(&current.join("export").display().to_string(), current, Some(&legacy)));
-        assert!(!is_default_export_folder(custom, current, Some(&legacy)));
+        assert!(is_default_export_folder(&old_default, current, Some(&legacy), previous_default));
+        assert!(is_default_export_folder(&current.join("export").display().to_string(), current, Some(&legacy), previous_default));
+        assert!(!is_default_export_folder(custom, current, Some(&legacy), previous_default));
+
+        let absolute_data_folder = Path::new("E:/TextureCraft data");
+        assert!(is_default_export_folder(&explicit_folder_default, absolute_data_folder, None, previous_default));
+        assert!(!is_default_export_folder(custom, absolute_data_folder, None, previous_default));
     }
 }
