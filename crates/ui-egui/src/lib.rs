@@ -2174,7 +2174,7 @@ mod data_folder_tests {
         let custom = "D:/Exports/Client";
 
         assert!(is_default_export_folder(&old_default, current, Some(&legacy)));
-        assert!(is_default_export_folder("D:/OneDrive/Documents/TextureCraft/export", current, Some(&legacy)));
+        assert!(is_default_export_folder(&current.join("export").display().to_string(), current, Some(&legacy)));
         assert!(!is_default_export_folder(custom, current, Some(&legacy)));
     }
 }
