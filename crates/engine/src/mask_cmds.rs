@@ -1567,8 +1567,8 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
             project.sets_drawing(source).into_iter().chain(project.sets_drawing(destination)).chain([destination_set]).collect();
         for ts in sets {
             for anchor in &anchors {
-                if !crate::layer_ops::anchor_transfer_preserves_reads(project, &proposed, ts, *anchor, eid) {
-                    return Err(bad(CMD, "the transfer would alter an anchor read or leave it without its provider"));
+                if !crate::layer_ops::anchor_transfer_preserves_reads(project, &proposed, ts, *anchor) {
+                    return Err(bad(CMD, "the transfer would leave an anchor read without its provider"));
                 }
             }
         }

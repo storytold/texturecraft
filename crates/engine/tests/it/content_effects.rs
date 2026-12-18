@@ -160,7 +160,7 @@ fn transferring_a_mask_anchor_to_an_instance_replaces_its_inherited_reader() {
 }
 
 #[test]
-fn transferring_an_unrelated_effect_to_an_instance_preserves_inherited_anchor_reads() {
+fn transferring_an_unrelated_effect_to_an_instance_replaces_its_inherited_mask() {
     let mut s = session();
     let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
@@ -170,16 +170,125 @@ fn transferring_an_unrelated_effect_to_an_instance_preserves_inherited_anchor_re
     let unrelated = id(execute(&mut s, "effect.add.paint", &json!({"layer": lower, "target": "mask"})).unwrap(), "effect");
     let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
-    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    let reader_effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap(), "effect");
     let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
     execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
+
+    execute(&mut s, "effect.transfer", &json!({"effect": unrelated, "layer": instance, "target": "mask", "index": 0})).unwrap();
+    let project = &s.doc.project;
+    assert_eq!(project.mask_owner(LayerId(instance)), LayerId(instance), "the instance now owns its explicit mask override");
+    assert!(project.layer(LayerId(instance)).unwrap().mask.as_ref().unwrap().effects.iter().any(|effect| effect.id.0 == unrelated));
+    assert!(project.layer(LayerId(instance)).unwrap().mask.as_ref().unwrap().effects.iter().all(|effect| effect.id.0 != reader_effect));
+    assert!(
+        project.layer(LayerId(reader)).unwrap().mask.as_ref().unwrap().effects.iter().any(|effect| effect.id.0 == reader_effect),
+        "the source mask still owns the inherited read"
+    );
+}
+
+#[test]
+fn creating_an_instance_mask_preserves_inherited_anchor_providers() {
+    let mut s = session();
+    let lower = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": lower})).unwrap();
+    let unrelated = id(execute(&mut s, "effect.add.paint", &json!({"layer": lower, "target": "mask"})).unwrap(), "effect");
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source})).unwrap(), "layer");
+    s.doc.project.texture_sets[0].stack = vec![LayerId(lower), LayerId(instance), LayerId(reader), LayerId(source)];
 
     let before = s.doc.project.clone();
     let history = s.history_labels();
     let rejected = execute(&mut s, "effect.transfer", &json!({"effect": unrelated, "layer": instance, "target": "mask", "index": 0}));
-    assert!(rejected.is_err(), "a new instance mask must not silently discard an inherited anchor read");
-    assert_eq!(s.doc.project, before, "a rejected transfer must leave the inherited mask intact");
-    assert_eq!(s.history_labels(), history, "a rejected transfer must not create an undo step");
+    assert!(rejected.is_err(), "an instance mask override must not hide the inherited anchor provider from a later reader");
+    assert_eq!(s.doc.project, before);
+    assert_eq!(s.history_labels(), history);
+}
+
+#[test]
+fn mask_anchor_transfer_requires_destination_geometry_coverage() {
+    let mut s = session();
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    s.doc.project.layer_mut(LayerId(destination)).unwrap().geometry_mask = Some(Vec::new());
+
+    let before = s.doc.project.clone();
+    let history = s.history_labels();
+    let rejected = execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "mask", "index": 0}));
+    assert!(rejected.is_err(), "an empty destination geometry mask cannot supply the reader's anchor");
+    assert_eq!(s.doc.project, before);
+    assert_eq!(s.history_labels(), history);
+}
+
+#[test]
+fn content_anchor_transfer_requires_a_drawn_destination_channel() {
+    for zero_opacity in [false, true] {
+        let mut s = session();
+        let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+        let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+        let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "content"})).unwrap(), "effect");
+        let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+        execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content", "anchor": anchor})).unwrap();
+        s.doc.project.texture_sets[0].stack = vec![LayerId(destination), LayerId(source), LayerId(reader)];
+        let destination_layer = s.doc.project.layer_mut(LayerId(destination)).unwrap();
+        if zero_opacity {
+            for blend in destination_layer.channels.values_mut() {
+                blend.opacity = 0.0;
+            }
+        } else {
+            destination_layer.channels.clear();
+        }
+
+        let rejected = execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "content", "index": 0}));
+        assert!(rejected.is_err(), "a content anchor on a destination omitted from the composition plan cannot satisfy its reader");
+    }
+}
+
+#[test]
+fn descendant_anchor_coverage_ignores_a_masked_group_geometry_gate() {
+    let mut s = session();
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let folder = id(execute(&mut s, "layer.add.group", &Value::Null).unwrap(), "layer");
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "layer.move", &json!({"layer": source, "above": folder, "inside": true})).unwrap();
+    execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    s.doc.project.layer_mut(LayerId(destination)).unwrap().geometry_mask = Some(vec!["Body".into()]);
+    s.doc.project.layer_mut(LayerId(folder)).unwrap().geometry_mask = Some(vec!["Body".into()]);
+
+    let rejected = execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "mask", "index": 0}));
+    assert!(rejected.is_err(), "moving the anchor to a Body-only destination loses the Lid coverage supplied by the anchored group");
+}
+
+#[test]
+fn repeated_instance_readers_are_checked_after_intervening_providers() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let group = id(execute(&mut s, "layer.add.group", &Value::Null).unwrap(), "layer");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "layer.move", &json!({"layer": reader, "above": group, "inside": true})).unwrap();
+    execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    let first_instance = id(execute(&mut s, "layer.instance", &json!({"layer": group})).unwrap(), "layer");
+    let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let second_instance = id(execute(&mut s, "layer.instance", &json!({"layer": group})).unwrap(), "layer");
+    s.doc.project.texture_sets[0].stack = vec![LayerId(first_instance), LayerId(source), LayerId(second_instance), LayerId(destination), LayerId(group)];
+
+    let rejected = execute(&mut s, "effect.transfer", &json!({"effect": anchor, "layer": destination, "target": "mask", "index": 0}));
+    assert!(rejected.is_err(), "the second instance reads the anchor before the moved destination can provide it");
 }
 
 #[test]
