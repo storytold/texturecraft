@@ -36,7 +36,7 @@ pub(crate) struct GeometryBlendCellStyle {
 pub(crate) struct GeometryBlendCell {
     #[common]
     common: Common,
-    pair: BlendPair,
+    pair: Option<BlendPair>,
     badge: Option<Button<'static>>,
     badge_layer: Option<LayerKey>,
     badge_set: Option<usize>,
@@ -75,7 +75,7 @@ impl Component for GeometryBlendCell {
     }
 
     fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
-        self.pair_size = cx.child("blend", &mut self.pair, Proposal::Min);
+        self.pair_size = cx.child("blend", self.pair.as_mut().expect("blend pair is present before painting"), Proposal::Min);
         self.badge_size = self.badge.as_mut().map_or(Vec2::ZERO, |badge| cx.child("geometry", badge, Proposal::Min));
         if self.badge.is_some() {
             Vec2::new(self.pair_size.x + cx.style.gap + self.badge_size.x, self.pair_size.y.max(self.badge_size.y))
@@ -93,10 +93,10 @@ impl Component for GeometryBlendCell {
         let (pair_x, badge_x) = if rtl { (rect.min.x + badge_width + gap, rect.min.x) } else { (rect.min.x, rect.max.x - badge_width) };
         let pair_rect =
             Rect::from_min_size(egui::pos2(pair_x, rect.center().y - self.pair_size.y * 0.5), Vec2::new(pair_width, self.pair_size.y.min(rect.height())));
-        let pair_out = ui.child("blend", pair_rect, &mut self.pair);
+        let pair = self.pair.take().expect("blend pair is present before painting");
         self.events.extend(pair_out.events);
         self.badge_response = None;
-        if let Some(badge) = self.badge.as_mut() {
+        if let Some(badge) = self.badge.take() {
             let badge_rect = Rect::from_min_size(
                 egui::pos2(badge_x, rect.center().y - self.badge_size.y * 0.5),
                 Vec2::new(badge_width, self.badge_size.y.min(rect.height())),
@@ -194,7 +194,7 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
         };
         Some(GeometryBlendCell {
             common: Common::new(),
-            pair,
+            pair: Some(pair),
             badge,
             badge_layer,
             badge_set,
@@ -211,7 +211,7 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
 /// follows the layer and set, so a row reorder cannot retarget an already-open menu.
 pub(crate) fn show_geometry_popup(app: &mut TextureCraftApp, _ui: &mut egui::Ui, layer: LayerKey, set: usize, parts: &[String], response: &Response) {
     let Some(layer_data) = app.session.doc.project.layers.get(&layer.0).cloned() else { return };
-    let id = egui::Id::new(("layer_geometry_mask", layer.0, set));
+    let id = egui::Id::unique(("layer_geometry_mask", layer.0, set));
     egui::Popup::menu(response).id(id).show(|ui| geometry_mask_controls(app, ui, &layer_data, parts));
 }
 
