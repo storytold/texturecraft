@@ -26,6 +26,7 @@ pub use warp_toolbar_settings::WarpToolbarSettings;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
+use crate::move_on_model::MoveOnModel;
 use texturecraft_engine::core::Projection;
 pub(crate) use warp_target::WarpTarget;
 use warp_toolbar_settings::{ANGLE_STEPS, GRID_STEPS, MANIPULATOR_SIZES};
@@ -63,6 +64,32 @@ pub(crate) fn controls(app: &mut TextureCraftApp, ui: &mut Ui, target: WarpTarge
 
     mirrors(app, ui, &target);
     resets(app, ui, &target);
+}
+
+/// Mirror and reset placement for selected 3D projection fills and mask-fill effects.
+pub(crate) fn placement_controls(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
+    let Some(target) = MoveOnModel::selected(app) else { return false };
+    let Some((projection, _)) = target.projection_editor(app) else { return false };
+    let scale = match projection {
+        Projection::Planar { projector, .. }
+        | Projection::Triplanar { projector, .. }
+        | Projection::Spherical { projector, .. }
+        | Projection::Cylindrical { projector, .. } => projector.scale,
+        _ => return false,
+    };
+
+    for ((axis, label), scale) in [("x", "Mirror X"), ("y", "Mirror Y"), ("z", "Mirror Z")].into_iter().zip(scale) {
+        if ui.add(egui::Button::new(word(label)).selected(scale.is_sign_negative())).clicked() {
+            let mut params = target.target();
+            params["axis"] = json!(axis);
+            app.run("layer.fill.mirrorAxis", params);
+        }
+    }
+    let reset = IconButton::new(IconId::new("arrow_counter_clockwise")).label(word("Reset placement")).tooltip(word("Reset placement")).show(ui);
+    if reset.response.clicked() {
+        app.run("layer.fill.resetPlacement", target.target());
+    }
+    true
 }
 
 /// An icon button that opens a menu of choices; its value is the row `current`
@@ -196,7 +223,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use serde_json::json;
-    use texturecraft_engine::core::Projection;
+    use texturecraft_engine::core::{Projection, Projector};
     use texturecraft_engine::geom::glam::{Vec2, Vec3};
 
     use super::*;
@@ -240,6 +267,35 @@ mod tests {
 
         assert!(harness.query_by_label("Transform tool").is_none(), "a planar frame has no warp tools");
         assert!(gizmo(&harness).handles().iter().all(|(grab, ..)| *grab != FrameGrab::Place), "a planar frame has no Place on surface");
+    }
+
+    #[test]
+    fn the_3d_fill_toolbar_mirrors_and_resets_projector_placement() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("planar");
+        harness
+            .state_mut()
+            .run(
+                "layer.fill.projection",
+                json!({"layer": layer.0, "offset": [0.2, -0.3, 0.4], "projectorRotation": [10, 20, 30], "projectorScale": [-2, 3, 4]}),
+            )
+            .unwrap();
+        harness.run_steps(2);
+
+        for label in ["Mirror X", "Mirror Y", "Mirror Z", "Reset placement"] {
+            assert!(harness.query_by_label(label).is_some(), "the fill toolbar shows {label}");
+        }
+        click_label(&mut harness, "Mirror X");
+        let Projection::Planar { projector, .. } = projection(&harness, layer) else { panic!("a planar projection") };
+        assert!(projector.scale[0].is_sign_positive(), "Mirror X toggles the selected signed axis");
+
+        let mut expected = projector;
+        expected.rotation = Projector::default().rotation;
+        expected.scale = Projector::default().scale;
+        click_label(&mut harness, "Reset placement");
+        let Projection::Planar { offset, projector, .. } = projection(&harness, layer) else { panic!("a planar projection") };
+        assert_eq!(offset, [0.0; 3]);
+        assert_eq!(projector, expected, "reset preserves projection sampling and depth settings");
     }
 
     #[test]

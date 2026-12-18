@@ -1066,6 +1066,12 @@ mod tests {
                 Projector { rotation: [0.0, 0.0, 25.0], scale: [1.3, 0.8, 1.0], crop: ShapeCrop::Cropped, backface: soft, ..Projector::default() },
                 UvTransform { tiling: [1.5, 1.2], rotation: 15.0, offset: [0.1, 0.0] },
             ),
+            (
+                "reflected projector facing",
+                frame(),
+                Projector { scale: [1.0, 1.0, -1.0], crop: ShapeCrop::Cropped, backface: soft, ..Projector::default() },
+                UvTransform::default(),
+            ),
             ("mirrored", mirrored, Projector { crop: ShapeCrop::Cropped, backface: soft, ..Projector::default() }, UvTransform::default()),
             ("mirrored and flipped down", flipped_down, Projector { crop: ShapeCrop::Cropped, backface: soft, ..Projector::default() }, UvTransform::default()),
         ];

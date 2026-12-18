@@ -2,6 +2,7 @@
 //! per-channel blending and fill sources.
 
 use serde_json::{Value, json};
+use texturecraft_compose::pattern::corner_uv_from_frame;
 use texturecraft_core::{
     Backface, BlendMode, Channel, ChannelBlend, ChannelKind, Decal, EffectKind, Fill, FillSymmetry, Filtering, ImageInput, Layer, LayerId, LayerKind,
     NormalFormat, Procedural, ProceduralKind, Project, Projection, Projector, Sampling, ScaleMode, ShapeCrop, Source, SymmetryKind, UvTransform, UvWrap,
@@ -28,6 +29,9 @@ pub const MAX_PLACEMENT: f32 = 1000.0;
 
 /// The command [`fill_set`] runs as
 const FILL_SET: &str = "layer.fill.set";
+
+const FILL_MIRROR_AXIS: &str = "layer.fill.mirrorAxis";
+const FILL_RESET_PLACEMENT: &str = "layer.fill.resetPlacement";
 
 /// How far a warp's corner may be pulled from the frame's centre, in frame sizes
 const MAX_CORNER_REACH: f32 = 100.0;
@@ -152,6 +156,24 @@ pub fn specs() -> Vec<CommandSpec> {
             "{layer? | effect?: content or mask fill effect id, projection?: uvTile (Fill (Match per UV Tile))|uv|triplanar|planar|spherical|cylindrical|warp (default: the current one; a new warp's frame sits around the mesh, seen from the front), tiling?: number | [u, v] (UV transformations except on uvTile; uv: same as scale), rotation?: degrees (UV transformations), uvOffset?: [u, v] (UV transformations of a 3D projection), scale?: number | [u, v] (uv: the tiling; 3D projections but warp: one number), offset?: [u, v] (uv) | [x, y, z] (3D projections but warp; a warp is placed by its frame with layer.decal.set, and refuses either), projectorRotation?: [x, y, z] degrees, projectorScale?: number | [x, y, z] (3D projection settings; a negative axis mirrors it), shapeCrop?: cropped|extendsOutside (3D projections), backfaceCulling?: bool, backfaceAngle?: degrees, backfaceHardness?: 0..1 (planar, cylindrical), depthCulling?: bool, depthCullingHardness?: 0..1 (planar, warp; surfaces hidden from the projector behind others get none of it; new planar and warp projections start with it on at 0.75), sharpness?: 1..64 (triplanar), warpCorners?: [[x, y] × 4] (warp: top left, top right, bottom right, bottom left, across and up in frame sizes from its centre; unpulled = ±0.5), projectionDepth?: lengths of the frame's longer side it reaches in front of and behind it when cropped (warp), angle?: 1..360 degrees one repeat spans (cylindrical), axis?: 0|1|2 (planar, cylindrical), filtering?: bilinearHq|bilinearSharp|nearest (how images are read), wrap?: repeat|repeatHorizontally|repeatVertically|none (past the 0..1 tile; not tri-planar), symmetry?: bool (copies of a 3D projection; UV projections have none), symmetryType?: mirror|radial, symmetryAxis?: 0|1|2 or x|y|z (the mirror plane's normal or the turning axis), flipCopy?: [u, v] (turn the copies' images over), axisPosition?: number | [x, y, z] (where the plane or axis passes, -1..1 mesh radii from the mesh's centre), symmetryCount?: 2..64 (radial copies, the original included), angleSpan?: 1..360 degrees (radial copies spread over it; 360 spaces them evenly)} — what is not given keeps its value",
             has_layer,
             fill_projection
+        ),
+        cmd!(
+            "layer.fill.mirrorAxis",
+            "Mirror fill projection",
+            [],
+            None,
+            "{effect?: content or mask fill effect id | layer?, axis: x|y|z} — toggle a local 3D projector scale sign (planar, tri-planar, spherical or cylindrical)",
+            has_layer,
+            fill_mirror_axis
+        ),
+        cmd!(
+            "layer.fill.resetPlacement",
+            "Reset fill placement",
+            [],
+            None,
+            "{effect?: content or mask fill effect id | layer?} — reset the 3D offset, turn and scale and clear any placed planar frame; keep projection kind, tiling, sources, filtering and culling",
+            has_layer,
+            fill_reset_placement
         ),
         cmd!("layer.colorTag", "Set layer color tag", [], None, "{layer?, tag?: 0..7 (absent clears)}", has_layer, color_tag),
         cmd!("layer.list", "List layers", [], None, "{ts?}", always, list),
@@ -1283,6 +1305,64 @@ fn fill_projection(s: &mut Session, p: &Value) -> Result<Value> {
         *sampling = sampling_from(p, "layer.fill.projection", *sampling)?;
         Ok(())
     })?;
+    Ok(Value::Null)
+}
+
+fn fill_mirror_axis(session: &mut Session, params: &Value) -> Result<Value> {
+    let axis = match strp(params, "axis") {
+        Some("x") => 0,
+        Some("y") => 1,
+        Some("z") => 2,
+        _ => return Err(bad(FILL_MIRROR_AXIS, "`axis` must be x, y or z")),
+    };
+    let target = fill_target(session, params, FILL_MIRROR_AXIS)?;
+    let (projection, _) = placement_mut(session, target)?;
+    if !matches!(projection, Projection::Planar { .. } | Projection::Triplanar { .. } | Projection::Spherical { .. } | Projection::Cylindrical { .. }) {
+        return Err(bad(FILL_MIRROR_AXIS, "the fill needs a planar, tri-planar, spherical or cylindrical projection"));
+    }
+
+    session.edit("Mirror fill projection", |session| {
+        let (projection, _) = placement_mut(session, target)?;
+        let projector = match projection {
+            Projection::Planar { projector, .. }
+            | Projection::Triplanar { projector, .. }
+            | Projection::Spherical { projector, .. }
+            | Projection::Cylindrical { projector, .. } => projector,
+            _ => return Err(bad(FILL_MIRROR_AXIS, "the fill needs a planar, tri-planar, spherical or cylindrical projection")),
+        };
+        projector.scale[axis] = -projector.scale[axis];
+        Ok(())
+    })?;
+    Ok(Value::Null)
+}
+
+fn fill_reset_placement(session: &mut Session, params: &Value) -> Result<Value> {
+    let target = fill_target(session, params, FILL_RESET_PLACEMENT)?;
+    let (projection, _) = placement_mut(session, target)?;
+    let mut reset = projection.clone();
+    let (offset, projector) = match &mut reset {
+        Projection::Planar { offset, projector, placed, uv, .. } => {
+            if placed.take().is_some() {
+                *uv = corner_uv_from_frame(uv);
+            }
+            (offset, projector)
+        }
+        Projection::Triplanar { offset, projector, .. }
+        | Projection::Spherical { offset, projector, .. }
+        | Projection::Cylindrical { offset, projector, .. } => (offset, projector),
+        _ => return Err(bad(FILL_RESET_PLACEMENT, "the fill needs a planar, tri-planar, spherical or cylindrical projection")),
+    };
+    *offset = [0.0; 3];
+    let defaults = Projector::default();
+    projector.rotation = defaults.rotation;
+    projector.scale = defaults.scale;
+
+    if reset != *projection {
+        session.edit("Reset fill placement", |session| {
+            *placement_mut(session, target)?.0 = reset;
+            Ok(())
+        })?;
+    }
     Ok(Value::Null)
 }
 
