@@ -29,7 +29,8 @@ use serde_json::{Value, json};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::core::{
-    Channel, ChannelKind, CookResolution, Fill, LayerId, LinkParam, MaterialLink, NormalFormat, Procedural, ProceduralKind, Source,
+    Channel, ChannelKind, CookResolution, Fill, LayerId, LinkParam, MaterialLink, NormalFormat, OutputResolution, Procedural, ProceduralKind, ResolutionMode,
+    Source,
 };
 use texturecraft_engine::fill_material_cmds::whole_materials;
 use texturecraft_engine::materials::find;
@@ -195,6 +196,14 @@ fn resolution_json(resolution: CookResolution) -> Value {
 /// The size of the texture set being painted, `fallback` when none is
 pub(crate) fn texture_set_size(app: &TextureCraftApp, fallback: u32) -> u32 {
     app.session.doc.project.texture_set(app.session.ts()).map_or(fallback, |texture_set| texture_set.resolution)
+}
+
+/// The Resolution band's reading of a generator's saved output resolution.
+pub(crate) fn band_size(resolution: OutputResolution, texture_set: u32) -> CookResolution {
+    match resolution.mode {
+        ResolutionMode::Custom => CookResolution::Fixed(resolution.output_size(texture_set, texture_set)),
+        _ => CookResolution::Relative(resolution.factor),
+    }
 }
 
 /// A linear colour as the sRGB colour the screen shows
