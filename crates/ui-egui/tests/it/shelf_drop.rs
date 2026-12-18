@@ -14,6 +14,7 @@ use texturecraft_ui_egui::state::ViewLayout;
 
 /// Distance between the view points searched for a set or the background
 const SEARCH_STEP: f32 = 8.0;
+const VIEW_FURNITURE_INSET: f32 = 64.0;
 
 /// How far from the drop point the drop menu's items can be
 const MENU_REACH: f32 = 60.0;
@@ -48,6 +49,20 @@ fn point_over(harness: &Harness<'_, TextureCraftApp>, set: Option<usize>) -> Pos
     steps(rect.height())
         .flat_map(|y| steps(rect.width()).map(move |x| (x, y)))
         .find(|&(x, y)| app.session.texture_set_at(Vec2::new(x, y), app.session.viewport) == set)
+        .map(|(x, y)| rect.min + egui::vec2(x, y))
+        .unwrap()
+}
+
+/// A background point away from the view's edge furniture, which can sit over the viewport without taking asset drops.
+fn point_over_background(harness: &Harness<'_, TextureCraftApp>) -> Pos2 {
+    let app = harness.state();
+    let rect = app.viewport_rect;
+    let inset = VIEW_FURNITURE_INSET;
+    let steps = |start: f32, length: f32| (0..((length - start * 2.0) / SEARCH_STEP) as usize).map(move |step| start + step as f32 * SEARCH_STEP);
+
+    steps(inset, rect.height())
+        .flat_map(|y| steps(inset, rect.width()).map(move |x| (x, y)))
+        .find(|&(x, y)| app.session.texture_set_at(Vec2::new(x, y), app.session.viewport).is_none())
         .map(|(x, y)| rect.min + egui::vec2(x, y))
         .unwrap()
 }
@@ -314,7 +329,7 @@ fn an_environment_drop_lights_the_scene_even_over_the_background() {
     let history = harness.state().session.history_labels();
     let save_revision = harness.state().session.saved_data_revision();
     harness.state_mut().session.modified = false;
-    let background = point_over(&harness, None);
+    let background = point_over_background(&harness);
 
     drop_asset(&mut harness, Asset::Environment(name), background);
 
