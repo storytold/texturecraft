@@ -197,8 +197,8 @@ fn undo_and_redo_jump_several_steps() {
 #[test]
 fn polygon_fill_and_color_picker() {
     let mut s = session();
-    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.9})).unwrap();
     execute(&mut s, "tool.polygonFill", &Value::Null).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.9})).unwrap();
     execute(&mut s, "tool.fillMode", &json!({"mode": "mesh"})).unwrap();
     execute(&mut s, "tool.click", &json!({"x": 200, "y": 200})).unwrap();
     execute(&mut s, "tool.colorPicker", &Value::Null).unwrap();
@@ -227,8 +227,8 @@ fn color_picker_reads_material_before_cpu_tiles_are_composited() {
 #[test]
 fn color_at_reads_the_surface_without_changing_the_brush() {
     let mut s = session();
-    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.9})).unwrap();
     execute(&mut s, "tool.polygonFill", &Value::Null).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.9})).unwrap();
     execute(&mut s, "tool.fillMode", &json!({"mode": "mesh"})).unwrap();
     execute(&mut s, "tool.click", &json!({"x": 200, "y": 200})).unwrap();
     execute(&mut s, "tool.material", &json!({"channel": "roughness", "value": 0.2})).unwrap();

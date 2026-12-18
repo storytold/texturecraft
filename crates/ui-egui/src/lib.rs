@@ -145,6 +145,7 @@ pub mod pbr_import;
 mod picker_group;
 mod picker_tab;
 mod placement;
+mod polygon_fill_controls;
 mod polygon_fill_panel;
 mod preview_device;
 mod preview_dots;

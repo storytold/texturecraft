@@ -13,8 +13,8 @@ use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
 
+use crate::PolygonFillSettings;
 pub use crate::display_padding::DisplayPadding;
-use crate::fill_mode::FillMode;
 pub use crate::stencil_look::StencilLook;
 use crate::{EngineError, Result};
 
@@ -393,13 +393,9 @@ pub struct ToolState {
     /// Image resource whose gray is painted into masks in place of `mask_value`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask_image: Option<String>,
-    pub fill_mode: FillMode,
-    /// How a polygon fill box decides which polygons it selects
+    /// Polygon Fill keeps its options and channel switches independent of the brush.
     #[serde(default)]
-    pub fill_hit_test: crate::fill_hit_test::FillHitTest,
-    /// Polygon fill boxes in the 3D view select only the polygons the camera sees
-    #[serde(default = "default_fill_visible_only")]
-    pub fill_visible_only: bool,
+    pub polygon_fill: PolygonFillSettings,
     /// Stencil the brush tools paint through (the Projection tool paints its colors)
     #[serde(default)]
     pub stencil: Option<StencilState>,
@@ -434,10 +430,6 @@ fn default_clone_aligned() -> bool {
     true
 }
 
-fn default_fill_visible_only() -> bool {
-    true
-}
-
 /// What the Clone tool copies (the clone source modes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CloneFrom {
@@ -468,9 +460,7 @@ impl Default for ToolState {
             material: None,
             mask_value: 1.0,
             mask_image: None,
-            fill_mode: FillMode::Triangle,
-            fill_hit_test: Default::default(),
-            fill_visible_only: default_fill_visible_only(),
+            polygon_fill: PolygonFillSettings::default(),
             stencil: None,
             stencil_look: StencilLook::default(),
             smudge_strength: default_smudge_strength(),
@@ -617,6 +607,8 @@ pub struct Session {
     /// undo step with the same label (a slider drag is one step however many values it applies).
     pub(crate) merge_edits: bool,
     pub tool: ToolState,
+    /// Geometry configured for the original tool.click protocol.
+    pub(crate) legacy_fill_geometry: crate::polygon_fill_settings::FillGeometry,
     pub active_set: usize,
     /// Last material composited as active and the previous one whose bands may still be warm.
     cache_active: usize,
@@ -762,6 +754,7 @@ impl Session {
             steps_added: 0,
             merge_edits: false,
             tool: ToolState::default(),
+            legacy_fill_geometry: Default::default(),
             active_set: 0,
             cache_active: 0,
             cache_previous: None,

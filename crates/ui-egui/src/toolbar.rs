@@ -268,6 +268,8 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
         Tool::PolygonFill => {
             fill_modes(app, ui);
             Divider::vertical().show(ui);
+            crate::polygon_fill_panel::toolbar_controls(app, ui);
+            Divider::vertical().show(ui);
             crate::symmetry::toolbar_controls(app, ui);
         }
         Tool::ColorPicker => {
@@ -279,7 +281,7 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// Polygon fill's fill modes (top bar and properties): one row of icon segments that runs `tool.fillMode`
+/// Polygon Fill's modes (top bar and properties): keep its independent choice separate from the legacy click command.
 pub(crate) fn fill_modes(app: &mut TextureCraftApp, ui: &mut Ui) {
     // Each mode with its icon, its name and its `tool.fillMode` parameter
     const MODES: [(FillMode, &str, &str, &str); 4] = [
@@ -290,10 +292,11 @@ pub(crate) fn fill_modes(app: &mut TextureCraftApp, ui: &mut Ui) {
     ];
 
     let entries = MODES.map(|(mode, icon, label, _)| Entry::new(mode, tr(label)).icon(IconId::new(icon)));
-    let picked = Segmented::new(tr("Fill mode"), Bind::given(app.session.tool.fill_mode), &entries).show(ui);
+    let current = app.session.tool.polygon_fill.mode;
+    let picked = Segmented::new(tr("Fill mode"), Bind::given(current), &entries).show(ui);
     let parameter = picked.value().and_then(|picked| MODES.iter().find(|(mode, ..)| mode == picked)).map(|(.., parameter)| *parameter);
-    if let Some(parameter) = parameter {
-        app.run("tool.fillMode", json!({"mode": parameter}));
+    if let Some(parameter) = parameter.filter(|_| app.session.tool.tool == Tool::PolygonFill) {
+        app.run("tool.fillMode", json!({"target": "polygonFill", "mode": parameter}));
     }
 }
 

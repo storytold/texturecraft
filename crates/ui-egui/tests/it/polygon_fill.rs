@@ -2,8 +2,9 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
-use texturecraft_engine::Tool;
 use texturecraft_engine::core::Channel;
+use texturecraft_engine::geom::glam::Vec3;
+use texturecraft_engine::{FillSelection, Session, Tool};
 use texturecraft_ui_egui::TextureCraftApp;
 
 /// The sample project in the default split layout at 1600 x 960 with the polygon fill tool
@@ -16,6 +17,31 @@ fn polygon_fill_app() -> Harness<'static, TextureCraftApp> {
     harness.state_mut().session.tool.tool = Tool::PolygonFill;
     harness.run_steps(4);
     harness
+}
+
+/// A grid of quads in the 3D-only view, used to exercise Polygon Fill's loop selections.
+fn quad_loop_app() -> Harness<'static, TextureCraftApp> {
+    let mesh = texturecraft_engine::geom::primitives::plane(2.0, 4);
+    let mut session = Session::new_project("Quad loops", mesh, "test", None, 128).unwrap();
+    session.camera.set_angles(0.0, 1.55);
+    session.camera.ortho = true;
+    session.tool.tool = Tool::PolygonFill;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Only3D;
+    harness.run_steps(4);
+    harness
+}
+
+fn quad_point(harness: &Harness<'_, TextureCraftApp>, x: f32, z: f32) -> Pos2 {
+    let app = harness.state();
+    let view = app.viewport_rect;
+    let size = app.session.viewport;
+    let point = app.session.camera.view_proj(size.x / size.y).project_point3(Vec3::new(x, 0.0, z));
+    let canvas = egui::vec2((point.x + 1.0) * 0.5 * size.x, (1.0 - point.y) * 0.5 * size.y);
+    view.min + canvas
 }
 
 /// Drag the primary button from `from` to `to` in a few moves
@@ -132,4 +158,52 @@ fn the_symmetry_toggle_is_offered_for_polygon_fill_and_a_symmetric_click_is_one_
 
     assert_eq!(history(&harness).len(), before + 1, "the fill and its mirror copies are one undo step");
     assert_eq!(history(&harness).last().map(String::as_str), Some("Polygon fill"));
+}
+
+#[test]
+fn polygon_fill_settings_remain_independent_of_the_brush_tool_state() {
+    use egui_kittest::kittest::Queryable;
+
+    let mut harness = polygon_fill_app();
+    let brush_channels = harness.state().session.tool.enabled.clone();
+    let brush_opacity = harness.state().session.tool.brush.opacity;
+    harness.state_mut().session.tool.fill_mode = texturecraft_engine::FillMode::UvIsland;
+
+    harness.get_by_label("Mesh fill").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.tool.polygon_fill.mode, texturecraft_engine::FillMode::Mesh);
+    assert_eq!(harness.state().session.tool.fill_mode, texturecraft_engine::FillMode::UvIsland);
+
+    harness.get_by_label("Whole polygon loop").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.tool.polygon_fill.selection, FillSelection::WholeLoop);
+
+    harness.get_by_label("Metal").click();
+    harness.run_steps(2);
+    assert!(harness.state().session.tool.polygon_fill.enabled.contains(&Channel::Metallic));
+    assert_eq!(harness.state().session.tool.enabled, brush_channels);
+    assert_eq!(harness.state().session.tool.brush.opacity, brush_opacity);
+}
+
+#[test]
+fn a_partial_loop_shows_its_count_and_commits_once_on_release() {
+    let mut harness = quad_loop_app();
+    harness.state_mut().session.tool.polygon_fill.selection = FillSelection::PartialLoop;
+    let start = quad_point(&harness, -0.92, -0.7);
+    let end = quad_point(&harness, 0.06, -0.7);
+    let before = history(&harness).len();
+
+    harness.hover_at(start);
+    harness.run_steps(1);
+    harness.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(end);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("3 polygons").is_some());
+    assert_eq!(history(&harness).len(), before);
+
+    harness.event(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(1);
+    assert_eq!(history(&harness).len(), before + 1);
+    assert!(harness.query_by_label("3 polygons").is_none());
 }

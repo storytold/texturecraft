@@ -1545,7 +1545,7 @@ impl Session {
         }
 
         let tiles = canvas.dirty.len();
-        self.commit_fill(label, texture_set, &canvas, &self.mask_gray())?;
+        self.commit_fill(label, texture_set, &canvas, &self.mask_gray(), crate::Tool::Path)?;
         Ok(tiles)
     }
 }

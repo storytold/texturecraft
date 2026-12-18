@@ -99,7 +99,8 @@ mod tests {
     fn mirrored_session(fill_mode: FillMode) -> Session {
         let mut session = Session::new_project("t", mirrored_quads(), "test", None, 128).unwrap();
         session.tool.tool = Tool::PolygonFill;
-        session.tool.fill_mode = fill_mode;
+        session.tool.polygon_fill.mode = fill_mode;
+        session.tool.polygon_fill.enabled.insert(Channel::Roughness);
         session.tool.brush.symmetry.x = true;
         session.tool.values.insert(Channel::Roughness, [FILL_ROUGHNESS; 3]);
         session.update();
@@ -161,7 +162,7 @@ mod tests {
     #[test]
     fn a_rectangle_fills_the_mirrored_side_too() {
         let mut session = mirrored_session(FillMode::UvIsland);
-        session.tool.fill_hit_test = FillHitTest::ContainedCenter;
+        session.tool.polygon_fill.hit_test = FillHitTest::ContainedCenter;
 
         // Around the far right quad only
         let filled = session.polygon_fill_box_uv(uv_of(2.9, -0.1), uv_of(4.1, 1.1)).unwrap();

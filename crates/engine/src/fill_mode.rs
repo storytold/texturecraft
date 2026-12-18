@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum FillMode {
     /// The triangle itself
-    #[default]
     Triangle,
     /// The source polygon (quad or n-gon) the importer split into triangles
+    #[default]
     Polygon,
     /// The UV island: triangles sharing edges in UV space
     UvIsland,
