@@ -55,6 +55,8 @@ enum SwatchEdit {
     Add([f32; 3]),
     /// A swatch's Remove (its context menu), by index
     Remove(usize),
+    /// Clear only the project swatches.
+    ClearProject,
 }
 
 /// What one run of the bar's body saw; the app is changed from it after the body, so a measuring run changes nothing
@@ -80,7 +82,7 @@ struct BarPass {
 /// picker. A press outside closes it and does nothing else (no stroke, no handle drag), except with Alt held (the
 /// viewport's orbit, which keeps it open) or while its eyedropper pick waits (the press is the pick's);
 /// Escape ends hex typing first, then a waiting pick, then the window, while Close closes it and ends the pick. The
-/// Swatches row runs `swatch.add` and `swatch.remove` itself.
+/// Swatches row runs `swatch.add`, `swatch.remove` and `swatch.clear` itself.
 ///
 /// The change this pass: the colour, linear, whether it continues the undo step the bar's last change opened and
 /// whether the gesture ended. A swatch click and a completed eyedropper pick are steps of their own
@@ -236,6 +238,9 @@ pub(crate) fn color_bar(
         }
         Some(SwatchEdit::Remove(index)) => {
             app.run("swatch.remove", json!({"index": index}));
+        }
+        Some(SwatchEdit::ClearProject) => {
+            app.run("swatch.clear", json!({}));
         }
         None => {}
     }
@@ -521,6 +526,10 @@ fn swatch_row(ui: &mut Ui, swatches: &[[f32; 3]], current: [f32; 3], space: Show
             }
             if IconButton::new(IconId::new("plus")).label(tr("Add swatch")).tooltip(tr("Add swatch")).show(ui).clicked() {
                 edit = Some(SwatchEdit::Add(current));
+            }
+            let clear = tr("Clear project swatches");
+            if IconButton::new(IconId::new("trash")).label(clear.clone()).tooltip(clear).enabled(!swatches.is_empty()).show(ui).clicked() {
+                edit = Some(SwatchEdit::ClearProject);
             }
         });
     });
