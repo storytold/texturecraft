@@ -556,6 +556,33 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
     let mut start = 0;
     while start < zip.len() {
         let end = load_threads::window_end(&zip, start, workers, pending_bytes);
+        let has_pixel_entries = (start..end).any(|index| {
+            zip.by_index(index).ok().is_some_and(|entry| entry.name().is_ok_and(|name| name.starts_with("pixels/layer_") || name.starts_with("pixels/mask_")))
+        });
+
+        // TileImage allocates its full slot table before the codec reports decoded bytes. Keep
+        // these entries ordered so each table is charged before allocation and before the next
+        // image sees the remaining budget. Other windows retain parallel decoding.
+        if has_pixel_entries {
+            for index in start..end {
+                let entry = zip.by_index(index);
+                let table_bytes = match &entry {
+                    Ok(entry) => match entry.name() {
+                        Ok(name) => pixel_table_bytes(&project_file.project, name)?,
+                        Err(_) => None,
+                    },
+                    Err(_) => None,
+                };
+                if let Some(bytes) = table_bytes {
+                    budget.take(bytes).map_err(FormatError::TooLarge)?;
+                }
+                let decoded = decode_entry(entry, &project_file.project, version, &budget);
+                charge(&mut budget, decoded)?.apply(&mut project_file, &mut recovered)?;
+            }
+            start = end;
+            continue;
+        }
+
         let mut decoded =
             load_threads::decode_window(&zip, start..end, open, workers, |entry| decode_entry(entry, &project_file.project, version, &budget)).into_iter();
 
@@ -603,6 +630,29 @@ fn drop_world_space_bent_normals(pf: &mut ProjectFile) {
             names.join(", ")
         ));
     }
+}
+
+fn pixel_table_bytes(project: &Project, name: &str) -> Result<Option<u64>> {
+    let (set_index, slot_size) = if let Some(rest) = name.strip_prefix("pixels/layer_").and_then(|name| name.strip_suffix(".bin")) {
+        let Some((id, channel_id)) = rest.split_once('_') else { return Ok(None) };
+        let Ok(id) = id.parse::<u64>().map(LayerId) else { return Ok(None) };
+        let Some(_channel) = texturecraft_core::Channel::ALL.into_iter().find(|channel| channel.id() == channel_id) else { return Ok(None) };
+        let Some(set_index) = texture_set_of(project, id) else { return Ok(None) };
+        (set_index, std::mem::size_of::<Option<Arc<Vec<u16>>>>())
+    } else if let Some(rest) = name.strip_prefix("pixels/mask_").and_then(|name| name.strip_suffix(".bin")) {
+        let Ok(id) = rest.parse::<u64>().map(LayerId) else { return Ok(None) };
+        let Some(set_index) = texture_set_of(project, id) else { return Ok(None) };
+        (set_index, std::mem::size_of::<Option<Arc<Vec<u16>>>>())
+    } else {
+        return Ok(None);
+    };
+    let Some(set) = project.texture_sets.get(set_index) else { return Ok(None) };
+    let (width, height) = set.size();
+    let slots = u64::from(width.div_ceil(texturecraft_texel::TILE))
+        .checked_mul(u64::from(height.div_ceil(texturecraft_texel::TILE)))
+        .and_then(|slots| slots.checked_mul(slot_size as u64))
+        .ok_or_else(|| FormatError::TooLarge("pixel tile table size overflows".into()))?;
+    Ok(Some(slots))
 }
 
 #[cfg(test)]

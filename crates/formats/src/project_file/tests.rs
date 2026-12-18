@@ -4,6 +4,21 @@ use texturecraft_core::{BakedMap, Channel, Effect, EffectKind, Fill, Layer, Laye
 
 use super::*;
 
+#[test]
+fn pixel_tile_table_budget_is_rejected_before_decode() {
+    let mut project = Project::new("Atlas", "mesh.glb");
+    let set = TextureSet::new("Paint", 0, 128);
+    project.texture_sets.push(set);
+    let layer = Layer::new(project.alloc_id(), "Paint", LayerKind::Paint, &Channel::DEFAULT_SET);
+    let layer_id = project.insert_layer(0, layer, None, false).unwrap();
+    let bytes = pixel_table_bytes(&project, &format!("pixels/layer_{}_base_color.bin", layer_id.0)).unwrap().unwrap();
+    assert!(bytes > 0);
+
+    let mut budget = LoadBudget::new(bytes - 1);
+    assert!(budget.take(bytes).is_err());
+    assert_eq!(budget.remaining(), bytes - 1);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod worker_read_probe;
 
