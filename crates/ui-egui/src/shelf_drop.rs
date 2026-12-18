@@ -156,6 +156,6 @@ pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition)
         Asset::Filter(filter) => {
             vec![("layer.select", json!({"layer": layer.0})), ("effect.add.filter", json!({"layer": layer.0, "filter": filter, "target": "content"}))]
         }
-        Asset::Alpha(_) | Asset::Texture(_) => Vec::new(),
+        Asset::Alpha(_) | Asset::Texture(_) | Asset::Environment(_) => Vec::new(),
     }
 }
