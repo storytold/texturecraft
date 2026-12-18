@@ -92,6 +92,7 @@ fn a_paused_cpu_render_keeps_its_frame_and_defers_material_preparation() {
     app.render.shown = Some((1, 1, vec![10, 20, 30, 255]));
     app.render.texture =
         Some(context.load_texture("paused render", egui::ColorImage::filled([1, 1], egui::Color32::from_rgb(10, 20, 30)), egui::TextureOptions::LINEAR));
+    context.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
     super::set_paused(&mut app, &context, true);
 
     let revision = app.session.caches[0].revision;
