@@ -35,7 +35,8 @@ impl Session {
     /// bare brush (what `brush.preset.save` writes) are named after the file.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_brush_presets(&mut self, dir: std::path::PathBuf) -> Vec<String> {
-        self.load_brush_presets_from(&[dir.clone()], dir)
+        let write_dir = dir.clone();
+        self.load_brush_presets_from(std::slice::from_ref(&dir), write_dir)
     }
 
     /// Load multiple directories in precedence order while saving new presets to `write_dir`.

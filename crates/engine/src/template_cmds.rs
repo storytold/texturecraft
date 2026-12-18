@@ -238,7 +238,8 @@ impl Session {
     /// and mirror later saves there. Returns a warning per file that was skipped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_templates(&mut self, dir: PathBuf) -> Vec<String> {
-        self.load_templates_from(&[dir.clone()], dir)
+        let write_dir = dir.clone();
+        self.load_templates_from(std::slice::from_ref(&dir), write_dir)
     }
 
     /// Load multiple template directories in precedence order, saving new templates to `write_dir`.

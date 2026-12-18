@@ -76,10 +76,10 @@ fn folders_of(session: &Session, params: &Value, command: &str) -> Result<Vec<st
     match params.get("dir") {
         None | Some(Value::Null) => {
             let mut folders = session.autosave_read_dirs.clone();
-            if let Some(current) = session.autosave_dir.clone() {
-                if !folders.contains(&current) {
-                    folders.insert(0, current);
-                }
+            if let Some(current) = session.autosave_dir.clone()
+                && !folders.contains(&current)
+            {
+                folders.insert(0, current);
             }
             if folders.is_empty() { Err(bad(command, "no autosave folder here: give `dir`")) } else { Ok(folders) }
         }

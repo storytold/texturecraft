@@ -151,13 +151,13 @@ impl UserPresets {
         let destination = path.parent().unwrap_or(dir);
         std::fs::create_dir_all(destination).map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
         texturecraft_formats::write_atomic(&path, json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        if let Some(old) = previous_path.as_ref().filter(|old| !same_file && *old != &path) {
-            if let Err(error) = std::fs::remove_file(old) {
-                return Err(match std::fs::remove_file(&path) {
-                    Ok(()) => format!("cannot remove {}: {error}", old.display()),
-                    Err(cleanup) => format!("cannot remove {}: {error}; cleanup {} failed: {cleanup}", old.display(), path.display()),
-                });
-            }
+        if let Some(old) = previous_path.as_ref().filter(|old| !same_file && *old != &path)
+            && let Err(error) = std::fs::remove_file(old)
+        {
+            return Err(match std::fs::remove_file(&path) {
+                Ok(()) => format!("cannot remove {}: {error}", old.display()),
+                Err(cleanup) => format!("cannot remove {}: {error}; cleanup {} failed: {cleanup}", old.display(), path.display()),
+            });
         }
         if let Some(old) = replaced {
             let key = old.to_ascii_lowercase();
@@ -211,7 +211,8 @@ impl Session {
     /// mirror later saves there. Returns a warning per file that was skipped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_export_presets(&mut self, dir: std::path::PathBuf) -> Vec<String> {
-        self.load_export_presets_from(&[dir.clone()], dir)
+        let write_dir = dir.clone();
+        self.load_export_presets_from(std::slice::from_ref(&dir), write_dir)
     }
 
     /// Load current and legacy preset roots in precedence order while writing new presets to `write_dir`.
