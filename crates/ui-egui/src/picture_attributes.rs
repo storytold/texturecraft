@@ -23,7 +23,7 @@ struct Description {
 
 impl Description {
     fn read(bytes: &[u8]) -> Self {
-        let metadata = craft::metadata::extract(bytes);
+        let metadata = extract_metadata(bytes);
         let mut description = Self {
             author: display_text(metadata.artist.as_deref()),
             caption: display_text(metadata.caption.as_deref()),
@@ -84,6 +84,23 @@ impl Description {
             self.tags = value.split(',').filter_map(|tag| display_text(Some(tag))).take(MAX_TAGS).collect();
         }
     }
+}
+
+// `craft::metadata::extract` copies an entire TIFF into its EXIF block. Keep a large
+// pixel file from causing a second full-file allocation just to show optional labels.
+// Other containers retain the metadata reader's normal behavior because their readers
+// locate bounded metadata segments without copying the image payload.
+const MAX_TIFF_METADATA_INPUT: usize = 16 * 1024 * 1024;
+
+fn extract_metadata(bytes: &[u8]) -> craft::metadata::Metadata {
+    if is_tiff(bytes) && bytes.len() > MAX_TIFF_METADATA_INPUT {
+        return craft::metadata::Metadata::default();
+    }
+    craft::metadata::extract(bytes)
+}
+
+fn is_tiff(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..4), Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+"))
 }
 
 // Bound both retained strings and the reader's allocations and inflation.
@@ -197,6 +214,17 @@ mod tests {
         let image = texturecraft_engine::compose::ImageRes::new(3, 2, vec![[0.0; 4]; 6], false);
         assert_eq!(dimensions(Some(&image)), Some((3, 2)));
         assert_eq!(dimensions(None), None);
+    }
+
+    #[test]
+    fn large_tiff_metadata_is_skipped_without_rejecting_other_containers() {
+        let mut large_tiff = b"II*\0".to_vec();
+        large_tiff.resize(MAX_TIFF_METADATA_INPUT + 1, 0);
+        assert!(extract_metadata(&large_tiff).artist.is_none());
+
+        assert!(is_tiff(b"MM\0*"));
+        assert!(!is_tiff(b"\x89PNG"));
+        assert!(extract_metadata(b"\xff\xd8\xff\xd9").artist.is_none());
     }
 
     #[test]
