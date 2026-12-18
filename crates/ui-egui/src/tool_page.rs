@@ -160,6 +160,13 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         return;
     }
 
+    // Panel measures its header strip before the real run, reusing the region's stable scope at a different rect.
+    // Keep the reset row's size but leave the transient interactions for the real pass, or egui reports an ID clash.
+    if ui.is_sizing_pass() {
+        let _ = ui.button(tr("Reset brush preview"));
+        return;
+    }
+
     let rect = shown.rect;
     let half_width = rect.width() * 0.5;
     let stroke_rect = Rect::from_min_size(rect.min, vec2(half_width, rect.height()));
