@@ -389,17 +389,17 @@ pub fn import_high_poly_bytes(file_name: &str, bytes: &[u8]) -> Result<HighPolyM
 /// Decode a base color texture to RGBA8, at most [`BASE_COLOR_SIDE`] per side, charging its
 /// texels to `budget`.
 fn decode_base_color(bytes: &[u8], budget: &mut u64) -> Result<(u32, u32, Vec<[u8; 4]>)> {
-    let bad = |e: craft_image_codecs::CodecError| FormatError::Malformed { kind: "image", msg: e.to_string() };
-    let mut opts = craft_image_codecs::DecodeOptions::default();
+    let bad = |e: craft::image_codecs::CodecError| FormatError::Malformed { kind: "image", msg: e.to_string() };
+    let mut opts = craft::image_codecs::DecodeOptions::default();
     opts.limits.max_width = crate::MAX_IMAGE_SIZE;
     opts.limits.max_height = crate::MAX_IMAGE_SIZE;
     // Mesh UVs refer to stored pixels, not an EXIF-adjusted photograph.
     opts.keep_orientation = true;
     // Preserve the prior ImageReader allocation limit; this is not a total RSS cap.
     opts.limits.max_alloc = 512 << 20;
-    let img = crate::guard("image", || craft_image_codecs::decode_with(bytes, &opts).map_err(bad))?;
+    let img = crate::guard("image", || craft::image_codecs::decode_with(bytes, &opts).map_err(bad))?;
     let (w, h, rgba) = if img.width().max(img.height()) > BASE_COLOR_SIDE {
-        use craft_image_codecs::{ChannelLayout, SampleType};
+        use craft::image_codecs::{ChannelLayout, SampleType};
         let invalid = || FormatError::Malformed { kind: "image", msg: "invalid RGBA buffer".into() };
         // Keep native precision through filtering. Converting HDR to u8 first clips highlights.
         // Bound expanded RGBA storage before conversion as well as the decoder's native output.

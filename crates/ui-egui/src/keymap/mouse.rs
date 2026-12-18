@@ -1,8 +1,8 @@
-//! Mouse bindings are resolved when the user's keymap or platform changes, alongside keyboard shortcuts.
+//! The viewports' mouse gestures: catalog commands of kind Gesture, bound to clicks like any other shortcut.
 
-use super::{Hold, Keymap, button::Button};
+use super::button::from_egui;
 use crate::i18n::tr;
-use craft_keymap::{Mods, Platform};
+use craft::keymap::{Button, Click, CommandDef, CommandKind, CommandRef, Mods, Platform, Scope};
 use egui::PointerButton::{self, Middle, Primary, Secondary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,42 +79,61 @@ impl Mouse {
         matches!(self, StencilRotate | StencilSnap | StencilMove | StencilScale)
     }
 
-    pub(super) fn bindings(self, keys: &Keymap, platform: Platform, holds: &[craft_keymap::Chord]) -> Vec<Button> {
-        let (id, _, button, mods) = self.spec(platform);
-        if let Some(text) = keys.get(id) {
-            return text.lines().filter_map(|line| Button::parse(line, platform)).collect();
-        }
+    /// The id of the gesture's command.
+    pub(super) fn id(self) -> &'static str {
+        self.spec(Platform::Windows).0
+    }
+
+    /// The gesture of the command `id`.
+    pub(super) fn of(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.id() == id)
+    }
+
+    /// The clicks the gesture has before the user changes any. The stencil's follow the hold keys `stencil` (Shift
+    /// added for the snapped turn).
+    fn defaults(self, platform: Platform, stencil: &[craft::keymap::Chord]) -> Vec<Click> {
+        let (_, _, button, mods) = self.spec(platform);
+        let button = from_egui(button);
         if platform.is_mac() && matches!(self, Focus | StencilMove) {
             return Vec::new();
         }
         if self.stencil() {
-            return holds
+            return stencil
                 .iter()
                 .filter_map(|hold| {
                     let mut held = hold.mods.effective(platform);
                     held.shift |= mods.shift;
-                    let chord = Button { button, mods: held, key: Some(hold.key.to_egui()) };
-                    chord.fits().then_some(chord)
+                    let click = Click { mods: held, key: Some(hold.key), button };
+                    click.fits().then_some(click)
                 })
                 .collect();
         }
-        let mut defaults = vec![Button { button, mods: mods.effective(platform), key: None }];
+        let mut defaults = vec![Click::new(mods.effective(platform), button)];
         if self == Translate && !platform.is_mac() {
-            defaults.push(Button { button: Primary, mods: Mods { alt: true, ..Mods::CMD }, key: None });
+            defaults.push(Click::new(Mods { alt: true, ..Mods::CMD }, Button::Primary));
         }
         defaults
     }
 
-    pub(super) fn describe(self, keys: &Keymap, platform: Platform) -> String {
-        let hold = super::shortcut_for(keys, &Hold::Stencil.binding(), platform).and_then(super::parse);
-        let keys = self.bindings(keys, platform, hold.as_slice());
-        if keys.is_empty() {
-            return tr("Unassigned").into();
-        }
-        keys.into_iter().map(|key| key.text(Some(platform))).collect::<Vec<_>>().join(", ")
+    /// The gesture as a catalog command, with its default clicks.
+    pub(super) fn command(self, platform: Platform, stencil: &[craft::keymap::Chord]) -> CommandDef {
+        let (id, label, ..) = self.spec(platform);
+        let command = CommandDef::new(id, tr(label), Scope::app()).with_kind(CommandKind::Gesture);
+        self.defaults(platform, stencil).into_iter().fold(command, |command, click| command.with_default(craft::keymap::Binding::new(click)))
     }
 
-    pub(super) fn resolve(keys: &Keymap, platform: Platform, holds: &[craft_keymap::Chord]) -> [Vec<Button>; Self::ALL.len()] {
-        Self::ALL.map(|action| action.bindings(keys, platform, holds))
+    /// The gesture's clicks in `map` as the dialog shows them, or "Unassigned".
+    pub(super) fn describe(self, map: &craft::keymap::Keymap) -> String {
+        let platform = map.platform();
+        let clicks: Vec<String> = Self::resolve(map)[self as usize].iter().map(|click| click.display(platform)).collect();
+        if clicks.is_empty() { tr("Unassigned").into() } else { clicks.join(", ") }
+    }
+
+    /// The clicks each gesture has in `map`, for the platform of the map.
+    pub(super) fn resolve(map: &craft::keymap::Keymap) -> [Vec<Click>; Self::ALL.len()] {
+        let platform = map.platform();
+        Self::ALL.map(|action| {
+            map.bindings(&CommandRef::new(action.id())).iter().filter_map(|binding| binding.trigger.as_click()).map(|click| click.effective(platform)).collect()
+        })
     }
 }
