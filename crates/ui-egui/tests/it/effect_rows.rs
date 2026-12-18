@@ -330,9 +330,10 @@ fn toolbar_add_places_an_effect_above_the_selected_effect() {
     harness.run_steps(4);
     harness.get_by_role_and_label(egui::Role::Button, "Add effect").click();
     harness.run_steps(3);
-    harness.get_by_role_and_label(egui::Role::Button, "Filter").click();
+    harness.get_by_role_and_label(egui::Role::MenuItem, "Filter").click();
     harness.run_steps(3);
     let effects = &harness.state().session.doc.project.layers[&layer].content_effects;
     assert_eq!(effects.len(), 3);
     assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
 }
