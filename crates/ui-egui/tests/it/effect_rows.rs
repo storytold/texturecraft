@@ -277,3 +277,131 @@ fn alt_up_and_down_move_the_selected_effect() {
     press(&mut harness, egui::Key::ArrowDown);
     assert_eq!(order(&harness), [b, a, c], "Alt+Down moves it one place down");
 }
+
+#[test]
+fn adding_from_an_unselected_effect_row_targets_that_row() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "content", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, b) = (add("Effect A"), add("Effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": b})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+    super::layer_row(&harness, "Effect B").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(LayerId(b)));
+    let undo_steps = harness.state().session.history_labels().len();
+
+    super::layer_row(&harness, "Effect A").click_secondary();
+    harness.run_steps(3);
+    harness.get_by_label("Add above").focus();
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(3);
+    harness.get_by_label_contains("Add filter").click();
+    harness.run_steps(3);
+
+    let effects = &harness.state().session.doc.project.layers[&layer].content_effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
+    assert_eq!(harness.state().session.history_labels().len(), undo_steps + 1);
+    harness.state_mut().session.undo().unwrap();
+    assert_eq!(harness.state().session.doc.project.layers[&layer].content_effects.len(), 2);
+}
+
+#[test]
+fn effect_row_add_above_menu_opens_and_restores_keyboard_focus() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "content", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, _) = (add("Effect A"), add("Effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": a})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+
+    super::layer_row(&harness, "Effect A").focus();
+    harness.run_steps(3);
+    assert!(super::layer_row(&harness, "Effect A").is_focused(), "the effect row starts with keyboard focus");
+
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Rename effect").is_focused(), "Shift+F10 opens the row menu at its first item");
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Add above").is_focused(), "the arrow keys reach Add above");
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(3);
+    harness.get_by_label_contains("Add filter");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    if harness.query_by_label("Rename effect").is_some() {
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+    }
+    assert!(harness.query_by_label("Rename effect").is_none(), "Escape dismisses the effect row menu");
+    assert!(super::layer_row(&harness, "Effect A").is_focused(), "keyboard focus returns to the effect row");
+}
+
+#[test]
+fn adding_from_a_mask_thumbnail_inserts_above_its_selected_effect() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    execute(&mut session, "layer.rename", &json!({"layer": layer.0, "name": "Mask insertion target"})).unwrap();
+    execute(&mut session, "mask.add.black", &json!({"layer": layer.0})).unwrap();
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "mask", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, b) = (add("Mask effect A"), add("Mask effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": a})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
+    harness.run_steps(4);
+
+    harness.get_by_label("Select the mask (Alt+click: show it in the viewport, Shift+click: switch it on or off) (Mask insertion target)").click_secondary();
+    harness.run_steps(3);
+    harness.get_by_label("Add filter").click();
+    harness.run_steps(3);
+
+    let effects = &harness.state().session.doc.project.layers[&layer].mask.as_ref().unwrap().effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
+}
+
+#[test]
+fn toolbar_add_places_an_effect_above_the_selected_effect() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "content", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, b) = (add("Effect A"), add("Effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": a})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.run_steps(4);
+    harness.get_by_role_and_label(egui::Role::Button, "Add effect").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::MenuItem, "Filter").click();
+    harness.run_steps(3);
+    let effects = &harness.state().session.doc.project.layers[&layer].content_effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
+}
