@@ -566,12 +566,12 @@ fn a_new_display_background_restarts_the_render() {
 
 /// Create one harness device, skipping unavailable or non-compute backends.
 #[cfg(not(target_arch = "wasm32"))]
-fn gpu_app() -> Option<crate::TextureCraftApp> {
+fn gpu_app() -> Option<(crate::TextureCraftApp, egui::Context)> {
     gpu_app_with_timestamps(false)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn gpu_app_with_timestamps(timestamps: bool) -> Option<crate::TextureCraftApp> {
+fn gpu_app_with_timestamps(timestamps: bool) -> Option<(crate::TextureCraftApp, egui::Context)> {
     use eframe::egui_wgpu::{RenderState, RendererOptions, WgpuConfiguration, WgpuSetup};
     use egui_kittest::wgpu::{WgpuTestRenderer, default_wgpu_setup};
 
@@ -605,18 +605,19 @@ fn gpu_app_with_timestamps(timestamps: bool) -> Option<crate::TextureCraftApp> {
 
     // Hold the language stable during the harness's initial frame
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut app = egui_kittest::Harness::builder()
+    let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(800.0, 600.0))
         .renderer(WgpuTestRenderer::from_render_state(render_state))
         .with_context_setup(crate::framework::install_headless)
-        .build_eframe(|context| crate::TextureCraftApp::new(context, session()))
-        .into_state();
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
     app.session.update();
     for cache in &mut app.session.caches {
         cache.upload.clear();
     }
 
-    Some(app)
+    Some((app, context))
 }
 
 /// Build a GPU rendering frame at a controlled time without executing its callback.
@@ -664,8 +665,7 @@ fn report_gpu_error(app: &crate::TextureCraftApp, error: &str) {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn post_effect_edit_keeps_the_first_samples_after_displacement_preparation() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     app.session.doc.project.display.displacement = true;
     texturecraft_engine::execute(&mut app.session, "layer.add.fill", &serde_json::json!({"height": 0.8})).unwrap();
     let previous_revision = app.session.caches[0].revision;
@@ -691,8 +691,7 @@ fn post_effect_edit_keeps_the_first_samples_after_displacement_preparation() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     let trace_work = || {
@@ -731,8 +730,7 @@ fn post_effect_edits_update_the_finished_gpu_render_and_readback() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn saving_a_paused_gpu_frame_keeps_its_pixels_across_resume() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     app.ui.render.max_samples = 1;
@@ -776,8 +774,7 @@ fn saving_a_paused_gpu_frame_keeps_its_pixels_across_resume() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     draw_settled_gpu_frame(&mut app, &context, &render);
     super::set_paused(&mut app, &context, true);
@@ -828,8 +825,7 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
 fn saving_while_an_active_resize_holds_the_previous_frame_uses_the_shown_pixels() {
     use texturecraft_render::wgpu::PollType;
 
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     draw_settled_gpu_frame(&mut app, &context, &render);
     let original = super::Readback::blocking(&render.device, &render.queue, app.render.gpu.as_ref().unwrap().shown_texture()).unwrap();
@@ -859,8 +855,7 @@ fn saving_while_an_active_resize_holds_the_previous_frame_uses_the_shown_pixels(
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn pausing_before_a_shrunk_view_resolves_keeps_the_previous_picture_for_save() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     draw_settled_gpu_frame(&mut app, &context, &render);
     let view = app.render.gpu.as_ref().unwrap();
@@ -892,8 +887,7 @@ fn pausing_before_a_shrunk_view_resolves_keeps_the_previous_picture_for_save() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn pausing_captures_an_active_save_before_the_queued_callback() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let trace_work = || {
         let renderer = render.renderer.read();
@@ -953,8 +947,7 @@ fn a_submitted_gpu_save_finishes_once_after_render_retirement() {
     use crate::state::Mode;
 
     for mode in [Mode::Rendering, Mode::Painting] {
-        let Some(mut app) = gpu_app() else { return };
-        let context = egui::Context::default();
+        let Some((mut app, context)) = gpu_app() else { return };
         let render = app.render_state.clone().unwrap();
         draw_settled_gpu_frame(&mut app, &context, &render);
         let view = app.render.gpu.as_ref().unwrap();
@@ -995,8 +988,7 @@ fn a_submitted_gpu_save_finishes_once_after_render_retirement() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_gpu_save_awaiting_output_reports_failure_on_retirement() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     draw_settled_gpu_frame(&mut app, &context, &render);
@@ -1017,8 +1009,7 @@ fn a_gpu_save_awaiting_output_reports_failure_on_retirement() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_retired_gpu_save_cannot_complete_for_a_replacement_project() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     draw_settled_gpu_frame(&mut app, &context, &render);
     let queued = queue_gpu_save(&mut app, &context);
@@ -1070,8 +1061,7 @@ fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     let traced = || {
@@ -1156,8 +1146,7 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn selecting_an_untimed_gpu_keeps_the_cpu_job_and_displayed_image() {
-    let Some(mut app) = gpu_app() else { return };
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     app.ui.mode = crate::state::Mode::Rendering;
     app.ui.render.cpu = true;
     app.ui.render.max_seconds = 10.0;
@@ -1200,7 +1189,7 @@ fn selecting_an_untimed_gpu_keeps_the_cpu_job_and_displayed_image() {
 fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     use texturecraft_render::wgpu::PollType;
 
-    let Some(mut app) = gpu_app_with_timestamps(true) else { return };
+    let Some((mut app, context)) = gpu_app_with_timestamps(true) else { return };
     let render = app.render_state.clone().unwrap();
     if !super::GpuTime::supported(&render.device, &render.queue) {
         let info = render.adapter.get_info();
@@ -1208,7 +1197,6 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
         return;
     }
 
-    let context = egui::Context::default();
     app.ui.render.max_samples = 1;
     app.ui.render.max_seconds = 10.0;
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
@@ -1278,8 +1266,8 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn independent_viewports_can_render_while_both_are_open() {
-    let Some(first) = gpu_app() else { return };
-    let second = gpu_app().expect("the second viewport can use the same adapter");
+    let Some((first, _first_context)) = gpu_app() else { return };
+    let (second, _second_context) = gpu_app().expect("the second viewport can use the same adapter");
 
     assert!(first.gpu.is_some(), "the first viewport has a renderer");
     assert!(second.gpu.is_some(), "the second viewport has a renderer");
@@ -1290,12 +1278,9 @@ fn independent_viewports_can_render_while_both_are_open() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
-    let Some(mut once) = gpu_app() else { return };
-    let mut twice = gpu_app().expect("the second app can use the same adapter");
-    let (one_pass, two_passes) = (egui::Context::default(), egui::Context::default());
+    let Some((mut once, one_pass)) = gpu_app() else { return };
+    let (mut twice, two_passes) = gpu_app().expect("the second app can use the same adapter");
     // The samples per frame follow the framework's pass clock (`pass_elapsed`), which its pass hooks keep
-    crate::framework::install_headless(&one_pass);
-    crate::framework::install_headless(&two_passes);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
 
     for frame in 0..8 {
@@ -1327,9 +1312,7 @@ fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn settling_after_the_first_gpu_frame_keeps_its_image() {
-    let Some(mut app) = gpu_app() else { return };
-
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let view = app.render.gpu.as_ref().unwrap();
     let previous_texture = view.texture;
@@ -1350,9 +1333,7 @@ fn settling_after_the_first_gpu_frame_keeps_its_image() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_gpu_trace_error_is_shown_without_a_cpu_render() {
-    let Some(mut app) = gpu_app() else { return };
-
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let error = "The GPU reported an error in GPU path tracing: a test";
     report_gpu_error(&app, error);
@@ -1369,9 +1350,7 @@ fn a_gpu_trace_error_is_shown_without_a_cpu_render() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn post_effect_edit_retries_a_failed_gpu_render() {
-    let Some(mut app) = gpu_app() else { return };
-
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let error = "The GPU reported an error in GPU path tracing: a test";
     report_gpu_error(&app, error);
@@ -1392,9 +1371,7 @@ fn post_effect_edit_retries_a_failed_gpu_render() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_failed_gpu_render_still_reads_its_image_back_for_saving() {
-    let Some(mut app) = gpu_app() else { return };
-
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let error = "The GPU reported an error in GPU path tracing: a test";
     report_gpu_error(&app, error);
@@ -1412,9 +1389,7 @@ fn a_failed_gpu_render_still_reads_its_image_back_for_saving() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_failed_render_saves_the_image_it_shows() {
-    let Some(mut app) = gpu_app() else { return };
-
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let view = app.render.gpu.as_ref().unwrap();
     let retained = (view.out.width(), view.out.height());
@@ -1453,9 +1428,7 @@ fn a_failed_render_saves_the_image_it_shows() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_gpu_trace_error_of_a_previous_scene_is_discarded() {
-    let Some(mut app) = gpu_app() else { return };
-
-    let context = egui::Context::default();
+    let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let error = "The GPU reported an error in GPU path tracing: a test";
     report_gpu_error(&app, error);
@@ -1473,10 +1446,9 @@ fn a_gpu_trace_error_of_a_previous_scene_is_discarded() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_low_sample_limit_schedules_the_held_image_timeout() {
-    let Some(mut app) = gpu_app() else { return };
+    let Some((mut app, context)) = gpu_app() else { return };
 
     app.ui.render.max_samples = 1;
-    let context = egui::Context::default();
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     let view = app.render.gpu.as_mut().unwrap();
     view.has_image = true;
