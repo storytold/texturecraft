@@ -651,8 +651,9 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
         let Some(content) = before.content_layer(id) else { continue };
         let new_reads = readers(after, id);
         if !new_reads.is_empty() {
-            let needed = coverage(after, id);
-            let previously_covered = anchor_coverage_intersection(&old_available, &needed);
+            // Preserve the reader's pre-transfer scope. Removing its ancestor's anchor can
+            // change how that group's geometry gate contributes to `coverage` in `after`.
+            let previously_covered = anchor_coverage_intersection(&old_available, &coverage(before, id));
             if !anchor_coverage_contains(&new_available, &previously_covered) || !new_reads.is_subset(&readers(before, id)) {
                 return false;
             }
