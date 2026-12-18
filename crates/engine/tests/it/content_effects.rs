@@ -236,7 +236,9 @@ fn content_anchor_transfer_requires_a_drawn_destination_channel() {
         let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
         let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "content"})).unwrap(), "effect");
         let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
-        execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content", "anchor": anchor})).unwrap();
+        let fill = id(execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "content"})).unwrap(), "effect");
+        execute(&mut s, "layer.fill.set", &json!({"effect": fill, "channel": "height", "anchor": anchor})).unwrap();
+        assert_eq!(s.doc.project.anchor_readers(LayerId(anchor)), vec![(LayerId(reader), Some(LayerId(fill)))]);
         s.doc.project.texture_sets[0].stack = vec![LayerId(destination), LayerId(source), LayerId(reader)];
         let destination_layer = s.doc.project.layer_mut(LayerId(destination)).unwrap();
         if zero_opacity {
@@ -263,7 +265,9 @@ fn descendant_anchor_coverage_ignores_a_masked_group_geometry_gate() {
     let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
     let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
     execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
-    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    let reader_fill = id(execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap(), "effect");
+    assert_eq!(s.doc.project.locate(LayerId(source)).unwrap().1, Some(LayerId(folder)));
+    assert_eq!(s.doc.project.anchor_readers(LayerId(anchor)), vec![(LayerId(reader), Some(LayerId(reader_fill)))]);
     s.doc.project.layer_mut(LayerId(destination)).unwrap().geometry_mask = Some(vec!["Body".into()]);
     s.doc.project.layer_mut(LayerId(folder)).unwrap().geometry_mask = Some(vec!["Body".into()]);
 
