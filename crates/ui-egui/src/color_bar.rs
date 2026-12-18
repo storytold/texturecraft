@@ -271,12 +271,16 @@ fn picker_host_controls(
     let previous_model = *selected_model;
     let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
     ui.horizontal(|ui| {
-        ui.label(tr("Model"));
-        egui::ComboBox::from_id_salt(owner.with("picker_model")).selected_text(selected.name()).show_ui(ui, |ui| {
-            for model in models {
-                ui.selectable_value(selected_model, model.id(), model.name());
-            }
-        });
+        let label = ui.label(tr("Model"));
+        egui::ComboBox::from_id_salt(owner.with("picker_model"))
+            .selected_text(selected.name())
+            .show_ui(ui, |ui| {
+                for model in models {
+                    ui.selectable_value(selected_model, model.id(), model.name());
+                }
+            })
+            .response
+            .labelled_by(label.id);
     });
     if *selected_model != previous_model || mode.model().id() != *selected_model {
         *mode = default_area_mode(*selected_model);
@@ -284,12 +288,16 @@ fn picker_host_controls(
     let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
     let available_modes: Vec<_> = AreaMode::ALL.into_iter().filter(|candidate| candidate.model().id() == *selected_model).collect();
     ui.horizontal(|ui| {
-        ui.label(tr("Field shows"));
-        egui::ComboBox::from_id_salt(owner.with("picker_area_mode")).selected_text(mode.name()).show_ui(ui, |ui| {
-            for candidate in available_modes {
-                ui.selectable_value(mode, candidate, candidate.name());
-            }
-        });
+        let label = ui.label(tr("Field shows"));
+        egui::ComboBox::from_id_salt(owner.with("picker_area_mode"))
+            .selected_text(mode.name())
+            .show_ui(ui, |ui| {
+                for candidate in available_modes {
+                    ui.selectable_value(mode, candidate, candidate.name());
+                }
+            })
+            .response
+            .labelled_by(label.id);
     });
     ui.horizontal(|ui| {
         if matches!(selected.id(), "rgb" | "hsb") {
@@ -303,8 +311,8 @@ fn picker_host_controls(
     let cache_key = owner.with(("picker_model_values", selected.id()));
     let mut values = ctx
         .data(|data| data.get_temp::<ModelValues>(cache_key))
-        .filter(|values| values.model == selected.id() && close_color(selected.to_srgb(&values.values), shown))
-        .unwrap_or_else(|| selected.from_srgb(shown));
+        .filter(|values| values.model == selected.id() && close_color(color_from_model(selected, *values, space), shown))
+        .unwrap_or_else(|| selected.from_srgb(color_in_space(shown, space)));
     let mut next_units = *display_units;
     for (index, channel) in selected.channels().iter().enumerate() {
         let scale = channel_scale(selected.id(), index, *display_units);
@@ -338,7 +346,7 @@ fn picker_host_controls(
                 next.values[index] = (value * scale) as f32;
                 next
             });
-            let picked = model_value.map(|next| PickedColor::in_model(selected.to_srgb(&next.values), next));
+            let picked = model_value.map(|next| PickedColor::in_model(color_from_model(selected, next, space), next));
             match &picked {
                 EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => {
                     values = value.model.unwrap_or(values);
@@ -393,6 +401,23 @@ fn close_color(left: Srgba, right: Srgba) -> bool {
     left.to_rgba().0 == right.to_rgba().0
 }
 
+/// The encoded bound colour in the coordinate space shown by the picker rows.
+fn color_in_space(encoded: Srgba, space: ShownSpace) -> Srgba {
+    match space {
+        ShownSpace::Linear => Srgba::from_rgb_array(encoded.to_linear_rgb()),
+        _ => encoded,
+    }
+}
+
+/// The model colour returned to the host, encoded for the bound picker value.
+fn color_from_model(model: &dyn ColorModel, values: ModelValues, space: ShownSpace) -> Srgba {
+    let shown = model.to_srgb(&values.values);
+    match space {
+        ShownSpace::Linear => Srgba::from_linear_rgb(shown.to_rgb_array()),
+        _ => shown,
+    }
+}
+
 /// The picker's setup for the app's shown `space` and `model`, which every picker shares; the host writes back the
 /// space and model a picker reports (`ColorPopoverOutput::space`, `::model`)
 pub(crate) fn picker_setup(space: ShownSpace, model: Option<&'static str>) -> impl for<'b> Fn(ColorPicker<'b>) -> ColorPicker<'b> {
@@ -444,6 +469,23 @@ mod picker_host_tests {
         assert_eq!(fixed_track_values(hsb, current, 1, true), ModelValues::new("hsb", &[0.0, 0.0, 100.0]));
         assert_eq!(fixed_track_values(hsb, current, 2, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
         assert_eq!(fixed_track_values(hsb, current, 2, false), current);
+    }
+
+    #[test]
+    fn linear_channel_rows_round_trip_the_encoded_picker_color() {
+        let model = &RgbModel as &dyn ColorModel;
+        let stored = Srgba::from_linear_rgb([0.18, 0.5, 0.82]);
+        let values = model.from_srgb(color_in_space(stored, ShownSpace::Linear));
+
+        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), stored));
+    }
+
+    #[test]
+    fn linear_channel_edits_encode_their_values_for_the_bound_picker() {
+        let model = &RgbModel as &dyn ColorModel;
+        let values = ModelValues::new("rgb", &[0.12, 0.48, 0.9]);
+
+        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb([0.12, 0.48, 0.9])));
     }
 }
 

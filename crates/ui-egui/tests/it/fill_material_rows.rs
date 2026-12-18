@@ -81,6 +81,15 @@ fn open_picker(harness: &mut Harness<'_, TextureCraftApp>) {
     assert!(picker_open(harness), "a click on the well opens the picker");
 }
 
+#[test]
+fn picker_channel_selectors_are_named_by_their_visible_labels() {
+    let (mut harness, _) = app_with_fill(json!({}));
+    open_picker(&mut harness);
+
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Model").is_some(), "the model selector is associated with its visible label");
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Field shows").is_some(), "the field selector is associated with its visible label");
+}
+
 /// Clicks the open picker's screen-pick button, which arms the bar's pick
 fn click_picker_eyedropper(harness: &mut Harness<'_, TextureCraftApp>) {
     click(harness, Role::Button, SAMPLE_SCREEN);
