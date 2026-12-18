@@ -38,7 +38,7 @@ use texturecraft_render::displace::trace_geometry;
 use texturecraft_render::gpu_trace::GpuTracer;
 use texturecraft_render::ibl::EnvImage;
 use texturecraft_render::readback::Readback;
-use texturecraft_render::trace::{TraceDisplay, TraceEffects, TraceImage, TraceScene, TraceSet, TraceSettings, Tracer};
+use texturecraft_render::trace::{TraceDisplay, TraceEffects, TraceScene, TraceSet, TraceSettings, Tracer};
 use texturecraft_render::{Renderer, wgpu};
 
 use crate::TextureCraftApp;
@@ -73,15 +73,6 @@ struct Frame {
     elapsed: f64,
 }
 
-impl Frame {
-    fn from_finished(image: &TraceImage, effects: TraceEffects) -> FrameResult {
-        let [width, height] = image.size();
-        let rgba = image.try_rgba8(effects).map_err(|error| FrameError::resolving(effects, error.to_string()))?;
-
-        Ok(Frame { width, height, rgba, samples: image.samples(), output: (true, effects), elapsed: 0.0 })
-    }
-}
-
 /// The tracer and everything it needs.
 struct Work {
     scene: TraceScene,
@@ -106,10 +97,6 @@ impl Work {
             output: (self.display.denoise, self.display.effects),
             elapsed: self.elapsed,
         })
-    }
-
-    fn finish(self) -> Result<TraceImage, String> {
-        self.tracer.try_freeze_display(&self.display).map_err(|error| error.to_string())
     }
 
     /// Add one pass while the latest budget permits it, retaining samples at the limit.
@@ -166,7 +153,6 @@ type Output = (bool, TraceEffects);
 struct Job {
     key: String,
     latest: Arc<Mutex<Option<FrameResult>>>,
-    started: f64,
     effects: Output,
     #[cfg(not(target_arch = "wasm32"))]
     cancel: Arc<AtomicBool>,
@@ -626,7 +612,6 @@ fn key(app: &TextureCraftApp, scene_key: &str, size: (u32, u32)) -> String {
 
 fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u32)) -> Result<Job, String> {
     let latest = Arc::new(Mutex::new(None));
-    let started = ctx.input(|i| i.time);
     let work = work(app, size)?;
     let requested = request(app);
     #[cfg(not(target_arch = "wasm32"))]
@@ -670,11 +655,11 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
             })
             .map_err(|error| error.to_string())?;
 
-        Ok(Job { key, latest, started, effects: requested.output, cancel, requested: requested_state, wake })
+        Ok(Job { key, latest, effects: requested.output, cancel, requested: requested_state, wake })
     }
     #[cfg(target_arch = "wasm32")]
     {
-        Ok(Job { key, latest, started, effects: requested.output, work: Some(work), requested })
+        Ok(Job { key, latest, effects: requested.output, work: Some(work), requested })
     }
 }
 
@@ -1407,11 +1392,6 @@ impl CallbackTrait for TraceCallback {
     fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &CallbackResources) {}
 }
 
-/// Free the GPU render (its texture and the tracer's scene memory; the pipelines stay).
-fn drop_gpu(app: &mut TextureCraftApp) {
-    let _ = release_gpu(app);
-}
-
 fn release_gpu(app: &mut TextureCraftApp) -> Option<Arc<Mutex<Read>>> {
     let view = app.render.gpu.take()?;
     view.status.lock().unwrap_or_else(PoisonError::into_inner).paused = true;
@@ -1509,6 +1489,7 @@ fn time_limit_edit(ui: &mut Ui, seconds: f64, mut unit: TimeUnit) -> (Option<f64
     (changed.then_some(value * unit.seconds()), (unit != original_unit).then_some(unit))
 }
 
+#[cfg(test)]
 fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, current: Budget) {
     let (seconds, unit) = time_limit_edit(ui, current.seconds, app.render.time_unit);
     if let Some(seconds) = seconds {
@@ -1520,6 +1501,7 @@ fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, current: Budget) {
     refresh_gpu_budget(app);
 }
 
+#[cfg(test)]
 pub(crate) fn prepare_viewport(app: &mut TextureCraftApp, ctx: &egui::Context) {
     sync_project(app);
     let Some(read) = app.render.retired_save.take() else { return };
@@ -1533,6 +1515,7 @@ pub(crate) fn prepare_viewport(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
 }
 
+#[cfg(test)]
 fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     let texture = advance_cpu(app, ui.ctx(), rect);
     if let Some(texture) = texture {
@@ -1540,6 +1523,7 @@ fn show_cpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     }
 }
 
+#[cfg(test)]
 fn show_gpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) -> bool {
     let Some(frame) = advance_gpu(app, ui.ctx(), rect) else { return false };
     match frame.callback {
@@ -1559,6 +1543,7 @@ fn show_gpu(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) -> bool {
     true
 }
 
+#[cfg(test)]
 fn show(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect) {
     if (app.render.is_paused() || !app.ui.render.cpu) && show_gpu(app, ui, rect) {
         return;

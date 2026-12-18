@@ -486,7 +486,6 @@ fn a_late_cpu_pass_keeps_the_paused_picture_until_resume() {
     app.render.job = Some(super::Job {
         key: render_key,
         latest: latest.clone(),
-        started: 0.0,
         effects: request.output,
         cancel: Arc::new(AtomicBool::new(false)),
         requested: Arc::new(Mutex::new(request)),
