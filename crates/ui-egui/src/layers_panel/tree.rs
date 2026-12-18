@@ -137,7 +137,7 @@ impl LayersModel {
             model.top = set.stack.iter().rev().map(|id| LayerKey(*id)).collect();
             let anchors = project_anchor_ids(project);
             for id in set.stack.iter().rev() {
-                model.add(session, *id, None, 0, false, None, &anchors);
+                model.add(session, *id, (None, 0), false, None, &anchors);
             }
         }
         model.selection = selection(session);
@@ -148,12 +148,12 @@ impl LayersModel {
         &mut self,
         session: &Session,
         id: LayerId,
-        parent: Option<LayerKey>,
-        depth: usize,
+        position: (Option<LayerKey>, usize),
         hidden_above: bool,
         inherited_tag: Option<Color32>,
         anchors: &BTreeSet<LayerId>,
     ) {
+        let (parent, depth) = position;
         let project = &session.doc.project;
         let Some(layer) = project.layers.get(&id) else { return };
         let hidden = hidden_above || !layer.visible;
@@ -171,7 +171,7 @@ impl LayersModel {
         let info = layer_info(session, layer, hidden, &effects, &mask_effects, row_tag, anchors);
         self.rows.insert(LayerKey(id), LayerRow { parent, children: children.clone(), folder, info, effects, mask_effects });
         for child in children {
-            self.add(session, child.0, Some(LayerKey(id)), depth + 1, hidden, own_tag.or(inherited_tag), anchors);
+            self.add(session, child.0, (Some(LayerKey(id)), depth + 1), hidden, own_tag.or(inherited_tag), anchors);
         }
     }
 
