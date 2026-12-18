@@ -1031,7 +1031,8 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
         let row = super::layer_row(h, row).rect();
         right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
-        let row_action = h.get_by_role_and_label(egui::Role::Button, "Flatten all instances");
+        // This fixture has no instances, so Flatten all instances is absent from the accessibility tree.
+        let row_action = h.get_by_role_and_label(egui::Role::Button, "Flatten layer");
         let row_menu = std::iter::successors(row_action.parent(), NodeT::parent)
             .find(|node| node.accesskit_node().role() == egui::Role::Menu)
             .expect("layer row context menu");
