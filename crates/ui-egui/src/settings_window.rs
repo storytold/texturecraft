@@ -508,11 +508,12 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     ];
 
     let speed = |key: &'a str, label: &'a str, keywords: &'a str| RowSpec::new(key, label, RowKind::Custom).keywords(keywords);
+    let inverse_speed = |key: &'a str, label: &'a str| camera_speed_spec(key, label, "camera speed slider inverse direction", tr("Inverse direction"));
     let zoom_axes: Vec<_> = ZoomAxis::ALL.into_iter().map(|axis| Entry::new(axis.label(), tr(axis.label()))).collect();
     let camera = vec![
         speed(key::ROTATION_SPEED, tr("Rotation speed"), "camera speed slider"),
-        speed(key::ZOOM_SPEED, tr("Zoom speed"), "camera speed slider inverse direction"),
-        speed(key::WHEEL_SPEED, tr("Wheel speed"), "camera speed slider inverse direction"),
+        inverse_speed(key::ZOOM_SPEED, tr("Zoom speed")),
+        inverse_speed(key::WHEEL_SPEED, tr("Wheel speed")),
         RowSpec::new(key::ZOOM_AXIS, tr("Zoom axis"), RowKind::choice(prefs.zoom_axis.label(), zoom_axes))
             .tooltip(tr("Choose the drag axis for the 3D view and the Zoom buttons in both views.")),
     ];
@@ -620,6 +621,10 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     .into_iter()
     .chain(autosave)
     .collect()
+}
+
+fn camera_speed_spec<'a>(key: &'a str, label: &'a str, keywords: &'a str, inverse_label: &'a str) -> RowSpec<'a> {
+    RowSpec::new(key, label, RowKind::Custom).keywords(keywords).tooltip(inverse_label)
 }
 
 /// A General page row's edit, written into the working copy.
@@ -958,6 +963,17 @@ fn settings_resources(ctx: &egui::Context) -> (u32, u64) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translated_inverse_label_is_searchable_on_camera_speed_rows() {
+        let row = camera_speed_spec("general.zoomSpeed", "Zoom speed", "camera speed slider inverse direction", "Sens inversé");
+        let folder = craft::i18n::fold::Folder::new("fr");
+        let matcher = craft::i18n::matcher::Matcher::new(&folder, "sens inversé");
+
+        assert!(matcher.score(row.tooltip.expect("the translated inverse label is searchable")).is_some());
+        assert!(matcher.score(row.keywords).is_none(), "the English-only keywords do not satisfy the French query");
+        assert!(row.keywords.contains("camera speed slider"), "existing English searches remain available");
+    }
 
     #[test]
     fn feedback_control_preferences_survive_confirming_an_open_draft() {
