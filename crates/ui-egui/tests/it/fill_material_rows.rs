@@ -293,6 +293,30 @@ fn a_procedural_source_can_follow_each_uv_tiles_resolution() {
     assert_eq!(pattern.resolution.output_size(512, 1024), 256, "UV tile mode scales the tile's own size");
 }
 
+#[test]
+fn a_custom_procedural_resolution_keeps_its_factor_visible_and_applied() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    texturecraft_engine::execute(
+        &mut harness.state_mut().session,
+        "layer.fill.set",
+        &json!({"layer": layer.0, "channel": "metallic", "procedural": "Checker", "resolution": "textureSet", "resolutionFactor": -1}),
+    )
+    .unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    click(&mut harness, Role::ComboBox, "Resolution");
+    click(&mut harness, Role::ListBoxOption, "Custom");
+    click(&mut harness, Role::ComboBox, "Size");
+    click(&mut harness, Role::ListBoxOption, "512 × 512");
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Factor").is_some(), "Custom keeps its factor control available");
+
+    let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("a procedural") };
+    assert_eq!(pattern.resolution.mode, ResolutionMode::Custom);
+    assert_eq!(pattern.resolution.custom, 512);
+    assert_eq!(pattern.resolution.factor, -1, "switching modes preserves the existing factor");
+    assert_eq!(pattern.resolution.output_size(1024, 2048), 256, "Custom size is scaled by its factor");
+}
+
 /// Links the fill `layer` to a material with `params` and image `outputs` (output, image), as a cooked link leaves it
 fn link_fill(harness: &mut Harness<'_, TextureCraftApp>, layer: LayerId, params: Vec<LinkParam>, outputs: &[(&str, &str)]) {
     let link = MaterialLink {

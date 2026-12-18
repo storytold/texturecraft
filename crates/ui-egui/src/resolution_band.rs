@@ -97,11 +97,12 @@ pub(crate) fn resolution_row(ui: &mut Ui, current: OutputResolution) -> Option<O
         if let Some(size) = Select::new(tr("Size"), Bind::given(picked.custom), &sizes).show(ui).events.committed().copied() {
             picked.custom = size;
         }
-    } else {
-        let factors: Vec<Entry<i8>> = OutputResolution::FACTORS.map(|factor| Entry::new(factor, output_factor_name(picked.mode, factor))).collect();
-        if let Some(factor) = Select::new(tr("Scale"), Bind::given(picked.factor), &factors).show(ui).events.committed().copied() {
-            picked.factor = factor;
-        }
+    }
+    // A Custom base is still scaled by its retained factor, so expose that independent value in every mode.
+    let factors: Vec<Entry<i8>> = OutputResolution::FACTORS.map(|factor| Entry::new(factor, output_factor_name(picked.mode, factor))).collect();
+    let factor_label = if picked.mode == ResolutionMode::Custom { tr("Factor") } else { tr("Scale") };
+    if let Some(factor) = Select::new(factor_label, Bind::given(picked.factor), &factors).show(ui).events.committed().copied() {
+        picked.factor = factor;
     }
 
     (picked != current).then_some(picked)
