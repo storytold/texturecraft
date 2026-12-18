@@ -4,9 +4,9 @@
 asset_sha256() {
   local path="$1"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -- "$path" | awk '{print $1}'
+    sha256sum < "$path" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 -- "$path" | awk '{print $1}'
+    shasum -a 256 < "$path" | awk '{print $1}'
   else
     echo "error: sha256sum or shasum is required to verify $path" >&2
     return 1

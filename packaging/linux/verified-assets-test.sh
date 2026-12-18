@@ -12,6 +12,12 @@ DESTINATION="$TEMP_ROOT/cache/tool.AppImage"
 printf 'pinned fixture bytes\n' >"$FIXTURE"
 EXPECTED="$(asset_sha256 "$FIXTURE")"
 
+# Hash stdin so checksum utilities never escape unusual file names into the digest field.
+ODD_FIXTURE="$TEMP_ROOT/"$'line\\break\nname'
+printf 'pinned fixture bytes\n' >"$ODD_FIXTURE"
+[[ "$(asset_sha256 "$ODD_FIXTURE")" = "$EXPECTED" ]]
+verify_asset "$ODD_FIXTURE" "$EXPECTED"
+
 # Use a local fixture in place of curl so this test never contacts the network.
 curl() {
   cp "$FIXTURE" "$5"
