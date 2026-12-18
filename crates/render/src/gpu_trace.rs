@@ -80,6 +80,13 @@ fn trace_tile_at(width: u32, height: u32, tile: [u32; 2], index: u64) -> Option<
     let y = (index / u64::from(columns)) as u32 * tile[1];
     Some([x, y, tile[0].min(width - x), tile[1].min(height - y)])
 }
+
+#[cfg(test)]
+fn pixel_sample_count(width: u32, tile: [u32; 2], completed_tiles: u32, pending_spp: u32, samples: u32, x: u32, y: u32) -> u32 {
+    let columns = width.div_ceil(tile[0]);
+    let pixel_tile = (y / tile[1]) * columns + x / tile[0];
+    samples.saturating_add(if pixel_tile < completed_tiles { pending_spp } else { 0 })
+}
 const POST_SLOTS: usize = STEPS.len() + 2 * BLOOM_LEVELS - 1;
 
 fn bloom_layout(size: [u32; 2]) -> [[u32; 4]; BLOOM_LEVELS] {
@@ -109,6 +116,7 @@ struct Head {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PostRaw {
     size: [u32; 4],
+    tile_progress: [u32; 4],
     display: [f32; 4],
     back_top: [f32; 4],
     back_bottom: [f32; 4],
@@ -864,9 +872,11 @@ impl GpuTracer {
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         let [top, bottom] = display.background;
         let effects = display.effects;
+        let tile = trace_tile_size(acc.width, acc.height);
         let levels = (effects.bloom > 0.0).then(|| bloom_layout(dims));
         let raw = PostRaw {
             size: [acc.width, acc.height, self.samples, 0],
+            tile_progress: [tile[0], tile[1], self.tile_index.min(u64::from(u32::MAX)) as u32, self.pending_spp],
             display: [display.exposure, flag(display.aces), display.env_opacity, flag(display.denoise)],
             back_top: [top[0], top[1], top[2], BLOOM_THRESHOLD],
             back_bottom: [bottom[0], bottom[1], bottom[2], 0.0],
@@ -1102,6 +1112,21 @@ mod tests {
         let last = trace_tile_at(u32::MAX, u32::MAX, enormous, trace_tile_count(u32::MAX, u32::MAX, enormous) - 1).unwrap();
         assert_eq!(last[0] + last[2], u32::MAX);
         assert_eq!(last[1] + last[3], u32::MAX);
+    }
+
+    #[test]
+    fn partial_tile_sample_counts_follow_completed_tiles_and_pending_spp() {
+        let tile = [2, 2];
+        let count = |completed_tiles, pending_spp, samples, x, y| pixel_sample_count(5, tile, completed_tiles, pending_spp, samples, x, y);
+
+        assert_eq!(count(0, 3, 4, 0, 0), 4, "an untouched tile keeps only completed samples");
+        assert_eq!(count(2, 3, 4, 1, 1), 7, "a completed tile includes the pending pass");
+        assert_eq!(count(2, 3, 4, 4, 0), 4, "a later tile in the same row remains untouched");
+        assert_eq!(count(2, 3, 4, 0, 2), 4, "a later tile row remains untouched");
+        assert_eq!(count(3, 3, 4, 4, 0), 7, "the final partial-width tile is counted after completion");
+        assert_eq!(count(0, 0, 0, 0, 0), 0, "an empty accumulation stays empty");
+        assert_eq!(count(1, 3, u32::MAX - 1, 0, 0), u32::MAX, "sample counts saturate");
+        assert_eq!(count(0, 0, 4, 4, 2), 4, "a completed image uses its uniform sample count");
     }
 
     fn camera() -> OrbitCamera {
