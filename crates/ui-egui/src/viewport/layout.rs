@@ -233,10 +233,11 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context) {
     });
 
     if native.is_none() || closed {
-        if app.ui.detached_canvases.child_stroke() && app.session.stroke_active() {
-            if let Err(error) = paint_tool::close_child_stroke(app, context) {
-                app.toast(error.to_string(), true);
-            }
+        if app.ui.detached_canvases.child_stroke()
+            && app.session.stroke_active()
+            && let Err(error) = paint_tool::close_child_stroke(app, context)
+        {
+            app.toast(error.to_string(), true);
         }
         app.clear_canvas_popups(window);
         app.ui.detached_canvases.set_detached(canvas, false);
