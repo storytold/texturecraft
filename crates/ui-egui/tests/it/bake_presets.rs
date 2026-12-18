@@ -231,14 +231,14 @@ fn a_running_bake_keeps_its_controls_visible_in_a_narrow_split_view() {
     assert!(harness.state().bake_progress().is_some(), "the bake is still in progress");
     assert!(harness.query_by_role_and_label(egui::Role::ProgressIndicator, "Bake progress").is_some(), "the view shows the bake progress");
     let views = harness.state().viewport_rect.union(harness.get_by_role_and_label(egui::Role::Canvas, "2D view").rect());
-    assert!(
-        harness.get_all_by_role_and_label(egui::Role::Button, "Cancel").any(|button| views.contains_rect(button.rect())),
-        "the split views offer their bake Cancel button"
-    );
+    let cancel = harness
+        .get_all_by_role_and_label(egui::Role::Button, "Cancel")
+        .find(|button| views.contains_rect(button.rect()))
+        .unwrap_or_else(|| panic!("the split views offer their bake Cancel button"));
     assert!(harness.get_all_by_value("Follow Newest Map").next().is_some(), "the view offers the preview choice");
     assert!(harness.query_by_label("Return to Painting Mode").is_some(), "the view offers a return to painting");
 
-    harness.get_by_role_and_label(egui::Role::Button, "Cancel").click();
+    cancel.click();
     harness.run_steps(1);
     assert!(harness.state().bake_progress().is_none(), "the visible Cancel button stops the bake");
 }
