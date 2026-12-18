@@ -85,8 +85,6 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
 fn the_mask_export_submenu_selects_another_format_by_keyboard() {
     let mut h = harness(true);
     let file = temp_file("tiff-keyboard", "linear mask");
-    let answer = file.clone();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     open_menu(&mut h);
     h.get_by_label("Export mask to file...").focus();
     h.run_steps(3);
@@ -98,6 +96,7 @@ fn the_mask_export_submenu_selects_another_format_by_keyboard() {
     h.run_steps(3);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
+    answer_save(&mut h, &file);
 
     let file = file.with_extension("tif");
     let gray = image::open(&file).expect("the chosen format is used without a suffix").into_luma16();
