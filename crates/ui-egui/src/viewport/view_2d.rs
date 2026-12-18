@@ -91,7 +91,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                         shade: shade_2d(app),
                         visible: app.session.doc.project.texture_sets.iter().map(|set| set.visible).collect(),
                         overlay: Vec::new(),
-                        geometry_mask: None,
+                        geometry_mask: super::view_3d::geometry_mask_overlay(app, crate::theme::Tokens::get(ui.ctx()).viewport_accent),
                     };
                     sync.add(app, &space, frame);
 

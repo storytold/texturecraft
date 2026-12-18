@@ -129,7 +129,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
 }
 
 /// Stripes the selected layer's excluded mesh parts, including every restricting parent folder.
-fn geometry_mask_overlay(app: &TextureCraftApp, color: egui::Color32) -> Option<GeometryMaskOverlay> {
+pub(super) fn geometry_mask_overlay(app: &TextureCraftApp, color: egui::Color32) -> Option<GeometryMaskOverlay> {
     let session = &app.session;
     if session.tool.tool != Tool::GeometryMask || !crate::viewport::paint_tool::tool_acts(app) {
         return None;
