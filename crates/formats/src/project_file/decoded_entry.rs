@@ -29,6 +29,40 @@ pub(super) enum DecodedEntry {
     Baked { name: String, texture_set: usize, map: BakedMap, width: u32, height: u32, data: Vec<f32> },
 }
 
+/// Bounds actual decompression to the entry's declared size plus one detection byte. The
+/// scheduler reserves the same amount for a window, so parallel readers cannot each consume a
+/// fresh copy of the whole project budget when ZIP metadata understates an entry.
+struct DeclaredEntryReader<R> {
+    reader: R,
+    limit: u64,
+    bytes: u64,
+    exceeded: bool,
+}
+
+impl<R> DeclaredEntryReader<R> {
+    fn new(reader: R, declared_bytes: u64, budget_bytes: u64) -> Self {
+        Self { reader, limit: declared_bytes.min(budget_bytes).saturating_add(1), bytes: 0, exceeded: false }
+    }
+}
+
+impl<R: Read> Read for DeclaredEntryReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        if self.bytes == self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other("decompressed entry exceeds its declared size"));
+        }
+
+        let remaining = usize::try_from(self.limit - self.bytes).unwrap_or(usize::MAX);
+        let length = buffer.len().min(remaining);
+        let count = self.reader.read(&mut buffer[..length])?;
+        self.bytes = self.bytes.saturating_add(count as u64);
+        Ok(count)
+    }
+}
+
 /// Decode one ZIP entry. Checks across entries happen in [`DecodedEntry::apply`].
 pub(super) fn decode_entry(
     entry: zip::result::ZipResult<zip::read::ZipFile<'_, impl Read>>,
@@ -36,7 +70,7 @@ pub(super) fn decode_entry(
     version: u32,
     budget: &LoadBudget,
 ) -> Charged<DecodedEntry> {
-    let mut entry = match entry {
+    let entry = match entry {
         Ok(entry) => entry,
         Err(error) => return (0, Err(zip_err(error))),
     };
@@ -46,11 +80,12 @@ pub(super) fn decode_entry(
         Ok(name) => name.into_owned(),
         Err(error) => return (0, Err(zip_err(error))),
     };
+    let mut entry = DeclaredEntryReader::new(entry, declared_bytes, budget.remaining());
 
     let bad = |message: String| (0, Err(malformed(KIND, message)));
     let layer_size = |id: LayerId| texture_set_of(project, id).and_then(|index| project.texture_sets.get(index)).map(|set| set.size());
 
-    if name == "thumbnail.png" {
+    let decoded = if name == "thumbnail.png" {
         let (bytes, result) = read_all(&mut entry, MAX_THUMBNAIL.min(declared_bytes), budget, &name);
         (bytes, result.map(DecodedEntry::Thumbnail))
     } else if name == STROKE_REPLAY_ENTRY {
@@ -134,7 +169,21 @@ pub(super) fn decode_entry(
     } else {
         // Ignore entries from newer minor revisions
         (0, Ok(DecodedEntry::Skip))
+    };
+
+    // Decoders may stop after their expected payload, and unknown entries are skipped. Drain the
+    // remainder through the same cap so malformed extra data cannot evade the window reservation.
+    let drain = std::io::copy(&mut entry, &mut std::io::sink());
+    if entry.exceeded {
+        return (entry.bytes, Err(FormatError::TooLarge(format!("{name} exceeds its declared size or remaining project byte budget"))));
     }
+    if let Err(error) = drain
+        && decoded.1.is_ok()
+    {
+        return (entry.bytes, Err(FormatError::Io(error)));
+    }
+
+    (entry.bytes, decoded.1)
 }
 
 impl DecodedEntry {
