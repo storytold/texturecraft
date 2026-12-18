@@ -8,7 +8,7 @@ use texturecraft_engine::core::Source;
 use crate::TextureCraftApp;
 use crate::filter_properties::attribute;
 use crate::i18n::tr;
-use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft::ui::form::Field;
 use craft::ui::pickers::Select;
 use craft::ui::text::SelectableText;
@@ -164,7 +164,7 @@ pub(crate) fn show(app: &TextureCraftApp, ui: &mut Ui, source: &Source, tile_sel
     }
     if let Some(caption) = &description.caption {
         Field::new(tr("Description")).show(ui, |ui, _| {
-            SelectableText::new(tr("Description"), caption.clone()).multiline().show(ui);
+            SelectableText::new(tr("Description"), caption.as_str()).multiline().show(ui);
         });
     }
     if !description.tags.is_empty() {

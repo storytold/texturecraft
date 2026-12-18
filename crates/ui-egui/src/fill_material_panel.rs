@@ -303,7 +303,7 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
             let directx = *normal_format == NormalFormat::DirectX;
             let formats = [Entry::new(false, tr("OpenGL")), Entry::new(true, tr("DirectX"))];
             let picked = ui
-                .push_id(("picture_attributes", fill_key(base), slot_of.key()), |ui| {
+                .push_id(("picture_attributes", fill_key(base), slot_of.fields().to_string()), |ui| {
                     Section::new(tr("Attributes"))
                         .initially_open(false)
                         .show(ui, |ui, _| {
