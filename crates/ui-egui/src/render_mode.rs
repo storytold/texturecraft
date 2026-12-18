@@ -89,6 +89,8 @@ struct Work {
     settings: TraceSettings,
     display: TraceDisplay,
     elapsed: f64,
+    #[cfg(target_arch = "wasm32")]
+    partial: bool,
     tracer: Tracer,
 }
 
@@ -115,17 +117,45 @@ impl Work {
         let output_changed = self.display.effects != request.output.1 || self.display.denoise != request.output.0;
         self.display.effects = request.output.1;
         self.display.denoise = request.output.0;
-        if request.paused || request.budget.remaining(self.tracer.samples, self.elapsed) == 0 {
-            return (!request.paused && output_changed).then(|| self.frame());
+        #[cfg(target_arch = "wasm32")]
+        let partial = self.partial;
+        #[cfg(not(target_arch = "wasm32"))]
+        let partial = false;
+        if request.paused || (!partial && request.budget.remaining(self.tracer.samples, self.elapsed) == 0) {
+            return (!request.paused && output_changed && !partial).then(|| self.frame());
         }
 
-        let start = now_ms();
         #[cfg(not(target_arch = "wasm32"))]
-        self.tracer.pass(&self.scene, &self.camera, &self.settings);
+        {
+            let start = now_ms();
+            self.tracer.pass(&self.scene, &self.camera, &self.settings);
+            self.elapsed += (now_ms() - start).max(0.0) / 1000.0;
+            Some(self.frame())
+        }
         #[cfg(target_arch = "wasm32")]
-        self.tracer.pass_rows(&self.scene, &self.camera, &self.settings, u32::MAX);
-        self.elapsed += (now_ms() - start).max(0.0) / 1000.0;
-        Some(self.frame())
+        {
+            // Yield to the browser during a pass. Finish an in-progress sample before
+            // applying a time limit so partial rows never become a displayed frame.
+            const SLICE_MS: f64 = 8.0;
+            let start = now_ms();
+            let mut rows = 4_u32;
+            loop {
+                let slice = now_ms();
+                let finished = self.tracer.pass_rows(&self.scene, &self.camera, &self.settings, rows);
+                let now = now_ms();
+                self.elapsed += (now - slice).max(0.0) / 1000.0;
+                self.partial = !finished;
+                if finished {
+                    return Some(self.frame());
+                }
+                if now - start >= SLICE_MS {
+                    return None;
+                }
+                if now - slice < SLICE_MS * 0.125 {
+                    rows = rows.saturating_mul(2);
+                }
+            }
+        }
     }
 }
 
@@ -543,7 +573,16 @@ pub(crate) fn set_paused(app: &mut TextureCraftApp, ctx: &egui::Context, paused:
 
 fn work(app: &TextureCraftApp, size: (u32, u32)) -> Result<Work, String> {
     let tracer = Tracer::try_new(size.0, size.1)?;
-    Ok(Work { scene: trace_scene(app, true), camera: app.session.camera, settings: settings(app), display: display(app), elapsed: 0.0, tracer })
+    Ok(Work {
+        scene: trace_scene(app, true),
+        camera: app.session.camera,
+        settings: settings(app),
+        display: display(app),
+        elapsed: 0.0,
+        #[cfg(target_arch = "wasm32")]
+        partial: false,
+        tracer,
+    })
 }
 
 fn composite_revisions(session: &texturecraft_engine::Session, composites: bool) -> Vec<(u64, u64)> {
@@ -825,7 +864,7 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
             let mut updated = None;
             if let Some(work) = job.work.as_mut() {
                 updated = work.advance(requested, || js_sys::Date::now());
-                if !requested.paused && requested.budget.remaining(work.tracer.samples, work.elapsed) > 0 {
+                if !requested.paused && (work.partial || requested.budget.remaining(work.tracer.samples, work.elapsed) > 0) {
                     ctx.request_repaint();
                 }
             }
