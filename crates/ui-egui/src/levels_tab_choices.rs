@@ -82,13 +82,16 @@ mod tests {
 
         assert_eq!(harness.state().levels_tabs.choices.len(), 2);
 
-        harness.state_mut().ui.hide_ui = true;
+        let ctx = harness.ctx.clone();
+        crate::menus::invoke(harness.state_mut(), &ctx, "window.toggle_panels");
+        harness.run_steps(2);
         harness.state_mut().run("effect.remove", json!({"effect": second})).unwrap();
         harness.run_steps(2);
 
         assert_eq!(harness.state().levels_tabs.choices.len(), 1, "only the first effect remains");
 
-        harness.state_mut().ui.hide_ui = false;
+        crate::menus::invoke(harness.state_mut(), &ctx, "window.toggle_panels");
+        harness.run_steps(2);
         harness.state_mut().run("layer.select", json!({"layer": layer, "target": first})).unwrap();
         harness.run_steps(2);
 
