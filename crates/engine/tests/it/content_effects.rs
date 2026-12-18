@@ -282,8 +282,11 @@ fn repeated_instance_readers_are_checked_after_intervening_providers() {
     execute(&mut s, "layer.move", &json!({"layer": reader, "above": group, "inside": true})).unwrap();
     execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
     execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
-    let first_instance = id(execute(&mut s, "layer.instance", &json!({"layer": group})).unwrap(), "layer");
+    execute(&mut s, "layer.select", &json!({"layer": source})).unwrap();
     let destination = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "layer.select", &json!({"layer": source})).unwrap();
+    let first_instance = id(execute(&mut s, "layer.instance", &json!({"layer": group})).unwrap(), "layer");
+    execute(&mut s, "layer.select", &json!({"layer": destination})).unwrap();
     let second_instance = id(execute(&mut s, "layer.instance", &json!({"layer": group})).unwrap(), "layer");
     s.doc.project.texture_sets[0].stack = vec![LayerId(first_instance), LayerId(source), LayerId(second_instance), LayerId(destination), LayerId(group)];
 
