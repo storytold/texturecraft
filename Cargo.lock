@@ -1161,6 +1161,7 @@ dependencies = [
  "craft-layers",
  "craft-materialx",
  "craft-mcmat",
+ "craft-metadata",
  "craft-menu",
  "craft-nightly",
  "craft-pages",
