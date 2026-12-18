@@ -160,6 +160,25 @@ fn transferring_a_mask_anchor_to_an_instance_replaces_its_inherited_reader() {
 }
 
 #[test]
+fn transferring_an_unrelated_effect_to_an_instance_preserves_inherited_anchor_reads() {
+    let mut s = session();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": source})).unwrap();
+    let anchor = id(execute(&mut s, "effect.add.anchor", &json!({"layer": source, "target": "mask"})).unwrap(), "effect");
+    let lower = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.white", &json!({"layer": lower})).unwrap();
+    let unrelated = id(execute(&mut s, "effect.add.paint", &json!({"layer": lower, "target": "mask"})).unwrap(), "effect");
+    let reader = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    execute(&mut s, "mask.add.black", &json!({"layer": reader})).unwrap();
+    execute(&mut s, "effect.add.fill", &json!({"layer": reader, "target": "mask", "anchor": anchor})).unwrap();
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": reader})).unwrap(), "layer");
+    execute(&mut s, "layer.move", &json!({"layer": instance, "above": source})).unwrap();
+
+    let rejected = execute(&mut s, "effect.transfer", &json!({"effect": unrelated, "layer": instance, "target": "mask", "index": 0}));
+    assert!(rejected.is_err(), "a new instance mask must not silently discard an inherited anchor provider");
+}
+
+#[test]
 fn moving_an_anchor_checks_readers_in_instanced_folders() {
     let mut s = session();
     let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");

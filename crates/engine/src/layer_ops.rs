@@ -536,8 +536,10 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
         // An anchor is only present at texels where this occurrence is drawn. In
         // particular, an instance's own geometry mask can suppress an inherited
         // mask provider even though `mask_owner` still points at its source.
-        let covers_set =
-            project.layers.get(&id).is_some_and(|layer| layer.geometry_mask.as_ref().is_none_or(|names| names.iter().any(|name| set.parts.contains(name))));
+        let covers_set = project
+            .layers
+            .get(&id)
+            .is_some_and(|layer| layer.geometry_mask.as_ref().is_none_or(|names| !names.is_empty() && set.parts.iter().all(|part| names.contains(part))));
         covers_set
             && provider.is_some_and(|(owner, mask)| {
                 if mask { project.mask_owner(id) == owner } else { project.content_layer(id).is_some_and(|content| !content.is_group() && content.id == owner) }

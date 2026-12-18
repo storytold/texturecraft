@@ -1535,6 +1535,23 @@ fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(anchor, _)| anchor)
         .chain(effect.inputs.values().filter_map(Source::anchor))
         .chain(matches!(effect.kind, EffectKind::Anchor).then_some(eid))
+        // Creating a destination mask can replace an instance's inherited mask,
+        // which may remove an unrelated anchor provider used farther up-stack.
+        // Include those anchors even when the transferred effect itself has no
+        // anchor reads.
+        .chain(
+            (!content)
+                .then(|| {
+                    project
+                        .layers
+                        .values()
+                        .flat_map(|layer| layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)))
+                        .filter(|candidate| matches!(candidate.kind, EffectKind::Anchor))
+                        .map(|candidate| candidate.id)
+                })
+                .into_iter()
+                .flatten(),
+        )
         .collect();
     if source != destination && !anchors.is_empty() {
         // Check the resulting mask ownership too. A new instance mask replaces its inherited mask.
