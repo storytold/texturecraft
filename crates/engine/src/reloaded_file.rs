@@ -33,7 +33,7 @@ impl ReloadedFile {
 
         source.mesh_map = previous.mesh_map;
         let file = Self::decode(cmd, name.to_owned(), source, bytes, budget)?;
-        Ok((!unchanged || !decoded).then_some(file))
+        Ok(Some(file))
     }
 
     fn decode(cmd: &str, name: String, source: ResourceSource, bytes: Vec<u8>, budget: u64) -> Result<Self> {
