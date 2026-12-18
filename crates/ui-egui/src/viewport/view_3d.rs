@@ -109,7 +109,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                 shade: Shade { highlight: drop_highlight(app, ui, response), set_hover, ..shade_for_view(app, None) },
                 visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
                 overlay: crate::symmetry::scene_overlay(app, rect),
-                geometry_mask: geometry_mask_overlay(app, crate::theme::Tokens::get(ui.ctx()).viewport_accent),
+                geometry_mask: geometry_mask_overlay(app, geometry_mask_color(ui)),
                 // `sync.add` sizes the frame from the space it paints in
                 size: [0, 0],
             };
@@ -128,8 +128,14 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     }
 }
 
+/// The theme accent in linear light for the geometry-mask shader.
+pub(super) fn geometry_mask_color(ui: &Ui) -> [f32; 3] {
+    let [r, g, b] = craft::ui::runtime::env::Env::of(ui).tokens.color.accent.solid.to_linear();
+    [r as f32, g as f32, b as f32]
+}
+
 /// Stripes the selected layer's excluded mesh parts, including every restricting parent folder.
-pub(super) fn geometry_mask_overlay(app: &TextureCraftApp, color: egui::Color32) -> Option<GeometryMaskOverlay> {
+pub(super) fn geometry_mask_overlay(app: &TextureCraftApp, color: [f32; 3]) -> Option<GeometryMaskOverlay> {
     let session = &app.session;
     if session.tool.tool != Tool::GeometryMask || !crate::viewport::paint_tool::tool_acts(app) {
         return None;
@@ -153,8 +159,7 @@ pub(super) fn geometry_mask_overlay(app: &TextureCraftApp, color: egui::Color32)
         .enumerate()
         .filter_map(|(index, part)| (part.material == set.material && masks.iter().any(|mask| !mask.contains(&part.name))).then_some(index))
         .collect();
-    let accent = egui::Rgba::from(color);
-    (!excluded_parts.is_empty()).then_some(GeometryMaskOverlay { texture_set, excluded_parts, color: [accent.r(), accent.g(), accent.b()] })
+    (!excluded_parts.is_empty()).then_some(GeometryMaskOverlay { texture_set, excluded_parts, color })
 }
 
 /// The texture set the 3D frame previews: the one whose Texture Sets row the pointer is over, in this project, while
@@ -228,7 +233,7 @@ mod tests {
         execute(&mut app.session, "layer.move", &serde_json::json!({"layer": layer, "above": folder, "inside": true})).unwrap();
         execute(&mut app.session, "layer.select", &serde_json::json!({"layer": layer})).unwrap();
         execute(&mut app.session, "tool.geometryMask", &serde_json::json!({})).unwrap();
-        let stripes = |app: &TextureCraftApp| geometry_mask_overlay(app, egui::Color32::WHITE);
+        let stripes = |app: &TextureCraftApp| geometry_mask_overlay(app, [1.0; 3]);
         assert!(stripes(app).is_none(), "an unrestricted layer has no stripes");
 
         execute(&mut app.session, "layer.set", &serde_json::json!({"layer": folder, "geometryMask": []})).unwrap();
