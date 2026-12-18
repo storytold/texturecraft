@@ -587,6 +587,18 @@ pub(crate) fn fill_target(s: &Session, p: &Value, cmd: &str) -> Result<FillTarge
     }
 }
 
+/// The channels the fill belongs to, which can differ from the channels shown by an instance.
+fn fill_owner_channels(session: &Session, target: FillTarget) -> Vec<Channel> {
+    let owner = match target {
+        FillTarget::Layer(layer) => layer,
+        FillTarget::Effect(effect) | FillTarget::Mask(effect) => {
+            let Some((owner, _)) = session.doc.project.effect(effect) else { return Vec::new() };
+            owner
+        }
+    };
+    session.doc.project.locate(owner).and_then(|(set, _, _)| session.doc.project.texture_sets.get(set)).map(|set| set.channel_list()).unwrap_or_default()
+}
+
 /// The material of the fill at `target`; a mask fill has none
 pub(crate) fn fill_mut(s: &mut Session, target: FillTarget) -> Result<&mut Fill> {
     match target {
@@ -639,6 +651,31 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     // `solo`: this channel on, every other one off
     let solo = boolp(params, "solo") == Some(true);
     let enabled = if solo { Some(true) } else { boolp(params, "enabled") };
+    let owner_channels = fill_owner_channels(session, target);
+    let active_owner_channels: Vec<_> = match target {
+        FillTarget::Layer(id) => session
+            .doc
+            .project
+            .layer(id)
+            .map(|layer| layer.channels.keys().copied().filter(|channel| owner_channels.contains(channel)).collect())
+            .unwrap_or_default(),
+        FillTarget::Effect(effect) => session
+            .doc
+            .project
+            .effect(effect)
+            .and_then(|(_, found)| match &found.kind {
+                EffectKind::Material(fill) => Some(fill.sources.keys().copied().filter(|channel| owner_channels.contains(channel)).collect()),
+                _ => None,
+            })
+            .unwrap_or_default(),
+        FillTarget::Mask(_) => Vec::new(),
+    };
+    // A second Alt-click restores the owner's channels. When the selected channel belongs only
+    // to the displayed instance's set, it is not counted in the owner set, so zero owner channels
+    // is the same solo state as one owner channel already enabled.
+    let restore_solo = solo
+        && !owner_channels.is_empty()
+        && (active_owner_channels.is_empty() || (active_owner_channels.len() == 1 && active_owner_channels.contains(&channel)));
     let normal_format = normal_format_param(FILL_SET, params)?;
     let colors = ramp_param(params, channel)?;
     let init_ramp = boolp(params, "gradientMap") == Some(true);
@@ -705,7 +742,16 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
                 let source = source.unwrap_or_else(|| fill.source(channel));
                 fill.sources.insert(channel, source);
                 if solo {
-                    fill.sources.retain(|kept, _| *kept == channel);
+                    if restore_solo {
+                        for owner_channel in &owner_channels {
+                            if !fill.sources.contains_key(owner_channel) {
+                                let source = fill.source(*owner_channel);
+                                fill.sources.insert(*owner_channel, source);
+                            }
+                        }
+                    } else {
+                        fill.sources.retain(|kept, _| *kept == channel);
+                    }
                 }
             }
             FillTarget::Layer(id) => {
@@ -719,7 +765,13 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
                     layer.channels.entry(channel).or_default();
                 }
                 if solo {
-                    layer.channels.retain(|kept, _| *kept == channel);
+                    if restore_solo {
+                        for owner_channel in &owner_channels {
+                            layer.channels.entry(*owner_channel).or_default();
+                        }
+                    } else {
+                        layer.channels.retain(|kept, _| *kept == channel);
+                    }
                 }
             }
         }

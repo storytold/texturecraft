@@ -2,7 +2,7 @@
 //! frame-budgeted compositor, through engine commands.
 
 use serde_json::{Value, json};
-use texturecraft_engine::core::{Channel, Fill, LayerId, LayerKind, Source};
+use texturecraft_engine::core::{Channel, ChannelFormat, Fill, LayerId, LayerKind, Source};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
@@ -71,6 +71,43 @@ fn instances_follow_their_source_across_texture_sets() {
     assert_eq!(back.doc.project, s.doc.project);
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     assert!(s.doc.project.layer(again).is_err());
+}
+
+#[test]
+fn alt_solo_on_an_instance_only_channel_restores_the_owner_fill_effect() {
+    let mut s = session();
+    let owner_channels = s.doc.project.texture_sets[0].channel_list();
+    s.doc.project.texture_sets[0].channels.retain(|(channel, _)| *channel != Channel::AmbientOcclusion);
+    assert!(!s.doc.project.texture_sets[0].channel_list().contains(&Channel::AmbientOcclusion));
+
+    let source = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": source.0, "target": "content"})).unwrap(), "effect");
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap(), "layer");
+
+    // This channel is available where the instance is displayed, but absent from its owner's set.
+    s.doc.project.texture_sets[1].channels.retain(|(channel, _)| *channel != Channel::AmbientOcclusion);
+    s.doc.project.texture_sets[1].channels.push((Channel::AmbientOcclusion, ChannelFormat::default_for(Channel::AmbientOcclusion)));
+    assert_eq!(s.doc.project.locate(instance).map(|(set, _, _)| set), Some(1));
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
+
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "value": 0.37, "solo": true})).unwrap();
+    assert!(matches!(&s.doc.project.layer(source).unwrap().kind, LayerKind::Fill(_)), "owner remains a fill layer");
+    let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
+    assert_eq!(fill.sources.keys().copied().collect::<Vec<_>>(), [Channel::AmbientOcclusion]);
+    assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])));
+
+    let depth = s.history_labels().len();
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "solo": true})).unwrap();
+    let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
+    assert!(owner_channels.iter().all(|channel| fill.sources.contains_key(channel)), "all owner channels are enabled");
+    assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])), "the selected source is preserved");
+    assert_eq!(s.history_labels().len(), depth + 1, "restoring the owner channels is one undo step");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
+    assert_eq!(fill.sources.keys().copied().collect::<Vec<_>>(), [Channel::AmbientOcclusion], "undo returns to the solo state");
+    assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])));
 }
 
 #[test]
