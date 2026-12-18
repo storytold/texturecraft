@@ -145,7 +145,7 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
                         remove = remove.tooltip(TooltipSpec::new(reason).disabled_text(reason));
                     }
                     row.trailing_field(remove, move |pressed| {
-                        if clicked(&pressed) {
+                        if pressed.clicks > 0 {
                             removed.set(Some(at));
                         }
                     })
