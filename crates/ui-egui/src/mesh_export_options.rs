@@ -39,43 +39,42 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut recompute_normals = draft.recompute_normals;
     let mut open = true;
     let output = Dialog::new(tr("Mesh Export Options"))
+        .id_salt(("mesh_export_options", project_id))
         .opened(Bind::bound(&mut open))
         .buttons([FooterButton::new(tr("Export"), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
         .show(ui, |ui, _| {
-            ui.push_id(("mesh_export_options", project_id), |ui| {
-                ui.label(tr("Mesh export mode"));
-                ui.radio_value(&mut displaced, false, tr("Without displacement/tessellation"));
-                ui.add_enabled_ui(can_displace, |ui| {
-                    ui.radio_value(&mut displaced, true, tr("With displacement/tessellation"));
-                });
-                ui.add_enabled_ui(!displaced, |ui| {
-                    option(
-                        ui,
-                        tr("Apply triangulation"),
-                        |ui| {
-                            Checkbox::new(Bind::bound(&mut triangulate)).show(ui);
-                        },
-                        &[
-                            tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
-                            tr("GLB always uses triangles; OBJ and USD preserve source polygons when the format and corner attributes allow it."),
-                        ],
-                    );
-                });
+            ui.label(tr("Mesh export mode"));
+            ui.radio_value(&mut displaced, false, tr("Without displacement/tessellation"));
+            ui.add_enabled_ui(can_displace, |ui| {
+                ui.radio_value(&mut displaced, true, tr("With displacement/tessellation"));
+            });
+            ui.add_enabled_ui(!displaced, |ui| {
                 option(
                     ui,
-                    tr("Recompute vertex normals"),
+                    tr("Apply triangulation"),
                     |ui| {
-                        Checkbox::new(Bind::bound(&mut recompute_normals))
-                            .enabled(!displaced)
-                            .tooltip(TooltipSpec::new(tr("Recompute vertex normals")).disabled_text(tr(NOT_AVAILABLE)))
-                            .show(ui);
+                        Checkbox::new(Bind::bound(&mut triangulate)).show(ui);
                     },
                     &[
-                        tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
-                        tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
+                        tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
+                        tr("GLB always uses triangles; OBJ and USD preserve source polygons when the format and corner attributes allow it."),
                     ],
                 );
             });
+            option(
+                ui,
+                tr("Recompute vertex normals"),
+                |ui| {
+                    Checkbox::new(Bind::bound(&mut recompute_normals))
+                        .enabled(!displaced)
+                        .tooltip(TooltipSpec::new(tr("Recompute vertex normals")).disabled_text(tr(NOT_AVAILABLE)))
+                        .show(ui);
+                },
+                &[
+                    tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
+                    tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
+                ],
+            );
         });
 
     let updated = crate::state::MeshExportOptionsDraft { project_id, displaced, preserve_polygons: !triangulate && has_polygons, recompute_normals };
