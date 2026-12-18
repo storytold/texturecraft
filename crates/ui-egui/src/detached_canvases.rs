@@ -72,7 +72,7 @@ impl DetachedCanvases {
 
     pub fn restore_runtime_from(&mut self, previous: &Self) {
         self.owner = previous.owner;
-        self.window_bounds = previous.window_bounds;
+        self.window_bounds = self.owner.and_then(|canvas| self.bounds(canvas)).or(previous.window_bounds);
         self.child_stroke = previous.child_stroke;
     }
 
@@ -172,5 +172,22 @@ mod tests {
         canvases.remember_bounds(Canvas::TwoD, CanvasBounds { position: Some([f32::NAN, 0.0]), ..bounds });
         canvases.remember_bounds(Canvas::TwoD, CanvasBounds { size: [0.0, 480.0], ..bounds });
         assert_eq!(canvases.bounds(Canvas::TwoD), Some(bounds));
+    }
+
+    #[test]
+    fn restored_explicit_bounds_update_the_open_canvas_geometry() {
+        let previous_bounds = CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let restored_bounds = CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
+        let mut previous = DetachedCanvases::default();
+        previous.set_detached(Canvas::TwoD, true);
+        previous.remember_bounds(Canvas::TwoD, previous_bounds);
+
+        let mut restored = DetachedCanvases::default();
+        restored.remember_bounds(Canvas::TwoD, restored_bounds);
+        restored.restore_runtime_from(&previous);
+
+        assert_eq!(restored.owner(), Some(Canvas::TwoD));
+        assert_eq!(restored.window_bounds(), Some(restored_bounds));
+        assert_eq!(restored.bounds(Canvas::TwoD), Some(restored_bounds));
     }
 }
