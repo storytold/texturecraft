@@ -193,7 +193,6 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
         image::RgbaImage::from_pixel(164, 164, image::Rgba([40, 160, 90, 255])).save(path).unwrap();
     }
     let mut answers = vec![shared.clone(), shared, replacement, last].into_iter();
-    harness.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answers.next().unwrap()]))));
 
     let allocated = |harness: &Harness<'_, TextureCraftApp>| {
         harness
@@ -206,13 +205,21 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
     };
 
     pick_from_menu(&mut harness, first, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
     pick_from_menu(&mut harness, second, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
     let shared = allocated(&harness);
     pick_from_menu(&mut harness, first, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
     let separate = allocated(&harness);
     pick_from_menu(&mut harness, second, "Remove custom preview");
     let remaining = allocated(&harness);
     pick_from_menu(&mut harness, first, "Set custom preview...");
+    let path = answers.next().unwrap();
+    answer_pick(&mut harness, std::slice::from_ref(&path));
     let replaced_last = allocated(&harness);
     pick_from_menu(&mut harness, first, "Remove custom preview");
     let cleared = allocated(&harness);

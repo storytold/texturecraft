@@ -1023,7 +1023,7 @@ fn dropping_built_in_and_saved_smart_masks_appends_their_effects() {
     let drops = [(Asset::SmartMask("edge_chipped"), 3), (Asset::SavedMask(path.to_str().unwrap().to_owned()), 1)];
     for (asset, additional) in drops {
         let before = h.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
-        egui::DragAndDrop::set_payload(&h.ctx, ShelfDrag { asset, label: "Dragged".into(), thumb: None });
+        egui::DragAndDrop::set_payload(&h.ctx, ShelfDrag { asset, label: "Dragged".into() });
         h.hover_at(position);
         h.run_steps(2);
         h.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
