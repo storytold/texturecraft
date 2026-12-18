@@ -1480,18 +1480,21 @@ fn time_limit_edit(ui: &mut Ui, seconds: f64, mut unit: TimeUnit) -> (Option<f64
     let seconds_per_unit = unit.seconds();
     let mut value = seconds / seconds_per_unit;
     let changed = ui
-        .horizontal_wrapped(|ui| {
-            ui.label(tr("Maximum time"));
-            let edit = ui
-                .add(egui::DragValue::new(&mut value).range(0.0..=f64::from(u32::MAX) / seconds_per_unit).max_decimals(3))
-                .on_hover_text(tr("Use zero for no time limit"));
-            ui.ctx().accesskit_node_builder(edit.id, |node| node.set_label(tr("Maximum time")));
-            egui::ComboBox::from_label(tr("Time unit")).selected_text(unit.label()).show_ui(ui, |ui| {
-                for choice in TimeUnit::ALL {
-                    ui.selectable_value(&mut unit, choice, choice.label());
-                }
-            });
-            edit.changed()
+        .push_id("render-time-limit", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Maximum time"));
+                let edit = ui
+                    .add(egui::DragValue::new(&mut value).range(0.0..=f64::from(u32::MAX) / seconds_per_unit).max_decimals(3))
+                    .on_hover_text(tr("Use zero for no time limit"));
+                ui.ctx().accesskit_node_builder(edit.id, |node| node.set_label(tr("Maximum time")));
+                egui::ComboBox::from_label(tr("Time unit")).selected_text(unit.label()).show_ui(ui, |ui| {
+                    for choice in TimeUnit::ALL {
+                        ui.selectable_value(&mut unit, choice, choice.label());
+                    }
+                });
+                edit.changed()
+            })
+            .inner
         })
         .inner;
     (changed.then_some(value * unit.seconds()), (unit != original_unit).then_some(unit))
