@@ -137,7 +137,11 @@ pub(crate) fn show(app: &TextureCraftApp, ui: &mut Ui, source: &Source, tile_sel
             let id = tile_selection;
             let selected = ui.data(|data| data.get_temp::<u32>(id)).filter(|tile| tiles.contains_key(tile)).unwrap_or(*first);
             let entries: Vec<_> = options.iter().map(|tile| Entry::new(*tile, tile.to_string())).collect();
-            let picked = Select::new(tr("Picture tile"), Bind::given(selected), &entries).show(ui).events.committed().copied().unwrap_or(selected);
+            // Scope the selector widget itself as well as its saved tile value, so sibling cards cannot share widget state.
+            let picked = ui
+                .push_id(id, |ui| Select::new(tr("Picture tile"), Bind::given(selected), &entries).show(ui).events.committed().copied())
+                .inner
+                .unwrap_or(selected);
             ui.data_mut(|data| data.insert_temp(id, picked));
             tiles.get(&picked).map(String::as_str)
         }
