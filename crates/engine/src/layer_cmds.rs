@@ -684,8 +684,6 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
         Some(Source::Image { name, .. }) => crate::fill_alpha::library_alpha_of(name).filter(|_| strp(params, "image").is_none()),
         _ => None,
     };
-    let library_alpha_was_present =
-        library_alpha.is_some_and(|alpha| session.library_alphas.iter().any(|name| session.library_alpha(name).is_some_and(|found| found.id == alpha.id)));
     if source.is_none() && enabled.is_none() && normal_format.is_none() && colors.is_none() && !init_ramp {
         return Err(bad(
             FILL_SET,
@@ -713,8 +711,9 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     session.edit_if_changed("Set fill", session.merge_edits, |session| {
         let mut library_alpha_added = false;
         if let (Some(alpha), Some(Source::Image { name, .. })) = (library_alpha, &mut source) {
+            let existing_library_alphas = session.library_alphas.clone();
             *name = session.add_library_alpha(alpha)?;
-            library_alpha_added = !library_alpha_was_present && session.library_alpha(name).is_some();
+            library_alpha_added = !existing_library_alphas.contains(name) && session.library_alpha(name).is_some();
         }
 
         let fill = fill_mut(session, target)?;

@@ -87,6 +87,34 @@ fn restoring_a_missing_alpha_resource_is_an_undoable_fill_change() {
 }
 
 #[test]
+fn adding_the_canonical_alpha_is_undoable_when_a_numbered_alias_already_exists() {
+    let (mut session, layer) = fill();
+    let alpha = alphas::find("scratches").unwrap();
+    let canonical = resource_name(alpha);
+    let imported = texturecraft_engine::formats::mcmat::mesh_map_png(2, 1, &[0.25; 4]).unwrap();
+    session.doc.resources.insert(canonical.clone(), std::sync::Arc::new(imported));
+    session.sync_images();
+
+    execute(&mut session, "layer.fill.set", &json!({"layer": layer.0, "channel": "metallic", "image": canonical})).unwrap();
+    execute(&mut session, "layer.fill.set", &json!({"layer": layer.0, "channel": "roughness", "alpha": alpha.id})).unwrap();
+    let alias = format!("alpha_{}.2.png", alpha.id);
+    assert_eq!(source(&session, layer, Channel::Roughness), Source::image(alias.clone()));
+    assert!(session.library_alpha(&alias).is_some());
+
+    execute(&mut session, "resource.remove", &json!({"name": canonical})).unwrap();
+    let history = session.history_labels().len();
+    execute(&mut session, "layer.fill.set", &json!({"layer": layer.0, "channel": "metallic", "alpha": alpha.id})).unwrap();
+
+    assert_eq!(source(&session, layer, Channel::Metallic), Source::image(canonical.clone()));
+    assert!(session.library_alpha(&canonical).is_some(), "the newly inserted canonical name is recognized as the library alpha");
+    assert_eq!(session.history_labels().len(), history + 1, "the added resource has an undo record even while its numbered alias exists");
+
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+    assert!(!session.doc.resources.contains_key(&canonical), "undo removes just the newly restored canonical resource");
+    assert_eq!(source(&session, layer, Channel::Metallic), Source::image(canonical));
+}
+
+#[test]
 fn an_unknown_alpha_changes_nothing() {
     let (mut session, layer) = fill();
     let before = session.doc.resources.len();
