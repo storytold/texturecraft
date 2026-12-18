@@ -1090,7 +1090,7 @@ fn clamp_firefly(c: Vec3) -> Vec3 {
 
 /// Whether an opacity-aware visibility ray is stopped by the scene's cutout surfaces.
 /// Match primary-ray opacity by sampling each hit and continuing through rejected hits.
-pub(super) fn occluded(scene: &TraceScene, origin: Vec3, direction: Vec3, rng: &mut Rng) -> bool {
+fn occluded(scene: &TraceScene, origin: Vec3, direction: Vec3, rng: &mut Rng) -> bool {
     let mut origin = origin;
     // As with camera paths, cap successive transparent surfaces so pathological layered
     // geometry cannot make a visibility query unbounded.
