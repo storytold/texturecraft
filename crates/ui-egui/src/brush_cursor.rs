@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn cursor_choices_persist_and_unknown_values_keep_the_outline_default() {
-        assert_eq!(serde_json::from_str::<BrushCursor>("\"fullStamp\""), Ok(BrushCursor::FullStamp));
-        assert_eq!(serde_json::from_str::<BrushCursor>("\"futureCursor\""), Ok(BrushCursor::Outline));
+        assert_eq!(serde_json::from_str::<BrushCursor>("\"fullStamp\"").unwrap(), BrushCursor::FullStamp);
+        assert_eq!(serde_json::from_str::<BrushCursor>("\"futureCursor\"").unwrap(), BrushCursor::Outline);
     }
 }

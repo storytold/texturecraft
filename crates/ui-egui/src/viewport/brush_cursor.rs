@@ -287,7 +287,7 @@ fn stamp_quadrants(draw: &Draw<'_>, texture: egui::TextureId, project: impl Fn(f
     let vertices: [Option<Pos2>; 9] = std::array::from_fn(|index| {
         let u = (index % 3) as f32 * 0.5;
         let v = (index / 3) as f32 * 0.5;
-        project((2.0 * u - 1.0), (1.0 - 2.0 * v))
+        project(2.0 * u - 1.0, 1.0 - 2.0 * v)
     });
     for y in 0..2 {
         for x in 0..2 {
