@@ -81,7 +81,7 @@ fn hovering_an_effect_over_another_layers_thumbnail_opens_it_for_insertion() {
     harness.run_steps(4);
     click_selected_content_thumbnail(&mut harness);
 
-    let start = harness.get_by_label("To transfer").rect().center();
+    let start = super::layer_row(&harness, "To transfer").rect().center();
     let thumbnail = harness.get_by_label("Select the layer content (Destination)").rect().center();
     harness.drag_at(start);
     harness.run_steps(2);
@@ -90,7 +90,7 @@ fn hovering_an_effect_over_another_layers_thumbnail_opens_it_for_insertion() {
     assert_eq!(harness.state().session.selected_layer(), Some(source));
     assert_eq!(harness.state().session.doc.project.effect(LayerId(moved)).unwrap().0, source);
 
-    let target = harness.get_by_label("Upper").rect();
+    let target = super::layer_row(&harness, "Upper").rect();
     let insertion = egui::pos2(target.center().x, target.bottom() - 4.0);
     harness.hover_at(insertion);
     harness.run_steps(2);
@@ -116,7 +116,7 @@ fn a_mask_effect_drop_creates_a_mask_and_refuses_the_other_thumbnail() {
         .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
     harness.run_steps(4);
 
-    let start = harness.get_by_label("To transfer").rect().center();
+    let start = super::layer_row(&harness, "To transfer").rect().center();
     let wrong = harness.get_by_label("Select the layer content (Destination)").rect().center();
     harness.drag_at(start);
     harness.run_steps(2);
@@ -127,8 +127,8 @@ fn a_mask_effect_drop_creates_a_mask_and_refuses_the_other_thumbnail() {
     assert!(harness.state().session.doc.project.layers[&destination].mask.is_none());
     assert_eq!(harness.state().session.history_labels(), before);
 
-    let start = harness.get_by_label("To transfer").rect().center();
-    let target = harness.get_by_label("Destination").rect().center();
+    let start = super::layer_row(&harness, "To transfer").rect().center();
+    let target = super::layer_row(&harness, "Destination").rect().center();
     harness.drag_at(start);
     harness.run_steps(2);
     harness.hover_at(target);
