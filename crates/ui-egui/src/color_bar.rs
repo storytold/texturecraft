@@ -275,6 +275,27 @@ fn picker_host_controls(
     events: &mut Vec<EditEvent<PickedColor>>,
     row_values: &mut Option<ModelValues>,
 ) {
+    // Labels and controls inside a picker use generated IDs; scope them to the owning bar so multiple color pickers do not collide.
+    ui.push_id(owner, |ui| {
+        picker_host_controls_scoped(ui, owner, shown, space, models, selected_model, mode, display_units, fixed_tracks, ctx, events, row_values);
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn picker_host_controls_scoped(
+    ui: &mut Ui,
+    owner: Id,
+    shown: Srgba,
+    space: ShownSpace,
+    models: &[&'static dyn ColorModel],
+    selected_model: &mut &'static str,
+    mode: &mut AreaMode,
+    display_units: &mut bool,
+    fixed_tracks: &mut bool,
+    ctx: &egui::Context,
+    events: &mut Vec<EditEvent<PickedColor>>,
+    row_values: &mut Option<ModelValues>,
+) {
     let previous_model = *selected_model;
     let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
     ui.horizontal(|ui| {
