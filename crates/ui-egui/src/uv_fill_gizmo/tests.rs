@@ -26,6 +26,18 @@ fn uv_harness() -> (egui_kittest::Harness<'static, TextureCraftApp>, LayerId) {
     (harness, layer)
 }
 
+#[test]
+fn drawn_uv_handles_have_named_accessible_nodes_linked_to_properties_controls() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (harness, _) = uv_harness();
+
+    for label in ["UV top-left scale handle", "UV rotation handle", "UV pivot handle"] {
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, label).is_some(), "missing accessible node {label}");
+    }
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Tiling").is_some());
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Rotation").is_some());
+}
+
 fn near(actual: Vec2, expected: Vec2) {
     assert!((actual - expected).length() < 1e-3, "{actual:?} != {expected:?}");
 }
@@ -164,7 +176,7 @@ fn uv_frame_tracks_a_small_packed_tile_and_full_size_tile_view() {
 
 #[test]
 fn boundary_drag_uses_the_frame_tile_for_both_endpoints() {
-    let map = UvViewMap { rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0)), scale: [1.0, 1.0], pan: [0.0, 0.0], rotation: 0.0 };
+    let map = UvViewMap { rect: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)), scale: [1.0, 1.0], pan: [0.0, 0.0], rotation: 0.0 };
     let mut set = TextureSet::new("Two tiles", 0, 512);
     set.uv_tiles = vec![1001, 1002];
     set.tile_resolutions.insert(1002, 128);
@@ -177,6 +189,21 @@ fn boundary_drag_uses_the_frame_tile_for_both_endpoints() {
 
     let delta = view.mesh_uv(end, frame_anchor) - view.mesh_uv(start, frame_anchor);
     near(delta, end_uv - start_uv);
+}
+
+#[test]
+fn crossing_a_packed_tile_edge_keeps_the_frame_mapping_and_does_not_grab_padding() {
+    let map = UvViewMap { rect: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)), scale: [1.0, 1.0], pan: [0.0, 0.0], rotation: 0.0 };
+    let mut set = TextureSet::new("Two tiles", 0, 512);
+    set.uv_tiles = vec![1001, 1002];
+    set.tile_resolutions.insert(1002, 128);
+    let view = ProjectionView::new(map, Some(&set), false);
+    let frame_anchor = Vec2::new(1.5, 0.5);
+    let start = view.screen(Vec2::new(2.0, 0.5), frame_anchor);
+    let across_edge = view.screen(Vec2::new(2.01, 0.5), frame_anchor);
+
+    near(view.mesh_uv(across_edge, frame_anchor) - view.mesh_uv(start, frame_anchor), Vec2::new(0.04, 0.0));
+    assert!(view.mesh_uv(across_edge, frame_anchor).x > 1.0, "padding stays outside the frame's Move source region");
 }
 
 #[test]

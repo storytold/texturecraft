@@ -119,9 +119,7 @@ impl ProjectionView {
         // Match `screen`: an edge point belongs to the frame's tile, even when
         // the adjacent tile uses a different packed resolution.
         let frame_origin = anchor.floor();
-        let local = packed - frame_origin;
-        let origin = if local.cmpge(Vec2::ZERO).all() && local.cmple(Vec2::ONE).all() { frame_origin } else { packed.floor() };
-        origin + (packed - origin) / Self::block_scale(grid, scales, origin)
+        frame_origin + (packed - frame_origin) / Self::block_scale(grid, scales, frame_origin)
     }
 
     fn screen(&self, mesh: Vec2, anchor: Vec2) -> Pos2 {
@@ -276,6 +274,33 @@ impl UvFillGizmo {
         for axis in [egui::vec2(1.0, 0.0), egui::vec2(0.0, 1.0)] {
             let arm = axis * (self.radius + 2.0);
             painter.line_segment([self.pivot - arm, self.pivot + arm], Stroke::new(1.0, accent));
+        }
+
+        // The viewport handles are drawn rather than built from widgets. Give
+        // each drawn target a truthful named node and point users to its
+        // editable Properties control, which remains the keyboard alternative.
+        let handles = [
+            (self.handles[0], "UV top-left scale handle", "Tiling"),
+            (self.handles[1], "UV top-right scale handle", "Tiling"),
+            (self.handles[2], "UV bottom-right scale handle", "Tiling"),
+            (self.handles[3], "UV bottom-left scale handle", "Tiling"),
+            (self.handles[4], "UV top scale handle", "Tiling"),
+            (self.handles[5], "UV right scale handle", "Tiling"),
+            (self.handles[6], "UV bottom scale handle", "Tiling"),
+            (self.handles[7], "UV left scale handle", "Tiling"),
+            (self.rotate, "UV rotation handle", "Rotation"),
+            (self.pivot, "UV pivot handle", "Pivot"),
+        ];
+        for (index, (center, name, control)) in handles.into_iter().enumerate() {
+            let rect = Rect::from_center_size(center, egui::vec2(self.radius * 2.0, self.radius * 2.0));
+            let id = ui.make_persistent_id(("uv_fill_gizmo_accessible_handle", self.target.selected.0, self.target.effect.map(|effect| effect.0), index));
+            let response = ui.interact(rect, id, egui::Sense::hover());
+            let name = crate::i18n::tr(name);
+            let control = crate::i18n::tr(control);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, name));
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(crate::i18n::trf("Edit this handle with the {control} control in Properties.", &[("control", control)]));
+            });
         }
     }
 }
