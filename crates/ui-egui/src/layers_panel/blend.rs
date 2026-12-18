@@ -94,6 +94,7 @@ impl Component for GeometryBlendCell {
         let pair_rect =
             Rect::from_min_size(egui::pos2(pair_x, rect.center().y - self.pair_size.y * 0.5), Vec2::new(pair_width, self.pair_size.y.min(rect.height())));
         let pair = self.pair.take().expect("blend pair is present before painting");
+        let pair_out = ui.child("blend", pair_rect, pair);
         self.events.extend(pair_out.events);
         self.badge_response = None;
         if let Some(badge) = self.badge.take() {
