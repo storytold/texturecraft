@@ -151,22 +151,18 @@ fn gesture_start(harness: &Harness<'_, TextureCraftApp>) -> Pos2 {
     view.left_center() + vec2(view.width() * GESTURE_SHARE, 0.0)
 }
 
-fn legacy_is_open(harness: &Harness<'_, TextureCraftApp>) -> bool {
-    egui::Popup::is_any_open(&harness.ctx)
-}
-
 /// Opens the list at `button` with a click; false when it did not open
-fn legacy_open(harness: &mut Harness<'_, TextureCraftApp>, button: Rect) -> bool {
+fn open_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect) -> bool {
     click_at(harness, button.center());
     harness.run_steps(SETTLE_FRAMES);
-    legacy_is_open(harness)
+    is_open(harness, button)
 }
 
 /// What goes wrong with the list at `button`, each a line naming it
-fn legacy_check_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect, name: &str) -> Vec<String> {
+fn check_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect, name: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let gesture_start = gesture_start(harness);
-    if !legacy_open(harness, button) {
+    if !open_list(harness, button) {
         return vec![format!("{name}: a click does not open it")];
     }
 
@@ -175,7 +171,7 @@ fn legacy_check_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect, n
     }
 
     // Each gesture starts with the list open, whatever the one before did to it
-    if !legacy_is_open(harness) && !legacy_open(harness, button) {
+    if !is_open(harness, button) && !open_list(harness, button) {
         return [problems, vec![format!("{name}: it does not open again after the wheel")]].concat();
     }
 
@@ -184,7 +180,7 @@ fn legacy_check_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect, n
     }
 
     // A middle drag may close it, as a click outside does; the orbit is checked with it open again
-    if !legacy_is_open(harness) && !legacy_open(harness, button) {
+    if !is_open(harness, button) && !open_list(harness, button) {
         return [problems, vec![format!("{name}: a second click does not open it")]].concat();
     }
 
@@ -192,36 +188,36 @@ fn legacy_check_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect, n
         problems.push(format!("{name}: an Alt drag in the view does not orbit while it is open"));
     }
 
-    if !legacy_is_open(harness) && !legacy_open(harness, button) {
+    if !is_open(harness, button) && !open_list(harness, button) {
         return [problems, vec![format!("{name}: it does not open again")]].concat();
     }
 
     harness.key_press(egui::Key::Escape);
     harness.run_steps(SETTLE_FRAMES);
-    if legacy_is_open(harness) {
+    if is_open(harness, button) {
         problems.push(format!("{name}: Escape does not close it"));
         harness.key_press(egui::Key::Escape);
         harness.run_steps(SETTLE_FRAMES);
     }
 
-    if !legacy_open(harness, button) {
+    if !open_list(harness, button) {
         problems.push(format!("{name}: it does not reopen before the outside click"));
         return problems;
     }
 
     click_at(harness, gesture_start);
-    if legacy_is_open(harness) {
+    if is_open(harness, button) {
         problems.push(format!("{name}: a click in the view does not close it"));
         return problems;
     }
 
-    if !legacy_open(harness, button) {
+    if !open_list(harness, button) {
         problems.push(format!("{name}: it does not reopen before the stroke"));
         return problems;
     }
 
     drag(harness, gesture_start, GESTURE, PointerButton::Primary, Modifiers::NONE);
-    if legacy_is_open(harness) {
+    if is_open(harness, button) {
         problems.push(format!("{name}: a stroke on the model does not close it"));
     }
 
@@ -268,7 +264,7 @@ fn every_list_opens_leaves_the_view_its_camera_and_closes_on_escape_a_click_and_
                 continue;
             };
 
-            problems.extend(legacy_check_list(&mut harness, button, &format!("{screen}: {shown}")));
+            problems.extend(check_list(&mut harness, button, &format!("{screen}: {shown}")));
             for _ in 0..ESCAPES_TO_CLEAR {
                 harness.key_press(egui::Key::Escape);
                 harness.run_steps(SETTLE_FRAMES);
