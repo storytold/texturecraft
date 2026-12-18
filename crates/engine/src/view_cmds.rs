@@ -453,7 +453,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
-        s.camera.fov = s.doc.project.display.fov;
+        s.camera.fov = settings.fov;
     }
 
     let saved_settings_changed = saved_settings_changed || parallax_before != (settings.parallax_strength, settings.parallax_samples);
