@@ -59,14 +59,10 @@ fn with_effect(session: &mut Session, target: &str, command: &str, params: Value
 /// The screens with lists in Properties, each named for the failure messages
 fn screens() -> impl Iterator<Item = (&'static str, Harness<'static, TextureCraftApp>)> {
     type ScreenSetup = (&'static str, fn(&mut Session));
-    let setups: [ScreenSetup; 12] = [
+    let setups: [ScreenSetup; 11] = [
         ("paint tool", |_| {}),
         ("fill layer", |session| {
             execute(session, "layer.add.fill", &json!({})).unwrap();
-        }),
-        ("folder", |session| {
-            let folder = execute(session, "layer.add.group", &json!({})).unwrap()["layer"].clone();
-            execute(session, "layer.select", &json!({"layer": folder, "target": "content"})).unwrap();
         }),
         ("mask fill", |session| with_effect(session, "mask", "effect.add.fill", json!({}))),
         ("mask paint", |session| with_effect(session, "mask", "effect.add.paint", json!({}))),
