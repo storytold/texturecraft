@@ -85,14 +85,14 @@ fn content_clipboard_shortcuts_paste_into_the_chosen_layer_without_creating_a_la
     } else {
         modifiers.shift = true;
     }
-    h.get_by_label("Clipboard source").click();
+    super::layer_row(&h, "Clipboard source").click();
     h.run_steps(3);
     h.event_modifiers(egui::Event::Copy, modifiers);
     h.run_steps(3);
     assert!(h.state().session.has_copied_layer_content());
     assert!(h.state().session.clipboard.is_none(), "content copy keeps a separate clipboard");
 
-    h.get_by_label("Clipboard target").click();
+    super::layer_row(&h, "Clipboard target").click();
     h.run_steps(3);
     h.event_modifiers(egui::Event::Paste("Clipboard source".into()), modifiers);
     h.run_steps(3);
@@ -108,11 +108,12 @@ fn layer_menu_copies_and_pastes_content_without_replacing_the_target_layer() {
     use texturecraft_engine::core::EffectKind;
 
     let (mut h, source) = harness();
+    let source_name = h.state().session.doc.project.layers[&source].name.clone();
     h.state_mut().run("effect.add.filter", json!({"layer": source.0, "target": "content", "filter": "invert"})).unwrap();
     let target = h.state_mut().run("layer.add.fill", json!({"name": "Content target"})).unwrap()["layer"].as_u64().unwrap();
     h.run_steps(3);
 
-    super::layer_row(&h, "Layer").click_secondary();
+    super::layer_row(&h, &source_name).click_secondary();
     h.run_steps(3);
     h.get_by_label("Copy paint and effects only").click();
     h.run_steps(3);
