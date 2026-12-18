@@ -77,6 +77,7 @@ mod composite_key;
 mod composite_work;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_stroke;
+mod dropped_syncs;
 mod lit_environment;
 mod mask_preview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,6 +94,7 @@ use composite_key::CompositeKey;
 use composite_work::CompositeWork;
 #[cfg(not(target_arch = "wasm32"))]
 use device_stroke::DeviceStroke;
+pub(crate) use dropped_syncs::DroppedSyncs;
 use lit_environment::LitEnvironment;
 use mask_preview::MaskPreview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -200,10 +202,12 @@ impl SceneSync {
 
     #[cfg(test)]
     fn apply_display(&self, renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue) -> (Vec<usize>, Vec<(usize, String)>, bool) {
-        self.apply_display_diagnosed(renderer, device, queue, None, None)
+        let own: Vec<_> = self.composites.iter().map(|job| (job.ts, job.program.clone())).collect();
+        self.apply_display_diagnosed(renderer, device, queue, None, None, &own)
     }
 
-    /// The sets recreated, the errors, and whether a composite waits for its pipelines.
+    /// The sets recreated, the errors, and whether a composite waits for its pipelines. `batch`: the composites of
+    /// every scene sync this paint applies, this one's among them; queued work for any other program is released.
     fn apply_display_diagnosed(
         &self,
         renderer: &mut Renderer,
@@ -211,6 +215,7 @@ impl SceneSync {
         queue: &wgpu::Queue,
         mut layer_counts: Option<&mut [usize; 5]>,
         ctx: Option<&egui::Context>,
+        batch: &[(usize, Arc<CompositeProgram>)],
     ) -> (Vec<usize>, Vec<(usize, String)>, bool) {
         let mut reset = Vec::new();
         renderer.set_memory_budget(self.memory_budget);
@@ -248,7 +253,8 @@ impl SceneSync {
 
         let mut errors = Vec::new();
         let mut waiting = false;
-        renderer.retain_pending_composites(self.composites.iter().map(|job| (job.ts, job.program.as_ref())));
+        // A later pass's sync made before an earlier one was applied does not repeat its submission: keep the batch's
+        renderer.retain_pending_composites(batch.iter().map(|(ts, program)| (*ts, program.as_ref())));
         for submission in &self.composites {
             let CompositeSubmission { ts, program, redraw, failed, missed, underlay_drawn, written, .. } = submission;
             let mut job = redraw.as_ref().map(|job| job.lock().unwrap_or_else(PoisonError::into_inner));
@@ -422,9 +428,11 @@ pub struct GpuLink {
     recreated: Arc<Mutex<BTreeMap<usize, BTreeSet<DisplayKind>>>>,
     pub reports: Arc<Mutex<GpuReports>>,
     viewport_cache_bytes: Arc<AtomicU64>,
-    /// Raised when a view callback was dropped before the GPU applied its scene sync (the
-    /// frame was never painted, e.g. a WebGPU surface not ready yet): send everything again.
+    /// Raised when view callbacks kept dropping before the GPU applied their scene syncs (no
+    /// frame was painted, e.g. a WebGPU surface not ready yet): send everything again.
     pub lost: Arc<AtomicBool>,
+    /// Scene syncs of dropped, unpainted view callbacks, which the next drawn view applies first.
+    pub(crate) dropped: DroppedSyncs,
     mesh_id: u64,
     sets: Vec<SetLayout>,
     /// The display shift the GPU has (`Prefs::viewport_texture`).
@@ -670,6 +678,7 @@ pub(crate) fn init(
         reports,
         viewport_cache_bytes,
         lost: Arc::new(AtomicBool::new(false)),
+        dropped: DroppedSyncs::default(),
         mesh_id: 0,
         sets: Vec::new(),
         shift: 0,
@@ -1878,12 +1887,14 @@ pub struct ViewCallback {
     pub rect: egui::Rect,
     /// [`GpuLink::lost`].
     pub lost: Arc<AtomicBool>,
+    /// [`GpuLink::dropped`]: where this callback's scene changes go when it is dropped unpainted.
+    pub(crate) dropped: DroppedSyncs,
 }
 
 impl Drop for ViewCallback {
     fn drop(&mut self) {
-        if self.sync.get_mut().unwrap_or_else(PoisonError::into_inner).is_some() {
-            self.lost.store(true, Ordering::Release);
+        if let Some(sync) = self.sync.get_mut().unwrap_or_else(PoisonError::into_inner).take() {
+            self.dropped.keep(sync, &self.lost);
         }
     }
 }
@@ -1930,8 +1941,10 @@ impl CallbackTrait for ViewCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(gpu) = resources.get_mut::<GpuState>() else { return Vec::new() };
-        let mut sync = self.sync.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let environment = sync.as_mut().and_then(|sync| sync.env.take());
+        // Scene changes of callbacks dropped unpainted (a discarded pass) come first, in the order they were made
+        let mut syncs = self.dropped.take();
+        syncs.extend(self.sync.lock().unwrap_or_else(PoisonError::into_inner).take());
+        let environment = syncs.iter_mut().filter_map(|sync| sync.env.take()).last();
         #[cfg(not(target_arch = "wasm32"))]
         gpu.environment_job.get_mut().unwrap_or_else(PoisonError::into_inner).update(&mut gpu.renderer, device, queue, &gpu.ctx, environment);
         #[cfg(target_arch = "wasm32")]
@@ -1939,7 +1952,8 @@ impl CallbackTrait for ViewCallback {
             gpu.renderer.set_environment(device, queue, &name, image.as_deref());
         }
         let mut composite_waiting = false;
-        if let Some(mut sync) = sync {
+        let batch: Vec<_> = syncs.iter().flat_map(|sync| sync.composites.iter().map(|job| (job.ts, job.program.clone()))).collect();
+        for mut sync in syncs {
             if let Some((mesh, id)) = &sync.mesh {
                 gpu.renderer.set_mesh_with_uv_view(device, queue, mesh, *id, sync.uv_vertices.as_deref());
             }
@@ -1951,8 +1965,8 @@ impl CallbackTrait for ViewCallback {
             let counts = apply_started.map(|_| &mut layer_counts);
             #[cfg(target_arch = "wasm32")]
             let counts = None;
-            let (reset, errors, waiting) = sync.apply_display_diagnosed(&mut gpu.renderer, device, queue, counts, Some(&gpu.ctx));
-            composite_waiting = waiting;
+            let (reset, errors, waiting) = sync.apply_display_diagnosed(&mut gpu.renderer, device, queue, counts, Some(&gpu.ctx), &batch);
+            composite_waiting |= waiting;
             #[cfg(not(target_arch = "wasm32"))]
             if sync.reclaim_warm_storage {
                 gpu.renderer.reclaim_material_cache_capacity(device, queue);
@@ -2352,6 +2366,7 @@ pub(crate) mod tests {
             reports: Arc::default(),
             viewport_cache_bytes: Arc::new(AtomicU64::new(CACHE_NOT_SAMPLED)),
             lost: Arc::default(),
+            dropped: DroppedSyncs::default(),
             mesh_id: 0,
             sets: Vec::new(),
             shift: 0,
@@ -2727,8 +2742,21 @@ pub(crate) mod tests {
             visible: vec![true],
             overlay: Vec::new(),
         };
-        drop(ViewCallback { frame, set_heights: Vec::new(), sync: Mutex::new(Some(out)), rect: egui::Rect::ZERO, lost: gpu.lost.clone() });
-        let replay = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
+        // A pass egui discards drops its callback unpainted: the next drawn view applies the update the link already counts as sent
+        let callback = ViewCallback {
+            frame,
+            set_heights: Vec::new(),
+            sync: Mutex::new(Some(out)),
+            rect: egui::Rect::ZERO,
+            lost: gpu.lost.clone(),
+            dropped: gpu.dropped.clone(),
+        };
+        drop(callback);
+        let next = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
+        assert!(next.mesh.is_none(), "a dropped callback does not make the next pass send the whole scene again");
+        let mut kept = gpu.dropped.take();
+        assert_eq!(kept.len(), 1, "the dropped callback's update waits for the next drawn view");
+        let replay = kept.remove(0);
         assert_eq!(replay.tiles.first().map(|t| (t.2, t.3)), Some((15, 15)), "a dropped callback must preserve the dab's priority");
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(mut gpu) = texturecraft_render::headless::Headless::for_tests() {
