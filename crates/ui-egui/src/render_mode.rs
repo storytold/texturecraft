@@ -838,9 +838,9 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
         }
     }
 
-    let now = ctx.input(|i| i.time);
     let mut requested = request(app);
     requested.paused |= held_by_gpu_limit;
+    let paused = app.render.is_paused();
     if let Some(job) = app.render.job.as_mut() {
         let output_changed = job.effects != requested.output;
         job.effects = requested.output;
@@ -872,7 +872,7 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
                 *job.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
             }
         }
-        let latest = if app.render.is_paused() { None } else { job.latest.lock().unwrap_or_else(PoisonError::into_inner).take() };
+        let latest = if paused { None } else { job.latest.lock().unwrap_or_else(PoisonError::into_inner).take() };
         if let Some(result) = latest {
             let frame = match result {
                 Ok(frame) => frame,

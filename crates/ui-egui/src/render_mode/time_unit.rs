@@ -1,6 +1,6 @@
 use crate::i18n::tr;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum TimeUnit {
     #[default]
     Seconds,
