@@ -186,8 +186,13 @@ pub(crate) fn color_bar(
         let mut events = Vec::new();
         let mut output_values = None;
         for picked in out.events {
-            output_values = picked.model.filter(|values| values.model == picker_model).or(output_values);
-            events.push(picked.color.to_linear_rgb());
+            let value = match &picked {
+                EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => Some(value),
+                EditEvent::Cancel { before: Some(Mixed::Same(value)), .. } => Some(value),
+                _ => None,
+            };
+            output_values = value.and_then(|picked| picked.model).filter(|values| values.model == picker_model).or(output_values);
+            events.push(picked.map(|picked| picked.color.to_linear_rgb()));
         }
         events.extend(channel_events.into_iter().map(|event: EditEvent<PickedColor>| event.map(|picked| picked.color.to_linear_rgb())));
         let values = row_values.or(output_values);
@@ -328,8 +333,8 @@ fn picker_host_controls(
             row.show(ui)
         };
         for event in output.into_iter().flat_map(|edit| edit.events) {
-            let mut next = values;
             let model_value = event.map(|value| {
+                let mut next = values;
                 next.values[index] = (value * scale) as f32;
                 next
             });
@@ -385,7 +390,7 @@ fn fixed_track_values(model: &dyn ColorModel, current: ModelValues, channel: usi
 }
 
 fn close_color(left: Srgba, right: Srgba) -> bool {
-    left.to_rgba().0.into_iter().zip(right.to_rgba().0).all(|(a, b)| (a - b).abs() <= 1e-4)
+    left.to_rgba().0 == right.to_rgba().0
 }
 
 /// The picker's setup for the app's shown `space` and `model`, which every picker shares; the host writes back the
