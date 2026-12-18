@@ -568,7 +568,7 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
                 let entry = zip.by_index(index);
                 let table_bytes = match &entry {
                     Ok(entry) => match entry.name() {
-                        Ok(name) => pixel_table_bytes(&project_file.project, name)?,
+                        Ok(name) => pixel_table_bytes(&project_file.project, &name)?,
                         Err(_) => None,
                     },
                     Err(_) => None,
