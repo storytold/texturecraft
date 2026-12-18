@@ -75,7 +75,8 @@ fn two_picture_cards_expose_independent_size_attributes() {
         .unwrap();
     crate::filter_support::click_at(&mut harness, second);
     harness.run_steps(4);
-    let sizes: Vec<_> = harness.get_all_by_value("4 \u{00d7} 4").map(|node| node.rect().center()).collect();
+    let sizes: Vec<_> =
+        harness.get_all_by_value("4 \u{00d7} 4").filter(|node| node.accesskit_node().role() == egui::Role::Group).map(|node| node.rect().center()).collect();
     assert_eq!(sizes.len(), 2, "both picture cards expose their size");
     assert_ne!(sizes[0], sizes[1], "each attribute has its own reachable node");
 }
@@ -121,6 +122,6 @@ fn tiled_picture_cards_keep_independent_tile_selections() {
     harness.run_steps(4);
     click_node(&mut harness, egui::Role::ListBoxOption, "1002");
     harness.run_steps(4);
-    assert_eq!(harness.get_all_by_value("8 \u{00d7} 8").count(), 1);
-    assert_eq!(harness.get_all_by_value("4 \u{00d7} 4").count(), 1);
+    assert_eq!(harness.get_all_by_value("8 \u{00d7} 8").filter(|node| node.accesskit_node().role() == egui::Role::Group).count(), 1);
+    assert_eq!(harness.get_all_by_value("4 \u{00d7} 4").filter(|node| node.accesskit_node().role() == egui::Role::Group).count(), 1);
 }
