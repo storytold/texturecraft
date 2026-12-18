@@ -113,7 +113,7 @@ fn output_factor_name(mode: ResolutionMode, factor: i8) -> String {
         return match mode {
             ResolutionMode::Auto | ResolutionMode::UvTile => tr("UV tile").to_owned(),
             ResolutionMode::TextureSet => tr("Texture set").to_owned(),
-            ResolutionMode::Custom => unreachable!("custom resolution has no scale factor"),
+            ResolutionMode::Custom => tr("Custom").to_owned(),
         };
     }
     factor_name(factor)
