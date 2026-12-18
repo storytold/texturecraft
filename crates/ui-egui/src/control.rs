@@ -1125,7 +1125,14 @@ mod tests {
         assert!(app.ui.detached_canvases.detached(canvas), "the update preserves the active child owner");
         assert_eq!(app.ui.detached_canvases.window_bounds(), Some(requested));
 
-        // The next child frame reads the commanded geometry, and a later reopen uses that readback.
+        // The active child can report the previous runtime bounds for more than one frame after
+        // the command. Keep the explicit saved bounds through both stale readbacks.
+        app.ui.detached_canvases.remember_bounds(canvas, old);
+        assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(requested));
+        app.ui.detached_canvases.remember_bounds(canvas, old);
+        assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(requested));
+
+        // Once the native child confirms the command, a later reopen uses that geometry.
         app.ui.detached_canvases.remember_bounds(canvas, requested);
         app.ui.detached_canvases.set_detached(canvas, false);
         app.ui.detached_canvases.set_detached(canvas, true);

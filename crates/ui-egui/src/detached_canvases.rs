@@ -22,6 +22,8 @@ struct PendingWindowBounds {
     ignored_readbacks: u8,
 }
 
+const STALE_WINDOW_READBACKS_AFTER_BOUNDS_PATCH: u8 = 2;
+
 impl CanvasBounds {
     /// Reject incomplete or non-finite window reports before saving them.
     pub fn valid(self) -> bool {
@@ -127,8 +129,8 @@ impl DetachedCanvases {
         if self.detached(canvas) {
             if let Some(mut pending) = self.pending_window_bounds {
                 if pending.canvas == canvas {
-                    if !readback_matches(pending.requested, bounds) && pending.ignored_readbacks == 0 {
-                        pending.ignored_readbacks = 1;
+                    if !readback_matches(pending.requested, bounds) && pending.ignored_readbacks < STALE_WINDOW_READBACKS_AFTER_BOUNDS_PATCH {
+                        pending.ignored_readbacks += 1;
                         self.pending_window_bounds = Some(pending);
                         return;
                     }
@@ -253,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn mismatched_native_bounds_are_suppressed_once_then_reconciled() {
+    fn two_stale_native_bounds_reports_do_not_undo_an_explicit_patch() {
         let old = CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
         let requested = CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
         let constrained = CanvasBounds { position: None, size: [600.0, 450.0] };
@@ -265,7 +267,10 @@ mod tests {
         updated.remember_bounds(Canvas::TwoD, requested);
         updated.restore_runtime_from(&previous);
         updated.remember_bounds(Canvas::TwoD, old);
-        assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "one stale report is ignored");
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "the first stale report is ignored");
+
+        updated.remember_bounds(Canvas::TwoD, old);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "a stale readback on the next child frame is still ignored");
 
         updated.remember_bounds(Canvas::TwoD, constrained);
         assert_eq!(updated.bounds(Canvas::TwoD), Some(constrained), "a constrained or position-less report is accepted after the bounded grace");
