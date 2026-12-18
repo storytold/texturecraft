@@ -210,10 +210,11 @@ fn occluded(o: vec3<f32>, d: vec3<f32>) -> bool {
 
 // ---- Materials ----
 
-// Match the axial and Sobel kernels in HeightToNormalMethod::slope. The viewport clamps slope
-// neighbors when parallax is active, while the path tracer retains wrapping otherwise.
+// Match the axial and Sobel kernels in HeightToNormalMethod::slope. With parallax, clamp the
+// displaced center like material sampling, then wrap each slope neighbor around that center.
+// Without parallax, both the center and neighbors retain the path tracer's wrapped sampling.
 fn height_slope_texel(layer: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
-    return texture_texel(layer, 3u, uv, dx, dy, band_height, P.env.w <= 0.0);
+    return texture_texel(layer, 3u, uv, dx, dy, band_height, P.env.w > 0.0, true);
 }
 
 fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
@@ -233,17 +234,29 @@ fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
     return vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
 }
 
-// Keep the viewport's ClampToEdge material sampling for parallax lookups. Height slope neighbors
-// and material samples with parallax disabled retain their wrapped sampling below.
-fn texture_texel(layer: u32, k: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32, wrap: bool) -> vec2<i32> {
+// Keep the viewport's ClampToEdge material sampling for parallax lookups. Slope sampling clamps
+// only its displaced center, then wraps neighbor offsets like the CPU path tracer.
+fn texture_texel(
+    layer: u32,
+    k: u32,
+    uv: vec2<f32>,
+    dx: i32,
+    dy: i32,
+    band_height: i32,
+    clamp_center: bool,
+    wrap_offsets: bool,
+) -> vec2<i32> {
     let info = P.sets[layer];
     let small = ((u32(info.z) >> k) & 1u) == 1u;
     let dims = select(max(vec2<i32>(info.xy), vec2<i32>(1)), vec2<i32>(1), small);
-    let x = i32(floor(uv.x * f32(dims.x))) + dx;
-    let y = i32(floor(uv.y * f32(dims.y))) + dy;
+    let center = vec2<i32>(floor(uv * vec2<f32>(dims)));
+    let clamped_center = clamp(center, vec2<i32>(0), dims - 1);
+    let base = select(center, clamped_center, clamp_center);
+    let x = base.x + dx;
+    let y = base.y + dy;
     let wrapped = vec2<i32>(((x % dims.x) + dims.x) % dims.x, ((y % dims.y) + dims.y) % dims.y);
     let clamped = clamp(vec2<i32>(x, y), vec2<i32>(0), dims - 1);
-    let source = select(clamped, wrapped, wrap);
+    let source = select(clamped, wrapped, wrap_offsets);
     if (source.y < band_height) {
         return source;
     }
@@ -253,11 +266,11 @@ fn texture_texel(layer: u32, k: u32, uv: vec2<f32>, dx: i32, dy: i32, band_heigh
 }
 
 fn texel(layer: u32, k: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
-    return texture_texel(layer, k, uv, dx, dy, band_height, true);
+    return texture_texel(layer, k, uv, dx, dy, band_height, false, true);
 }
 
 fn texel_clamped(layer: u32, k: u32, uv: vec2<f32>, band_height: i32) -> vec2<i32> {
-    return texture_texel(layer, k, uv, 0, 0, band_height, false);
+    return texture_texel(layer, k, uv, 0, 0, band_height, true, false);
 }
 
 fn material_texel(layer: u32, k: u32, uv: vec2<f32>, band_height: i32) -> vec2<i32> {
