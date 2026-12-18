@@ -17,6 +17,18 @@ fn session() -> Session {
     session
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn answer_save(app: &mut crate::TextureCraftApp, path: std::path::PathBuf) {
+    craft::host::Files::answer_next(app.framework_host.files(), craft::host::Picked::Saved { path, file_type: None }).unwrap();
+    let frame = eframe::Frame::_new_kittest();
+    app.framework_files.pump(Some(&frame));
+    crate::file_dialogs::run_file_dialog_answers(app);
+}
+
+fn pending_file_picks(app: &crate::TextureCraftApp) -> usize {
+    app.asked_files.len()
+}
+
 /// Bump-strength edits invalidate GPU scene data even without displaced geometry.
 #[test]
 fn height_strength_changes_restart_the_gpu_scene_without_displacement() {
@@ -124,13 +136,12 @@ fn replacing_a_paused_project_starts_a_fresh_render_in_the_same_mode() {
     let context = harness.ctx.clone();
     let mut app = harness.into_state();
     app.ui.mode = crate::state::Mode::Rendering;
-    app.ui.hide_ui = true;
     app.ui.render.cpu = true;
     app.ui.render.max_samples = 1;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
     let draw = |app: &mut crate::TextureCraftApp| {
         context
-            .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui))
+            .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui, true))
             .drop_without_applying_deltas();
     };
     let inspect =
@@ -195,7 +206,6 @@ fn saving_a_paused_cpu_frame_uses_its_pixels_after_denoise_changes() {
     app.ui.prefs.language = "en".into();
     app.ui.mode = crate::state::Mode::Rendering;
     app.ui.render.cpu = true;
-    app.file_dialogs.set_override(Some(Box::new(move |_| crate::file_dialogs::Answer::Paths(vec![answer.clone()]))));
     super::set_paused(app, &context, true);
     let shown_output = super::output(app);
     app.render.shown = Some((2, 1, pixels.clone()));
@@ -209,8 +219,9 @@ fn saving_a_paused_cpu_frame_uses_its_pixels_after_denoise_changes() {
     harness.run_steps(3);
     harness.get_by_role_and_label(egui::Role::Button, "Save render...").click();
     harness.run_steps(5);
+    answer_save(harness.state_mut(), answer);
 
-    let decoded = craft_image_codecs::decode(&std::fs::read(path).unwrap()).unwrap();
+    let decoded = craft::image_codecs::decode(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(decoded.dimensions(), (2, 1));
     assert_eq!(decoded.to_rgba8(), pixels);
     assert_eq!(harness.state().render.shown_output, Some(shown_output));
@@ -254,8 +265,8 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
     let job = app.render.job.as_ref().unwrap().latest.clone();
     let elapsed = app.render.elapsed;
     let baseline = app.render.shown.as_ref().unwrap().2.clone();
-    let inject_failure = |effects| {
-        *job.lock().unwrap() = Some(Err((effects, "injected resolve allocation failure".into())));
+    let inject_failure = |output: super::Output| {
+        *job.lock().unwrap() = Some(Err(super::FrameError::Resolve(output.1, "injected resolve allocation failure".into())));
     };
     let disabled = super::output(&app);
 
@@ -269,7 +280,7 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
         node.label().is_some_and(|label| label.contains("injected resolve allocation failure")) && node.live() == Some(egui::accesskit::Live::Polite)
     });
     status.drop_without_applying_deltas();
-    assert!(app.render.effect_error(disabled).is_some(), "even the default resolve can fail recoverably");
+    assert!(app.render.effect_error(disabled.1).is_some(), "even the default resolve can fail recoverably");
     assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "a default resolve failure must keep the finished render");
     assert!(announcement, "the CPU resolve error is announced away from focus");
     assert!(app.render.cpu_failure_news.is_none(), "it is spoken once");
@@ -291,15 +302,15 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
             let _ = super::advance_cpu(&mut app, ui.ctx(), rect);
         })
         .drop_without_applying_deltas();
-    assert!(app.render.effect_error(failed).is_some());
+    assert!(app.render.effect_error(failed.1).is_some());
     assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "a post-processing failure must keep the finished render");
 
     texturecraft_engine::execute(&mut app.session, "display.set", &serde_json::json!({"postEffects": false})).unwrap();
     frame(&mut app);
     assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
     let current = super::output(&app);
-    assert!(app.render.effect_error(current).is_none());
-    assert!(app.render.effect_error(failed).is_some(), "a round trip to failed settings can reveal the failure even if native requests coalesce");
+    assert!(app.render.effect_error(current.1).is_none());
+    assert!(app.render.effect_error(failed.1).is_some(), "a round trip to failed settings can reveal the failure even if native requests coalesce");
     assert!(Arc::ptr_eq(&job, &app.render.job.as_ref().unwrap().latest), "changing effects recovers without tracing again");
 
     inject_failure(failed);
@@ -308,8 +319,8 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
             let _ = super::advance_cpu(&mut app, ui.ctx(), rect);
         })
         .drop_without_applying_deltas();
-    assert!(app.render.effect_error(current).is_none(), "a late failure cannot invalidate the frame for new settings");
-    assert!(app.render.effect_error(failed).is_some(), "a late failure remains associated with the settings that produced it");
+    assert!(app.render.effect_error(current.1).is_none(), "a late failure cannot invalidate the frame for new settings");
+    assert!(app.render.effect_error(failed.1).is_some(), "a late failure remains associated with the settings that produced it");
     assert_eq!(app.render.shown.as_ref().unwrap().2, baseline);
 }
 
@@ -646,7 +657,7 @@ fn prepare_gpu_frame(
 #[cfg(not(target_arch = "wasm32"))]
 fn report_gpu_error(app: &crate::TextureCraftApp, error: &str) {
     let output = super::output(app);
-    app.render.gpu.as_ref().unwrap().status.lock().unwrap().error = Some((output, error.into()));
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().error = Some((output.1, error.into()));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -764,8 +775,6 @@ fn saving_a_paused_gpu_frame_keeps_its_pixels_across_resume() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
-    use std::{cell::Cell, rc::Rc};
-
     let Some(mut app) = gpu_app() else { return };
     let context = egui::Context::default();
     let render = app.render_state.clone().unwrap();
@@ -793,12 +802,6 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("paused.png");
     let answer = path.clone();
-    let deliveries = Rc::new(Cell::new(0));
-    let delivered = deliveries.clone();
-    app.file_dialogs.set_override(Some(Box::new(move |_| {
-        delivered.set(delivered.get() + 1);
-        crate::file_dialogs::Answer::Paths(vec![answer.clone()])
-    })));
 
     super::set_paused(&mut app, &context, false);
     draw_resized(&mut app, settled + 0.02, first_size);
@@ -808,20 +811,15 @@ fn saving_a_paused_gpu_frame_finishes_once_after_a_resize_on_resume() {
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
     draw_resized(&mut app, settled + 0.03, second_size);
     assert_eq!(app.render.gpu.as_ref().unwrap().size, (80, 64));
-    assert_eq!(app.file_dialogs.pending(), 1, "the old frame reaches Save after Resume");
-    let frame = eframe::Frame::_new_kittest();
-    app.file_dialogs.show_pending(&frame);
-    app.run_file_dialog_answers();
+    assert_eq!(pending_file_picks(&app), 1, "the old frame reaches Save after Resume");
+    answer_save(&mut app, answer);
 
-    let decoded = craft_image_codecs::decode(&std::fs::read(path).unwrap()).unwrap();
+    let decoded = craft::image_codecs::decode(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(decoded.dimensions(), (width, height));
     assert_eq!(decoded.to_rgba8(), pixels);
 
     draw_resized(&mut app, settled + 0.04, second_size);
-    app.file_dialogs.show_pending(&frame);
-    app.run_file_dialog_answers();
-    assert_eq!(deliveries.get(), 1, "the paused save is delivered exactly once");
-    assert_eq!(app.file_dialogs.pending(), 0);
+    assert_eq!(pending_file_picks(&app), 0, "the paused save is delivered exactly once");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -940,11 +938,11 @@ fn pausing_captures_an_active_save_before_the_queued_callback() {
     assert_eq!(readback.take().flatten().unwrap(), (width, height, original), "the accepted save kept the pre-pause frame");
     drop(read);
 
-    let dialogs = app.file_dialogs.pending();
+    let dialogs = pending_file_picks(&app);
     submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, settled + 0.03));
-    assert_eq!(app.file_dialogs.pending(), dialogs + 1, "the completed save queues one dialog");
+    assert_eq!(pending_file_picks(&app), dialogs + 1, "the completed save queues one dialog");
     submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, settled + 0.04));
-    assert_eq!(app.file_dialogs.pending(), dialogs + 1);
+    assert_eq!(pending_file_picks(&app), dialogs + 1);
     assert!(matches!(*app.render.gpu.as_ref().unwrap().read.lock().unwrap(), super::Read::Idle));
 }
 
@@ -984,12 +982,12 @@ fn a_submitted_gpu_save_finishes_once_after_render_retirement() {
         drop(read);
         drop(awaiting);
 
-        let dialogs = app.file_dialogs.pending();
+        let dialogs = pending_file_picks(&app);
         draw_viewport(&mut app, &context);
-        assert_eq!(app.file_dialogs.pending(), dialogs + 1, "the retired view's result is handed to Save");
+        assert_eq!(pending_file_picks(&app), dialogs + 1, "the retired view's result is handed to Save");
         assert!(app.render.retired_save.is_none());
         draw_viewport(&mut app, &context);
-        assert_eq!(app.file_dialogs.pending(), dialogs + 1, "later viewport updates cannot complete the same save again");
+        assert_eq!(pending_file_picks(&app), dialogs + 1, "later viewport updates cannot complete the same save again");
     }
 }
 
@@ -1005,14 +1003,14 @@ fn a_gpu_save_awaiting_output_reports_failure_on_retirement() {
 
     app.ui.mode = crate::state::Mode::Rendering;
     app.ui.render.cpu = true;
-    let dialogs = app.file_dialogs.pending();
+    let dialogs = pending_file_picks(&app);
     draw_viewport(&mut app, &context);
     queued.drop_without_applying_deltas();
 
     assert!(app.render.gpu.is_none() && app.render.retired_save.is_none());
-    assert_eq!(app.file_dialogs.pending(), dialogs);
+    assert_eq!(pending_file_picks(&app), dialogs);
     let message = crate::i18n::tr("Couldn't read the render back from the GPU");
-    assert_eq!(app.toasts.iter().filter(|toast| toast.error && toast.text == message).count(), 1);
+    assert_eq!(app.notices.shown().iter().filter(|notice| notice.error && notice.text == message).count(), 1);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1029,7 +1027,7 @@ fn a_retired_gpu_save_cannot_complete_for_a_replacement_project() {
     draw_viewport(&mut app, &context);
     assert!(matches!(*app.render.retired_save.as_ref().unwrap().lock().unwrap(), super::Read::Mapping(_)));
 
-    let dialogs = app.file_dialogs.pending();
+    let dialogs = pending_file_picks(&app);
     let project = app.session.project_id;
     app.session = session();
     assert_ne!(app.session.project_id, project);
@@ -1037,7 +1035,7 @@ fn a_retired_gpu_save_cannot_complete_for_a_replacement_project() {
     draw_viewport(&mut app, &context);
 
     assert!(app.render.retired_save.is_none());
-    assert_eq!(app.file_dialogs.pending(), dialogs, "the replacement project never receives the earlier readback");
+    assert_eq!(pending_file_picks(&app), dialogs, "the replacement project never receives the earlier readback");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1060,9 +1058,10 @@ fn queue_gpu_save(app: &mut crate::TextureCraftApp, context: &egui::Context) -> 
 
 #[cfg(not(target_arch = "wasm32"))]
 fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
-    app.ui.hide_ui = true;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
-    context.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui)).drop_without_applying_deltas();
+    context
+        .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui, true))
+        .drop_without_applying_deltas();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1125,8 +1124,7 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     assert_eq!(traced(), stopped, "a queued callback honors pause before encoding any sampling commands");
 
     let key = app.render.gpu.as_ref().unwrap().key.clone();
-    app.ui.hide_ui = true;
-    let mut paused = context.run_ui(egui::RawInput { time: Some(12.0), ..Default::default() }, |ui| crate::viewport::central(&mut app, ui));
+    let mut paused = context.run_ui(egui::RawInput { time: Some(12.0), ..Default::default() }, |ui| crate::viewport::central(&mut app, ui, true));
     paused.textures_delta.clear();
     let jobs = context.tessellate(paused.shapes, paused.pixels_per_point);
     assert!(
@@ -1211,10 +1209,23 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     app.ui.render.max_samples = 1;
     app.ui.render.max_seconds = 10.0;
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
-    // A hidden or reconfigured surface can discard the painter's frame after the callbacks
-    drop(prepare_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.3)));
+    // A hidden or reconfigured surface can delay submitting a frame after its callback prepared timestamps
+    let (commands, encoder) = prepare_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.3));
     let status = app.render.gpu.as_ref().unwrap().status.clone();
     assert!(status.lock().unwrap().time.pending(), "the trace and resolve submit a timestamp copy");
+
+    let resolved = {
+        let renderer = render.renderer.read();
+        renderer.callback_resources.get::<super::TraceState>().unwrap().resolved
+    };
+    app.ui.render.denoise = !app.ui.render.denoise;
+    submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.31));
+    assert!(status.lock().unwrap().time.pending(), "a display edit cannot replace the unread query");
+    {
+        let renderer = render.renderer.read();
+        assert_eq!(renderer.callback_resources.get::<super::TraceState>().unwrap().resolved, resolved);
+    }
+    render.queue.submit(commands.into_iter().chain([encoder.finish()]));
 
     super::set_paused(&mut app, &context, true);
     render.device.poll(PollType::Wait { submission_index: None, timeout: None }).unwrap();

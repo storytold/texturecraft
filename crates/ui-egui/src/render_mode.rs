@@ -839,9 +839,9 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
     }
 
     let now = ctx.input(|i| i.time);
+    let mut requested = request(app);
+    requested.paused |= held_by_gpu_limit;
     if let Some(job) = app.render.job.as_mut() {
-        let mut requested = request(app);
-        requested.paused |= held_by_gpu_limit;
         let output_changed = job.effects != requested.output;
         job.effects = requested.output;
         #[cfg(not(target_arch = "wasm32"))]
@@ -1308,12 +1308,12 @@ impl TraceCallback {
         }
 
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        if status.paused {
+        if status.paused || status.time.pending() {
             return Ok(());
         }
         let budget = *self.budget.lock().unwrap_or_else(PoisonError::into_inner);
         let samples = tracer.samples();
-        let do_trace = budget.remaining(samples, status.time.elapsed()) > 0;
+        let do_trace = status.time.remaining(budget, samples) > 0;
         if do_trace {
             let spp = self.spp.min(budget.remaining(samples, status.time.elapsed()));
             let writes = status.time.writes(0);
@@ -1325,7 +1325,7 @@ impl TraceCallback {
         }
 
         let output = (tracer.samples(), (self.display.denoise, self.display.effects));
-        let do_resolve = state.resolved != Some(output);
+        let do_resolve = !status.time.blocked(budget) && state.resolved != Some(output);
         if do_resolve {
             let writes = status.time.writes(if do_trace { 2 } else { 0 });
             tracer.resolve_with_timestamps(device, queue, encoder, &self.display, &self.out_view, writes);
@@ -1624,7 +1624,6 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
     };
     let offers_cpu = app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device));
     let settings = app.ui.render;
-    let time_unit = app.render.time_unit;
     let time_unit = app.render.time_unit;
 
     let body = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
