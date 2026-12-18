@@ -9,7 +9,7 @@ use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
 use craft::i18n::matcher::Matcher;
 use craft::theme::Srgba;
 use craft::theme::variant::Tone;
-use craft::ui::contract::{Bind, BodyCx, CollectionEvent, LeastWidth, MemoKey, MemoProps, ShowCollection as _};
+use craft::ui::contract::{Bind, BodyCx, CollectionEvent, LeastWidth, MemoKey, MemoProps, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::display::PictureSize;
 use craft::ui::layout_components::Stack;
 use craft::ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
