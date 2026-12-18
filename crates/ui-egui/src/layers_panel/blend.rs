@@ -172,7 +172,8 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
                     let count = format!("{shown}/{total}");
                     let description =
                         crate::i18n::trf("Geometry mask: {shown} of {total} parts ({layer})", &[("shown", &shown), ("total", &total), ("layer", &layer.name)]);
-                    Some((Button::new(count).sizing(Sizing::Content).label(description.to_owned()), LayerKey(id.0), set, parts.clone()))
+                    let label = format!("{count} {description}");
+                    Some((Button::new(label).painted(count).sizing(Sizing::Content), LayerKey(id.0), set, parts.clone()))
                 });
                 let (badge, badge_layer, badge_set, badge_parts) = match badge {
                     Some((badge, layer, set, parts)) => (Some(badge), Some(layer), Some(set), Some(parts)),
