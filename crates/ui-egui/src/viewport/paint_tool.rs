@@ -304,9 +304,9 @@ fn to_grid_uv(view: &CanvasView, layout: &UvLayout, at: Pos2) -> Vec2 {
     layout.grid_uv(view.to_doc(at))
 }
 
-/// Tracks a drag endpoint only while the pointer remains beyond the click slop.
-fn geometry_mask_opposite(origin: Pos2, pointer: Pos2, slop: f32) -> Option<Pos2> {
-    ((pointer - origin).length() > slop).then_some(pointer)
+/// Once a box starts, follow the pointer through release, even inside the click slop.
+fn geometry_mask_opposite(origin: Pos2, pointer: Pos2, slop: f32, previous: Option<Pos2>) -> Option<Pos2> {
+    (previous.is_some() || (pointer - origin).length() > slop).then_some(pointer)
 }
 
 /// Where the packed texture coordinate `uv` is on screen in the 2D view.
@@ -797,7 +797,7 @@ impl CanvasTool for ViewportTool<'_> {
                 }
             }
             Gesture::GeometryMask { origin, opposite, .. } => {
-                *opposite = geometry_mask_opposite(*origin, pointer.pos, cx.slop);
+                *opposite = geometry_mask_opposite(*origin, pointer.pos, cx.slop, *opposite);
             }
             Gesture::StencilMove(stencil) => {
                 if let Some(space) = space.as_ref() {
@@ -849,6 +849,7 @@ impl CanvasTool for ViewportTool<'_> {
                     return;
                 }
 
+                let opposite = geometry_mask_opposite(origin, pointer.pos, cx.slop, opposite);
                 match (target, view, opposite) {
                     (ViewTarget::Scene, _, Some(opposite)) => {
                         let (origin, opposite) = (local(rect, origin), local(rect, opposite));
@@ -1134,7 +1135,7 @@ mod tests {
         set.tile_resolutions.insert(1002, 64);
         let layout = UvLayout::of(Some(&set));
         let view = SavedUvView::default().into_view(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(512.0, 512.0)), layout.size);
-        let screen = pos2(400.0, 100.0);
+        let screen = view.to_screen(craft::behavior::kurbo::Point::new(192.0, 64.0));
 
         let grid = to_grid_uv(&view, &layout, screen);
         let packed = to_uv(&view, &layout, screen);
@@ -1143,14 +1144,14 @@ mod tests {
     }
 
     #[test]
-    fn geometry_mask_drag_tracks_the_current_endpoint_and_respects_click_slop() {
+    fn geometry_mask_drag_tracks_release_after_crossing_click_slop() {
         let origin = pos2(10.0, 10.0);
         let beyond_slop = pos2(20.0, 10.0);
         let back_within_slop = pos2(12.0, 10.0);
 
-        assert_eq!(geometry_mask_opposite(origin, origin, 4.0), None, "a click remains a single-point selection");
-        assert_eq!(geometry_mask_opposite(origin, beyond_slop, 4.0), Some(beyond_slop));
-        assert_eq!(geometry_mask_opposite(origin, back_within_slop, 4.0), None, "returning within slop cancels the box endpoint");
+        assert_eq!(geometry_mask_opposite(origin, origin, 4.0, None), None, "a click remains a single-point selection");
+        assert_eq!(geometry_mask_opposite(origin, beyond_slop, 4.0, None), Some(beyond_slop));
+        assert_eq!(geometry_mask_opposite(origin, back_within_slop, 4.0, Some(beyond_slop)), Some(back_within_slop), "release uses the current endpoint");
     }
 
     #[test]
