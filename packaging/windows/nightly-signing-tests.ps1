@@ -8,9 +8,9 @@ $ErrorActionPreference = 'Stop'
 $sign = Join-Path $PackagingRoot 'sign.ps1'
 $signSource = Get-Content -LiteralPath $sign -Raw
 $versionMarker = "`$trustedSigningClientVersion = '1.0.53'"
-$hashMarker = "`$trustedSigningClientSha512 = 'lou6NowgbY3S/Yn0+WSeI+Dl8SCmvmqkeAzt2Pgs51QL5/kHh+w8FJgutYGM+j2TB11a9zNc0EBWjOGWdwWtoQ=='"
+$hashMarker = "`$trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'"
 $downloadMarker = 'Invoke-WebRequest -Uri $packageUri -OutFile $pkg'
-$verifyMarker = '[Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg))'
+$verifyMarker = 'Get-FileHash -LiteralPath $pkg -Algorithm SHA256'
 $extractMarker = 'Expand-Archive -Path $pkg'
 Assert-Policy ($signSource.Contains($versionMarker) -and $signSource.Contains($hashMarker)) 'Trusted Signing client must use its pinned version and SHA-512'
 Assert-Policy ($signSource.Contains('api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/')) 'Trusted Signing client must use the NuGet v3 flat container'
