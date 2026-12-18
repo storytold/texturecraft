@@ -16,9 +16,9 @@ use craft::ui::runtime::access::Politeness;
 use craft::ui::runtime::env::Label;
 use egui::{Pos2, Rect};
 use serde_json::json;
-use texturecraft_engine::Tool;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::glam::Vec2;
+use texturecraft_engine::{FillSelection, Tool};
 
 use super::brush_adjust::BrushAdjust;
 use super::navigate::NavMove;
@@ -87,6 +87,18 @@ pub(crate) struct ViewportToolState {
     pub(crate) hover_uv: Option<Vec2>,
 }
 
+impl ViewportToolState {
+    /// The partial-loop preview from the 3D pane's currently held gesture.
+    pub(crate) fn loop_preview(&self) -> Option<crate::polygon_fill_controls::LoopPreview> {
+        match self.gesture.as_ref()? {
+            Gesture::FillLoop { origin, opposite: Some(end), selection: FillSelection::PartialLoop, polygons } => {
+                Some(crate::polygon_fill_controls::LoopPreview { start: *origin, end: *end, polygons: *polygons })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Whether a press of `button` with `mods` held is the 2D view's middle drag zoom: on macOS the middle button zooms
 /// under the zoom binding (`navigate::chord`), and the 2D canvas leaves it to the tool there.
 fn uv_middle_zooms(bindings: &crate::keymap::Bindings, button: PointerButton, mods: Mods) -> bool {
@@ -120,6 +132,8 @@ pub(crate) enum Gesture {
         /// The box's other corner, on screen; `None` while the press is still a click.
         opposite: Option<Pos2>,
     },
+    /// A polygon loop from `origin`; the partial loop previews its selected count while dragged.
+    FillLoop { origin: Pos2, opposite: Option<Pos2>, selection: FillSelection, polygons: usize },
     /// The stencil moves with its hold down.
     StencilMove(StencilDrag),
     /// A Ctrl+drag changes the brush.
@@ -215,7 +229,7 @@ pub(crate) fn finish_unavailable_tool_gestures(app: &mut TextureCraftApp) {
         Some(Gesture::Stroke { end }) => *end,
         _ => None,
     };
-    if matches!(app.viewport_tool.gesture, Some(Gesture::Stroke { .. } | Gesture::FillBox { .. })) {
+    if matches!(app.viewport_tool.gesture, Some(Gesture::Stroke { .. } | Gesture::FillBox { .. } | Gesture::FillLoop { .. })) {
         app.viewport_tool.gesture = None;
     }
     if !app.paint_release.pending() && app.session.stroke_active() {
@@ -726,7 +740,14 @@ impl CanvasTool for ViewportTool<'_> {
         }
 
         if app.session.tool.tool == Tool::PolygonFill {
-            app.viewport_tool.gesture = Some(Gesture::FillBox { origin: pointer.pos, opposite: None });
+            let selection = app.session.tool.polygon_fill.selection;
+            let selection =
+                if target == ViewTarget::Scene && pointer.mods.shift && selection == FillSelection::Rectangle { FillSelection::WholeLoop } else { selection };
+            app.viewport_tool.gesture = if target == ViewTarget::Scene && selection != FillSelection::Rectangle {
+                Some(Gesture::FillLoop { origin: pointer.pos, opposite: None, selection, polygons: 0 })
+            } else {
+                Some(Gesture::FillBox { origin: pointer.pos, opposite: None })
+            };
             return ToolAction::Claimed;
         }
 
@@ -770,6 +791,13 @@ impl CanvasTool for ViewportTool<'_> {
                 *opposite = Some(pointer.pos);
                 if let Err(error) = drag_fill_box(app, target, view, rect, [*origin, pointer.pos]) {
                     app.toast(error.to_string(), true);
+                }
+            }
+            Gesture::FillLoop { origin, opposite, selection, polygons } => {
+                *opposite = Some(pointer.pos);
+                match app.session.drag_polygon_fill_loop(local(rect, *origin), local(rect, pointer.pos), app.session.viewport, *selection) {
+                    Ok((_, count)) => *polygons = count,
+                    Err(error) => app.toast(error.to_string(), true),
                 }
             }
             Gesture::StencilMove(stencil) => {
@@ -833,6 +861,19 @@ impl CanvasTool for ViewportTool<'_> {
                     app.toast(error.to_string(), true);
                 }
             }
+            Gesture::FillLoop { origin, opposite, selection, .. } => {
+                let filled = match opposite {
+                    Some(_) => {
+                        let shown = app.session.drag_polygon_fill_loop(local(rect, origin), local(rect, pointer.pos), app.session.viewport, selection);
+                        let filled = app.session.end_polygon_fill_box();
+                        shown.map(|_| filled)
+                    }
+                    None => app.session.polygon_fill_loop(local(rect, origin), local(rect, pointer.pos), app.session.viewport, selection).map(|_| 1),
+                };
+                if let Err(error) = filled {
+                    app.toast(error.to_string(), true);
+                }
+            }
             Gesture::StencilMove(stencil) => {
                 if let Some(space) = space.as_ref() {
                     super::stencil::end(app, stencil, pointer, space);
@@ -888,7 +929,7 @@ impl CanvasTool for ViewportTool<'_> {
                 }
             }
             // A box cut short keeps what it filled as one step
-            Gesture::FillBox { .. } => {
+            Gesture::FillBox { .. } | Gesture::FillLoop { .. } => {
                 app.session.end_polygon_fill_box();
             }
             // The stencil keeps what the drag applied
@@ -945,9 +986,12 @@ impl CanvasTool for ViewportTool<'_> {
                 plane_pick::paint_hint(draw, rect);
             }
             crate::symmetry::view_overlay::overlay(app, draw, rect, &app.viewport_tool.symmetry);
-            // PLAN: viewport-w8's `brush_cursor::outline_shown` is the one rule for the outline and the pointer; it takes
-            // the gesture and symmetry-handle terms this file's `brush_outline_shown` held.
-            super::brush_cursor::paint(app, draw, cx);
+        }
+
+        if target == ViewTarget::Scene || app.ui.prefs.brush_cursor != crate::brush_cursor::BrushCursor::Outline {
+            // The canvas tool owns the textured cursor overlay in both panes; the host still paints its default outline
+            // cursor for the Outline choice.
+            super::brush_cursor::paint(app, draw, cx, target);
         }
 
         with_delegate(app, target, space.as_ref(), |tool| tool.paint(draw, cx));

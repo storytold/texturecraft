@@ -8,10 +8,12 @@ use craft::ui::canvas::{CanvasSpace, ToolContext};
 use craft::ui::canvas_controls::brush::{BrushCursor, BrushCursorOptions, BrushTip, BrushTipOutline, PaintingCursor, SourceMarker, TipRings};
 use craft::ui::contract::Show as _;
 use craft::ui::primitives::{Draw, PaintShape, StrokeWidth};
-use egui::{Pos2, Rect, Ui};
+use egui::{Color32, ColorImage, Pos2, Rect, Ui, pos2};
+use std::sync::Arc;
 use texturecraft_engine::Tool;
-use texturecraft_engine::geom::glam::{Vec2, Vec3};
-use texturecraft_engine::paint::{BrushAlpha, BrushSettings};
+use texturecraft_engine::compose::ImageRes;
+use texturecraft_engine::geom::glam::{Quat, Vec2, Vec3};
+use texturecraft_engine::paint::{BrushAlpha, BrushSettings, Shape, Stamp};
 
 use super::paint_tool::{Gesture, ViewTarget, brush_tool, clone_source_held, layer_pick_held, tool_acts};
 use crate::TextureCraftApp;
@@ -40,6 +42,13 @@ pub(crate) fn cursor(app: &TextureCraftApp, target: ViewTarget, cx: &ToolContext
         return system;
     }
     let Some(pointer) = cx.pointer else { return system };
+    if matches!(app.ui.prefs.brush_cursor, crate::brush_cursor::BrushCursor::FullStamp | crate::brush_cursor::BrushCursor::Crosshair) {
+        return match target {
+            ViewTarget::Scene if surface_at(app, cx.rect, pointer.pos).is_some() => Cursor::Painted(PaintedCursor::Hidden),
+            ViewTarget::Uv => Cursor::Painted(PaintedCursor::Hidden),
+            _ => system,
+        };
+    }
     match target {
         ViewTarget::Scene => {
             if surface_at(app, cx.rect, pointer.pos).is_some() {
@@ -93,8 +102,19 @@ pub(crate) fn hover_uv(app: &TextureCraftApp, cx: &ToolContext<'_>) -> Option<Ve
 /// changes the brush was pressed, and at each symmetry copy of that point the camera sees. The outline is the stamp's
 /// shape laid on the surface ([`outline_3d`]) in the overlay's halo and line, the hardness ring dashed inside it, and a
 /// dot at the centre. The 2D view's outline is the host's painted cursor ([`cursor`]).
-pub(crate) fn paint(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>) {
+pub(crate) fn paint(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>, target: ViewTarget) {
     let rect = cx.rect;
+    match app.ui.prefs.brush_cursor {
+        crate::brush_cursor::BrushCursor::FullStamp => {
+            paint_full_stamp(app, draw, cx, target);
+            return;
+        }
+        crate::brush_cursor::BrushCursor::Crosshair => {
+            paint_crosshair(app, draw, cx, target);
+            return;
+        }
+        crate::brush_cursor::BrushCursor::Outline => {}
+    }
     // A resize keeps its outline on the surface found at its press (`BrushAdjust::surface`), so the pass picks nothing.
     // PLAN: viewport-w7's `each_pass` should pick the pointer's surface once and hand it to `cursor`, `paint`,
     // `clone_marker` and the hover UV; each of them picks it again here.
@@ -128,6 +148,179 @@ pub(crate) fn paint(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>
         if crate::symmetry::view_overlay::on_visible_surface(app, rect, copy, tolerance) {
             outline_at(app, draw, rect, copy, (*map * normal).normalize_or_zero(), radius);
         }
+    }
+}
+
+const STAMP_TEXTURE_SIDE: usize = 96;
+const STAMP_OPACITY: f32 = 0.75;
+
+/// Draws the sampled brush alpha over its projected stamp plane, split around the cursor point so the pointer remains
+/// at the stamp centre under perspective.
+fn paint_full_stamp(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>, target: ViewTarget) {
+    if app.viewport_tool.resize.active() {
+        let Some(Gesture::Resize(adjust)) = &app.viewport_tool.gesture else { return };
+        if !outline_shown(app, adjust.target, cx) {
+            return;
+        }
+        match adjust.target {
+            ViewTarget::Uv => {
+                if let Some(space) = cx.space() {
+                    paint_uv_stamp_at(app, draw, cx, &space, adjust.at);
+                }
+            }
+            ViewTarget::Scene => {
+                if let Some((position, normal)) = adjust.surface {
+                    paint_scene_stamp_at(app, draw, cx.rect, position, normal, cx.pointer.map_or(1.0, |pointer| pointer.sample.pressure));
+                }
+            }
+        }
+        return;
+    }
+    let Some(pointer) = cx.pointer else { return };
+    if !outline_shown(app, target, cx) {
+        return;
+    }
+    match target {
+        ViewTarget::Scene => {
+            if let Some((position, normal, _)) = surface_at(app, cx.rect, pointer.pos) {
+                paint_scene_stamp_at(app, draw, cx.rect, position, normal, pointer.sample.pressure);
+            }
+        }
+        ViewTarget::Uv => {
+            if let Some(space) = cx.space() {
+                paint_uv_stamp_at(app, draw, cx, &space, pointer.pos);
+            }
+        }
+    }
+}
+
+fn stamp_texture(app: &TextureCraftApp, draw: &Draw<'_>) -> egui::TextureId {
+    let brush = &app.session.tool.brush;
+    let image = brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name));
+    let tint = draw.role(|colors| colors.accent.solid).0;
+    let key = stamp_key(brush, image, tint);
+    draw.cached_texture(key, || stamp_image(brush, image.map(Arc::as_ref), tint))
+}
+
+fn paint_scene_stamp_at(app: &TextureCraftApp, draw: &Draw<'_>, rect: Rect, position: Vec3, normal: Vec3, pressure: f32) {
+    let radius = app.session.tool.brush.world_stamp_radius(surface_radius(app), &app.session.camera, position, pressure);
+    paint_one_scene_stamp_at(app, draw, rect, position, normal, radius, None);
+    let display = app.ui.symmetry;
+    if !crate::symmetry::shown(app) || !display.show_cursor || (display.hide_while_painting && app.session.stroke_active()) {
+        return;
+    }
+    let symmetry = app.session.tool.brush.symmetry;
+    let (lo, hi) = app.viewport_mesh_bounds.get(&app.session.mesh);
+    let origin = symmetry.origin((lo + hi) * 0.5);
+    let tolerance = (hi - lo).length() * crate::symmetry::view_overlay::VISIBILITY_TOLERANCE;
+    for map in symmetry.transforms().iter().skip(1) {
+        let copy = origin + *map * (position - origin);
+        if crate::symmetry::view_overlay::on_visible_surface(app, rect, copy, tolerance) {
+            paint_one_scene_stamp_at(app, draw, rect, copy, normal, radius, Some(*map));
+        }
+    }
+}
+
+fn paint_one_scene_stamp_at(
+    app: &TextureCraftApp,
+    draw: &Draw<'_>,
+    rect: Rect,
+    position: Vec3,
+    hit_normal: Vec3,
+    radius: f32,
+    symmetry_map: Option<texturecraft_engine::geom::glam::Mat3>,
+) {
+    let brush = &app.session.tool.brush;
+    let camera = &app.session.camera;
+    let (normal, tangent) = if let Some(dab) = app.session.world_brush_cursor_dab() {
+        (dab.normal, dab.tangent)
+    } else {
+        let (normal, tangent) = brush.stamp_frame(hit_normal, camera.forward(), None, false);
+        (normal, Quat::from_axis_angle(normal, brush.angle.to_radians()) * tangent)
+    };
+    let (normal, tangent) = symmetry_map.map_or((normal, tangent), |map| (map * normal, map * tangent));
+    let bitangent = normal.cross(tangent);
+    let texture = stamp_texture(app, draw);
+    stamp_quadrants(draw, texture, |u, v| project(app, rect, position + (tangent * u + bitangent * v) * (radius * Stamp::PLANAR_RADIUS_SCALE)));
+}
+
+fn paint_uv_stamp_at(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>, space: &CanvasSpace, at: Pos2) {
+    let brush = &app.session.tool.brush;
+    let pressure = cx.pointer.map_or(1.0, |pointer| pointer.sample.pressure);
+    let (atlas_width, _) = atlas(app);
+    let radius = brush.uv_stamp_radius(pressure) * atlas_width as f32;
+    let center = space.view.to_doc(at);
+    let angle = app.session.uv_brush_cursor_angle().unwrap_or(brush.angle).to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let texture = stamp_texture(app, draw);
+    stamp_quadrants(draw, texture, |u, v| {
+        let x = u * Stamp::PLANAR_RADIUS_SCALE;
+        let y = v * Stamp::PLANAR_RADIUS_SCALE;
+        let doc = craft::behavior::kurbo::Point::new(center.x + f64::from((x * cos - y * sin) * radius), center.y - f64::from((x * sin + y * cos) * radius));
+        Some(space.view.to_screen(doc))
+    });
+}
+
+fn stamp_key(brush: &BrushSettings, image: Option<&Arc<ImageRes>>, tint: Color32) -> (Vec<u8>, Option<usize>, [u8; 4]) {
+    (serde_json::to_vec(brush).unwrap_or_default(), image.map(|image| Arc::as_ptr(image) as usize), tint.to_array())
+}
+
+fn stamp_image(brush: &BrushSettings, image: Option<&ImageRes>, tint: Color32) -> ColorImage {
+    let library = if image.is_none() { brush.library_alpha_image() } else { None };
+    let radius = STAMP_TEXTURE_SIDE as f32 * 0.5 / Stamp::PLANAR_RADIUS_SCALE;
+    let shape = Shape::new(brush.alpha, image, library.as_deref(), brush.alpha_params).at_radius(radius);
+    let local = |pixel: usize| (2.0 * (pixel as f32 + 0.5) / STAMP_TEXTURE_SIDE as f32 - 1.0) * Stamp::PLANAR_RADIUS_SCALE;
+    let pixels = (0..STAMP_TEXTURE_SIDE * STAMP_TEXTURE_SIDE)
+        .map(|index| {
+            let alpha = shape.sample(local(index % STAMP_TEXTURE_SIDE), -local(index / STAMP_TEXTURE_SIDE), brush.hardness, 0);
+            let alpha = (alpha * STAMP_OPACITY * 255.0).round().clamp(0.0, 255.0) as u8;
+            Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha)
+        })
+        .collect();
+    ColorImage::new([STAMP_TEXTURE_SIDE; 2], pixels)
+}
+
+fn stamp_quadrants(draw: &Draw<'_>, texture: egui::TextureId, project: impl Fn(f32, f32) -> Option<Pos2>) {
+    let vertices: [Option<Pos2>; 9] = std::array::from_fn(|index| {
+        let u = (index % 3) as f32 * 0.5;
+        let v = (index / 3) as f32 * 0.5;
+        project(2.0 * u - 1.0, 1.0 - 2.0 * v)
+    });
+    for y in 0..2 {
+        for x in 0..2 {
+            let top = y * 3 + x;
+            let [Some(top_left), Some(top_right), Some(bottom_left), Some(bottom_right)] =
+                [vertices[top], vertices[top + 1], vertices[top + 3], vertices[top + 4]]
+            else {
+                continue;
+            };
+            draw.texture_quad(
+                [top_left, top_right, bottom_right, bottom_left],
+                texture,
+                Rect::from_min_max(pos2(x as f32 * 0.5, y as f32 * 0.5), pos2((x + 1) as f32 * 0.5, (y + 1) as f32 * 0.5)),
+            );
+        }
+    }
+}
+
+fn paint_crosshair(app: &TextureCraftApp, draw: &Draw<'_>, cx: &ToolContext<'_>, target: ViewTarget) {
+    let center = if app.viewport_tool.resize.active() {
+        let Some(Gesture::Resize(adjust)) = &app.viewport_tool.gesture else { return };
+        adjust.at
+    } else {
+        let Some(pointer) = cx.pointer else { return };
+        pointer.pos
+    };
+    if !outline_shown(app, target, cx) || (target == ViewTarget::Scene && surface_at(app, cx.rect, center).is_none() && !app.viewport_tool.resize.active()) {
+        return;
+    }
+    let reach = 7.0;
+    let halo = draw.role(|colors| colors.overlay.halo);
+    let line = draw.role(|colors| colors.overlay.stroke);
+    for axis in [egui::vec2(reach, 0.0), egui::vec2(0.0, reach)] {
+        let shape = PaintShape::Path(vec![center - axis, center + axis]);
+        draw.stroke(&shape, StrokeWidth::Thick, halo);
+        draw.stroke(&shape, StrokeWidth::Thin, line);
     }
 }
 
@@ -272,6 +465,7 @@ fn cursor_outline(brush: &BrushSettings, scale: f32) -> Vec<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use texturecraft_engine::compose::ImageRes;
     use texturecraft_engine::paint::AlphaParams;
 
     fn extent(points: &[Vec2]) -> Vec2 {
@@ -299,5 +493,20 @@ mod tests {
 
         let star = BrushSettings { alpha: BrushAlpha::Star, ..square };
         assert!(cursor_outline(&star, 1.0).iter().all(|point| (point.length() - 1.0).abs() < 1e-3), "only the Round alpha has a roundness");
+    }
+
+    #[test]
+    fn the_textured_cursor_samples_imported_alpha_and_uses_the_accent() {
+        let image = ImageRes::new(8, 8, (0..64).map(|index| [1.0, 1.0, 1.0, if index % 8 < 4 { 1.0 } else { 0.0 }]).collect(), false);
+        let brush = BrushSettings::default();
+        let tint = Color32::from_rgb(220, 100, 40);
+        let picture = stamp_image(&brush, Some(&image), tint);
+        let y = STAMP_TEXTURE_SIDE / 2;
+        let left = picture.pixels[y * STAMP_TEXTURE_SIDE + STAMP_TEXTURE_SIDE / 4];
+        let right = picture.pixels[y * STAMP_TEXTURE_SIDE + 3 * STAMP_TEXTURE_SIDE / 4];
+
+        assert!(left.a() > 140, "the imported alpha covers the left side at cursor opacity");
+        assert_eq!(right.a(), 0, "the transparent half stays transparent");
+        assert!(left.r() > left.g() && left.g() > left.b(), "the accent tints the cursor texture");
     }
 }

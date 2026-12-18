@@ -636,8 +636,13 @@ impl Session {
     /// The Path tool's curve with the current brush and material, as painted from `camera`.
     fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> PathShape {
         let (t, path) = (&self.tool, &self.tool.path);
+        let mut brush = t.brush.clone();
+
+        // A pending path still uses the general brush if Smudge became active before commit
+        t.general_brush_dynamics().apply(&mut brush);
+
         let paint = PathPaint {
-            brush: t.brush.clone(),
+            brush,
             values: t.values.clone(),
             enabled: t.enabled.clone(),
             mask_value: t.mask_value,
@@ -1545,7 +1550,7 @@ impl Session {
         }
 
         let tiles = canvas.dirty.len();
-        self.commit_fill(label, texture_set, &canvas, &self.mask_gray())?;
+        self.commit_fill(label, texture_set, &canvas, &self.mask_gray(), crate::Tool::Path)?;
         Ok(tiles)
     }
 }

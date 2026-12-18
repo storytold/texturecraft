@@ -34,6 +34,7 @@ mod bake_report;
 mod bake_running;
 mod bake_scene;
 pub mod baking_log;
+mod brush_cursor;
 mod brush_pictures;
 mod brush_sheet;
 mod brush_stroke_preview;
@@ -145,6 +146,7 @@ pub mod pbr_import;
 mod picker_group;
 mod picker_tab;
 mod placement;
+mod polygon_fill_controls;
 mod polygon_fill_panel;
 mod preview_device;
 mod preview_dots;
@@ -683,7 +685,7 @@ impl TextureCraftApp {
 
         // The first run speaks the OS (or browser) language
         let mut ui_store = ui_state_store::UiStateStore::new(ui_state_store::FILE.get().cloned());
-        let mut ui = start_ui(ui_store.load(cc.storage), &mut session);
+        let mut ui = ui_store.start(cc.storage, &mut session);
         ui.trim_recent();
 
         // No window opens by itself with no project (a saved layout may have left Export open)

@@ -76,6 +76,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         super::furniture::show(app, ui, NavView::Scene, None);
     });
     let output = shown.output;
+    crate::polygon_fill_controls::paint_loop_preview(ui, rect, app.viewport_tool.loop_preview());
     let response = &output.response;
 
     crate::properties_popup::open_on_right_click(app, context, rect, gesture_key_held);

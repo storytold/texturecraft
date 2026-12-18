@@ -24,7 +24,7 @@ impl FillHitTest {
 }
 
 /// Area-weighted center of the triangles (their corners' mean when they have no area)
-fn center(triangles: &[[Vec2; 3]]) -> Option<Vec2> {
+pub(crate) fn center(triangles: &[[Vec2; 3]]) -> Option<Vec2> {
     if triangles.is_empty() {
         return None;
     }

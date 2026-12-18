@@ -11,7 +11,9 @@ use crate::brush_ranges::{MAX_BRUSH_SIZE, PERCENT};
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
 use crate::fill_hit_test::FillHitTest;
 use crate::fill_mode::FillMode;
+use crate::polygon_fill::FillScope;
 use crate::session::{CloneFrom, CloneSource, StackTarget, Tool};
+use crate::{FillSelection, PolygonFillSettings};
 use crate::{Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -59,7 +61,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool material",
             [],
             None,
-            "{channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?, enabled?, solo?: true (paint this channel only)} or {maskValue?: 0..1, maskImage?: image resource | null (paint its gray into masks; null = maskValue)} or {material: id or label of a simple material (see material.list, smart: false)} — the brush paints that material's pattern (colour, metallic, roughness, height…, fixed to the surface, its size following the brush size) in the channels that are on; no layer is added, smart materials are refused (add them with material.apply)",
+            "{channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?, enabled?, solo?} or {maskValue?: 0..1, maskImage?: image resource | null} or {material: id or label of a simple material}. Add target: polygonFill to set the independent fill channel switches or maskValue. Brush material presets and maskImage are brush-only.",
             always,
             material
         ),
@@ -68,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Invert mask value",
             ["Tools"],
             Some("X"),
-            "{} — mask value becomes 1 − value: switch the brush between adding to and removing from the mask",
+            "{target?: polygonFill} — mask value becomes 1 − value: switch between adding to and removing from the mask",
             paints_mask,
             swap_mask_value
         ),
@@ -90,15 +92,34 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             clone_source
         ),
-        cmd!("tool.fillMode", "Polygon fill mode", [], None, "{mode: triangle|polygon|uvIsland|mesh}", always, fill_mode),
+        cmd!("tool.fillMode", "Polygon fill mode", [], None, "{mode: triangle|polygon|uvIsland|mesh, target?: polygonFill}", always, fill_mode),
         cmd!(
             "tool.fillSelection",
             "Polygon fill selection",
             [],
             None,
-            "{hitTest?: intersection|containedCenter (a box selects polygons it touches, or whose center it holds), visibleOnly?: bool (3D view boxes select only what the camera sees)}",
+            "{target?: polygonFill, shape?: rectangle|wholeLoop|partialLoop, hitTest?: intersection|containedCenter, visibleOnly?: bool}",
             always,
             fill_selection
+        ),
+        cmd!("tool.fillBlending", "Polygon fill blending", [], None, "{mode?: blend mode, opacity?: 0..1}", always, fill_blending),
+        cmd!(
+            "tool.fill",
+            "Apply Polygon Fill",
+            [],
+            None,
+            "{shape?: rectangle|wholeLoop|partialLoop, x, y, viewport?} or {shape?, x0, y0, x1, y1, viewport?} or {uv} or {uv0, uv1}; uses independent Polygon Fill settings",
+            always,
+            fill
+        ),
+        cmd!(
+            "tool.fillColorPick",
+            "Sample polygon fill color",
+            [],
+            None,
+            "{x, y, viewport?: [w,h]} — sample the base color or selected mask",
+            always,
+            fill_color_pick
         ),
         cmd!("tool.stroke", "Paint stroke", [], None, "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool", always, stroke),
         cmd!(
@@ -128,7 +149,7 @@ pub(crate) fn set_tool(session: &mut Session, tool: Tool) -> Result<Value> {
 
     // A box fill under way keeps what it filled as one undo step
     session.end_polygon_fill_box();
-    session.tool.tool = tool;
+    session.tool.select_tool(tool);
     session.revision = session.revision.wrapping_add(1);
     Ok(json!({ "tool": tool.id() }))
 }
@@ -382,7 +403,20 @@ pub(crate) fn brush_json(session: &Session) -> Value {
     })
 }
 
+fn polygon_fill_scope(params: &Value, command: &str) -> Result<bool> {
+    match params.get("target") {
+        None => Ok(false),
+        Some(value) if value.as_str() == Some("polygonFill") => Ok(true),
+        Some(_) => Err(bad(command, "target must be polygonFill when supplied")),
+    }
+}
+
 fn material(s: &mut Session, p: &Value) -> Result<Value> {
+    let polygon_fill = polygon_fill_scope(p, "tool.material")?;
+    if polygon_fill && (p.get("maskImage").is_some() || p.get("material").is_some()) {
+        return Err(bad("tool.material", "Polygon Fill accepts channel values and mask gray"));
+    }
+
     let channel = channel_param("tool.material", p, "channel")?;
     let color = color_param("tool.material", p, "color")?;
     let value = color_param("tool.material", p, "value")?;
@@ -420,38 +454,40 @@ fn material(s: &mut Session, p: &Value) -> Result<Value> {
         s.tool.material = Some(crate::materials::find(id).map_or_else(|| id.to_string(), |m| m.id.to_string()));
     }
     if let Some(mask_value) = f32p(p, "maskValue") {
-        s.tool.mask_value = mask_value.clamp(0.0, 1.0);
+        let gray = if polygon_fill { &mut s.tool.polygon_fill.mask_value } else { &mut s.tool.mask_value };
+        *gray = mask_value.clamp(0.0, 1.0);
     }
     if let Some(mask_image) = mask_image {
         s.tool.mask_image = mask_image;
     }
+    let enabled = if polygon_fill { &mut s.tool.polygon_fill.enabled } else { &mut s.tool.enabled };
     if let Some(channel) = channel {
         if let Some(picked) = color.or(value) {
             let picked =
                 if channel == Channel::Height { picked.map(|component| component.clamp(-1.0, 1.0)) } else { picked.map(|component| component.clamp(0.0, 1.0)) };
             s.tool.values.insert(channel, picked);
-            s.tool.enabled.insert(channel);
+            enabled.insert(channel);
             s.tool.material = None;
         }
         match boolp(p, "enabled") {
             Some(true) => {
-                s.tool.enabled.insert(channel);
+                enabled.insert(channel);
             }
             Some(false) => {
-                s.tool.enabled.remove(&channel);
+                enabled.remove(&channel);
             }
             None => {}
         }
         if boolp(p, "solo") == Some(true) {
-            s.tool.enabled = std::iter::once(channel).collect();
+            *enabled = std::iter::once(channel).collect();
         }
     }
     s.revision = s.revision.wrapping_add(1);
     Ok(json!({
         "material": s.tool.material,
         "values": s.tool.values.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>(),
-        "enabled": s.tool.enabled.iter().map(|channel| channel.id()).collect::<Vec<_>>(),
-        "maskValue": s.tool.mask_value,
+        "enabled": enabled.iter().map(|channel| channel.id()).collect::<Vec<_>>(),
+        "maskValue": if polygon_fill { s.tool.polygon_fill.mask_value } else { s.tool.mask_value },
         "maskImage": s.tool.mask_image,
     }))
 }
@@ -473,11 +509,13 @@ fn paints_mask(session: &Session) -> std::result::Result<(), String> {
     if targets_mask { Ok(()) } else { Err("select a mask to paint on".into()) }
 }
 
-fn swap_mask_value(session: &mut Session, _: &Value) -> Result<Value> {
-    session.tool.mask_value = 1.0 - session.tool.mask_value;
+fn swap_mask_value(session: &mut Session, params: &Value) -> Result<Value> {
+    let polygon_fill = polygon_fill_scope(params, "tool.swapMaskValue")?;
+    let gray = if polygon_fill { &mut session.tool.polygon_fill.mask_value } else { &mut session.tool.mask_value };
+    *gray = 1.0 - *gray;
     session.revision = session.revision.wrapping_add(1);
 
-    Ok(json!({ "maskValue": session.tool.mask_value }))
+    Ok(json!({ "maskValue": *gray }))
 }
 
 fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
@@ -555,29 +593,88 @@ fn clone_source(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn fill_mode(session: &mut Session, params: &Value) -> Result<Value> {
-    session.tool.fill_mode = match strp(params, "mode").unwrap_or("triangle") {
+    let polygon_fill = polygon_fill_scope(params, "tool.fillMode")?;
+    let default = if polygon_fill { "polygon" } else { "triangle" };
+    let mode = match strp(params, "mode").unwrap_or(default) {
         "triangle" => FillMode::Triangle,
         "polygon" => FillMode::Polygon,
         "uvIsland" | "island" => FillMode::UvIsland,
         "mesh" => FillMode::Mesh,
         other => return Err(bad("tool.fillMode", format!("unknown fill mode `{other}`"))),
     };
+    if polygon_fill {
+        session.tool.polygon_fill.mode = mode;
+    } else {
+        session.legacy_fill_geometry.mode = mode;
+    }
 
     Ok(Value::Null)
 }
 
-fn fill_selection(session: &mut Session, params: &Value) -> Result<Value> {
-    match strp(params, "hitTest") {
-        None => {}
-        Some("intersection") => session.tool.fill_hit_test = FillHitTest::Intersection,
-        Some("containedCenter") => session.tool.fill_hit_test = FillHitTest::ContainedCenter,
-        Some(other) => return Err(bad("tool.fillSelection", format!("unknown hit-test `{other}` (intersection or containedCenter)"))),
+fn fill_shape(params: &Value, command: &str, default: FillSelection) -> Result<FillSelection> {
+    match params.get("shape") {
+        None => Ok(default),
+        Some(value) => match value.as_str() {
+            Some("rectangle") => Ok(FillSelection::Rectangle),
+            Some("wholeLoop") => Ok(FillSelection::WholeLoop),
+            Some("partialLoop") => Ok(FillSelection::PartialLoop),
+            _ => Err(bad(command, "unknown selection shape (rectangle, wholeLoop or partialLoop)")),
+        },
     }
-    if let Some(visible_only) = boolp(params, "visibleOnly") {
-        session.tool.fill_visible_only = visible_only;
+}
+
+fn fill_selection(session: &mut Session, params: &Value) -> Result<Value> {
+    let hit_test = match strp(params, "hitTest") {
+        None => None,
+        Some("intersection") => Some(FillHitTest::Intersection),
+        Some("containedCenter") => Some(FillHitTest::ContainedCenter),
+        Some(other) => return Err(bad("tool.fillSelection", format!("unknown hit-test `{other}` (intersection or containedCenter)"))),
+    };
+    let visible_only = boolp(params, "visibleOnly");
+    if polygon_fill_scope(params, "tool.fillSelection")? || params.get("shape").is_some() {
+        let fill = &mut session.tool.polygon_fill;
+        fill.selection = fill_shape(params, "tool.fillSelection", fill.selection)?;
+        fill.hit_test = hit_test.unwrap_or(fill.hit_test);
+        fill.visible_only = visible_only.unwrap_or(fill.visible_only);
+    } else {
+        let geometry = &mut session.legacy_fill_geometry;
+        geometry.hit_test = hit_test.unwrap_or(geometry.hit_test);
+        geometry.visible_only = visible_only.unwrap_or(geometry.visible_only);
     }
 
     Ok(Value::Null)
+}
+
+fn fill_blending(session: &mut Session, params: &Value) -> Result<Value> {
+    let fill = &mut session.tool.polygon_fill;
+    if let Some(mode) = strp(params, "mode") {
+        fill.blend = texturecraft_core::BlendMode::parse(mode)
+            .filter(|mode| PolygonFillSettings::supports_blend(*mode))
+            .ok_or_else(|| bad("tool.fillBlending", format!("unknown paint blend mode `{mode}`")))?;
+    }
+    if let Some(opacity) = f32p(params, "opacity") {
+        fill.opacity = opacity.clamp(0.0, 1.0);
+    }
+
+    Ok(json!({"mode": fill.blend.label(), "opacity": fill.opacity}))
+}
+
+fn fill_color_pick(session: &mut Session, params: &Value) -> Result<Value> {
+    if session.tool.tool != Tool::PolygonFill {
+        return Err(bad("tool.fillColorPick", "equip Polygon Fill first"));
+    }
+
+    let (Some(x), Some(y)) = (f32p(params, "x"), f32p(params, "y")) else {
+        return Err(bad("tool.fillColorPick", "`x` and `y` are required"));
+    };
+    let color = session.polygon_fill_color_at(Vec2::new(x, y), viewport_of(session, params))?;
+    if paints_mask(session).is_ok() {
+        material(session, &json!({"target": "polygonFill", "maskValue": color[0]}))?;
+        Ok(json!({"maskValue": color[0]}))
+    } else {
+        material(session, &json!({"target": "polygonFill", "channel": "baseColor", "color": color}))?;
+        Ok(json!({"color": color}))
+    }
 }
 
 pub(crate) fn viewport_of(s: &Session, p: &Value) -> Vec2 {
@@ -620,19 +717,14 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn click(session: &mut Session, params: &Value) -> Result<Value> {
-    if session.tool.tool == Tool::PolygonFill
-        && let Some(triangles) = polygon_fill_click(session, params)?
-    {
-        session.update();
-        return Ok(json!({ "triangles": triangles }));
+    if session.tool.tool == Tool::PolygonFill {
+        return run_polygon_fill(session, params, "tool.click", FillScope::LegacyClick, FillSelection::Rectangle);
     }
 
     let (Some(x), Some(y)) = (f32p(params, "x"), f32p(params, "y")) else { return Err(bad("tool.click", "`x` and `y` are required")) };
-
     let point = Vec2::new(x, y);
     let viewport = viewport_of(session, params);
     let out = match session.tool.tool {
-        Tool::PolygonFill => json!({ "triangles": session.polygon_fill(point, viewport)? }),
         Tool::ColorPicker => {
             let picked = session.color_pick(point, viewport)?;
             json!(picked.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>())
@@ -644,21 +736,68 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
     Ok(out)
 }
 
-/// The polygon fill forms of `tool.click` besides a plain `{x, y}` point: None for that point
-fn polygon_fill_click(session: &mut Session, params: &Value) -> Result<Option<usize>> {
+fn fill(session: &mut Session, params: &Value) -> Result<Value> {
+    if session.tool.tool != Tool::PolygonFill {
+        return Err(bad("tool.fill", "equip Polygon Fill first"));
+    }
+
+    let shape = fill_shape(params, "tool.fill", session.tool.polygon_fill.selection)?;
+    run_polygon_fill(session, params, "tool.fill", FillScope::PolygonFill, shape)
+}
+
+fn run_polygon_fill(session: &mut Session, params: &Value, command: &str, scope: FillScope, shape: FillSelection) -> Result<Value> {
     let screen_box = (f32p(params, "x0"), f32p(params, "y0"), f32p(params, "x1"), f32p(params, "y1"));
     let given = |keys: &[&str]| keys.iter().any(|key| params.get(*key).is_some());
-    let filled = match (pair(params, "uv0"), pair(params, "uv1"), pair(params, "uv"), screen_box) {
-        (Some(corner), Some(opposite), ..) => session.polygon_fill_box_uv(corner.into(), opposite.into())?,
-        _ if given(&["uv0", "uv1"]) => return Err(bad("tool.click", "a UV box needs `uv0` and `uv1` as [u, v]")),
-        (_, _, Some(uv), _) => session.polygon_fill_uv(uv.into())?,
-        _ if given(&["uv"]) => return Err(bad("tool.click", "a 2D view point needs `uv` as [u, v]")),
-        (.., (Some(x0), Some(y0), Some(x1), Some(y1))) => session.polygon_fill_box(Vec2::new(x0, y0), Vec2::new(x1, y1), viewport_of(session, params))?,
-        _ if given(&["x0", "y0", "x1", "y1"]) => return Err(bad("tool.click", "a screen box needs numbers `x0`, `y0`, `x1` and `y1`")),
-        _ => return Ok(None),
+    let viewport = viewport_of(session, params);
+    let (triangles, polygons, changed) = match (pair(params, "uv0"), pair(params, "uv1"), pair(params, "uv"), screen_box) {
+        (Some(corner), Some(opposite), ..) => {
+            let (triangles, changed) = session.fill_box_once(corner.into(), opposite.into(), None, scope)?;
+            (triangles, None, changed)
+        }
+        _ if given(&["uv0", "uv1"]) => return Err(bad(command, "a UV box needs `uv0` and `uv1` as [u, v]")),
+        (_, _, Some(uv), _) => {
+            let (triangles, changed) = session.fill_uv_point(uv.into(), scope)?;
+            (triangles, None, changed)
+        }
+        _ if given(&["uv"]) => return Err(bad(command, "a 2D view point needs `uv` as [u, v]")),
+        (.., (Some(x0), Some(y0), Some(x1), Some(y1))) => {
+            let start = Vec2::new(x0, y0);
+            let end = Vec2::new(x1, y1);
+            if shape == FillSelection::Rectangle {
+                let (triangles, changed) = session.fill_box_once(start, end, Some(viewport), scope)?;
+                (triangles, None, changed)
+            } else {
+                if shape == FillSelection::PartialLoop && start == end {
+                    return Err(bad(command, "a partial loop needs distinct start and end points"));
+                }
+                let (triangles, polygons, changed) = session.fill_loop_once(start, end, viewport, shape)?;
+                (triangles, Some(polygons), changed)
+            }
+        }
+        _ if given(&["x0", "y0", "x1", "y1"]) => return Err(bad(command, "a screen box needs numbers `x0`, `y0`, `x1` and `y1`")),
+        _ => {
+            let (Some(x), Some(y)) = (f32p(params, "x"), f32p(params, "y")) else { return Err(bad(command, "`x` and `y` are required")) };
+            let point = Vec2::new(x, y);
+            match shape {
+                FillSelection::Rectangle => {
+                    let (triangles, changed) = session.fill_screen_point(point, viewport, scope)?;
+                    (triangles, None, changed)
+                }
+                FillSelection::WholeLoop => {
+                    let (triangles, polygons, changed) = session.fill_loop_once(point, point, viewport, shape)?;
+                    (triangles, Some(polygons), changed)
+                }
+                FillSelection::PartialLoop => return Err(bad(command, "a partial loop needs the two ends of a drag: `x0`, `y0`, `x1`, and `y1`")),
+            }
+        }
     };
 
-    Ok(Some(filled))
+    session.update();
+    match (scope, polygons) {
+        (FillScope::LegacyClick, _) => Ok(json!({ "triangles": triangles })),
+        (FillScope::PolygonFill, Some(polygons)) => Ok(json!({ "triangles": triangles, "polygons": polygons, "changed": changed })),
+        (FillScope::PolygonFill, None) => Ok(json!({ "triangles": triangles, "changed": changed })),
+    }
 }
 
 fn stroke_uv(s: &mut Session, p: &Value) -> Result<Value> {

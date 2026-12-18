@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_geom::{Mesh, glam::Vec2};
+use texturecraft_paint::commit::{commit_coverage_changed, commit_layer_blended, commit_mask_blended};
 use texturecraft_paint::{
     CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
     pick_filtered,
@@ -23,11 +24,20 @@ use crate::uv_stroke_state::UvStrokeState;
 use crate::uv_symmetry::UvMirror;
 use crate::{EngineError, Result};
 
+mod fill_paint;
 mod released_paint;
+pub(crate) use fill_paint::FillPaint;
 pub use released_paint::{PreparePaint, PreparedPaint};
+
+fn fill_source(canvas: &StrokeCanvas, opacity: f32) -> CommitSource<'_> {
+    CommitSource { alpha: &canvas.alpha, tiles: &canvas.dirty, opacity, erase: false, per_texel: None, carried: None, carried_alpha: None, carried_mask: None }
+}
 
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
+
+/// Brush size floor for the pattern scale
+const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
 
 /// Limit CPU-side storage for projected color to one readback batch.
 const PROJECTION_READBACK_BATCH: usize = 128;
@@ -41,7 +51,12 @@ fn clone_view_offset(layout: &texturecraft_core::BlockScales, source: [f32; 2], 
 
 impl Session {
     pub fn pick(&self, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
-        let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport };
+        self.pick_with_uv_mesh(&self.mesh, screen, viewport)
+    }
+
+    /// Cast on the working geometry and interpolate the hit on a mesh with the same triangles.
+    fn pick_with_uv_mesh(&self, mesh: &Mesh, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
+        let ctx = PickCtx { mesh, bvh: &self.bvh, camera: &self.camera, viewport };
         let sets = &self.doc.project.texture_sets;
         if sets.iter().all(|set| set.visible) {
             pick(&ctx, screen)
@@ -178,7 +193,7 @@ impl Session {
         let set = self.doc.project.texture_sets.get(ts)?;
         let mut project = crate::material_lib::one_set_document(set, "Brush material").project;
         let layer_id = project.alloc_id();
-        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(crate::brush_ranges::MIN_BRUSH_SIZE);
+        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(MIN_PATTERN_BRUSH_SIZE);
         project.insert_layer(0, crate::materials::brush_fill(layer_id, sources, scale), None, false).ok()?;
         let snapshot = texturecraft_paint::pickup::PickupSnapshot {
             project,
@@ -202,7 +217,11 @@ impl Session {
         }
     }
 
-    fn stroke_values(&self, target: PaintTarget) -> BTreeMap<Channel, [f32; 3]> {
+    fn stroke_values(&self, target: PaintTarget, enabled: &BTreeSet<Channel>) -> BTreeMap<Channel, [f32; 3]> {
+        self.paint_values(target, self.tool.values.iter().filter(|(channel, _)| enabled.contains(channel)))
+    }
+
+    fn paint_values<'a>(&self, target: PaintTarget, values: impl Iterator<Item = (&'a Channel, &'a [f32; 3])>) -> BTreeMap<Channel, [f32; 3]> {
         let ts = self.ts();
         let Ok(set) = self.doc.project.texture_set(ts) else { return BTreeMap::new() };
         let layer_channels = match target {
@@ -213,12 +232,7 @@ impl Session {
             }
             PaintTarget::Mask(_) => BTreeSet::new(),
         };
-        self.tool
-            .values
-            .iter()
-            .filter(|(c, _)| self.tool.enabled.contains(c) && set.has_channel(**c) && layer_channels.contains(c))
-            .map(|(c, v)| (*c, *v))
-            .collect()
+        values.filter(|(c, _)| set.has_channel(**c) && layer_channels.contains(c)).map(|(c, v)| (*c, *v)).collect()
     }
 
     /// Set up a stroke and use `first_uv` as the Clone tool's destination anchor.
@@ -255,7 +269,7 @@ impl Session {
             }
         };
 
-        let values = target.map(|target| self.stroke_values(target)).unwrap_or_default();
+        let values = target.map(|target| self.stroke_values(target, &self.tool.enabled)).unwrap_or_default();
         let smudge_target = match target {
             Some(PaintTarget::Layer(id)) if tool == Tool::Smudge && !self.smudge_reads_stack(id, &values) => Some(id),
             _ => None,
@@ -508,6 +522,7 @@ impl Session {
             ts,
             target,
             stroke,
+            last_world_dab: None,
             image_alpha,
             library_alpha,
             canvas,
@@ -753,6 +768,13 @@ impl Session {
             return hit;
         }
 
+        if use_view
+            && active.stroke.settings.follow_path
+            && let Some(dab) = stamps.iter().rfind(|dab| dab.source.is_none() && dab.radius > 0.0 && dab.flow > 0.0)
+        {
+            active.last_world_dab = Some(*dab);
+        }
+
         let raster_context = RasterCtx {
             mesh: &self.mesh,
             bvh: &active.bvh,
@@ -822,6 +844,20 @@ impl Session {
 
     pub fn stroke_active(&self) -> bool {
         self.stroke.is_some()
+    }
+
+    fn active_follow_path_stroke(&self) -> Option<&ActiveStroke> {
+        self.stroke.as_ref().filter(|stroke| !stroke.releasing && stroke.device_error.is_none() && stroke.stroke.settings.follow_path)
+    }
+
+    /// The most recent 3D Follow Path dab at the pointer, before adding symmetry copies.
+    pub fn world_brush_cursor_dab(&self) -> Option<Stamp> {
+        self.active_follow_path_stroke()?.last_world_dab
+    }
+
+    /// The angle of the most recent UV Follow Path dab at the pointer, in degrees.
+    pub fn uv_brush_cursor_angle(&self) -> Option<f32> {
+        self.active_follow_path_stroke()?.uv.as_ref()?.last_dab_angle
     }
 
     pub fn stroke_texture_set(&self) -> Option<usize> {
@@ -1319,42 +1355,87 @@ impl Session {
     }
 
     /// Commit a one-shot fill with the tool's material (one undo step), or into the quick mask.
-    pub(crate) fn commit_fill(&mut self, label: &str, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray) -> Result<()> {
+    pub(crate) fn commit_fill(&mut self, label: &str, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray, tool: Tool) -> Result<()> {
+        let paint = self.fill_paint(gray.clone(), tool);
         if self.painting_paths {
             self.path_tiles.extend(canvas.dirty.iter().copied());
         }
         if self.quick_mask.editing {
-            return self.paint_fill(ts, canvas, gray);
+            return self.paint_fill(ts, canvas, &paint);
         }
 
         // Each fill is its own step, never merged into a box drag's step of the same label
-        self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, gray))
+        self.edit_merging(label, false, |session| session.paint_fill(ts, canvas, &paint))
     }
 
-    /// Paint a one-shot fill with the tool's material into the paint target, or into the quick mask while it is edited (no undo step)
-    pub(crate) fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, gray: &MaskGray) -> Result<()> {
+    /// Capture the paint applied during a fill, even when the tool settings change before it finishes.
+    pub(crate) fn fill_paint(&self, gray: MaskGray, tool: Tool) -> FillPaint {
+        if tool != Tool::PolygonFill {
+            return self.shared_fill_paint(gray);
+        }
+
+        let fill = &self.tool.polygon_fill;
+        self.collect_fill_paint(gray, fill.opacity, fill.blend, &fill.enabled)
+    }
+
+    pub(crate) fn shared_fill_paint(&self, gray: MaskGray) -> FillPaint {
+        self.collect_fill_paint(gray, self.tool.brush.opacity, BlendMode::Normal, &self.tool.enabled)
+    }
+
+    fn collect_fill_paint(&self, gray: MaskGray, opacity: f32, blend: BlendMode, enabled: &BTreeSet<Channel>) -> FillPaint {
+        let values = self.tool.values.iter().filter(|(channel, _)| enabled.contains(channel)).map(|(channel, value)| (*channel, *value)).collect();
+        FillPaint { opacity, blend, values, gray }
+    }
+
+    /// Apply captured Polygon Fill paint and report whether any stored pixels changed.
+    pub(crate) fn paint_polygon_fill(&mut self, ts: usize, canvas: &StrokeCanvas, paint: &FillPaint) -> Result<bool> {
+        if canvas.dirty.is_empty() || paint.opacity <= 0.0 {
+            return Ok(false);
+        }
+
         let size = (canvas.alpha.width(), canvas.alpha.height());
-        let opacity = self.tool.brush.opacity;
-        let source = CommitSource {
-            alpha: &canvas.alpha,
-            tiles: &canvas.dirty,
-            opacity,
-            erase: false,
-            per_texel: None,
-            carried: None,
-            carried_alpha: None,
-            carried_mask: None,
-        };
+        let source = fill_source(canvas, paint.opacity);
+        if self.quick_mask.editing {
+            let mut mask = self.quick_mask_image(ts, size);
+            let changed = commit_coverage_changed(&mut mask, source);
+            if changed {
+                self.quick_mask.masks.insert(ts, mask);
+                self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
+            }
+            return Ok(changed);
+        }
+
+        // Resolving a mask can create a paint effect. Keep it only when it receives paint.
+        let project_before = (self.target != StackTarget::Content).then(|| self.doc.project.clone());
+        let changed = self.paint_target().map(|target| match target {
+            PaintTarget::Layer(id) => {
+                let values = self.paint_values(target, paint.values.iter());
+                commit_layer_blended(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default(), paint.blend)
+            }
+            PaintTarget::Mask(effect) => commit_mask_blended(&mut self.doc.pixels, effect, size, &paint.gray, source, &mut Staging::default(), paint.blend),
+        });
+        if !matches!(changed, Ok(true))
+            && let Some(project) = project_before
+        {
+            self.doc.project = project;
+        }
+        changed
+    }
+
+    /// Apply the existing Path fill and preserve its paint and history behavior.
+    fn paint_fill(&mut self, ts: usize, canvas: &StrokeCanvas, paint: &FillPaint) -> Result<()> {
+        let size = (canvas.alpha.width(), canvas.alpha.height());
+        let source = fill_source(canvas, paint.opacity);
         if self.quick_mask.editing {
             self.commit_quick_mask(ts, size, source);
             return Ok(());
         }
 
         let target = self.paint_target()?;
-        let values = self.stroke_values(target);
+        let values = self.paint_values(target, paint.values.iter());
         match target {
             PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default()),
-            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, gray, source, &mut Staging::default()),
+            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, &paint.gray, source, &mut Staging::default()),
         }
 
         Ok(())
@@ -1378,6 +1459,44 @@ impl Session {
         let (x, y) = ((hit.uv.x * width).clamp(0.0, width - 1.0) as u32, (hit.uv.y * height).clamp(0.0, height - 1.0) as u32);
 
         self.document_sample(texture_set, x, y).ok_or_else(|| EngineError::Other("texture set not ready".into()))
+    }
+
+    /// Sample the selected mask or the surface base color without painting or changing selection.
+    pub fn polygon_fill_color_at(&self, screen: Vec2, viewport: Vec2) -> Result<[f32; 3]> {
+        if !self.paints_mask() {
+            return self.color_at(screen, viewport)?.get(&Channel::BaseColor).copied().ok_or_else(|| EngineError::Other("no base color here".into()));
+        }
+
+        let project = &self.doc.project;
+        let set = project.texture_set(self.ts())?;
+        let layer = self.selected_layer().ok_or_else(|| EngineError::Other("select a mask to sample".into()))?;
+        let owner = match self.target {
+            StackTarget::Effect(effect) => project.effect(effect).map_or(layer, |(owner, _)| owner),
+            _ => project.mask_owner(layer),
+        };
+        let (owner_ts, _, _) = project.locate(owner).ok_or_else(|| EngineError::Other("no mask to sample".into()))?;
+        let owner_set = project.texture_set(owner_ts)?;
+        let inherited = owner_ts != self.ts();
+        // Packing preserves triangle order. For inherited masks, sample the original UV using
+        // the hit's barycentrics: a triangle can cross a tile boundary under one packing transform.
+        let mesh = if inherited { &self.source } else { &self.mesh };
+        let hit = self.pick_with_uv_mesh(mesh, screen, viewport).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
+        if hit.material != set.material {
+            return Err(EngineError::Other("that surface belongs to another texture set".into()));
+        }
+
+        let [u, v] = if inherited {
+            crate::uv_tile_cmds::to_layout(owner_set, owner_set.tile_grid().as_ref(), hit.uv.to_array())
+                .ok_or_else(|| EngineError::Other("the mask source has no texel at that UV".into()))?
+        } else {
+            hit.uv.to_array()
+        };
+        let cache = self.caches.get(owner_ts).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        let (width, height) = (cache.gbuf.width, cache.gbuf.height);
+        let x = (u * width as f32).clamp(0.0, width.saturating_sub(1) as f32) as u32;
+        let y = (v * height as f32).clamp(0.0, height.saturating_sub(1) as f32) as u32;
+        let gray = self.mask_at(owner, &[(x, y)]).and_then(|values| values.first().copied()).ok_or_else(|| EngineError::Other("no mask to sample".into()))?;
+        Ok([gray; 3])
     }
 
     /// The stroke canvas alpha of the active stroke (for overlays and tests).
@@ -1536,6 +1655,57 @@ mod tests {
     use texturecraft_geom::glam::Vec2;
 
     use crate::{Session, StackTarget, execute};
+
+    #[test]
+    fn follow_path_cursor_uses_the_last_dab_in_each_view() {
+        use texturecraft_geom::glam::Vec3;
+
+        for follow_path in [false, true] {
+            let mut session = Session::new_project("Brush cursor", texturecraft_geom::primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+            execute(&mut session, "layer.add.paint", &Value::Null).unwrap();
+            session.tool.brush.size = 0.05;
+            session.tool.brush.spacing = 0.5;
+            session.tool.brush.follow_path = follow_path;
+            session.camera.set_angles(0.0, 1.1);
+            let viewport = Vec2::splat(400.0);
+            let camera = session.camera;
+            let screen = |point| {
+                let ndc = camera.project(point, 1.0).unwrap();
+                Vec2::new(1.0 + ndc.x, 1.0 - ndc.y) * viewport * 0.5
+            };
+
+            assert!(session.begin_stroke(screen(Vec3::ZERO), viewport, 1.0).unwrap());
+            let initial = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.0)), 1.0));
+            let across = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.005)), 1.0));
+            let short_move = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.2)), 1.0));
+            let turned = session.world_brush_cursor_dab();
+
+            if follow_path {
+                assert!(initial.unwrap().tangent.abs_diff_eq(Vec3::X, 1e-4));
+                assert!(across.unwrap().tangent.abs_diff_eq(Vec3::Z, 1e-4));
+                assert_eq!(short_move, across);
+                assert!(turned.unwrap().tangent.abs_diff_eq(Vec3::NEG_X, 1e-4));
+            } else {
+                assert!(initial.is_none() && across.is_none() && short_move.is_none() && turned.is_none());
+            }
+
+            session.cancel_stroke();
+            session.begin_stroke_uv(Vec2::splat(0.25), 1.0).unwrap();
+            assert!(session.world_brush_cursor_dab().is_none());
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(0.0));
+            session.continue_stroke_uv(Vec2::new(0.4, 0.25), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
+            session.continue_stroke_uv(Vec2::new(0.4, 0.255), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
+            session.continue_stroke_uv(Vec2::splat(0.4), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-180.0));
+            session.cancel_stroke();
+            assert!(session.uv_brush_cursor_angle().is_none());
+        }
+    }
 
     fn released_stroke_with_finished_bake(release_ink: bool) -> (Session, super::PreparePaint) {
         use texturecraft_core::{BakeResolution, BakedMap};

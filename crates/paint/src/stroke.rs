@@ -6,7 +6,7 @@ use texturecraft_geom::glam::{Mat3, Quat, Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, surface_at};
 use texturecraft_texel::noise::pcg3d;
 
-use crate::brush::{Alignment, BrushSettings};
+use crate::brush::BrushSettings;
 use crate::stamp_source::StampSource;
 
 /// Scene access for picking.
@@ -225,11 +225,7 @@ impl Stroke {
 
     /// The stamp radius at `pos` under `pressure`, scaled by its distance from the camera for a screen-space brush
     fn radius_at(&self, ctx: &PickCtx, pos: Vec3, pressure: f32) -> f32 {
-        // Keeps the screen-space scale finite with the camera on its target
-        const MIN_CAMERA_DISTANCE: f32 = 1e-4;
-
-        let radius = self.radius * self.settings.pressure_size(pressure);
-        if self.settings.screen_space { radius * (pos.distance(ctx.camera.eye()) / ctx.camera.distance.max(MIN_CAMERA_DISTANCE)) } else { radius }
+        self.settings.world_stamp_radius(self.radius, ctx.camera, pos, pressure)
     }
 
     fn feed(&mut self, ctx: &PickCtx, screen: Vec2, pressure: f32, subdivision_depth: u32, stamps: &mut Vec<Stamp>) {
@@ -316,20 +312,7 @@ impl Stroke {
         let jitter = |channel: u32, amount: f32| if amount > 0.0 { (rand01(seed, channel) * 2.0 - 1.0) * amount } else { 0.0 };
 
         // Frame: the normal, and an up direction from the camera or the stroke's path
-        let forward = ctx.camera.forward();
-        let normal = match settings.alignment {
-            Alignment::Tangent => hit.nrm,
-            // Use the camera axis from the side that faces the hidden surface
-            Alignment::Camera if hidden && hit.nrm.dot(forward) > 0.0 => forward,
-            Alignment::Camera => -forward,
-        };
-        let camera_up = {
-            let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
-            right.cross(forward)
-        };
-        let up_source = if settings.follow_path { self.last_direction.unwrap_or(camera_up) } else { camera_up };
-        let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
-        let unturned_tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+        let (normal, unturned_tangent) = settings.stamp_frame(hit.nrm, ctx.camera.forward(), self.last_direction, hidden);
 
         // Jitter: angle, size, position and flow
         let angle = (settings.angle + jitter(JITTER_ANGLE, settings.jitter_angle) * HALF_TURN_DEGREES).to_radians();
@@ -406,6 +389,7 @@ impl Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::Alignment;
     use texturecraft_geom::primitives;
 
     fn ctx_parts() -> (Mesh, Bvh, OrbitCamera) {

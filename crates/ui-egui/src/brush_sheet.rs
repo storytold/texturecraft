@@ -28,6 +28,7 @@ use texturecraft_engine::paint::presets::PRESETS;
 use texturecraft_engine::paint::{Alignment, BrushSettings, StampBlending};
 
 use crate::TextureCraftApp;
+use crate::brush_cursor::BrushCursor;
 use crate::brush_pictures::{BrushPicture, alignment_picture, dial_ring};
 use crate::fill_pictures::backface_picture;
 use crate::i18n::tr;
@@ -168,9 +169,18 @@ fn band(ui: &mut Ui, queue: &Queue, title: &'static str, open: bool, changed: bo
 pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let image = app.session.tool.brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name)).cloned();
     let brush = app.session.tool.brush.clone();
-    let defaults = BrushSettings::default();
+    let defaults = app.session.tool.brush_defaults();
     let queue = Queue::default();
     let thumbs = &app.thumbs;
+
+    let cursor_entries: Vec<Entry<BrushCursor>> = BrushCursor::ALL.iter().map(|choice| Entry::new(*choice, t(choice.label()))).collect();
+    if let Some(cursor) = Field::new(t("Brush cursor"))
+        .show(ui, |ui, _| Select::new(t("Brush cursor"), Bind::given(app.ui.prefs.brush_cursor), &cursor_entries).show(ui).value().copied())
+        .inner
+        .flatten()
+    {
+        app.ui.prefs.brush_cursor = cursor;
+    }
 
     // Each band's reset puts back only the fields it shows
     let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.min_size, settings.spacing);

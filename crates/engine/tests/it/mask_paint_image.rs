@@ -122,11 +122,14 @@ fn a_mask_stroke_paints_the_image_it_began_with_when_the_resource_is_replaced_mi
 fn polygon_fill_uses_its_mask_value_while_paint_keeps_its_image() {
     let (mut session, layer) = masked_layer();
     let image = session.import_resource_bytes("black.png", plain_png(0)).unwrap();
-    execute(&mut session, "tool.material", &json!({"maskImage": image, "maskValue": 1.0})).unwrap();
+    execute(&mut session, "tool.material", &json!({"maskImage": image, "maskValue": 0.0})).unwrap();
+    execute(&mut session, "tool.polygonFill", &json!({})).unwrap();
+    execute(&mut session, "tool.material", &json!({"target": "polygonFill", "maskValue": 1.0})).unwrap();
     let uv = Vec2::new(0.27, 0.41);
 
     session.polygon_fill_uv(uv).unwrap();
 
     assert!(mask_at(&session, layer, uv.x, uv.y) > 0.95);
     assert_eq!(session.tool.mask_image.as_ref(), Some(&image));
+    assert_eq!(session.tool.mask_value, 0.0, "the brush keeps its gray as well as its image");
 }

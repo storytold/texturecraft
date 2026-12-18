@@ -213,6 +213,30 @@ still varies stamp size independently.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
 
+Polygon Fill starts with Rectangle selection, Polygon granularity, and only Base Color enabled.
+Equip it with `tool.polygonFill`, then use `tool.fill` with a 3D point (`x`, `y`), a 3D drag
+(`x0`, `y0`, `x1`, `y1`), a UV point (`uv`), or a UV box (`uv0`, `uv1`). A 3D request can supply
+`shape` (`rectangle`, `wholeLoop`, or `partialLoop`) or use the current selection. A partial loop
+needs distinct drag endpoints. UV requests always use point or box selection. The returned
+`triangles` and, for loops, `polygons` count selected geometry. `changed` reports whether any
+target texels changed.
+
+`tool.fillMode {target: "polygonFill", mode}` sets the granularity. `tool.fillSelection` accepts
+`target: "polygonFill"`, `shape`, `hitTest` (`intersection` or `containedCenter`), and
+`visibleOnly`. Supplying `shape` also selects the Polygon Fill settings. `tool.fillBlending`
+sets document fill blend and opacity. Quick Mask uses coverage and opacity.
+`tool.material {target: "polygonFill", ...}` sets fill channel switches and document-mask gray.
+`tool.swapMaskValue {target: "polygonFill"}` inverts this gray. Without `target`, it inverts the
+shared gray used by legacy `tool.click`.
+Channel colors are shared with the other tools. `tool.fillColorPick` takes `x`, `y` and optional
+`viewport` and sets the shared color or fill mask gray without painting.
+
+Unqualified `tool.click` uses point, rectangle, and UV selection with the shared `tool.brush`
+opacity and `tool.material` channels and mask gray. Configure its granularity with unscoped
+`tool.fillMode` and its rectangle hit test and visibility with unscoped `tool.fillSelection`.
+`tool.fillMode {}` resets its granularity to Triangle. Its `triangles` response counts selected
+geometry. Use one batch or control session for tool setup and the fill.
+
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets
 (at first every set shares them). Each set keeps its own enabled mesh-map checkboxes and Include in
@@ -542,6 +566,7 @@ when native memory readings are unavailable. A number sets an explicit cap in Mi
 `rotation_speed` (default 2), `zoom_speed` and `wheel_speed` (default 1,
 each from 0.1 to 10) with `zoom_inverse` and `wheel_inverse`, `zoom_axis` (`"vertical"` by default
 or `"horizontal"`, for the 3D view's zoom drag and the Zoom navigation button in both views),
+`brush_cursor` (`"outline"` by default, `"fullStamp"` or `"crosshair"` in both painting views),
 `gpu_raytracing` (false keeps bake rays on the CPU), `show_world_axes` (the 3D view's X, Y and Z
 corner, default true) and `libraries`
 (the folders the shelf scans for saved smart materials and masks). `live_preview_baking` enables

@@ -78,6 +78,15 @@ fn app_with_brush(brush: BrushSettings) -> Harness<'static, TextureCraftApp> {
     harness
 }
 
+/// The active brush settings that the section resets call their defaults
+fn app_with_brush_at_defaults() -> Harness<'static, TextureCraftApp> {
+    let mut harness = app_with_brush(BrushSettings::default());
+    let defaults = harness.state().session.tool.brush_defaults();
+    harness.state_mut().session.tool.brush = defaults;
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+}
+
 /// The band titled `title` in Properties: the rightmost, as the top bar has a Size too
 fn band<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, title: &str) -> egui_kittest::Node<'tree> {
     harness
@@ -112,10 +121,9 @@ fn click_reset(harness: &mut Harness<'_, TextureCraftApp>, title: &str) {
 
 #[test]
 fn each_reset_puts_back_only_its_own_section() {
-    let defaults = BrushSettings::default();
-
     for (title, reset_section) in SECTIONS {
         let mut harness = app_with_brush(changed_brush());
+        let defaults = harness.state().session.tool.brush_defaults();
         show_band(&mut harness, title);
         assert!(!reset_icon(&harness, title).accesskit_node().is_disabled(), "the {title} reset is enabled once its section changed");
         let history = harness.state().session.history_labels();
@@ -131,7 +139,8 @@ fn each_reset_puts_back_only_its_own_section() {
 
 #[test]
 fn at_the_defaults_the_reset_icons_are_inert() {
-    let mut harness = app_with_brush(BrushSettings::default());
+    let mut harness = app_with_brush_at_defaults();
+    let defaults = harness.state().session.tool.brush.clone();
 
     for (title, _) in SECTIONS {
         show_band(&mut harness, title);
@@ -139,6 +148,6 @@ fn at_the_defaults_the_reset_icons_are_inert() {
 
         click_reset(&mut harness, title);
 
-        assert_eq!(harness.state().session.tool.brush, BrushSettings::default(), "the {title} reset is inert");
+        assert_eq!(harness.state().session.tool.brush, defaults, "the {title} reset is inert");
     }
 }

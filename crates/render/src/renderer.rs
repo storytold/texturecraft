@@ -221,6 +221,8 @@ pub struct Shade {
     pub grain: f32,
     /// Draw the mesh edges over the shaded 3D view (depth tested).
     pub wireframe_3d: bool,
+    /// Limit the 3D wireframe to one texture set without hiding the other surfaces.
+    pub wireframe_3d_set: Option<usize>,
     /// Opacity of the 3D wireframe and the UV wireframe, 0..1.
     pub wireframe_opacity: f32,
     /// One texture set's mesh edges in a highlight color over the 3D view (the set under a shelf drag)
@@ -346,6 +348,7 @@ impl Default for Shade {
             sharpen: 0.0,
             grain: 0.0,
             wireframe_3d: false,
+            wireframe_3d_set: None,
             wireframe_opacity: 0.4,
             highlight: None,
             set_hover: None,
@@ -4276,12 +4279,13 @@ impl Renderer {
         let low_poly_shown = bake.is_none_or(|bake| bake.low_poly.shown);
         let (highlight, highlight_set) = highlight.filter(|(_, set)| low_poly_shown && uv_set.is_none_or(|only| only == *set)).unzip();
         let hover_set = frame.shade.set_hover.filter(|_| uv_set.is_none()).map(|hover| hover.set);
+        let wire_set = uv_set.or(frame.shade.wireframe_3d_set);
 
         // The wireframe and the highlight draw the mesh's own edges (displaced in the vertex shader too)
         let uv_vertices = uv_set.and(mesh.uv_vertices.as_ref());
         let passes = [
             (low_poly_shown.then_some(mesh_pipeline), uv_vertices.unwrap_or(&geometry.vb), &geometry.ib, &geometry.draws, uv_set, 1, hover_set),
-            (wire.filter(|_| low_poly_shown), uv_vertices.unwrap_or(&mesh.geo.vb), &mesh.lines, &mesh.line_draws, uv_set, 1, None),
+            (wire.filter(|_| low_poly_shown), uv_vertices.unwrap_or(&mesh.geo.vb), &mesh.lines, &mesh.line_draws, wire_set, 1, None),
             (highlight, &mesh.geo.vb, &mesh.lines, &mesh.line_draws, highlight_set, HIGHLIGHT_SHIFTS, None),
         ];
         for (pipeline, vertices, indices, ranges, only_set, instances, hover_set) in passes {
