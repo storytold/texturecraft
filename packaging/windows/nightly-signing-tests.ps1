@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PackagingRoot 'nightly.ps1') -FunctionsOnly
 $sign = Join-Path $PackagingRoot 'sign.ps1'
 $signSource = Get-Content -LiteralPath $sign -Raw
-$versionMarker = "`$trustedSigningClientVersion = '1.0.53'"
+$versionMarker = "`$trustedSigningClientVersion = '1.0.95'"
 $hashMarker = "`$trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'"
 $downloadMarker = 'Invoke-WebRequest -Uri $packageUri -OutFile $pkg'
 $verifyMarker = 'Get-FileHash -LiteralPath $pkg -Algorithm SHA256'

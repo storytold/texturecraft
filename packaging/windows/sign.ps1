@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Keep the dlib package content-addressed using the owner-verified sibling pin.
-$trustedSigningClientVersion = '1.0.53'
+$trustedSigningClientVersion = '1.0.95'
 $trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'
 
 function Write-Warn([string] $Message) {
