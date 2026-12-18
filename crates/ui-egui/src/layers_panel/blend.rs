@@ -7,7 +7,7 @@ use craft::layers::ui::blend_pair::{BlendArrangement, BlendPair};
 use craft::layers::ui::rows::LayerPropertyEdit;
 use craft::layers::ui::tree::{LayerInfo, LayerRowKey, SubRowGroup};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Common, Component, Cx, Entry, MeasureCx, NoValue, Outcome, PaintUi, Role, Sizing};
+use craft::ui::contract::{Common, Component, Cx, Entry, MeasureCx, NoValue, Outcome, PaintUi, Props as _, Role, Sizing};
 use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Rect, Response, Vec2};
 use serde_json::json;
@@ -37,7 +37,7 @@ pub(crate) struct GeometryBlendCell {
     #[common]
     common: Common,
     pair: BlendPair,
-    badge: Option<Button>,
+    badge: Option<Button<'static>>,
     badge_layer: Option<LayerKey>,
     badge_set: Option<usize>,
     badge_parts: Option<Vec<String>>,
@@ -209,10 +209,10 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
 
 /// Shows the app-owned geometry actions from the settled trailing-cell response. The popup identity
 /// follows the layer and set, so a row reorder cannot retarget an already-open menu.
-pub(crate) fn show_geometry_popup(app: &mut TextureCraftApp, ui: &mut egui::Ui, layer: LayerKey, set: usize, parts: &[String], response: &Response) {
+pub(crate) fn show_geometry_popup(app: &mut TextureCraftApp, _ui: &mut egui::Ui, layer: LayerKey, set: usize, parts: &[String], response: &Response) {
     let Some(layer_data) = app.session.doc.project.layers.get(&layer.0).cloned() else { return };
     let id = egui::Id::new(("layer_geometry_mask", layer.0, set));
-    egui::Popup::menu(response).id(id).show(ui, |ui| geometry_mask_controls(app, ui, &layer_data, parts));
+    egui::Popup::menu(response).id(id).show(|ui| geometry_mask_controls(app, ui, &layer_data, parts));
 }
 
 fn geometry_mask_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, layer: &texturecraft_engine::core::Layer, parts: &[String]) {
