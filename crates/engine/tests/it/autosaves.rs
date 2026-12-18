@@ -75,6 +75,33 @@ fn a_copy_is_newer_until_its_project_is_saved_after_it() {
 }
 
 #[test]
+fn default_listing_reads_both_roots_and_discards_the_paired_legacy_record_in_place() {
+    let current = folder("current-root");
+    let legacy = folder("legacy-root");
+    let current_copy = current.join("current-copy.tcraft");
+    let legacy_copy = legacy.join("legacy-copy.tcraft");
+    written(&current_copy, Duration::from_secs(1));
+    written(&legacy_copy, Duration::from_secs(2));
+    record_origin(&current_copy, None, None).unwrap();
+    record_origin(&legacy_copy, None, None).unwrap();
+
+    let mut session = session();
+    session.autosave_dir = Some(current.clone());
+    session.autosave_read_dirs = vec![current.clone(), legacy.clone()];
+    let result = execute(&mut session, "project.autosaves", &json!({})).unwrap();
+    let paths: Vec<_> = result["copies"].as_array().unwrap().iter().map(|copy| copy["path"].as_str().unwrap()).collect();
+    assert!(paths.contains(&current_copy.to_str().unwrap()));
+    assert!(paths.contains(&legacy_copy.to_str().unwrap()));
+
+    execute(&mut session, "project.autosave.discard", &json!({"path": legacy_copy})).unwrap();
+    assert!(!legacy.join("legacy-copy.tcraft").exists());
+    assert!(!legacy.join("legacy-copy.origin.json").exists(), "the paired record is removed beside its own copy");
+    assert!(current_copy.exists(), "discarding a legacy item leaves the current root untouched");
+    std::fs::remove_dir_all(current).unwrap();
+    std::fs::remove_dir_all(legacy).unwrap();
+}
+
+#[test]
 fn damaged_records_and_other_files_do_not_hide_a_copy() {
     let folder = folder("damaged");
     written(&folder.join("hero.tcraft"), Duration::ZERO);

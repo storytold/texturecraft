@@ -856,6 +856,7 @@ impl TextureCraftApp {
             export_templates::load_library(&mut app, cc.storage);
             app.samples_folder = user_dir(sample_project::SAMPLES_FOLDER);
             app.session.autosave_dir = Some(user_dir(autosave_name::AUTOSAVE_DIR));
+            app.session.autosave_read_dirs = user_dirs(autosave_name::AUTOSAVE_DIR);
 
             if cc.winit_window().is_some() {
                 match session_log_file::SessionLogFile::start(&crate::data_dir().join("logs")) {
@@ -872,13 +873,13 @@ impl TextureCraftApp {
                 app.ui.export.dir = data_dir().join("export").display().to_string();
             }
 
-            let skipped = app.session.load_templates(user_dir("templates"));
+            let skipped = app.session.load_templates_from(&user_dirs("templates"), user_dir("templates"));
             app.session
                 .log
                 .warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|warning| format!("Project template skipped: {warning}")));
 
             // Load presets before control commands can access the session
-            for warning in app.session.load_brush_presets(user_dir("brushes")) {
+            for warning in app.session.load_brush_presets_from(&user_dirs("brushes"), user_dir("brushes")) {
                 app.toast(warning, true);
             }
         }
@@ -2117,23 +2118,20 @@ pub fn data_dir() -> std::path::PathBuf {
 /// `<sub>` in the data folder in use (Settings › Files › Data folder).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn user_dir(sub: &str) -> std::path::PathBuf {
-    let current = data_dir().join(sub);
-    if DATA_ROOT.get().is_none()
-        && let Some(legacy) = LEGACY_DATA_FOLDER.get().map(|folder| folder.join(sub))
-        && data_child_is_empty(&current)
-        && !data_child_is_empty(&legacy)
-    {
-        return legacy;
-    }
-
-    current
+    data_dir().join(sub)
 }
 
+/// Current and pre-redirection read roots. The first root also receives new files.
 #[cfg(not(target_arch = "wasm32"))]
-fn data_child_is_empty(path: &std::path::Path) -> bool {
-    match std::fs::read_dir(path) {
-        Ok(mut entries) => entries.next().is_none(),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+pub fn user_dirs(sub: &str) -> Vec<std::path::PathBuf> {
+    let current = user_dir(sub);
+    if DATA_ROOT.get().is_some() {
+        return vec![current];
+    }
+
+    match LEGACY_DATA_FOLDER.get().map(|folder| folder.join(sub)) {
+        Some(legacy) if legacy != current => vec![current, legacy],
+        _ => vec![current],
     }
 }
 

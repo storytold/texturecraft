@@ -35,34 +35,42 @@ impl Session {
     /// bare brush (what `brush.preset.save` writes) are named after the file.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_brush_presets(&mut self, dir: std::path::PathBuf) -> Vec<String> {
+        self.load_brush_presets_from(&[dir.clone()], dir)
+    }
+
+    /// Load multiple directories in precedence order while saving new presets to `write_dir`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_brush_presets_from(&mut self, dirs: &[std::path::PathBuf], write_dir: std::path::PathBuf) -> Vec<String> {
         use std::io::Read as _;
 
         let mut warnings = Vec::new();
         let mut files = Vec::new();
-        match std::fs::read_dir(&dir) {
-            // No folder yet: no presets
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => warnings.push(format!("{}: cannot read the brush folder: {error}", dir.display())),
-            Ok(entries) => {
-                for entry in entries {
-                    match entry {
-                        Ok(entry) => {
-                            let path = entry.path();
-                            if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(BRUSH_EXT)) {
-                                continue;
-                            }
+        for (root_index, dir) in dirs.iter().enumerate() {
+            match std::fs::read_dir(dir) {
+                // No folder yet: no presets
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => warnings.push(format!("{}: cannot read the brush folder: {error}", dir.display())),
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry {
+                            Ok(entry) => {
+                                let path = entry.path();
+                                if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(BRUSH_EXT)) {
+                                    continue;
+                                }
 
-                            files.push(path);
+                                files.push((root_index, path));
+                            }
+                            Err(error) => warnings.push(format!("{}: a file could not be read: {error}", dir.display())),
                         }
-                        Err(error) => warnings.push(format!("{}: a file could not be read: {error}", dir.display())),
                     }
                 }
             }
         }
 
-        let mut library = UserBrushes { list: Vec::new(), dir: Some(dir) };
+        let mut library = UserBrushes { list: Vec::new(), dir: Some(write_dir) };
         files.sort();
-        for path in files {
+        for (_, path) in files {
             let mut bytes = Vec::new();
             let read = std::fs::File::open(&path).and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes));
             if let Err(error) = read {
@@ -448,6 +456,44 @@ mod tests {
             "built-ins are not exported"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn redirected_brush_roots_keep_current_precedence_and_legacy_file_provenance() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("current");
+        let legacy = root.path().join("legacy");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::create_dir_all(&legacy).unwrap();
+        let write = |path: &std::path::Path, name: &str, size| {
+            let mut brush = BrushSettings::default();
+            brush.size = size;
+            let preset = UserBrush { name: name.into(), brush, channels: None, file: None };
+            std::fs::write(path, serde_json::to_vec(&preset).unwrap()).unwrap();
+        };
+        write(&current.join("Shared.tcbrush"), "Shared", 12.0);
+        write(&legacy.join("Shared.tcbrush"), "Shared", 24.0);
+        write(&legacy.join("Legacy.tcbrush"), "Legacy", 36.0);
+
+        let mut session = session();
+        let warnings = session.load_brush_presets_from(&[current.clone(), legacy.clone()], current.clone());
+        assert_eq!(session.brush_presets.find("Shared").map(|index| session.brush_presets.list[index].brush.size), Some(12.0));
+        assert!(session.brush_presets.find("Legacy").is_some());
+        assert!(warnings.iter().any(|warning| warning.contains("Shared.tcbrush")));
+        assert_eq!(session.brush_presets.file_for("Legacy").as_deref(), Some(legacy.join("Legacy.tcbrush").as_path()));
+
+        run(&mut session, "brush.preset.store", json!({"name": "Legacy", "overwrite": true})).unwrap();
+        assert!(legacy.join("Legacy.tcbrush").is_file(), "overwriting keeps the legacy file's provenance");
+        assert!(!current.join("Legacy.tcbrush").exists());
+        run(&mut session, "brush.preset.store", json!({"name": "New current"})).unwrap();
+        assert_eq!(
+            session.brush_presets.file_for("New current").as_deref().and_then(std::path::Path::parent),
+            Some(current.as_path()),
+            "new brushes use the current root"
+        );
+        run(&mut session, "brush.preset.delete", json!({"name": "Legacy"})).unwrap();
+        assert!(!legacy.join("Legacy.tcbrush").exists(), "delete follows the selected legacy file provenance");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

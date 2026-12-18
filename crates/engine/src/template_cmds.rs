@@ -238,18 +238,27 @@ impl Session {
     /// and mirror later saves there. Returns a warning per file that was skipped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_templates(&mut self, dir: PathBuf) -> Vec<String> {
+        self.load_templates_from(&[dir.clone()], dir)
+    }
+
+    /// Load multiple template directories in precedence order, saving new templates to `write_dir`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_templates_from(&mut self, dirs: &[PathBuf], write_dir: PathBuf) -> Vec<String> {
         let mut warnings = Vec::new();
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|entries| entries.flatten().map(|entry| entry.path()).filter(|path| is_template_file(path)).collect())
-            .unwrap_or_default();
+        let mut files = Vec::new();
+        for (root_index, dir) in dirs.iter().enumerate() {
+            files.extend(
+                std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| (root_index, entry.path())).filter(|(_, path)| is_template_file(path)),
+            );
+        }
         files.sort();
 
         // Index built-in and accepted template names and labels once per load
         let mut reserved: std::collections::HashSet<String> =
             builtin_templates().iter().flat_map(|builtin| reserved_template_keys(&builtin.name, true)).collect();
-        let mut library = UserTemplates { list: Vec::new(), dir: Some(dir) };
+        let mut library = UserTemplates { list: Vec::new(), dir: Some(write_dir) };
         let mut template_files = std::collections::BTreeMap::new();
-        for path in files {
+        for (_, path) in files {
             let read = || -> std::result::Result<ProjectTemplate, String> {
                 // Read within Max RAM for file work, like the other files a session opens
                 let budget = texturecraft_formats::configured_ram_budget();
@@ -362,18 +371,22 @@ fn same_directory(parent: &Path, directory: &Path) -> bool {
 fn write(session: &mut Session, template: &ProjectTemplate, chosen_path: Option<&str>) -> std::result::Result<Option<String>, String> {
     let directory = session.templates.dir.as_deref();
     let template_key = template.name.to_ascii_lowercase();
+    let backing_file = session.template_files.get(&template_key).cloned();
     let path = if let Some(path) = chosen_path {
         PathBuf::from(path)
     } else if let Some(directory) = directory {
-        session
-            .template_files
-            .get(&template_key)
-            .filter(|file| file.parent() == Some(directory))
-            .cloned()
-            .unwrap_or_else(|| directory.join(format!("{}.json", texturecraft_formats::export::sanitize_library_stem(&template.name))))
+        backing_file.clone().unwrap_or_else(|| directory.join(format!("{}.json", texturecraft_formats::export::sanitize_library_stem(&template.name))))
     } else {
         return Ok(None);
     };
+
+    if chosen_path.is_none() && backing_file.is_none() {
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => return Err(format!("{} already exists and is not the backing file for this template", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("cannot check {}: {error}", path.display())),
+        }
+    }
 
     if let Some(directory) = directory
         && path.parent() == Some(directory)
@@ -419,6 +432,40 @@ pub(crate) fn template_param(s: &Session, p: &Value, cmd: &str) -> Result<Option
 mod tests {
     use super::*;
     use crate::execute;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn redirected_template_roots_keep_current_precedence_and_existing_file_provenance() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("current");
+        let legacy = root.path().join("legacy");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::create_dir_all(&legacy).unwrap();
+        let write_template = |path: &Path, name: &str, resolution| {
+            let template = ProjectTemplate { name: name.into(), resolution, ..ProjectTemplate::default() };
+            std::fs::write(path, serde_json::to_vec(&template).unwrap()).unwrap();
+        };
+        write_template(&current.join("shared.json"), "Shared", 512);
+        write_template(&legacy.join("shared.json"), "Shared", 1024);
+        write_template(&legacy.join("legacy.json"), "Legacy only", 2048);
+
+        let mut session = Session::new_project("test", texturecraft_geom::primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+        let warnings = session.load_templates_from(&[current.clone(), legacy.clone()], current.clone());
+        assert_eq!(session.template("Shared").unwrap().resolution, 512, "current items win duplicate names");
+        assert_eq!(session.template("Legacy only").unwrap().resolution, 2048);
+        assert_eq!(session.template_files["legacy only"], legacy.join("legacy.json"));
+        assert!(warnings.iter().any(|warning| warning.contains("shared.json")), "the hidden duplicate is reported");
+
+        let edited = ProjectTemplate { name: "Legacy only".into(), resolution: 4096, ..ProjectTemplate::default() };
+        write(&mut session, &edited, None).unwrap();
+        assert_eq!(serde_json::from_slice::<ProjectTemplate>(&std::fs::read(legacy.join("legacy.json")).unwrap()).unwrap().resolution, 4096);
+        assert!(!current.join("legacy.json").exists(), "edits keep the legacy file as their backing file");
+
+        let new = ProjectTemplate { name: "New current".into(), ..ProjectTemplate::default() };
+        write(&mut session, &new, None).unwrap();
+        assert_eq!(session.template_files["new current"].parent(), Some(current.as_path()), "new templates use the current root");
+        assert!(legacy.join("legacy.json").exists(), "legacy data remains in place");
+    }
 
     #[test]
     fn new_project_from_templates() {

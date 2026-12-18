@@ -110,7 +110,7 @@ impl Headless {
     /// templates and export templates come from its data folder, its library locations name saved
     /// smart materials and masks, renders use its background
     pub fn with_prefs(session: Session, fs: Filesystem, prefs: &DesktopPrefs) -> Headless {
-        let mut headless = Self::new_with_brush_dir(session, fs, prefs.data_dir_for("brushes"));
+        let mut headless = Self::new_with_brush_dirs(session, fs, &prefs.data_dirs_for("brushes"), prefs.data_dir_for("brushes"));
         headless.background = prefs.background;
 
         // Agents reach only their roots, so the user's folders stay with local use
@@ -119,13 +119,13 @@ impl Headless {
 
             let session = &mut headless.session;
             if session.templates.dir.is_none() {
-                let skipped = session.load_templates(prefs.data_dir_for("templates"));
+                let skipped = session.load_templates_from(&prefs.data_dirs_for("templates"), prefs.data_dir_for("templates"));
                 session
                     .log
                     .warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|warning| format!("Project template skipped: {warning}")));
             }
             if session.export_presets.dir.is_none() {
-                let skipped = session.load_export_presets(prefs.data_dir_for("export-presets"));
+                let skipped = session.load_export_presets_from(&prefs.data_dirs_for("export-presets"), prefs.data_dir_for("export-presets"));
                 session
                     .log
                     .warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|warning| format!("Export template skipped: {warning}")));
@@ -134,9 +134,13 @@ impl Headless {
         headless
     }
 
-    fn new_with_brush_dir(mut session: Session, fs: Filesystem, brush_dir: std::path::PathBuf) -> Headless {
+    fn new_with_brush_dir(session: Session, fs: Filesystem, brush_dir: std::path::PathBuf) -> Headless {
+        Self::new_with_brush_dirs(session, fs, std::slice::from_ref(&brush_dir), brush_dir)
+    }
+
+    fn new_with_brush_dirs(mut session: Session, fs: Filesystem, brush_dirs: &[std::path::PathBuf], brush_dir: std::path::PathBuf) -> Headless {
         if matches!(fs, Filesystem::TrustedLocal) && session.brush_presets.dir.is_none() {
-            let warnings = session.load_brush_presets(brush_dir);
+            let warnings = session.load_brush_presets_from(brush_dirs, brush_dir);
             session.log.warnings(texturecraft_engine::log::LIBRARY_SOURCE, warnings.into_iter().map(|warning| format!("Brush preset skipped: {warning}")));
         } else if !matches!(fs, Filesystem::TrustedLocal) {
             session.brush_presets.dir = None;

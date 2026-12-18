@@ -12,7 +12,7 @@ use texturecraft_engine::core::PROJECT_EXT;
 use texturecraft_engine::formats::export::sanitize_library_stem;
 
 use crate::autosave_claim::AutosaveClaim;
-use crate::{TextureCraftApp, user_dir};
+use crate::{TextureCraftApp, user_dir, user_dirs};
 
 /// Name of the data subfolder holding autosave copies
 pub(super) const AUTOSAVE_DIR: &str = "autosave";
@@ -33,7 +33,7 @@ impl TextureCraftApp {
     /// Detach a recovered project because the original can overwrite its autosave copy.
     pub(crate) fn detach_autosave_copy(&mut self) -> Option<PathBuf> {
         let path = PathBuf::from(self.session.path.as_deref()?);
-        if !self.answer_recovery(&path) && !is_copy_in(&path, &user_dir(AUTOSAVE_DIR)) {
+        if !self.answer_recovery(&path) && !is_copy_in(&path, &user_dirs(AUTOSAVE_DIR)) {
             return None;
         }
 
@@ -185,7 +185,7 @@ fn is_autosave_folder(parent: &Path, current: &Path) -> bool {
 }
 
 /// Whether the opened file is a generated autosave copy in the current or another data folder
-fn is_copy_in(path: &Path, folder: &Path) -> bool {
+fn is_copy_in(path: &Path, folders: &[PathBuf]) -> bool {
     let Some(generated_name) = canonical_copy_name(path) else {
         return false;
     };
@@ -195,7 +195,7 @@ fn is_copy_in(path: &Path, folder: &Path) -> bool {
         return false;
     };
 
-    if !is_autosave_folder(parent, folder) {
+    if !folders.iter().any(|folder| is_autosave_folder(parent, folder)) {
         return false;
     }
 

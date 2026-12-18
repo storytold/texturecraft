@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "List autosave copies",
             [],
             None,
-            "{dir?: the autosave folder (default: the app's own)} → {copies: [{path, name, modified: RFC 3339 UTC, savedProject: the project file it was made from, or null for an unsaved project or an unknown one, newer: true while the copy may hold work that file lacks, session: the app run that wrote it, or null}]}, newest first",
+            "{dir?: one autosave folder (default: current and previous default folders)} → {copies: [{path, name, modified: RFC 3339 UTC, savedProject: the project file it was made from, or null for an unsaved project or an unknown one, newer: true while the copy may hold work that file lacks, session: the app run that wrote it, or null}]}, newest first",
             always,
             list
         ),
@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Discard autosave copy",
             [],
             None,
-            "{path: a copy in the autosave folder, dir?: that folder (default: the app's own), ifVersion?: the recovery selection's version}: delete the copy and its record",
+            "{path: a copy in an autosave folder, dir?: restrict to that folder (default: current and previous default folders), ifVersion?: the recovery selection's version}: delete the copy and its adjacent record",
             always,
             discard
         ),
@@ -44,31 +44,46 @@ fn discard(_: &mut Session, _: &Value) -> Result<Value> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn list(session: &mut Session, params: &Value) -> Result<Value> {
-    let folder = folder_of(session, params, LIST_COMMAND)?;
-    let copies = native::copies(&folder).map_err(|error| bad(LIST_COMMAND, format!("cannot read {}: {error}", folder.display())))?;
+    let folders = folders_of(session, params, LIST_COMMAND)?;
+    let copies = native::copies_from(&folders).map_err(|error| bad(LIST_COMMAND, format!("cannot read autosave folders: {error}")))?;
 
     Ok(serde_json::json!({ "copies": copies }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn discard(session: &mut Session, params: &Value) -> Result<Value> {
-    let folder = folder_of(session, params, DISCARD_COMMAND)?;
+    let folders = folders_of(session, params, DISCARD_COMMAND)?;
     let path =
         params.get("path").and_then(Value::as_str).filter(|path| !path.is_empty()).ok_or_else(|| bad(DISCARD_COMMAND, "`path` is the copy to delete"))?;
     let version =
         params.get("ifVersion").map(|value| value.as_u64().ok_or_else(|| bad(DISCARD_COMMAND, "`ifVersion` is the selected copy version"))).transpose()?;
 
-    native::discard(&folder, std::path::Path::new(path), version).map_err(|error| bad(DISCARD_COMMAND, format!("cannot delete {path}: {error}")))?;
+    let copy = std::path::Path::new(path);
+    let folder = folders
+        .iter()
+        .find(|folder| {
+            copy.parent().is_some_and(|parent| std::fs::canonicalize(parent).ok().zip(std::fs::canonicalize(folder).ok()).is_some_and(|(a, b)| a == b))
+        })
+        .ok_or_else(|| bad(DISCARD_COMMAND, "the copy is not in an autosave folder"))?;
+    native::discard(folder, copy, version).map_err(|error| bad(DISCARD_COMMAND, format!("cannot delete {path}: {error}")))?;
 
     Ok(serde_json::json!({ "discarded": path }))
 }
 
-/// `dir`, or the app's autosave folder
+/// The explicit `dir`, or the app's current and legacy autosave folders.
 #[cfg(not(target_arch = "wasm32"))]
-fn folder_of(session: &Session, params: &Value, command: &str) -> Result<std::path::PathBuf> {
+fn folders_of(session: &Session, params: &Value, command: &str) -> Result<Vec<std::path::PathBuf>> {
     match params.get("dir") {
-        None | Some(Value::Null) => session.autosave_dir.clone().ok_or_else(|| bad(command, "no autosave folder here: give `dir`")),
-        Some(Value::String(folder)) if !folder.is_empty() => Ok(folder.into()),
+        None | Some(Value::Null) => {
+            let mut folders = session.autosave_read_dirs.clone();
+            if let Some(current) = session.autosave_dir.clone() {
+                if !folders.contains(&current) {
+                    folders.insert(0, current);
+                }
+            }
+            if folders.is_empty() { Err(bad(command, "no autosave folder here: give `dir`")) } else { Ok(folders) }
+        }
+        Some(Value::String(folder)) if !folder.is_empty() => Ok(vec![folder.into()]),
         Some(_) => Err(bad(command, "`dir` is a folder path")),
     }
 }
@@ -169,6 +184,19 @@ mod native {
     /// The project files of `folder`, newest first; a folder not made yet holds none
     pub fn copies(folder: &Path) -> std::io::Result<Vec<AutosaveCopy>> {
         scan_copies(folder, None, None)
+    }
+
+    /// Copies across ordered current and legacy roots, newest first.
+    pub fn copies_from(folders: &[PathBuf]) -> std::io::Result<Vec<AutosaveCopy>> {
+        let mut copies = Vec::new();
+        for folder in folders {
+            copies.extend(copies(folder)?);
+        }
+        copies.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+        if copies.len() > MAX_COPIES {
+            return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
+        }
+        Ok(copies)
     }
 
     /// Newer copies from the runs claimed for recovery, newest first
