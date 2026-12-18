@@ -532,18 +532,15 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
     };
     let old_provider = provider(before);
     let new_provider = provider(after);
-    let records = |project: &Project, provider: Option<(LayerId, bool)>, id: LayerId| {
-        // An anchor is only present at texels where this occurrence is drawn. In
-        // particular, an instance's own geometry mask can suppress an inherited
-        // mask provider even though `mask_owner` still points at its source.
-        let covers_set = project
-            .layers
-            .get(&id)
-            .is_some_and(|layer| layer.geometry_mask.as_ref().is_none_or(|names| !names.is_empty() && set.parts.iter().all(|part| names.contains(part))));
-        covers_set
-            && provider.is_some_and(|(owner, mask)| {
-                if mask { project.mask_owner(id) == owner } else { project.content_layer(id).is_some_and(|content| !content.is_group() && content.id == owner) }
-            })
+    let covered_parts = |project: &Project, id: LayerId| -> BTreeSet<String> {
+        let Some(layer) = project.layers.get(&id) else { return BTreeSet::new() };
+        set.parts.iter().filter(|part| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part))).cloned().collect()
+    };
+    let records = |project: &Project, provider: Option<(LayerId, bool)>, id: LayerId| -> BTreeSet<String> {
+        let owns_provider = provider.is_some_and(|(owner, mask)| {
+            if mask { project.mask_owner(id) == owner } else { project.content_layer(id).is_some_and(|content| !content.is_group() && content.id == owner) }
+        });
+        if owns_provider { covered_parts(project, id) } else { BTreeSet::new() }
     };
     let readers = |project: &Project, id: LayerId| {
         let mut readers = BTreeSet::new();
@@ -564,23 +561,24 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
     };
     let mut todo: Vec<_> = set.stack.iter().rev().map(|id| (*id, 0)).collect();
     let mut visited = std::collections::HashSet::new();
-    let mut old_seen = false;
+    let (mut old_available, mut new_available) = (BTreeSet::new(), BTreeSet::new());
     while let Some((id, depth)) = todo.pop() {
-        if depth > texturecraft_core::project::MAX_DEPTH || !before.layers.get(&id).is_some_and(|layer| layer.visible) || !visited.insert((id, depth, old_seen))
-        {
+        if depth > texturecraft_core::project::MAX_DEPTH || !before.layers.get(&id).is_some_and(|layer| layer.visible) || !visited.insert((id, depth)) {
             continue;
         }
 
         let Some(content) = before.content_layer(id) else { continue };
         let new_reads = readers(after, id);
-        if !new_reads.is_empty() && (old_seen || !new_reads.is_subset(&readers(before, id))) {
-            return false;
+        if !new_reads.is_empty() {
+            let reader_parts = covered_parts(after, id);
+            let was_available: BTreeSet<_> = old_available.intersection(&reader_parts).cloned().collect();
+            let remains_available: BTreeSet<_> = new_available.intersection(&reader_parts).cloned().collect();
+            if !was_available.is_subset(&remains_available) || !new_reads.is_subset(&readers(before, id)) {
+                return false;
+            }
         }
-        // Anchors remain available to later draws in this texture set.
-        if records(after, new_provider, id) {
-            return true;
-        }
-        old_seen |= records(before, old_provider, id);
+        old_available.extend(records(before, old_provider, id));
+        new_available.extend(records(after, new_provider, id));
         todo.extend(content.children().iter().rev().map(|child| (*child, depth + 1)));
     }
     true
