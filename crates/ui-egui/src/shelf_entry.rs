@@ -64,6 +64,7 @@ impl ShelfKey {
             "filter" => FILTERS.iter().find(|filter| filter.id == self.id).map(ShelfEntry::Filter),
             "alpha" => alphas::library().iter().find(|alpha| alpha.id == self.id).map(ShelfEntry::Alpha),
             "image" => Some(ShelfEntry::Image(self.id.clone())),
+            "environment" => ENVIRONMENTS.into_iter().find(|name| *name == self.id.as_str()).map(ShelfEntry::Environment),
             _ => None,
         }
     }
