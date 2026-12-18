@@ -51,24 +51,24 @@ pub(super) fn decode_entry(
     let layer_size = |id: LayerId| texture_set_of(project, id).and_then(|index| project.texture_sets.get(index)).map(|set| set.size());
 
     if name == "thumbnail.png" {
-        let (bytes, result) = read_all(&mut entry, MAX_THUMBNAIL, budget, &name);
+        let (bytes, result) = read_all(&mut entry, MAX_THUMBNAIL.min(declared_bytes), budget, &name);
         (bytes, result.map(DecodedEntry::Thumbnail))
     } else if name == STROKE_REPLAY_ENTRY {
-        let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
+        let (bytes, result) = read_all(&mut entry, declared_bytes, budget, &name);
         (bytes, Ok(DecodedEntry::StrokeReplay(result)))
     } else if let Some(resource_name) = name.strip_prefix("resources/") {
         if resource_name.is_empty() || sanitize_resource_name(resource_name) != resource_name {
             return bad(format!("bad resource name {name}"));
         }
 
-        let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
+        let (bytes, result) = read_all(&mut entry, declared_bytes, budget, &name);
         (bytes, result.map(|data| DecodedEntry::Resource(resource_name.to_string(), data)))
     } else if let Some((directory, file)) = name.split_once('/').filter(|(directory, _)| matches!(*directory, "highpoly" | "cage")) {
         if file.is_empty() || sanitize_resource_name(file) != file {
             return bad(format!("bad mesh name {name}"));
         }
 
-        let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
+        let (bytes, result) = read_all(&mut entry, declared_bytes, budget, &name);
         (bytes, result.map(|data| DecodedEntry::BakeMesh { cage: directory == "cage", name: file.to_string(), bytes: data }))
     } else if let Some(rest) = name.strip_prefix("bake_paint/").and_then(|name| name.strip_suffix(".bin")) {
         let Some((texture_set, target)) = rest.split_once('_') else { return bad(format!("bad entry {name}")) };
@@ -87,7 +87,7 @@ pub(super) fn decode_entry(
         let (bytes, result) = read_baked(&mut entry, declared_bytes, 1, budget, &name);
         (bytes, result.map(|(width, height, values)| DecodedEntry::BakePaint((texture_set, target), BakePaintData { width, height, values })))
     } else if let Some(ext) = name.strip_prefix("mesh.").filter(|e| !e.contains('/')) {
-        let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
+        let (bytes, result) = read_all(&mut entry, declared_bytes, budget, &name);
         (bytes, result.map(|data| DecodedEntry::Mesh(ext.to_string(), data)))
     } else if name == UV_LAYOUT_ENTRY {
         if version < REBUILT_MESH_UVS_VERSION || !project.mesh_rebuild_uvs {

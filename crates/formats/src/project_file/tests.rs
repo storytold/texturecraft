@@ -1060,6 +1060,23 @@ fn actual_decompression_is_bounded_even_when_the_declared_size_is_small() {
 }
 
 #[test]
+fn decoded_resource_stops_at_its_declared_size_plus_one_probe() {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    writer.start_file("resources/oversized.bin", SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)).unwrap();
+    writer.write_all(&vec![0; 1 << 20]).unwrap();
+    let mut bytes = writer.finish().unwrap().into_inner();
+    let directory = ZipArchive::new(Cursor::new(&bytes)).unwrap().central_directory_start() as usize;
+    bytes.get_mut(directory + 24..directory + 28).unwrap().copy_from_slice(&1u32.to_le_bytes());
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let project = sample().pf.project;
+
+    let (charged_bytes, result) = decode_entry(archive.by_index(0), &project, FORMAT_VERSION, &LoadBudget::new(1024));
+
+    assert_eq!(charged_bytes, 2, "only the declared byte and overrun probe may be read");
+    assert!(matches!(result, Err(FormatError::TooLarge(_))));
+}
+
+#[test]
 fn baked_dimensions_must_match_the_entry_before_reserving_payload_bytes() {
     let mut reader = Cursor::new(header(1024, 1024, 3, 0));
     let mut budget = LoadBudget::new(16 << 20);

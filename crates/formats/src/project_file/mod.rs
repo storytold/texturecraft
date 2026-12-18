@@ -536,7 +536,9 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
 ) -> Result<ProjectFile> {
     check_archive(&mut zip, budget.remaining())?;
 
-    let json = read_all(&mut zip.by_name("project.json").map_err(zip_err)?, u64::MAX, &budget, "project.json");
+    let mut project_entry = zip.by_name("project.json").map_err(zip_err)?;
+    let project_entry_bytes = project_entry.size();
+    let json = read_all(&mut project_entry, project_entry_bytes, &budget, "project.json");
     let json = charge(&mut budget, json)?;
     let version = craft::tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
     if version > FORMAT_VERSION {
@@ -568,7 +570,16 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
 
     let mut start = 0;
     while start < zip.len() {
-        let end = load_threads::window_end(&zip, start, workers, pending_bytes);
+        let available_bytes = pending_bytes.min(budget.remaining());
+        let metadata = zip.metadata();
+        let end = load_threads::window_end(&zip, start, workers, available_bytes, |index| {
+            metadata
+                .entry(index)
+                .ok()
+                .and_then(|entry| entry.name().ok())
+                .and_then(|name| pixel_table_bytes(&project_file.project, &name).ok().flatten())
+                .unwrap_or(u64::MAX)
+        });
         // Reserve every pixel table in the window before workers allocate any of them.
         // The remaining budget is then shared with the existing parallel payload decoder.
         for index in start..end {
