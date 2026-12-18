@@ -91,14 +91,14 @@ fn alt_solo_on_an_instance_only_channel_restores_the_owner_fill_effect() {
     execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
     execute(&mut s, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
 
-    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "value": 0.37, "solo": true})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "value": 0.37, "solo": true, "toggleSolo": true})).unwrap();
     assert!(matches!(&s.doc.project.layer(source).unwrap().kind, LayerKind::Fill(_)), "owner remains a fill layer");
     let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
     assert_eq!(fill.sources.keys().copied().collect::<Vec<_>>(), [Channel::AmbientOcclusion]);
     assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])));
 
     let depth = s.history_labels().len();
-    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "solo": true})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "solo": true, "toggleSolo": true})).unwrap();
     let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
     assert!(owner_channels.iter().all(|channel| fill.sources.contains_key(channel)), "all owner channels are enabled");
     assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])), "the selected source is preserved");
