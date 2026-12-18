@@ -552,12 +552,15 @@ fn a_decal_refuses_when_its_drop_point_reaches_a_different_texture_set() {
     let image = s.import_resource_bytes("logo.png", png(8, 8, |_, _| [255, 0, 0, 255])).unwrap();
     let set_named = |name: &str| s.doc.project.texture_sets.iter().position(|set| set.name == name).unwrap();
     let (base, ball) = (set_named("Base"), set_named("Ball"));
-    let point = (200..400)
-        .map(|y| Vec2::new(200.0, y as f32))
-        .find(|&point| s.texture_set_at(point, s.viewport) == Some(ball))
-        .expect("the visible ball covers part of the base");
+    // Keep every ball hit on the center line: only its lower overlap with the pedestal exposes Base when hidden.
+    let ball_points = (200..400).map(|y| Vec2::new(200.0, y as f32)).filter(|&point| s.texture_set_at(point, s.viewport) == Some(ball)).collect::<Vec<_>>();
+    assert!(!ball_points.is_empty(), "the visible ball covers the vertical sample line");
     execute(&mut s, "textureSet.select", &json!({"ts": base})).unwrap();
     execute(&mut s, "textureSet.visible", &json!({"ts": ball, "visible": false})).unwrap();
+    let point = ball_points
+        .into_iter()
+        .find(|&point| s.texture_set_at(point, s.viewport) == Some(base))
+        .expect("a visible ball point lies over the base and exposes it when hidden");
     assert_eq!(s.texture_set_at(point, s.viewport), Some(base), "hiding the ball changes the pick beneath the saved point");
     let history = s.history_labels().len();
     let layer_count = s.doc.project.layers.len();
