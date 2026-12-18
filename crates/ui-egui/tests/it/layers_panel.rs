@@ -2,7 +2,7 @@
 //! document, and the row and thumbnail menus act on the layer they were opened on.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable, by};
+use egui_kittest::kittest::{NodeT as _, Queryable, by};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, EffectKind, LayerId, LayerKind, Source};
 use texturecraft_engine::{StackTarget, execute};
