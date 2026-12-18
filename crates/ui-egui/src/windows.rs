@@ -317,7 +317,9 @@ fn export_mesh(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     use craft::ui::display::Text;
     use craft::ui::style::TypeRole;
 
-    if !app.ui.windows.export_mesh {
+    let project_id = app.session.project_id;
+    if app.ui.windows.export_mesh != Some(project_id) {
+        app.ui.windows.export_mesh = None;
         return;
     }
 
@@ -327,7 +329,8 @@ fn export_mesh(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         ("obj", "Wavefront OBJ (.obj)", tr("Geometry and UVs only")),
     ];
     let mut picked = None;
-    Dialog::new(tr("Export Mesh").to_owned()).opened(Bind::bound(&mut app.ui.windows.export_mesh)).show(ui, |ui, _| {
+    let mut open = true;
+    Dialog::new(tr("Export Mesh").to_owned()).opened(Bind::bound(&mut open)).show(ui, |ui, _| {
         Text::new(tr("Download as").to_owned()).role(TypeRole::Caption).show(ui);
         for (extension, label, hint) in formats {
             if Button::new(label.to_owned()).sizing(Sizing::FillWidth).tooltip(TooltipSpec::new(hint.to_owned())).show(ui).clicked() {
@@ -337,8 +340,12 @@ fn export_mesh(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     });
 
     if let Some(extension) = picked {
-        crate::web_files::export_mesh(app, extension);
-        app.ui.windows.export_mesh = false;
+        if app.session.project_id == project_id {
+            crate::web_files::export_mesh(app, extension);
+        }
+        app.ui.windows.export_mesh = None;
+    } else if !open {
+        app.ui.windows.export_mesh = None;
     }
 }
 
@@ -555,10 +562,20 @@ pub fn file_action(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) -> 
                 .filter(tr("USD text, textures alongside"), &["usda"])
                 .filter(tr("USD binary, textures alongside"), &["usdc"])
                 .file_name(name);
-            app.ask_file(request, Bound::Project, |app, paths| {
+            let triangulate = !app.ui.mesh_preserve_polygons || !app.session.mesh_has_polygons();
+            let displaced = app.ui.mesh_export_displaced;
+            let recompute_normals = app.ui.mesh_recompute_normals;
+            app.ask_file(request, Bound::Project, move |app, paths| {
                 if let Some(path) = paths.first()
-                    && let Some(result) =
-                        app.run("file.exportMesh", json!({"path": path.display().to_string(), "recomputeNormals": app.ui.mesh_recompute_normals}))
+                    && let Some(result) = app.run(
+                        "file.exportMesh",
+                        json!({
+                            "path": path.display().to_string(),
+                            "triangulate": triangulate,
+                            "displaced": displaced,
+                            "recomputeNormals": recompute_normals
+                        }),
+                    )
                 {
                     let saved_path = result["path"].as_str().unwrap_or_default();
                     app.toast(trf("Exported mesh to {path}", &[("path", &saved_path)]), false);
@@ -706,7 +723,7 @@ pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) ->
         "file.importResources" | "resource.import" => crate::web_files::import_images(app),
         "material.load" => crate::web_files::import_material(app),
         "file.save" | "file.saveAs" | "file.saveCopy" => crate::web_files::save_project(app),
-        "file.exportMesh" => app.ui.windows.export_mesh = true,
+        "file.exportMesh" => app.ui.windows.export_mesh = Some(app.session.project_id),
         _ => return false,
     }
     true

@@ -24,8 +24,10 @@ use crate::{AutomationError, BridgeClient, Headless, bad};
 mod export_map_params;
 #[cfg(test)]
 mod live_tests;
+mod mesh_export_with_replacement_params;
 
 pub use export_map_params::ExportMapParams;
+use mesh_export_with_replacement_params::MeshExportWithReplacementParams;
 
 /// Where tools run.
 pub enum Backend {
@@ -157,10 +159,15 @@ pub struct ReimportParams {
 pub struct MeshExportParams {
     /// Output file relative to the write root; the format's extension is appended if missing.
     pub path: String,
-    /// obj (MTL and textures written next to it), glb (textures embedded), usda, usdc (textures
-    /// written next to it) or usdz (textures packaged); default: from the extension, else obj.
+    /// obj, glb, usda, usdc or usdz. Defaults to the path extension, then obj.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Set false to preserve polygons where UVs and the format allow it. GLB uses triangles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triangulate: Option<bool>,
+    /// Export the tessellated height-displaced surface, when displacement is enabled in the 3D view (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displaced: Option<bool>,
     /// Replace stored normals with smooth area-weighted normals on the exported copy (default false).
     #[serde(default, rename = "recomputeNormals", skip_serializing_if = "Option::is_none")]
     pub recompute_normals: Option<bool>,
@@ -403,8 +410,19 @@ impl TexturecraftMcp {
                 "mesh.reimport" if p.get("path").is_none() => {
                     b.call("command.run", json!({"id": "file.reimportMesh", "params": {"preserveStrokes": p.get("preserveStrokes")}})).await
                 }
-                "project.save" | "project.open" | "mesh.import" | "mesh.reimport" | "mesh.export" | "bake.mesh.add" | "resource.import" | "material.save"
-                | "material.load" | "textures.export" | "command.batch" | "render" => {
+                "project.save"
+                | "project.open"
+                | "mesh.import"
+                | "mesh.reimport"
+                | "mesh.export"
+                | "mesh.exportNoOverwrite"
+                | "bake.mesh.add"
+                | "resource.import"
+                | "material.save"
+                | "material.load"
+                | "textures.export"
+                | "command.batch"
+                | "render" => {
                     Err(bad(format!("`{method}` with paths works in headless mode only: the running app reads and writes its own files (use ui_menu_invoke)")))
                 }
                 _ => b.call(method, p).await,
@@ -560,10 +578,20 @@ impl TexturecraftMcp {
         to_result(self.call("mesh.reimport", params(&p)).await)
     }
 
-    #[tool(description = "Export the mesh with its textures (obj, glb, usda, usdc or usdz; path relative to the write root). \
-        Returns {path, textures?}.")]
-    async fn mesh_export(&self, Parameters(p): Parameters<MeshExportParams>) -> Result<CallToolResult, McpError> {
+    #[tool(description = "Export the mesh (obj, glb, usda, usdc or usdz; path relative to the write root). \
+        May replace output files. Use mesh_export_no_overwrite if existing files must be preserved. \
+        Returns {path, textures?, warnings?}; textures lists any companion files.")]
+    async fn mesh_export(&self, Parameters(p): Parameters<MeshExportWithReplacementParams>) -> Result<CallToolResult, McpError> {
+        if p.overwrite == Some(false) {
+            return to_result(Err(bad("use mesh_export_no_overwrite to refuse replacing any output file")));
+        }
         to_result(self.call("mesh.export", params(&p)).await)
+    }
+
+    #[tool(description = "Export the mesh under the write root, refusing to replace the destination or any companion file. \
+        If a later file fails, the error lists any outputs already published. Returns {path, textures?, warnings?} on success.")]
+    async fn mesh_export_no_overwrite(&self, Parameters(p): Parameters<MeshExportParams>) -> Result<CallToolResult, McpError> {
+        to_result(self.call("mesh.exportNoOverwrite", params(&p)).await)
     }
 
     #[tool(description = "Add a high-definition mesh for baking (path relative to the read root), or with `cage: true` set the \

@@ -1,7 +1,7 @@
 //! File > Export Mesh asks for the mesh export options first; Export then leads to the file choice
 
 use craft::behavior::IconId;
-use craft::ui::choice::{Checkbox, Radio, RadioGroup};
+use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::Icon;
@@ -14,72 +14,88 @@ use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
 use crate::project_form::NOT_AVAILABLE;
 
-/// Value of the "Without displacement/tessellation" choice, the only one TextureCraft offers.
-const WITHOUT_DISPLACEMENT: u8 = 1;
-/// Value of the "With displacement/tessellation" choice.
-const WITH_DISPLACEMENT: u8 = 2;
 /// Index of the Export button in the dialog's `buttons` array, which `DialogOutput::picked` reports.
 const EXPORT: usize = 0;
 
 /// The prompt, while File > Export Mesh waits on it
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
-    if app.ui.windows.mesh_export_options != Some(app.session.project_id) {
+    let project_id = app.session.project_id;
+    if app.ui.windows.mesh_export_options != Some(project_id) {
         app.ui.windows.mesh_export_options = None;
+        app.ui.windows.mesh_export_draft = None;
         return;
     }
 
+    let has_polygons = app.session.mesh_has_polygons();
+    let can_displace = app.session.mesh_has_displacement();
+    let draft = app.ui.windows.mesh_export_draft.filter(|draft| draft.project_id == project_id).unwrap_or(crate::state::MeshExportOptionsDraft {
+        project_id,
+        displaced: app.ui.mesh_export_displaced,
+        preserve_polygons: app.ui.mesh_preserve_polygons,
+        recompute_normals: app.ui.mesh_recompute_normals,
+    });
+    let mut displaced = can_displace && draft.displaced;
+    let mut triangulate = !has_polygons || !draft.preserve_polygons;
+    let mut recompute_normals = draft.recompute_normals;
     let mut open = true;
     let output = Dialog::new(tr("Mesh Export Options"))
+        .id_salt(("mesh_export_options", project_id))
         .opened(Bind::bound(&mut open))
         .buttons([FooterButton::new(tr("Export"), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
         .show(ui, |ui, _| {
-            // TextureCraft exports the mesh as it is: triangulated, without displacement
-            RadioGroup::new(tr("Mesh export mode"), Bind::given(WITHOUT_DISPLACEMENT)).show(ui, |ui, _| {
-                Radio::new(WITHOUT_DISPLACEMENT).label(tr("Without displacement/tessellation")).show(ui);
+            ui.label(tr("Mesh export mode"));
+            ui.radio_value(&mut displaced, false, tr("Without displacement/tessellation"));
+            ui.add_enabled_ui(can_displace, |ui| {
+                ui.radio_value(&mut displaced, true, tr("With displacement/tessellation"));
+            });
+            ui.add_enabled_ui(!displaced, |ui| {
                 option(
                     ui,
                     tr("Apply triangulation"),
                     |ui| {
-                        Checkbox::new(Bind::given(true))
-                            .enabled(false)
-                            .tooltip(TooltipSpec::new(tr("Apply triangulation")).disabled_text(tr(NOT_AVAILABLE)))
-                            .show(ui);
+                        Checkbox::new(Bind::bound(&mut triangulate)).show(ui);
                     },
                     &[
                         tr("Splits every face with more than three corners into triangles; triangles stay as they are."),
-                        tr("TextureCraft keeps meshes as triangles, so the exported mesh is always triangulated."),
+                        tr("GLB always uses triangles; OBJ and USD preserve source polygons when the format and corner attributes allow it."),
                     ],
                 );
-                option(
-                    ui,
-                    tr("Recompute vertex normals"),
-                    |ui| {
-                        Checkbox::new(Bind::bound(&mut app.ui.mesh_recompute_normals)).show(ui);
-                    },
-                    &[
-                        tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
-                        tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
-                    ],
-                );
-                Radio::new(WITH_DISPLACEMENT)
-                    .label(tr("With displacement/tessellation"))
-                    .enabled(false)
-                    .tooltip(TooltipSpec::new(tr("With displacement/tessellation")).disabled_text(tr(NOT_AVAILABLE)))
-                    .show(ui);
             });
+            option(
+                ui,
+                tr("Recompute vertex normals"),
+                |ui| {
+                    Checkbox::new(Bind::bound(&mut recompute_normals))
+                        .enabled(!displaced)
+                        .tooltip(TooltipSpec::new(tr("Recompute vertex normals")).disabled_text(tr(NOT_AVAILABLE)))
+                        .show(ui);
+                },
+                &[
+                    tr("Replaces the mesh's vertex normals with newly computed ones in the exported file."),
+                    tr("On: smooth area-weighted normals from the exported geometry. Off: the project's stored normals. The project itself is not changed."),
+                ],
+            );
         });
 
-    if output.closed.is_some() || !open {
-        app.ui.windows.mesh_export_options = None;
-    }
+    let updated = crate::state::MeshExportOptionsDraft { project_id, displaced, preserve_polygons: !triangulate && has_polygons, recompute_normals };
     if output.picked == Some(EXPORT) {
+        app.ui.mesh_export_displaced = updated.displaced;
+        app.ui.mesh_preserve_polygons = updated.preserve_polygons;
+        app.ui.mesh_recompute_normals = updated.recompute_normals;
+        app.ui.windows.mesh_export_options = None;
+        app.ui.windows.mesh_export_draft = None;
         let ctx = ui.ctx().clone();
         crate::windows::file_action(app, &ctx, "file.exportMesh");
+    } else if output.closed.is_some() || !open {
+        app.ui.windows.mesh_export_options = None;
+        app.ui.windows.mesh_export_draft = None;
+    } else {
+        app.ui.windows.mesh_export_draft = Some(updated);
     }
 }
 
-/// An option row under the "Without displacement" choice, named `name`: the check box `check` shows, its name after
-/// it, the row a child of the radio, and an info icon at the line's end whose tooltip holds the paragraphs `info`,
+/// An option row named `name`: the check box `check` shows, its name after
+/// it, and an info icon at the line's end whose tooltip holds the paragraphs `info`,
 /// separated by a blank line. The icon is named for its option, so each one is told apart.
 fn option(ui: &mut Ui, name: &str, mut check: impl FnMut(&mut Ui), info: &[&str]) {
     let about = trf("About {option}", &[("option", &name)]);

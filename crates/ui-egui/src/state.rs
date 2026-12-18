@@ -104,12 +104,15 @@ pub struct Windows {
     pub export: bool,
     #[serde(default)]
     pub settings: bool,
-    /// Browser File › Export Mesh: the download format choice.
-    #[serde(default)]
-    pub export_mesh: bool,
+    /// Project that opened the browser's mesh download format choice.
+    #[serde(skip)]
+    pub export_mesh: Option<u64>,
     /// File › Export Mesh: the Mesh Export Options prompt before the file choice
     #[serde(skip)]
     pub mesh_export_options: Option<u64>,
+    /// File › Export Mesh: unsaved choices, scoped to the project that opened the prompt.
+    #[serde(skip)]
+    pub mesh_export_draft: Option<MeshExportOptionsDraft>,
     /// Edit > Settings: the page and the settings edited so far, applied by OK.
     #[serde(skip)]
     pub settings_draft: Option<crate::settings_window::SettingsDraft>,
@@ -131,6 +134,14 @@ pub struct Windows {
     /// The generator effect whose preview is open enlarged in its own window
     #[serde(skip)]
     pub(crate) generator_preview: Option<GeneratorPreview>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshExportOptionsDraft {
+    pub project_id: u64,
+    pub displaced: bool,
+    pub preserve_polygons: bool,
+    pub recompute_normals: bool,
 }
 
 /// The enlarged preview of a generator effect: which effect, and the point its window opens beside.
@@ -732,6 +743,12 @@ pub struct UiState {
     #[serde(default)]
     pub(crate) selected_baked_map: Option<BakedMap>,
     pub windows: Windows,
+    /// Mesh Export Options: keep source polygons in formats that can write them.
+    #[serde(default)]
+    pub mesh_preserve_polygons: bool,
+    /// Mesh Export Options: export the displaced surface currently shown in the 3D view.
+    #[serde(default)]
+    pub mesh_export_displaced: bool,
     /// Mesh Export Options: compute smooth normals on the exported copy, not the project.
     /// Off by default so an export keeps the project's authored normals unless the user opts in.
     #[serde(default)]
@@ -983,6 +1000,8 @@ impl UiState {
         // A failed import stays queued for the next New Project form
         self.new_project_maps = keep.new_project_maps;
         self.export = keep.export;
+        self.mesh_preserve_polygons = keep.mesh_preserve_polygons;
+        self.mesh_export_displaced = keep.mesh_export_displaced;
         self.mesh_recompute_normals = keep.mesh_recompute_normals;
         self.recent = keep.recent;
         self.last_template = keep.last_template;
@@ -1027,6 +1046,8 @@ impl Default for UiState {
             bake_layout_version: BAKE_LAYOUT_VERSION,
             selected_baked_map: None,
             windows: Windows::default(),
+            mesh_preserve_polygons: false,
+            mesh_export_displaced: false,
             mesh_recompute_normals: false,
             uv_view: SavedUvView::default(),
             legacy_uv_zoom: None,
@@ -1136,6 +1157,20 @@ mod tests {
         saved.as_object_mut().unwrap().remove("mesh_recompute_normals");
         let loaded: UiState = serde_json::from_value(saved).unwrap();
         assert!(!loaded.mesh_recompute_normals, "older states keep the project's stored normals unless the user opts in");
+    }
+
+    #[test]
+    fn mesh_export_draft_survives_frames_but_not_project_state_serialization() {
+        let draft = MeshExportOptionsDraft { project_id: 17, displaced: true, preserve_polygons: true, recompute_normals: true };
+        let mut ui = UiState::default();
+        ui.windows.mesh_export_options = Some(draft.project_id);
+        ui.windows.mesh_export_draft = Some(draft);
+
+        let next_frame = ui.clone();
+        assert_eq!(next_frame.windows.mesh_export_draft, Some(draft));
+        let saved = serde_json::to_value(&ui).unwrap();
+        let reopened: UiState = serde_json::from_value(saved).unwrap();
+        assert_eq!(reopened.windows.mesh_export_draft, None, "an unaccepted dialog draft is not a saved project option");
     }
 
     #[test]

@@ -110,7 +110,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export Mesh...",
             ["File"],
             None,
-            "{path: .obj, .glb, .usda, .usdc or .usdz file, format?: obj|glb|usda|usdc|usdz (default: from the extension, else obj), recomputeNormals?: bool (default false: smooth area-weighted normals replace the stored normals on the exported copy only); obj writes its .mtl and textures, usda/usdc their textures, next to the file} → {path, textures?}",
+            "{path, format?: obj|glb|usda|usdc|usdz (default: from the extension, else obj), triangulate?: bool (default true; false keeps polygons where UVs and the format allow it), displaced?: bool (default false; exports the 3D view's tessellated displacement with matching normals), recomputeNormals?: bool (default false; writes smooth normals on the exported copy), overwrite?: bool (consent to replace any destination or companion)} → {path, textures?, warnings?}",
             always,
             export_mesh
         ),
@@ -170,11 +170,18 @@ impl Session {
 
     /// [`Session::mesh_obj_bytes`], optionally replacing normals on the exported copy only.
     pub fn mesh_obj_bytes_with_normals(&self, recompute_normals: bool) -> Result<Vec<u8>> {
-        let mut mesh = self.source_mesh();
+        let mut mesh = Cow::Borrowed(self.source.as_ref());
         if recompute_normals {
-            mesh.compute_smooth_normals();
+            mesh.to_mut().compute_smooth_normals();
         }
         texturecraft_formats::obj_bytes(&mesh, &self.doc.project.name).map_err(fe)
+    }
+
+    /// OBJ geometry with the chosen topology and normals, without a material library.
+    pub fn mesh_obj_bytes_with_options(&mut self, options: MeshExportOptions) -> Result<Vec<u8>> {
+        let name = self.doc.project.name.clone();
+        let mesh = self.mesh_geometry_for_export(options, true)?;
+        texturecraft_formats::mesh_export::obj_bytes_with_topology(&mesh, &name, options.keeps_polygons()).map_err(fe)
     }
 
     /// [`Session::mesh_obj_bytes`] with an MTL material library and each material's maps (like
@@ -185,20 +192,20 @@ impl Session {
 
     /// [`Session::mesh_obj_with_mtl`], optionally replacing normals on the exported copy only.
     pub fn mesh_obj_with_mtl_and_normals(&mut self, stem: &str, recompute_normals: bool) -> Result<(Vec<u8>, texturecraft_formats::NamedFiles)> {
+        self.mesh_obj_with_mtl_and_options(stem, MeshExportOptions { recompute_normals, ..MeshExportOptions::default() })
+    }
+
+    fn mesh_obj_with_mtl_and_options(&mut self, stem: &str, options: MeshExportOptions) -> Result<(Vec<u8>, texturecraft_formats::NamedFiles)> {
         // OBJ keeps UDIM UVs, while each MTL map can hold only one image
         // Export tiled textures separately with `$udim` names
-        let mut mesh = self.source_mesh();
-        if recompute_normals {
-            mesh.compute_smooth_normals();
-        }
-
+        let name = self.doc.project.name.clone();
+        let files = self.material_files(texturecraft_formats::usd_export_options(), false, self.source.materials.len().max(1))?;
+        let mut mesh = self.mesh_geometry_for_export(options, true)?;
         // A mesh without materials has one implicit material and texture set
         if mesh.materials.is_empty() {
-            mesh.materials.push("default".into());
+            mesh.to_mut().materials.push("default".into());
         }
-
-        let files = self.material_files(texturecraft_formats::usd_export_options(), false, mesh.materials.len())?;
-        texturecraft_formats::obj_with_mtl(&mesh, &self.doc.project.name, stem, &files).map_err(fe)
+        texturecraft_formats::mesh_export::obj_with_mtl_and_topology(&mesh, &name, stem, &files, options.keeps_polygons()).map_err(fe)
     }
 
     /// The working mesh as binary glTF with each material's textures (from its texture set's
@@ -210,14 +217,19 @@ impl Session {
 
     /// [`Session::mesh_glb_bytes`], optionally replacing normals on the exported copy only.
     pub fn mesh_glb_bytes_with_normals(&mut self, recompute_normals: bool) -> Result<Vec<u8>> {
-        let files = self.material_files(texturecraft_formats::glb_export_options(), true, self.mesh.materials.len())?;
-        let textures: Vec<_> = files.into_iter().map(texturecraft_formats::GlbTextures::from_files).collect();
-        let mut mesh = Cow::Borrowed(self.mesh.as_ref());
-        if recompute_normals {
-            mesh.to_mut().compute_smooth_normals();
-        }
+        self.mesh_glb_bytes_with_options(MeshExportOptions { recompute_normals, ..MeshExportOptions::default() })
+    }
 
-        texturecraft_formats::glb_bytes(&mesh, &self.doc.project.name, &textures).map_err(fe)
+    /// Binary glTF geometry and textures with the chosen displacement and normals.
+    pub fn mesh_glb_bytes_with_options(&mut self, options: MeshExportOptions) -> Result<Vec<u8>> {
+        let name = self.doc.project.name.clone();
+        let files = self.material_files(texturecraft_formats::glb_export_options(), true, self.mesh.materials.len().max(1))?;
+        let textures: Vec<_> = files.into_iter().map(texturecraft_formats::GlbTextures::from_files).collect();
+        let mut mesh = self.mesh_geometry_for_export(options, false)?;
+        if mesh.materials.is_empty() {
+            mesh.to_mut().materials.push("default".into());
+        }
+        texturecraft_formats::glb_bytes(&mesh, &name, &textures).map_err(fe)
     }
 
     /// The working mesh as USD with a UsdPreviewSurface per material (textures like
@@ -228,13 +240,102 @@ impl Session {
 
     /// [`Session::mesh_usd`], optionally replacing normals on the exported copy only.
     pub fn mesh_usd_with_normals(&mut self, format: texturecraft_formats::UsdFormat, recompute_normals: bool) -> Result<texturecraft_formats::UsdExport> {
-        let files = self.material_files(texturecraft_formats::usd_export_options(), true, self.mesh.materials.len())?;
-        let mut mesh = Cow::Borrowed(self.mesh.as_ref());
-        if recompute_normals {
+        self.mesh_usd_with_options(format, MeshExportOptions { recompute_normals, ..MeshExportOptions::default() })
+    }
+
+    /// USD geometry and textured materials with the chosen topology and normals.
+    pub fn mesh_usd_with_options(&mut self, format: texturecraft_formats::UsdFormat, options: MeshExportOptions) -> Result<texturecraft_formats::UsdExport> {
+        let source_uvs = if options.keeps_polygons() && !Arc::ptr_eq(&self.mesh, &self.source) {
+            // Tiling can duplicate vertices across materials, but it preserves triangle corner
+            // order. Map the authored UVs to the vertices of the exported atlas mesh.
+            let mismatch = || EngineError::Other("the original and atlas UVs do not match the exported mesh".into());
+            if self.mesh.indices.len() != self.source.indices.len()
+                || !self.mesh.indices.len().is_multiple_of(3)
+                || self.mesh.uvs.len() != self.mesh.positions.len()
+                || self.source.uvs.len() != self.source.positions.len()
+            {
+                return Err(mismatch());
+            }
+
+            let mut uvs = vec![None; self.mesh.uvs.len()];
+            for (&mapped, &source) in self.mesh.indices.iter().zip(&self.source.indices) {
+                let (mapped, source) = (mapped as usize, source as usize);
+                let (uv, &source_uv) = uvs.get_mut(mapped).zip(self.source.uvs.get(source)).ok_or_else(mismatch)?;
+                if !source_uv.is_finite() || self.mesh.positions[mapped] != self.source.positions[source] || uv.is_some_and(|previous| previous != source_uv) {
+                    return Err(mismatch());
+                }
+                *uv = Some(source_uv);
+            }
+            Some(uvs.into_iter().zip(&self.mesh.uvs).map(|(uv, &atlas)| uv.unwrap_or(atlas)).collect::<Vec<_>>())
+        } else {
+            None
+        };
+        let name = self.doc.project.name.clone();
+        let files = self.material_files(texturecraft_formats::usd_export_options(), true, self.mesh.materials.len().max(1))?;
+        let mut mesh = self.mesh_geometry_for_export(options, false)?;
+        if mesh.materials.is_empty() {
+            mesh.to_mut().materials.push("default".into());
+        }
+        texturecraft_formats::mesh_export::usd_bytes_with_topology(&mesh, &name, &files, format, options.keeps_polygons(), source_uvs.as_deref()).map_err(fe)
+    }
+
+    /// True when the source mesh contains polygon sides split into triangles for rendering.
+    pub fn mesh_has_polygons(&self) -> bool {
+        self.source.diagonals.iter().any(|mark| *mark != 0)
+    }
+
+    /// Whether the 3D view currently has height data enabled for displacement.
+    pub fn mesh_has_displacement(&self) -> bool {
+        use texturecraft_core::Channel;
+
+        self.doc.project.display.displacement
+            && self.doc.project.texture_sets.iter().any(|set| set.atlas_height_strength() != 0.0 && set.has_channel(Channel::Height))
+    }
+
+    fn mesh_geometry_for_export(&mut self, options: MeshExportOptions, source_uvs: bool) -> Result<Cow<'_, Mesh>> {
+        let mut mesh = if options.displaced {
+            Cow::Owned(self.displaced_mesh_for_export(source_uvs)?)
+        } else {
+            Cow::Borrowed(if source_uvs { self.source.as_ref() } else { self.mesh.as_ref() })
+        };
+        if options.displaced || options.recompute_normals {
             mesh.to_mut().compute_smooth_normals();
         }
+        Ok(mesh)
+    }
 
-        texturecraft_formats::usd_bytes(&mesh, &self.doc.project.name, &files, format).map_err(fe)
+    fn displaced_mesh_for_export(&mut self, source_uvs: bool) -> Result<Mesh> {
+        use texturecraft_compose::displacement::{self, HeightSet};
+        use texturecraft_core::Channel;
+
+        if !self.mesh_has_displacement() {
+            return Err(EngineError::Other("Enable displacement in the 3D view and set nonzero strength for a texture set with a height channel.".into()));
+        }
+
+        if self.solo.is_none() {
+            self.update();
+        }
+
+        // Match the material map export's document stack and texture set selection
+        let heights = (0..self.mesh.materials.len().max(1)).filter_map(|material| {
+            let ts = self.texture_set_of_material(material)?;
+            let set = self.doc.project.texture_sets.get(ts)?;
+            if !set.has_channel(Channel::Height) {
+                return None;
+            }
+
+            let cache = self.caches.get(ts)?;
+            let composite = self.document_composite(ts, &cache.covered_tiles)?;
+            Some(HeightSet { material, composite, height_strength: set.atlas_height_strength() })
+        });
+        let mut mesh = displacement::viewport_displaced(&self.mesh, heights).ok_or_else(|| EngineError::Other("Could not build the displaced mesh.".into()))?;
+        if source_uvs && !Arc::ptr_eq(&self.mesh, &self.source) {
+            let uvs = displacement::subdivided_uvs(&self.source)
+                .filter(|uvs| uvs.len() == mesh.vertex_count())
+                .ok_or_else(|| EngineError::Other("The subdivided source UVs do not match the displaced mesh.".into()))?;
+            mesh.uvs = uvs;
+        }
+        Ok(mesh)
     }
 
     /// The texture sets of the first `materials` materials rendered with `opts` (as a tile atlas
@@ -1462,12 +1563,17 @@ fn write_materialx(
 #[cfg(not(target_arch = "wasm32"))]
 fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
     let path = native::path_param(params, "path", "file.exportMesh")?;
-    let recompute_normals = match params.get("recomputeNormals") {
-        None | Some(Value::Null) => false,
-        Some(value) => value.as_bool().ok_or_else(|| bad("file.exportMesh", "`recomputeNormals` must be true or false"))?,
+    let flag = |key: &str, default| match params.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value.as_bool().ok_or_else(|| bad("file.exportMesh", format!("`{key}` must be true or false"))),
     };
-
-    let output = session.mesh_export_with_normals(path, strp(params, "format"), recompute_normals)?;
+    let options = MeshExportOptions {
+        recompute_normals: flag("recomputeNormals", false)?,
+        preserve_polygons: !flag("triangulate", true)?,
+        displaced: flag("displaced", false)?,
+    };
+    let output = session.mesh_export_with_options(path, strp(params, "format"), options)?;
+    let overwrite = flag("overwrite", output.overwrite_by_default())?;
     let directory = std::path::Path::new(&output.path).parent().unwrap_or(std::path::Path::new(""));
     let texture_paths: Vec<std::path::PathBuf> = output.textures.iter().map(|(name, _)| directory.join(name)).collect();
     let main_path = std::path::PathBuf::from(&output.path);
@@ -1476,35 +1582,67 @@ fn export_mesh(session: &mut Session, params: &Value) -> Result<Value> {
         .zip(&output.textures)
         .map(|(file, (_, bytes))| (file.as_path(), bytes.as_slice()))
         .chain(std::iter::once((main_path.as_path(), output.bytes.as_slice())));
-    texturecraft_formats::write_batch_atomic(entries).map_err(|e| bad("file.exportMesh", format!("cannot write {}: {e}", output.path)))?;
+    texturecraft_formats::write_export_batch(entries, overwrite).map_err(|e| bad("file.exportMesh", format!("cannot write {}: {e}", output.path)))?;
 
     let textures = texture_paths.into_iter().map(|file| file.display().to_string()).collect();
     session.log.info("Exporter", format!("Exported mesh to {}", output.path));
+    for warning in &output.warnings {
+        session.log.warn("Exporter", warning);
+    }
 
     Ok(output.reply(textures))
 }
 
-/// The mesh formats `file.exportMesh` writes.
+/// The mesh formats `file.exportMesh` writes with the official pinned mesh SDK.
 pub const MESH_EXPORT_FORMATS: [&str; 5] = ["obj", "glb", "usda", "usdc", "usdz"];
+const UNAVAILABLE_MESH_EXPORT_FORMATS: [&str; 4] = ["gltf", "fbx", "dae", "ply"];
 
-/// A mesh export: the mesh file's path (with its extension) and bytes, and (obj, usda, usdc) the
-/// files it references (textures, an OBJ's MTL), by file name, to write next to it.
+/// Export modifies only its own copy of the mesh.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MeshExportOptions {
+    pub recompute_normals: bool,
+    /// Keep source polygons in OBJ and USD wherever the corner attributes agree.
+    pub preserve_polygons: bool,
+    /// Export the tessellated height-displaced surface of the 3D view with new normals.
+    pub displaced: bool,
+}
+
+impl MeshExportOptions {
+    fn keeps_polygons(self) -> bool {
+        self.preserve_polygons && !self.displaced
+    }
+}
+
+/// A mesh document and the files it references, by name, to write next to it.
 pub struct MeshExport {
     pub path: String,
     pub bytes: Vec<u8>,
     pub textures: Vec<(String, Vec<u8>)>,
+    pub warnings: Vec<String>,
 }
 
 impl MeshExport {
     /// The `file.exportMesh` reply, given where the textures were written.
     pub fn reply(&self, textures: Vec<String>) -> Value {
-        if textures.is_empty() { json!({ "path": self.path }) } else { json!({ "path": self.path, "textures": textures }) }
+        let mut result = json!({ "path": self.path });
+        if !textures.is_empty() {
+            result["textures"] = json!(textures);
+        }
+        if !self.warnings.is_empty() {
+            result["warnings"] = json!(self.warnings);
+        }
+        result
+    }
+
+    /// Current mesh formats keep their existing replacement behavior.
+    pub fn overwrite_by_default(&self) -> bool {
+        true
     }
 }
 
 impl Session {
-    /// The working mesh as a file for `path`, in `format` (obj, glb, usda, usdc, usdz; default:
-    /// from the extension, else OBJ). The extension is appended when it doesn't match.
+    /// The working mesh as a file for `path`, in `format` (defaults to the extension, then OBJ).
+    /// The extension is appended when it doesn't match.
     pub fn mesh_export(&mut self, path: &str, format: Option<&str>) -> Result<MeshExport> {
         self.mesh_export_with_normals(path, format, false)
     }
@@ -1512,24 +1650,34 @@ impl Session {
     /// [`Session::mesh_export`], optionally computing smooth area-weighted normals on the
     /// exported copy. The project's source and render meshes are never changed.
     pub fn mesh_export_with_normals(&mut self, path: &str, format: Option<&str>, recompute_normals: bool) -> Result<MeshExport> {
+        self.mesh_export_with_options(path, format, MeshExportOptions { recompute_normals, ..MeshExportOptions::default() })
+    }
+
+    /// [`Session::mesh_export`] with optional polygon preservation in OBJ and USD.
+    pub fn mesh_export_with_options(&mut self, path: &str, format: Option<&str>, options: MeshExportOptions) -> Result<MeshExport> {
         let ext = match format {
             Some(f) if MESH_EXPORT_FORMATS.contains(&f) => f.to_string(),
             Some(other) => return Err(bad("file.exportMesh", format!("unknown mesh format `{other}` ({})", MESH_EXPORT_FORMATS.join(", ")))),
             None if MESH_EXPORT_FORMATS.contains(&ext_of(path).as_str()) => ext_of(path),
+            None if UNAVAILABLE_MESH_EXPORT_FORMATS.contains(&ext_of(path).as_str()) => {
+                let extension = ext_of(path);
+                return Err(bad("file.exportMesh", format!("mesh format `{extension}` is not currently available for export")));
+            }
             None => "obj".into(),
         };
         let path = if ext_of(path) == ext { path.to_string() } else { format!("{path}.{ext}") };
 
+        let stem = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("mesh");
         let (bytes, textures) = match (ext.as_str(), texturecraft_formats::UsdFormat::from_ext(&ext)) {
-            ("glb", _) => (self.mesh_glb_bytes_with_normals(recompute_normals)?, Vec::new()),
+            ("glb", _) => (self.mesh_glb_bytes_with_options(options)?, Vec::new()),
             (_, Some(format)) => {
-                let usd = self.mesh_usd_with_normals(format, recompute_normals)?;
+                let usd = self.mesh_usd_with_options(format, options)?;
                 (usd.bytes, usd.textures)
             }
-            _ => self.mesh_obj_with_mtl_and_normals(std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("mesh"), recompute_normals)?,
+            ("obj", _) => self.mesh_obj_with_mtl_and_options(stem, options)?,
+            _ => return Err(bad("file.exportMesh", format!("mesh format `{ext}` is not currently available for export"))),
         };
-
-        Ok(MeshExport { path, bytes, textures })
+        Ok(MeshExport { path, bytes, textures, warnings: Vec::new() })
     }
 }
 
@@ -1731,7 +1879,7 @@ f 1/1 2/2 3/3
         let reopened = Session::from_mesh_bytes("ball.glb", &bytes, 128, "ball").unwrap();
         assert_eq!(reopened.mesh.triangle_count(), s.mesh.triangle_count());
         assert_eq!(reopened.mesh.materials, s.mesh.materials);
-        assert!(crate::execute(&mut s, "file.exportMesh", &json!({ "path": base, "format": "fbx" })).is_err());
+        assert!(crate::execute(&mut s, "file.exportMesh", &json!({ "path": base, "format": "stl" })).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1823,6 +1971,225 @@ f 1/1 2/2 3/3
         assert!(stored.normals.iter().all(|normal| normal.dot(Vec3::Y) > 0.999), "null keeps the project's stored normals");
     }
 
+    fn assert_same_corner_uvs(source: &Mesh, exported: &Mesh) {
+        let source = texturecraft_formats::mesh_import::corner_uvs(source);
+        let exported = texturecraft_formats::mesh_import::corner_uvs(exported);
+        assert_eq!(source.len(), exported.len());
+        for (expected, actual) in source.into_iter().zip(exported) {
+            assert!(expected.abs_diff_eq(actual, 1e-6), "{expected:?} != {actual:?}");
+        }
+    }
+
+    #[test]
+    fn mesh_export_round_trips_original_uvs_quads_and_ngons() {
+        // Synthetic mesh: the middle triangle uses the quad's diagonal as a real edge shared
+        // with the pentagon. An edge-pair-only reconstruction would join it to the pentagon.
+        let obj = b"v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nv 1 3 0\nv 3 2 0\nv 3 0 0\nv 1 -1 0\n\
+                    vt .125 .25\nvt .625 .25\nvt .625 .625\nvt .125 .625\nvt .375 .875\nvt .875 .625\nvt .875 .25\nvt .375 .125\n\
+                    f 1/1 2/2 3/3 4/4\nf 1/1 5/5 3/3\nf 1/1 3/3 6/6 7/7 8/8\n";
+        let session = Session::from_mesh_bytes("fans.obj", obj, 128, "Fans").unwrap();
+        let source = session.source_mesh();
+        let mut session = Session::from_project_bytes(&session.to_project_bytes().unwrap()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (ext, triangulate) in [("obj", false), ("usda", false), ("usdc", false), ("usdz", false), ("glb", false), ("obj", true)] {
+            let name = format!("mesh.{ext}");
+            let path = dir.path().join(&name);
+            let params = if triangulate { json!({"path": path}) } else { json!({"path": path, "triangulate": false}) };
+            crate::execute(&mut session, "file.exportMesh", &params).unwrap();
+            let mesh = texturecraft_formats::import_mesh_bytes(&name, &std::fs::read(path).unwrap()).unwrap().mesh;
+            assert_eq!(mesh.triangle_count(), source.triangle_count(), "{ext}");
+            if ext == "glb" || triangulate {
+                assert!(mesh.diagonals.is_empty(), "{ext} must use triangles");
+            } else {
+                assert_eq!(mesh.diagonals, vec![0b100, 0b001, 0, 0b100, 0b101, 0b001], "{ext}");
+                assert_eq!(
+                    source.indices.iter().map(|&i| source.positions[i as usize]).collect::<Vec<_>>(),
+                    mesh.indices.iter().map(|&i| mesh.positions[i as usize]).collect::<Vec<_>>(),
+                    "{ext}"
+                );
+                assert_same_corner_uvs(&source, &mesh);
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_export_after_automatic_unwrap_splits_only_at_the_uv_seam() {
+        // Synthetic pentagon with two coplanar fan triangles and one folded up 90 degrees,
+        // next to a flat quad. The unwrapper cuts only the folded diagonal of the pentagon.
+        let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 1 1\n\
+                    v 3 0 0\nv 4 0 0\nv 4 1 0\nv 3 1 0\nf 1 2 3 4 5\nf 6 7 8 9\n";
+        let session = Session::from_mesh_bytes("seam.obj", obj, 128, "Seam").unwrap();
+        let uvs = texturecraft_formats::mesh_import::corner_uvs(&session.source);
+        assert_eq!(uvs[0], uvs[3], "the coplanar triangles share the fan anchor");
+        assert_ne!(uvs[3], uvs[6], "the folded triangle's UV lies in a different chart");
+        let mut session = Session::from_project_bytes(&session.to_project_bytes().unwrap()).unwrap();
+
+        for name in ["seam.obj", "seam.usda"] {
+            let exported = session.mesh_export_with_options(name, None, MeshExportOptions { preserve_polygons: true, ..MeshExportOptions::default() }).unwrap();
+            let mesh = texturecraft_formats::import_mesh_bytes(name, &exported.bytes).unwrap().mesh;
+            assert_eq!(mesh.diagonals, vec![0b100, 0b001, 0, 0b100, 0b001], "{name}");
+            assert_same_corner_uvs(&session.source, &mesh);
+        }
+    }
+
+    #[test]
+    fn polygon_usd_keeps_authored_udim_uvs_and_samples_textures_in_atlas_space() {
+        // Synthetic quads use separate tiles of one material.
+        let obj = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 3 0 0\nv 3 1 0\nv 2 1 0\n\
+                    vt .25 .25\nvt .75 .25\nvt .75 .75\nvt .25 .75\nvt 1.25 .25\nvt 1.75 .25\nvt 1.75 .75\nvt 1.25 .75\n\
+                    f 1/1 2/2 3/3 4/4\nf 5/5 6/6 7/7 8/8\n";
+        let mut session = Session::from_mesh_bytes("tiles.obj", obj, 128, "Tiles").unwrap();
+        assert!(!Arc::ptr_eq(&session.mesh, &session.source), "the fixture must have atlas UVs");
+        let exported =
+            session.mesh_export_with_options("tiles.usda", None, MeshExportOptions { preserve_polygons: true, ..MeshExportOptions::default() }).unwrap();
+        assert!(!exported.textures.is_empty());
+        let read = |bytes: &[u8]| texturecraft_formats::import_mesh_bytes("tiles.usda", bytes).unwrap().mesh;
+        let mesh = read(&exported.bytes);
+        assert_eq!(mesh.diagonals, vec![0b100, 0b001, 0b100, 0b001]);
+        assert_same_corner_uvs(&session.source, &mesh);
+
+        let text = String::from_utf8(exported.bytes).unwrap();
+        assert!(text.contains("inputs:varname = \"texturecraftAtlasSt\"") && text.contains("/st.outputs:result"), "{text}");
+        let atlas_as_primary = text.replace("primvars:st =", "primvars:authoredSt =").replace("primvars:texturecraftAtlasSt =", "primvars:st =");
+        assert_same_corner_uvs(&session.mesh, &read(atlas_as_primary.as_bytes()));
+
+        let options = MeshExportOptions { preserve_polygons: true, ..MeshExportOptions::default() };
+        let atlas = Arc::make_mut(&mut session.mesh);
+        atlas.indices[1] = atlas.indices[0];
+        let error = session.mesh_usd_with_options(texturecraft_formats::UsdFormat::Usda, options).unwrap_err();
+        assert!(error.to_string().contains("the original and atlas UVs"));
+        Arc::make_mut(&mut session.mesh).indices.pop();
+        let error = session.mesh_usd_with_options(texturecraft_formats::UsdFormat::Usda, options).unwrap_err();
+        assert!(error.to_string().contains("the original and atlas UVs"));
+    }
+
+    #[test]
+    fn displaced_mesh_export_matches_the_view_geometry_and_writes_matching_normals() {
+        use texturecraft_compose::displacement::{self, HeightSet};
+
+        let mut session = Session::new_project("Ramp", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+        crate::execute(&mut session, "layer.add.fill", &json!({"height": 0.4})).unwrap();
+        crate::execute(&mut session, "layer.fill.set", &json!({"channel": "height", "procedural": "gradient", "scale": 1.0})).unwrap();
+        crate::execute(&mut session, "textureSet.settings", &json!({"heightStrength": 2.0})).unwrap();
+        let source = session.source_mesh();
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("ramp.obj");
+        let parameters = json!({"path": destination, "displaced": true, "triangulate": false});
+        let error = crate::execute(&mut session, "file.exportMesh", &parameters).unwrap_err();
+        assert!(error.to_string().contains("Enable displacement") && !destination.exists());
+
+        crate::execute(&mut session, "display.set", &json!({"displacement": true})).unwrap();
+        crate::execute(&mut session, "file.exportMesh", &parameters).unwrap();
+        assert_eq!(session.source_mesh(), source);
+        let set = &session.doc.project.texture_sets[0];
+        let view = displacement::viewport_displaced(
+            &session.mesh,
+            [HeightSet { material: set.material, composite: &session.caches[0].composite, height_strength: set.atlas_height_strength() }],
+        )
+        .unwrap();
+
+        let exported = texturecraft_formats::import_mesh_bytes("ramp.obj", &std::fs::read(destination).unwrap()).unwrap().mesh;
+        assert!(exported.triangle_count() > source.triangle_count() && exported.diagonals.is_empty());
+        assert_eq!(exported.triangle_count(), view.triangle_count());
+        for (&actual, &expected) in exported.indices.iter().zip(&view.indices) {
+            assert!(exported.positions[actual as usize].abs_diff_eq(view.positions[expected as usize], 1e-6));
+        }
+        assert_same_corner_uvs(&view, &exported);
+        assert!(exported.normals.iter().any(|n| n.dot(source.normals[0]) < 0.999), "the ramp needs new normals");
+        for face in exported.indices.as_chunks::<3>().0 {
+            let [a, b, c] = face.map(|i| exported.positions[i as usize]);
+            let face_normal = (b - a).cross(c - a).normalize();
+            assert!(face.iter().all(|&i| face_normal.dot(exported.normals[i as usize]) > 0.95));
+        }
+    }
+
+    #[test]
+    fn displaced_mesh_export_uses_each_materials_height_strength() {
+        use texturecraft_compose::displacement::{self, HeightSet};
+
+        let obj = br"v -2 0 0
+v -1 0 0
+v -1 1 0
+v 1 0 0
+v 2 0 0
+v 2 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+usemtl Weak
+f 1/1 2/2 3/3
+usemtl Strong
+f 4/1 5/2 6/3
+";
+        let mut session = Session::from_mesh_bytes("two-heights.obj", obj, 128, "Two heights").unwrap();
+        assert_eq!(session.mesh.materials.len(), 2);
+        for (ts, strength) in [(0, 1.0), (1, 3.0)] {
+            crate::execute(&mut session, "textureSet.select", &json!({"ts": ts})).unwrap();
+            crate::execute(&mut session, "layer.add.fill", &json!({"height": 0.5})).unwrap();
+            crate::execute(&mut session, "textureSet.settings", &json!({"ts": ts, "heightStrength": strength})).unwrap();
+        }
+        crate::execute(&mut session, "textureSet.settings", &json!({"ts": 0, "heightStrength": 0.0})).unwrap();
+        crate::execute(&mut session, "display.set", &json!({"displacement": true})).unwrap();
+        crate::execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
+        assert!(session.mesh_has_displacement(), "another material's height set enables the displaced export");
+        crate::execute(&mut session, "textureSet.settings", &json!({"ts": 0, "heightStrength": 1.0})).unwrap();
+        session.update();
+        let source = session.mesh.clone();
+        let heights = (0..session.mesh.materials.len()).filter_map(|material| {
+            let ts = session.texture_set_of_material(material)?;
+            let set = session.doc.project.texture_sets.get(ts)?;
+            Some(HeightSet { material, composite: &session.caches.get(ts)?.composite, height_strength: set.atlas_height_strength() })
+        });
+        let expected = displacement::viewport_displaced(&source, heights).unwrap();
+        let exported =
+            session.mesh_export_with_options("two-heights.obj", None, MeshExportOptions { displaced: true, ..MeshExportOptions::default() }).unwrap();
+        let actual = texturecraft_formats::import_mesh_bytes("two-heights.obj", &exported.bytes).unwrap().mesh;
+        assert_eq!(actual.triangle_count(), expected.triangle_count());
+        for (&actual_index, &expected_index) in actual.indices.iter().zip(&expected.indices) {
+            assert!(actual.positions[actual_index as usize].abs_diff_eq(expected.positions[expected_index as usize], 1e-6));
+        }
+    }
+
+    #[test]
+    fn displaced_mesh_exports_the_whole_stack_while_the_view_keeps_showing_solo() {
+        use texturecraft_core::{Channel, LayerId};
+
+        let mut session = Session::new_project("Height stack", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+        crate::execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "height": 0.25})).unwrap();
+        let hidden = crate::execute(&mut session, "layer.add.fill", &json!({"color": [0.0, 1.0, 0.0], "height": -0.5})).unwrap()["layer"].as_u64().unwrap();
+        crate::execute(&mut session, "mask.add.black", &json!({"layer": hidden})).unwrap();
+        crate::execute(&mut session, "textureSet.settings", &json!({"heightStrength": 2.0})).unwrap();
+        crate::execute(&mut session, "display.set", &json!({"displacement": true})).unwrap();
+        let options = MeshExportOptions { displaced: true, ..MeshExportOptions::default() };
+
+        let normal = session.mesh_export_with_options("stack.obj", None, options).unwrap();
+        assert!(!normal.textures.is_empty());
+        let sample = session.caches[0].composite.value(Channel::Height, 64, 64)[0];
+        let solo = Some(crate::Solo { layer: LayerId(hidden), ignore_mask: true });
+        session.set_solo(solo);
+        session.update();
+        let solo_sample = session.caches[0].composite.value(Channel::Height, 64, 64)[0];
+        assert!(sample - solo_sample > 0.1, "the isolated layer lifts the viewport by a different height");
+        let revision = session.caches[0].revision;
+
+        let exported = session.mesh_export_with_options("stack.obj", None, options).unwrap();
+        assert_eq!(exported.bytes, normal.bytes, "the mesh follows the full layer stack");
+        assert_eq!(exported.textures, normal.textures, "the maps follow the same stack as the mesh");
+        assert_eq!(session.solo, solo);
+        assert_eq!(session.caches[0].revision, revision);
+        assert_eq!(session.caches[0].composite.value(Channel::Height, 64, 64)[0], solo_sample);
+    }
+
+    #[test]
+    fn mesh_export_rejects_formats_without_pinned_writers() {
+        let mut session = Session::new_project("Unsupported export", primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+        assert_eq!(MESH_EXPORT_FORMATS, ["obj", "glb", "usda", "usdc", "usdz"]);
+
+        for extension in ["gltf", "fbx", "dae", "ply"] {
+            assert!(session.mesh_export(&format!("mesh.{extension}"), None).is_err(), "{extension} path is rejected");
+            assert!(session.mesh_export("mesh", Some(extension)).is_err(), "{extension} selection is rejected");
+        }
+    }
     #[test]
     fn rejected_glb_export_preserves_existing_files_and_publishes_nothing() {
         let mut s = Session::new_project("t", primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
@@ -1873,6 +2240,25 @@ f 1/1 2/2 3/3
         let mtl = String::from_utf8(files[0].1.clone()).unwrap();
         assert!(mtl.contains("newmtl default\nKd 1 1 1\nmap_Kd cube_default_BaseColor.png"), "{mtl}");
         assert!(files.iter().any(|f| f.0 == "cube_default_BaseColor.png"));
+    }
+
+    #[test]
+    fn glb_and_usd_export_the_implicit_material_and_its_maps() {
+        let mut mesh = primitives::cube(1.0);
+        mesh.materials.clear();
+        mesh.submeshes.clear();
+        let mut session = Session::new_project("Implicit", mesh, "builtin:cube", None, 128).unwrap();
+        crate::execute(&mut session, "layer.add.fill", &json!({"color": [0.8, 0.1, 0.2]})).unwrap();
+
+        let glb = session.mesh_glb_bytes().unwrap();
+        let glb_mesh = texturecraft_formats::import_mesh_bytes("implicit.glb", &glb).unwrap().mesh;
+        assert_eq!(glb_mesh.materials.len(), 1);
+        assert_eq!(glb_mesh.materials[0], "default");
+        assert!(glb.windows(9).any(|window| window == b"image/png"), "the default material's maps are embedded");
+        let usd = session.mesh_usd(texturecraft_formats::UsdFormat::Usda).unwrap();
+        let text = String::from_utf8(usd.bytes).unwrap();
+        assert!(text.contains("default"), "the implicit material is declared in USD");
+        assert!(!usd.textures.is_empty(), "the implicit material's texture set is exported");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use texturecraft_engine::core::PROJECT_EXT;
+use texturecraft_engine::file_cmds::MeshExportOptions;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, commands, file_cmds, inspect};
 use texturecraft_render::ViewKind;
@@ -332,20 +333,50 @@ impl Headless {
         Ok(self.session.reimport_mesh(file, preserve_strokes)?)
     }
 
-    /// Export the working mesh to `path` (obj, glb, usda, usdc or usdz, from `format` or the
-    /// extension); obj writes its .mtl and textures, usda and usdc their textures, next to it.
+    /// Export the working mesh to `path` with its companion files, from `format` or the extension.
     pub fn export_mesh(&mut self, path: &str, format: Option<&str>, recompute_normals: bool) -> Result<Value, AutomationError> {
+        self.export_mesh_with_options(path, format, MeshExportOptions { recompute_normals, ..MeshExportOptions::default() }, None)
+    }
+
+    pub(crate) fn export_mesh_with_options(
+        &mut self,
+        path: &str,
+        format: Option<&str>,
+        options: MeshExportOptions,
+        overwrite: Option<bool>,
+    ) -> Result<Value, AutomationError> {
         self.require_project()?;
-        let out = self.session.mesh_export_with_normals(path, format, recompute_normals)?;
-        let dir = Path::new(&out.path).parent().and_then(|d| d.to_str()).filter(|d| !d.is_empty()).unwrap_or(".");
-        self.create_dir_all(dir)?;
-        let mut textures = Vec::new();
-        for (name, bytes) in &out.textures {
-            let file = join(dir, name);
-            self.write(&file, bytes)?;
-            textures.push(file);
+        let out = self.session.mesh_export_with_options(path, format, options)?;
+        let overwrite = overwrite.unwrap_or_else(|| out.overwrite_by_default());
+        let main = Path::new(&out.path);
+        let dir = main.parent().and_then(|d| d.to_str()).filter(|d| !d.is_empty()).unwrap_or(".");
+        let leaf = main.file_name().ok_or_else(|| bad("the mesh export path must name a file"))?;
+        let textures: Vec<_> = out.textures.iter().map(|(name, _)| join(dir, name)).collect();
+        match &self.fs {
+            Filesystem::Denied => return Err(bad("file access is not granted: start the server with --write-root <dir>")),
+            Filesystem::TrustedLocal => {
+                self.create_dir_all(dir)?;
+                let entries = textures
+                    .iter()
+                    .zip(&out.textures)
+                    .map(|(path, (_, bytes))| (Path::new(path), bytes.as_slice()))
+                    .chain(std::iter::once((main, out.bytes.as_slice())));
+                texturecraft_formats::write_export_batch(entries, overwrite)
+            }
+            Filesystem::Workspace(workspace) => {
+                for path in textures.iter().chain(std::iter::once(&out.path)) {
+                    workspace.check_export_target(path)?;
+                }
+                let root = workspace.open_export_dir(dir)?;
+                let entries = out
+                    .textures
+                    .iter()
+                    .map(|(name, bytes)| (Path::new(name), bytes.as_slice()))
+                    .chain(std::iter::once((Path::new(leaf), out.bytes.as_slice())));
+                texturecraft_formats::write_export_batch_in_dir(&root, entries, overwrite)
+            }
         }
-        self.write(&out.path, &out.bytes)?;
+        .map_err(|error| AutomationError::Io(format!("cannot export {}: {error}", out.path)))?;
         Ok(out.reply(textures))
     }
 

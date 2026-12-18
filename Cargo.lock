@@ -7238,6 +7238,7 @@ dependencies = [
 name = "texturecraft-compose"
 version = "0.7.4"
 dependencies = [
+ "bytemuck",
  "half",
  "rayon",
  "sysinfo 0.40.1",
@@ -7303,6 +7304,7 @@ dependencies = [
  "image",
  "png 0.18.1",
  "rayon",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sysinfo 0.40.1",

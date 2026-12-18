@@ -321,9 +321,10 @@ async fn agent_completes_texturing_tasks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-const TOOLS: [&str; 23] = [
+const TOOLS: [&str; 24] = [
     "mesh_reimport",
     "mesh_export",
+    "mesh_export_no_overwrite",
     "bake_mesh_add",
     "resource_import",
     "material_save",
@@ -369,6 +370,7 @@ async fn paths_outside_the_workspace_are_rejected() {
         tool_err(&c, "material_save", json!({"path": path})).await;
         tool_err(&c, "project_save", json!({"path": path})).await;
         tool_err(&c, "mesh_export", json!({"path": path})).await;
+        tool_err(&c, "mesh_export_no_overwrite", json!({"path": path})).await;
         tool_err(&c, "mesh_reimport", json!({"path": path})).await;
         tool_err(&c, "bake_mesh_add", json!({"path": path})).await;
     }
@@ -517,12 +519,30 @@ async fn mesh_files_export_bake_and_reimport_in_the_workspace() {
     let base = tmp("mesh-files");
     let (c, server) = connect(workspace(&base)).await;
     run(&c, "layer.add.fill", json!({"color": [0.8, 0.2, 0.1], "roughness": 0.4})).await;
-    let usda = tool(&c, "mesh_export", json!({"path": "out/cube", "format": "usda"})).await;
+    let usda = tool(&c, "mesh_export", json!({"path": "out/cube", "format": "usda", "triangulate": false})).await;
     assert_eq!(usda["path"], "out/cube.usda", "{usda}");
     let textures = usda["textures"].as_array().unwrap();
     assert!(!textures.is_empty() && textures.iter().all(|t| base.join(t.as_str().unwrap()).is_file()), "{usda}");
+    let usd = std::fs::read_to_string(base.join("out/cube.usda")).unwrap();
+    let counts = usd.lines().find_map(|line| line.split_once("faceVertexCounts = ").map(|(_, counts)| counts)).unwrap();
+    assert!(counts.split(|c: char| !c.is_ascii_digit()).any(|count| count == "4"), "{counts}");
     assert_eq!(tool(&c, "mesh_export", json!({"path": "out/cube.glb"})).await["path"], "out/cube.glb");
     assert!(base.join("out/cube.usda").is_file() && base.join("out/cube.glb").is_file());
+    // The pinned SDK writes OBJ, GLB and USD; glTF export stays unavailable until its writer is restored.
+    let unavailable = tool_err(&c, "mesh_export", json!({"path": "out/separate.gltf"})).await;
+    assert!(unavailable.contains("not currently available for export"), "{unavailable}");
+    assert!(!base.join("out/separate.gltf").exists());
+
+    let separate = tool(&c, "mesh_export", json!({"path": "out/separate.usda"})).await;
+    let companions = separate["textures"].as_array().unwrap();
+    assert!(companions.iter().any(|file| file.as_str().unwrap().ends_with(".png")));
+    assert!(companions.iter().all(|file| base.join(file.as_str().unwrap()).is_file()));
+    let main = base.join("out/separate.usda");
+    let before = std::fs::read(&main).unwrap();
+    assert!(!tool_err(&c, "mesh_export_no_overwrite", json!({"path": "out/separate.usda"})).await.is_empty());
+    assert_eq!(std::fs::read(main).unwrap(), before, "an existing output set is not replaced without consent");
+    let replaced = tool(&c, "mesh_export", json!({"path": "out/separate.usda", "overwrite": true})).await;
+    assert_eq!(replaced["textures"].as_array().unwrap(), companions);
 
     // The loose usda arrives packaged with its textures
     let high = tool(&c, "bake_mesh_add", json!({"path": "out/cube.usda"})).await;
@@ -536,6 +556,30 @@ async fn mesh_files_export_bake_and_reimport_in_the_workspace() {
     tool(&c, "mesh_reimport", json!({"path": "out/cube.glb", "preserveStrokes": true})).await;
     assert_eq!(inspect(&c).await["mesh"]["source"], "mesh.glb");
     tool(&c, "mesh_reimport", json!({})).await;
+    shutdown(c, server).await;
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn protected_mesh_export_preserves_an_existing_output_and_legacy_export_can_replace_it() {
+    let base = tmp("protected-mesh");
+    let (c, server) = connect(workspace(&base)).await;
+    let file = "out/mesh.obj";
+    let path = base.join(file);
+    let written = tool(&c, "mesh_export_no_overwrite", json!({"path": file})).await;
+    assert_eq!(written["path"], file);
+    assert!(!written["textures"].as_array().unwrap().is_empty());
+    let exported = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"existing mesh").unwrap();
+
+    let refused = tool_err(&c, "mesh_export_no_overwrite", json!({"path": file})).await;
+    assert!(refused.contains("cannot export"), "{refused}");
+    let legacy_refusal = tool_err(&c, "mesh_export", json!({"path": file, "overwrite": false})).await;
+    assert!(legacy_refusal.contains("mesh_export_no_overwrite"), "{legacy_refusal}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing mesh");
+
+    assert_eq!(tool(&c, "mesh_export", json!({"path": file})).await["path"], file);
+    assert_eq!(std::fs::read(&path).unwrap(), exported);
     shutdown(c, server).await;
     std::fs::remove_dir_all(&base).unwrap();
 }

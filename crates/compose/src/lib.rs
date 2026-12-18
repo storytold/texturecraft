@@ -14,6 +14,7 @@ pub mod cache_budget;
 mod channel_store;
 mod curvature_size_level;
 pub mod curvature_sizes;
+pub mod displacement;
 pub mod display;
 mod distance_envelope;
 mod dripping_rust;

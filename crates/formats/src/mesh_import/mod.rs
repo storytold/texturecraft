@@ -21,8 +21,8 @@ mod stl;
 pub(crate) mod tests;
 pub(crate) mod usd;
 
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 
 use texturecraft_geom::glam::{Mat4, Vec2, Vec3, Vec4};
 use texturecraft_geom::unwrap::{all_triangles_degenerate, auto_unwrap};
@@ -149,8 +149,8 @@ pub(crate) struct RawMesh {
     pub cameras: Vec<RawCamera>,
     /// Materials whose base color is not plain white (glTF).
     pub base_colors: Vec<RawBaseColor>,
-    /// Vertex pairs (smaller first) that [`RawMesh::polygon`] added to split polygons.
-    pub diagonals: HashSet<(u32, u32)>,
+    /// First triangle and triangle count of each polygon fan, by group index.
+    polygon_fans: HashMap<usize, Vec<(usize, usize)>>,
 }
 
 /// A material's base color as a file gives it: the linear factor and the encoded texture.
@@ -163,7 +163,12 @@ pub(crate) struct RawBaseColor {
 impl RawMesh {
     /// Triangle list of `material` in `part`, created on first use.
     pub fn group(&mut self, material: &str, part: &str) -> &mut Vec<u32> {
-        let i = match self.group_index.get(material).and_then(|parts| parts.get(part)).copied() {
+        let i = self.group_id(material, part);
+        &mut self.groups[i].2
+    }
+
+    fn group_id(&mut self, material: &str, part: &str) -> usize {
+        match self.group_index.get(material).and_then(|parts| parts.get(part)).copied() {
             Some(i) => i,
             None => {
                 let i = self.groups.len();
@@ -171,8 +176,7 @@ impl RawMesh {
                 self.group_index.entry(material.to_owned()).or_default().insert(part.to_owned(), i);
                 i
             }
-        };
-        &mut self.groups[i].2
+        }
     }
 
     #[cfg(test)]
@@ -184,12 +188,13 @@ impl RawMesh {
     /// remembering the diagonals so wireframes can show the polygon.
     pub fn polygon(&mut self, material: &str, part: &str, corners: &[u32]) {
         let Some((&first, rest)) = corners.split_first() else { return };
-        let group = self.group(material, part);
+        let id = self.group_id(material, part);
+        let group = &mut self.groups[id].2;
+        if rest.len() > 2 {
+            self.polygon_fans.entry(id).or_default().push((group.len() / 3, rest.len() - 1));
+        }
         for w in rest.windows(2) {
             group.extend_from_slice(&[first, w[0], w[1]]);
-        }
-        for &v in rest.iter().skip(1).take(rest.len().saturating_sub(2)) {
-            self.diagonals.insert((first.min(v), first.max(v)));
         }
     }
 }
@@ -459,15 +464,16 @@ fn read(file_name: &str, bytes: &[u8]) -> Result<RawMesh> {
 /// Positions, submeshes (materials contiguous), normals and colors of a raw mesh, validated;
 /// plus its warnings and UVs (the mesh's UVs and tangents are left empty).
 fn geometry(raw: RawMesh) -> Result<(Mesh, Vec<String>, Option<Vec<Vec2>>)> {
-    let RawMesh { positions, normals, uvs, colors, groups, warnings, diagonals, .. } = raw;
+    let RawMesh { positions, normals, uvs, colors, groups, warnings, mut polygon_fans, .. } = raw;
     check_vertices(positions.len())?;
 
     let mut mesh = Mesh { positions, ..Mesh::default() };
     let mut material_ids: HashMap<String, usize> = HashMap::new();
-    let mut groups: Vec<(usize, String, Vec<u32>)> = groups
+    let mut groups: Vec<_> = groups
         .into_iter()
-        .filter(|(_, _, g)| g.len() >= 3)
-        .map(|(material, part, tris)| {
+        .enumerate()
+        .filter(|(_, (_, _, g))| g.len() >= 3)
+        .map(|(id, (material, part, tris))| {
             let m = match material_ids.entry(material) {
                 Entry::Occupied(e) => *e.get(),
                 Entry::Vacant(e) => {
@@ -476,11 +482,11 @@ fn geometry(raw: RawMesh) -> Result<(Mesh, Vec<String>, Option<Vec<Vec2>>)> {
                     *e.insert(m)
                 }
             };
-            (m, part, tris)
+            (m, id, part, tris)
         })
         .collect();
     groups.sort_by_key(|g| g.0);
-    for (material, name, tris) in groups {
+    for (material, id, name, tris) in groups {
         let start = u32::try_from(mesh.indices.len()).map_err(|_| FormatError::TooLarge("index count".into()))?;
         let count = u32::try_from(tris.len() / 3 * 3).map_err(|_| FormatError::TooLarge("index count".into()))?;
 
@@ -488,15 +494,28 @@ fn geometry(raw: RawMesh) -> Result<(Mesh, Vec<String>, Option<Vec<Vec2>>)> {
         start.checked_add(count).ok_or_else(|| FormatError::TooLarge("index count".into()))?;
         mesh.indices.extend_from_slice(tris.get(..count as usize).unwrap_or_default());
         mesh.submeshes.push(SubMesh { name, material, start, count });
+
+        if let Some(fans) = polygon_fans.remove(&id) {
+            let first_triangle = start as usize / 3;
+            mesh.diagonals.resize(mesh.triangle_count(), 0);
+            for (first, count) in fans {
+                // Mark only the two triangle sides the importer created for each diagonal.
+                // An unrelated face can reuse the same vertex pair as one of those diagonals.
+                let first = first_triangle + first;
+                let marks = &mut mesh.diagonals[first..first + count];
+                marks.fill(0b101);
+                marks[0] = 0b100;
+                marks[count - 1] = 0b001;
+            }
+        }
     }
 
     if mesh.indices.is_empty() {
         return Err(FormatError::Invalid("the file contains no triangles".into()));
     }
 
-    if !diagonals.is_empty() {
-        let diagonal = |a: u32, b: u32| diagonals.contains(&(a.min(b), a.max(b)));
-        mesh.diagonals = mesh.indices.as_chunks::<3>().0.iter().map(|t| (0..3).map(|i| u8::from(diagonal(t[i], t[(i + 1) % 3])) << i).sum()).collect();
+    if !mesh.diagonals.is_empty() {
+        mesh.diagonals.resize(mesh.triangle_count(), 0);
     }
     if let Some(bad) = mesh.indices.iter().find(|i| **i as usize >= mesh.positions.len()) {
         return Err(FormatError::Invalid(format!("vertex index {bad} out of range ({} vertices)", mesh.positions.len())));
