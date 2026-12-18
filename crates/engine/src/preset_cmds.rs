@@ -136,11 +136,29 @@ impl UserPresets {
     fn write(&mut self, preset: &ExportPreset, replaced: Option<&str>) -> std::result::Result<(), String> {
         let Some(dir) = self.dir.as_deref() else { return Ok(()) };
         let previous_path = replaced.and_then(|name| self.files.get(&name.to_ascii_lowercase())).cloned();
-        let path = previous_path.clone().unwrap_or_else(|| dir.join(format!("{}.json", sanitize_library_stem(preset.name.trim()))));
+        let path = match (replaced, previous_path.as_ref()) {
+            (Some(old), Some(path)) if same_name(old, &preset.name) => path.clone(),
+            (_, previous) => previous.and_then(|path| path.parent()).unwrap_or(dir).join(format!("{}.json", sanitize_library_stem(preset.name.trim()))),
+        };
+        let same_file =
+            previous_path.as_ref().is_some_and(|old| old == &path || old.canonicalize().ok().zip(path.canonicalize().ok()).is_some_and(|(a, b)| a == b));
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) if !same_file => return Err(format!("{} already exists", path.display())),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(format!("cannot check {}: {error}", path.display())),
+            _ => {}
+        }
         let json = texturecraft_formats::preset_to_json(preset).map_err(|e| e.to_string())?;
         let destination = path.parent().unwrap_or(dir);
         std::fs::create_dir_all(destination).map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
         texturecraft_formats::write_atomic(&path, json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        if let Some(old) = previous_path.as_ref().filter(|old| !same_file && *old != &path) {
+            if let Err(error) = std::fs::remove_file(old) {
+                return Err(match std::fs::remove_file(&path) {
+                    Ok(()) => format!("cannot remove {}: {error}", old.display()),
+                    Err(cleanup) => format!("cannot remove {}: {error}; cleanup {} failed: {cleanup}", old.display(), path.display()),
+                });
+            }
+        }
         if let Some(old) = replaced {
             let key = old.to_ascii_lowercase();
             if key != preset.name.to_ascii_lowercase() {
@@ -360,6 +378,14 @@ mod tests {
         let new = preset_param(&preset("New current"), "test").unwrap();
         session.export_presets.write(&new, None).unwrap();
         assert_eq!(session.export_presets.files["new current"].parent(), Some(current.as_path()), "new presets use the current root");
+        let renamed = preset_param(&preset("Renamed legacy"), "test").unwrap();
+        std::fs::write(legacy.join("Renamed_legacy.json"), b"occupied").unwrap();
+        assert!(session.export_presets.write(&renamed, Some("Legacy only")).is_err());
+        assert_eq!(std::fs::read(legacy.join("Renamed_legacy.json")).unwrap(), b"occupied");
+        std::fs::remove_file(legacy.join("Renamed_legacy.json")).unwrap();
+        session.export_presets.write(&renamed, Some("Legacy only")).unwrap();
+        assert!(!legacy.join("legacy.json").exists());
+        assert_eq!(session.export_presets.files["renamed legacy"].parent(), Some(legacy.as_path()));
         run(&mut session, "export.preset.remove", json!({"name": "Legacy only"})).unwrap();
         assert!(!legacy.join("legacy.json").exists(), "removal follows the selected source file");
     }
