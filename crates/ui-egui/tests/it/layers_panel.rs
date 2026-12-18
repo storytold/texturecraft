@@ -1019,8 +1019,11 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
     };
     let (source, destination) = (layer("Source parts"), layer("Destination parts"));
     execute(&mut session, "layer.set", &json!({"layer": source.0, "geometryMask": ["Lid"]})).unwrap();
+    assert_eq!(execute(&mut session, "textureSet.parts", &Value::Null).unwrap(), json!(["Lid", "Body"]));
+    assert_eq!(session.doc.project.layers[&source].geometry_mask.as_deref(), Some(["Lid".to_owned()].as_slice()));
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1600.0, 1200.0))
+        // The default right column is too narrow to keep the geometry badge beside the blend controls.
+        .with_size(egui::vec2(2400.0, 1200.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
