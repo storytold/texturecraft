@@ -139,7 +139,7 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
     let stroke = AppThumbKey::brush(BrushPicture::stroke(brush, alpha, look.stroke.clone()), "properties.band");
 
     let interactive = app.session.tool.tool == texturecraft_engine::Tool::Paint;
-    let shown = Stack::new().surface(SurfaceKind::Canvas).fill_width().show(ui, |ui, _| {
+    let shown = Stack::new().id_salt("properties.brush_preview_band").surface(SurfaceKind::Canvas).fill_width().show(ui, |ui, _| {
         Picture::painter(tr("Brush preview"), ThumbAspect::SQUARE, |cx, rect| {
             let half_width = rect.width() * 0.5;
             if !interactive {
