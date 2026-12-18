@@ -650,11 +650,23 @@ fn parallax_uv(uv: Vec2, shift: Vec2, steps: u32, height: impl Fn(Vec2) -> f32) 
     uv + shift * hit
 }
 
-fn block_scale_texel(uv: Vec2, width: u32, height: u32) -> (u32, u32) {
+fn clamped_texel(uv: Vec2, width: u32, height: u32) -> (u32, u32) {
     let width = width.max(1) as i32;
     let height = height.max(1) as i32;
     let x = ((uv.x * width as f32).floor() as i32).clamp(0, width - 1) as u32;
     let y = ((uv.y * height as f32).floor() as i32).clamp(0, height - 1) as u32;
+    (x, y)
+}
+
+fn material_texel(uv: Vec2, width: u32, height: u32, parallax: bool) -> (u32, u32) {
+    if parallax {
+        return clamped_texel(uv, width, height);
+    }
+
+    let width = width.max(1) as i32;
+    let height = height.max(1) as i32;
+    let x = ((uv.x * width as f32).floor() as i32).rem_euclid(width) as u32;
+    let y = ((uv.y * height as f32).floor() as i32).rem_euclid(height) as u32;
     (x, y)
 }
 
@@ -691,19 +703,14 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
     if let (Some((strength, steps)), Some(set)) = (scene.parallax, set) {
         let width = set.composite.resolution.max(1);
         let height = set.composite.height.max(1);
-        let texel = |p: Vec2| {
-            let x = ((p.x * width as f32).floor() as i32).rem_euclid(width as i32) as u32;
-            let y = ((p.y * height as f32).floor() as i32).rem_euclid(height as i32) as u32;
-            (x, y)
-        };
-        let (scale_x, scale_y) = block_scale_texel(uv, width, height);
+        let (scale_x, scale_y) = clamped_texel(uv, width, height);
         let scale = set.composite.block_scales.at(scale_x, scale_y);
         let eye = -direction;
         let shift = Vec2::new(eye.dot(base_tangent), -eye.dot(bitangent)) / eye.dot(interpolated_normal).max(0.15)
             * (strength.unwrap_or(set.height_strength) / HEIGHT_SPAN)
             * scale;
         uv = parallax_uv(uv, shift, steps, |p| {
-            let (x, y) = texel(p);
+            let (x, y) = clamped_texel(p, width, height);
             set.composite.value(Channel::Height, x, y)[0]
         });
     }
@@ -711,8 +718,7 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
     let surface_texel = set.map(|set| {
         let width = set.composite.resolution.max(1);
         let height = set.composite.height.max(1);
-        let x = ((uv.x * width as f32).floor() as i32).rem_euclid(width as i32) as u32;
-        let y = ((uv.y * height as f32).floor() as i32).rem_euclid(height as i32) as u32;
+        let (x, y) = material_texel(uv, width, height, scene.parallax.is_some());
         (set, [width, height], [x, y])
     });
     let sample_channel = |channel: Channel| surface_texel.map_or_else(|| channel.default_value(), |(set, _, [x, y])| set.composite.value(channel, x, y));
@@ -1253,10 +1259,22 @@ mod tests {
 
     #[test]
     fn parallax_block_scale_uses_the_viewports_clamped_edges() {
-        assert_eq!(block_scale_texel(Vec2::new(-0.1, 0.5), 4, 2), (0, 1));
-        assert_eq!(block_scale_texel(Vec2::new(1.1, 0.5), 4, 2), (3, 1));
-        assert_eq!(block_scale_texel(Vec2::new(0.5, -0.1), 4, 2), (2, 0));
-        assert_eq!(block_scale_texel(Vec2::new(0.5, 1.1), 4, 2), (2, 1));
+        assert_eq!(clamped_texel(Vec2::new(-0.1, 0.5), 4, 2), (0, 1));
+        assert_eq!(clamped_texel(Vec2::new(1.1, 0.5), 4, 2), (3, 1));
+        assert_eq!(clamped_texel(Vec2::new(0.5, -0.1), 4, 2), (2, 0));
+        assert_eq!(clamped_texel(Vec2::new(0.5, 1.1), 4, 2), (2, 1));
+    }
+
+    #[test]
+    fn parallax_clamps_height_and_shifted_material_samples_but_keeps_disabled_wrapping() {
+        let below = Vec2::new(-0.1, 0.5);
+        let above = Vec2::new(1.1, 0.5);
+        assert_eq!(clamped_texel(below, 4, 2), (0, 1), "height marching clamps to the viewport sampler edge");
+        assert_eq!(clamped_texel(above, 4, 2), (3, 1));
+        assert_eq!(material_texel(below, 4, 2, true), (0, 1), "parallax-shifted channels clamp like the viewport");
+        assert_eq!(material_texel(above, 4, 2, true), (3, 1));
+        assert_eq!(material_texel(below, 4, 2, false), (3, 1), "renders without parallax retain their prior repeat behavior");
+        assert_eq!(material_texel(above, 4, 2, false), (0, 1));
     }
 
     fn scene(env: &str) -> TraceScene {

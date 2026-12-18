@@ -227,20 +227,38 @@ fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
     return vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
 }
 
-// Wrap in the source texture before mapping the sample into its array layer
-fn texel(layer: u32, k: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
+// Keep the viewport's ClampToEdge material sampling for parallax lookups. Height slope neighbors
+// and material samples with parallax disabled retain their wrapped sampling below.
+fn texture_texel(layer: u32, k: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32, wrap: bool) -> vec2<i32> {
     let info = P.sets[layer];
     let small = ((u32(info.z) >> k) & 1u) == 1u;
     let dims = select(max(vec2<i32>(info.xy), vec2<i32>(1)), vec2<i32>(1), small);
     let x = i32(floor(uv.x * f32(dims.x))) + dx;
     let y = i32(floor(uv.y * f32(dims.y))) + dy;
     let wrapped = vec2<i32>(((x % dims.x) + dims.x) % dims.x, ((y % dims.y) + dims.y) % dims.y);
-    if (wrapped.y < band_height) {
-        return wrapped;
+    let clamped = clamp(vec2<i32>(x, y), vec2<i32>(0), dims - 1);
+    let source = select(clamped, wrapped, wrap);
+    if (source.y < band_height) {
+        return source;
     }
 
     // The upload lays successive vertical bands side by side
-    return vec2<i32>(wrapped.x + (wrapped.y / band_height) * dims.x, wrapped.y % band_height);
+    return vec2<i32>(source.x + (source.y / band_height) * dims.x, source.y % band_height);
+}
+
+fn texel(layer: u32, k: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
+    return texture_texel(layer, k, uv, dx, dy, band_height, true);
+}
+
+fn texel_clamped(layer: u32, k: u32, uv: vec2<f32>, band_height: i32) -> vec2<i32> {
+    return texture_texel(layer, k, uv, 0, 0, band_height, false);
+}
+
+fn material_texel(layer: u32, k: u32, uv: vec2<f32>, band_height: i32) -> vec2<i32> {
+    if (P.env.w > 0.0) {
+        return texel_clamped(layer, k, uv, band_height);
+    }
+    return texel(layer, k, uv, 0, 0, band_height);
 }
 
 struct Surface {
@@ -315,19 +333,19 @@ fn surface(hit: Hit, o: vec3<f32>, d: vec3<f32>) -> Surface {
     let b = cross(n_geo, tt) * tsign;
     let info = P.sets[layer];
     if (P.env.w > 0.0) {
-        let extra0 = textureLoad(t_extra, texel(layer, 7u, uv, 0, 0, i32(textureDimensions(t_extra).y)), layer, 0);
+        let extra0 = textureLoad(t_extra, texel_clamped(layer, 7u, uv, i32(textureDimensions(t_extra).y)), layer, 0);
         let scale = exp2(-extra0.a * 255.0 / 32.0);
         let strength = select(info.w, P.env.z, P.env.z >= 0.0);
         let eye = -d;
         let shift = vec2<f32>(dot(eye, tt), -dot(eye, b)) / max(dot(eye, n_geo), 0.15) * (strength / 16.0) * scale;
         let steps = clamp(u32(P.env.w), 1u, 64u);
         var prev_z = 1.0;
-        var prev_d = 1.0 - textureLoad(t_height, texel(layer, 3u, uv + shift, 0, 0, i32(textureDimensions(t_height).y)), layer, 0).r;
+        var prev_d = 1.0 - textureLoad(t_height, texel_clamped(layer, 3u, uv + shift, i32(textureDimensions(t_height).y)), layer, 0).r;
         var found = prev_d <= 0.0;
         var crossing = select(-1.0, 1.0, found);
         for (var k = 1u; k <= steps; k++) {
             let z = 1.0 - 2.0 * f32(k) / f32(steps);
-            let h = textureLoad(t_height, texel(layer, 3u, uv + shift * z, 0, 0, i32(textureDimensions(t_height).y)), layer, 0).r;
+            let h = textureLoad(t_height, texel_clamped(layer, 3u, uv + shift * z, i32(textureDimensions(t_height).y)), layer, 0).r;
             let delta = z - h;
             if (!found && delta <= 0.0) {
                 crossing = mix(prev_z, z, prev_d / max(prev_d - delta, 1e-5));
@@ -339,14 +357,14 @@ fn surface(hit: Hit, o: vec3<f32>, d: vec3<f32>) -> Surface {
         uv += shift * crossing;
     }
 
-    let base_t = textureLoad(t_base, texel(layer, 0u, uv, 0, 0, i32(textureDimensions(t_base).y)), layer, 0);
-    let orm = textureLoad(t_orm, texel(layer, 1u, uv, 0, 0, i32(textureDimensions(t_orm).y)), layer, 0);
-    let nrm_t = textureLoad(t_normal, texel(layer, 2u, uv, 0, 0, i32(textureDimensions(t_normal).y)), layer, 0);
-    let hgt = textureLoad(t_height, texel(layer, 3u, uv, 0, 0, i32(textureDimensions(t_height).y)), layer, 0);
-    let emi = textureLoad(t_emissive, texel(layer, 4u, uv, 0, 0, i32(textureDimensions(t_emissive).y)), layer, 0);
-    let lobes = textureLoad(t_lobes, texel(layer, 5u, uv, 0, 0, i32(textureDimensions(t_lobes).y)), layer, 0);
-    let sheen_t = textureLoad(t_sheen, texel(layer, 6u, uv, 0, 0, i32(textureDimensions(t_sheen).y)), layer, 0);
-    let extra = textureLoad(t_extra, texel(layer, 7u, uv, 0, 0, i32(textureDimensions(t_extra).y)), layer, 0);
+    let base_t = textureLoad(t_base, material_texel(layer, 0u, uv, i32(textureDimensions(t_base).y)), layer, 0);
+    let orm = textureLoad(t_orm, material_texel(layer, 1u, uv, i32(textureDimensions(t_orm).y)), layer, 0);
+    let nrm_t = textureLoad(t_normal, material_texel(layer, 2u, uv, i32(textureDimensions(t_normal).y)), layer, 0);
+    let hgt = textureLoad(t_height, material_texel(layer, 3u, uv, i32(textureDimensions(t_height).y)), layer, 0);
+    let emi = textureLoad(t_emissive, material_texel(layer, 4u, uv, i32(textureDimensions(t_emissive).y)), layer, 0);
+    let lobes = textureLoad(t_lobes, material_texel(layer, 5u, uv, i32(textureDimensions(t_lobes).y)), layer, 0);
+    let sheen_t = textureLoad(t_sheen, material_texel(layer, 6u, uv, i32(textureDimensions(t_sheen).y)), layer, 0);
+    let extra = textureLoad(t_extra, material_texel(layer, 7u, uv, i32(textureDimensions(t_extra).y)), layer, 0);
 
     // Extra alpha stores 32 × log2(1 / UV tile scale)
     let normal_strength = select(0.0, info.w, ((u32(info.z) >> 9u) & 1u) == 1u);
