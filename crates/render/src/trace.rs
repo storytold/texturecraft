@@ -670,6 +670,12 @@ fn material_texel(uv: Vec2, width: u32, height: u32, parallax: bool) -> (u32, u3
     (x, y)
 }
 
+fn height_slope_texel(center: u32, offset: i32, extent: u32, parallax: bool) -> u32 {
+    let extent = extent.max(1) as i32;
+    let index = center as i32 + offset;
+    if parallax { index.clamp(0, extent - 1) as u32 } else { index.rem_euclid(extent) as u32 }
+}
+
 fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, direction: Vec3, distance: f32) -> Option<Surface> {
     // Match the minimum roughness in the GPU tracer
     const SPECULAR_ROUGHNESS_FLOOR: f32 = 0.045;
@@ -732,8 +738,8 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
         }
 
         let [slope_x, slope_y] = set.height_to_normal.slope(|dx, dy| {
-            let x = (x as i32 + dx).rem_euclid(width as i32) as u32;
-            let y = (y as i32 + dy).rem_euclid(height as i32) as u32;
+            let x = height_slope_texel(x, dx, width, scene.parallax.is_some());
+            let y = height_slope_texel(y, dy, height, scene.parallax.is_some());
             set.composite.value(Channel::Height, x, y)[0]
         });
         let scale_y = height as f32 * set.height_y_factor;
@@ -1275,6 +1281,14 @@ mod tests {
         assert_eq!(material_texel(above, 4, 2, true), (3, 1));
         assert_eq!(material_texel(below, 4, 2, false), (3, 1), "renders without parallax retain their prior repeat behavior");
         assert_eq!(material_texel(above, 4, 2, false), (0, 1));
+    }
+
+    #[test]
+    fn parallax_height_slope_offsets_clamp_while_disabled_offsets_wrap() {
+        assert_eq!(height_slope_texel(0, -1, 4, true), 0);
+        assert_eq!(height_slope_texel(0, -1, 4, false), 3);
+        assert_eq!(height_slope_texel(3, 1, 4, true), 3);
+        assert_eq!(height_slope_texel(3, 1, 4, false), 0);
     }
 
     fn scene(env: &str) -> TraceScene {

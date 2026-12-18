@@ -210,11 +210,11 @@ fn occluded(o: vec3<f32>, d: vec3<f32>) -> bool {
 
 // ---- Materials ----
 
-// Match the axial and Sobel kernels in HeightToNormalMethod::slope. With parallax, clamp the
-// displaced center like material sampling, then wrap each slope neighbor around that center.
-// Without parallax, both the center and neighbors retain the path tracer's wrapped sampling.
+// Match the viewport's ClampToEdge slope sampling when parallax is enabled. Without parallax,
+// retain the path tracer's wrapped sampling.
 fn height_slope_texel(layer: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
-    return texture_texel(layer, 3u, uv, dx, dy, band_height, P.env.w > 0.0, true);
+    let parallax = P.env.w > 0.0;
+    return texture_texel(layer, 3u, uv, dx, dy, band_height, parallax, !parallax);
 }
 
 fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
@@ -234,8 +234,7 @@ fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
     return vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
 }
 
-// Keep the viewport's ClampToEdge material sampling for parallax lookups. Slope sampling clamps
-// only its displaced center, then wraps neighbor offsets like the CPU path tracer.
+// Keep the viewport's ClampToEdge sampling for parallax lookups and slope neighbors.
 fn texture_texel(
     layer: u32,
     k: u32,
