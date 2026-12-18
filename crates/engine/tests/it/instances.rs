@@ -2,7 +2,7 @@
 //! frame-budgeted compositor, through engine commands.
 
 use serde_json::{Value, json};
-use texturecraft_engine::core::{Channel, ChannelFormat, Fill, LayerId, LayerKind, Source};
+use texturecraft_engine::core::{Channel, ChannelFormat, EffectKind, Fill, LayerId, LayerKind, Source};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
