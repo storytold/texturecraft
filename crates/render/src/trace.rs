@@ -1289,7 +1289,8 @@ mod tests {
         assert_eq!(height_slope_texel(Vec2::new(0.0, 0.5), -1, 0, 4, 2, true), (0, 1));
         assert_eq!(height_slope_texel(Vec2::new(0.0, 0.5), -1, 0, 4, 2, false), (3, 1));
         assert_eq!(height_slope_texel(Vec2::new(1.0, 0.5), 1, 0, 4, 2, true), (3, 1));
-        assert_eq!(height_slope_texel(Vec2::new(1.0, 0.5), 1, 0, 4, 2, false), (0, 1));
+        assert_eq!(height_slope_texel(Vec2::new(0.75, 0.5), 1, 0, 4, 2, false), (0, 1));
+        assert_eq!(height_slope_texel(Vec2::new(1.0, 0.5), 1, 0, 4, 2, false), (1, 1));
         assert_eq!(height_slope_texel(Vec2::new(1.2, 0.5), -1, 0, 4, 2, true), (3, 1));
         assert_eq!(height_slope_texel(Vec2::new(-0.2, 0.5), 1, 0, 4, 2, true), (0, 1));
     }
