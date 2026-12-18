@@ -14,6 +14,14 @@ pub struct CanvasBounds {
     pub size: [f32; 2],
 }
 
+/// An explicit bounds update waiting for the active native viewport to report back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PendingWindowBounds {
+    canvas: Canvas,
+    requested: CanvasBounds,
+    ignored_readbacks: u8,
+}
+
 impl CanvasBounds {
     /// Reject incomplete or non-finite window reports before saving them.
     pub fn valid(self) -> bool {
@@ -31,7 +39,7 @@ pub struct DetachedCanvases {
     window_bounds: Option<CanvasBounds>,
     /// A serialized active-window bounds update awaiting the native viewport readback.
     #[serde(skip)]
-    pending_window_bounds: Option<CanvasBounds>,
+    pending_window_bounds: Option<PendingWindowBounds>,
     #[serde(skip)]
     child_stroke: bool,
     #[serde(default)]
@@ -50,10 +58,14 @@ impl DetachedCanvases {
             if self.owner.is_none() {
                 self.window_bounds = self.bounds(canvas);
             }
+            if self.owner != Some(canvas) {
+                self.pending_window_bounds = None;
+            }
             self.owner = Some(canvas);
         } else if self.detached(canvas) {
             self.owner = None;
             self.window_bounds = None;
+            self.pending_window_bounds = None;
             self.child_stroke = false;
         }
     }
@@ -67,6 +79,7 @@ impl DetachedCanvases {
             Canvas::ThreeD => Canvas::TwoD,
             Canvas::TwoD => Canvas::ThreeD,
         });
+        self.pending_window_bounds = None;
     }
 
     pub fn any_detached(&self) -> bool {
@@ -76,10 +89,13 @@ impl DetachedCanvases {
     pub fn restore_runtime_from(&mut self, previous: &Self) {
         self.owner = previous.owner;
         let bounds = self.owner.and_then(|canvas| self.bounds(canvas));
-        self.pending_window_bounds = self.owner.and_then(|canvas| {
-            let bounds = bounds?;
-            (previous.bounds(canvas) != Some(bounds)).then_some(bounds)
-        });
+        self.pending_window_bounds = match (self.owner, bounds, previous.pending_window_bounds) {
+            (Some(canvas), Some(requested), Some(pending)) if pending.canvas == canvas && pending.requested == requested => Some(pending),
+            (Some(canvas), Some(requested), _) if previous.bounds(canvas) != Some(requested) => {
+                Some(PendingWindowBounds { canvas, requested, ignored_readbacks: 0 })
+            }
+            _ => None,
+        };
         self.window_bounds = bounds.or(previous.window_bounds);
         self.child_stroke = previous.child_stroke;
     }
@@ -109,11 +125,17 @@ impl DetachedCanvases {
             return;
         }
         if self.detached(canvas) {
-            if let Some(requested) = self.pending_window_bounds {
-                if !readback_matches(requested, bounds) {
-                    return;
+            if let Some(mut pending) = self.pending_window_bounds {
+                if pending.canvas == canvas {
+                    if !readback_matches(pending.requested, bounds) && pending.ignored_readbacks == 0 {
+                        pending.ignored_readbacks = 1;
+                        self.pending_window_bounds = Some(pending);
+                        return;
+                    }
+                    self.pending_window_bounds = None;
+                } else {
+                    self.pending_window_bounds = None;
                 }
-                self.pending_window_bounds = None;
             }
             self.window_bounds = Some(bounds);
         }
@@ -212,6 +234,12 @@ mod tests {
         assert!(updated.detached(Canvas::TwoD), "runtime ownership remains active");
         assert!(updated.child_stroke(), "runtime stroke ownership is retained");
 
+        let mut unrelated_restore = DetachedCanvases::default();
+        unrelated_restore.remember_bounds(Canvas::TwoD, requested);
+        unrelated_restore.restore_runtime_from(&updated);
+        updated = unrelated_restore;
+        assert!(updated.pending_window_bounds.is_some(), "an unrelated settings restore keeps the pending bounds update");
+
         updated.remember_bounds(Canvas::TwoD, old);
         assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "stale viewport input cannot undo the explicit patch");
         assert_eq!(updated.window_bounds(), Some(requested));
@@ -222,6 +250,52 @@ mod tests {
         let moved = CanvasBounds { position: Some([50.0, 60.0]), size: [640.0, 480.0] };
         updated.remember_bounds(Canvas::TwoD, moved);
         assert_eq!(updated.bounds(Canvas::TwoD), Some(moved), "later user movement is tracked normally");
+    }
+
+    #[test]
+    fn mismatched_native_bounds_are_suppressed_once_then_reconciled() {
+        let old = CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let requested = CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
+        let constrained = CanvasBounds { position: None, size: [600.0, 450.0] };
+        let mut previous = DetachedCanvases::default();
+        previous.set_detached(Canvas::TwoD, true);
+        previous.remember_bounds(Canvas::TwoD, old);
+
+        let mut updated = DetachedCanvases::default();
+        updated.remember_bounds(Canvas::TwoD, requested);
+        updated.restore_runtime_from(&previous);
+        updated.remember_bounds(Canvas::TwoD, old);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "one stale report is ignored");
+
+        updated.remember_bounds(Canvas::TwoD, constrained);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(constrained), "a constrained or position-less report is accepted after the bounded grace");
+        assert!(updated.pending_window_bounds.is_none());
+    }
+
+    #[test]
+    fn swapping_or_closing_clears_pending_bounds_for_the_previous_owner() {
+        let old = CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let requested = CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
+        let mut previous = DetachedCanvases::default();
+        previous.set_detached(Canvas::TwoD, true);
+        previous.remember_bounds(Canvas::TwoD, old);
+
+        let mut swapped = DetachedCanvases::default();
+        swapped.remember_bounds(Canvas::TwoD, requested);
+        swapped.restore_runtime_from(&previous);
+        swapped.swap();
+        assert_eq!(swapped.owner(), Some(Canvas::ThreeD));
+        assert!(swapped.pending_window_bounds.is_none());
+        let current = CanvasBounds { position: Some([50.0, 60.0]), size: [800.0, 600.0] };
+        swapped.remember_bounds(Canvas::ThreeD, current);
+        assert_eq!(swapped.bounds(Canvas::ThreeD), Some(current), "the new owner's geometry is tracked");
+
+        let mut closing = DetachedCanvases::default();
+        closing.remember_bounds(Canvas::TwoD, requested);
+        closing.restore_runtime_from(&previous);
+        closing.set_detached(Canvas::TwoD, false);
+        assert!(closing.pending_window_bounds.is_none());
+        assert_eq!(closing.owner(), None);
     }
 
     #[test]
