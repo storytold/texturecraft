@@ -33,7 +33,8 @@ pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
         ui.painter().rect_stroke(response.rect, 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
     }
 
-    let reset_light = reset || (response.clicked() && !response.clicked_by(PointerButton::Primary));
+    let reset_key = response.has_focus() && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+    let reset_light = reset || reset_key || (response.clicked() && !response.clicked_by(PointerButton::Primary));
     let angles = ui.data_mut(|data| {
         let angles = data.get_temp_mut_or_default::<Vec2>(response.id);
         if reset_light {
