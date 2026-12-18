@@ -82,13 +82,17 @@ fn screens() -> impl Iterator<Item = (&'static str, Harness<'static, TextureCraf
     // Build each screen only when the preceding one has been checked
     setups.into_iter().map(|(name, setup)| (name, screen(setup)))
 }
-/// The lists right of the view (the docked panels), top to bottom, each as its rect and what it shows
+/// The lists in the Properties panel, top to bottom, each as its rect and what it shows
 fn lists(harness: &Harness<'_, TextureCraftApp>) -> Vec<(Rect, String)> {
-    let view = harness.state().viewport_rect;
+    let properties_tab = harness
+        .query_all_by_role(Role::Tab)
+        .find(|tab| tab.accesskit_node().label().is_some_and(|label| label.starts_with("Properties")))
+        .expect("the Properties panel tab is visible");
+    let panel = properties_tab.rect();
     let window = Rect::from_min_size(Pos2::ZERO, PROPERTIES_WINDOW);
     let mut lists: Vec<(Rect, String)> = harness
         .query_all_by_role(Role::ComboBox)
-        .filter(|node| node.rect().left() >= view.right() && window.contains_rect(node.rect()))
+        .filter(|node| node.rect().left() >= panel.left() && node.rect().top() >= panel.bottom() && window.contains_rect(node.rect()))
         .map(|node| (node.rect(), format!("{:?} = {:?}", node.accesskit_node().label(), node.value())))
         .collect();
     lists.sort_by(|(a, _), (b, _)| a.top().total_cmp(&b.top()).then(a.left().total_cmp(&b.left())));
