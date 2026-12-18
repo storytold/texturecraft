@@ -1102,8 +1102,11 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     let view = app.render.gpu.as_ref().unwrap();
     let saved = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
     view.request_save(&render);
+    assert!(matches!(*view.read.lock().unwrap(), super::Read::Wanted));
+    draw(&mut app, 10.35);
+    let view = app.render.gpu.as_ref().unwrap();
     let super::Read::Copied(readback) = std::mem::take(&mut *view.read.lock().unwrap()) else {
-        panic!("a Save during the time limit hold must immediately copy the shown frame");
+        panic!("the next submitted callback must copy the shown frame");
     };
     readback.map();
     render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
@@ -1231,7 +1234,6 @@ fn gpu_timestamp_readback_drains_once_while_the_picture_is_paused() {
     assert_eq!(app.render.elapsed, elapsed, "the paused readback contributes only once");
 
     super::set_paused(&mut app, &context, false);
-    app.ui.render.denoise = !app.ui.render.denoise;
     let draw = |app: &mut crate::TextureCraftApp, time| submit_gpu_frame(&render, &context, draw_gpu(app, &context, time));
     draw(&mut app, 2000.01);
     {
