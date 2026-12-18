@@ -527,7 +527,7 @@ fn draws(project: &Project, (masks, contents): &(BTreeSet<LayerId>, BTreeSet<Lay
 type AnchorCoverage = Option<BTreeSet<String>>;
 
 fn subtree_has_visible_anchor(project: &Project, root: LayerId, channels: &[Channel]) -> bool {
-    fn visit(project: &Project, id: LayerId, depth: usize, visited: &mut std::collections::HashSet<(LayerId, usize)>) -> bool {
+    fn visit(project: &Project, id: LayerId, depth: usize, channels: &[Channel], visited: &mut std::collections::HashSet<(LayerId, usize)>) -> bool {
         if depth > 2 * texturecraft_core::project::MAX_DEPTH || !visited.insert((id, depth)) {
             return false;
         }
@@ -544,10 +544,10 @@ fn subtree_has_visible_anchor(project: &Project, root: LayerId, channels: &[Chan
         let content_anchor = has_drawn_channel
             && !content.is_group()
             && content.content_effects.iter().any(|effect| effect.visible && matches!(effect.kind, EffectKind::Anchor));
-        mask_anchor || content_anchor || content.children().iter().any(|child| visit(project, *child, depth + 1, visited))
+        mask_anchor || content_anchor || content.children().iter().any(|child| visit(project, *child, depth + 1, channels, visited))
     }
 
-    visit(project, root, 0, &mut std::collections::HashSet::new())
+    visit(project, root, 0, channels, &mut std::collections::HashSet::new())
 }
 
 fn anchor_coverage_contains(available: &AnchorCoverage, required: &AnchorCoverage) -> bool {
