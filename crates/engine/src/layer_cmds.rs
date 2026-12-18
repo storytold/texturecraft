@@ -705,8 +705,7 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     let before_fill = fill_mut(session, target)?.clone();
     let before_channels = match target {
         FillTarget::Layer(id) => Some(session.doc.project.layer(id)?.channels.clone()),
-        FillTarget::Effect(_) => None,
-        FillTarget::Mask(_) => unreachable!("mask fills are handled above"),
+        FillTarget::Effect(_) | FillTarget::Mask(_) => None,
     };
 
     session.edit_if_changed("Set fill", session.merge_edits, |session| {
@@ -781,8 +780,7 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
         };
         let channels_changed = match (target, before_channels.as_ref()) {
             (FillTarget::Layer(id), Some(before)) => &session.doc.project.layer(id)?.channels != before,
-            (FillTarget::Effect(_), None) => false,
-            _ => unreachable!("fill target shape is unchanged"),
+            _ => false,
         };
 
         Ok((Value::Null, fill_changed || channels_changed))
