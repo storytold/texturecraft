@@ -2044,8 +2044,7 @@ pub fn data_folder(pref: &str) -> std::path::PathBuf {
         return chosen.to_path_buf();
     }
 
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&home).join("Documents").join("TextureCraft")
+    texturecraft_automation::desktop_prefs::documents_dir().join("TextureCraft")
 }
 
 /// An absolute preview cache override, or the app's default under the user's cache directory.

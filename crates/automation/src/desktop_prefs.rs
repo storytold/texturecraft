@@ -18,6 +18,16 @@ const APP_NAME: &str = "TextureCraft";
 /// The data folder's subfolder holding the user's saved smart materials and smart masks
 const LIBRARY_SUBFOLDER: &str = "library";
 
+/// The operating system's Documents directory, falling back to `Documents` under the user home
+/// when the platform cannot report one.
+pub fn documents_dir() -> PathBuf {
+    documents_dir_from(dirs::document_dir(), dirs::home_dir())
+}
+
+fn documents_dir_from(documents: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    documents.or_else(|| home.map(|home| home.join("Documents"))).unwrap_or_else(|| PathBuf::from("Documents"))
+}
+
 /// The settings that decide what file work, caches, undo and renders may use, with the app's defaults
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -170,15 +180,14 @@ impl DesktopPrefs {
         std::iter::once(self.data_dir().join(LIBRARY_SUBFOLDER)).chain(added).collect()
     }
 
-    /// The data folder: the chosen one when it is absolute, else `Documents/TextureCraft` in the home folder
+    /// The data folder: the chosen one when it is absolute, else the OS Documents folder's `TextureCraft`
     pub fn data_dir(&self) -> PathBuf {
         let chosen = Path::new(self.data_folder.trim());
         if chosen.is_absolute() {
             return chosen.to_path_buf();
         }
 
-        let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-        Path::new(&home).join("Documents").join(APP_NAME)
+        documents_dir().join(APP_NAME)
     }
 }
 
@@ -298,7 +307,15 @@ mod tests {
         let chosen = std::env::temp_dir().join("tc-data");
         let absolute = DesktopPrefs { data_folder: chosen.display().to_string(), ..DesktopPrefs::default() };
 
-        assert!(relative.data_dir().ends_with(Path::new("Documents").join(APP_NAME)));
+        assert_eq!(relative.data_dir(), documents_dir().join(APP_NAME));
         assert_eq!(absolute.data_dir(), chosen);
+    }
+
+    #[test]
+    fn documents_directory_uses_platform_location_then_home_fallback() {
+        let platform = PathBuf::from("redirected/docs");
+        assert_eq!(documents_dir_from(Some(platform.clone()), Some(PathBuf::from("home"))), platform);
+        assert_eq!(documents_dir_from(None, Some(PathBuf::from("home"))), PathBuf::from("home/Documents"));
+        assert_eq!(documents_dir_from(None, None), PathBuf::from("Documents"));
     }
 }
