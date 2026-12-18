@@ -117,9 +117,9 @@ fn selected_masks_menu_exports_without_changing_the_selection() {
     let selected = session.selected_layers();
     let folder = tempfile::tempdir().unwrap();
     let dir = folder.path().to_path_buf();
-    h.get_by_label(LAYER).focus();
+    super::layer_row(&h, LAYER).focus();
     h.run_steps(3);
-    assert!(h.get_by_label(LAYER).is_focused());
+    assert!(super::layer_row(&h, LAYER).is_focused());
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
     h.run_steps(3);
     h.get_by_label("Export selected masks to folder...").click();
