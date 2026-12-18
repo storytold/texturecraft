@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add decal",
             [],
             None,
-            "{image: resource name | procedural: pattern name, channel?: a channel id (default baseColor) | \"mask\" (a new fill layer masked by source luminance), x?, y?: viewport pixels (default: the view center; a point on another texture set selects it), viewport?: [w,h] | position?: [x,y,z], normal?: [x,y,z] (on the selected texture set), up?: [x,y,z] (the source's up; default the view's up, or the view direction when that is along the normal), size?: height | [w,h] (world units; default a quarter of the mesh), keepProportions?: true makes the height follow the width by the image's aspect (square for a procedural), flipU?, flipV?: mirror the source left to right / top to bottom inside the frame, rotation?: degrees, depth?, symmetry?: x|y|z|off (also place a mirrored copy across the mesh center, perpendicular to that axis; it follows this decal), symmetryFlip?: none|u|v (flip the copy's source on top of the reflection), symmetryOffset?: world units from the mesh center along the axis to the mirror plane (default 0, within the mesh), name?} → {layer, decal, maskEffect: the mask fill effect holding the source with channel \"mask\", else null} — a fill layer projecting the source from a frame placed on the surface",
+            "{image: resource name | procedural: pattern name, channel?: a channel id (default baseColor) | \"mask\" (a new fill layer masked by source luminance), x?, y?: viewport pixels (default: the view center; a point on another texture set selects it), texture_set?: the texture-set index expected under the point (refuses if the pick now reaches another set), viewport?: [w,h] | position?: [x,y,z], normal?: [x,y,z] (on the selected texture set), up?: [x,y,z] (the source's up; default the view's up, or the view direction when that is along the normal), size?: height | [w,h] (world units; default a quarter of the mesh), keepProportions?: true makes the height follow the width by the image's aspect (square for a procedural), flipU?, flipV?: mirror the source left to right / top to bottom inside the frame, rotation?: degrees, depth?, symmetry?: x|y|z|off (also place a mirrored copy across the mesh center, perpendicular to that axis; it follows this decal), symmetryFlip?: none|u|v (flip the copy's source on top of the reflection), symmetryOffset?: world units from the mesh center along the axis to the mirror plane (default 0, within the mesh), name?} → {layer, decal, maskEffect: the mask fill effect holding the source with channel \"mask\", else null} — a fill layer projecting the source from a frame placed on the surface",
             always,
             add
         ),
@@ -218,7 +218,16 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
             (Source::image(image), aspect, name)
         }
     };
+    let expected_texture_set = match params.get("texture_set") {
+        None => None,
+        Some(value) => {
+            Some(value.as_u64().and_then(|index| usize::try_from(index).ok()).ok_or_else(|| bad(command, "`texture_set` must be a non-negative index"))?)
+        }
+    };
     let (center, normal, texture_set) = placement(session, command, params, session.ts(), false)?.ok_or_else(|| bad(command, "no placement"))?;
+    if expected_texture_set.is_some_and(|expected| expected != texture_set) {
+        return Err(bad(command, "the texture set under the drop point changed"));
+    }
 
     // None: the source masks a new fill layer
     let target = match strp(params, "channel") {

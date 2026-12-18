@@ -99,6 +99,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, canvas: &Response) {
 
     let mut params = json!({
         "channel": channel,
+        "texture_set": drop.texture_set,
         "x": drop.view_position.x,
         "y": drop.view_position.y,
         "viewport": [drop.view_size.x, drop.view_size.y],

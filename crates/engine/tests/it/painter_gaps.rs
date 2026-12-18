@@ -543,6 +543,37 @@ fn a_decal_on_another_texture_set_selects_that_set() {
     assert!(execute(&mut s, "layer.add.decal", &background).is_err(), "the background still takes nothing");
 }
 
+/// A drop's channel menu cannot place on a different set after visibility changes the hit.
+#[test]
+fn a_decal_refuses_when_its_drop_point_reaches_a_different_texture_set() {
+    let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+    s.viewport = Vec2::new(400.0, 400.0);
+    s.update();
+    let image = s.import_resource_bytes("logo.png", png(8, 8, |_, _| [255, 0, 0, 255])).unwrap();
+    let set_named = |name: &str| s.doc.project.texture_sets.iter().position(|set| set.name == name).unwrap();
+    let (base, ball) = (set_named("Base"), set_named("Ball"));
+    let point = (200..400)
+        .map(|y| Vec2::new(200.0, y as f32))
+        .find(|&point| s.texture_set_at(point, s.viewport) == Some(ball))
+        .expect("the visible ball covers part of the base");
+    execute(&mut s, "textureSet.select", &json!({"ts": base})).unwrap();
+    execute(&mut s, "textureSet.visible", &json!({"ts": ball, "visible": false})).unwrap();
+    assert_eq!(s.texture_set_at(point, s.viewport), Some(base), "hiding the ball changes the pick beneath the saved point");
+    let history = s.history_labels().len();
+    let layer_count = s.doc.project.layers.len();
+
+    let result = execute(
+        &mut s,
+        "layer.add.decal",
+        &json!({"image": image, "channel": "mask", "texture_set": ball, "x": point.x, "y": point.y, "viewport": [400, 400]}),
+    );
+
+    assert!(result.unwrap_err().to_string().contains("texture set under the drop point changed"));
+    assert_eq!(s.history_labels().len(), history, "a stale target is rejected before editing");
+    assert_eq!(s.doc.project.layers.len(), layer_count, "no decal is placed on the newly exposed base");
+    assert_eq!(s.ts(), base, "rejection does not change the active set");
+}
+
 /// A decal's image goes in the channel asked for, or masks a new fill layer
 #[test]
 fn a_decal_image_fills_a_chosen_channel_or_a_mask() {
