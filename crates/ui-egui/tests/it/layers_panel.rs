@@ -1032,11 +1032,11 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
         let row = super::layer_row(h, row).rect();
         right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
         // This fixture has no instances, so Flatten all instances is absent from the accessibility tree.
-        let row_action = h.get_by_role_and_label(egui::Role::Button, "Flatten layer");
+        let row_action = h.get_by_role_and_label(egui::Role::MenuItem, "Flatten layer");
         let row_menu = std::iter::successors(row_action.parent(), NodeT::parent)
             .find(|node| node.accesskit_node().role() == egui::Role::Menu)
             .expect("layer row context menu");
-        row_menu.get_by_role_and_label(egui::Role::Button, "Geometry mask").click();
+        row_menu.get_by_role_and_label(egui::Role::MenuItem, "Geometry mask").click();
         h.run_steps(3);
     };
     let selected = h.state().session.selected_layer();
