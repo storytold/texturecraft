@@ -116,7 +116,8 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
         Asset::Environment(name) => {
             let changed = app.session.doc.project.display.environment != *name;
-            if app.run("display.set", json!({"environment": name})).is_some() && changed {
+            let save_revision = app.session.saved_data_revision();
+            if app.run("display.set", json!({"environment": name})).is_some() && changed && app.session.saved_data_revision() == save_revision {
                 app.session.mark_modified();
             }
             return;

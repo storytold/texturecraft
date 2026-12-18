@@ -310,6 +310,7 @@ fn an_environment_drop_lights_the_scene_even_over_the_background() {
     let stacks = stack_sizes(&harness);
     let selected = harness.state().session.ts();
     let history = harness.state().session.history_labels();
+    let save_revision = harness.state().session.saved_data_revision();
     harness.state_mut().session.modified = false;
     let background = point_over(&harness, None);
 
@@ -318,6 +319,7 @@ fn an_environment_drop_lights_the_scene_even_over_the_background() {
     let session = &harness.state().session;
     assert_eq!(session.doc.project.display.environment, name);
     assert!(session.modified, "the changed environment must be saved");
+    assert_eq!(session.saved_data_revision(), save_revision.wrapping_add(1));
     assert_eq!(session.ts(), selected);
     assert_eq!(stack_sizes(&harness), stacks);
     assert_eq!(session.history_labels(), history);
