@@ -36,6 +36,9 @@ fn fill_source(canvas: &StrokeCanvas, opacity: f32) -> CommitSource<'_> {
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
 
+/// Brush size floor for the pattern scale
+const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
+
 /// Limit CPU-side storage for projected color to one readback batch.
 const PROJECTION_READBACK_BATCH: usize = 128;
 
@@ -190,7 +193,7 @@ impl Session {
         let set = self.doc.project.texture_sets.get(ts)?;
         let mut project = crate::material_lib::one_set_document(set, "Brush material").project;
         let layer_id = project.alloc_id();
-        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(crate::brush_ranges::MIN_BRUSH_SIZE);
+        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(MIN_PATTERN_BRUSH_SIZE);
         project.insert_layer(0, crate::materials::brush_fill(layer_id, sources, scale), None, false).ok()?;
         let snapshot = texturecraft_paint::pickup::PickupSnapshot {
             project,
@@ -519,6 +522,7 @@ impl Session {
             ts,
             target,
             stroke,
+            last_world_dab: None,
             image_alpha,
             library_alpha,
             canvas,
@@ -764,6 +768,13 @@ impl Session {
             return hit;
         }
 
+        if use_view
+            && active.stroke.settings.follow_path
+            && let Some(dab) = stamps.iter().rfind(|dab| dab.source.is_none() && dab.radius > 0.0 && dab.flow > 0.0)
+        {
+            active.last_world_dab = Some(*dab);
+        }
+
         let raster_context = RasterCtx {
             mesh: &self.mesh,
             bvh: &active.bvh,
@@ -833,6 +844,20 @@ impl Session {
 
     pub fn stroke_active(&self) -> bool {
         self.stroke.is_some()
+    }
+
+    fn active_follow_path_stroke(&self) -> Option<&ActiveStroke> {
+        self.stroke.as_ref().filter(|stroke| !stroke.releasing && stroke.device_error.is_none() && stroke.stroke.settings.follow_path)
+    }
+
+    /// The most recent 3D Follow Path dab at the pointer, before adding symmetry copies.
+    pub fn world_brush_cursor_dab(&self) -> Option<Stamp> {
+        self.active_follow_path_stroke()?.last_world_dab
+    }
+
+    /// The angle of the most recent UV Follow Path dab at the pointer, in degrees.
+    pub fn uv_brush_cursor_angle(&self) -> Option<f32> {
+        self.active_follow_path_stroke()?.uv.as_ref()?.last_dab_angle
     }
 
     pub fn stroke_texture_set(&self) -> Option<usize> {
@@ -1630,6 +1655,57 @@ mod tests {
     use texturecraft_geom::glam::Vec2;
 
     use crate::{Session, StackTarget, execute};
+
+    #[test]
+    fn follow_path_cursor_uses_the_last_dab_in_each_view() {
+        use texturecraft_geom::glam::Vec3;
+
+        for follow_path in [false, true] {
+            let mut session = Session::new_project("Brush cursor", texturecraft_geom::primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
+            execute(&mut session, "layer.add.paint", &Value::Null).unwrap();
+            session.tool.brush.size = 0.05;
+            session.tool.brush.spacing = 0.5;
+            session.tool.brush.follow_path = follow_path;
+            session.camera.set_angles(0.0, 1.1);
+            let viewport = Vec2::splat(400.0);
+            let camera = session.camera;
+            let screen = |point| {
+                let ndc = camera.project(point, 1.0).unwrap();
+                Vec2::new(1.0 + ndc.x, 1.0 - ndc.y) * viewport * 0.5
+            };
+
+            assert!(session.begin_stroke(screen(Vec3::ZERO), viewport, 1.0).unwrap());
+            let initial = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.0)), 1.0));
+            let across = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.005)), 1.0));
+            let short_move = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.2)), 1.0));
+            let turned = session.world_brush_cursor_dab();
+
+            if follow_path {
+                assert!(initial.unwrap().tangent.abs_diff_eq(Vec3::X, 1e-4));
+                assert!(across.unwrap().tangent.abs_diff_eq(Vec3::Z, 1e-4));
+                assert_eq!(short_move, across);
+                assert!(turned.unwrap().tangent.abs_diff_eq(Vec3::NEG_X, 1e-4));
+            } else {
+                assert!(initial.is_none() && across.is_none() && short_move.is_none() && turned.is_none());
+            }
+
+            session.cancel_stroke();
+            session.begin_stroke_uv(Vec2::splat(0.25), 1.0).unwrap();
+            assert!(session.world_brush_cursor_dab().is_none());
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(0.0));
+            session.continue_stroke_uv(Vec2::new(0.4, 0.25), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
+            session.continue_stroke_uv(Vec2::new(0.4, 0.255), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
+            session.continue_stroke_uv(Vec2::splat(0.4), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-180.0));
+            session.cancel_stroke();
+            assert!(session.uv_brush_cursor_angle().is_none());
+        }
+    }
 
     fn released_stroke_with_finished_bake(release_ink: bool) -> (Session, super::PreparePaint) {
         use texturecraft_core::{BakeResolution, BakedMap};

@@ -986,9 +986,12 @@ impl CanvasTool for ViewportTool<'_> {
                 plane_pick::paint_hint(draw, rect);
             }
             crate::symmetry::view_overlay::overlay(app, draw, rect, &app.viewport_tool.symmetry);
-            // PLAN: viewport-w8's `brush_cursor::outline_shown` is the one rule for the outline and the pointer; it takes
-            // the gesture and symmetry-handle terms this file's `brush_outline_shown` held.
-            super::brush_cursor::paint(app, draw, cx);
+        }
+
+        if target == ViewTarget::Scene || app.ui.prefs.brush_cursor != crate::brush_cursor::BrushCursor::Outline {
+            // The canvas tool owns the textured cursor overlay in both panes; the host still paints its default outline
+            // cursor for the Outline choice.
+            super::brush_cursor::paint(app, draw, cx, target);
         }
 
         with_delegate(app, target, space.as_ref(), |tool| tool.paint(draw, cx));

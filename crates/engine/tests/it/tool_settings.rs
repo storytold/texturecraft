@@ -126,6 +126,48 @@ fn settings_survive_json_and_apply_to_a_fresh_tool() {
 }
 
 #[test]
+fn general_and_smudge_keep_separate_flow_and_spacing_when_switching_tools() {
+    let mut session = another_project();
+    ToolSettings::initialize_first_launch(&mut session.tool);
+    assert_eq!((session.tool.brush_defaults().flow, session.tool.brush_defaults().spacing), (1.0, 0.20));
+    session.tool.brush.flow = 0.73;
+    session.tool.brush.spacing = 0.18;
+
+    execute(&mut session, "tool.smudge", &json!({})).unwrap();
+
+    assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (0.50, 0.03));
+    assert_eq!((session.tool.brush_defaults().flow, session.tool.brush_defaults().spacing), (0.50, 0.03));
+    session.tool.brush.flow = 0.61;
+    session.tool.brush.spacing = 0.04;
+    execute(&mut session, "tool.paint", &json!({})).unwrap();
+    assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (0.73, 0.18));
+
+    execute(&mut session, "tool.smudge", &json!({})).unwrap();
+    assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (0.61, 0.04));
+}
+
+#[test]
+fn smudge_dynamics_survive_tool_settings_saved_while_smudge_is_active() {
+    let mut session = another_project();
+    ToolSettings::initialize_first_launch(&mut session.tool);
+    session.tool.brush.flow = 0.73;
+    session.tool.brush.spacing = 0.18;
+    execute(&mut session, "tool.smudge", &json!({})).unwrap();
+    session.tool.brush.flow = 0.61;
+    session.tool.brush.spacing = 0.04;
+    let saved = ToolSettings::of(&session.tool);
+    let loaded: ToolSettings = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+
+    let mut fresh = another_project();
+    execute(&mut fresh, "tool.smudge", &json!({})).unwrap();
+    loaded.apply(&mut fresh.tool);
+    assert_eq!((fresh.tool.brush.flow, fresh.tool.brush.spacing), (0.61, 0.04));
+
+    execute(&mut fresh, "tool.paint", &json!({})).unwrap();
+    assert_eq!((fresh.tool.brush.flow, fresh.tool.brush.spacing), (0.73, 0.18));
+}
+
+#[test]
 fn settings_saved_before_the_clone_aligned_switch_load_with_it_on() {
     let mut saved = serde_json::to_value(ToolSettings::of(&tuned().tool)).unwrap();
     saved.as_object_mut().unwrap().remove("clone_aligned");

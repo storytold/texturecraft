@@ -288,7 +288,7 @@ fn apply(app: &mut TextureCraftApp, draft: SettingsDraft) {
     let previous_autosave_minutes = app.ui.prefs.autosave_minutes;
 
     // Display Settings can change the texture resolution while this draft is open
-    app.ui.prefs = Prefs { viewport_texture: app.ui.prefs.viewport_texture, ..draft.prefs };
+    app.ui.prefs = Prefs { viewport_texture: app.ui.prefs.viewport_texture, brush_cursor: app.ui.prefs.brush_cursor, ..draft.prefs };
     app.ui.trim_recent();
     app.reschedule_autosave_if_changed(previous_autosave_minutes);
 

@@ -22,6 +22,8 @@ pub(crate) struct UvStrokeState {
     carry: f32,
     /// Stamps so far: the next stamp's seed, so noise alphas don't repeat from sample to sample.
     stamps: u32,
+    /// Latest nonzero Follow Path dab, in degrees. Motion shorter than spacing leaves it alone.
+    pub(crate) last_dab_angle: Option<f32>,
 }
 
 impl UvStrokeState {
@@ -67,6 +69,9 @@ impl UvStrokeState {
                 }
 
                 distance += step;
+            }
+            if settings.follow_path && radius > 0.0 && settings.flow > 0.0 && !batch.is_empty() {
+                self.last_dab_angle = Some(angle);
             }
             stamped += batch.len();
             consume(&mut batch)?;
