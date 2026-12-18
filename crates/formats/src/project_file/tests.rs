@@ -11,7 +11,7 @@ fn pixel_tile_table_budget_is_rejected_before_decode() {
     project.texture_sets.push(set);
     let layer = Layer::new(project.alloc_id(), "Paint", LayerKind::Paint, &Channel::DEFAULT_SET);
     let layer_id = project.insert_layer(0, layer, None, false).unwrap();
-    let bytes = pixel_table_bytes(&project, &format!("pixels/layer_{}_base_color.bin", layer_id.0)).unwrap().unwrap();
+    let bytes = pixel_table_bytes(&project, &format!("pixels/layer_{}_{}.bin", layer_id.0, Channel::BaseColor.id())).unwrap().unwrap();
     assert!(bytes > 0);
 
     let mut budget = LoadBudget::new(bytes - 1);
