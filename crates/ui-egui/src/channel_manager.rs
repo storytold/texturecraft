@@ -239,6 +239,14 @@ fn footer(ui: &mut Ui, all_sets: &mut bool) {
     });
 }
 
+fn set_group(ticked: &mut [bool], group: ChannelGroup, enabled: bool) {
+    for channel in group.channels() {
+        if let Some(tick) = ticked.get_mut(channel.index()) {
+            *tick = enabled || *channel == Channel::BaseColor;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
@@ -279,13 +287,5 @@ mod tests {
         set_group(&mut ticked, ChannelGroup::Base, false);
         assert!(ticked[Channel::BaseColor.index()]);
         assert!(ChannelGroup::Base.channels().iter().skip(1).all(|channel| !ticked[channel.index()]));
-    }
-}
-
-fn set_group(ticked: &mut [bool], group: ChannelGroup, enabled: bool) {
-    for channel in group.channels() {
-        if let Some(tick) = ticked.get_mut(channel.index()) {
-            *tick = enabled || *channel == Channel::BaseColor;
-        }
     }
 }
