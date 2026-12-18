@@ -115,7 +115,7 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
     GroupBox::new(tr("Locations:"), None).show(ui, |ui, _| {
         RadioGroup::new(tr("Default library"), Bind::bound(&mut default_row)).show(ui, |ui, _| {
             let columns = vec![ColumnSpec::new(PATH, tr("Path"), ColumnWidth::fill(1.0))];
-            List::<usize>::new(tr("Locations"))
+            List::<usize>::new(tr("Library locations"))
                 .select(SelectMode::None)
                 .sizing(Sizing::Content)
                 .natural_height(true)
@@ -142,7 +142,7 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
                     let label = trf("Remove {name}", &[("name", &name)]);
                     let mut remove = IconButton::new(IconId::new("minus")).label(label.clone()).id_salt(("remove", at)).enabled(can_change && !is_built_in);
                     if let Some(reason) = reason {
-                        remove = remove.tooltip(TooltipSpec::new(label).disabled_text(reason));
+                        remove = remove.tooltip(TooltipSpec::new(reason));
                     }
                     row.trailing_field(remove, move |pressed| {
                         if clicked(&pressed) {
