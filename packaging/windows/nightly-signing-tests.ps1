@@ -6,6 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PackagingRoot 'nightly.ps1') -FunctionsOnly
 $sign = Join-Path $PackagingRoot 'sign.ps1'
+function Assert-Policy([bool] $Value, [string] $Message) { if (-not $Value) { throw $Message } }
 $signSource = Get-Content -LiteralPath $sign -Raw
 $versionMarker = "`$trustedSigningClientVersion = '1.0.95'"
 $hashMarker = "`$trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'"
@@ -18,7 +19,6 @@ Assert-Policy ($signSource.IndexOf($downloadMarker) -lt $signSource.IndexOf($ver
 Write-Output 'PASS: trusted-signing-client-pinned-and-verified-before-extraction'
 $names = @('WINDOWS_CERTIFICATE','WINDOWS_CERTIFICATE_PASSWORD','AZURE_TENANT_ID','AZURE_CLIENT_ID','AZURE_CLIENT_SECRET','AZURE_SIGNING_ENDPOINT','AZURE_SIGNING_ACCOUNT','AZURE_CERT_PROFILE')
 function Clear-SigningFixtures { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) } }
-function Assert-Policy([bool] $Value, [string] $Message) { if (-not $Value) { throw $Message } }
 function Invoke-Refusal([scriptblock] $Operation, [string] $Message) {
   $errorText = ''
   try { & $Operation | Out-Null } catch { $errorText = $_.Exception.Message }

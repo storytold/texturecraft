@@ -105,7 +105,7 @@ try {
     Write-Output "Signing with Azure Trusted Signing ($env:AZURE_SIGNING_ACCOUNT / $env:AZURE_CERT_PROFILE): $($Files -join ', ')"
     # The dlib authenticates with DefaultAzureCredential, which reads AZURE_TENANT_ID,
     # AZURE_CLIENT_ID and AZURE_CLIENT_SECRET from the environment.
-    $pkg = Join-Path $tmp "microsoft.trusted.signing.client.$trustedSigningClientVersion.nupkg"
+    $pkg = Join-Path $tmp 'trusted-signing.zip'
     $packageUri = "https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/$trustedSigningClientVersion/microsoft.trusted.signing.client.$trustedSigningClientVersion.nupkg"
     Invoke-WebRequest -Uri $packageUri -OutFile $pkg
     $actualPackageSha256 = (Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash.ToLowerInvariant()
