@@ -491,21 +491,21 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
             crate::layer_toolbar::open_bitmap_picker(app, id, anchor.unwrap_or(Rect::ZERO));
             return;
         }
+        let above = if add.command.starts_with("effect.add.") {
+            let content = menu == Menu::Content || (!force_mask && app.session.selected_layer() == Some(id) && super::targets_content(app));
+            crate::layer_toolbar::selected_effect_in(app, id, content)
+        } else {
+            None
+        };
         if force_mask {
             app.run("layer.select", json!({"layer": id.0, "target": "mask"}));
         }
-        let params = if add.command.starts_with("effect.add.") {
-            let content = menu == Menu::Content || (!force_mask && app.session.selected_layer() == Some(id) && super::targets_content(app));
-            let mut params = add.params;
-            if let Some(effect) = crate::layer_toolbar::selected_effect_in(app, id, content)
-                && let Some(object) = params.as_object_mut()
-            {
-                object.insert("above".into(), json!(effect.0));
-            }
-            params
-        } else {
-            add.params
-        };
+        let mut params = add.params;
+        if let Some(effect) = above
+            && let Some(object) = params.as_object_mut()
+        {
+            object.insert("above".into(), json!(effect.0));
+        }
         crate::layer_toolbar::run_on(app, id, add.command, params);
         return;
     }

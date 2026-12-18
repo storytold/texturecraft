@@ -315,6 +315,34 @@ fn adding_from_an_unselected_effect_row_targets_that_row() {
 }
 
 #[test]
+fn adding_from_a_mask_thumbnail_inserts_above_its_selected_effect() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    execute(&mut session, "layer.rename", &json!({"layer": layer.0, "name": "Mask insertion target"})).unwrap();
+    execute(&mut session, "mask.add.black", &json!({"layer": layer.0})).unwrap();
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "mask", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (a, b) = (add("Mask effect A"), add("Mask effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": a})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.run_steps(4);
+
+    harness.get_by_label("Select the mask (Alt+click: show it in the viewport, Shift+click: switch it on or off) (Mask insertion target)").click_secondary();
+    harness.run_steps(3);
+    harness.get_by_label("Add filter").click();
+    harness.run_steps(3);
+
+    let effects = &harness.state().session.doc.project.layers[&layer].mask.as_ref().unwrap().effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (a, b));
+    assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
+}
+
+#[test]
 fn toolbar_add_places_an_effect_above_the_selected_effect() {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
     let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
