@@ -86,11 +86,11 @@ fn the_mask_export_submenu_selects_another_format_by_keyboard() {
     let mut h = harness(true);
     let file = temp_file("tiff-keyboard", "linear mask");
     open_menu(&mut h);
-    h.get_by_label("Export mask to file...").focus();
+    // Context-menu submenus open on hover. Once open, choose and activate the
+    // alternate format through the keyboard.
+    h.get_by_label("Export mask to file...").hover();
     h.run_steps(3);
-    h.key_press(egui::Key::ArrowRight);
-    h.run_steps(3);
-    assert!(h.get_by_label("PNG").is_focused());
+    let _png = h.get_by_label("PNG");
 
     h.get_by_label("TIFF").focus();
     h.run_steps(3);

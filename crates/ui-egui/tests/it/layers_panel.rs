@@ -77,7 +77,8 @@ fn paint_on_fill_content_offers_an_undoable_paint_layer_in_both_views() {
         assert_eq!(h.state().session.history_labels().len(), history, "a refused stroke must not edit the project");
         assert!(crate::notices(&h).iter().any(|(text, error)| *error && text.contains("Paint strokes need a paint layer")));
 
-        h.get_by_role_and_label(egui::Role::Button, "Add paint layer").click();
+        // The refusal notice exposes this action as an accessibility link.
+        h.get_by_role_and_label(egui::Role::Link, "Add paint layer").click();
         h.run_steps(3);
         let paint = h.state().session.selected_layer().unwrap();
         let project = &h.state().session.doc.project;
