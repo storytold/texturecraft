@@ -778,48 +778,39 @@ fn run_shortcut(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     invoke(app, ctx, effect_command(app, id));
 }
 
-/// Run app shortcuts forwarded from a native child after its event was not taken by a focused widget.
+/// Run shortcuts from a native child through the same fired-command queue as the root window.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, mut events: Vec<egui::Event>, held: egui::Modifiers) {
-    if events.is_empty() || app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::docking::input_blocked(app, ctx) {
+pub(crate) fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, events: Vec<egui::Event>, held: egui::Modifiers) {
+    use craft::keymap::{Active, KeyInput, Layout, Lookup};
+    use craft::ui::runtime::overlay::{OpenFilter, any_open};
+
+    if events.is_empty() || any_open(ctx, OpenFilter::Keys) {
         return;
     }
-    if app.paint_release.defer_shortcuts(&mut events, held, app.session.project_id) {
-        return;
-    }
-    dispatch_forwarded_shortcuts(app, ctx, events, held);
+    let platform = app.bindings.platform();
+    let layout = Layout::new();
+    let time = ctx.input(|input| input.time);
+    let fired = events
+        .into_iter()
+        .filter_map(|event| {
+            let event = clipboard_key(&event, held).unwrap_or(event);
+            if !matches!(event, egui::Event::Key { pressed: true, .. }) {
+                return None;
+            }
+            let input = KeyInput::from_egui(&event, platform)?;
+            let chord = layout.resolve(&input)?;
+            let command = match app.bindings.map().lookup(&chord, false, &Active::NONE) {
+                Lookup::Run(command) => command,
+                Lookup::Cycle(commands) => commands.into_iter().next()?,
+                _ => return None,
+            };
+            Some(Fired::new(CommandRef::new(command.id), FireSource::Key, FirePhase::Press, time))
+        })
+        .collect();
+    run_fired(app, ctx, fired);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn dispatch_forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, events: Vec<egui::Event>, held: egui::Modifiers) {
-    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::docking::input_blocked(app, ctx) {
-        return;
-    }
-    app.bindings.sync(&app.ui.keymap, craft::keymap::egui::platform(ctx));
-    for event in events {
-        let event = forwarded_press(&app.bindings, event, held);
-        if !matches!(event, egui::Event::Key { pressed: true, repeat: false, .. }) {
-            continue;
-        }
-        if let Some(id) = app.bindings.command_of(&event) {
-            run_shortcut(app, ctx, &id);
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn forwarded_press(bindings: &crate::keymap::Bindings, event: egui::Event, held: egui::Modifiers) -> egui::Event {
-    let shift_key = match event {
-        egui::Event::Cut => Some(egui::Key::Delete),
-        egui::Event::Paste(_) => Some(egui::Key::Insert),
-        _ => None,
-    };
-    if let Some(key) = shift_key.filter(|_| shift_only(held) && !bindings.shift_clipboard_is_free(&event)) {
-        return egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: held };
-    }
-    clipboard_key(&event, held).unwrap_or(event)
-}
-
 fn clipboard_key(event: &egui::Event, held: egui::Modifiers) -> Option<egui::Event> {
     let key = match event {
         egui::Event::Copy => egui::Key::C,
@@ -827,12 +818,7 @@ fn clipboard_key(event: &egui::Event, held: egui::Modifiers) -> Option<egui::Eve
         egui::Event::Paste(_) | egui::Event::PasteImage(_) => egui::Key::V,
         _ => return None,
     };
-    let modifiers = if shift_only(held) { egui::Modifiers::COMMAND } else { held | egui::Modifiers::COMMAND };
-    Some(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers })
-}
-
-fn shift_only(held: egui::Modifiers) -> bool {
-    held.shift && !(held.command || held.ctrl || held.mac_cmd || held.alt)
+    Some(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: held | egui::Modifiers::COMMAND })
 }
 
 /// Toggle the one native viewport child, retaining its last bounds and clearing popups owned by it.

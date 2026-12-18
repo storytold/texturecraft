@@ -873,7 +873,7 @@ impl DockPanels<Panel> for Panels<'_> {
 pub(crate) fn note_focus(context: &egui::Context, focused_windows: &mut Vec<egui::ViewportId>) {
     let window = context.viewport_id();
     focused_windows.retain(|focused| *focused != window);
-    if context.memory(|memory| memory.focused().is_some()) {
+    if crate::framework::widget_has_keyboard(context) {
         focused_windows.push(window);
     }
 }
