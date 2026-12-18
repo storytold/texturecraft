@@ -59,7 +59,8 @@ fn uv_frame_move_edge_and_corner_scale_each_have_one_undo() {
     let from = frame.view.screen(frame.placement.mesh(Vec2::new(0.32, 0.48)), mesh_center);
     assert_eq!(frame.grab(from), Some(Grab::Move));
     let to = from + vec2(34.0, 19.0);
-    let expected = mesh_center + frame.view.mesh_uv(to, mesh_center) - frame.view.mesh_uv(from, mesh_center);
+    let tile = frame.view.rendered_mesh_uv(from).unwrap().1;
+    let expected = mesh_center + frame.view.mesh_uv_on_tile(to, tile) - frame.view.mesh_uv_on_tile(from, tile);
     drag(&mut harness, from, to, Modifiers::NONE);
     near(gizmo(&harness).placement.mesh(Vec2::splat(0.5)), expected);
     assert_eq!(harness.state().session.history_labels().len(), steps + 1);
@@ -110,7 +111,7 @@ fn moved_uv_pivot_turns_the_frame_in_place_and_can_be_restored() {
 
     let fixed = frame.placement.mesh(frame.placement.pivot);
     let anchor = frame.placement.mesh(Vec2::splat(0.5));
-    let start = frame.view.mesh_uv(frame.rotate, anchor) - fixed;
+    let start = frame.view.rendered_mesh_uv(frame.rotate).unwrap().0 - fixed;
     let finish = fixed + Mat2::from_angle(0.4) * start;
     let to = frame.view.screen(finish, fixed);
     assert_eq!(frame.grab(frame.rotate), Some(Grab::Rotate));
@@ -175,7 +176,7 @@ fn uv_frame_tracks_a_small_packed_tile_and_full_size_tile_view() {
         let at = view.screen(mesh, anchor);
 
         assert!(at.distance(map.to_screen(expected[0], expected[1])) < 1e-3);
-        near(view.mesh_uv(at).unwrap(), mesh);
+        near(view.rendered_mesh_uv(at).unwrap().0, mesh);
     }
 }
 
@@ -192,7 +193,7 @@ fn boundary_drag_uses_the_frame_tile_for_both_endpoints() {
     let start = view.screen(start_uv, frame_anchor);
     let end = view.screen(end_uv, frame_anchor);
 
-    let delta = view.mesh_uv(end).unwrap() - view.mesh_uv(start).unwrap();
+    let delta = view.rendered_mesh_uv(end).unwrap().0 - view.rendered_mesh_uv(start).unwrap().0;
     near(delta, end_uv - start_uv);
 }
 
@@ -204,20 +205,48 @@ fn crossing_a_packed_tile_edge_uses_each_rendered_tile_mapping_and_rejects_paddi
     set.tile_resolutions.insert(1002, 128);
     let view = ProjectionView::new(map, Some(&set), false);
     let frame_anchor = Vec2::splat(0.5);
-    let start_uv = Vec2::new(0.99, 0.5);
+    let start_uv = Vec2::new(0.99, 0.125);
     let across_edge_uv = Vec2::new(1.01, 0.5);
     let start = view.screen(start_uv, frame_anchor);
     let across_edge = view.screen(across_edge_uv, frame_anchor);
 
     assert!(start.distance(across_edge) < 1.0, "the endpoints are neighboring points on the rendered atlas");
-    near(view.mesh_uv(across_edge).unwrap() - view.mesh_uv(start).unwrap(), across_edge_uv - start_uv);
+    assert!((start.y - across_edge.y).abs() < 1e-5, "the pointer positions keep their packed Y coordinate");
+    near(view.rendered_mesh_uv(across_edge).unwrap().0, across_edge_uv);
+    near(view.rendered_mesh_uv(start).unwrap().0, start_uv);
+    near(view.mesh_uv_on_tile(across_edge, Vec2::ZERO) - view.mesh_uv_on_tile(start, Vec2::ZERO), Vec2::new(0.0125, 0.0));
 
-    let nearby_small_tile_uv = Vec2::new(1.125, 0.5);
-    let nearby_small_tile = view.screen(nearby_small_tile_uv, Vec2::new(1.5, 0.5));
-    near(view.mesh_uv(nearby_small_tile).unwrap(), nearby_small_tile_uv);
+    let small_tile_start_uv = Vec2::new(1.125, 0.5);
+    let small_tile_end_uv = Vec2::new(1.165, 0.5);
+    let small_tile_anchor = Vec2::new(1.5, 0.5);
+    let small_tile_start = view.screen(small_tile_start_uv, small_tile_anchor);
+    let small_tile_end = view.screen(small_tile_end_uv, small_tile_anchor);
+    assert!(small_tile_start.distance(small_tile_end) < 1.0, "the points are close inside the compact tile");
+    assert!((small_tile_start.y - small_tile_end.y).abs() < 1e-5, "the pointer positions keep their packed Y coordinate");
+    near(view.rendered_mesh_uv(small_tile_start).unwrap().0, small_tile_start_uv);
+    near(view.mesh_uv_on_tile(small_tile_end, Vec2::new(1.0, 0.0)) - view.mesh_uv_on_tile(small_tile_start, Vec2::new(1.0, 0.0)), Vec2::new(0.04, 0.0));
 
     let padding = map.to_screen(1.3 / 2.0, 0.5);
-    assert!(view.mesh_uv(padding).is_none(), "unused block space cannot start a move hit");
+    assert!(view.rendered_mesh_uv(padding).is_none(), "unused block space cannot start a move hit");
+}
+
+#[test]
+fn initial_move_hit_uses_the_tile_under_the_pointer_not_the_projection_anchor() {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut harness, layer) = uv_harness();
+    let set = &mut harness.state_mut().session.doc.project.texture_sets[0];
+    set.uv_tiles = vec![1001, 1002];
+    set.tile_resolutions.insert(1002, 128);
+    harness.state_mut().run("layer.fill.projection", json!({"layer": layer.0, "tiling": [0.5, 1.0], "offset": [-0.25, 0.0]})).unwrap();
+    harness.run_steps(3);
+
+    let frame = gizmo(&harness);
+    let frame_anchor = frame.placement.mesh(Vec2::splat(0.5));
+    let pointer = frame.view.screen(Vec2::new(0.75, 0.5), frame_anchor);
+    let mesh_uv = frame.view.rendered_mesh_uv(pointer).unwrap().0;
+    assert_eq!(mesh_uv, Vec2::new(0.75, 0.5));
+    near(frame.placement.linear(mesh_uv) + frame.placement.offset, Vec2::new(0.125, 0.5));
+    assert_eq!(frame.grab(pointer), Some(Grab::Move), "mesh UV [0.75, 0.5] maps to fill source [0.125, 0.5]");
 }
 
 #[test]

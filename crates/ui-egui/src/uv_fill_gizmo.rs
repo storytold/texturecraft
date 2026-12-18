@@ -112,9 +112,11 @@ impl ProjectionView {
         }
     }
 
-    fn mesh_uv(&self, pointer: Pos2) -> Option<Vec2> {
+    /// Invert the point using the tile whose compacted pixels are under it.
+    /// This is the correct mapping for an initial hit test.
+    fn rendered_mesh_uv(&self, pointer: Pos2) -> Option<(Vec2, Vec2)> {
         let view_uv = self.map.to_uv(pointer);
-        let Some((grid, scales)) = &self.tiles else { return Some(view_uv) };
+        let Some((grid, scales)) = &self.tiles else { return Some((view_uv, view_uv.floor())) };
         let packed = Vec2::from_array(grid.from_atlas(view_uv.to_array()));
         let tile_origin = packed.floor();
         let local = packed - tile_origin;
@@ -127,7 +129,21 @@ impl ProjectionView {
             return None;
         }
 
-        Some(tile_origin + local.min(extent) / scale)
+        Some((tile_origin + local.min(extent) / scale, tile_origin))
+    }
+
+    /// Invert both endpoints with the press tile's scale so an owned drag stays continuous.
+    fn mesh_uv_on_tile(&self, pointer: Pos2, tile_origin: Vec2) -> Vec2 {
+        let view_uv = self.map.to_uv(pointer);
+        let Some((grid, scales)) = &self.tiles else { return view_uv };
+        let packed = Vec2::from_array(grid.from_atlas(view_uv.to_array()));
+        tile_origin + (packed - tile_origin) / Self::block_scale(grid, scales, tile_origin)
+    }
+
+    fn tile_origin_for_mesh(&self, mesh: Vec2, anchor: Vec2) -> Vec2 {
+        let frame_origin = anchor.floor();
+        let local = mesh - frame_origin;
+        if local.cmpge(Vec2::ZERO).all() && local.cmple(Vec2::ONE).all() { frame_origin } else { mesh.floor() }
     }
 
     fn screen(&self, mesh: Vec2, anchor: Vec2) -> Pos2 {
@@ -135,9 +151,7 @@ impl ProjectionView {
             None => mesh.to_array(),
             Some((grid, scales)) => {
                 // At a shared edge, keep this frame's own tile, including its packed right/bottom edge
-                let frame_origin = anchor.floor();
-                let local = mesh - frame_origin;
-                let origin = if local.cmpge(Vec2::ZERO).all() && local.cmple(Vec2::ONE).all() { frame_origin } else { mesh.floor() };
+                let origin = self.tile_origin_for_mesh(mesh, anchor);
                 let packed = origin + (mesh - origin) * Self::block_scale(grid, scales, origin);
                 grid.to_atlas(packed.to_array())
             }
@@ -348,7 +362,8 @@ impl Gizmo for UvFillGizmo {
             return Some(Grab::Scale(index));
         }
 
-        let source = self.placement.linear(self.view.mesh_uv(at)?) + self.placement.offset;
+        let (mesh_uv, _) = self.view.rendered_mesh_uv(at)?;
+        let source = self.placement.linear(mesh_uv) + self.placement.offset;
         (source.cmpge(Vec2::ZERO).all() && source.cmple(Vec2::ONE).all()).then_some(Grab::Move)
     }
 
@@ -363,8 +378,15 @@ impl Gizmo for UvFillGizmo {
     }
 
     fn edit(&self, _app: &TextureCraftApp, _rect: Rect, grab: Grab, from: Pos2, to: Pos2) -> Option<(&'static str, Value)> {
-        let start = self.view.mesh_uv(from)?;
-        let end = self.view.mesh_uv(to)?;
+        let frame_anchor = self.placement.mesh(Vec2::splat(0.5));
+        let tile_origin = match grab {
+            Grab::Move => self.view.rendered_mesh_uv(from)?.1,
+            Grab::Scale(index) => self.view.tile_origin_for_mesh(self.placement.mesh(Self::scale_source(index)), frame_anchor),
+            Grab::Rotate => self.view.tile_origin_for_mesh(self.placement.mesh(Self::scale_source(4)), frame_anchor),
+            Grab::Pivot => self.view.tile_origin_for_mesh(self.placement.mesh(self.placement.pivot), frame_anchor),
+        };
+        let start = self.view.mesh_uv_on_tile(from, tile_origin);
+        let end = self.view.mesh_uv_on_tile(to, tile_origin);
         let delta = end - start;
         if !delta.is_finite() {
             return None;
