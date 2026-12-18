@@ -21,7 +21,7 @@ pub(crate) struct DiskPipelineCache {
     save_lock: Mutex<()>,
     /// Only the holder may replace the aggregate snapshot
     writer: Option<std::fs::File>,
-    /// Size of the aggregate file as last loaded or written
+    /// Size of the existing aggregate file observed at open or last written
     persisted_bytes: AtomicU64,
 }
 
@@ -38,6 +38,8 @@ impl DiskPipelineCache {
         // Disk snapshots are untrusted input to an unsafe driver parser, even when their
         // application-level checksum is valid. Start empty and compile pipelines afresh.
         let cache = create(device);
+        // Metadata supplies the status-bar size without opening or parsing untrusted driver data.
+        let persisted_bytes = std::fs::symlink_metadata(&path).ok().filter(|metadata| metadata.file_type().is_file()).map_or(0, |metadata| metadata.len());
 
         Some(Self {
             cache,
@@ -46,7 +48,7 @@ impl DiskPipelineCache {
             unsaved: AtomicBool::new(false),
             save_lock: Mutex::new(()),
             writer,
-            persisted_bytes: AtomicU64::new(0),
+            persisted_bytes: AtomicU64::new(persisted_bytes),
         })
     }
 
@@ -93,7 +95,7 @@ impl DiskPipelineCache {
         }
     }
 
-    /// The last file size read or successfully written, including the snapshot header.
+    /// The last regular-file size observed by metadata or successfully written, including the snapshot header.
     pub(crate) fn persisted_bytes(&self) -> Option<u64> {
         let size = self.persisted_bytes.load(Ordering::Relaxed);
         (size != 0).then_some(size)
@@ -496,7 +498,7 @@ mod tests {
         assert!(cache.path.is_file(), "the dirty cache is retried without compiling again");
     }
 
-    /// The status bar's shader cache size follows what a save wrote, and a restart reads it back
+    /// The reported shader-cache size follows a save and is observed by metadata after restart.
     #[test]
     fn the_persisted_size_follows_a_save_and_survives_a_reopen() {
         let Some(gpu) = device() else { return };
@@ -510,6 +512,10 @@ mod tests {
         assert_eq!(cache.persisted_bytes(), Some(std::fs::metadata(&cache.path).unwrap().len()), "the size includes the snapshot header and keys");
 
         let reopened = DiskPipelineCache::open(&gpu.device, folder.path(), "test").unwrap();
-        assert_eq!(reopened.persisted_bytes(), None, "reopening does not trust the persisted driver blob");
+        assert_eq!(
+            reopened.persisted_bytes(),
+            Some(std::fs::metadata(&reopened.path).unwrap().len()),
+            "reopening observes only file metadata and does not trust the persisted driver blob"
+        );
     }
 }
