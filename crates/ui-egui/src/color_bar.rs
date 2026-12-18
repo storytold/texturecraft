@@ -528,7 +528,7 @@ fn swatch_row(ui: &mut Ui, swatches: &[[f32; 3]], current: [f32; 3], space: Show
                 edit = Some(SwatchEdit::Add(current));
             }
             let clear = tr("Clear project swatches");
-            if IconButton::new(IconId::new("trash")).label(clear.clone()).tooltip(clear).enabled(!swatches.is_empty()).show(ui).clicked() {
+            if IconButton::new(IconId::new("trash")).label(clear).tooltip(clear).enabled(!swatches.is_empty()).show(ui).clicked() {
                 edit = Some(SwatchEdit::ClearProject);
             }
         });
