@@ -539,7 +539,7 @@ async fn mesh_files_export_bake_and_reimport_in_the_workspace() {
     assert!(companions.iter().all(|file| base.join(file.as_str().unwrap()).is_file()));
     let main = base.join("out/separate.usda");
     let before = std::fs::read(&main).unwrap();
-    assert!(!tool_err(&c, "mesh_export", json!({"path": "out/separate.usda"})).await.is_empty());
+    assert!(!tool_err(&c, "mesh_export_no_overwrite", json!({"path": "out/separate.usda"})).await.is_empty());
     assert_eq!(std::fs::read(main).unwrap(), before, "an existing output set is not replaced without consent");
     let replaced = tool(&c, "mesh_export", json!({"path": "out/separate.usda", "overwrite": true})).await;
     assert_eq!(replaced["textures"].as_array().unwrap(), companions);
