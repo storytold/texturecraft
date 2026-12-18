@@ -764,6 +764,7 @@ pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base:
 
 /// Brush alpha preview drawn as small cells (cheap, no texture).
 pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
+    let rect = alpha_square(rect);
     let n = 20;
     let cell = rect.width() / n as f32;
     for y in 0..n {
@@ -777,6 +778,11 @@ pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
             }
         }
     }
+}
+
+fn alpha_square(rect: Rect) -> Rect {
+    let side = rect.width().min(rect.height());
+    Rect::from_center_size(rect.center(), egui::vec2(side, side))
 }
 
 #[cfg(test)]
@@ -793,6 +799,15 @@ mod tests {
 
     fn request() -> ThumbRequest {
         ThumbRequest::for_cell(32.0, 1.0)
+    }
+
+    #[test]
+    fn alpha_shape_fits_centered_inside_wide_and_tall_cells() {
+        let wide = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 60.0));
+        let tall = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(60.0, 100.0));
+
+        assert_eq!(alpha_square(wide), Rect::from_min_size(egui::pos2(30.0, 20.0), egui::vec2(60.0, 60.0)));
+        assert_eq!(alpha_square(tall), Rect::from_min_size(egui::pos2(10.0, 40.0), egui::vec2(60.0, 60.0)));
     }
 
     #[test]
