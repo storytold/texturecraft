@@ -995,7 +995,7 @@ mod tests {
     #[test]
     fn translated_inverse_label_is_searchable_on_camera_speed_rows() {
         let keywords = "camera speed slider inverse direction Sens inversé";
-        let row = camera_speed_spec("general.zoomSpeed", "Zoom speed", &keywords);
+        let row = camera_speed_spec("general.zoomSpeed", "Zoom speed", keywords);
         let folder = craft::i18n::Folder::new("fr");
         let matcher = craft::i18n::matcher::Matcher::new(&folder, "sens inversé");
 
