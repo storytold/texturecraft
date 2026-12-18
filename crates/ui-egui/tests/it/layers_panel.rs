@@ -1027,6 +1027,9 @@ fn dropping_built_in_and_saved_smart_masks_appends_their_effects() {
         let before = h.state().session.doc.project.layer(layer).unwrap().mask.clone().unwrap();
         let source = h.get_by_role_and_label(egui::accesskit::Role::ListItem, label).rect().center();
         h.drag_at(source);
+        h.run_steps(2);
+        h.hover_at(position);
+        h.run_steps(2);
         h.drop_at(position);
         h.run_steps(3);
 
