@@ -421,7 +421,7 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     h.get_by_label("Remove your_assets").hover();
     h.run_steps(60);
     let reason = h.get_by_label("Remove your_assets").accesskit_node().description();
-    assert_eq!(reason, Some(DEFAULT_LIBRARY_NOTE), "the disabled default-library button exposes its reason");
+    assert_eq!(reason.as_deref(), Some(DEFAULT_LIBRARY_NOTE), "the disabled default-library button exposes its reason");
 }
 
 #[test]
