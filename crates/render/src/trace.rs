@@ -650,6 +650,10 @@ fn parallax_uv(uv: Vec2, shift: Vec2, steps: u32, height: impl Fn(Vec2) -> f32) 
     uv + shift * hit
 }
 
+fn effective_parallax_strength(inherited: f32, override_strength: Option<f32>) -> f32 {
+    override_strength.unwrap_or(inherited).clamp(0.0, HEIGHT_SPAN)
+}
+
 fn clamped_texel(uv: Vec2, width: u32, height: u32) -> (u32, u32) {
     let width = width.max(1) as i32;
     let height = height.max(1) as i32;
@@ -707,7 +711,7 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
         let scale = set.composite.block_scales.at(scale_x, scale_y);
         let eye = -direction;
         let shift = Vec2::new(eye.dot(base_tangent), -eye.dot(bitangent)) / eye.dot(interpolated_normal).max(0.15)
-            * (strength.unwrap_or(set.height_strength) / HEIGHT_SPAN)
+            * (effective_parallax_strength(set.height_strength, strength) / HEIGHT_SPAN)
             * scale;
         uv = parallax_uv(uv, shift, steps, |p| {
             let (x, y) = clamped_texel(p, width, height);
@@ -1255,6 +1259,14 @@ mod tests {
         assert!((flat - (uv + shift * 0.25)).length() < 1e-5);
         let height = |p: Vec2| (p.x * 3.0).sin() * 0.8;
         assert!((parallax_uv(uv, shift, 1, height) - parallax_uv(uv, shift, 32, height)).length() > 1e-5);
+    }
+
+    #[test]
+    fn inherited_parallax_strength_uses_the_same_range_as_an_override() {
+        assert_eq!(effective_parallax_strength(8.0, None), 8.0);
+        assert_eq!(effective_parallax_strength(32.0, None), HEIGHT_SPAN);
+        assert_eq!(effective_parallax_strength(32.0, Some(12.0)), 12.0);
+        assert_eq!(effective_parallax_strength(32.0, Some(20.0)), HEIGHT_SPAN);
     }
 
     #[test]

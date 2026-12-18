@@ -210,20 +210,26 @@ fn occluded(o: vec3<f32>, d: vec3<f32>) -> bool {
 
 // ---- Materials ----
 
-// Match the axial and Sobel kernels in HeightToNormalMethod::slope
+// Match the axial and Sobel kernels in HeightToNormalMethod::slope. The viewport clamps slope
+// neighbors when parallax is active, while the path tracer retains wrapping otherwise.
+fn height_slope_texel(layer: u32, uv: vec2<f32>, dx: i32, dy: i32, band_height: i32) -> vec2<i32> {
+    return texture_texel(layer, 3u, uv, dx, dy, band_height, P.env.w <= 0.0);
+}
+
 fn height_slope(layer: u32, uv: vec2<f32>, sobel: bool) -> vec2<f32> {
-    let r = textureLoad(t_height, texel(layer, 3u, uv, 1, 0, i32(textureDimensions(t_height).y)), layer, 0).r;
-    let l = textureLoad(t_height, texel(layer, 3u, uv, -1, 0, i32(textureDimensions(t_height).y)), layer, 0).r;
-    let d = textureLoad(t_height, texel(layer, 3u, uv, 0, 1, i32(textureDimensions(t_height).y)), layer, 0).r;
-    let u = textureLoad(t_height, texel(layer, 3u, uv, 0, -1, i32(textureDimensions(t_height).y)), layer, 0).r;
+    let band_height = i32(textureDimensions(t_height).y);
+    let r = textureLoad(t_height, height_slope_texel(layer, uv, 1, 0, band_height), layer, 0).r;
+    let l = textureLoad(t_height, height_slope_texel(layer, uv, -1, 0, band_height), layer, 0).r;
+    let d = textureLoad(t_height, height_slope_texel(layer, uv, 0, 1, band_height), layer, 0).r;
+    let u = textureLoad(t_height, height_slope_texel(layer, uv, 0, -1, band_height), layer, 0).r;
     if (!sobel) {
         return vec2<f32>(r - l, d - u) * 0.5;
     }
 
-    let ru = textureLoad(t_height, texel(layer, 3u, uv, 1, -1, i32(textureDimensions(t_height).y)), layer, 0).r;
-    let rd = textureLoad(t_height, texel(layer, 3u, uv, 1, 1, i32(textureDimensions(t_height).y)), layer, 0).r;
-    let lu = textureLoad(t_height, texel(layer, 3u, uv, -1, -1, i32(textureDimensions(t_height).y)), layer, 0).r;
-    let ld = textureLoad(t_height, texel(layer, 3u, uv, -1, 1, i32(textureDimensions(t_height).y)), layer, 0).r;
+    let ru = textureLoad(t_height, height_slope_texel(layer, uv, 1, -1, band_height), layer, 0).r;
+    let rd = textureLoad(t_height, height_slope_texel(layer, uv, 1, 1, band_height), layer, 0).r;
+    let lu = textureLoad(t_height, height_slope_texel(layer, uv, -1, -1, band_height), layer, 0).r;
+    let ld = textureLoad(t_height, height_slope_texel(layer, uv, -1, 1, band_height), layer, 0).r;
     return vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
 }
 
@@ -335,7 +341,7 @@ fn surface(hit: Hit, o: vec3<f32>, d: vec3<f32>) -> Surface {
     if (P.env.w > 0.0) {
         let extra0 = textureLoad(t_extra, texel_clamped(layer, 7u, uv, i32(textureDimensions(t_extra).y)), layer, 0);
         let scale = exp2(-extra0.a * 255.0 / 32.0);
-        let strength = select(info.w, P.env.z, P.env.z >= 0.0);
+        let strength = clamp(select(info.w, P.env.z, P.env.z >= 0.0), 0.0, 16.0);
         let eye = -d;
         let shift = vec2<f32>(dot(eye, tt), -dot(eye, b)) / max(dot(eye, n_geo), 0.15) * (strength / 16.0) * scale;
         let steps = clamp(u32(P.env.w), 1u, 64u);
