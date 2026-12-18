@@ -76,8 +76,11 @@ that closes it back onto the bar; the float is saved with the UI state.
   option checked and disabled. GLB always exports triangles because glTF has no polygon faces. The
   native dialog lets you select a supported format before choosing the path.
   *With displacement/tessellation* exports the surface shown with 3D view displacement on and
-  computes matching normals. *Recompute vertex normals* is off by default for an undisplaced export
-  and writes smooth area-weighted normals to the exported copy only.
+  computes matching normals. It is available when a height-bearing texture set has nonzero
+  displacement strength, and each material uses its own set's strength. Edits in Mesh Export
+  Options stay in a project-bound draft until Export; Cancel discards them. *Recompute vertex
+  normals* is off by default for an undisplaced export and writes smooth area-weighted normals to
+  the exported copy only.
 - **Window menu:** Views lists *Renderer Settings* (a panel of its own: the tracer in use, the
   samples so far and a note; it floats when first opened and is not opened by itself in Rendering
   mode), *Properties - Paint* while a project is open (other tools read "Properties - <tool>",

@@ -110,6 +110,9 @@ pub struct Windows {
     /// File › Export Mesh: the Mesh Export Options prompt before the file choice
     #[serde(skip)]
     pub mesh_export_options: Option<u64>,
+    /// File › Export Mesh: unsaved choices, scoped to the project that opened the prompt.
+    #[serde(skip)]
+    pub mesh_export_draft: Option<MeshExportOptionsDraft>,
     /// Edit > Settings: the page and the settings edited so far, applied by OK.
     #[serde(skip)]
     pub settings_draft: Option<crate::settings_window::SettingsDraft>,
@@ -131,6 +134,14 @@ pub struct Windows {
     /// The generator effect whose preview is open enlarged in its own window
     #[serde(skip)]
     pub(crate) generator_preview: Option<GeneratorPreview>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshExportOptionsDraft {
+    pub project_id: u64,
+    pub displaced: bool,
+    pub preserve_polygons: bool,
+    pub recompute_normals: bool,
 }
 
 /// The enlarged preview of a generator effect: which effect, and the point its window opens beside.
@@ -1146,6 +1157,20 @@ mod tests {
         saved.as_object_mut().unwrap().remove("mesh_recompute_normals");
         let loaded: UiState = serde_json::from_value(saved).unwrap();
         assert!(!loaded.mesh_recompute_normals, "older states keep the project's stored normals unless the user opts in");
+    }
+
+    #[test]
+    fn mesh_export_draft_survives_frames_but_not_project_state_serialization() {
+        let draft = MeshExportOptionsDraft { project_id: 17, displaced: true, preserve_polygons: true, recompute_normals: true };
+        let mut ui = UiState::default();
+        ui.windows.mesh_export_options = Some(draft.project_id);
+        ui.windows.mesh_export_draft = Some(draft);
+
+        let next_frame = ui.clone();
+        assert_eq!(next_frame.windows.mesh_export_draft, Some(draft));
+        let saved = serde_json::to_value(&ui).unwrap();
+        let reopened: UiState = serde_json::from_value(saved).unwrap();
+        assert_eq!(reopened.windows.mesh_export_draft, None, "an unaccepted dialog draft is not a saved project option");
     }
 
     #[test]

@@ -223,9 +223,12 @@ impl Session {
     /// Binary glTF geometry and textures with the chosen displacement and normals.
     pub fn mesh_glb_bytes_with_options(&mut self, options: MeshExportOptions) -> Result<Vec<u8>> {
         let name = self.doc.project.name.clone();
-        let files = self.material_files(texturecraft_formats::glb_export_options(), true, self.mesh.materials.len())?;
+        let files = self.material_files(texturecraft_formats::glb_export_options(), true, self.mesh.materials.len().max(1))?;
         let textures: Vec<_> = files.into_iter().map(texturecraft_formats::GlbTextures::from_files).collect();
-        let mesh = self.mesh_geometry_for_export(options, false)?;
+        let mut mesh = self.mesh_geometry_for_export(options, false)?;
+        if mesh.materials.is_empty() {
+            mesh.to_mut().materials.push("default".into());
+        }
         texturecraft_formats::glb_bytes(&mesh, &name, &textures).map_err(fe)
     }
 
@@ -268,8 +271,11 @@ impl Session {
             None
         };
         let name = self.doc.project.name.clone();
-        let files = self.material_files(texturecraft_formats::usd_export_options(), true, self.mesh.materials.len())?;
-        let mesh = self.mesh_geometry_for_export(options, false)?;
+        let files = self.material_files(texturecraft_formats::usd_export_options(), true, self.mesh.materials.len().max(1))?;
+        let mut mesh = self.mesh_geometry_for_export(options, false)?;
+        if mesh.materials.is_empty() {
+            mesh.to_mut().materials.push("default".into());
+        }
         texturecraft_formats::mesh_export::usd_bytes_with_topology(&mesh, &name, &files, format, options.keeps_polygons(), source_uvs.as_deref()).map_err(fe)
     }
 
@@ -280,15 +286,10 @@ impl Session {
 
     /// Whether the 3D view currently has height data enabled for displacement.
     pub fn mesh_has_displacement(&self) -> bool {
-        self.viewport_displacement_strength().is_some()
-    }
-
-    fn viewport_displacement_strength(&self) -> Option<f32> {
         use texturecraft_core::Channel;
 
-        let sets = &self.doc.project.texture_sets;
-        let strength = sets.get(self.ts())?.atlas_height_strength();
-        (self.doc.project.display.displacement && strength != 0.0 && sets.iter().any(|set| set.has_channel(Channel::Height))).then_some(strength)
+        self.doc.project.display.displacement
+            && self.doc.project.texture_sets.iter().any(|set| set.atlas_height_strength() != 0.0 && set.has_channel(Channel::Height))
     }
 
     fn mesh_geometry_for_export(&mut self, options: MeshExportOptions, source_uvs: bool) -> Result<Cow<'_, Mesh>> {
@@ -307,9 +308,9 @@ impl Session {
         use texturecraft_compose::displacement::{self, HeightSet};
         use texturecraft_core::Channel;
 
-        let strength = self
-            .viewport_displacement_strength()
-            .ok_or_else(|| EngineError::Other("Enable displacement in the 3D view and choose a texture set with nonzero displacement strength.".into()))?;
+        if !self.mesh_has_displacement() {
+            return Err(EngineError::Other("Enable displacement in the 3D view and set nonzero strength for a texture set with a height channel.".into()));
+        }
 
         if self.solo.is_none() {
             self.update();
@@ -325,7 +326,7 @@ impl Session {
 
             let cache = self.caches.get(ts)?;
             let composite = self.document_composite(ts, &cache.covered_tiles)?;
-            Some(HeightSet { material, composite, height_strength: strength })
+            Some(HeightSet { material, composite, height_strength: set.atlas_height_strength() })
         });
         let mut mesh = displacement::viewport_displaced(&self.mesh, heights).ok_or_else(|| EngineError::Other("Could not build the displaced mesh.".into()))?;
         if source_uvs && !Arc::ptr_eq(&self.mesh, &self.source) {
@@ -2103,6 +2104,53 @@ f 1/1 2/2 3/3
     }
 
     #[test]
+    fn displaced_mesh_export_uses_each_materials_height_strength() {
+        use texturecraft_compose::displacement::{self, HeightSet};
+
+        let obj = br"v -2 0 0
+v -1 0 0
+v -1 1 0
+v 1 0 0
+v 2 0 0
+v 2 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+usemtl Weak
+f 1/1 2/2 3/3
+usemtl Strong
+f 4/1 5/2 6/3
+";
+        let mut session = Session::from_mesh_bytes("two-heights.obj", obj, 128, "Two heights").unwrap();
+        assert_eq!(session.mesh.materials.len(), 2);
+        for (ts, strength) in [(0, 1.0), (1, 3.0)] {
+            crate::execute(&mut session, "textureSet.select", &json!({"ts": ts})).unwrap();
+            crate::execute(&mut session, "layer.add.fill", &json!({"height": 0.5})).unwrap();
+            crate::execute(&mut session, "textureSet.settings", &json!({"ts": ts, "heightStrength": strength})).unwrap();
+        }
+        crate::execute(&mut session, "textureSet.settings", &json!({"ts": 0, "heightStrength": 0.0})).unwrap();
+        crate::execute(&mut session, "display.set", &json!({"displacement": true})).unwrap();
+        crate::execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
+        assert!(session.mesh_has_displacement(), "another material's height set enables the displaced export");
+        crate::execute(&mut session, "textureSet.settings", &json!({"ts": 0, "heightStrength": 1.0})).unwrap();
+        session.update();
+        let source = session.mesh.clone();
+        let heights = (0..session.mesh.materials.len()).filter_map(|material| {
+            let ts = session.texture_set_of_material(material)?;
+            let set = session.doc.project.texture_sets.get(ts)?;
+            Some(HeightSet { material, composite: &session.caches.get(ts)?.composite, height_strength: set.atlas_height_strength() })
+        });
+        let expected = displacement::viewport_displaced(&source, heights).unwrap();
+        let exported =
+            session.mesh_export_with_options("two-heights.obj", None, MeshExportOptions { displaced: true, ..MeshExportOptions::default() }).unwrap();
+        let actual = texturecraft_formats::import_mesh_bytes("two-heights.obj", &exported.bytes).unwrap().mesh;
+        assert_eq!(actual.triangle_count(), expected.triangle_count());
+        for (&actual_index, &expected_index) in actual.indices.iter().zip(&expected.indices) {
+            assert!(actual.positions[actual_index as usize].abs_diff_eq(expected.positions[expected_index as usize], 1e-6));
+        }
+    }
+
+    #[test]
     fn displaced_mesh_exports_the_whole_stack_while_the_view_keeps_showing_solo() {
         use texturecraft_core::{Channel, LayerId};
 
@@ -2192,6 +2240,25 @@ f 1/1 2/2 3/3
         let mtl = String::from_utf8(files[0].1.clone()).unwrap();
         assert!(mtl.contains("newmtl default\nKd 1 1 1\nmap_Kd cube_default_BaseColor.png"), "{mtl}");
         assert!(files.iter().any(|f| f.0 == "cube_default_BaseColor.png"));
+    }
+
+    #[test]
+    fn glb_and_usd_export_the_implicit_material_and_its_maps() {
+        let mut mesh = primitives::cube(1.0);
+        mesh.materials.clear();
+        mesh.submeshes.clear();
+        let mut session = Session::new_project("Implicit", mesh, "builtin:cube", None, 128).unwrap();
+        crate::execute(&mut session, "layer.add.fill", &json!({"color": [0.8, 0.1, 0.2]})).unwrap();
+
+        let glb = session.mesh_glb_bytes().unwrap();
+        let glb_mesh = texturecraft_formats::import_mesh_bytes("implicit.glb", &glb).unwrap().mesh;
+        assert_eq!(glb_mesh.materials.len(), 1);
+        assert_eq!(glb_mesh.materials[0], "default");
+        assert!(glb.windows(9).any(|window| window == b"image/png"), "the default material's maps are embedded");
+        let usd = session.mesh_usd(texturecraft_formats::UsdFormat::Usda).unwrap();
+        let text = String::from_utf8(usd.bytes).unwrap();
+        assert!(text.contains("default"), "the implicit material is declared in USD");
+        assert!(!usd.textures.is_empty(), "the implicit material's texture set is exported");
     }
 
     #[test]

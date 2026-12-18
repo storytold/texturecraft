@@ -19,15 +19,24 @@ const EXPORT: usize = 0;
 
 /// The prompt, while File > Export Mesh waits on it
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
-    if app.ui.windows.mesh_export_options != Some(app.session.project_id) {
+    let project_id = app.session.project_id;
+    if app.ui.windows.mesh_export_options != Some(project_id) {
         app.ui.windows.mesh_export_options = None;
+        app.ui.windows.mesh_export_draft = None;
         return;
     }
 
     let has_polygons = app.session.mesh_has_polygons();
     let can_displace = app.session.mesh_has_displacement();
-    let mut displaced = can_displace && app.ui.mesh_export_displaced;
-    let mut triangulate = !has_polygons || !app.ui.mesh_preserve_polygons;
+    let draft = app.ui.windows.mesh_export_draft.filter(|draft| draft.project_id == project_id).unwrap_or(crate::state::MeshExportOptionsDraft {
+        project_id,
+        displaced: app.ui.mesh_export_displaced,
+        preserve_polygons: app.ui.mesh_preserve_polygons,
+        recompute_normals: app.ui.mesh_recompute_normals,
+    });
+    let mut displaced = can_displace && draft.displaced;
+    let mut triangulate = !has_polygons || !draft.preserve_polygons;
+    let mut recompute_normals = draft.recompute_normals;
     let mut open = true;
     let output = Dialog::new(tr("Mesh Export Options"))
         .opened(Bind::bound(&mut open))
@@ -55,7 +64,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 ui,
                 tr("Recompute vertex normals"),
                 |ui| {
-                    Checkbox::new(Bind::bound(&mut app.ui.mesh_recompute_normals))
+                    Checkbox::new(Bind::bound(&mut recompute_normals))
                         .enabled(!displaced)
                         .tooltip(TooltipSpec::new(tr("Recompute vertex normals")).disabled_text(tr(NOT_AVAILABLE)))
                         .show(ui);
@@ -67,14 +76,20 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             );
         });
 
-    if output.closed.is_some() || !open {
-        app.ui.windows.mesh_export_options = None;
-    }
+    let updated = crate::state::MeshExportOptionsDraft { project_id, displaced, preserve_polygons: !triangulate && has_polygons, recompute_normals };
     if output.picked == Some(EXPORT) {
-        app.ui.mesh_export_displaced = displaced;
-        app.ui.mesh_preserve_polygons = !triangulate && has_polygons;
+        app.ui.mesh_export_displaced = updated.displaced;
+        app.ui.mesh_preserve_polygons = updated.preserve_polygons;
+        app.ui.mesh_recompute_normals = updated.recompute_normals;
+        app.ui.windows.mesh_export_options = None;
+        app.ui.windows.mesh_export_draft = None;
         let ctx = ui.ctx().clone();
         crate::windows::file_action(app, &ctx, "file.exportMesh");
+    } else if output.closed.is_some() || !open {
+        app.ui.windows.mesh_export_options = None;
+        app.ui.windows.mesh_export_draft = None;
+    } else {
+        app.ui.windows.mesh_export_draft = Some(updated);
     }
 }
 
