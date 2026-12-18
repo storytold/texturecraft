@@ -818,3 +818,58 @@ fn successive_effect_steps_can_share_one_undo_step() {
 
     assert_eq!(order(&session), [bottom, middle, top]);
 }
+
+#[test]
+fn new_content_fills_default_to_one_available_channel() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap(), "layer");
+    let add = |s: &mut Session, params: Value| id(execute(s, "effect.add.fill", &params).unwrap(), "effect");
+    let channels = |s: &Session, effect: u64| {
+        let (_, effect) = s.doc.project.effect(LayerId(effect)).unwrap();
+        match &effect.kind {
+            EffectKind::Material(fill) => fill.sources.keys().copied().collect::<Vec<_>>(),
+            _ => panic!("expected content fill"),
+        }
+    };
+    let plain = add(&mut s, json!({"layer": layer, "target": "content"}));
+    assert_eq!(channels(&s, plain), [Channel::BaseColor]);
+    let explicit = add(&mut s, json!({"layer": layer, "target": "content", "roughness": 0.7}));
+    assert_eq!(channels(&s, explicit), [Channel::Roughness]);
+
+    let mask = add(&mut s, json!({"layer": layer, "target": "mask"}));
+    assert!(matches!(&s.doc.project.effect(LayerId(mask)).unwrap().1.kind, EffectKind::Fill { .. }));
+
+    s.doc.project.layer_mut(LayerId(layer)).unwrap().channels.remove(&Channel::BaseColor);
+    let fallback = add(&mut s, json!({"layer": layer, "target": "content"}));
+    let first = *s.doc.project.layer(LayerId(layer)).unwrap().channels.keys().next().unwrap();
+    assert_eq!(channels(&s, fallback), [first]);
+}
+
+#[test]
+fn enabling_a_content_fill_channel_creates_and_preserves_its_source() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0], "roughness": 0.2})).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": layer, "target": "content"})).unwrap(), "effect");
+    let has_roughness = |s: &Session| {
+        let (_, effect) = s.doc.project.effect(LayerId(effect)).unwrap();
+        matches!(&effect.kind, EffectKind::Material(fill) if fill.sources.get(&Channel::Roughness) == Some(&Source::uniform_of(Channel::Roughness)))
+    };
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
+    assert!(has_roughness(&s));
+    assert!(close(center(&mut s, Channel::Roughness), [0.5; 3]), "enabling writes the default over the 0.2 underlay");
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert!(!has_roughness(&s));
+    assert!(close(center(&mut s, Channel::Roughness), [0.2; 3]));
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect, "channel": "roughness", "value": 0.8})).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
+
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": false}})).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.2; 3]));
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
+
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": false}})).unwrap();
+    execute(&mut s, "effect.set", &json!({"effect": effect, "channels": {"roughness": true}})).unwrap();
+    assert!(close(center(&mut s, Channel::Roughness), [0.8; 3]));
+}

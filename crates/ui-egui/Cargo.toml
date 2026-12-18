@@ -9,8 +9,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-craft = { workspace = true, features = ["automation", "color-ui", "image-codecs", "imaging", "keymap-egui", "layers", "menu", "platform", "ui", "window"] }
+craft = { workspace = true, features = ["automation", "color-ui", "image-codecs", "imaging", "metadata", "keymap-egui", "layers", "menu", "platform", "ui", "window"] }
 chrono = { workspace = true }
+png = "0.18"
 texturecraft-engine = { workspace = true }
 texturecraft-render = { workspace = true }
 # egui's default fonts: on desktop from egui; the web build uses craft-ui's deflated copies.
