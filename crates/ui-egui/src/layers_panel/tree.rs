@@ -325,7 +325,7 @@ fn layer_info(
     let missing_anchor = has_missing_anchor(project, layer.id, anchors);
     if missing_anchor {
         let warning = tr("An anchor point used by this layer is missing.");
-        info.warning = Some(warning.clone());
+        info.warning = Some(warning.to_string());
         info.description = Some(format!("{description}\n{warning}"));
     } else {
         info.description = Some(description.clone());
