@@ -249,6 +249,10 @@ fn resized(app: &TextureCraftApp, target: MoveOnModel, growth: f32, rect: Rect) 
 
     let (projection, command) = target.projection_editor(app)?;
     let (tiling, _, _) = placement(projection)?;
+    // The UV projection command accepts a positive tiling magnitude and preserves each stored
+    // axis sign. Passing a mirrored axis here would be clamped to MIN_SCALE before that sign is
+    // restored, collapsing it instead of scaling its magnitude.
+    let tiling = if matches!(projection, Projection::Uv { .. }) { tiling.map(f32::abs) } else { tiling };
     let mut params = json!({"tiling": [tiling[0] / growth, tiling[1] / growth]});
     merge_target(&mut params, target);
     Some((command, params))
@@ -287,6 +291,27 @@ mod tests {
             Projection::Triplanar { offset, .. } => *offset,
             other => panic!("tri-planar: {other:?}"),
         }
+    }
+
+    #[test]
+    fn scaling_a_mirrored_uv_projection_preserves_its_signed_magnitude() {
+        let (mut harness, layer) = fill_app("uv");
+        harness.state_mut().run("layer.fill.projection", json!({"layer": layer.0, "tiling": [2.0, 3.0], "mirrorU": true})).unwrap();
+
+        let Projection::Uv { scale: before, .. } = projection(&harness, layer) else { panic!("a UV projection") };
+        assert_eq!(before, [-2.0, 3.0]);
+
+        let target = MoveOnModel::layer(layer);
+        let growth = 1.1;
+        let rect = harness.state().viewport_rect;
+        let (command, params) = resized(harness.state(), target, growth, rect).expect("UV projections can be scaled");
+        assert!(params["tiling"][0].as_f64().unwrap() > 0.0, "the command receives the positive magnitude");
+        harness.state_mut().run(command, params).unwrap();
+
+        let Projection::Uv { scale: after, .. } = projection(&harness, layer) else { panic!("a UV projection") };
+        assert!(after[0] < 0.0, "the mirrored U axis remains mirrored: {after:?}");
+        assert!((after[0].abs() - before[0].abs() / growth).abs() < 1e-5, "U scales by its magnitude: {before:?} -> {after:?}");
+        assert!((after[1] - before[1] / growth).abs() < 1e-5, "V retains its positive sign and scales: {before:?} -> {after:?}");
     }
 
     /// Presses the left button on Move on model (the preview square) and holds it; returns the system's pointer, resting there
