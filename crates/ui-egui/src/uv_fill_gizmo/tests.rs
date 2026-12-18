@@ -42,7 +42,7 @@ fn uv_frame_move_edge_and_corner_scale_each_have_one_undo() {
     let from = frame.view.screen(frame.placement.mesh(Vec2::new(0.32, 0.48)), mesh_center);
     assert_eq!(frame.grab(from), Some(Grab::Move));
     let to = from + vec2(34.0, 19.0);
-    let expected = mesh_center + frame.view.mesh_uv(to) - frame.view.mesh_uv(from);
+    let expected = mesh_center + frame.view.mesh_uv(to, mesh_center) - frame.view.mesh_uv(from, mesh_center);
     drag(&mut harness, from, to, Modifiers::NONE);
     near(gizmo(&harness).placement.mesh(Vec2::splat(0.5)), expected);
     assert_eq!(harness.state().session.history_labels().len(), steps + 1);
@@ -92,7 +92,8 @@ fn moved_uv_pivot_turns_the_frame_in_place_and_can_be_restored() {
     assert_eq!(harness.state().session.history_labels().len(), steps + 1);
 
     let fixed = frame.placement.mesh(frame.placement.pivot);
-    let start = frame.view.mesh_uv(frame.rotate) - fixed;
+    let anchor = frame.placement.mesh(Vec2::splat(0.5));
+    let start = frame.view.mesh_uv(frame.rotate, anchor) - fixed;
     let finish = fixed + Mat2::from_angle(0.4) * start;
     let to = frame.view.screen(finish, fixed);
     assert_eq!(frame.grab(frame.rotate), Some(Grab::Rotate));
@@ -157,8 +158,33 @@ fn uv_frame_tracks_a_small_packed_tile_and_full_size_tile_view() {
         let at = view.screen(mesh, anchor);
 
         assert!(at.distance(map.to_screen(expected[0], expected[1])) < 1e-3);
-        near(view.mesh_uv(at), mesh);
+        near(view.mesh_uv(at, anchor), mesh);
     }
+}
+
+#[test]
+fn boundary_drag_uses_the_frame_tile_for_both_endpoints() {
+    let map = UvViewMap { rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0)), scale: [1.0, 1.0], pan: [0.0, 0.0], rotation: 0.0 };
+    let mut set = TextureSet::new("Two tiles", 0, 512);
+    set.uv_tiles = vec![1001, 1002];
+    set.tile_resolutions.insert(1002, 128);
+    let view = ProjectionView::new(map, Some(&set), false);
+    let frame_anchor = Vec2::splat(0.5);
+    let start_uv = Vec2::new(1.0, 0.5);
+    let end_uv = Vec2::new(0.99, 0.5);
+    let start = view.screen(start_uv, frame_anchor);
+    let end = view.screen(end_uv, frame_anchor);
+
+    let delta = view.mesh_uv(end, frame_anchor) - view.mesh_uv(start, frame_anchor);
+    near(delta, end_uv - start_uv);
+}
+
+#[test]
+fn closed_uv_outline_repeats_its_first_corner() {
+    let corners = [pos2(1.0, 2.0), pos2(3.0, 4.0), pos2(5.0, 6.0), pos2(7.0, 8.0)];
+    let outline = closed_outline(corners);
+    assert_eq!(&outline[..4], &corners);
+    assert_eq!(outline[4], corners[0]);
 }
 
 #[test]

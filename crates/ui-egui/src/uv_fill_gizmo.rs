@@ -26,6 +26,10 @@ const MIN_TURN_LEVER: f32 = 4.0;
 // A direction within one eighth-turn sector of a cardinal axis gets that axis's cursor
 const RESIZE_CURSOR_AXIS_CUTOFF: f32 = 0.382_683_43;
 
+fn closed_outline(corners: [Pos2; 4]) -> [Pos2; 5] {
+    [corners[0], corners[1], corners[2], corners[3], corners[0]]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grab {
     Move,
@@ -108,11 +112,15 @@ impl ProjectionView {
         }
     }
 
-    fn mesh_uv(&self, pointer: Pos2) -> Vec2 {
+    fn mesh_uv(&self, pointer: Pos2, anchor: Vec2) -> Vec2 {
         let view_uv = self.map.to_uv(pointer);
         let Some((grid, scales)) = &self.tiles else { return view_uv };
         let packed = Vec2::from_array(grid.from_atlas(view_uv.to_array()));
-        let origin = packed.floor();
+        // Match `screen`: an edge point belongs to the frame's tile, even when
+        // the adjacent tile uses a different packed resolution.
+        let frame_origin = anchor.floor();
+        let local = packed - frame_origin;
+        let origin = if local.cmpge(Vec2::ZERO).all() && local.cmple(Vec2::ONE).all() { frame_origin } else { packed.floor() };
         origin + (packed - origin) / Self::block_scale(grid, scales, origin)
     }
 
@@ -257,7 +265,7 @@ impl UvFillGizmo {
         let painter = ui.painter_at(self.view.map.rect);
         let tokens = Tokens::get(ui.ctx());
         let accent = tokens.viewport_accent;
-        dashed_outline(&painter, &self.corners);
+        dashed_outline(&painter, &closed_outline(self.corners));
         painter.line_segment([self.handles[4], self.rotate], Stroke::new(1.0, accent));
         for (index, point) in self.handles.iter().copied().enumerate() {
             let radius = if index < 4 { self.radius } else { self.radius * 0.8 };
@@ -298,7 +306,8 @@ impl Gizmo for UvFillGizmo {
             return Some(Grab::Scale(index));
         }
 
-        let source = self.placement.linear(self.view.mesh_uv(at)) + self.placement.offset;
+        let anchor = self.placement.mesh(Vec2::splat(0.5));
+        let source = self.placement.linear(self.view.mesh_uv(at, anchor)) + self.placement.offset;
         (source.cmpge(Vec2::ZERO).all() && source.cmple(Vec2::ONE).all()).then_some(Grab::Move)
     }
 
@@ -313,8 +322,9 @@ impl Gizmo for UvFillGizmo {
     }
 
     fn edit(&self, _app: &TextureCraftApp, _rect: Rect, grab: Grab, from: Pos2, to: Pos2) -> Option<(&'static str, Value)> {
-        let start = self.view.mesh_uv(from);
-        let end = self.view.mesh_uv(to);
+        let anchor = self.placement.mesh(Vec2::splat(0.5));
+        let start = self.view.mesh_uv(from, anchor);
+        let end = self.view.mesh_uv(to, anchor);
         let delta = end - start;
         if !delta.is_finite() {
             return None;
