@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::ImageRes;
+use texturecraft_geom::OrbitCamera;
 use texturecraft_geom::glam::{Mat3, Vec3};
 use texturecraft_texel::noise;
 
@@ -385,6 +386,29 @@ impl BrushSettings {
     pub fn pressure_size(&self, pressure: f32) -> f32 {
         let pressure = pressure.clamp(0.0, 1.0);
         if self.size_pressure && pressure < 1.0 { self.min_size + (1.0 - self.min_size) * pressure } else { 1.0 }
+    }
+
+    /// Radius in world units before jitter, shared by the stroke and full stamp cursor.
+    pub fn world_stamp_radius(&self, base_radius: f32, camera: &OrbitCamera, position: Vec3, pressure: f32) -> f32 {
+        const MIN_CAMERA_DISTANCE: f32 = 1e-4;
+        let radius = base_radius * self.pressure_size(pressure);
+        if self.screen_space { radius * (position.distance(camera.eye()) / camera.distance.max(MIN_CAMERA_DISTANCE)) } else { radius }
+    }
+
+    /// The stamp's normal and tangent before applying its angle and jitter.
+    pub fn stamp_frame(&self, hit_normal: Vec3, forward: Vec3, direction: Option<Vec3>, hidden: bool) -> (Vec3, Vec3) {
+        let normal = match self.alignment {
+            Alignment::Tangent => hit_normal,
+            // Use the camera axis from the side that faces the hidden surface
+            Alignment::Camera if hidden && hit_normal.dot(forward) > 0.0 => forward,
+            Alignment::Camera => -forward,
+        };
+        let camera_right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        let camera_up = camera_right.cross(forward);
+        let up_source = if self.follow_path { direction.unwrap_or(camera_up) } else { camera_up };
+        let up = (up_source - normal * normal.dot(up_source)).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+        let tangent = up.cross(normal).try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+        (normal, tangent)
     }
 
     /// Clamp every value into its valid range (input from UI, CLI or agents)

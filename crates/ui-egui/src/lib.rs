@@ -34,6 +34,7 @@ mod bake_report;
 mod bake_running;
 mod bake_scene;
 pub mod baking_log;
+mod brush_cursor;
 mod brush_pictures;
 mod brush_sheet;
 mod brush_stroke_preview;
