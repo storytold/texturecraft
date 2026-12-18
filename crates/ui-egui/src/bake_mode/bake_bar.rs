@@ -104,7 +104,9 @@ pub(crate) fn bar<'c>(app: &'c TextureCraftApp, out: &'c mut Option<BarOutput>) 
         });
         output
     };
-    Some(Placed::container_with_output("bake_bar", Bar::new(tr("Bake"), BarKind::Tool), body, out))
+    // A Tool bar scrolls its one-row body by default. Keep wrapping control rows responsive to the view's actual width
+    // so Cancel and the preview choices remain inside the pane instead of scrolling beyond its clipped edge.
+    Some(Placed::container_with_output("bake_bar", Bar::new(tr("Bake"), BarKind::Tool).wrap(), body, out))
 }
 
 /// The status line over the bar, while the bake has something to say
