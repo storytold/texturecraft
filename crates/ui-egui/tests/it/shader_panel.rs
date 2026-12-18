@@ -42,7 +42,7 @@ fn parallax_override_starts_at_the_tiled_set_atlas_strength() {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     let set = &mut session.doc.project.texture_sets[0];
     set.uv_tiles = vec![1001, 1002];
-    set.height_strength = 4.0;
+    set.height_strength = 64.0;
     let expected = set.atlas_height_strength();
     let mut harness = Harness::builder()
         .with_size(WINDOW_SIZE)
@@ -58,5 +58,5 @@ fn parallax_override_starts_at_the_tiled_set_atlas_strength() {
     harness.run_steps(STARTUP_FRAMES);
 
     assert_eq!(harness.state().session.doc.project.display.parallax_strength, Some(expected));
-    assert_eq!(expected, 2.0, "two horizontal tiles halve the atlas-wide height strength");
+    assert_eq!(expected, 32.0, "two horizontal tiles halve the inherited strength while retaining values above the override's former limit");
 }

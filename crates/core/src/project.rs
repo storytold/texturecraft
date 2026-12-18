@@ -568,6 +568,9 @@ pub const LEGACY_DIELECTRIC_F0_SCALE: f32 = 0.08;
 pub const MIN_INDEX_OF_REFRACTION: f32 = 1.0;
 pub const MAX_INDEX_OF_REFRACTION: f32 = 3.0;
 
+/// Maximum authored texture-set height and parallax strength.
+pub const MAX_PARALLAX_STRENGTH: f32 = 100.0;
+
 impl DisplaySettings {
     /// The image resource used as the environment, if any.
     pub fn environment_resource(&self) -> Option<&str> {

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use texturecraft_core::project::{ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
-use texturecraft_core::{BakedMap, Channel, EnvAlignment, ShadowMode, ToneMapping};
+use texturecraft_core::{BakedMap, Channel, EnvAlignment, MAX_PARALLAX_STRENGTH, ShadowMode, ToneMapping};
 
 use crate::commands::{CommandSpec, always, bad, boolp, can_redo, can_undo, color_param, f32p, strp, u64p, vec3};
 use crate::frame_target::FrameTarget;
@@ -116,7 +116,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, parallaxStrength? (0..16, null follows height strength), parallaxSamples? (1..64, null retains legacy 16), displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, parallaxStrength? (0..100, null follows height strength), parallaxSamples? (1..64, null retains legacy 16), displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -371,8 +371,9 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         Some(value) => Some(Some(
             value
                 .as_f64()
-                .filter(|n| n.is_finite() && (0.0..=16.0).contains(n))
-                .ok_or_else(|| bad("display.set", "parallaxStrength must be null or a number from 0 to 16"))? as f32,
+                .filter(|n| n.is_finite() && (0.0..=f64::from(MAX_PARALLAX_STRENGTH)).contains(n))
+                .ok_or_else(|| bad("display.set", format!("parallaxStrength must be null or a number from 0 to {}", MAX_PARALLAX_STRENGTH as u32)))?
+                as f32,
         )),
         None => None,
     };
@@ -760,9 +761,10 @@ mod tests {
     #[test]
     fn parallax_controls_validate_and_round_trip() {
         let mut s = sphere_session();
-        execute(&mut s, "display.set", &json!({"parallax": true, "parallaxStrength": 2.5, "parallaxSamples": 32})).unwrap();
+        execute(&mut s, "display.set", &json!({"parallax": true, "parallaxStrength": 32.0, "parallaxSamples": 32})).unwrap();
         let before = s.doc.project.display.clone();
-        for input in [json!({"parallaxStrength": -1}), json!({"parallaxSamples": 0}), json!({"parallaxSamples": 65})] {
+        assert_eq!(before.parallax_strength, Some(32.0));
+        for input in [json!({"parallaxStrength": -1}), json!({"parallaxStrength": 101}), json!({"parallaxSamples": 0}), json!({"parallaxSamples": 65})] {
             assert!(execute(&mut s, "display.set", &input).is_err());
             assert_eq!(s.doc.project.display, before);
         }

@@ -341,7 +341,7 @@ fn surface(hit: Hit, o: vec3<f32>, d: vec3<f32>) -> Surface {
     if (P.env.w > 0.0) {
         let extra0 = textureLoad(t_extra, texel_clamped(layer, 7u, uv, i32(textureDimensions(t_extra).y)), layer, 0);
         let scale = exp2(-extra0.a * 255.0 / 32.0);
-        let strength = clamp(select(info.w, P.env.z, P.env.z >= 0.0), 0.0, 16.0);
+        let strength = select(info.w, P.env.z, P.env.z >= 0.0);
         let eye = -d;
         let shift = vec2<f32>(dot(eye, tt), -dot(eye, b)) / max(dot(eye, n_geo), 0.15) * (strength / 16.0) * scale;
         let steps = clamp(u32(P.env.w), 1u, 64u);

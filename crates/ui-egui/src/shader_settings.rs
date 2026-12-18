@@ -16,7 +16,7 @@ use craft::ui::sections::{JumpSection, JumpTabs, Section};
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
-use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
+use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTION, MAX_PARALLAX_STRENGTH, MIN_INDEX_OF_REFRACTION};
 
 use crate::TextureCraftApp;
 use crate::color_bar::color_bar;
@@ -270,7 +270,8 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut override_strength = display.parallax_strength.is_some();
     let shown = Checkbox::new(Bind::bound(&mut override_strength)).label(tr("Override height strength")).show(ui);
     if let Some(&enabled) = shown.events.committed() {
-        let height = app.session.doc.project.texture_sets.get(app.session.ts()).map_or(1.0, |set| set.atlas_height_strength()).clamp(0.0, 16.0);
+        let height =
+            app.session.doc.project.texture_sets.get(app.session.ts()).map_or(1.0, |set| set.atlas_height_strength()).clamp(0.0, MAX_PARALLAX_STRENGTH);
         app.run("display.set", json!({"parallaxStrength": if enabled { Some(height) } else { None }}));
     }
     if let Some(strength) = display.parallax_strength {
@@ -281,7 +282,7 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
             strength,
             SliderLook {
                 label: tr("Parallax strength"),
-                range: 0.0..=16.0,
+                range: 0.0..=f64::from(MAX_PARALLAX_STRENGTH),
                 decimals: 2,
                 hint: Some(tr("Scales parallax depth independently of height-to-normal strength")),
             },
