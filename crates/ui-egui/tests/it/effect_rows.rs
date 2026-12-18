@@ -292,7 +292,7 @@ fn adding_from_an_unselected_effect_row_targets_that_row() {
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
     harness.run_steps(4);
-    harness.get_by_label("Effect B").click();
+    super::layer_row(&harness, "Effect B").click();
     harness.run_steps(2);
     assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(LayerId(b)));
     let undo_steps = harness.state().session.history_labels().len();
