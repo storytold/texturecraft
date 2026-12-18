@@ -1,8 +1,11 @@
 //! Instance layers (linked copies that draw another layer, possibly in another texture set) and
 //! per-layer properties set through `layer.set`.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use texturecraft_core::{Layer, LayerId, LayerKind};
+use texturecraft_geom::glam::Vec2;
 
 use crate::commands::{CommandSpec, bad, boolp, content_param, f32p, has_layer, layer_param, u64p};
 use crate::session::{Document, StackTarget};
@@ -141,34 +144,87 @@ pub(crate) fn prune_pixels(doc: &mut Document) {
 
 /// Show or hide the selected layer on the mesh part under viewport point `screen` (the Geometry
 /// mask tool): `{layer, part, shown, geometryMask}`.
-pub(crate) fn toggle_part_at(s: &mut Session, screen: texturecraft_geom::glam::Vec2, viewport: texturecraft_geom::glam::Vec2) -> Result<Value> {
-    let cmd = "tool.click";
-    let hit = s.pick(screen, viewport).ok_or_else(|| bad(cmd, "nothing under the point"))?;
-    let first = hit.tri.saturating_mul(3);
-    let part = s.mesh.submeshes.iter().find(|m| m.start <= first && first < m.start.saturating_add(m.count)).map(|m| m.name.clone());
-    let part = part.ok_or_else(|| bad(cmd, "the mesh has no parts"))?;
-    let layer = s.selected_layer().ok_or_else(|| bad(cmd, "select a layer first"))?;
-    let ts = s.doc.project.locate(layer).map_or(s.ts(), |(ts, _, _)| ts);
-    let parts = crate::set_cmds::parts(s, ts);
-    if !parts.contains(&part) {
-        return Err(bad(cmd, format!("mesh part `{part}` is not in the selected layer's texture set")));
+pub(crate) fn toggle_part_at(s: &mut Session, screen: Vec2, viewport: Vec2) -> Result<Value> {
+    let layer = geometry_selection_layer(s)?;
+    let hit = s.pick(screen, viewport).ok_or_else(|| bad("tool.click", "nothing under the point"))?;
+    toggle_triangle_part_on_layer(s, layer, hit.tri)
+}
+
+pub(crate) fn toggle_part_at_view_uv(s: &mut Session, uv: Vec2) -> Result<Value> {
+    let layer = geometry_selection_layer(s)?;
+    if !s.doc.project.texture_set(s.ts())?.visible {
+        return Err(bad("tool.click", "the selected layer's texture set is hidden"));
     }
 
-    let mut shown = s.doc.project.layers.get(&layer).and_then(|l| l.geometry_mask.clone()).unwrap_or_else(|| parts.clone());
-    let on = !shown.contains(&part);
-    if on {
-        shown.push(part.clone());
-    } else {
-        shown.retain(|p| *p != part);
+    let triangle = s.triangle_at_view_uv(uv)?;
+    toggle_triangle_part_on_layer(s, layer, triangle)
+}
+
+/// Toggle each distinct active-set part with visible surface pixels in the box.
+pub(crate) fn toggle_parts_in_box(s: &mut Session, corner: Vec2, opposite: Vec2, viewport: Vec2) -> Result<Value> {
+    let layer = geometry_selection_layer(s)?;
+    let material = s.doc.project.texture_set(s.ts())?.material;
+    let viewport = viewport.round().max(Vec2::ONE);
+    let size = (viewport.x as u32, viewport.y as u32);
+    let include = |triangle| s.triangle_in_visible_set(triangle);
+    let depth = crate::depth_device::eye_depth(s.depth_device.as_deref(), &s.mesh, &s.camera, size, true, &include).map_err(EngineError::Other)?;
+    let triangles: BTreeSet<_> = crate::polygon_fill::visible_triangles(&depth, viewport, corner.min(opposite), corner.max(opposite)).into_iter().collect();
+    let names: BTreeSet<_> = s
+        .mesh
+        .submeshes
+        .iter()
+        .filter(|part| part.material == material && triangles.range(part.start / 3..part.start.saturating_add(part.count) / 3).next().is_some())
+        .map(|part| part.name.as_str())
+        .collect();
+    let parts: Vec<_> = crate::set_cmds::parts(s, s.ts()).into_iter().filter(|part| names.contains(part.as_str())).collect();
+    let mask = toggle_parts(s, layer, &parts)?;
+
+    Ok(json!({ "layer": layer.0, "parts": parts, "geometryMask": mask }))
+}
+
+fn geometry_selection_layer(s: &Session) -> Result<LayerId> {
+    s.refuse_while_baking()?;
+    if s.stroke_active() {
+        return Err(bad("tool.click", "finish the current paint stroke first"));
     }
+    s.selected_layer().filter(|_| s.project_open).ok_or_else(|| bad("tool.click", "select a layer first"))
+}
+
+fn toggle_triangle_part_on_layer(s: &mut Session, layer: LayerId, triangle: u32) -> Result<Value> {
+    let material = s.doc.project.texture_set(s.ts())?.material;
+    let first = triangle.saturating_mul(3);
+    let part = s
+        .mesh
+        .submeshes
+        .iter()
+        .find(|part| part.material == material && part.start <= first && first < part.start.saturating_add(part.count))
+        .map(|part| part.name.clone())
+        .ok_or_else(|| bad("tool.click", "no mesh part from the selected layer's texture set under the point"))?;
+    let mask = toggle_parts(s, layer, std::slice::from_ref(&part))?;
+    let shown = mask.as_ref().is_none_or(|names| names.contains(&part));
+    Ok(json!({ "layer": layer.0, "part": part, "shown": shown, "geometryMask": mask }))
+}
+
+fn toggle_parts(s: &mut Session, layer: LayerId, toggled: &[String]) -> Result<Option<Vec<String>>> {
+    let previous = s.doc.project.layer(layer)?.geometry_mask.as_ref();
+    if toggled.is_empty() {
+        return Ok(previous.cloned());
+    }
+
+    let parts = crate::set_cmds::parts(s, s.ts());
     // In mesh order; showing every part again clears the mask.
-    let ordered: Vec<String> = parts.iter().filter(|p| shown.contains(p)).cloned().collect();
+    let ordered: Vec<_> = parts.iter().filter(|part| previous.is_none_or(|names| names.contains(*part)) != toggled.contains(*part)).cloned().collect();
     let mask = (ordered.len() != parts.len()).then_some(ordered);
-    s.edit(if on { "Show layer on part" } else { "Hide layer on part" }, |s| {
+    let label = match toggled {
+        [part] if mask.as_ref().is_none_or(|names| names.contains(part)) => "Show layer on part",
+        [_] => "Hide layer on part",
+        _ => "Toggle geometry mask parts",
+    };
+    s.edit(label, |s| {
         s.doc.project.layer_mut(layer)?.geometry_mask = mask.clone();
         Ok(())
     })?;
-    Ok(json!({ "layer": layer.0, "part": part, "shown": on, "geometryMask": mask }))
+    Ok(mask)
 }
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {

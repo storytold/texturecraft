@@ -120,6 +120,8 @@ pub(crate) enum Gesture {
         /// The box's other corner, on screen; `None` while the press is still a click.
         opposite: Option<Pos2>,
     },
+    /// A click or scene-view box changes the selected layer's geometry mask on release.
+    GeometryMask { origin: Pos2, opposite: Option<Pos2>, rect: Rect, layer: texturecraft_engine::core::LayerId, project: u64, mesh: u64 },
     /// The stencil moves with its hold down.
     StencilMove(StencilDrag),
     /// A Ctrl+drag changes the brush.
@@ -215,7 +217,7 @@ pub(crate) fn finish_unavailable_tool_gestures(app: &mut TextureCraftApp) {
         Some(Gesture::Stroke { end }) => *end,
         _ => None,
     };
-    if matches!(app.viewport_tool.gesture, Some(Gesture::Stroke { .. } | Gesture::FillBox { .. })) {
+    if matches!(app.viewport_tool.gesture, Some(Gesture::Stroke { .. } | Gesture::FillBox { .. } | Gesture::GeometryMask { .. })) {
         app.viewport_tool.gesture = None;
     }
     if !app.paint_release.pending() && app.session.stroke_active() {
@@ -295,6 +297,16 @@ fn atlas(app: &TextureCraftApp) -> UvLayout {
 /// The packed texture coordinate under the screen point `at` of the 2D view.
 fn to_uv(view: &CanvasView, layout: &UvLayout, at: Pos2) -> Vec2 {
     layout.uv_at(view.to_doc(at))
+}
+
+/// The full 2D tile-grid coordinate under `at`, used by tools that resolve a tile before sampling packed texels.
+fn to_grid_uv(view: &CanvasView, layout: &UvLayout, at: Pos2) -> Vec2 {
+    layout.grid_uv(view.to_doc(at))
+}
+
+/// Once a box starts, follow the pointer through release, even inside the click slop.
+fn geometry_mask_opposite(origin: Pos2, pointer: Pos2, slop: f32, previous: Option<Pos2>) -> Option<Pos2> {
+    (previous.is_some() || (pointer - origin).length() > slop).then_some(pointer)
 }
 
 /// Where the packed texture coordinate `uv` is on screen in the 2D view.
@@ -720,6 +732,18 @@ impl CanvasTool for ViewportTool<'_> {
             return action;
         }
 
+        // Geometry-mask gestures edit only when the press is released, so a cancelled box cannot
+        // leave a partially applied selection. The target identities are checked again on release.
+        if primary && !pointer.mods.alt && tool_acts(app) && app.session.tool.tool == Tool::GeometryMask {
+            if !rect.contains(pointer.pos) {
+                return ToolAction::Ignored;
+            }
+            let Some(layer) = app.session.selected_layer() else { return ToolAction::Ignored };
+            app.viewport_tool.gesture =
+                Some(Gesture::GeometryMask { origin: pointer.pos, opposite: None, rect, layer, project: app.session.project_id, mesh: app.session.mesh_id });
+            return ToolAction::Claimed;
+        }
+
         // The Projection tool paints only in the 3D view
         if !primary || !tool_acts(app) || app.properties_popup.open || (target == ViewTarget::Uv && projection_hint_shown(app)) {
             return ToolAction::Ignored;
@@ -772,6 +796,9 @@ impl CanvasTool for ViewportTool<'_> {
                     app.toast(error.to_string(), true);
                 }
             }
+            Gesture::GeometryMask { origin, opposite, .. } => {
+                *opposite = geometry_mask_opposite(*origin, pointer.pos, cx.slop, *opposite);
+            }
             Gesture::StencilMove(stencil) => {
                 if let Some(space) = space.as_ref() {
                     super::stencil::drag(app, stencil, pointer, space);
@@ -810,6 +837,35 @@ impl CanvasTool for ViewportTool<'_> {
 
         match gesture {
             Gesture::Navigate(_) | Gesture::Click => {}
+            Gesture::GeometryMask { origin, opposite, rect: press_rect, layer, project, mesh } => {
+                if !tool_acts(app)
+                    || app.session.tool.tool != Tool::GeometryMask
+                    || app.session.selected_layer() != Some(layer)
+                    || app.session.project_id != project
+                    || app.session.mesh_id != mesh
+                    || rect != press_rect
+                    || !press_rect.contains(origin)
+                {
+                    return;
+                }
+
+                let opposite = geometry_mask_opposite(origin, pointer.pos, cx.slop, opposite);
+                match (target, view, opposite) {
+                    (ViewTarget::Scene, _, Some(opposite)) => {
+                        let (origin, opposite) = (local(rect, origin), local(rect, opposite));
+                        app.run("tool.click", json!({"x0": origin.x, "y0": origin.y, "x1": opposite.x, "y1": opposite.y}));
+                    }
+                    (ViewTarget::Scene, _, None) => {
+                        let at = local(rect, pointer.pos);
+                        app.run("tool.click", json!({"x": at.x, "y": at.y}));
+                    }
+                    (ViewTarget::Uv, Some(view), None) => {
+                        let uv = to_grid_uv(view, &atlas(app), pointer.pos);
+                        app.run("tool.click", json!({"viewUv": [uv.x, uv.y]}));
+                    }
+                    (ViewTarget::Uv, _, Some(_)) | (ViewTarget::Uv, None, _) => {}
+                }
+            }
             Gesture::Stroke { end } => {
                 // The 2D stroke's end starts the next Shift-click line once the stroke is recorded
                 let after = end.map_or(AfterPaintCommit::None, AfterPaintCommit::UvAnchor);
@@ -891,6 +947,7 @@ impl CanvasTool for ViewportTool<'_> {
             Gesture::FillBox { .. } => {
                 app.session.end_polygon_fill_box();
             }
+            Gesture::GeometryMask { .. } => {}
             // The stencil keeps what the drag applied
             Gesture::StencilMove(_) => {}
             Gesture::Resize(adjust) => match space.as_ref() {
@@ -937,6 +994,14 @@ impl CanvasTool for ViewportTool<'_> {
                 ViewTarget::Scene => Marquee::rect(label, DocRect::from_points(space.view.to_doc(origin), space.view.to_doc(opposite))),
                 ViewTarget::Uv => Marquee::polygon(label, uv_fill_box_corners(&space.view, [origin, opposite])),
             };
+            cx.paint_marquee(&marquee.look(MarqueeLook::Band));
+        }
+
+        if let Some(Gesture::GeometryMask { origin, opposite: Some(opposite), .. }) = app.viewport_tool.gesture
+            && target == ViewTarget::Scene
+            && let Some(space) = space.as_ref()
+        {
+            let marquee = Marquee::rect(tr("Geometry mask selection").to_owned(), DocRect::from_points(space.view.to_doc(origin), space.view.to_doc(opposite)));
             cx.paint_marquee(&marquee.look(MarqueeLook::Band));
         }
 
@@ -1059,8 +1124,35 @@ impl CanvasTool for ViewportTool<'_> {
 mod tests {
     use super::*;
     use crate::state::ViewLayout;
+    use crate::uv_view::SavedUvView;
     use egui::pos2;
     use texturecraft_engine::Session;
+
+    #[test]
+    fn geometry_mask_uv_click_keeps_full_grid_coordinates_for_packed_tiles() {
+        let mut set = texturecraft_engine::core::TextureSet::new("Tiles", 0, 128);
+        set.uv_tiles = vec![1001, 1002];
+        set.tile_resolutions.insert(1002, 64);
+        let layout = UvLayout::of(Some(&set));
+        let view = SavedUvView::default().into_view(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(512.0, 512.0)), layout.size);
+        let screen = view.to_screen(craft::behavior::kurbo::Point::new(192.0, 64.0));
+
+        let grid = to_grid_uv(&view, &layout, screen);
+        let packed = to_uv(&view, &layout, screen);
+        assert_eq!(grid, layout.grid_uv(view.to_doc(screen)));
+        assert_ne!(grid, packed, "a half-resolution tile packs its sampled texels inside the full-grid block");
+    }
+
+    #[test]
+    fn geometry_mask_drag_tracks_release_after_crossing_click_slop() {
+        let origin = pos2(10.0, 10.0);
+        let beyond_slop = pos2(20.0, 10.0);
+        let back_within_slop = pos2(12.0, 10.0);
+
+        assert_eq!(geometry_mask_opposite(origin, origin, 4.0, None), None, "a click remains a single-point selection");
+        assert_eq!(geometry_mask_opposite(origin, beyond_slop, 4.0, None), Some(beyond_slop));
+        assert_eq!(geometry_mask_opposite(origin, back_within_slop, 4.0, Some(beyond_slop)), Some(back_within_slop), "release uses the current endpoint");
+    }
 
     #[test]
     fn unavailable_tools_finish_strokes_and_box_fills() {

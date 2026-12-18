@@ -46,11 +46,13 @@ impl Session {
         if sets.iter().all(|set| set.visible) {
             pick(&ctx, screen)
         } else {
-            pick_filtered(&ctx, screen, &|triangle| {
-                let material = self.mesh.material_of(triangle as usize).unwrap_or(0);
-                sets.iter().rfind(|set| set.material == material).is_none_or(|set| set.visible)
-            })
+            pick_filtered(&ctx, screen, &|triangle| self.triangle_in_visible_set(triangle as usize))
         }
+    }
+
+    pub(crate) fn triangle_in_visible_set(&self, triangle: usize) -> bool {
+        let material = self.mesh.material_of(triangle).unwrap_or(0);
+        self.doc.project.texture_sets.iter().rfind(|set| set.material == material).is_none_or(|set| set.visible)
     }
 
     /// The texture set that paints mesh material `material` (a [`SurfaceHit::material`])

@@ -1,9 +1,9 @@
 use texturecraft_compose::{DisplayKind, ImageRes};
 use texturecraft_core::{DisplaySettings, HeightToNormalMethod};
 use texturecraft_geom::glam::{Quat, Vec3};
-use texturecraft_geom::{OrbitCamera, primitives};
+use texturecraft_geom::{Mesh, OrbitCamera, SubMesh, primitives};
 use texturecraft_render::headless::Headless;
-use texturecraft_render::renderer::{TAA_SAMPLES, ViewportHeight};
+use texturecraft_render::renderer::{GeometryMaskOverlay, TAA_SAMPLES, ViewportHeight};
 use texturecraft_render::{BakeOverlay, BakeVisualization, CageGeometry, Frame, NeutralMaterial, Shade, ViewKind};
 
 /// The UI's key light (`viewport::shade`).
@@ -83,8 +83,16 @@ fn setup_scene(mut h: Headless) -> (Headless, Frame) {
     let mut cam = OrbitCamera { yaw: 0.6, pitch: 0.25, ..OrbitCamera::default() };
     let (lo, hi) = mesh.bounds();
     cam.frame(lo, hi);
-    let frame =
-        Frame { view_id: 1, size: [480, 360], kind: ViewKind::Scene, camera: cam, shade: Shade::default(), visible: vec![true, true], overlay: Vec::new() };
+    let frame = Frame {
+        view_id: 1,
+        size: [480, 360],
+        kind: ViewKind::Scene,
+        camera: cam,
+        shade: Shade::default(),
+        visible: vec![true, true],
+        overlay: Vec::new(),
+        geometry_mask: None,
+    };
     (h, frame)
 }
 
@@ -130,6 +138,85 @@ fn mixed_tile_sizes_keep_the_uv_surface_and_wire_at_the_same_position() {
             baseline = Some(image);
         }
     }
+}
+
+fn two_parts_on_one_material() -> Mesh {
+    let mut mesh = primitives::udim_plane();
+    mesh.submeshes[0].count /= 2;
+    let split = mesh.submeshes[0].count;
+    mesh.submeshes.push(SubMesh { name: "Right".into(), material: 0, start: split, count: split });
+    mesh
+}
+
+#[test]
+fn geometry_mask_stripes_follow_the_uv_surface_at_each_tile_size() {
+    let Some((mut h, mut frame)) = Headless::for_required_tests().map(setup_scene) else { return };
+    frame.kind = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
+
+    let mesh = two_parts_on_one_material();
+    let mut uniform_changes = None;
+    for (mesh_id, scale) in [(2, 1.0), (3, 0.5)] {
+        let mut packed_mesh = mesh.clone();
+        packed_mesh.map_material_uvs_with(0, |center, mut uv| {
+            let right = center.x >= 1.0;
+            let tile = if right { 1.0 } else { 0.0 };
+            let tile_scale = if right { scale } else { 1.0 };
+            uv.x = (tile + (uv.x - tile) * tile_scale) * 0.5;
+            uv.y *= tile_scale;
+            uv
+        });
+        let vertices: Vec<_> = mesh.uvs.iter().zip(&packed_mesh.uvs).map(|(uv, p)| [uv.x * 0.5, uv.y, p.x, p.y]).collect();
+        h.renderer.set_mesh_with_uv_view(&h.device, &h.queue, &packed_mesh, mesh_id, (scale != 1.0).then_some(vertices.as_slice()));
+        h.renderer.set_texture_sets(&h.device, &h.queue, &[((512, 256), 0)], 1);
+        let plain = render(&mut h, &frame, "geometry_mask_uv_plain");
+        let masked = Frame { geometry_mask: Some(GeometryMaskOverlay { texture_set: 0, excluded_parts: vec![1], color: [0.85, 0.26, 0.09] }), ..frame.clone() };
+        let striped = render(&mut h, &masked, "geometry_mask_uv_striped");
+        let center = frame.size[0] / 2;
+        let y = frame.size[1] / 2;
+        let changed = |x| plain.at(x, y).into_iter().zip(striped.at(x, y)).any(|(a, b)| a.abs_diff(b) > 1);
+        assert!((center / 3..center - 20).all(|x| !changed(x)), "the included part keeps its surface");
+        let right: Vec<_> = (center + 20..center + center / 2).map(changed).collect();
+        assert!(right.contains(&true), "the excluded part has stripes");
+        assert!(right.contains(&false), "the texture stays visible in the stripe gaps");
+        if let Some(expected) = &uniform_changes {
+            assert_eq!(expected, &right, "the mixed-size tile preserves stripe coverage");
+        } else {
+            uniform_changes = Some(right);
+        }
+        assert_same(&plain, &render(&mut h, &frame, "geometry_mask_uv_cleared"), "clearing the mask overlay restores the cached view");
+    }
+}
+
+#[test]
+fn geometry_mask_stripes_in_3d_respect_depth_and_set_visibility() {
+    let Some((mut h, mut frame)) = Headless::for_required_tests().map(setup_scene) else { return };
+    let mut mesh = two_parts_on_one_material();
+    let right_start = mesh.positions.len() / 2;
+    for position in &mut mesh.positions[right_start..] {
+        // The smaller rear part is fully inside the front part in the camera projection
+        position.x = (position.x - 1.0) * 0.4 - 1.0;
+        position.z *= 0.4;
+        position.y = -0.25;
+    }
+    h.renderer.set_mesh(&h.device, &h.queue, &mesh, 2);
+    h.renderer.set_texture_sets(&h.device, &h.queue, &[((256, 256), 0)], 1);
+    let (lo, hi) = mesh.bounds();
+    frame.camera = OrbitCamera { yaw: 0.0, pitch: 1.3, ortho: true, ..OrbitCamera::default() };
+    frame.camera.frame(lo, hi);
+    frame.shade.taa = false;
+    let plain = render(&mut h, &frame, "geometry_mask_scene_plain");
+    let masked =
+        |part| Frame { geometry_mask: Some(GeometryMaskOverlay { texture_set: 0, excluded_parts: vec![part], color: [0.85, 0.26, 0.09] }), ..frame.clone() };
+    assert_same(&plain, &render(&mut h, &masked(1), "geometry_mask_scene_occluded"), "an included front surface hides the rear stripes");
+    let front = render(&mut h, &masked(0), "geometry_mask_scene_striped");
+    assert_ne!(plain.px, front.px, "the excluded front surface shows stripes");
+    let hidden_mask = Frame { visible: vec![false], ..masked(0) };
+    let hidden = Frame { visible: vec![false], ..frame };
+    assert_same(
+        &render(&mut h, &hidden, "geometry_mask_scene_hidden"),
+        &render(&mut h, &hidden_mask, "geometry_mask_scene_hidden_stripes"),
+        "a hidden set stays hidden",
+    );
 }
 
 #[test]
@@ -439,6 +526,7 @@ fn the_height_y_factor_steepens_slopes_down_the_texture_only() {
         shade: Shade { view_mode: 4, ..Shade::default() },
         visible: vec![true],
         overlay: Vec::new(),
+        geometry_mask: None,
     };
     let doubled = shaded(&normal_view, |shade| shade.height_y_factor = 2.0);
     let center = resolution / 2;
@@ -1461,6 +1549,52 @@ fn the_hover_tint_covers_the_blurred_scattering_light_too() {
 
     assert!(checked > 0, "the neighbour has pixels with no coverage from the hovered set");
     assert!(worst_delta <= 1.0, "hovering set 0 changes the neighbouring set by up to {worst_delta} luma across {checked} pixels");
+}
+
+#[test]
+fn geometry_mask_stripes_attenuate_restored_scattering_light() {
+    let Some((mut h, frame)) = Headless::for_required_tests().map(setup_scene) else { return };
+    let flat = shaded(&frame, |s| s.view_mode = 1);
+    let covered = [mesh_mask(&mut h, &flat, &[0]), mesh_mask(&mut h, &flat, &[1])];
+    fill(&mut h, &[0, 1], DisplayKind::BaseColor, &[180, 180, 180, 255]);
+    fill(&mut h, &[0, 1], DisplayKind::Emissive, &[0, 0, 0, 255]);
+    let lit = shaded(&frame, |s| s.light = LIGHT);
+    let stripe = GeometryMaskOverlay { texture_set: 0, excluded_parts: vec![0], color: [0.0; 3] };
+    let masked = Frame { geometry_mask: Some(stripe), ..lit.clone() };
+    // A subpixel blur restores the original diffuse scattering at each pixel without spreading it.
+    let narrow = |frame: &Frame| shaded(frame, |s| s.sss_blur = Some([1e-7; 3]));
+
+    let plain = render(&mut h, &lit, "stripe_sss_plain");
+    let expected = render(&mut h, &masked, "stripe_sss_direct");
+    let restored = render(&mut h, &narrow(&masked), "stripe_sss_restored");
+    let cleared = render(&mut h, &narrow(&lit), "stripe_sss_cleared");
+
+    let width = frame.size[0];
+    let mut stripes = 0;
+    let mut gaps = 0;
+    let mut neighbours = 0;
+    for y in 1..frame.size[1] - 1 {
+        for x in 1..width - 1 {
+            // Single-sample depth and MSAA coverage can differ at the silhouette.
+            let interior = |set: usize| (y - 1..=y + 1).all(|y| (x - 1..=x + 1).all(|x| covered[set][(y * width + x) as usize]));
+            let plain = plain.luma(x, y);
+            let direct = expected.luma(x, y);
+            if interior(0) && plain > 35.0 && plain - direct > 12.0 {
+                stripes += 1;
+            } else if interior(0) && plain > 35.0 && (plain - direct).abs() <= 1.0 {
+                gaps += 1;
+            } else if interior(1) {
+                assert!((plain - direct).abs() <= 1.0, "the stripe changes the unmasked set at ({x}, {y})");
+                neighbours += 1;
+            } else {
+                continue;
+            }
+            assert!((restored.luma(x, y) - direct).abs() <= 2.0, "scattering changes stripe coverage at ({x}, {y})");
+            assert!((cleared.luma(x, y) - plain).abs() <= 2.0, "clearing the stripe changes the unmasked view at ({x}, {y})");
+        }
+    }
+
+    assert!(stripes > 0 && gaps > 0 && neighbours > 0, "the frame covers stripes, gaps and the unmasked set");
 }
 
 /// An environment that is bright only around `dir` (world space, rotation 0).

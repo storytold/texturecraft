@@ -37,6 +37,7 @@ struct Globals {
     bake_bent_normal: vec4<f32>, // xy bent normal influence on diffuse and reflections, zw unused
     uv_rotation: vec4<f32>, // xy cosine and sine of screen CCW turn, z aspect, w Sobel (1) or sharp (0)
     height_slope: vec4<f32>, // xy slope factors (y scales by UV grid columns over rows), zw unused
+    geometry_mask: vec4<f32>, // rgb stripe color in the scene, a stripe opacity
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -72,7 +73,7 @@ struct VOut {
     @location(1) nrm: vec3<f32>,
     @location(2) tan: vec4<f32>,
     @location(3) uv: vec2<f32>,
-    @location(4) @interpolate(flat) hover: u32,
+    @location(4) @interpolate(flat) flags: u32,
 };
 
 // The vertex moves along its normal by the height channel
@@ -93,21 +94,21 @@ fn vs_mesh(v: VIn, @builtin(instance_index) instance_index: u32) -> VOut {
     o.nrm = v.nrm;
     o.tan = v.tan;
     o.uv = v.uv;
-    o.hover = instance_index;
+    o.flags = instance_index;
     return o;
 }
 
 @vertex
-fn vs_uv(v: VIn) -> VOut {
-    return uv_vertex(v.uv, v.uv);
+fn vs_uv(v: VIn, @builtin(instance_index) instance_index: u32) -> VOut {
+    return uv_vertex(v.uv, v.uv, instance_index);
 }
 
 @vertex
-fn vs_uv_tiles(@location(0) vertex: vec4<f32>) -> VOut {
-    return uv_vertex(vertex.xy, vertex.zw);
+fn vs_uv_tiles(@location(0) vertex: vec4<f32>, @builtin(instance_index) instance_index: u32) -> VOut {
+    return uv_vertex(vertex.xy, vertex.zw, instance_index);
 }
 
-fn uv_vertex(view: vec2<f32>, atlas: vec2<f32>) -> VOut {
+fn uv_vertex(view: vec2<f32>, atlas: vec2<f32>, flags: u32) -> VOut {
     var o: VOut;
     let scaled = vec2<f32>(view.x * 2.0 - 1.0, 1.0 - view.y * 2.0) * g.uv_xform.xy;
 
@@ -119,6 +120,7 @@ fn uv_vertex(view: vec2<f32>, atlas: vec2<f32>) -> VOut {
     let p = turned + g.uv_xform.zw;
     o.clip = vec4<f32>(p, 0.5, 1.0);
     o.uv = atlas;
+    o.flags = flags;
     return o;
 }
 
@@ -374,16 +376,39 @@ fn mesh_color(i: VOut, front: bool) -> vec4<f32> {
 }
 
 const HOVERED_SET_INSTANCE: u32 = 1u;
+const GEOMETRY_MASK_STRIPE_INSTANCE: u32 = 2u;
+const STRIPE_PERIOD_PX: f32 = 12.0;
+const STRIPE_DARK_FRACTION: f32 = 0.125;
+const STRIPE_TINT_FRACTION: f32 = 0.45;
+
+fn geometry_mask_stripe_phase(i: VOut) -> f32 {
+    if ((i.flags & GEOMETRY_MASK_STRIPE_INSTANCE) == 0u) {
+        return 1.0; // Outside the stripe pattern
+    }
+
+    // Use viewport pixels so zooming and changing UV tile resolution keep the same stripe width
+    return fract((i.clip.x + i.clip.y) / STRIPE_PERIOD_PX);
+}
+
+fn geometry_mask_stripes(color: vec4<f32>, i: VOut) -> vec4<f32> {
+    let phase = geometry_mask_stripe_phase(i);
+    if (phase >= STRIPE_TINT_FRACTION) {
+        return color;
+    }
+
+    let stripe = select(g.geometry_mask.rgb, vec3<f32>(0.0), phase < STRIPE_DARK_FRACTION);
+    return vec4<f32>(mix(color.rgb, stripe * color.a, g.geometry_mask.a), color.a);
+}
 
 @fragment
 fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let color = mesh_color(i, front);
+    var color = mesh_color(i, front);
 
-    if (i.hover == HOVERED_SET_INSTANCE) {
-        return vec4<f32>(mix(color.rgb, g.set_hover.rgb * color.a, g.set_hover.a), color.a);
+    if ((i.flags & HOVERED_SET_INSTANCE) != 0u) {
+        color = vec4<f32>(mix(color.rgb, g.set_hover.rgb * color.a, g.set_hover.a), color.a);
     }
 
-    return color;
+    return geometry_mask_stripes(color, i);
 }
 
 // The scene behind transmissive surfaces: everything but them (what they refract).
@@ -400,14 +425,13 @@ fn fs_opaque(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 // G-buffer RGB holds scattering light and alpha holds view depth
 // Zero depth marks the background
 // Negative depth marks the hovered set when subsurface blur is active
-@fragment
-fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn gbuf_light_and_depth(i: VOut, front: bool) -> vec4<f32> {
     var z = max(dot(i.wpos - g.eye.xyz, g.fwd.xyz), 1e-4);
     var sss = vec3<f32>(0.0);
 
     if (g.scatter.w > 0.5) {
         sss = shade_mesh(i, front).sss;
-        if (i.hover == HOVERED_SET_INSTANCE) {
+        if ((i.flags & HOVERED_SET_INSTANCE) != 0u) {
             z = -z;
         }
     } else if (textureSample(t_base, samp, i.uv).a < hash12(i.clip.xy)) {
@@ -415,6 +439,22 @@ fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     }
 
     return vec4<f32>(sss, z);
+}
+
+@fragment
+fn fs_gbuf(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return gbuf_light_and_depth(i, front);
+}
+
+struct StripeGbuf {
+    @location(0) light_and_depth: vec4<f32>,
+    @location(1) stripe: f32,
+};
+
+@fragment
+fn fs_gbuf_stripe(i: VOut, @builtin(front_facing) front: bool) -> StripeGbuf {
+    let coverage = select(0.0, 1.0, geometry_mask_stripe_phase(i) < STRIPE_TINT_FRACTION);
+    return StripeGbuf(gbuf_light_and_depth(i, front), coverage);
 }
 
 // Roughness floors keep specular lobes finite
@@ -722,6 +762,10 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
 // The 2D UV view shows unlit color or a debug channel over the UV layout
 @fragment
 fn fs_uv(i: VOut) -> @location(0) vec4<f32> {
+    return geometry_mask_stripes(uv_color(i), i);
+}
+
+fn uv_color(i: VOut) -> vec4<f32> {
     let base_s = textureSample(t_base, samp, i.uv);
     let orm = textureSample(t_orm, samp, i.uv);
     let mode = i32(g.mode.x + 0.5);

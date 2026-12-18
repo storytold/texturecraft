@@ -644,6 +644,91 @@ fn a_channel_decal_reads_its_image_as_gray_and_keeps_its_channel() {
     assert!((roughness - texturecraft_engine::core::lum([0.0, 1.0, 0.0])).abs() < 0.02, "green reads as its gray, not its red: {roughness}");
 }
 
+#[test]
+fn geometry_mask_box_toggles_each_visible_part_once() {
+    use texturecraft_engine::geom::glam::{Vec3, Vec4};
+    use texturecraft_engine::geom::{Mesh, SubMesh};
+
+    let triangles = [
+        ("Body", Vec3::new(-1.5, -0.5, 0.0)),
+        ("Lid", Vec3::new(0.5, -0.5, 0.0)),
+        ("Body", Vec3::new(-0.5, 0.5, 0.0)),
+        ("Hidden", Vec3::new(-1.5, -0.5, -0.25)),
+    ];
+    let positions = triangles.iter().flat_map(|&(_, origin)| [origin, origin + Vec3::X * 0.75, origin + Vec3::Y * 0.75]).collect();
+    let uvs = (0..4).flat_map(|part| {
+        let u = part as f32 * 0.25;
+        [Vec2::new(u, 0.1), Vec2::new(u + 0.2, 0.1), Vec2::new(u, 0.4)]
+    });
+    let mesh = Mesh {
+        positions,
+        uvs: uvs.collect(),
+        indices: (0..12).collect(),
+        normals: vec![Vec3::Z; 12],
+        tangents: vec![Vec4::X; 12],
+        submeshes: triangles
+            .iter()
+            .enumerate()
+            .map(|(index, &(name, _))| SubMesh { name: name.into(), material: 0, start: index as u32 * 3, count: 3 })
+            .collect(),
+        materials: vec!["Default".into()],
+        ..Mesh::default()
+    };
+    let mut session = Session::new_project("Parts", mesh, "builtin:test", None, 128).unwrap();
+    let layer = session.selected_layer().unwrap();
+    session.viewport = Vec2::splat(400.0);
+    (session.camera.yaw, session.camera.pitch, session.camera.ortho) = (0.0, 0.0, true);
+    let (lo, hi) = session.mesh.bounds();
+    session.camera.frame(lo, hi);
+    execute(&mut session, "layer.set", &json!({"geometryMask": ["Lid", "Hidden"]})).unwrap();
+    execute(&mut session, "tool.geometryMask", &Value::Null).unwrap();
+    let history = session.history_labels().len();
+
+    let selection = execute(&mut session, "tool.click", &json!({"x0": 400, "y0": 400, "x1": 0, "y1": 0})).unwrap();
+    assert_eq!(selection["parts"], json!(["Body", "Lid"]), "two Body ranges toggle once, and the occluded part stays unchanged");
+    assert_eq!(selection["geometryMask"], json!(["Body", "Hidden"]));
+    assert_eq!(session.history_labels().len(), history + 1);
+
+    let empty = execute(&mut session, "tool.click", &json!({"x0": -20, "y0": -20, "x1": -10, "y1": -10})).unwrap();
+    assert_eq!(empty["parts"], json!([]));
+    assert_eq!(session.history_labels().len(), history + 1);
+    session.undo().unwrap();
+    assert_eq!(session.doc.project.layer(layer).unwrap().geometry_mask, Some(vec!["Lid".to_owned(), "Hidden".to_owned()]));
+}
+
+#[test]
+fn geometry_mask_uv_click_follows_the_full_mixed_resolution_grid() {
+    use texturecraft_engine::geom::glam::{Vec3, Vec4};
+    use texturecraft_engine::geom::{Mesh, SubMesh};
+
+    let mesh = Mesh {
+        positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, 2.0 * Vec3::X, 3.0 * Vec3::X, 2.0 * Vec3::X + Vec3::Y],
+        uvs: [[0.8, 0.2], [1.2, 0.2], [0.8, 0.8], [1.6, 0.6], [1.9, 0.6], [1.6, 0.9]].map(Vec2::from_array).to_vec(),
+        indices: (0..6).collect(),
+        normals: vec![Vec3::Z; 6],
+        tangents: vec![Vec4::X; 6],
+        submeshes: vec![
+            SubMesh { name: "Crossing".into(), material: 0, start: 0, count: 3 },
+            SubMesh { name: "Neighbor".into(), material: 0, start: 3, count: 3 },
+        ],
+        materials: vec!["Default".into()],
+        ..Mesh::default()
+    };
+    let mut session = Session::new_project("Parts", mesh, "builtin:test", None, 256).unwrap();
+    execute(&mut session, "textureSet.tile.resolution", &json!({"tile": 1001, "resolution": 128})).unwrap();
+    execute(&mut session, "tool.geometryMask", &Value::Null).unwrap();
+    let layer = session.selected_layer().unwrap();
+    let history = session.history_labels().len();
+
+    let selection = execute(&mut session, "tool.click", &json!({"viewUv": [0.55, 0.25]})).unwrap();
+    assert_eq!(selection["part"], "Crossing");
+    assert_eq!(selection["geometryMask"], json!(["Neighbor"]));
+    assert!(execute(&mut session, "tool.click", &json!({"viewUv": [0.62, 0.5]})).is_err(), "empty UV space must not edit the mask");
+    assert_eq!(session.history_labels().len(), history + 1);
+    session.undo().unwrap();
+    assert!(session.doc.project.layer(layer).unwrap().geometry_mask.is_none());
+}
+
 /// The Geometry mask tool: a click toggles the selected layer on the part under it.
 #[test]
 fn geometry_mask_tool_toggles_the_clicked_part() {

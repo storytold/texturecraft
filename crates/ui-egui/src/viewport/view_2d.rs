@@ -91,6 +91,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                         shade: shade_2d(app),
                         visible: app.session.doc.project.texture_sets.iter().map(|set| set.visible).collect(),
                         overlay: Vec::new(),
+                        geometry_mask: super::view_3d::geometry_mask_overlay(app, super::view_3d::geometry_mask_color(ui)),
                     };
                     sync.add(app, &space, frame);
 
@@ -138,7 +139,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     // A double click on the background puts the view back to fit zoom 1, upright, unless the path tool is editing. The
     // response carries the click only in the pass that received it, so a second pass of the frame does not reset again.
     let response = &shown.output.response;
-    if response.double_clicked() && !(tool_acts(app) && app.session.tool.tool == Tool::Path) {
+    if response.double_clicked() && !(tool_acts(app) && matches!(app.session.tool.tool, Tool::Path | Tool::GeometryMask)) {
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
 

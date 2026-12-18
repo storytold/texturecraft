@@ -75,12 +75,15 @@ fn fs_sss_h(i: FsOut) -> @location(0) vec4<f32> {
 }
 
 // Restore scattering light from the horizontal pass to the main scene in fx_a
-// Apply hover opacity at the destination so neighbouring sets keep the light they receive
+// Apply overlays at the destination so stripe gaps and neighbouring sets keep the light they receive
 @fragment
 fn fs_sss_v(i: FsOut) -> @location(0) vec4<f32> {
     let blurred = sss_blur(i.pos.xy, vec2<f32>(0.0, 1.0));
     let scene = texel_at(fx_a, i.pos.xy);
-    let scattering_weight = select(1.0, 1.0 - post.e.z, blurred.a < 0.0);
+    var scattering_weight = select(1.0, 1.0 - post.e.z, blurred.a < 0.0);
+    if (post.e.w > 0.0) {
+        scattering_weight *= 1.0 - post.e.w * texel_at(fx_b, i.pos.xy).r;
+    }
 
     return scene + vec4<f32>(blurred.rgb * scattering_weight * clamp(scene.a, 0.0, 1.0), 0.0);
 }

@@ -1116,6 +1116,7 @@ mod tests {
             shade: Default::default(),
             visible: vec![true],
             overlay: Vec::new(),
+            geometry_mask: None,
         }
     }
 
