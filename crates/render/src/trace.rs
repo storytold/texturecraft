@@ -650,6 +650,14 @@ fn parallax_uv(uv: Vec2, shift: Vec2, steps: u32, height: impl Fn(Vec2) -> f32) 
     uv + shift * hit
 }
 
+fn block_scale_texel(uv: Vec2, width: u32, height: u32) -> (u32, u32) {
+    let width = width.max(1) as i32;
+    let height = height.max(1) as i32;
+    let x = ((uv.x * width as f32).floor() as i32).clamp(0, width - 1) as u32;
+    let y = ((uv.y * height as f32).floor() as i32).clamp(0, height - 1) as u32;
+    (x, y)
+}
+
 fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, direction: Vec3, distance: f32) -> Option<Surface> {
     // Match the minimum roughness in the GPU tracer
     const SPECULAR_ROUGHNESS_FLOOR: f32 = 0.045;
@@ -688,8 +696,8 @@ fn surface(scene: &TraceScene, triangle: u32, u: f32, v: f32, origin: Vec3, dire
             let y = ((p.y * height as f32).floor() as i32).rem_euclid(height as i32) as u32;
             (x, y)
         };
-        let (x, y) = texel(uv);
-        let scale = set.composite.block_scales.at(x, y);
+        let (scale_x, scale_y) = block_scale_texel(uv, width, height);
+        let scale = set.composite.block_scales.at(scale_x, scale_y);
         let eye = -direction;
         let shift = Vec2::new(eye.dot(base_tangent), -eye.dot(bitangent)) / eye.dot(interpolated_normal).max(0.15)
             * (strength.unwrap_or(set.height_strength) / HEIGHT_SPAN)
@@ -1241,6 +1249,14 @@ mod tests {
         assert!((flat - (uv + shift * 0.25)).length() < 1e-5);
         let height = |p: Vec2| (p.x * 3.0).sin() * 0.8;
         assert!((parallax_uv(uv, shift, 1, height) - parallax_uv(uv, shift, 32, height)).length() > 1e-5);
+    }
+
+    #[test]
+    fn parallax_block_scale_uses_the_viewports_clamped_edges() {
+        assert_eq!(block_scale_texel(Vec2::new(-0.1, 0.5), 4, 2), (0, 1));
+        assert_eq!(block_scale_texel(Vec2::new(1.1, 0.5), 4, 2), (3, 1));
+        assert_eq!(block_scale_texel(Vec2::new(0.5, -0.1), 4, 2), (2, 0));
+        assert_eq!(block_scale_texel(Vec2::new(0.5, 1.1), 4, 2), (2, 1));
     }
 
     fn scene(env: &str) -> TraceScene {

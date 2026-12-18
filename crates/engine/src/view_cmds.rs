@@ -12,6 +12,17 @@ use crate::{Result, Session, cmd};
 /// The farthest depth-of-field focus distance, in world units
 const MAX_FOCUS_DISTANCE: f32 = 1e6;
 
+fn shader_parallax(s: &mut Session, p: &Value) -> Result<Value> {
+    let mut params = serde_json::Map::new();
+    for key in ["parallax", "parallaxStrength", "parallaxSamples"] {
+        if let Some(value) = p.get(key) {
+            params.insert(key.to_owned(), value.clone());
+        }
+    }
+    let params = Value::Object(params);
+    s.edit("Shader parallax", |s| display(s, &params))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -72,7 +83,7 @@ pub fn specs() -> Vec<CommandSpec> {
             None,
             "{parallax?, parallaxStrength? (null follows height), parallaxSamples? (null uses 16)}",
             always,
-            |s, p| s.edit("Shader parallax", |s| display(s, p))
+            shader_parallax
         ),
         cmd!(
             "shader.restoreDefaults",
@@ -759,6 +770,39 @@ mod tests {
         assert_eq!(saved, before);
         execute(&mut s, "display.set", &json!({"parallaxStrength": null, "parallaxSamples": null})).unwrap();
         assert_eq!((s.doc.project.display.parallax_strength, s.doc.project.display.parallax_samples), (None, None));
+    }
+
+    #[test]
+    fn shader_parallax_command_only_changes_its_documented_fields() {
+        let mut s = sphere_session();
+        let before = s.doc.project.display.clone();
+        let fov_before = s.camera.fov;
+        execute(
+            &mut s,
+            "shader.setParallax",
+            &json!({
+                "parallax": true,
+                "parallaxStrength": 2.5,
+                "parallaxSamples": 24,
+                "environment": "Night",
+                "opacity": 0.25,
+                "fov": 65.0,
+                "specGloss": true
+            }),
+        )
+        .unwrap();
+
+        let display = &s.doc.project.display;
+        assert!(display.parallax);
+        assert_eq!((display.parallax_strength, display.parallax_samples), (Some(2.5), Some(24)));
+        assert_eq!(display.environment, before.environment);
+        assert_eq!(display.env_opacity, before.env_opacity);
+        assert_eq!(display.spec_gloss, before.spec_gloss);
+        assert_eq!(s.camera.fov, fov_before);
+
+        execute(&mut s, "shader.setParallax", &json!({"parallaxStrength": null, "parallaxSamples": null, "opacity": 0.75})).unwrap();
+        assert_eq!((s.doc.project.display.parallax_strength, s.doc.project.display.parallax_samples), (None, None));
+        assert_eq!(s.doc.project.display.env_opacity, before.env_opacity, "unrelated display keys remain ignored while null clears the overrides");
     }
 
     #[test]

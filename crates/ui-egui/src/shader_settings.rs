@@ -270,7 +270,7 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut override_strength = display.parallax_strength.is_some();
     let shown = Checkbox::new(Bind::bound(&mut override_strength)).label(tr("Override height strength")).show(ui);
     if let Some(&enabled) = shown.events.committed() {
-        let height = app.session.doc.project.texture_sets.get(app.session.ts()).map_or(1.0, |set| set.height_strength).clamp(0.0, 16.0);
+        let height = app.session.doc.project.texture_sets.get(app.session.ts()).map_or(1.0, |set| set.atlas_height_strength()).clamp(0.0, 16.0);
         app.run("display.set", json!({"parallaxStrength": if enabled { Some(height) } else { None }}));
     }
     if let Some(strength) = display.parallax_strength {
