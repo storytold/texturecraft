@@ -212,6 +212,16 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
         .collect();
     harness.run_steps(12);
 
+    // Each tile's delayed hover tip has its own material preview texture. Prime both before the
+    // allocation baseline, since the menu interactions below hover these tiles too.
+    for label in [first, second] {
+        let at = harness.get_by_role_and_label(egui::accesskit::Role::ListItem, label).rect().center();
+        harness.hover_at(at);
+        harness.run_steps(60);
+    }
+    harness.hover_at(egui::pos2(-100.0, -100.0));
+    harness.run_steps(3);
+
     let allocated = |harness: &Harness<'_, TextureCraftApp>| {
         harness
             .ctx
