@@ -532,15 +532,40 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
     };
     let old_provider = provider(before);
     let new_provider = provider(after);
-    let covered_parts = |project: &Project, id: LayerId| -> BTreeSet<String> {
-        let Some(layer) = project.layers.get(&id) else { return BTreeSet::new() };
-        set.parts.iter().filter(|part| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part))).cloned().collect()
+    // `None` means universal coverage. A finite set represents named mesh parts.
+    type Coverage = Option<BTreeSet<String>>;
+    let coverage = |project: &Project, id: LayerId| -> Coverage {
+        let mut current = Some(id);
+        let mut result: Coverage = None;
+        while let Some(layer_id) = current {
+            let layer = project.layers.get(&layer_id)?;
+            if let Some(names) = &layer.geometry_mask {
+                let names: BTreeSet<_> = names.iter().cloned().collect();
+                result = Some(match result {
+                    None => names,
+                    Some(previous) => previous.intersection(&names).cloned().collect(),
+                });
+            }
+            current = project.locate(layer_id).and_then(|(_, parent, _)| parent);
+        }
+        result
     };
-    let records = |project: &Project, provider: Option<(LayerId, bool)>, id: LayerId| -> BTreeSet<String> {
+    let contains = |available: &Coverage, required: &Coverage| match (available, required) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(available), Some(required)) => required.is_subset(available),
+    };
+    let union = |left: &mut Coverage, right: Coverage| {
+        *left = match (left.take(), right) {
+            (None, _) | (_, None) => None,
+            (Some(left), Some(right)) => Some(left.union(&right).cloned().collect()),
+        };
+    };
+    let records = |project: &Project, provider: Option<(LayerId, bool)>, id: LayerId| -> Coverage {
         let owns_provider = provider.is_some_and(|(owner, mask)| {
             if mask { project.mask_owner(id) == owner } else { project.content_layer(id).is_some_and(|content| !content.is_group() && content.id == owner) }
         });
-        if owns_provider { covered_parts(project, id) } else { BTreeSet::new() }
+        if owns_provider { coverage(project, id) } else { Some(BTreeSet::new()) }
     };
     let readers = |project: &Project, id: LayerId| {
         let mut readers = BTreeSet::new();
@@ -561,7 +586,7 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
     };
     let mut todo: Vec<_> = set.stack.iter().rev().map(|id| (*id, 0)).collect();
     let mut visited = std::collections::HashSet::new();
-    let (mut old_available, mut new_available) = (BTreeSet::new(), BTreeSet::new());
+    let (mut old_available, mut new_available): (Coverage, Coverage) = (Some(BTreeSet::new()), Some(BTreeSet::new()));
     while let Some((id, depth)) = todo.pop() {
         if depth > texturecraft_core::project::MAX_DEPTH || !before.layers.get(&id).is_some_and(|layer| layer.visible) || !visited.insert((id, depth)) {
             continue;
@@ -570,15 +595,13 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
         let Some(content) = before.content_layer(id) else { continue };
         let new_reads = readers(after, id);
         if !new_reads.is_empty() {
-            let reader_parts = covered_parts(after, id);
-            let was_available: BTreeSet<_> = old_available.intersection(&reader_parts).cloned().collect();
-            let remains_available: BTreeSet<_> = new_available.intersection(&reader_parts).cloned().collect();
-            if !was_available.is_subset(&remains_available) || !new_reads.is_subset(&readers(before, id)) {
+            let needed = coverage(after, id);
+            if contains(&old_available, &needed) && !contains(&new_available, &needed) || !new_reads.is_subset(&readers(before, id)) {
                 return false;
             }
         }
-        old_available.extend(records(before, old_provider, id));
-        new_available.extend(records(after, new_provider, id));
+        union(&mut old_available, records(before, old_provider, id));
+        union(&mut new_available, records(after, new_provider, id));
         todo.extend(content.children().iter().rev().map(|child| (*child, depth + 1)));
     }
     true
