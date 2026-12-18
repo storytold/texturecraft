@@ -420,6 +420,31 @@ fn render_limits_stop_at_the_first_target_after_the_sample_floor() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn a_paused_cpu_display_edit_resolves_at_the_sample_limit_without_another_pass() {
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let app = harness.into_state();
+    let mut work = super::work(&app, (16, 16)).unwrap();
+    let mut request = super::request(&app);
+    request.budget.samples = 1;
+
+    let first = work.advance(request, || 0.0).unwrap().unwrap();
+    assert_eq!(first.samples, 1);
+
+    let mut edited = request;
+    edited.output.0 = !edited.output.0;
+    edited.paused = true;
+    assert!(work.advance(edited, || 0.0).is_none(), "Pause keeps the previous image visible");
+
+    edited.paused = false;
+    let resolved = work.advance(edited, || 0.0).expect("Resume resolves changed display settings").unwrap();
+    assert_eq!(resolved.samples, 1, "resolving the existing accumulation does not trace another pass");
+    assert_eq!(resolved.output, edited.output);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn cpu_render_resumes_and_only_restarts_for_traced_changes() {
     use std::cell::Cell;
     use std::sync::Arc;
@@ -1029,11 +1054,12 @@ fn a_submitted_gpu_save_finishes_once_after_render_retirement() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_gpu_save_awaiting_output_reports_failure_on_retirement() {
+fn a_gpu_save_awaiting_a_frame_finishes_from_the_last_shown_image_on_retirement() {
     let Some((mut app, context)) = gpu_app() else { return };
     let render = app.render_state.clone().unwrap();
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     draw_settled_gpu_frame(&mut app, &context, &render);
+    let original = super::Readback::blocking(&render.device, &render.queue, app.render.gpu.as_ref().unwrap().shown_texture()).unwrap();
     let queued = queue_gpu_save(&mut app, &context);
 
     app.ui.mode = crate::state::Mode::Rendering;
@@ -1042,10 +1068,23 @@ fn a_gpu_save_awaiting_output_reports_failure_on_retirement() {
     draw_viewport(&mut app, &context);
     queued.drop_without_applying_deltas();
 
-    assert!(app.render.gpu.is_none() && app.render.retired_save.is_none());
-    assert_eq!(pending_file_picks(&app), dialogs);
-    let message = crate::i18n::tr("Couldn't read the render back from the GPU");
-    assert_eq!(app.notices.shown().iter().filter(|notice| notice.error && notice.text == message).count(), 1);
+    assert!(app.render.gpu.is_none());
+    let awaiting = app.render.retired_save.as_ref().unwrap().clone();
+    assert!(
+        matches!(*awaiting.lock().unwrap(), super::Read::Copied(_)),
+        "retirement submits a separate copy instead of retaining an unsubmitted callback copy"
+    );
+    draw_viewport(&mut app, &context);
+    let read = awaiting.lock().unwrap();
+    let super::Read::Mapping(readback) = &*read else { panic!("the standalone copy should be mapped") };
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    assert_eq!(readback.take().flatten().unwrap(), original, "the dropped frame still saves the last image that was shown");
+    drop(read);
+    drop(awaiting);
+
+    draw_viewport(&mut app, &context);
+    assert_eq!(pending_file_picks(&app), dialogs + 1);
+    assert!(app.render.retired_save.is_none());
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1384,7 +1423,7 @@ fn a_second_pass_does_not_steer_the_samples_per_frame_again() {
     assert_eq!(spp_twice, spp_once, "the second passes did not steer them again");
 }
 
-/// A first completed callback must survive a slow frame's switch to full resolution.
+/// A first resolved callback must survive a slow frame's switch to full resolution.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn settling_after_the_first_gpu_frame_keeps_its_image() {
@@ -1393,8 +1432,9 @@ fn settling_after_the_first_gpu_frame_keeps_its_image() {
     let view = app.render.gpu.as_ref().unwrap();
     let previous_texture = view.texture;
 
-    // The callback finishes the first frame before a slow frame returns to the UI
+    // Model the callback's successful resolve before a slow frame returns to the UI
     view.status.lock().unwrap().samples = 1;
+    view.status.lock().unwrap().has_image = true;
     assert!(!view.has_image);
 
     draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1).drop_without_applying_deltas();
@@ -1403,6 +1443,22 @@ fn settling_after_the_first_gpu_frame_keeps_its_image() {
     assert_eq!(view.size, (128, 96));
     assert!(view.has_image, "resizing must read the completed callback before replacing its status");
     assert_eq!(view.held, Some(previous_texture));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn samples_without_a_resolved_image_do_not_hold_a_blank_output_across_resize() {
+    let Some((mut app, context)) = gpu_app() else { return };
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let view = app.render.gpu.as_ref().unwrap();
+    view.status.lock().unwrap().samples = 1;
+    assert!(!view.status.lock().unwrap().has_image);
+
+    draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1).drop_without_applying_deltas();
+
+    let view = app.render.gpu.as_ref().unwrap();
+    assert!(!view.has_image, "sample accounting does not prove that a resolve reached the output texture");
+    assert!(view.held.is_none(), "a blank output is not retained as the previous image");
 }
 
 /// An error the GPU reports while tracing is shown and the scene stays off the CPU tracer, until it changes.

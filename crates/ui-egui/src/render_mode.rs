@@ -102,14 +102,17 @@ impl Work {
     /// Add one pass while the latest budget permits it, retaining samples at the limit.
     fn advance(&mut self, request: Request, now_ms: impl Fn() -> f64) -> Option<FrameResult> {
         let output_changed = self.display.effects != request.output.1 || self.display.denoise != request.output.0;
+        if request.paused {
+            return None;
+        }
         self.display.effects = request.output.1;
         self.display.denoise = request.output.0;
         #[cfg(target_arch = "wasm32")]
         let partial = self.partial;
         #[cfg(not(target_arch = "wasm32"))]
         let partial = false;
-        if request.paused || (!partial && request.budget.remaining(self.tracer.samples, self.elapsed) == 0) {
-            return (!request.paused && output_changed && !partial).then(|| self.frame());
+        if !partial && request.budget.remaining(self.tracer.samples, self.elapsed) == 0 {
+            return (output_changed && !partial).then(|| self.frame());
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -179,6 +182,7 @@ struct GpuStatus {
     time: GpuTime,
     paused: bool,
     samples: u32,
+    has_image: bool,
     error: Option<(TraceEffects, String)>,
 }
 
@@ -187,9 +191,9 @@ struct GpuStatus {
 enum Read {
     #[default]
     Idle,
-    /// The next callback copies the render.
+    /// The next viewport pass copies the image currently shown.
     Wanted,
-    /// Copied in a submitted frame: map it.
+    /// Copied with a standalone submitted encoder: map it.
     Copied(Readback),
     Mapping(Readback),
 }
@@ -353,6 +357,8 @@ pub struct RenderView {
     paused_at: Option<f64>,
     project_id: Option<u64>,
     retired_save: Option<Arc<Mutex<Read>>>,
+    /// Project that requested the save now waiting in `retired_save`.
+    retired_save_project: Option<u64>,
     time_unit: TimeUnit,
     samples: u32,
     elapsed: f64,
@@ -520,7 +526,9 @@ fn sync_project(app: &mut TextureCraftApp) {
     let project_id = app.session.project_open.then_some(app.session.project_id);
     if app.render.project_id.is_some() && app.render.project_id != project_id {
         let _ = retire_gpu(app);
-        app.render = RenderView { project_id, ..RenderView::default() };
+        let retired_save = app.render.retired_save.take();
+        let retired_save_project = app.render.retired_save_project.take();
+        app.render = RenderView { project_id, retired_save, retired_save_project, ..RenderView::default() };
     }
     app.render.project_id = project_id;
 }
@@ -949,6 +957,11 @@ struct GpuFrame {
 /// renders instead.
 fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Option<GpuFrame> {
     let render_state = app.render_state.clone()?;
+    if let Some(view) = &app.render.gpu {
+        // Submit the copy independently after the frame that requested it. A callback's encoder
+        // can still be dropped by the renderer, leaving a readback that can never be mapped.
+        view.copy_requested_image(&render_state);
+    }
     if app.render.is_paused() {
         let view = app.render.gpu.take()?;
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
@@ -960,7 +973,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         if pending {
             ctx.request_repaint();
         }
-        if poll_read(app, &render_state.device, &view.read) {
+        if poll_read(app, &render_state.device, &view.read, true) {
             ctx.request_repaint();
         }
         let texture = show_image(view.has_image, app.render.samples).then_some(view.held.unwrap_or(view.texture));
@@ -992,7 +1005,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
                 render_state.queue.submit([encoder.finish()]);
             }
             drop(read);
-            if poll_read(app, &render_state.device, &view.read) {
+            if poll_read(app, &render_state.device, &view.read, true) {
                 ctx.request_repaint();
             }
             app.render.gpu = Some(view);
@@ -1031,8 +1044,8 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     let key = key(app, &scene_key, size);
     let mut previous = app.render.gpu.take();
     if let Some(view) = previous.as_mut() {
-        // Read the completed callback before resizing replaces its status
-        view.has_image |= view.status.lock().unwrap_or_else(PoisonError::into_inner).samples > 0;
+        // A sample count alone does not mean the output has been resolved into a display texture.
+        view.has_image |= view.status.lock().unwrap_or_else(PoisonError::into_inner).has_image;
     }
 
     let mut view = match previous {
@@ -1171,7 +1184,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     }
 
     app.render.samples = samples;
-    if poll_read(app, &render_state.device, &view.read) {
+    if poll_read(app, &render_state.device, &view.read, true) {
         ctx.request_repaint();
     }
 
@@ -1189,7 +1202,6 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         out: view.out.clone(),
         out_view: view.out_view.clone(),
         status: view.status.clone(),
-        read: view.read.clone(),
     };
     if let Some(held) = view.held {
         let elapsed = now - view.held_since;
@@ -1210,7 +1222,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
 
 /// Advance "Save render..." on the GPU: map the copy once its frame was submitted, then save.
 /// True while it is pending.
-fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, source: &Mutex<Read>) -> bool {
+fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, source: &Mutex<Read>, allow_save: bool) -> bool {
     let mut read = source.lock().unwrap_or_else(PoisonError::into_inner);
     let pixels = match std::mem::take(&mut *read) {
         Read::Copied(r) => {
@@ -1237,10 +1249,11 @@ fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, source: &Mutex<Re
     let pending = !matches!(*read, Read::Idle);
     drop(read);
     match pixels {
-        Some(Some((width, height, pixels))) => {
+        Some(Some((width, height, pixels))) if allow_save => {
             let png = encode_png(width, height, &pixels);
             save(app, png);
         }
+        Some(Some(_)) => {}
         Some(None) => app.toast(tr("Couldn't read the render back from the GPU"), true),
         None => {}
     }
@@ -1264,7 +1277,6 @@ pub(crate) struct TraceCallback {
     out: wgpu::Texture,
     out_view: wgpu::TextureView,
     status: Arc<Mutex<GpuStatus>>,
-    read: Arc<Mutex<Read>>,
 }
 
 impl TraceCallback {
@@ -1329,11 +1341,6 @@ impl TraceCallback {
         }
         drop(status);
 
-        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*read, Read::Wanted) {
-            *read = Read::Copied(Readback::new(device, encoder, &self.out));
-        }
-
         Ok(())
     }
 }
@@ -1385,12 +1392,16 @@ impl CallbackTrait for TraceCallback {
             };
 
             let samples = trace_state.tracer.samples();
+            let has_image = trace_state.resolved.is_some();
             resources.insert(trace_state);
-            render_result.map(|()| samples)
+            render_result.map(|()| (samples, has_image))
         });
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         match result {
-            Ok(samples) => status.samples = samples,
+            Ok((samples, has_image)) => {
+                status.samples = samples;
+                status.has_image |= has_image;
+            }
             Err(error) => status.error = Some((self.display.effects, error)),
         }
 
@@ -1423,6 +1434,12 @@ fn release_gpu(app: &mut TextureCraftApp) -> Option<Arc<Mutex<Read>>> {
 }
 
 fn retire_gpu(app: &mut TextureCraftApp) -> bool {
+    let copy_wanted = app.render.gpu.as_ref().is_some_and(|view| matches!(&*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Wanted));
+    if copy_wanted && let (Some(view), Some(render)) = (&app.render.gpu, &app.render_state) {
+        // A save can outlive the frame whose callback requested it. Copy the last image shown
+        // with an explicitly submitted encoder before releasing the GPU view.
+        view.copy_requested_image(render);
+    }
     let Some(read) = release_gpu(app) else { return false };
     let state = std::mem::replace(&mut *read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle);
     match state {
@@ -1434,6 +1451,7 @@ fn retire_gpu(app: &mut TextureCraftApp) -> bool {
         pending @ (Read::Copied(_) | Read::Mapping(_)) if app.render.retired_save.is_none() => {
             *read.lock().unwrap_or_else(PoisonError::into_inner) = pending;
             app.render.retired_save = Some(read);
+            app.render.retired_save_project = app.render.project_id;
             true
         }
         Read::Copied(_) | Read::Mapping(_) => {
@@ -1515,12 +1533,15 @@ fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, current: Budget) {
 pub(crate) fn prepare_viewport(app: &mut TextureCraftApp, ctx: &egui::Context) {
     sync_project(app);
     let Some(read) = app.render.retired_save.take() else { return };
+    let owner = app.render.retired_save_project.take();
+    let allow_save = owner.is_some() && owner == app.render.project_id;
     let Some(device) = app.render_state.as_ref().map(|render| render.device.clone()) else {
         app.toast(tr("Couldn't read the render back from the GPU"), true);
         return;
     };
-    if poll_read(app, &device, &read) {
+    if poll_read(app, &device, &read, allow_save) {
         app.render.retired_save = Some(read);
+        app.render.retired_save_project = owner;
         ctx.request_repaint();
     }
 }
@@ -1798,5 +1819,10 @@ pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Stop rendering (leaving Rendering mode frees the worker, the GPU memory and the image).
 pub fn stop(app: &mut TextureCraftApp) {
     retire_gpu(app);
-    app.render = RenderView { project_id: app.render.project_id, retired_save: app.render.retired_save.take(), ..RenderView::default() };
+    app.render = RenderView {
+        project_id: app.render.project_id,
+        retired_save: app.render.retired_save.take(),
+        retired_save_project: app.render.retired_save_project.take(),
+        ..RenderView::default()
+    };
 }
