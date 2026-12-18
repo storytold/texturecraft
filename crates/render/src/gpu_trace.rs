@@ -49,12 +49,20 @@ fn uniform_set_capacity(limits: &wgpu::Limits) -> u32 {
 /// Post uniform slots: resolve and denoise init, then the five à-trous steps.
 const STEPS: [u32; 6] = [0, 1, 2, 4, 8, 16];
 const WORKGROUP: u32 = 8;
-/// Bound ray samples queued in one dispatch so long path-trace jobs do not monopolize the GPU.
+/// Bound pixel-sample invocations in each path-trace submission.
 const MAX_SAMPLE_WORK_PER_SUBMISSION: u64 = 2_000_000;
 const MAX_SAMPLES_PER_SUBMISSION: u32 = 16;
 
-fn samples_per_submission(width: u32, height: u32) -> u32 {
-    let pixels = u64::from(width).saturating_mul(u64::from(height)).max(1);
+fn trace_tile_size(width: u32, height: u32) -> [u32; 2] {
+    let width = width.max(1);
+    let height = height.max(1);
+    let tile_width = width.min(MAX_SAMPLE_WORK_PER_SUBMISSION as u32);
+    let tile_height = height.min((MAX_SAMPLE_WORK_PER_SUBMISSION / u64::from(tile_width)).max(1) as u32);
+    [tile_width, tile_height]
+}
+
+fn samples_per_submission(tile: [u32; 2]) -> u32 {
+    let pixels = u64::from(tile[0]).saturating_mul(u64::from(tile[1])).max(1);
     (MAX_SAMPLE_WORK_PER_SUBMISSION / pixels).clamp(1, u64::from(MAX_SAMPLES_PER_SUBMISSION)) as u32
 }
 const POST_SLOTS: usize = STEPS.len() + 2 * BLOOM_LEVELS - 1;
@@ -74,6 +82,7 @@ struct Head {
     inv_vp: [f32; 16],
     forward: [f32; 4],
     size: [u32; 4],
+    tile: [u32; 4],
     cfg: [u32; 4],
     env: [f32; 4],
     sigma: [f32; 4],
@@ -720,6 +729,31 @@ impl GpuTracer {
         settings: &TraceSettings,
         spp: u32,
     ) -> bool {
+        let Some(acc) = &self.acc else { return false };
+        let width = acc.width;
+        let height = acc.height;
+        let passed = self.pass_region(device, queue, encoder, cam, settings, spp, 0, 0, width, height);
+        if passed {
+            self.samples = self.samples.saturating_add(spp.max(1));
+        }
+        passed
+    }
+
+    /// Add samples to one region while keeping full-image coordinates for rays and accumulation.
+    #[allow(clippy::too_many_arguments)]
+    fn pass_region(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        cam: &OrbitCamera,
+        settings: &TraceSettings,
+        spp: u32,
+        tile_x: u32,
+        tile_y: u32,
+        tile_width: u32,
+        tile_height: u32,
+    ) -> bool {
         let (Some(acc), Some(geo), Some(env), Some(mat), Some(sc)) = (&self.acc, &self.geometry, &self.env, &self.materials, &self.scene) else { return false };
         let bind = self.bind.get_or_insert_with(|| {
             let mut entries = vec![
@@ -742,6 +776,7 @@ impl GpuTracer {
             inv_vp: inv_vp.to_cols_array(),
             forward: cam.forward().extend(sc.eps).to_array(),
             size: [w, h, self.samples, spp.max(1)],
+            tile: [tile_x, tile_y, tile_width, tile_height],
             cfg: [settings.bounces, u32::from(sc.spec_gloss), u32::from(env.light), (mat.info.len() - 1) as u32],
             env: [sin, cos, 0.0, 0.0],
             sigma: sc.sigma.extend(0.0).to_array(),
@@ -769,9 +804,8 @@ impl GpuTracer {
         let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tc_trace"), timestamp_writes: None });
         cpass.set_pipeline(&self.trace_pipe);
         cpass.set_bind_group(0, &*bind, &[]);
-        cpass.dispatch_workgroups(w.div_ceil(WORKGROUP), h.div_ceil(WORKGROUP), 1);
+        cpass.dispatch_workgroups(tile_width.div_ceil(WORKGROUP), tile_height.div_ceil(WORKGROUP), 1);
         drop(cpass);
-        self.samples = self.samples.saturating_add(spp.max(1));
         true
     }
 
@@ -906,16 +940,24 @@ impl GpuTracer {
         queue.submit([enc.finish()]);
         let (w, h) = self.acc.as_ref().map_or((1, 1), |a| (a.width, a.height));
 
-        // Bound each submission's pixel-sample work, especially on Windows where a long
-        // dispatch can trigger the graphics watchdog and reset the device.
-        let chunk = samples_per_submission(w, h);
+        // Split both dimensions when even one full-frame sample exceeds the submission bound.
+        let tile_size = trace_tile_size(w, h);
+        let chunk = samples_per_submission(tile_size);
         while self.samples < samples {
-            let mut enc = encoder();
-            if !self.pass(device, queue, &mut enc, cam, settings, chunk.min(samples - self.samples)) {
-                return Err("GPU path tracing: the scene is incomplete".into());
-            }
+            let spp = chunk.min(samples - self.samples);
+            for tile_y in (0..h).step_by(tile_size[1] as usize) {
+                for tile_x in (0..w).step_by(tile_size[0] as usize) {
+                    let tile_width = tile_size[0].min(w - tile_x);
+                    let tile_height = tile_size[1].min(h - tile_y);
+                    let mut enc = encoder();
+                    if !self.pass_region(device, queue, &mut enc, cam, settings, spp, tile_x, tile_y, tile_width, tile_height) {
+                        return Err("GPU path tracing: the scene is incomplete".into());
+                    }
 
-            queue.submit([enc.finish()]);
+                    queue.submit([enc.finish()]);
+                }
+            }
+            self.samples = self.samples.saturating_add(spp);
         }
 
         let out = Self::output_texture(device, w, h);
@@ -995,14 +1037,31 @@ mod tests {
 
     #[test]
     fn path_trace_submission_sample_work_is_bounded() {
-        let full = samples_per_submission(1200, 750);
-        assert_eq!(full, 2, "a 1200 × 750 dispatch queues at most two samples per pixel");
-        assert!(u64::from(full) * 1200 * 750 <= MAX_SAMPLE_WORK_PER_SUBMISSION);
-        for (width, height) in [(64, 64), (1920, 1080), (u32::MAX, u32::MAX)] {
-            let spp = samples_per_submission(width, height);
-            assert!((1..=MAX_SAMPLES_PER_SUBMISSION).contains(&spp));
-            assert!(spp == 1 || u64::from(spp) * u64::from(width) * u64::from(height) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+        let full = trace_tile_size(1200, 750);
+        let spp = samples_per_submission(full);
+        assert_eq!(full, [1200, 750]);
+        assert_eq!(spp, 2, "a 1200 × 750 tile queues at most two samples per pixel");
+        assert!(u64::from(spp) * u64::from(full[0]) * u64::from(full[1]) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+        for (width, height) in [(1920, 1080), (3840, 2160), (16_384, 16_384)] {
+            let tile = trace_tile_size(width, height);
+            let spp = samples_per_submission(tile);
+            assert!(u64::from(tile[0]) * u64::from(tile[1]) * u64::from(spp) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+
+            let mut pixels = 0u64;
+            for y in (0..height).step_by(tile[1] as usize) {
+                for x in (0..width).step_by(tile[0] as usize) {
+                    let tile_width = tile[0].min(width - x);
+                    let tile_height = tile[1].min(height - y);
+                    let work = u64::from(tile_width) * u64::from(tile_height) * u64::from(spp);
+                    assert!(work <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+                    pixels += u64::from(tile_width) * u64::from(tile_height);
+                }
+            }
+            assert_eq!(pixels, u64::from(width) * u64::from(height));
         }
+
+        let enormous = trace_tile_size(u32::MAX, u32::MAX);
+        assert!(u64::from(enormous[0]) * u64::from(enormous[1]) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
     }
 
     fn camera() -> OrbitCamera {
