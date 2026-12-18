@@ -297,7 +297,7 @@ fn adding_from_an_unselected_effect_row_targets_that_row() {
     assert_eq!(harness.state().session.target, texturecraft_engine::StackTarget::Effect(LayerId(b)));
     let undo_steps = harness.state().session.history_labels().len();
 
-    harness.get_by_label("Effect A").click_secondary();
+    super::layer_row(&harness, "Effect A").click_secondary();
     harness.run_steps(3);
     harness.get_by_label("Add above").focus();
     harness.key_press(egui::Key::ArrowRight);
