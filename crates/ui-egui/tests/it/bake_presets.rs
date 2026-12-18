@@ -222,7 +222,7 @@ fn a_finished_bake_toasts_maps_and_time_and_logs_them() {
 fn a_running_bake_keeps_its_controls_visible_in_a_narrow_split_view() {
     let mut harness = harness_at(egui::vec2(800.0, 900.0));
     harness.state_mut().ui.layout = ViewLayout::Split;
-    harness.state_mut().ui.prefs.live_preview_baking = false;
+    harness.state_mut().ui.prefs.live_preview_baking = true;
     harness.run_steps(2);
 
     harness.state_mut().start_bake(vec![0]);
