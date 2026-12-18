@@ -1137,6 +1137,7 @@ mod tests {
         let mut app = app();
         let canvas = crate::detached_canvases::Canvas::TwoD;
         let other_canvas = crate::detached_canvases::Canvas::ThreeD;
+        let swap_views = !app.ui.swap_views;
         let previous = crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
         let other_bounds = crate::detached_canvases::CanvasBounds { position: Some([50.0, 60.0]), size: [800.0, 600.0] };
         app.ui.detached_canvases.set_detached(canvas, true);
@@ -1144,11 +1145,15 @@ mod tests {
         app.ui.detached_canvases.remember_bounds(other_canvas, other_bounds);
         app.ui.detached_canvases.update_child_stroke(false, true);
 
-        let set =
-            handle(&mut app, &ctx, "ui.set", &json!({"hide_ui": true, "detached_canvases": {"two_d_bounds": {"position": [30.0, 40.0], "size": [0.0, -1.0]}}}));
+        let set = handle(
+            &mut app,
+            &ctx,
+            "ui.set",
+            &json!({"swap_views": swap_views, "detached_canvases": {"two_d_bounds": {"position": [30.0, 40.0], "size": [0.0, -1.0]}}}),
+        );
 
         assert_eq!(set["ok"], true, "an invalid placement does not prevent unrelated UI updates: {set}");
-        assert!(app.ui.hide_ui, "the unrelated field in the patch is applied");
+        assert_eq!(app.ui.swap_views, swap_views, "the unrelated field in the patch is applied");
         assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(previous), "the last valid placement remains available");
         assert_eq!(app.ui.detached_canvases.bounds(other_canvas), Some(other_bounds), "the other canvas is unchanged");
         assert_eq!(app.ui.detached_canvases.window_bounds(), Some(previous), "the active native window keeps its live geometry");
