@@ -477,6 +477,38 @@ mod tests {
     use texturecraft_engine::geom::primitives;
 
     #[test]
+    fn descendant_inherits_folder_color_unless_it_has_its_own_tag() {
+        let mut session = Session::new_project("tags", primitives::plane(1.0, 1), "builtin:plane", None, 64).unwrap();
+        let child = session.selected_layer().unwrap();
+        let folder = LayerId(execute(&mut session, "layer.group", &json!({"layer": child.0})).unwrap()["layer"].as_u64().unwrap());
+        execute(&mut session, "layer.colorTag", &json!({"layer": folder.0, "tag": 2})).unwrap();
+        let model = LayersModel::of(&session, None, Channel::BaseColor);
+        assert_eq!(model.info(&LayerKey(child)).color, Some(DataColor::new(TAG_COLORS[2].lerp_to_gamma(Color32::BLACK, 0.35))));
+
+        execute(&mut session, "layer.colorTag", &json!({"layer": child.0, "tag": 5})).unwrap();
+        let model = LayersModel::of(&session, None, Channel::BaseColor);
+        assert_eq!(model.info(&LayerKey(child)).color, Some(DataColor::new(TAG_COLORS[5])));
+    }
+
+    #[test]
+    fn missing_anchor_warning_clears_when_its_provider_is_restored() {
+        let mut session = Session::new_project("anchors", primitives::sphere(1.0, 16, 8), "builtin:sphere", None, 64).unwrap();
+        let provider = session.selected_layer().unwrap();
+        execute(&mut session, "mask.add.black", &json!({"layer": provider.0})).unwrap();
+        let anchor = execute(&mut session, "effect.add.anchor", &json!({"layer": provider.0, "target": "mask"})).unwrap()["effect"].as_u64().unwrap();
+        let reader = LayerId(execute(&mut session, "layer.add.fill", &json!({"name": "Reader"})).unwrap()["layer"].as_u64().unwrap());
+        execute(&mut session, "layer.fill.set", &json!({"layer": reader.0, "channel": "roughness", "anchor": anchor})).unwrap();
+
+        let model = LayersModel::of(&session, None, Channel::BaseColor);
+        assert_eq!(model.info(&LayerKey(reader)).warning, None, "an existing anchor is legitimate");
+        execute(&mut session, "effect.remove", &json!({"effect": anchor})).unwrap();
+        let model = LayersModel::of(&session, None, Channel::BaseColor);
+        let info = model.info(&LayerKey(reader));
+        assert_eq!(info.warning.as_deref(), Some("An anchor point used by this layer is missing."));
+        assert!(info.description.as_deref().is_some_and(|description| description.contains("missing")));
+    }
+
+    #[test]
     fn the_open_stack_follows_the_selection_and_closes_when_its_layer_goes() {
         let mut session = Session::new_project("thumb", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
         let layer = session.selected_layer().unwrap();
