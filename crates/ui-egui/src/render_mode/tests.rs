@@ -1535,6 +1535,47 @@ fn a_prepared_but_unpainted_gpu_resolve_is_not_a_displayed_image() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn a_dropped_timestamped_prepare_abandons_its_unsubmitted_readback_before_retrying() {
+    let Some((mut app, context)) = gpu_app_with_timestamps(true) else { return };
+    let render = app.render_state.clone().unwrap();
+    if !super::GpuTime::supported(&render.device, &render.queue) {
+        let info = render.adapter.get_info();
+        eprintln!("skipping: no timestamp queries for {} ({:?})", info.name, info.backend);
+        return;
+    }
+
+    let (commands, encoder) = prepare_gpu_frame(&render, &context, draw_gpu(&mut app, &context, 0.0));
+    {
+        let view = app.render.gpu.as_ref().unwrap();
+        let status = view.status.lock().unwrap();
+        assert!(status.frame_prepared, "the callback prepared trace work");
+        assert!(status.time.pending(), "the callback queued a timestamp readback on this encoder");
+        assert_eq!(status.samples, 0, "prepared samples are not committed before paint");
+    }
+
+    // Model a surface acquisition failure after the callback encoded, but before the encoder was submitted.
+    drop(commands);
+    drop(encoder);
+    let retry = draw_gpu(&mut app, &context, 0.01);
+    {
+        let view = app.render.gpu.as_ref().unwrap();
+        let status = view.status.lock().unwrap();
+        assert!(!status.frame_prepared, "the next UI pass retires the unsubmitted frame");
+        assert!(!status.time.pending(), "its unsubmitted timestamp readback cannot block new work");
+        assert!(status.retry_trace, "the callback retries work dropped with the encoder");
+    }
+
+    submit_gpu_frame(&render, &context, retry);
+    let view = app.render.gpu.as_ref().unwrap();
+    let status = view.status.lock().unwrap();
+    assert!(!status.frame_prepared, "paint commits the retried callback");
+    assert!(!status.retry_trace, "the retry flag is consumed by the callback");
+    assert!(status.samples > 0, "sampling resumes after the dropped frame");
+    assert!(status.time.pending(), "the new timestamp query belongs to submitted retry work");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn a_dropped_noop_prepare_keeps_an_earlier_submitted_timestamp_query() {
     let Some((mut app, context)) = gpu_app_with_timestamps(true) else { return };
     let render = app.render_state.clone().unwrap();
