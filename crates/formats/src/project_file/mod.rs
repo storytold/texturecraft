@@ -458,12 +458,25 @@ fn read_tiles(reader: &mut impl Read, (width, height): (u32, u32), components: u
     let mut shared = craft::zip::Budget::new("project", budget.remaining());
     let mut image = None;
     let result = craft::tcraft::read_tiles(reader, layout, u64::MAX, &mut shared, |x, y, values| {
-        image.get_or_insert_with(|| TileImage::new(width, height, components)).set_tile(x, y, Some(Arc::new(values)));
+        if image.is_none() {
+            image = Some(TileImage::try_new(width, height, components).map_err(|_| craft::tcraft::Error::Limit("tile table allocation failed".into()))?);
+        }
+        if let Some(image) = image.as_mut() {
+            image.set_tile(x, y, Some(Arc::new(values)));
+        }
         Ok(())
     });
     let (bytes, result) = codec_result(result, &shared, budget, entry_name);
 
-    (bytes, result.map(|()| image.unwrap_or_else(|| TileImage::new(width, height, components))))
+    (
+        bytes,
+        result.and_then(|()| {
+            image.map_or_else(
+                || TileImage::try_new(width, height, components).map_err(|_| FormatError::TooLarge(format!("{entry_name}: tile table allocation failed"))),
+                Ok,
+            )
+        }),
+    )
 }
 
 fn read_baked(reader: &mut impl Read, declared_bytes: u64, components: usize, budget: &LoadBudget, entry_name: &str) -> Charged<(u32, u32, Vec<f32>)> {

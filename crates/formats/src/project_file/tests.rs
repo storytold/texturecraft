@@ -791,6 +791,16 @@ fn recovery_does_not_accept_unrelated_json_errors() {
     assert!(error.to_string().contains("duplicate field"), "{error}");
 }
 
+fn archive_load_bytes(bytes: &[u8], project: &Project) -> u64 {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    (0..archive.len())
+        .map(|index| {
+            let entry = archive.by_index(index).unwrap();
+            entry.size() + pixel_table_bytes(project, &entry.name().unwrap()).unwrap().unwrap_or(0)
+        })
+        .sum()
+}
+
 #[test]
 fn project_open_limit_counts_every_loaded_entry_kind() {
     let paint = sample().paint;
@@ -809,8 +819,7 @@ fn project_open_limit_counts_every_loaded_entry_kind() {
 
     for (name, data) in entries {
         let bytes = zip_with(&[(&name, data)]);
-        let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        let total_bytes: u64 = (0..archive.len()).map(|index| archive.by_index(index).unwrap().size()).sum();
+        let total_bytes = archive_load_bytes(&bytes, &sample().pf.project);
 
         let accepted = load_capped(&bytes, total_bytes).unwrap();
         let error = load_capped(&bytes, total_bytes - 1).unwrap_err();
@@ -826,8 +835,7 @@ fn project_open_limit_counts_every_loaded_entry_kind() {
 fn project_open_limit_is_shared_across_the_whole_archive() {
     let project = sample().pf;
     let bytes = serial_bytes(&project);
-    let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
-    let total_bytes: u64 = (0..archive.len()).map(|index| archive.by_index(index).unwrap().size()).sum();
+    let total_bytes = archive_load_bytes(&bytes, &project.project);
 
     let accepted = load_capped(&bytes, total_bytes).unwrap();
     let error = load_capped(&bytes, total_bytes - 1).unwrap_err();
