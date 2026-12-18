@@ -512,7 +512,7 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     let interface = vec![
         RowSpec::new(key::LANGUAGE, tr("Language"), RowKind::choice(language, languages)).keywords("language locale"),
         RowSpec::new(key::KEYBOARD_HELPER, tr("Show keyboard helper"), RowKind::Custom),
-        RowSpec::new(key::WORLD_AXES, tr("Show world axes"), RowKind::Custom),
+        RowSpec::new(key::WORLD_AXES, tr("Show world axes"), RowKind::Bool(prefs.show_world_axes)),
         RowSpec::new(key::BACKGROUND, tr("Background color"), RowKind::Custom).keywords("top bottom background colour eyedropper"),
         RowSpec::new(key::ONLY_SELECTED, tr("Only display the selected material when painting"), RowKind::Custom)
             .help(tr("The keyboard helper and selected-material view preferences are saved for future use.")),
@@ -703,7 +703,6 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
         key::BACKGROUND => background_row(host, ui),
         key::KEYBOARD_HELPER => set_checkbox(ui, &mut host.draft.prefs.show_keyboard_helper, None),
-        key::WORLD_AXES => set_checkbox(ui, &mut host.draft.prefs.show_world_axes, None),
         key::ONLY_SELECTED => set_checkbox(ui, &mut host.draft.prefs.only_selected_material_when_painting, None),
         key::START_PREVIEW => set_checkbox(
             ui,
