@@ -156,7 +156,16 @@ fn a_tool_that_cant_act_ignores_the_view() {
         drag_across_the_view(&mut harness);
 
         let shown = notices(&harness);
-        assert!(shown.is_empty(), "{tool:?} on a fill layer: no error toast, got {:?}", shown.first().map(|(text, _)| text));
+        if tool == Tool::Paint {
+            assert!(
+                shown.iter().any(|(text, error)| *error && text.contains("Paint strokes need a paint layer")),
+                "paint explains how to continue on fill content"
+            );
+            harness.get_by_label("Dismiss").click();
+            harness.run_steps(2);
+        } else {
+            assert!(shown.is_empty(), "{tool:?} on a fill layer shows no unrelated notice, got {:?}", shown.first().map(|(text, _)| text));
+        }
         let state = harness.state();
         assert_eq!(state.session.history_labels().len(), steps_before, "{tool:?} on a fill layer changes nothing");
         assert!(state.session.tool.path.points.is_empty(), "{tool:?} places no path points");

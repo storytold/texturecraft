@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, LayerId};
+use texturecraft_engine::formats::FileFormat;
 use texturecraft_engine::geom::{NO_TRI, primitives};
 use texturecraft_engine::{Session, execute};
 
@@ -110,6 +111,54 @@ fn mask_export_writes_a_16_bit_gray_png() {
 }
 
 #[test]
+fn mask_export_writes_the_format_named_by_each_suffix() {
+    let (mut s, layer) = session_with_mask(primitives::material_ball(), "builtin:material_ball", 128, 0.25);
+    let dir = temp_dir("formats");
+    for format in FileFormat::ALL {
+        let path = dir.join(format!("my mask.{}", format.extension()));
+        let done = execute(&mut s, "mask.export", &json!({"layer": layer.0, "path": path.display().to_string()}))
+            .unwrap_or_else(|error| panic!("{format:?}: {error}"));
+        assert_eq!(done["files"], json!([path.display().to_string()]));
+
+        let bytes = std::fs::read(&path).unwrap();
+        let correct = match format {
+            FileFormat::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            FileFormat::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
+            FileFormat::Tga => {
+                image::load_from_memory_with_format(&bytes, image::ImageFormat::Tga).is_ok_and(|image| (image.width(), image.height()) == (128, 128))
+            }
+            FileFormat::Tiff => bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
+            FileFormat::Bmp => bytes.starts_with(b"BM"),
+            FileFormat::Webp => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()),
+            FileFormat::Exr => bytes.starts_with(b"\x76\x2f\x31\x01"),
+            FileFormat::Hdr => bytes.starts_with(b"#?RADIANCE"),
+            FileFormat::Jng => bytes.starts_with(b"\x8bJNG\r\n\x1a\n"),
+            FileFormat::Pgm => bytes.starts_with(b"P5\n"),
+            FileFormat::Psd => bytes.starts_with(b"8BPS\0\x01"),
+        };
+        assert!(correct, "{} does not hold a real {format:?} image", path.display());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn invalid_formats_leave_the_destination_untouched() {
+    let (mut s, layer) = session_with_mask(primitives::material_ball(), "builtin:material_ball", 128, 0.5);
+    let dir = temp_dir("invalid-format");
+    let path = dir.join("keep.png");
+    std::fs::write(&path, b"keep this file").unwrap();
+
+    for format in [json!("unrecognized"), json!(42), json!("tiff")] {
+        let error = execute(&mut s, "mask.export", &json!({"layer": layer.0, "path": path.display().to_string(), "format": format})).unwrap_err();
+        assert!(error.to_string().contains("format"), "{error}");
+    }
+
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep this file");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_tiled_set_exports_one_file_per_tile_at_each_tiles_size() {
     let (mut s, layer) = session_with_mask(primitives::udim_plane(), "builtin:udim_plane", 256, 0.5);
     execute(&mut s, "textureSet.tile.resolution", &json!({"ts": 0, "tile": 1002, "resolution": 128})).unwrap();
@@ -142,5 +191,26 @@ fn a_tiled_set_exports_one_file_per_tile_at_each_tiles_size() {
     assert_eq!(done["files"], json!([dir.join("plane_mask.1001.png").display().to_string(), dir.join("plane_mask.1002.png").display().to_string()]));
     assert_eq!(image::open(dir.join("plane_mask.1001.png")).unwrap().into_luma16().dimensions(), (256, 256));
     assert_eq!(image::open(dir.join("plane_mask.1002.png")).unwrap().into_luma16().dimensions(), (128, 128));
+
+    let stem = dir.join("plane mask.v2");
+    let large = dir.join("plane mask.v2.1001.tif");
+    let small = dir.join("plane mask.v2.1002.tif");
+    let params = json!({"layer": layer.0, "path": stem.display().to_string(), "format": "tiff"});
+    let done = execute(&mut s, "mask.export", &params).unwrap();
+    assert_eq!(done["files"], json!([large.display().to_string(), small.display().to_string()]));
+    for (path, bitmap) in [&large, &small].into_iter().zip(&bitmaps) {
+        let gray = image::open(path).unwrap().into_luma16();
+        assert_eq!(gray.dimensions(), (bitmap.width, bitmap.height));
+        assert_eq!(gray.into_raw(), bitmap.gray16(), "TIFF holds linear gray samples in the same orientation as PNG");
+    }
+
+    // A late refusal keeps the earlier file intact and leaves no temporary output
+    std::fs::remove_file(&small).unwrap();
+    std::fs::create_dir(&small).unwrap();
+    std::fs::write(&large, b"previous mask").unwrap();
+    assert!(execute(&mut s, "mask.export", &params).is_err());
+    assert_eq!(std::fs::read(&large).unwrap(), b"previous mask");
+    assert!(small.is_dir());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
     let _ = std::fs::remove_dir_all(dir);
 }
