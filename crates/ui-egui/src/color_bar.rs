@@ -532,8 +532,9 @@ mod picker_host_tests {
     #[test]
     fn linear_channel_edits_encode_their_values_for_the_bound_picker() {
         let model = &RgbModel as &dyn ColorModel;
-        let values = ModelValues::new("rgb", &[0.12, 0.48, 0.9]);
+        let linear = [0.12_f32, 0.48, 0.9];
+        let values = ModelValues::new("rgb", &linear.map(|value| value * 255.0));
 
-        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb([0.12, 0.48, 0.9])));
+        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb(linear)));
     }
 }
