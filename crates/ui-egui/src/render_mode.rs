@@ -168,6 +168,7 @@ impl Drop for Job {
 #[derive(Default)]
 struct GpuStatus {
     samples: u32,
+    has_pixels: bool,
     error: Option<(TraceEffects, String)>,
 }
 
@@ -998,14 +999,16 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         }
     };
 
-    let (samples, error) = {
+    let (samples, has_pixels, error) = {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
         if view.key != key {
             status.samples = 0;
+            status.has_pixels = false;
         }
 
-        (status.samples, status.error.take())
+        (status.samples, status.has_pixels, status.error.take())
     };
+    view.has_image |= has_pixels;
 
     // An error belongs to the scene and effect settings the callback received
     if let Some((failed_effects, error)) = error.filter(|(failed_effects, _)| view.scene_key == scene_key && *failed_effects == display.effects) {
@@ -1173,7 +1176,11 @@ impl TraceCallback {
 
         let samples = tracer.samples();
         if samples < self.max_samples {
-            tracer.pass(device, queue, encoder, &self.camera, &self.settings, self.spp.min(self.max_samples - samples));
+            if tracer.pass(device, queue, encoder, &self.camera, &self.settings, self.spp.min(self.max_samples - samples)) {
+                // A tile can change the accumulation before the full-image sample count advances.
+                state.resolved = None;
+                self.status.lock().unwrap_or_else(PoisonError::into_inner).has_pixels = true;
+            }
             #[cfg(test)]
             {
                 state.sampling_passes += 1;
