@@ -169,7 +169,7 @@ pub(super) fn decode_entry(
         }
 
         let (bytes, result) = read_baked(&mut entry, declared_bytes, map.components(), budget, &name);
-        (bytes, result.map(|(width, height, data)| DecodedEntry::Baked { name, texture_set, map, width, height, data }))
+        (bytes, result.map(|(width, height, data)| DecodedEntry::Baked { name: name.clone(), texture_set, map, width, height, data }))
     } else {
         // Ignore entries from newer minor revisions
         (0, Ok(DecodedEntry::Skip))

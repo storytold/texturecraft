@@ -1073,9 +1073,10 @@ fn decoded_resource_stops_at_its_declared_size_plus_one_probe() {
     let (charged_bytes, result) = decode_entry(archive.by_index(0), &project, FORMAT_VERSION, &LoadBudget::new(1024));
 
     assert!(charged_bytes <= 2, "only the declared byte and overrun probe may be charged: {charged_bytes}");
+    let result_message = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
     assert!(
         matches!(&result, Err(FormatError::Malformed { msg, .. }) if msg.contains("larger than its declared uncompressed size")),
-        "the zip reader rejects the overrun as malformed: {result:?}"
+        "the zip reader rejects the overrun as malformed: {result_message}"
     );
 }
 
@@ -1120,7 +1121,7 @@ fn parallel_decoders_charge_and_bound_underdeclared_pixel_entries() {
     let pending = tables.iter().sum::<u64>() + 4;
 
     let decode = |bytes: &[u8], pending: u64| {
-        let archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
         let end = load_threads::window_end(&archive, 0, 2, pending, |index| tables[index]);
         assert_eq!(end, 2, "both entries fit in the declared-byte window");
         let mut decoded = load_threads::decode_window(&archive, 0..end, &|| Ok(Cursor::new(bytes)), 2, |entry| {
