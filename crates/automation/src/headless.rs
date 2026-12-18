@@ -529,7 +529,7 @@ impl Headless {
                         by = format!("{adapter} (GPU path tracer)");
                         traced = Some(px);
                     }
-                    Ok(Err(error)) if texturecraft_render::gpu_memory::is_device_error(&error) => {
+                    Ok(Err(error)) if device_lost || texturecraft_render::gpu_memory::is_device_error(&error) => {
                         if device_lost {
                             self.gpu = None;
                         }
