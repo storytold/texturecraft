@@ -1113,7 +1113,7 @@ mod tests {
 
         ctx.set_embed_viewports(false);
         let child = egui::ViewportId::from_hash_of("detached-canvas");
-        let output = ctx.run_ui(egui::RawInput::default(), |_| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
             ctx.show_viewport_deferred(child, egui::ViewportBuilder::default(), |_, _| {});
             let set = handle(&mut app, &ctx, "ui.set", &json!({"detached_canvases": {"two_d_bounds": requested}}));
             assert_eq!(set["ok"], true, "{set}");
@@ -1137,6 +1137,9 @@ mod tests {
         app.ui.detached_canvases.set_detached(canvas, false);
         app.ui.detached_canvases.set_detached(canvas, true);
         assert_eq!(app.ui.detached_canvases.window_bounds(), Some(requested));
+
+        // This unit test does not submit the UI texture changes to a renderer.
+        output.textures_delta.clear();
     }
 
     /// With `--read-root`/`--write-root`, the person's `--control` channel refuses commands that
