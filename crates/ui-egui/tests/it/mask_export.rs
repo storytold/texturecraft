@@ -1,12 +1,11 @@
 //! A layer's context menu saves its evaluated mask as an image file or copies it to the clipboard.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::file_dialogs::Answer;
 
 const RESOLUTION: u32 = 128;
 const LAYER: &str = "Masked layer";
@@ -29,7 +28,7 @@ fn harness(mask: bool) -> Harness<'static, TextureCraftApp> {
 }
 
 fn open_menu(h: &mut Harness<'_, TextureCraftApp>) {
-    h.get_by_label(LAYER).click_secondary();
+    super::layer_row(h, LAYER).click_secondary();
     h.run_steps(3);
 }
 
@@ -45,21 +44,37 @@ fn copied_images(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::ColorImage> {
         .collect()
 }
 
+/// Answers the pending save dialog with `path`, as the automation interface does.
+fn answer_save(h: &mut Harness<'_, TextureCraftApp>, path: &std::path::Path) {
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"save": path.display().to_string()}));
+    assert!(reply.get("error").is_none(), "ui.pick: {reply}");
+    h.run_steps(4);
+}
+
+/// Answers the pending folder dialog through the same host-facing control route.
+fn answer_folder(h: &mut Harness<'_, TextureCraftApp>, path: &std::path::Path) {
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"folder": path.display().to_string()}));
+    assert!(reply.get("error").is_none(), "ui.pick: {reply}");
+    h.run_steps(4);
+}
+
 #[test]
 fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     let mut h = harness(true);
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("picked.png");
-    let answer = file.clone();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     open_menu(&mut h);
     h.get_by_label("Export mask to file...").click();
     h.run_steps(4);
+    answer_save(&mut h, &file);
 
     let gray = image::open(&file).expect("the mask file was written").into_luma16();
     assert_eq!(gray.dimensions(), (RESOLUTION, RESOLUTION), "the texture set's size");
     assert!(gray.pixels().any(|p| p.0[0] == 32768), "the mask's 0.5 as a 16-bit level");
-    assert!(h.state().toasts.iter().any(|t| !t.error && t.text.contains("picked.png")), "{:?}", h.state().toasts.iter().map(|t| &t.text).collect::<Vec<_>>());
+    let notices: Vec<(String, bool)> = crate::notices(&h);
+    assert!(notices.iter().any(|(text, error)| !*error && text.contains("picked.png")), "{notices:?}");
 }
 
 #[test]
@@ -75,17 +90,17 @@ fn copy_mask_to_clipboard_puts_the_gray_image_on_the_clipboard() {
     assert_eq!(images.len(), 1, "one image was copied");
     assert_eq!(images[0].size, [RESOLUTION as usize, RESOLUTION as usize]);
     assert!(images[0].pixels.iter().any(|p| *p == egui::Color32::from_gray(128)), "the mask's 0.5 as 8-bit gray");
-    assert!(h.state().toasts.iter().any(|t| !t.error && t.text.contains("clipboard")));
+    let notices: Vec<(String, bool)> = crate::notices(&h);
+    assert!(notices.iter().any(|(text, error)| !*error && text.contains("clipboard")), "{notices:?}");
 }
 
 #[test]
 fn a_layer_without_a_mask_cannot_export_or_copy_one() {
     let mut h = harness(false);
     open_menu(&mut h);
-    h.get_by_label("Copy mask to clipboard").click();
-    h.step();
+    assert!(h.get_by_label("Export mask to file...").accesskit_node().is_disabled(), "there is no mask to export");
+    assert!(h.get_by_label("Copy mask to clipboard").accesskit_node().is_disabled(), "there is no mask to copy");
     assert!(copied_images(&h).is_empty(), "nothing to copy");
-    assert_eq!(h.state().file_dialogs.pending(), 0);
 }
 
 #[test]
@@ -102,8 +117,6 @@ fn selected_masks_menu_exports_without_changing_the_selection() {
     let selected = session.selected_layers();
     let folder = tempfile::tempdir().unwrap();
     let dir = folder.path().to_path_buf();
-    let answer = dir.clone();
-    h.state_mut().file_dialogs.set_override(Some(Box::new(move |_| Answer::Paths(vec![answer.clone()]))));
     h.get_by_label(LAYER).focus();
     h.run_steps(3);
     assert!(h.get_by_label(LAYER).is_focused());
@@ -111,6 +124,7 @@ fn selected_masks_menu_exports_without_changing_the_selection() {
     h.run_steps(3);
     h.get_by_label("Export selected masks to folder...").click();
     h.run_steps(4);
+    answer_folder(&mut h, &dir);
     assert_eq!(h.state().session.selected_layers(), selected);
     let entries = h.state().session.log.entries();
     assert!(entries.iter().any(|entry| entry.message == "Skipped Missing layer mask (Missing mask)"));

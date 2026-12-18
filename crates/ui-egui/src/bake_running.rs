@@ -1,16 +1,13 @@
 //! Quitting or replacing the project during a bake asks Stop Bake / Keep Baking (the default); an automatic rebake stops without asking
 
+use craft::ui::dialog::{DialogId, DialogResult, PromptChoice, StackDialog as _, StandardPrompt};
+
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
-use crate::property_sheet::paint_keyboard_focus;
 use crate::state::Unsaved;
-use crate::theme::Tokens;
-use crate::widgets::primary_button;
 
-/// The dialog's id, which keeps its place across UI languages
-pub(crate) const DIALOG_ID: &str = "bake_running";
-/// The progress bar's narrowest width, so the dialog does not shrink to its buttons
-const PROGRESS_WIDTH: f32 = 280.0;
+/// Tells the bake-running question apart from the app's other standard prompts on the dialog host
+const PROMPT: &str = "bake-running";
 
 /// Why an agent or the control channel may not replace the open project now
 pub(crate) const BAKE_RUNNING: &str = "a bake is running, which this would stop: cancel it first (ui.bake.cancel), or ask the person";
@@ -38,67 +35,67 @@ pub(crate) fn ask_to_stop(app: &mut TextureCraftApp, then: &Unsaved) -> bool {
     true
 }
 
-/// The question, while one waits; Stop cancels the bake and goes on to the unsaved-changes question or the action
+/// The host's id of the question, from its kind and instance
+fn prompt_id() -> DialogId {
+    StandardPrompt::custom(String::new()).instance(PROMPT).id()
+}
+
+/// Closes the question on the dialog host, as closed from outside: the project it named was replaced
+pub(crate) fn close_prompt(app: &mut TextureCraftApp) {
+    app.framework_dialogs.close_by_id(prompt_id());
+}
+
+/// The question, while one waits; Stop cancels the bake and goes on to the unsaved-changes question or the action. It
+/// runs after the dialog host, so an answer acts in the pass that gives it; a question it opens shows from the next
+/// pass, which it asks for.
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    let Some(pending) = app.ui.windows.bake_running.clone() else { return };
+    // A question the host closed from outside (automation's cancel, a replaced project) answers Keep Baking
+    let answer = app.framework_dialogs.take_by_id::<StandardPrompt>(prompt_id()).map(|result| match result {
+        DialogResult::Ok(answer) => answer.choice,
+        _ => PromptChoice::Cancel,
+    });
+    let Some(pending) = app.ui.windows.bake_running.clone() else {
+        // The wait ended elsewhere: the question goes with it
+        close_prompt(app);
+        return;
+    };
 
     // A bake that ended while asked no longer holds anything up
     if app.bake.is_none() {
         app.ui.windows.bake_running = None;
-        ctx.data_mut(|data| data.remove::<Option<u64>>(focused_id()));
+        close_prompt(app);
         go_on(app, ctx, pending);
         return;
     }
 
-    let (body, stop) = wording(&pending);
-    let tokens = Tokens::get(ctx);
-    let project_id = app.session.project_id;
-    let (mut open, mut keep, mut stop_bake) = (true, false, false);
-    crate::windows::dialog(ctx, DIALOG_ID, tr("Bake Running"), &mut open).show(ctx, |ui| {
-        if let Some(status) = app.bake_status() {
-            ui.label(status);
+    match answer {
+        Some(PromptChoice::Proceed) => {
+            app.ui.windows.bake_running = None;
+            app.cancel_bake_for_leaving();
+            go_on(app, ctx, pending);
+            return;
         }
-        if let Some(progress) = app.bake_progress() {
-            ui.add(egui::ProgressBar::new(progress).desired_width(ui.available_width().max(PROGRESS_WIDTH)).show_percentage());
+        Some(_) => {
+            app.ui.windows.bake_running = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            if pending == Unsaved::Quit {
+                app.cancel_close_after_save();
+            }
+            return;
         }
-        ui.label(tr(body));
-        ui.add_space(crate::windows::DIALOG_BUTTON_GAP);
-
-        // One row keeps the window to its contents; a bare right-to-left layout fills the screen height
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let keep_button = ui.add(primary_button(ui, tr("Keep Baking")));
-
-                // Keep Baking takes the focus once, when the question appears
-                let focused_project = ctx.data_mut(|data| data.get_temp_mut_or_default::<Option<u64>>(focused_id()).replace(project_id));
-                if focused_project != Some(project_id) {
-                    keep_button.request_focus();
-                }
-
-                paint_keyboard_focus(ui, &keep_button, &tokens);
-                keep = keep_button.clicked();
-                let stop_button = ui.button(tr(stop));
-                paint_keyboard_focus(ui, &stop_button, &tokens);
-                stop_bake = stop_button.clicked();
-            });
-        });
-        keep |= ui.input(|input| input.key_pressed(egui::Key::Escape));
-    });
-
-    if keep || !open || stop_bake {
-        ctx.data_mut(|data| data.remove::<Option<u64>>(focused_id()));
+        None => {}
     }
 
-    if keep || !open {
-        app.ui.windows.bake_running = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        if pending == Unsaved::Quit {
-            app.cancel_close_after_save();
-        }
-    } else if stop_bake {
-        app.ui.windows.bake_running = None;
-        app.cancel_bake_for_leaving();
-        go_on(app, ctx, pending);
+    if app.framework_dialogs.get_by_id::<StandardPrompt>(prompt_id()).is_none() {
+        let (body, stop) = wording(&pending);
+        let prompt = StandardPrompt::custom(tr(body).to_owned())
+            .instance(PROMPT)
+            .title(tr("Bake Running").to_owned())
+            .button(PromptChoice::Proceed, tr(stop).to_owned())
+            .button(PromptChoice::Cancel, tr("Keep Baking").to_owned())
+            .default_choice(PromptChoice::Cancel);
+        app.framework_dialogs.open(prompt);
+        ctx.request_repaint();
     }
 }
 
@@ -117,9 +114,4 @@ fn wording(pending: &Unsaved) -> (&'static str, &'static str) {
         Unsaved::Command(id) if id == "file.close" => (n_("Closing the project stops the bake."), n_("Stop Bake and Close")),
         _ => (n_("Opening a project stops the bake."), n_("Stop Bake and Open")),
     }
-}
-
-/// The project whose Bake Running dialog already gave Keep Baking the focus
-fn focused_id() -> egui::Id {
-    egui::Id::unique(DIALOG_ID).with("focused")
 }
