@@ -652,6 +652,33 @@ fn composited_chunks_restart_the_gpu_render_only_when_displaced() {
     assert_ne!(gpu_scene_key(&session), displaced, "displaced geometry follows the heights");
 }
 
+/// Optical effects resolve existing trace samples, so changing them must update pixels without restarting the scene.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn optical_effect_edits_reuse_trace_samples_and_change_resolved_pixels() {
+    use texturecraft_render::trace::{TraceDisplay, TraceSettings, Tracer};
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let mut app = harness.into_state();
+    app.session.doc.project.display.post_effects = true;
+
+    let scene = super::trace_scene(&app, false);
+    let key = scene_key(&app.session, true);
+    let mut tracer = Tracer::new(48, 48);
+    tracer.pass(&scene, &app.session.camera, &TraceSettings::default());
+    let neutral = tracer.rgba8(&TraceDisplay::from_display(&app.session.doc.project.display));
+
+    app.session.doc.project.display.fringe = 1.0;
+    app.session.doc.project.display.lens_flare = 1.0;
+
+    assert_eq!(scene_key(&app.session, true), key, "optical settings do not change traced scene inputs");
+    let optics = tracer.rgba8(&TraceDisplay::from_display(&app.session.doc.project.display));
+    assert_ne!(optics, neutral, "optical effects change resolved output from the same samples");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn gpu_owned_edits_reach_the_cpu_tracer_and_displaced_geometry() {
