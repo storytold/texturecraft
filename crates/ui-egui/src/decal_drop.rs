@@ -47,16 +47,26 @@ pub(crate) fn show_decal_footprint(app: &TextureCraftApp, ui: &Ui, response: &Re
     let Some(frame) = frame else { return false };
     let Some(corners) = texturecraft_engine::compose::pattern::decal_corners(&frame) else { return true };
     let [a, b, c, d] = corners.map(|corner| crate::viewport::project(app, rect, corner).filter(|position| position.x.is_finite() && position.y.is_finite()));
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) {
-        crate::frame_gizmo::dashed_outline(&painter, &[a, b, c, d, a]);
-    } else {
-        for &[from, to] in [a, b, c, d, a].array_windows() {
-            if let (Some(from), Some(to)) = (from, to) {
-                crate::frame_gizmo::dashed_outline(&painter, &[from, to]);
+    use craft::ui::primitives::{Draw, DrawEnv, PaintRecord};
+    use craft::ui::style::StyleCx;
+    use std::cell::RefCell;
+
+    let record = RefCell::new(PaintRecord::default());
+    StyleCx::with_root(ui.ctx(), |style| {
+        let draw =
+            Draw::new(ui.painter(), &record, DrawEnv { tokens: style.tokens, direction: style.direction, ink: style.surface_ink, mark: Default::default() });
+        draw.clipped(rect.intersect(ui.clip_rect()), |draw| {
+            if let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) {
+                crate::frame_gizmo::dashed_outline(draw, style, &[a, b, c, d, a]);
+            } else {
+                for &[from, to] in [a, b, c, d, a].array_windows() {
+                    if let (Some(from), Some(to)) = (from, to) {
+                        crate::frame_gizmo::dashed_outline(draw, style, &[from, to]);
+                    }
+                }
             }
-        }
-    }
+        });
+    });
     true
 }
 
