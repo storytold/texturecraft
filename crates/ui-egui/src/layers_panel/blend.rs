@@ -208,7 +208,10 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
 pub(crate) fn show_geometry_popup(app: &mut TextureCraftApp, _ui: &mut egui::Ui, layer: LayerKey, set: usize, parts: &[String], response: &Response) {
     let Some(layer_data) = app.session.doc.project.layers.get(&layer.0).cloned() else { return };
     let id = egui::Id::unique(("layer_geometry_mask", layer.0, set));
-    egui::Popup::menu(response).id(id).show(|ui| geometry_mask_controls(app, ui, &layer_data, parts));
+    egui::Popup::menu(response)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| geometry_mask_controls(app, ui, &layer_data, parts));
 }
 
 fn geometry_mask_controls(app: &mut TextureCraftApp, ui: &mut egui::Ui, layer: &texturecraft_engine::core::Layer, parts: &[String]) {

@@ -485,7 +485,19 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
             let ts = app.session.doc.project.locate(id).map_or(app.session.ts(), |(ts, _, _)| ts);
             let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
             let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
-            let next: Vec<&String> = parts.iter().filter(|part| if part.as_str() == variant { !shown.contains(part) } else { shown.contains(part) }).collect();
+            let solo = ctx.input(|input| input.modifiers.alt);
+            let next: Vec<&String> = parts
+                .iter()
+                .filter(|part| {
+                    if solo {
+                        part.as_str() == variant
+                    } else if part.as_str() == variant {
+                        !shown.contains(part)
+                    } else {
+                        shown.contains(part)
+                    }
+                })
+                .collect();
             let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
             app.run("layer.set", json!({"layer": id.0, "geometryMask": value}));
         }
