@@ -290,7 +290,7 @@ fn picker_host_controls(
             .labelled_by(label.id);
     });
     if *selected_model != previous_model || mode.model().id() != *selected_model {
-        *mode = default_area_mode(*selected_model);
+        *mode = default_area_mode(selected_model);
     }
     let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
     let available_modes: Vec<_> = AreaMode::ALL.into_iter().filter(|candidate| candidate.model().id() == *selected_model).collect();
@@ -444,58 +444,6 @@ fn one_step(steps: &[([f32; 3], bool)]) -> Option<([f32; 3], bool)> {
     Some((*last, steps.iter().all(|(_, merge)| *merge)))
 }
 
-#[cfg(test)]
-mod picker_host_tests {
-    use super::*;
-    use craft::theme::{HsbModel, RgbModel};
-
-    #[test]
-    fn normalized_rgb_and_hsb_values_round_trip_through_display_units() {
-        for (model, scales) in [(&RgbModel as &dyn ColorModel, [255.0, 255.0, 255.0]), (&HsbModel as &dyn ColorModel, [360.0, 100.0, 100.0])] {
-            for (index, scale) in scales.into_iter().enumerate() {
-                assert_eq!(channel_scale(model.id(), index, false), f64::from(scale));
-                assert_eq!(channel_scale(model.id(), index, true), 1.0);
-                let normalized = 0.5_f64;
-                let shown = normalized * f64::from(scale);
-                assert!((shown / channel_scale(model.id(), index, false) - normalized).abs() < f64::EPSILON);
-            }
-        }
-    }
-
-    #[test]
-    fn fixed_rgb_and_hsb_tracks_use_stable_reference_values() {
-        let rgb = &RgbModel as &dyn ColorModel;
-        let hsb = &HsbModel as &dyn ColorModel;
-        for current in [rgb.from_srgb(Srgba::BLACK), rgb.from_srgb(Srgba::WHITE)] {
-            for channel in 0..3 {
-                assert_eq!(fixed_track_values(rgb, current, channel, true), ModelValues::new("rgb", &[0.0, 0.0, 0.0]));
-            }
-        }
-        let current = hsb.from_srgb(Srgba::BLACK);
-        assert_eq!(fixed_track_values(hsb, current, 0, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
-        assert_eq!(fixed_track_values(hsb, current, 1, true), ModelValues::new("hsb", &[0.0, 0.0, 100.0]));
-        assert_eq!(fixed_track_values(hsb, current, 2, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
-        assert_eq!(fixed_track_values(hsb, current, 2, false), current);
-    }
-
-    #[test]
-    fn linear_channel_rows_round_trip_the_encoded_picker_color() {
-        let model = &RgbModel as &dyn ColorModel;
-        let stored = Srgba::from_linear_rgb([0.18, 0.5, 0.82]);
-        let values = model.from_srgb(color_in_space(stored, ShownSpace::Linear));
-
-        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), stored));
-    }
-
-    #[test]
-    fn linear_channel_edits_encode_their_values_for_the_bound_picker() {
-        let model = &RgbModel as &dyn ColorModel;
-        let values = ModelValues::new("rgb", &[0.12, 0.48, 0.9]);
-
-        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb([0.12, 0.48, 0.9])));
-    }
-}
-
 /// A swatch's name: its colour's hex code as the picker shows it in `space`
 fn swatch_name(color: [f32; 3], space: ShownSpace) -> String {
     let shown = match space {
@@ -536,4 +484,56 @@ fn swatch_row(ui: &mut Ui, swatches: &[[f32; 3]], current: [f32; 3], space: Show
         });
     });
     edit
+}
+
+#[cfg(test)]
+mod picker_host_tests {
+    use super::*;
+    use craft::theme::{HsbModel, RgbModel};
+
+    #[test]
+    fn normalized_rgb_and_hsb_values_round_trip_through_display_units() {
+        for (model, scales) in [(&RgbModel as &dyn ColorModel, [255.0, 255.0, 255.0]), (&HsbModel as &dyn ColorModel, [360.0, 100.0, 100.0])] {
+            for (index, scale) in scales.into_iter().enumerate() {
+                assert_eq!(channel_scale(model.id(), index, false), scale);
+                assert_eq!(channel_scale(model.id(), index, true), 1.0);
+                let normalized = 0.5_f64;
+                let shown = normalized * scale;
+                assert!((shown / channel_scale(model.id(), index, false) - normalized).abs() < f64::EPSILON);
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_rgb_and_hsb_tracks_use_stable_reference_values() {
+        let rgb = &RgbModel as &dyn ColorModel;
+        let hsb = &HsbModel as &dyn ColorModel;
+        for current in [rgb.from_srgb(Srgba::BLACK), rgb.from_srgb(Srgba::WHITE)] {
+            for channel in 0..3 {
+                assert_eq!(fixed_track_values(rgb, current, channel, true), ModelValues::new("rgb", &[0.0, 0.0, 0.0]));
+            }
+        }
+        let current = hsb.from_srgb(Srgba::BLACK);
+        assert_eq!(fixed_track_values(hsb, current, 0, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
+        assert_eq!(fixed_track_values(hsb, current, 1, true), ModelValues::new("hsb", &[0.0, 0.0, 100.0]));
+        assert_eq!(fixed_track_values(hsb, current, 2, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
+        assert_eq!(fixed_track_values(hsb, current, 2, false), current);
+    }
+
+    #[test]
+    fn linear_channel_rows_round_trip_the_encoded_picker_color() {
+        let model = &RgbModel as &dyn ColorModel;
+        let stored = Srgba::from_linear_rgb([0.18, 0.5, 0.82]);
+        let values = model.from_srgb(color_in_space(stored, ShownSpace::Linear));
+
+        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), stored));
+    }
+
+    #[test]
+    fn linear_channel_edits_encode_their_values_for_the_bound_picker() {
+        let model = &RgbModel as &dyn ColorModel;
+        let values = ModelValues::new("rgb", &[0.12, 0.48, 0.9]);
+
+        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb([0.12, 0.48, 0.9])));
+    }
 }
