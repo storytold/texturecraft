@@ -169,7 +169,12 @@ fn polygon_fill_settings_remain_independent_of_the_brush_tool_state() {
     let brush_channels = harness.state().session.tool.enabled.clone();
     let brush_opacity = harness.state().session.tool.brush.opacity;
 
-    harness.get_by_label("Mesh fill").click();
+    let properties_start = harness.state().viewport_rect.right();
+    harness
+        .query_all_by_label("Mesh fill")
+        .find(|node| node.rect().left() > properties_start)
+        .unwrap_or_else(|| panic!("the Mesh fill control in Properties"))
+        .click();
     harness.run_steps(2);
     assert_eq!(harness.state().session.tool.polygon_fill.mode, texturecraft_engine::FillMode::Mesh);
 
