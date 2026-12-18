@@ -1179,6 +1179,7 @@ fn queue_gpu_save(app: &mut crate::TextureCraftApp, context: &egui::Context) -> 
 fn draw_viewport(app: &mut crate::TextureCraftApp, context: &egui::Context) {
     // The direct viewport harness must supply the same frame commands as the app hook.
     app.before_input(context);
+    super::poll_retired_save(app, context);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
     context
         .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| crate::viewport::central(app, ui, true))
@@ -1197,7 +1198,7 @@ fn a_queued_gpu_scene_change_does_not_reset_after_pause() {
     };
     app.ui.mode = crate::state::Mode::Rendering;
     app.ui.render.max_samples = 1;
-    super::prepare_viewport(&mut app, &context);
+    super::poll_retired_save(&mut app, &context);
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     submit_gpu_frame(&render, &context, draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1));
     let before = trace_work();
@@ -1227,7 +1228,7 @@ fn gpu_limits_and_pause_control_the_callbacks_without_losing_the_picture() {
     };
 
     app.ui.mode = crate::state::Mode::Rendering;
-    super::prepare_viewport(&mut app, &context);
+    super::poll_retired_save(&mut app, &context);
     app.ui.render.max_samples = 1;
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
     draw(&mut app, 0.3);
@@ -1309,7 +1310,7 @@ fn selecting_an_untimed_gpu_keeps_the_cpu_job_and_displayed_image() {
     app.ui.mode = crate::state::Mode::Rendering;
     app.ui.render.cpu = true;
     app.ui.render.max_seconds = 10.0;
-    super::prepare_viewport(&mut app, &context);
+    super::poll_retired_save(&mut app, &context);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
     let draw = |app: &mut crate::TextureCraftApp| {
         context.run_ui(egui::RawInput::default(), |ui| super::show(app, ui, rect)).drop_without_applying_deltas();

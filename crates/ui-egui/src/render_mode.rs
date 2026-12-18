@@ -1574,7 +1574,7 @@ fn time_limit(app: &mut TextureCraftApp, ui: &mut Ui, current: Budget) {
     refresh_gpu_budget(app);
 }
 
-pub(crate) fn prepare_viewport(app: &mut TextureCraftApp, ctx: &egui::Context) {
+pub(crate) fn poll_retired_save(app: &mut TextureCraftApp, ctx: &egui::Context) {
     sync_project(app);
     let Some(read) = app.render.retired_save.take() else { return };
     let owner = app.render.retired_save_project.take();
