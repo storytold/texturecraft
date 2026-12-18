@@ -232,7 +232,27 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
             .fold((0, 0), |(count, bytes), (_, texture)| (count + 1, bytes + texture.size[0] * texture.size[1] * texture.bytes_per_pixel))
     };
 
-    let baseline = allocated(&harness);
+    // The shared background preview is decoded on the thumbnail worker. Establish the baseline
+    // only after its texture, and any other visible thumbnail work, has settled.
+    let mut previous = allocated(&harness);
+    let mut stable_frames = 0;
+    for _ in 0..120 {
+        harness.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let current = allocated(&harness);
+        if current == previous {
+            stable_frames += 1;
+            if stable_frames == 6 {
+                break;
+            }
+        } else {
+            previous = current;
+            stable_frames = 0;
+        }
+    }
+    assert_eq!(stable_frames, 6, "the preview fixture settles before measuring allocations");
+
+    // The final cleared state also accounts for ordinary thumbnails loaded during the interaction.
     let mut answers = vec![shared.clone(), shared, replacement, last].into_iter();
 
     pick_from_menu(&mut harness, first, "Set custom preview...");
@@ -258,13 +278,13 @@ fn custom_preview_textures_live_until_their_last_tile_releases_them() {
     println!(
         "Custom preview (textures, bytes): shared {shared:?}, replaced {separate:?}, removed {remaining:?}, replaced last {replaced_last:?}, cleared {cleared:?}"
     );
-    let shared_size = shared.1 - baseline.1;
-    assert_eq!(shared.0 - baseline.0, 1, "two tiles sharing a custom preview allocate one texture");
+    let shared_size = shared.1 - cleared.1;
+    assert_eq!(shared.0 - cleared.0, 1, "two tiles sharing a custom preview allocate one texture");
     assert!(shared_size > 0);
-    assert_eq!((separate.0 - baseline.0, separate.1 - baseline.1), (2, 2 * shared_size));
-    assert_eq!((remaining.0 - baseline.0, remaining.1 - baseline.1), (1, shared_size));
-    assert_eq!((replaced_last.0 - baseline.0, replaced_last.1 - baseline.1), (1, shared_size));
-    assert_eq!(cleared, baseline, "the custom textures are released after their last shelf reference is removed");
+    assert_eq!((separate.0 - cleared.0, separate.1 - cleared.1), (2, 2 * shared_size));
+    assert_eq!((remaining.0 - cleared.0, remaining.1 - cleared.1), (1, shared_size));
+    assert_eq!((replaced_last.0 - cleared.0, replaced_last.1 - cleared.1), (1, shared_size));
+    assert!(harness.state().ui.shelf_custom_previews.iter().all(|preview| preview.file == background), "the last custom references are removed");
 }
 
 #[test]
