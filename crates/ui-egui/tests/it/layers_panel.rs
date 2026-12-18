@@ -1069,6 +1069,11 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
 
     menu(&mut h, "Destination parts");
     let part = h.get_by_label("Body").rect().center();
+    click_with(&mut h, part, egui::Modifiers::NONE);
+    assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec!["Lid".into()]));
+
+    menu(&mut h, "Destination parts");
+    let part = h.get_by_label("Body").rect().center();
     click_with(&mut h, part, egui::Modifiers::ALT);
     assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec!["Body".into()]));
 }
