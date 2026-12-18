@@ -44,6 +44,18 @@ impl UiStateStore {
         UiStateStore { file, ..Self::default() }
     }
 
+    /// Start the app with the existing profile, or seed the brush when there is no saved profile.
+    pub(crate) fn start(&mut self, storage: Option<&dyn eframe::Storage>, session: &mut texturecraft_engine::Session) -> UiState {
+        let saved = self.load(storage);
+        let first_launch = saved.is_none() && !self.frozen && self.unreadable.is_none();
+        let mut ui = crate::start_ui(saved, session);
+        if first_launch {
+            texturecraft_engine::ToolSettings::initialize_first_launch(&mut session.tool);
+            ui.tool_settings = texturecraft_engine::ToolSettings::of(&session.tool);
+        }
+        ui
+    }
+
     /// The saved UI state, else the one an earlier build saved; a state not fully read is kept for the next save
     pub fn load(&mut self, storage: Option<&dyn eframe::Storage>) -> Option<UiState> {
         let saved = match &self.file {
@@ -824,5 +836,64 @@ pub(crate) mod tests {
         crate::start_ui(Some(restart(&ui)), &mut session);
 
         assert_eq!(session.tool.brush.size, 0.31);
+    }
+
+    #[test]
+    fn a_fresh_profile_keeps_separate_smudge_dynamics_through_switches_and_restart() {
+        use serde_json::json;
+        use texturecraft_engine::{ToolSettings, commands::execute, sample_session};
+
+        let mut storage = MemoryStorage::default();
+        let mut store = UiStateStore::default();
+        let mut session = sample_session(128, 64).unwrap();
+        let mut ui = store.start(Some(&storage), &mut session);
+
+        assert_eq!(session.tool.brush.spacing, 0.20);
+        execute(&mut session, "tool.smudge", &json!({})).unwrap();
+        assert_eq!((session.tool.brush.flow, session.tool.brush.spacing, session.tool.smudge_strength), (0.50, 0.03, 0.50));
+        execute(&mut session, "brush.preset.apply", &json!({"preset": "airbrush"})).unwrap();
+        assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (0.12, 0.04));
+        execute(&mut session, "brush.preset.store", &json!({"name": "My Smudge"})).unwrap();
+        let spacing = session.tool.brush_defaults().spacing * 100.0;
+        execute(&mut session, "tool.brush", &json!({"spacing": spacing})).unwrap();
+        assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (0.12, 0.03));
+        execute(&mut session, "brush.preset.apply", &json!({"preset": "My Smudge"})).unwrap();
+        execute(&mut session, "tool.paint", &json!({})).unwrap();
+        assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (1.0, 0.20));
+        execute(&mut session, "tool.smudge", &json!({})).unwrap();
+        assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (0.12, 0.04));
+
+        // Saving with Smudge selected must not make its values become the general brush on startup
+        ui.tool_settings = ToolSettings::of(&session.tool);
+        store.save(&ui, &mut storage);
+        let mut reopened = sample_session(128, 64).unwrap();
+        UiStateStore::default().start(Some(&storage), &mut reopened);
+        assert_eq!((reopened.tool.brush.flow, reopened.tool.brush.spacing), (1.0, 0.20));
+        reopened.switch_to(sample_session(128, 64).unwrap());
+        execute(&mut reopened, "tool.smudge", &json!({})).unwrap();
+        assert_eq!((reopened.tool.brush.flow, reopened.tool.brush.spacing), (0.12, 0.04));
+    }
+
+    #[test]
+    fn saved_and_unreadable_profiles_keep_the_legacy_shared_brush() {
+        use serde_json::json;
+        use texturecraft_engine::{commands::execute, sample_session};
+
+        let mut saved = serde_json::to_value(UiState::default()).unwrap();
+        saved["tool_settings"]["brush"]["spacing"] = json!(0.37);
+        saved["tool_settings"]["brush"]["flow"] = json!(0.61);
+        let explicit = saved.to_string();
+        saved.as_object_mut().unwrap().remove("tool_settings");
+        let missing = saved.to_string();
+        for (source, flow, spacing) in [(explicit, 0.61, 0.37), (missing, 1.0, 0.10), ("invalid JSON".into(), 1.0, 0.10)] {
+            let mut storage = MemoryStorage::default();
+            storage.values.insert(STORAGE_KEY.into(), source);
+            let mut session = sample_session(128, 64).unwrap();
+            UiStateStore::default().start(Some(&storage), &mut session);
+
+            assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (flow, spacing));
+            execute(&mut session, "tool.smudge", &json!({})).unwrap();
+            assert_eq!((session.tool.brush.flow, session.tool.brush.spacing), (flow, spacing));
+        }
     }
 }
