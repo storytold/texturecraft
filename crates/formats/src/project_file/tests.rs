@@ -19,6 +19,28 @@ fn pixel_tile_table_budget_is_rejected_before_decode() {
     assert_eq!(budget.remaining(), bytes - 1);
 }
 
+#[test]
+fn non_pixel_entries_do_not_force_single_entry_windows() {
+    use std::io::{Cursor, Write};
+
+    use zip::write::SimpleFileOptions;
+    use zip::{ZipArchive, ZipWriter};
+
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["resources/first.bin", "mesh.obj"] {
+        writer.start_file(name, SimpleFileOptions::default()).unwrap();
+        writer.write_all(&[0]).unwrap();
+    }
+    let bytes = writer.finish().unwrap().into_inner();
+    let archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let project = sample().pf.project;
+    let end = load_threads::window_end(&archive, 0, 2, 4, |index| {
+        archive.by_index_data(index).ok().and_then(|entry| entry.name().ok().map(|name| retained_pixel_table_bytes(&project, &name))).unwrap_or(u64::MAX)
+    });
+
+    assert_eq!(end, 2, "two one-byte non-pixel entries and their probes fit the window");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod worker_read_probe;
 

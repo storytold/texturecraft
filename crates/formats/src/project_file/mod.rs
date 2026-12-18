@@ -578,7 +578,7 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
                 .entry(index)
                 .ok()
                 .and_then(|entry| entry.name().ok().map(|name| name.into_owned()))
-                .and_then(|name| pixel_table_bytes(&project_file.project, &name).ok().flatten())
+                .map(|name| retained_pixel_table_bytes(&project_file.project, &name))
                 .unwrap_or(u64::MAX)
         });
         // Reserve every pixel table in the window before workers allocate any of them.
@@ -662,6 +662,14 @@ fn pixel_table_bytes(project: &Project, name: &str) -> Result<Option<u64>> {
         .and_then(|slots| slots.checked_mul(slot_size as u64))
         .ok_or_else(|| FormatError::TooLarge("pixel tile table size overflows".into()))?;
     Ok(Some(slots))
+}
+
+fn retained_pixel_table_bytes(project: &Project, name: &str) -> u64 {
+    match pixel_table_bytes(project, name) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => 0,
+        Err(_) => u64::MAX,
+    }
 }
 
 #[cfg(test)]
