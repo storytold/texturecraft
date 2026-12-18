@@ -412,6 +412,10 @@ struct GeneralShown {
     drawable: Vec<bool>,
     gpu_raytracing_supported: bool,
     gpu_budget_tip: &'static str,
+    gpu_budget_search: String,
+    start_preview_search: String,
+    gpu_raytracing_search: String,
+    camera_inverse_search: String,
     /// The folder the reference's (unavailable) Cache directory row shows.
     cache_directory: String,
     #[cfg(not(target_arch = "wasm32"))]
@@ -438,6 +442,17 @@ impl GeneralShown {
         let gpu_budget_tip = tr(
             "This session uses the graphics driver's allocation limits. Auto frees cached layer inputs and retries when a GPU allocation fails. When the layer cache exceeds the selected budget, TextureCraft frees inputs from other texture sets, least recently used first. The active texture set keeps its inputs even if they exceed the budget. Compatible desktop texture exports use the CPU when their GPU working buffers exceed the selected budget.",
         );
+        let gpu_budget_search = format!("gpu memory budget auto megabytes {gpu_budget_tip}");
+        let start_preview_search = format!(
+            "low-resolution material preview {} {}",
+            tr("Low-resolution material preview"),
+            tr(
+                "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives."
+            )
+        );
+        let gpu_raytracing_search =
+            format!("{} {}", tr("Enable GPU raytracing"), tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU."));
+        let camera_inverse_search = format!("camera speed slider inverse direction {}", tr("Inverse direction"));
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -449,6 +464,10 @@ impl GeneralShown {
                 drawable,
                 gpu_raytracing_supported: texturecraft_render::gpu_bake::raytracing_available(),
                 gpu_budget_tip,
+                gpu_budget_search,
+                start_preview_search,
+                gpu_raytracing_search,
+                camera_inverse_search,
                 cache_directory: std::env::temp_dir().display().to_string(),
                 cores,
                 cores_note: cores_in_total(cores),
@@ -462,7 +481,16 @@ impl GeneralShown {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (prefs, ctx);
-            GeneralShown { drawable, gpu_raytracing_supported: false, gpu_budget_tip, cache_directory: String::new() }
+            GeneralShown {
+                drawable,
+                gpu_raytracing_supported: false,
+                gpu_budget_tip,
+                gpu_budget_search,
+                start_preview_search,
+                gpu_raytracing_search,
+                camera_inverse_search,
+                cache_directory: String::new(),
+            }
         }
     }
 }
@@ -501,14 +529,14 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
         RowSpec::new(key::COMPOSITING, tr("Layer compositing"), RowKind::choice(compositing, compositors))
             // PLAN: assumed `RowSpec::tooltip(&str)` (chrome-w2, ruling #5): production's hover texts stay hover texts
             .tooltip(tr("GPU uses the CPU on unsupported devices or layer stacks. CPU forces software composition.")),
-        RowSpec::new(key::GPU_BUDGET, tr("GPU memory budget"), RowKind::Custom).keywords("gpu memory budget auto megabytes"),
-        RowSpec::new(key::START_PREVIEW, tr("Low-resolution material preview"), RowKind::Custom),
+        RowSpec::new(key::GPU_BUDGET, tr("GPU memory budget"), RowKind::Custom).keywords(&shown.gpu_budget_search),
+        RowSpec::new(key::START_PREVIEW, tr("Low-resolution material preview"), RowKind::Custom).keywords(&shown.start_preview_search),
         RowSpec::new(key::UV_SCALE, tr("Default UV scale for materials"), RowKind::Custom).enabled(false),
         RowSpec::new(key::SIMPLIFIED_THUMBNAILS, tr("Use simplified thumbnails (improves performance)"), RowKind::Custom).enabled(false),
     ];
 
     let speed = |key: &'a str, label: &'a str, keywords: &'a str| RowSpec::new(key, label, RowKind::Custom).keywords(keywords);
-    let inverse_speed = |key: &'a str, label: &'a str| camera_speed_spec(key, label, "camera speed slider inverse direction", tr("Inverse direction"));
+    let inverse_speed = |key: &'a str, label: &'a str| camera_speed_spec(key, label, &shown.camera_inverse_search);
     let zoom_axes: Vec<_> = ZoomAxis::ALL.into_iter().map(|axis| Entry::new(axis.label(), tr(axis.label()))).collect();
     let camera = vec![
         speed(key::ROTATION_SPEED, tr("Rotation speed"), "camera speed slider"),
@@ -525,7 +553,7 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
             .visible(cfg!(not(target_arch = "wasm32")))
             .tooltip(tr("Keeps the prepared high poly meshes in the local cache directory, so loading the same files again starts sooner.")),
         RowSpec::new(key::LIVE_PREVIEW_BAKING, tr("Enable live preview baking process"), RowKind::Custom),
-        RowSpec::new(key::GPU_RAYTRACING, tr("Enable GPU raytracing"), RowKind::Custom).enabled(gpu_raytracing_enabled),
+        RowSpec::new(key::GPU_RAYTRACING, tr("Enable GPU raytracing"), RowKind::Custom).keywords(&shown.gpu_raytracing_search).enabled(gpu_raytracing_enabled),
         RowSpec::new(key::GPU_RAYTRACING_NOTE, tr(GPU_RAYTRACING_UNAVAILABLE), RowKind::CustomRows).visible(!gpu_raytracing_enabled),
     ];
 
@@ -623,8 +651,8 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     .collect()
 }
 
-fn camera_speed_spec<'a>(key: &'a str, label: &'a str, keywords: &'a str, inverse_label: &'a str) -> RowSpec<'a> {
-    RowSpec::new(key, label, RowKind::Custom).keywords(keywords).tooltip(inverse_label)
+fn camera_speed_spec<'a>(key: &'a str, label: &'a str, keywords: &'a str) -> RowSpec<'a> {
+    RowSpec::new(key, label, RowKind::Custom).keywords(keywords)
 }
 
 /// A General page row's edit, written into the working copy.
@@ -966,12 +994,13 @@ mod tests {
 
     #[test]
     fn translated_inverse_label_is_searchable_on_camera_speed_rows() {
-        let row = camera_speed_spec("general.zoomSpeed", "Zoom speed", "camera speed slider inverse direction", "Sens inversé");
+        let keywords = "camera speed slider inverse direction Sens inversé";
+        let row = camera_speed_spec("general.zoomSpeed", "Zoom speed", &keywords);
         let folder = craft::i18n::Folder::new("fr");
         let matcher = craft::i18n::matcher::Matcher::new(&folder, "sens inversé");
 
-        assert!(matcher.score(row.tooltip.expect("the translated inverse label is searchable")).is_some());
-        assert!(matcher.score(row.keywords).is_none(), "the English-only keywords do not satisfy the French query");
+        assert!(row.tooltip.is_none(), "the inverse label remains on the checkbox without duplicate row help");
+        assert!(matcher.score(row.keywords).is_some(), "the translated inverse label is searchable in row metadata");
         assert!(row.keywords.contains("camera speed slider"), "existing English searches remain available");
     }
 
