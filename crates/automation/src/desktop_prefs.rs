@@ -55,6 +55,10 @@ pub fn data_dirs_for(data_folder: &str, child: &str) -> Vec<PathBuf> {
     data_dirs_from(current, legacy)
 }
 
+fn data_dirs_from(current: PathBuf, legacy: PathBuf) -> Vec<PathBuf> {
+    if current == legacy { vec![current] } else { vec![current, legacy] }
+}
+
 /// The settings that decide what file work, caches, undo and renders may use, with the app's defaults
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -384,8 +388,4 @@ mod tests {
         assert!(legacy_data_dir(&chosen.display().to_string()).is_none());
         assert_eq!(prefs.data_dirs_for("brushes"), vec![chosen.join("brushes")]);
     }
-}
-
-fn data_dirs_from(current: PathBuf, legacy: PathBuf) -> Vec<PathBuf> {
-    if current == legacy { vec![current] } else { vec![current, legacy] }
 }
