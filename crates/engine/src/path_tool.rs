@@ -6,7 +6,7 @@
 //! ([`EffectKind::Path`]) that is repainted from its paths whenever one is added, edited
 //! (`path.edit`, live while the points, brush or material change) or removed (`path.remove`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -492,12 +492,15 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
     };
 
-    if s.tool.tool != Tool::Path {
-        set_tool(s, Tool::Path)?;
-    }
     let before_path = s.tool.path.clone();
     let before_steps = s.path_steps.clone();
     let before_revision = s.revision;
+    let before_doc = s.doc.clone();
+    let before_draft = s.path_draft.clone();
+    let before_deleted_draft = s.deleted_path_draft.clone();
+    if s.tool.tool != Tool::Path {
+        set_tool(s, Tool::Path)?;
+    }
     if clear {
         s.cancel_path();
     }
@@ -534,17 +537,22 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
     s.revision = s.revision.wrapping_add(1);
 
     let committed = if boolp(p, "commit") == Some(true) {
-        let report = s.commit_path(viewport)?;
-        s.update();
-        report
+        match s.commit_path(viewport) {
+            Ok(report) => {
+                s.update();
+                report
+            }
+            Err(error) => {
+                rollback_path_command(s, before_doc, before_draft, before_deleted_draft, before_path, before_steps, before_revision);
+                return Err(error);
+            }
+        }
     } else {
         match s.path_live_in_view(viewport) {
             Ok(true) => s.update(),
             Ok(false) => {}
             Err(error) => {
-                s.tool.path = before_path;
-                s.path_steps = before_steps;
-                s.revision = before_revision;
+                rollback_path_command(s, before_doc, before_draft, before_deleted_draft, before_path, before_steps, before_revision);
                 return Err(error);
             }
         }
@@ -555,6 +563,25 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
     let editing = path.editing.map(|(e, i)| json!({ "effect": e.0, "index": i }));
 
     Ok(json!({ "points": path.points.len(), "uv": path.uv, "closed": path.closed, "fill": path.fill, "editing": editing, "committed": committed }))
+}
+
+fn rollback_path_command(
+    s: &mut Session,
+    before_doc: crate::Document,
+    before_draft: Option<PathDraft>,
+    before_deleted_draft: Option<crate::path_draft::DeletedPathDraft>,
+    before_path: PathState,
+    before_steps: (VecDeque<PathState>, VecDeque<PathState>),
+    before_revision: u64,
+) {
+    let discarded = std::mem::replace(&mut s.doc, before_doc);
+    s.path_cache = None;
+    s.invalidate_changed(&discarded);
+    s.path_draft = before_draft;
+    s.deleted_path_draft = before_deleted_draft;
+    s.tool.path = before_path;
+    s.path_steps = before_steps;
+    s.revision = before_revision;
 }
 
 /// Make a control point a corner or smooth (a toggle by default) as one undoable point edit
@@ -992,10 +1019,21 @@ impl Session {
             if let Some((effect, index, _)) = stored {
                 if self.path_draft.is_some() {
                     if self.tool.path.group_deleted {
-                        // Reuse preview cancellation while keeping the undo step that can restore the group.
-                        let steps = std::mem::take(&mut self.path_steps);
-                        self.cancel_path();
-                        self.path_steps = steps;
+                        // Keep the exact painted preview so undo does not repaint it in a later viewport.
+                        if let Some(draft) = self.path_draft.take() {
+                            let painted_document = self.doc.clone();
+                            let path = self
+                                .deleted_path_draft
+                                .as_ref()
+                                .map(|snapshot| snapshot.path.clone())
+                                .or_else(|| self.path_steps.0.back().cloned())
+                                .unwrap_or_default();
+                            self.doc = draft.base.clone();
+                            self.changed_without_history(&painted_document);
+                            self.path_cache = None;
+                            self.tool.path.clear();
+                            self.deleted_path_draft = Some(crate::path_draft::DeletedPathDraft { path, painted_document, draft });
+                        }
                         self.tool.path.group_deleted = true;
                     } else {
                         self.cancel_path();
@@ -1072,6 +1110,7 @@ impl Session {
 
     /// Remember the curve before a point change from a view, so undo steps back through those changes while the path is edited
     pub fn path_checkpoint(&mut self) {
+        self.deleted_path_draft = None;
         if !self.path_steps.0.back().is_some_and(|s| s.same_point_edit(&self.tool.path)) {
             self.path_steps.0.push_back(self.tool.path.clone());
 
@@ -1319,13 +1358,24 @@ impl Session {
             return Err(EngineError::Other("paths can't edit the quick mask: stop editing it first".into()));
         }
 
-        let path = &mut self.tool.path;
-        let display_only = state.same_point_content(path);
-        let previous = if display_only {
-            let previous = path.clone();
-            path.display = state.display;
+        let restore_deleted_draft = back && self.deleted_path_draft.as_ref().is_some_and(|snapshot| snapshot.path.same_point_edit(state));
+        let current_path = self.tool.path.clone();
+        let display_only = state.same_point_content(&self.tool.path);
+        let previous = if restore_deleted_draft {
+            let snapshot = self.deleted_path_draft.as_ref().expect("checked above");
+            let discarded = std::mem::replace(&mut self.doc, snapshot.painted_document.clone());
+            self.path_cache = None;
+            self.changed_without_history(&discarded);
+            self.path_draft = Some(snapshot.draft.clone());
+            self.tool.path = snapshot.path.clone();
+            // The state before this undo is the empty group-deleted curve.
+            current_path
+        } else if display_only {
+            let previous = self.tool.path.clone();
+            self.tool.path.display = state.display;
             previous
         } else {
+            let path = &mut self.tool.path;
             let previous = std::mem::replace(path, PathState { editing: path.editing, edited: path.edited, ..state.clone() });
             if let Err(error) = self.path_live() {
                 self.tool.path = previous;
@@ -1363,6 +1413,7 @@ impl Session {
 
     /// Stop editing a stored path (its changes are already applied) and clear the tool; a new path's preview is removed
     pub fn stop_path_edit(&mut self) {
+        self.deleted_path_draft = None;
         if let Some(draft) = self.path_draft.take() {
             let preview = std::mem::replace(&mut self.doc, draft.base);
             self.changed_without_history(&preview);
@@ -2396,6 +2447,81 @@ mod tests {
             session.quick_mask.editing = false;
             if back { session.undo() } else { session.redo() }.unwrap();
         }
+    }
+
+    #[test]
+    fn undoing_group_delete_restores_the_painted_path_draft_across_viewport_changes() {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        session.viewport = Vec2::splat(500.0);
+        execute(&mut session, "tool.path", &json!({"uvPoints": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8]], "closed": true, "fill": true, "viewport": [500, 500]}))
+            .unwrap();
+        let painted_document = session.doc.clone();
+        let path = session.tool.path.clone();
+        session.tool.path.group_selection = BTreeSet::from([0, 1, 2]);
+        session.remove_selected_path_point();
+        session.path_live().unwrap();
+        assert!(session.deleted_path_draft.is_some());
+        assert!(session.path_draft.is_none());
+
+        session.viewport = Vec2::new(600.0, 400.0);
+        session.camera.set_angles(0.4, 0.7);
+        session.undo().unwrap();
+        assert_eq!(session.tool.path.points, path.points);
+        assert!(session.path_draft.is_some());
+        assert_eq!(serde_json::to_value(&session.doc.project).unwrap(), serde_json::to_value(&painted_document.project).unwrap());
+        assert_eq!(format!("{:?}", session.doc.pixels), format!("{:?}", painted_document.pixels));
+
+        session.redo().unwrap();
+        assert!(session.path_draft.is_none());
+        session.undo().unwrap();
+        assert!(session.path_draft.is_some());
+        assert_eq!(serde_json::to_value(&session.doc.project).unwrap(), serde_json::to_value(&painted_document.project).unwrap());
+        assert_eq!(format!("{:?}", session.doc.pixels), format!("{:?}", painted_document.pixels));
+    }
+
+    #[test]
+    fn failed_path_commit_restores_the_live_draft_and_point_transaction() {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        execute(&mut session, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]]})).unwrap();
+        let project = serde_json::to_value(&session.doc.project).unwrap();
+        let pixels = format!("{:?}", session.doc.pixels);
+        let path = session.tool.path.clone();
+        let steps = session.path_steps.clone();
+        let revision = session.revision;
+        let draft = session.path_draft.clone();
+        session.tool.brush.size = 7.0;
+        session.selected.clear();
+
+        assert!(execute(&mut session, "tool.path", &json!({"commit": true})).is_err());
+        assert_eq!(serde_json::to_value(&session.doc.project).unwrap(), project);
+        assert_eq!(format!("{:?}", session.doc.pixels), pixels);
+        assert_eq!(session.tool.path.points, path.points);
+        assert_eq!(session.path_steps, steps);
+        assert_eq!(session.revision, revision);
+        assert!(session.path_draft.is_some());
+        assert_eq!(session.path_draft.as_ref().unwrap().painted, draft.unwrap().painted);
+    }
+
+    #[test]
+    fn failed_clear_and_replace_restores_the_canceled_draft() {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        execute(&mut session, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]]})).unwrap();
+        let project = serde_json::to_value(&session.doc.project).unwrap();
+        let pixels = format!("{:?}", session.doc.pixels);
+        let path = session.tool.path.clone();
+        let steps = session.path_steps.clone();
+        let revision = session.revision;
+        let draft = session.path_draft.clone();
+        session.tool.enabled.clear();
+
+        assert!(execute(&mut session, "tool.path", &json!({"clear": true, "uvPoints": [[0.3, 0.4], [0.7, 0.4]]})).is_err());
+        assert_eq!(serde_json::to_value(&session.doc.project).unwrap(), project);
+        assert_eq!(format!("{:?}", session.doc.pixels), pixels);
+        assert_eq!(session.tool.path.points, path.points);
+        assert_eq!(session.path_steps, steps);
+        assert_eq!(session.revision, revision);
+        assert!(session.path_draft.is_some());
+        assert_eq!(session.path_draft.as_ref().unwrap().painted, draft.unwrap().painted);
     }
 
     #[test]

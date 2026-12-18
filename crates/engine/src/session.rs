@@ -666,6 +666,8 @@ pub struct Session {
     pub(crate) path_tiles: std::collections::BTreeSet<(u32, u32)>,
     /// A new path's live preview: the path becomes an undo step only when it is applied
     pub(crate) path_draft: Option<crate::path_draft::PathDraft>,
+    /// A temporarily canceled path draft retained for group-delete undo/redo.
+    pub(crate) deleted_path_draft: Option<crate::path_draft::DeletedPathDraft>,
     /// Point changes of the path being edited: (earlier states for undo, undone states for redo)
     pub(crate) path_steps: (VecDeque<crate::path_tool::PathState>, VecDeque<crate::path_tool::PathState>),
     pub path: Option<String>,
@@ -774,6 +776,7 @@ impl Session {
             path_clipboard: None,
             path_tiles: Default::default(),
             path_draft: None,
+            deleted_path_draft: None,
             path_steps: Default::default(),
             path: None,
             project_open: true,
@@ -999,6 +1002,7 @@ impl Session {
 
     /// [`Session::record`] for a change whose tiles the caller already marked for recompositing
     pub(crate) fn push_step(&mut self, label: &str, before: Document, merge: bool) {
+        self.deleted_path_draft = None;
         // Another change during a new path's preview makes the path its own step first
         if !self.painting_paths
             && let Some(draft) = self.path_draft.take()
