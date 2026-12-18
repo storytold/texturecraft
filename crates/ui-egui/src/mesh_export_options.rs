@@ -25,10 +25,6 @@ const GROUP_GAP: f32 = 25.0;
 const FORMATS: &[(&str, &str)] = &[
     ("obj", "Wavefront OBJ with MTL, textures alongside"),
     ("glb", "glTF binary with textures"),
-    ("gltf", "glTF with separate files"),
-    ("fbx", "FBX"),
-    ("dae", "COLLADA"),
-    ("ply", "PLY"),
     ("usdz", "USDZ with textures"),
     ("usda", "USD text, textures alongside"),
     ("usdc", "USD binary, textures alongside"),
@@ -37,6 +33,19 @@ const FORMATS: &[(&str, &str)] = &[
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn native_mesh_format(selected: Option<&str>) -> (&'static str, &'static str) {
     FORMATS.iter().copied().find(|(extension, _)| Some(*extension) == selected).unwrap_or(FORMATS[0])
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mesh_export_picker_only_offers_formats_with_pinned_writers() {
+        assert_eq!(FORMATS.iter().map(|(extension, _)| *extension).collect::<Vec<_>>(), ["obj", "glb", "usdz", "usda", "usdc"]);
+        for unavailable in ["gltf", "fbx", "dae", "ply"] {
+            assert_eq!(native_mesh_format(Some(unavailable)).0, "obj", "{unavailable} is not selectable");
+        }
+    }
 }
 
 /// Open options for the current project. A new dialog needs its own overwrite consent.
@@ -62,7 +71,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let can_displace = app.session.mesh_has_displacement();
     let mut displaced = can_displace && app.ui.mesh_export_displaced;
     #[cfg(not(target_arch = "wasm32"))]
-    let format_only_triangles = matches!(native_mesh_format(app.ui.mesh_export_format.as_deref()).0, "glb" | "gltf");
+    let format_only_triangles = native_mesh_format(app.ui.mesh_export_format.as_deref()).0 == "glb";
     #[cfg(target_arch = "wasm32")]
     let format_only_triangles = false;
     crate::windows::dialog(ctx, "mesh_export_options", tr("Mesh Export Options"), &mut open).show(ctx, |ui| {
@@ -126,11 +135,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
                     }
                 }
             });
-            if matches!(native_mesh_format(app.ui.mesh_export_format.as_deref()).0, "gltf" | "fbx" | "dae" | "ply") {
-                ui.checkbox(&mut app.ui.mesh_export_overwrite, tr("Replace existing mesh and companion files"));
-            } else {
-                app.ui.mesh_export_overwrite = false;
-            }
+            app.ui.mesh_export_overwrite = false;
         }
 
         // One row keeps the window to its contents; a bare right-to-left layout fills the screen height

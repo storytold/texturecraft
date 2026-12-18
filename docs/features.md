@@ -235,11 +235,10 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   file type, size or padding, and each output map's file type and bit depth, or leaves a map out;
   Export shows the progress, a console of its steps, the written files and the export's
   warnings (each once), and can be canceled between texture sets).
-- **Mesh formats:** OBJ, GLB, separate-file glTF, USD, FBX, COLLADA and PLY. glTF writes a JSON
-  document, a geometry buffer and image files. FBX writes supported base color, normal and emissive
-  maps, and COLLADA writes base color maps. PLY stores the geometry, normals, colors and UVs that
-  are present, plus a base color sidecar for a single material. PLY does not store material
-  assignments or part names. Formats that use a texture atlas export the corresponding atlas UVs.
+- **Mesh export formats:** OBJ, GLB and USD (USDA, USDC and USDZ), with polygon preservation,
+  UVs and displaced geometry where each format supports them. Separate-file glTF, FBX, COLLADA
+  and PLY export remains pending compatible writer APIs in the official pinned mesh SDK. These
+  formats remain available for mesh import.
 - **USD asset export:** the *Export USD asset* checkbox on the Export textures window's Global
   settings (off by default, remembered with the other settings) also writes `<mesh>.usd` (binary USD) next to
   the exported textures when the last selected texture set is written. It holds the whole mesh with

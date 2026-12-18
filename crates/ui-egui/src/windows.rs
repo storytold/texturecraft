@@ -404,10 +404,6 @@ fn history_row(ui: &mut Ui, tokens: &Tokens, name: &str, color: egui::Color32, c
 fn export_mesh(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let formats = [
         ("glb", "glTF binary (.glb)", tr("Textures embedded; for game engines and most viewers")),
-        ("gltf", tr("glTF with separate files (.gltf)"), tr("Download the scene, buffer and images in a ZIP file")),
-        ("fbx", tr("FBX (.fbx)"), tr("Meshes, materials and their supported maps")),
-        ("dae", tr("COLLADA (.dae)"), tr("Meshes, materials and base color maps")),
-        ("ply", tr("PLY (.ply)"), tr("Geometry and UVs, with one base color map for a single material")),
         ("usdz", "USDZ (.usdz)", tr("Textures packaged; for USD tools and AR Quick Look")),
         ("obj", "Wavefront OBJ (.obj)", tr("Geometry and UVs only")),
     ];

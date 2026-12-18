@@ -565,7 +565,7 @@ With `rebuildUvs: true`, the project file saves the generated layout. Reopening 
 | `project_save` | `{path?}` | `.tcraft` (appended if missing), relative to the write root |
 | `mesh_import` | `{path, resolution?}` | New project from .glb/.gltf/.fbx/.dae/.usd/.usda/.usdc/.usdz/.abc/.obj/.ply/.stl; a .gltf's buffers and images and a loose USD layer's textures are read from its folder |
 | `mesh_reimport` | `{path?, preserveStrokes?}` | Reimport the mesh from a file, or (no path) from the project's own copy; bridge mode supports only the latter |
-| `mesh_export` | `{path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?: true}` | Export the mesh below the write root. Existing OBJ, GLB and USD exports may replace output files. Pass `overwrite: true` to allow replacement for glTF, FBX, COLLADA and PLY. |
+| `mesh_export` | `{path, format?, triangulate?, displaced?, recomputeNormals?, overwrite?: true}` | Export the mesh below the write root as OBJ, GLB, or USD (USDA, USDC, USDZ). |
 | `mesh_export_no_overwrite` | `{path, format?, triangulate?, displaced?, recomputeNormals?}` | Export the same formats and refuse to replace an existing destination or companion file. |
 | `bake_mesh_add` | `{path, cage?}` | Add a high-definition mesh for baking, or set the cage → `{name, meshes}` |
 | `resource_import` | `{path}` | Image resource (png, jpg, tga, tif, bmp, webp, exr, hdr) → its name, for `layer.add.image` / `tool.stencil`, or as a mesh map instead of baking it: `textureSet.meshMap.set {ts?, map, image}` (`textureSet.meshMap.clear {ts?, map}` empties the slot); call it once per baked map file (the desktop app's `textureSet.meshMap.import`, which takes host paths, is refused through `command_run`) |
@@ -706,9 +706,11 @@ File access follows `--read-root` / `--write-root` as for MCP.
 | `textures.export` | `{dir, preset?, ts?, format?, padding?, size?, bitDepth?, dithering?, dilation?, normalFormat?, maps?}` |
 | `render` | `{view?, width?, height?, yaw?, pitch?}` → `{width, height, png}` |
 
-Mesh export supports OBJ, GLB, glTF, FBX, COLLADA, PLY, USDA, USDC and USDZ. Use
-`triangulate: false` to keep polygons where the format and UVs allow. glTF and GLB always
-use triangles. `displaced: true` exports the height-displaced surface with matching normals.
+Mesh export supports OBJ, GLB, USDA, USDC and USDZ. Use `triangulate: false` to keep
+polygons where the format and UVs allow. GLB always uses triangles. Separate glTF, FBX,
+COLLADA and PLY export remains pending compatible writer APIs in the official pinned mesh
+SDK. These formats remain available for mesh import. `displaced: true` exports the
+height-displaced surface with matching normals.
 `recomputeNormals: true` computes normals for an undisplaced export. Successful exports
 return `{path, textures?, warnings?}`, with companion paths in `textures`.
 
