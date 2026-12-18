@@ -12,7 +12,7 @@ use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Rect, Response, Vec2};
 use serde_json::json;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use texturecraft_engine::core::{BlendMode, Channel, Effect};
 
 use super::menus::effect_channel;
@@ -167,7 +167,8 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
                     if parts.len() < 2 {
                         return None;
                     }
-                    let shown = parts.iter().filter(|part| mask.contains(part)).count();
+                    let included: HashSet<&str> = mask.iter().map(String::as_str).collect();
+                    let shown = parts.iter().filter(|part| included.contains(part.as_str())).count();
                     let total = parts.len();
                     let count = format!("{shown}/{total}");
                     let description =
