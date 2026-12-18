@@ -901,6 +901,8 @@ fn pausing_before_a_shrunk_view_resolves_keeps_the_previous_picture_for_save() {
     let view = app.render.gpu.as_ref().unwrap();
     let original = super::Readback::blocking(&render.device, &render.queue, view.shown_texture()).unwrap();
     let shown = view.texture;
+    let prior_samples = view.status.lock().unwrap().samples;
+    assert!(prior_samples > 0, "the held picture must come from a completed trace");
 
     let smaller = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96.0, 80.0));
     let output = context.run_ui(egui::RawInput { time: Some(MOTION_SETTLE_S + 0.2), ..Default::default() }, |ui| {
@@ -912,7 +914,7 @@ fn pausing_before_a_shrunk_view_resolves_keeps_the_previous_picture_for_save() {
 
     let view = app.render.gpu.as_ref().unwrap();
     assert_eq!(view.size, (96, 80));
-    assert_eq!(view.status.lock().unwrap().samples, 0, "Pause skipped the callback for the new texture");
+    assert_eq!(view.status.lock().unwrap().samples, prior_samples, "Pause skipped the callback for the new texture");
     assert_eq!(view.held, Some(shown));
     view.request_save(&render);
     draw_gpu(&mut app, &context, 1.01).drop_without_applying_deltas();
