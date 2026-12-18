@@ -34,6 +34,9 @@ const UI_SOLO: &str = "ui.solo";
 const UI_SOLO_MASK: &str = "ui.soloMask";
 const UI_GEOMETRY: &str = "ui.geometry";
 const UI_GEOMETRY_ALL: &str = "ui.geometryAll";
+const UI_GEOMETRY_EXCLUDE: &str = "ui.geometryExclude";
+const UI_GEOMETRY_COPY: &str = "ui.geometryCopy";
+const UI_GEOMETRY_PASTE: &str = "ui.geometryPaste";
 #[cfg(not(target_arch = "wasm32"))]
 const UI_EXPORT_MASK: &str = "ui.exportMask";
 const UI_COPY_MASK_IMAGE: &str = "ui.copyMaskImage";
@@ -335,6 +338,10 @@ fn geometry_mask_rows(app: &TextureCraftApp, layer: &Layer) -> Option<MenuRow<St
         parts.iter().map(|part| MenuRow::Entry(Entry::new(format!("{UI_GEOMETRY}#{part}"), part.clone()).checked(shown.contains(part)))).collect();
     rows.push(separator());
     rows.push(item(app, "Show on all parts", UI_GEOMETRY_ALL, None, layer.geometry_mask.is_some(), false));
+    rows.push(item(app, "Exclude all parts", UI_GEOMETRY_EXCLUDE, None, !shown.is_empty(), false));
+    rows.push(separator());
+    rows.push(item(app, "Copy geometry mask", UI_GEOMETRY_COPY, None, true, false));
+    rows.push(item(app, "Paste geometry mask", UI_GEOMETRY_PASTE, None, app.ui.geometry_mask_clipboard.is_some(), false));
     Some(MenuRow::Submenu(tr("Geometry mask").into(), rows))
 }
 
@@ -484,6 +491,17 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
         }
         UI_GEOMETRY_ALL => {
             app.run("layer.set", json!({"layer": id.0, "geometryMask": null}));
+        }
+        UI_GEOMETRY_EXCLUDE => {
+            app.run("layer.set", json!({"layer": id.0, "geometryMask": []}));
+        }
+        UI_GEOMETRY_COPY => {
+            app.ui.geometry_mask_clipboard = Some(json!(layer.geometry_mask.clone()));
+        }
+        UI_GEOMETRY_PASTE => {
+            if let Some(mask) = app.ui.geometry_mask_clipboard.clone() {
+                app.run("layer.set", json!({"layer": id.0, "geometryMask": mask}));
+            }
         }
         UI_BLEND_ALL => blend_all(app, &layer, variant),
         UI_BLEND_COPY => {

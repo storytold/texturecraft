@@ -1007,3 +1007,67 @@ fn an_effect_name_cut_short_shows_in_full_on_hover() {
     let at = cut_short(&h, LONG_EFFECT_NAME).center();
     assert!(shows_in_full_on_hover(&mut h, at, LONG_EFFECT_NAME), "the tooltip carries the full effect name");
 }
+#[test]
+fn geometry_mask_badge_and_row_menu_manage_parts() {
+    let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
+               o Body\nv 1 1 0\nv 2 1 0\nv 1 2 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 4/4 5/5 6/6\n";
+    let mut session = texturecraft_engine::Session::from_mesh_bytes("parts.obj", obj.as_bytes(), 256, "parts").unwrap();
+    let mut layer = |name: &str| {
+        let id = id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer");
+        execute(&mut session, "layer.rename", &json!({"layer": id, "name": name})).unwrap();
+        LayerId(id)
+    };
+    let (source, destination) = (layer("Source parts"), layer("Destination parts"));
+    execute(&mut session, "layer.set", &json!({"layer": source.0, "geometryMask": ["Lid"]})).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1200.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.run_steps(4);
+    let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
+        let row = h.get_by_role_and_label(egui::Role::ListItem, row).rect();
+        right_click(h, egui::pos2(row.left() + 2.0, row.center().y));
+        let row_action = h.get_by_role_and_label(egui::Role::Button, "Flatten all instances");
+        let row_menu = std::iter::successors(row_action.parent(), NodeT::parent)
+            .find(|node| node.accesskit_node().role() == egui::Role::Menu)
+            .expect("layer row context menu");
+        row_menu.get_by_role_and_label(egui::Role::Button, "Geometry mask").click();
+        h.run_steps(3);
+    };
+    let selected = h.state().session.selected_layer();
+    let tool = h.state().session.tool.tool;
+    h.get_by_label("1/2 Geometry mask: 1 of 2 parts (Source parts)").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.selected_layer(), selected);
+    assert_eq!(h.state().session.tool.tool, tool);
+    h.get_by_label("Copy geometry mask").click();
+    h.run_steps(3);
+
+    menu(&mut h, "Destination parts");
+    let steps = h.state().session.history_labels().len();
+    h.get_by_label("Paste geometry mask").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec!["Lid".into()]));
+    assert_eq!(h.state().session.history_labels().len(), steps + 1);
+    h.state_mut().session.undo().unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, None);
+
+    menu(&mut h, "Destination parts");
+    h.get_by_label("Exclude all parts").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec![]));
+    assert!(h.query_by_label("0/2 Geometry mask: 0 of 2 parts (Destination parts)").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.get_by_label("0/2 Geometry mask: 0 of 2 parts (Destination parts)").click();
+    h.run_steps(3);
+    h.get_by_label("Show on all parts").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, None);
+
+    menu(&mut h, "Destination parts");
+    let part = h.get_by_label("Body").rect().center();
+    click_with(&mut h, part, egui::Modifiers::ALT);
+    assert_eq!(h.state().session.doc.project.layers[&destination].geometry_mask, Some(vec!["Body".into()]));
+}

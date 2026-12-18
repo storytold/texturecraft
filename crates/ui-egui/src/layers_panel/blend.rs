@@ -25,7 +25,7 @@ use crate::i18n::tr;
 /// component output, so LayersPanel's settle boundary controls both event streams.
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
-struct GeometryBlendCellStyle {
+pub(crate) struct GeometryBlendCellStyle {
     #[style(metrics)]
     metrics: Metrics,
     gap: f32,
@@ -33,7 +33,7 @@ struct GeometryBlendCellStyle {
 
 #[derive(craft::ui::contract::Component)]
 #[component]
-struct GeometryBlendCell {
+pub(crate) struct GeometryBlendCell {
     #[common]
     common: Common,
     pair: BlendPair,
