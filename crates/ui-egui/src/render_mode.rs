@@ -631,17 +631,15 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
                         return false;
                     }
 
-                    let failed = matches!(&frame, Err(FrameError::Render(..)));
                     *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
                     ctx.request_repaint();
-                    !failed
+                    true
                 };
                 let current = || *settings.lock().unwrap_or_else(PoisonError::into_inner);
                 while !stop.load(Ordering::Acquire) {
                     match work.advance(current(), || started.elapsed().as_secs_f64() * 1000.0) {
                         Some(frame) => {
-                            let failed = matches!(&frame, Err(FrameError::Render(..)));
-                            if !publish(frame) || failed {
+                            if !publish(frame) {
                                 return;
                             }
                         }
@@ -865,13 +863,6 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
                     // Native requests can coalesce away a change before the worker sees it
                     app.render.cpu_failure_news = Some(cpu_failure_text(&error));
                     app.render.cpu_effect_error = Some((failed, error));
-                    return app.render.texture.as_ref().map(TextureHandle::id);
-                }
-                Err(FrameError::Render(failed_effects, error)) => {
-                    fail_cpu(app, (render_key, failed_effects), error);
-                    if failed_effects != effects {
-                        ctx.request_repaint();
-                    }
                     return app.render.texture.as_ref().map(TextureHandle::id);
                 }
             };
