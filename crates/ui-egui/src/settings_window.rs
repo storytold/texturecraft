@@ -695,25 +695,18 @@ fn set_general(prefs: &mut Prefs, shown: &GeneralShown, key: &str, value: PrefVa
 fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
         key::BACKGROUND => background_row(host, ui),
-        key::KEYBOARD_HELPER => set_checkbox(ui, &mut host.draft.prefs.show_keyboard_helper, "Show keyboard helper", None),
-        key::WORLD_AXES => set_checkbox(ui, &mut host.draft.prefs.show_world_axes, "Show world axes", None),
-        key::ONLY_SELECTED => {
-            set_checkbox(ui, &mut host.draft.prefs.only_selected_material_when_painting, "Only display the selected material when painting", None)
-        }
+        key::KEYBOARD_HELPER => set_checkbox(ui, &mut host.draft.prefs.show_keyboard_helper, None),
+        key::WORLD_AXES => set_checkbox(ui, &mut host.draft.prefs.show_world_axes, None),
+        key::ONLY_SELECTED => set_checkbox(ui, &mut host.draft.prefs.only_selected_material_when_painting, None),
         key::START_PREVIEW => set_checkbox(
             ui,
             &mut host.draft.prefs.material_start_preview,
-            "Low-resolution material preview",
             Some(TooltipSpec::new(tr(
                 "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives.",
             ))),
         ),
         key::SIMPLIFIED_THUMBNAILS => {
-            let _ = Checkbox::new(Bind::given(true))
-                .label(tr("Use simplified thumbnails (improves performance)"))
-                .enabled(false)
-                .tooltip(TooltipSpec::new(tr(NOT_AVAILABLE)))
-                .show(ui);
+            let _ = Checkbox::new(Bind::given(true)).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
             false
         }
         key::ROTATION_SPEED => {
@@ -762,12 +755,12 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
                 .show(ui);
             false
         }
-        key::SAVE_PREPROCESSED => set_checkbox(ui, &mut host.draft.prefs.save_preprocessed_scene_files, "Save preprocessed scene files", None),
-        key::LIVE_PREVIEW_BAKING => set_checkbox(ui, &mut host.draft.prefs.live_preview_baking, "Enable live preview baking process", None),
+        key::SAVE_PREPROCESSED => set_checkbox(ui, &mut host.draft.prefs.save_preprocessed_scene_files, None),
+        key::LIVE_PREVIEW_BAKING => set_checkbox(ui, &mut host.draft.prefs.live_preview_baking, None),
         key::GPU_RAYTRACING => {
             let on = host.draft.prefs.gpu_raytracing && host.shown.gpu_raytracing_supported;
             let tip = tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU.");
-            let mut control = Checkbox::new(Bind::given(on)).label(tr("Enable GPU raytracing")).enabled(host.shown.gpu_raytracing_supported);
+            let mut control = Checkbox::new(Bind::given(on)).enabled(host.shown.gpu_raytracing_supported);
             if !host.shown.gpu_raytracing_supported {
                 control = control.tooltip(TooltipSpec::new(tr(GPU_RAYTRACING_UNAVAILABLE)));
             } else {
@@ -782,7 +775,7 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
             }
         }
         key::HARDWARE_ACCELERATION => {
-            let _ = Checkbox::new(Bind::given(true)).label(tr("Hardware acceleration")).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
+            let _ = Checkbox::new(Bind::given(true)).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
             false
         }
         key::GPU_BUDGET => {
@@ -849,9 +842,9 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     }
 }
 
-/// The Boolean control of a labelled preference row, whose outer `Field` supplies its visible and accessible name.
-fn set_checkbox(ui: &mut Ui, value: &mut bool, label: &'static str, tooltip: Option<TooltipSpec>) -> bool {
-    let mut checkbox = Checkbox::new(Bind::given(*value)).label(tr(label));
+/// The Boolean control of a labelled preference row; the outer preference field supplies its one visible and accessible name.
+fn set_checkbox(ui: &mut Ui, value: &mut bool, tooltip: Option<TooltipSpec>) -> bool {
+    let mut checkbox = Checkbox::new(Bind::given(*value));
     if let Some(tooltip) = tooltip {
         checkbox = checkbox.tooltip(tooltip);
     }

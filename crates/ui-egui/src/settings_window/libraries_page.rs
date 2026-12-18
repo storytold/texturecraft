@@ -48,7 +48,7 @@ pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft, project_open: bool) -
     let can_change = !project_open && !cfg!(target_arch = "wasm32");
 
     let mut browse = false;
-    let mut group = FieldGroup::new(tr("LIBRARY LOCATIONS")).show(ui, |ui, _| {
+    let mut group = FieldGroup::new(tr("Add a location")).show(ui, |ui, _| {
         // With a project open the locations cannot change: the add rows are gone and the note says why
         if project_open {
             Text::new(tr(PROJECT_OPEN_NOTE)).show(ui);
@@ -142,7 +142,7 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
                     let label = trf("Remove {name}", &[("name", &name)]);
                     let mut remove = IconButton::new(IconId::new("minus")).label(label.clone()).id_salt(("remove", at)).enabled(can_change && !is_built_in);
                     if let Some(reason) = reason {
-                        remove = remove.tooltip(TooltipSpec::new(reason));
+                        remove = remove.tooltip(TooltipSpec::new(reason).disabled_text(reason));
                     }
                     row.trailing_field(remove, move |pressed| {
                         if clicked(&pressed) {

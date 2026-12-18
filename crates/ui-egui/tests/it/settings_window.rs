@@ -306,7 +306,7 @@ fn a_library_location_is_added_removed_and_kept() {
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
-    assert!(h.query_by_label("Locations:").is_some(), "the locations remain in their own boxed table");
+    assert_eq!(h.query_all_by_label("Locations:").count(), 1, "the locations remain in one named boxed table");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
         assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
