@@ -1517,6 +1517,77 @@ fn a_prepared_but_unpainted_gpu_resolve_is_not_a_displayed_image() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn a_dropped_noop_prepare_keeps_an_earlier_submitted_timestamp_query() {
+    let Some((mut app, context)) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    draw_settled_gpu_frame(&mut app, &context, &render);
+    if !app.render.gpu.as_ref().unwrap().status.lock().unwrap().time.available() {
+        return;
+    }
+
+    // Finish the settled frame's query before installing a distinct submitted query for the
+    // callback that will be blocked below.
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    {
+        let view = app.render.gpu.as_ref().unwrap();
+        let mut status = view.status.lock().unwrap();
+        status.time.poll(&render.device);
+        assert!(!status.time.pending());
+    }
+
+    let queued = draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.2);
+    let view = app.render.gpu.as_ref().unwrap();
+    let samples = view.status.lock().unwrap().samples;
+    let mut encoder = render.device.create_command_encoder(&Default::default());
+    {
+        let mut status = view.status.lock().unwrap();
+        status.time.submit(&mut encoder, false);
+        assert!(status.time.pending());
+    }
+    render.queue.submit([encoder.finish()]);
+
+    // The callback sees the already-submitted map as pending and encodes no new trace work.
+    // A surface miss now drops only this no-op frame.
+    let (_commands, _encoder) = prepare_gpu_frame(&render, &context, queued);
+    let view = app.render.gpu.as_ref().unwrap();
+    let mut status = view.status.lock().unwrap();
+    assert!(!status.frame_prepared, "a no-op callback is not unsubmitted tracer work");
+    assert!(!status.retry_trace, "the previous accumulation does not need a reset");
+    assert!(status.time.pending(), "the earlier submitted query remains available to poll");
+    assert_eq!(status.samples, samples, "a no-op prepare keeps the settled sample count");
+    drop(status);
+
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().time.poll(&render.device);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pausing_after_a_resolve_keeps_the_last_painted_image_visible_and_saveable() {
+    let Some((mut app, context)) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    draw_settled_gpu_frame(&mut app, &context, &render);
+
+    let texture = {
+        let view = app.render.gpu.as_ref().unwrap();
+        assert!(view.status.lock().unwrap().has_image, "the callback's paint pass confirmed the resolve");
+        assert!(!view.has_image, "the next ordinary advance has not synchronized the view yet");
+        view.texture
+    };
+    super::set_paused(&mut app, &context, true);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0));
+    context.run_ui(egui::RawInput { time: Some(MOTION_SETTLE_S + 0.2), ..Default::default() }, |ui| {
+        let frame = super::advance_gpu(&mut app, ui.ctx(), rect).expect("the paused GPU view remains active");
+        assert_eq!(frame.texture, Some(texture), "Pause keeps the last resolved image on screen");
+    });
+
+    let view = app.render.gpu.as_ref().unwrap();
+    assert!(view.has_image);
+    assert!(super::gpu_save_ready(view.has_image, false), "the paused image remains available to Save render");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn samples_without_a_resolved_image_do_not_hold_a_blank_output_across_resize() {
     let Some((mut app, context)) = gpu_app() else { return };
     draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();

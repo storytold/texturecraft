@@ -967,8 +967,11 @@ struct GpuFrame {
 /// renders instead.
 fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Option<GpuFrame> {
     let render_state = app.render_state.clone()?;
-    if let Some(view) = &app.render.gpu {
+    if let Some(view) = &mut app.render.gpu {
         let mut status = view.status.lock().unwrap_or_else(PoisonError::into_inner);
+        // The callback confirms a resolved image during paint, while its owning texture stays
+        // on the view. Publish that confirmation before any paused or failure early return.
+        view.has_image |= status.has_image;
         if status.frame_prepared {
             // eframe prepares callbacks before acquiring a surface. If there was no paint pass,
             // discard the uncommitted sample/query bookkeeping and trace again on the next pass.
@@ -1310,10 +1313,10 @@ impl TraceCallback {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         renderer: &Renderer,
-    ) -> Result<Option<Resolved>, String> {
+    ) -> Result<(Option<Resolved>, bool), String> {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         if status.paused || status.time.pending() {
-            return Ok(None);
+            return Ok((None, false));
         }
         let retry_unsubmitted = std::mem::take(&mut status.retry_trace);
 
@@ -1364,9 +1367,10 @@ impl TraceCallback {
             status.time.submit(encoder, do_trace && do_resolve);
         }
         let resolved = do_resolve.then_some(output).or_else(|| (status.resolved_output == Some(output)).then_some(output));
+        let encoded_work = reset || do_trace || do_resolve;
         drop(status);
 
-        Ok(resolved)
+        Ok((resolved, encoded_work))
     }
 }
 
@@ -1418,18 +1422,23 @@ impl CallbackTrait for TraceCallback {
 
             let samples = trace_state.tracer.samples();
             resources.insert(trace_state);
-            render_result.map(|resolved| (samples, resolved))
+            render_result.map(|(resolved, encoded_work)| (samples, resolved, encoded_work))
         });
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         status.prepared_resolved = None;
         status.prepared_samples = None;
-        status.frame_prepared = true;
         match result {
-            Ok((samples, resolved)) => {
+            Ok((samples, resolved, encoded_work)) => {
+                status.frame_prepared = encoded_work;
                 status.prepared_samples = Some(samples);
                 status.prepared_resolved = resolved;
             }
-            Err(error) => status.error = Some((self.display.effects, error)),
+            Err(error) => {
+                // An error may follow partial encoding or a tracer-state update. If this frame
+                // never reaches paint, reset and retry that work on the next callback.
+                status.frame_prepared = true;
+                status.error = Some((self.display.effects, error));
+            }
         }
 
         Vec::new()
