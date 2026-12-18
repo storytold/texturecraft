@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use super::{create, file_name};
 
 const SNAPSHOT_MAGIC: &[u8] = b"TCPC\x02";
+#[cfg(test)]
 const UNINDEXED_SNAPSHOT_MAGIC: &[u8] = b"TCPC\x01";
 
 pub(crate) struct DiskPipelineCache {
@@ -143,6 +144,7 @@ impl DiskPipelineCache {
         checksum.finish().to_le_bytes()
     }
 
+    #[cfg(test)]
     fn snapshot(file: &[u8]) -> Option<(&[u8], &[u8])> {
         if let Some(body) = file.strip_prefix(UNINDEXED_SNAPSHOT_MAGIC) {
             let (checksum, payload) = body.split_first_chunk::<8>()?;
