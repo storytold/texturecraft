@@ -36,7 +36,7 @@ impl DiskPipelineCache {
         let writer = std::fs::create_dir_all(folder).ok().and_then(|()| Self::lock_file(&path).ok()).filter(|file| file.try_lock().is_ok());
         // Disk snapshots are untrusted input to an unsafe driver parser, even when their
         // application-level checksum is valid. Start empty and compile pipelines afresh.
-        let cache = create(device, None);
+        let cache = create(device);
 
         Some(Self {
             cache,
@@ -74,7 +74,7 @@ impl DiskPipelineCache {
         // A peer saving this variant must never block the viewport
         let lock = path.parent().and_then(|parts| std::fs::create_dir_all(parts).ok()).and_then(|()| Self::lock_file(&path).ok());
         let Some(_lock) = lock.filter(|file| file.try_lock().is_ok()) else { return build(&self.cache) };
-        let cache = create(device, None);
+        let cache = create(device);
         let empty = cache.get_data();
         let pipeline = build(&cache);
         if let Some(data) = cache.get_data()
@@ -486,6 +486,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(file_name(&gpu.device.adapter_info(), "test").unwrap());
         DiskPipelineCache::write_snapshot(&path, &BTreeSet::new(), b"untrusted driver payload").unwrap();
+        let untrusted = std::fs::read(&path).unwrap();
 
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let cache = DiskPipelineCache::open(&gpu.device, folder.path(), "test").unwrap();
@@ -494,7 +495,7 @@ mod tests {
         assert!(error.is_none(), "{error:?}");
 
         cache.save().unwrap();
-        assert_ne!(std::fs::read(&path).unwrap(), b"untrusted driver payload", "a later save replaces the ignored snapshot");
+        assert_ne!(std::fs::read(&path).unwrap(), untrusted, "a later save replaces the ignored snapshot");
     }
 
     #[test]
