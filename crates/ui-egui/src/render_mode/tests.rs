@@ -370,7 +370,7 @@ fn post_effect_edits_update_the_finished_cpu_render_and_saved_pixels() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
-    use egui_kittest::kittest::{AccessKitNode, Queryable};
+    use egui_kittest::kittest::Queryable;
 
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::i18n::set_language("en");
@@ -386,9 +386,8 @@ fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
         },
         app,
     );
-    let time_field = |node: &AccessKitNode<'_>| node.label().as_deref() == Some("Maximum time") && node.value().is_some();
 
-    let field = harness.get_by(time_field);
+    let field = harness.get_by_role_and_label(egui::Role::SpinButton, "Maximum time");
     assert!(field.value().unwrap().parse::<f64>().unwrap() > 0.0);
     field.click();
     harness.run();
@@ -396,7 +395,7 @@ fn editing_time_in_hours_preserves_an_untouched_limit_and_allows_zero() {
     harness.run();
     assert_eq!(harness.state().ui.render.max_seconds, 3600.0);
 
-    harness.get_by(time_field).click();
+    harness.get_by_role_and_label(egui::Role::SpinButton, "Maximum time").click();
     harness.run();
     harness.event(egui::Event::Text("0".into()));
     harness.run();
