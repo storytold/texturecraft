@@ -22,6 +22,7 @@ const MENU_REACH: f32 = 60.0;
 const MATERIALS_TYPE: usize = 0;
 const SMART_MATERIALS_TYPE: usize = 1;
 const TEXTURES_TYPE: usize = 6;
+const ENVIRONMENTS_TYPE: usize = 7;
 
 /// How far the pointer moves from the tile before it counts as a drag
 const DRAG_START: f32 = 24.0;
@@ -64,6 +65,7 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
             (if material.smart { SMART_MATERIALS_TYPE } else { MATERIALS_TYPE }, material.label.to_string())
         }
         Asset::Texture(name) => (TEXTURES_TYPE, name.clone()),
+        Asset::Environment(name) => (ENVIRONMENTS_TYPE, name.to_string()),
         _ => panic!("the helper knows the tiles of materials and images only"),
     };
     // Only this tile shows, so it is in view whatever the grid holds
