@@ -497,7 +497,7 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
     let before_revision = s.revision;
     let before_doc = s.doc.clone();
     let before_draft = s.path_draft.clone();
-    let before_deleted_draft = s.deleted_path_draft.clone();
+    let before_deleted_drafts = s.deleted_path_drafts.clone();
     if s.tool.tool != Tool::Path {
         set_tool(s, Tool::Path)?;
     }
@@ -543,7 +543,7 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
                 report
             }
             Err(error) => {
-                rollback_path_command(s, before_doc, before_draft, before_deleted_draft, before_path, before_steps, before_revision);
+                rollback_path_command(s, before_doc, before_draft, before_deleted_drafts, before_path, before_steps, before_revision);
                 return Err(error);
             }
         }
@@ -552,7 +552,7 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(true) => s.update(),
             Ok(false) => {}
             Err(error) => {
-                rollback_path_command(s, before_doc, before_draft, before_deleted_draft, before_path, before_steps, before_revision);
+                rollback_path_command(s, before_doc, before_draft, before_deleted_drafts, before_path, before_steps, before_revision);
                 return Err(error);
             }
         }
@@ -569,7 +569,7 @@ fn rollback_path_command(
     s: &mut Session,
     before_doc: crate::Document,
     before_draft: Option<PathDraft>,
-    before_deleted_draft: Option<crate::path_draft::DeletedPathDraft>,
+    before_deleted_drafts: Vec<crate::path_draft::DeletedPathDraft>,
     before_path: PathState,
     before_steps: (VecDeque<PathState>, VecDeque<PathState>),
     before_revision: u64,
@@ -578,7 +578,7 @@ fn rollback_path_command(
     s.path_cache = None;
     s.invalidate_changed(&discarded);
     s.path_draft = before_draft;
-    s.deleted_path_draft = before_deleted_draft;
+    s.deleted_path_drafts = before_deleted_drafts;
     s.tool.path = before_path;
     s.path_steps = before_steps;
     s.revision = before_revision;
@@ -1022,17 +1022,12 @@ impl Session {
                         // Keep the exact painted preview so undo does not repaint it in a later viewport.
                         if let Some(draft) = self.path_draft.take() {
                             let painted_document = self.doc.clone();
-                            let path = self
-                                .deleted_path_draft
-                                .as_ref()
-                                .map(|snapshot| snapshot.path.clone())
-                                .or_else(|| self.path_steps.0.back().cloned())
-                                .unwrap_or_default();
+                            let path = self.path_steps.0.back().cloned().unwrap_or_default();
                             self.doc = draft.base.clone();
                             self.changed_without_history(&painted_document);
                             self.path_cache = None;
                             self.tool.path.clear();
-                            self.deleted_path_draft = Some(crate::path_draft::DeletedPathDraft { path, painted_document, draft });
+                            self.deleted_path_drafts.push(crate::path_draft::DeletedPathDraft { path, painted_document, draft });
                         }
                         self.tool.path.group_deleted = true;
                     } else {
@@ -1118,12 +1113,10 @@ impl Session {
             self.path_steps.0.drain(..excess);
             self.path_steps.1.clear();
         }
-        if self.deleted_path_draft.as_ref().is_some_and(|snapshot| {
-            !self.tool.path.same_point_edit(&snapshot.path)
-                && !self.path_steps.0.iter().chain(&self.path_steps.1).any(|state| state.same_point_edit(&snapshot.path))
-        }) {
-            self.deleted_path_draft = None;
-        }
+        let path = &self.tool.path;
+        let steps = &self.path_steps;
+        self.deleted_path_drafts
+            .retain(|snapshot| path.same_point_edit(&snapshot.path) || steps.0.iter().chain(&steps.1).any(|state| state.same_point_edit(&snapshot.path)));
     }
 
     /// Select a point without changing its geometry or clearing redo
@@ -1363,7 +1356,7 @@ impl Session {
             return Err(EngineError::Other("paths can't edit the quick mask: stop editing it first".into()));
         }
 
-        let deleted_draft = if back { self.deleted_path_draft.as_ref().filter(|snapshot| snapshot.path.same_point_edit(state)).cloned() } else { None };
+        let deleted_draft = if back { self.deleted_path_drafts.iter().rev().find(|snapshot| snapshot.path.same_point_edit(state)).cloned() } else { None };
         let current_path = self.tool.path.clone();
         let display_only = state.same_point_content(&self.tool.path);
         let previous = if let Some(snapshot) = deleted_draft {
@@ -1417,7 +1410,7 @@ impl Session {
 
     /// Stop editing a stored path (its changes are already applied) and clear the tool; a new path's preview is removed
     pub fn stop_path_edit(&mut self) {
-        self.deleted_path_draft = None;
+        self.deleted_path_drafts.clear();
         if let Some(draft) = self.path_draft.take() {
             let preview = std::mem::replace(&mut self.doc, draft.base);
             self.changed_without_history(&preview);
@@ -2464,18 +2457,18 @@ mod tests {
         session.tool.path.group_selection = BTreeSet::from([0, 1, 2]);
         session.remove_selected_path_point();
         session.path_live().unwrap();
-        assert!(session.deleted_path_draft.is_some());
+        assert_eq!(session.deleted_path_drafts.len(), 1);
         assert!(session.path_draft.is_none());
-        let effect = session.tool.path.editing.unwrap().0;
+        let effect = path.editing.expect("the pre-delete path identifies the stored effect").0;
         session.while_painting_paths(effect, |session| {
             let before = session.doc.clone();
             session.push_step("internal path repaint", before, false);
         });
-        assert!(session.deleted_path_draft.is_some(), "an internal stored-path repaint does not discard the active draft snapshot");
+        assert_eq!(session.deleted_path_drafts.len(), 1, "an internal stored-path repaint does not discard the active draft snapshot");
         let mut display = session.tool.path.display;
         display.preview = !display.preview;
         assert!(session.set_path_display(display, true), "a display checkpoint keeps the draft snapshot while its path state is reachable");
-        assert!(session.deleted_path_draft.is_some());
+        assert_eq!(session.deleted_path_drafts.len(), 1);
 
         session.viewport = Vec2::new(600.0, 400.0);
         session.camera.set_angles(0.4, 0.7);
@@ -2493,6 +2486,54 @@ mod tests {
         assert!(session.path_draft.is_some());
         assert_eq!(serde_json::to_value(&session.doc.project).unwrap(), serde_json::to_value(&painted_document.project).unwrap());
         assert_eq!(format!("{:?}", session.doc.pixels), format!("{:?}", painted_document.pixels));
+    }
+
+    #[test]
+    fn repeated_group_deletes_restore_each_path_with_its_painted_document() {
+        let (mut session, effect) = with_paths(&[0.45]);
+        execute(&mut session, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+
+        session.tool.path.group_selection = BTreeSet::from([0, 1]);
+        let path_a = session.tool.path.clone();
+        let painted_a = session.doc.clone();
+        session.remove_selected_path_point();
+        session.path_live().unwrap();
+        assert_eq!(session.deleted_path_drafts.len(), 1);
+        session.undo().unwrap();
+        assert_eq!(format!("{:?}", session.doc), format!("{:?}", painted_a));
+
+        session.path_checkpoint();
+        session.tool.path.points[0].y += 0.08;
+        session.path_live().unwrap();
+        session.tool.path.group_selection = BTreeSet::from([0, 1]);
+        let path_b = session.tool.path.clone();
+        let painted_b = session.doc.clone();
+        assert_ne!(format!("{:?}", painted_a), format!("{:?}", painted_b), "the translated path has a distinct painted document");
+        session.remove_selected_path_point();
+        session.path_live().unwrap();
+
+        assert_eq!(session.deleted_path_drafts.len(), 2, "both reachable deletions keep their paired snapshots");
+        assert!(session.deleted_path_drafts.iter().any(|snapshot| snapshot.path.same_point_edit(&path_a)));
+        assert!(session.deleted_path_drafts.iter().any(|snapshot| snapshot.path.same_point_edit(&path_b)));
+        assert!(
+            session
+                .deleted_path_drafts
+                .iter()
+                .any(|snapshot| { snapshot.path.same_point_edit(&path_a) && format!("{:?}", snapshot.painted_document) == format!("{:?}", painted_a) })
+        );
+        assert!(
+            session
+                .deleted_path_drafts
+                .iter()
+                .any(|snapshot| { snapshot.path.same_point_edit(&path_b) && format!("{:?}", snapshot.painted_document) == format!("{:?}", painted_b) })
+        );
+
+        session.undo().unwrap();
+        assert!(session.tool.path.same_point_edit(&path_b));
+        assert_eq!(format!("{:?}", session.doc), format!("{:?}", painted_b));
+        session.undo().unwrap();
+        assert!(session.tool.path.same_point_edit(&path_a));
+        assert_eq!(format!("{:?}", session.doc), format!("{:?}", painted_a));
     }
 
     #[test]
