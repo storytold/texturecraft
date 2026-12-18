@@ -197,11 +197,11 @@ fn a_partial_loop_shows_its_count_and_commits_once_on_release() {
     harness.run_steps(1);
     harness.hover_at(end);
     harness.run_steps(2);
-    assert!(harness.query_by_label("3 polygons").is_some());
+    assert_eq!(harness.query_all_by_label("3 polygons").count(), 1);
     assert_eq!(history(&harness).len(), before);
 
     harness.event(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(1);
     assert_eq!(history(&harness).len(), before + 1);
-    assert!(harness.query_by_label("3 polygons").is_none());
+    assert_eq!(harness.query_all_by_label("3 polygons").count(), 0);
 }
