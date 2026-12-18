@@ -539,6 +539,7 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
     let mut project_entry = zip.by_name("project.json").map_err(zip_err)?;
     let project_entry_bytes = project_entry.size();
     let json = read_all(&mut project_entry, project_entry_bytes, &budget, "project.json");
+    drop(project_entry);
     let json = charge(&mut budget, json)?;
     let version = craft::tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
     if version > FORMAT_VERSION {
@@ -576,7 +577,7 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
             metadata
                 .entry(index)
                 .ok()
-                .and_then(|entry| entry.name().ok())
+                .and_then(|entry| entry.name().ok().map(str::to_owned))
                 .and_then(|name| pixel_table_bytes(&project_file.project, &name).ok().flatten())
                 .unwrap_or(u64::MAX)
         });
