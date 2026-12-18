@@ -449,7 +449,7 @@ mod tests {
         background: [[f32; 3]; 2],
     ) -> Result<String, String> {
         gpu.sync(session)?;
-        let (scene, mut display) = trace_inputs(session, background, false);
+        let (scene, mut display) = trace_inputs(session, background, true);
         display.denoise = false;
         let gpu_pixels = gpu
             .tracer
@@ -832,13 +832,16 @@ mod tests {
         let size = [48, 36];
         let samples = 48;
         let _turn = TestGpuTurn::take();
+        let required = ["TC_CI_LAVAPIPE", "TC_CI_DX12_FXC"].iter().find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
         let mut gpu = match Gpu::new() {
             Ok(gpu) if GpuTracer::supported(&gpu.h.device) => gpu,
             Ok(gpu) => {
+                assert!(required.is_none(), "Ground CLI requires {required:?}, unsupported adapter {:?}", gpu.h.device.adapter_info());
                 let _ = writeln!(std::io::stderr().lock(), "Ground CLI skipped: unsupported adapter {:?}", gpu.h.device.adapter_info());
                 return;
             }
             Err(error) => {
+                assert!(required.is_none(), "Ground CLI requires {required:?}: {error}");
                 let _ = writeln!(std::io::stderr().lock(), "Ground CLI skipped: {error}");
                 return;
             }
