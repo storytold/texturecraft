@@ -1017,8 +1017,10 @@ fn a_retired_gpu_save_cannot_complete_for_a_replacement_project() {
     app.ui.mode = crate::state::Mode::Painting;
     draw_viewport(&mut app, &context);
     draw_viewport(&mut app, &context);
-    assert!(matches!(*app.render.retired_save.as_ref().unwrap().lock().unwrap(), super::Read::Mapping(_)));
 
+    // The readback may already have finished during either viewport draw. Take the baseline only after those
+    // opportunities to finish, then verify that waiting on any remaining retired readback does not offer it to
+    // the replacement project.
     let dialogs = pending_file_picks(&app);
     let project = app.session.project_id;
     app.session = session();
