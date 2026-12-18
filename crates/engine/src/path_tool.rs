@@ -1110,7 +1110,6 @@ impl Session {
 
     /// Remember the curve before a point change from a view, so undo steps back through those changes while the path is edited
     pub fn path_checkpoint(&mut self) {
-        self.deleted_path_draft = None;
         if !self.path_steps.0.back().is_some_and(|s| s.same_point_edit(&self.tool.path)) {
             self.path_steps.0.push_back(self.tool.path.clone());
 
@@ -1118,6 +1117,12 @@ impl Session {
             let excess = crate::history_limit::excess_steps(self.path_steps.0.len());
             self.path_steps.0.drain(..excess);
             self.path_steps.1.clear();
+        }
+        if self.deleted_path_draft.as_ref().is_some_and(|snapshot| {
+            !self.tool.path.same_point_edit(&snapshot.path)
+                && !self.path_steps.0.iter().chain(&self.path_steps.1).any(|state| state.same_point_edit(&snapshot.path))
+        }) {
+            self.deleted_path_draft = None;
         }
     }
 
@@ -1358,11 +1363,10 @@ impl Session {
             return Err(EngineError::Other("paths can't edit the quick mask: stop editing it first".into()));
         }
 
-        let restore_deleted_draft = back && self.deleted_path_draft.as_ref().is_some_and(|snapshot| snapshot.path.same_point_edit(state));
+        let deleted_draft = if back { self.deleted_path_draft.as_ref().filter(|snapshot| snapshot.path.same_point_edit(state)).cloned() } else { None };
         let current_path = self.tool.path.clone();
         let display_only = state.same_point_content(&self.tool.path);
-        let previous = if restore_deleted_draft {
-            let snapshot = self.deleted_path_draft.as_ref().expect("checked above");
+        let previous = if let Some(snapshot) = deleted_draft {
             let discarded = std::mem::replace(&mut self.doc, snapshot.painted_document.clone());
             self.path_cache = None;
             self.changed_without_history(&discarded);
@@ -2462,9 +2466,21 @@ mod tests {
         session.path_live().unwrap();
         assert!(session.deleted_path_draft.is_some());
         assert!(session.path_draft.is_none());
+        let effect = session.tool.path.editing.unwrap().0;
+        session.while_painting_paths(effect, |session| {
+            let before = session.doc.clone();
+            session.push_step("internal path repaint", before, false);
+        });
+        assert!(session.deleted_path_draft.is_some(), "an internal stored-path repaint does not discard the active draft snapshot");
+        let mut display = session.tool.path.display;
+        display.preview = !display.preview;
+        assert!(session.set_path_display(display, true), "a display checkpoint keeps the draft snapshot while its path state is reachable");
+        assert!(session.deleted_path_draft.is_some());
 
         session.viewport = Vec2::new(600.0, 400.0);
         session.camera.set_angles(0.4, 0.7);
+        session.undo().unwrap();
+        assert_eq!(session.tool.path.display, path.display, "the first undo restores the display checkpoint");
         session.undo().unwrap();
         assert_eq!(session.tool.path.points, path.points);
         assert!(session.path_draft.is_some());

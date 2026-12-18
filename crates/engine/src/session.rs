@@ -1002,7 +1002,9 @@ impl Session {
 
     /// [`Session::record`] for a change whose tiles the caller already marked for recompositing
     pub(crate) fn push_step(&mut self, label: &str, before: Document, merge: bool) {
-        self.deleted_path_draft = None;
+        if !self.painting_paths {
+            self.deleted_path_draft = None;
+        }
         // Another change during a new path's preview makes the path its own step first
         if !self.painting_paths
             && let Some(draft) = self.path_draft.take()
