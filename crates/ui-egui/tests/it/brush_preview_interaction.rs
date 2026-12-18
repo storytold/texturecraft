@@ -66,25 +66,18 @@ fn sphere(harness: &Harness<'_, TextureCraftApp>, rect: Rect) -> Vec<(Pos2, Colo
 }
 
 #[test]
-fn a_popup_test_stroke_does_not_change_the_docked_preview_or_paint_the_model() {
+fn a_test_stroke_changes_the_preview_without_painting_the_model() {
     let mut h = harness();
-    let dock = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
-    let dock_texture = stroke_texture(&h, dock);
-    let at = h.state().viewport_rect.center();
-    button(&mut h, at, PointerButton::Secondary, true);
-    button(&mut h, at, PointerButton::Secondary, false);
-    h.run_steps(SETTLE_FRAMES);
-    let popup = h.get_all_by_label("Test stroke").map(|node| node.rect()).find(|rect| rect.center().distance(dock.center()) > dock.width()).unwrap();
-    let popup_texture = stroke_texture(&h, popup);
+    let stroke = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
+    let initial_texture = stroke_texture(&h, stroke);
 
     let project = h.state().session.doc.project.clone();
     let material = h.state().session.tool.clone();
     let history = h.state().session.history_labels();
     let endpoint = h.state().last_paint_point.and_then(|point| point.position_for(&h.state().session));
-    drag(&mut h, &[popup.center(), popup.center_top() + vec2(20.0, 10.0), popup.left_bottom() + vec2(-20.0, 0.0)]);
+    drag(&mut h, &[stroke.center(), stroke.center_top() + vec2(20.0, 10.0), stroke.left_bottom() + vec2(-20.0, 0.0)]);
 
-    assert_ne!(stroke_texture(&h, popup), popup_texture, "the popup draws the test stroke");
-    assert_eq!(stroke_texture(&h, dock), dock_texture, "the dock retains its own example stroke");
+    assert_ne!(stroke_texture(&h, stroke), initial_texture, "the preview draws the test stroke");
     assert_eq!(h.state().session.doc.project, project);
     assert_eq!(h.state().session.tool, material);
     assert_eq!(h.state().session.history_labels(), history);

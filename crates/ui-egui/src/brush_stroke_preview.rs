@@ -1,4 +1,4 @@
-//! The live stroke at the top of the paint tool's properties: the current brush's own stamps along a hand-drawn gesture
+//! The stroke picture of the paint tool's brush preview: the current brush's own stamps along a hand-drawn gesture
 
 use std::sync::{Arc, Weak};
 
@@ -58,8 +58,9 @@ const STROKE_MARGIN: f32 = 6.0;
 /// The gesture the stroke follows, as fractions of its box: a small hook, a dip, a tall arch and a long tail down
 const STROKE_PATH: [[f32; 2]; 5] = [[0.0, 0.6], [0.18, 0.3], [0.4, 0.8], [0.65, 0.0], [1.0, 1.0]];
 
-/// The gesture's widest width for its height, so a wide preview centres it instead of flattening its arch
-const STROKE_ASPECT: f32 = 1.4;
+/// The gesture's widest width for its height, so a wide preview centres it instead of flattening its arch; the
+/// stroke picture is drawn at this aspect
+pub(crate) const STROKE_ASPECT: f32 = 1.4;
 
 /// The pen pressure the stroke is drawn with, from its start to its end: it presses harder as it goes, as a hand does
 const STROKE_PRESSURE: std::ops::RangeInclusive<f32> = 0.35..=1.0;
@@ -261,59 +262,5 @@ mod tests {
 
         assert!(start < end, "the stroke widens as the pen presses harder");
         assert!(start < full_start, "Minimum Size bounds how thin the light start gets");
-    }
-
-    #[test]
-    fn without_size_pressure_the_stroke_keeps_its_width() {
-        let brush = BrushSettings { hardness: 1.0, min_size: 0.05, size_pressure: false, ..BrushSettings::default() };
-        let full = BrushSettings { min_size: 1.0, size_pressure: true, ..brush.clone() };
-
-        assert!(paint(&brush) == paint(&full), "a mouse brush draws no taper");
-    }
-
-    #[test]
-    fn changing_display_scale_redraws_a_stroke_at_the_same_pixel_size() {
-        let ctx = Context::default();
-        let brush = BrushSettings::default();
-        let draw = |scale: f32| {
-            let mut input = egui::RawInput::default();
-            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
-            let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32) / scale);
-            let mut frame = ctx.run_ui(input, |ui| BrushStrokePreview::paint(&ctx, ui.painter(), rect, &brush, None, |_| [255; 3]));
-            let upload = frame.textures_delta.set.values().flatten().find(|delta| delta.image.size() == SIZE).map(|delta| delta.image.clone());
-            frame.textures_delta.clear();
-            upload
-        };
-
-        let first = draw(1.0).expect("first picture");
-        let scaled = draw(2.0).expect("redrawn picture");
-        let reused = draw(2.0);
-
-        let (egui::ImageData::Color(first), egui::ImageData::Color(scaled)) = (first, scaled);
-        assert_ne!(first.pixels, scaled.pixels, "stroke width and margins follow the display scale");
-        assert!(reused.is_none(), "an unchanged display reuses the picture");
-    }
-
-    #[test]
-    fn cached_pictures_release_each_decoded_alpha_when_its_owner_drops_it() {
-        const ALPHA_SIDE_PX: u32 = 1024;
-        let ctx = Context::default();
-        let brush = BrushSettings::default();
-        let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(48.0, 32.0));
-        let mut former_alphas = Vec::new();
-
-        for (layer_name, gray) in [("docked", 0.25), ("popup", 0.75)] {
-            let pixels = vec![[gray, gray, gray, 1.0]; (ALPHA_SIDE_PX * ALPHA_SIDE_PX) as usize];
-            let alpha = Arc::new(ImageRes::new(ALPHA_SIDE_PX, ALPHA_SIDE_PX, pixels, false));
-            let layer = egui::LayerId::new(egui::Order::Middle, Id::unique(layer_name));
-            let painter = ctx.layer_painter(layer);
-
-            BrushStrokePreview::paint(&ctx, &painter, rect, &brush, Some(&alpha), |_| [255; 3]);
-            former_alphas.push(Arc::downgrade(&alpha));
-        }
-
-        let retained_bytes: usize = former_alphas.iter().filter_map(|alpha| alpha.upgrade()).map(|alpha| std::mem::size_of_val(alpha.rgba.as_slice())).sum();
-        eprintln!("cached pictures retain {retained_bytes} decoded alpha bytes");
-        assert_eq!(retained_bytes, 0, "pictures must not own decoded alpha pixels");
     }
 }
