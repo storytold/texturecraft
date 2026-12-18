@@ -6,6 +6,16 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PackagingRoot 'nightly.ps1') -FunctionsOnly
 $sign = Join-Path $PackagingRoot 'sign.ps1'
+$signSource = Get-Content -LiteralPath $sign -Raw
+$versionMarker = "`$trustedSigningClientVersion = '1.0.53'"
+$hashMarker = "`$trustedSigningClientSha512 = 'lou6NowgbY3S/Yn0+WSeI+Dl8SCmvmqkeAzt2Pgs51QL5/kHh+w8FJgutYGM+j2TB11a9zNc0EBWjOGWdwWtoQ=='"
+$downloadMarker = 'Invoke-WebRequest -Uri $packageUri -OutFile $pkg'
+$verifyMarker = '[Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg))'
+$extractMarker = 'Expand-Archive -Path $pkg'
+Assert-Policy ($signSource.Contains($versionMarker) -and $signSource.Contains($hashMarker)) 'Trusted Signing client must use its pinned version and SHA-512'
+Assert-Policy ($signSource.Contains('api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/')) 'Trusted Signing client must use the NuGet v3 flat container'
+Assert-Policy ($signSource.IndexOf($downloadMarker) -lt $signSource.IndexOf($verifyMarker) -and $signSource.IndexOf($verifyMarker) -lt $signSource.IndexOf($extractMarker)) 'Trusted Signing package must be verified before extraction'
+Write-Output 'PASS: trusted-signing-client-pinned-and-verified-before-extraction'
 $names = @('WINDOWS_CERTIFICATE','WINDOWS_CERTIFICATE_PASSWORD','AZURE_TENANT_ID','AZURE_CLIENT_ID','AZURE_CLIENT_SECRET','AZURE_SIGNING_ENDPOINT','AZURE_SIGNING_ACCOUNT','AZURE_CERT_PROFILE')
 function Clear-SigningFixtures { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) } }
 function Assert-Policy([bool] $Value, [string] $Message) { if (-not $Value) { throw $Message } }
