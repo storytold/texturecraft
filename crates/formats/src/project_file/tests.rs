@@ -4,6 +4,21 @@ use texturecraft_core::{BakedMap, Channel, Effect, EffectKind, Fill, Layer, Laye
 
 use super::*;
 
+#[test]
+fn uv_tile_table_allocation_is_charged_separately_from_project_json() {
+    let mut project = Project::new("Atlas", "mesh.glb");
+    let mut set = TextureSet::new("UV tiles", 0, 128);
+    set.uv_tiles = vec![1001, 1002, 1011];
+    project.texture_sets.push(set);
+
+    let table_bytes = uv_tile_table_bytes(&project).unwrap();
+    assert!(table_bytes >= 3 * std::mem::size_of::<u32>() as u64);
+
+    let mut budget = LoadBudget::new(table_bytes - 1);
+    assert!(budget.take(table_bytes).is_err());
+    assert_eq!(budget.remaining(), table_bytes - 1);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod worker_read_probe;
 

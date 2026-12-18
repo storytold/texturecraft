@@ -533,6 +533,11 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
     let (project, mut recovered) = recovery::read_project(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
     drop(json);
 
+    // The serialized project bytes are charged above, but retained UV tile vectors are separate
+    // allocations and can be much larger than their compact JSON representation.
+    let uv_tile_table_bytes = uv_tile_table_bytes(&project).ok_or_else(|| FormatError::TooLarge(budget.exceeded_message()))?;
+    budget.take(uv_tile_table_bytes).map_err(FormatError::TooLarge)?;
+
     project.validate()?;
     if let Some(set) = project.texture_sets.iter().find(|set| set.resolution == 0 || set.resolution > MAX_IMAGE_SIZE) {
         return Err(malformed(KIND, format!("texture set \"{}\" has resolution {} over {} UV tiles", set.name, set.resolution, set.uv_tiles.len().max(1))));
@@ -583,6 +588,13 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
     }
 
     Ok(project_file)
+}
+
+fn uv_tile_table_bytes(project: &Project) -> Option<u64> {
+    project.texture_sets.iter().try_fold(0u64, |bytes, set| {
+        let capacity = u64::try_from(set.uv_tiles.capacity()).ok()?;
+        bytes.checked_add(capacity.checked_mul(std::mem::size_of::<u32>() as u64)?)
+    })
 }
 
 /// Older files hold bent normal maps in world space, which every reader now takes as tangent
