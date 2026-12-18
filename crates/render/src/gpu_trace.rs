@@ -49,6 +49,14 @@ fn uniform_set_capacity(limits: &wgpu::Limits) -> u32 {
 /// Post uniform slots: resolve and denoise init, then the five à-trous steps.
 const STEPS: [u32; 6] = [0, 1, 2, 4, 8, 16];
 const WORKGROUP: u32 = 8;
+/// Bound ray samples queued in one dispatch so long path-trace jobs do not monopolize the GPU.
+const MAX_SAMPLE_WORK_PER_SUBMISSION: u64 = 2_000_000;
+const MAX_SAMPLES_PER_SUBMISSION: u32 = 16;
+
+fn samples_per_submission(width: u32, height: u32) -> u32 {
+    let pixels = u64::from(width).saturating_mul(u64::from(height)).max(1);
+    (MAX_SAMPLE_WORK_PER_SUBMISSION / pixels).clamp(1, u64::from(MAX_SAMPLES_PER_SUBMISSION)) as u32
+}
 const POST_SLOTS: usize = STEPS.len() + 2 * BLOOM_LEVELS - 1;
 
 fn bloom_layout(size: [u32; 2]) -> [[u32; 4]; BLOOM_LEVELS] {
@@ -898,8 +906,9 @@ impl GpuTracer {
         queue.submit([enc.finish()]);
         let (w, h) = self.acc.as_ref().map_or((1, 1), |a| (a.width, a.height));
 
-        // Keep full-resolution dispatches short
-        let chunk = (16_000_000 / (w * h).max(1)).clamp(1, 16);
+        // Bound each submission's pixel-sample work, especially on Windows where a long
+        // dispatch can trigger the graphics watchdog and reset the device.
+        let chunk = samples_per_submission(w, h);
         while self.samples < samples {
             let mut enc = encoder();
             if !self.pass(device, queue, &mut enc, cam, settings, chunk.min(samples - self.samples)) {
@@ -983,6 +992,18 @@ mod tests {
     use texturecraft_compose::{BakedMaps, Composite, all_tiles, tile_bytes};
     use texturecraft_core::Channel;
     use texturecraft_geom::{Bvh, primitives};
+
+    #[test]
+    fn path_trace_submission_sample_work_is_bounded() {
+        let full = samples_per_submission(1200, 750);
+        assert_eq!(full, 2, "a 1200 × 750 dispatch queues at most two samples per pixel");
+        assert!(u64::from(full) * 1200 * 750 <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+        for (width, height) in [(64, 64), (1920, 1080), (u32::MAX, u32::MAX)] {
+            let spp = samples_per_submission(width, height);
+            assert!((1..=MAX_SAMPLES_PER_SUBMISSION).contains(&spp));
+            assert!(spp == 1 || u64::from(spp) * u64::from(width) * u64::from(height) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+        }
+    }
 
     fn camera() -> OrbitCamera {
         let mut cam = OrbitCamera::default();
