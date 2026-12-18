@@ -523,6 +523,23 @@ fn draws(project: &Project, (masks, contents): &(BTreeSet<LayerId>, BTreeSet<Lay
 
 /// Check whether a transfer makes any previously available anchor read unavailable.
 /// Transfers preserve layer topology, so both projects share the same occurrence traversal.
+type AnchorCoverage = Option<BTreeSet<String>>;
+
+fn anchor_coverage_contains(available: &AnchorCoverage, required: &AnchorCoverage) -> bool {
+    match (available, required) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(available), Some(required)) => required.is_subset(available),
+    }
+}
+
+fn anchor_coverage_intersection(left: &AnchorCoverage, right: &AnchorCoverage) -> AnchorCoverage {
+    match (left, right) {
+        (None, coverage) | (coverage, None) => coverage.clone(),
+        (Some(left), Some(right)) => Some(left.intersection(right).cloned().collect()),
+    }
+}
+
 pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project, ts: usize, anchor: LayerId) -> bool {
     let Some(set) = before.texture_sets.get(ts) else { return false };
     let provider = |project: &Project| {
@@ -533,7 +550,7 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
     let old_provider = provider(before);
     let new_provider = provider(after);
     // `None` means universal coverage. A finite set represents named mesh parts.
-    type Coverage = Option<BTreeSet<String>>;
+    type Coverage = AnchorCoverage;
     let coverage = |project: &Project, id: LayerId| -> Coverage {
         let mut current = Some(id);
         let mut result: Coverage = None;
@@ -549,11 +566,6 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
             current = project.locate(layer_id).and_then(|(_, parent, _)| parent);
         }
         result
-    };
-    let contains = |available: &Coverage, required: &Coverage| match (available, required) {
-        (None, _) => true,
-        (Some(_), None) => false,
-        (Some(available), Some(required)) => required.is_subset(available),
     };
     let union = |left: &mut Coverage, right: Coverage| {
         *left = match (left.take(), right) {
@@ -596,7 +608,8 @@ pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project,
         let new_reads = readers(after, id);
         if !new_reads.is_empty() {
             let needed = coverage(after, id);
-            if contains(&old_available, &needed) && !contains(&new_available, &needed) || !new_reads.is_subset(&readers(before, id)) {
+            let previously_covered = anchor_coverage_intersection(&old_available, &needed);
+            if !anchor_coverage_contains(&new_available, &previously_covered) || !new_reads.is_subset(&readers(before, id)) {
                 return false;
             }
         }
@@ -720,5 +733,36 @@ pub(crate) fn map_set_images(doc: &mut Document, ts: usize, mut f: impl FnMut(&T
         if effect_ids.contains(id) {
             *img = f(img, &[0, 0]);
         }
+    }
+}
+
+#[cfg(test)]
+mod anchor_coverage_tests {
+    use super::{AnchorCoverage, anchor_coverage_contains, anchor_coverage_intersection};
+    use std::collections::BTreeSet;
+
+    fn parts(names: &[&str]) -> AnchorCoverage {
+        Some(names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>())
+    }
+
+    #[test]
+    fn rejects_loss_of_partial_old_coverage_when_reader_expands() {
+        let old_available = parts(&["Body"]);
+        let reader_needed = parts(&["Body", "Lid"]);
+        let new_available = parts(&[]);
+        let previously_covered = anchor_coverage_intersection(&old_available, &reader_needed);
+
+        assert_eq!(previously_covered, parts(&["Body"]));
+        assert!(!anchor_coverage_contains(&new_available, &previously_covered));
+    }
+
+    #[test]
+    fn accepts_reader_expansion_when_its_old_subset_remains_available() {
+        let old_available = parts(&["Body"]);
+        let reader_needed = parts(&["Body", "Lid"]);
+        let new_available = parts(&["Body"]);
+        let previously_covered = anchor_coverage_intersection(&old_available, &reader_needed);
+
+        assert!(anchor_coverage_contains(&new_available, &previously_covered));
     }
 }
