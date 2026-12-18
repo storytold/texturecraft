@@ -446,6 +446,7 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
         recent_projects_limit,
         language,
         viewport_texture,
+        brush_cursor,
         gpu_compositing,
         gpu_memory_budget_mb,
         material_start_preview,

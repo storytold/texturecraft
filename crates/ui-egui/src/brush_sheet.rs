@@ -169,7 +169,7 @@ fn band(ui: &mut Ui, queue: &Queue, title: &'static str, open: bool, changed: bo
 pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let image = app.session.tool.brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name)).cloned();
     let brush = app.session.tool.brush.clone();
-    let defaults = BrushSettings::default();
+    let defaults = app.session.tool.brush_defaults();
     let queue = Queue::default();
     let thumbs = &app.thumbs;
 

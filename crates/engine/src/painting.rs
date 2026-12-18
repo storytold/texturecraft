@@ -29,6 +29,9 @@ pub use released_paint::{PreparePaint, PreparedPaint};
 /// The brush size (as in `BrushSettings::size`) at which a brush material's pattern has its natural size; a smaller brush makes the pattern smaller in proportion
 pub const BRUSH_PATTERN_SIZE: f32 = 0.1;
 
+/// Brush size floor for the pattern scale
+const MIN_PATTERN_BRUSH_SIZE: f32 = 0.0005;
+
 /// Limit CPU-side storage for projected color to one readback batch.
 const PROJECTION_READBACK_BATCH: usize = 128;
 
@@ -178,7 +181,7 @@ impl Session {
         let set = self.doc.project.texture_sets.get(ts)?;
         let mut project = crate::material_lib::one_set_document(set, "Brush material").project;
         let layer_id = project.alloc_id();
-        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(crate::brush_ranges::MIN_BRUSH_SIZE);
+        let scale = BRUSH_PATTERN_SIZE / self.tool.brush.size.max(MIN_PATTERN_BRUSH_SIZE);
         project.insert_layer(0, crate::materials::brush_fill(layer_id, sources, scale), None, false).ok()?;
         let snapshot = texturecraft_paint::pickup::PickupSnapshot {
             project,
@@ -1569,7 +1572,7 @@ mod tests {
             session.tool.brush.size = 0.05;
             session.tool.brush.spacing = 0.5;
             session.tool.brush.follow_path = follow_path;
-            session.camera.pitch = 1.1;
+            session.camera.set_angles(0.0, 1.1);
             let viewport = Vec2::splat(400.0);
             let camera = session.camera;
             let screen = |point| {
@@ -1583,14 +1586,16 @@ mod tests {
             let across = session.world_brush_cursor_dab();
             assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.005)), 1.0));
             let short_move = session.world_brush_cursor_dab();
+            assert!(session.continue_stroke(screen(Vec3::new(0.2, 0.0, 0.2)), 1.0));
+            let turned = session.world_brush_cursor_dab();
 
             if follow_path {
-                let (initial, across, short_move) = (initial.unwrap(), across.unwrap(), short_move.unwrap());
-                assert!(initial.tangent.dot(across.tangent).abs() < 1e-4);
-                assert_eq!(short_move.center, across.center);
-                assert_eq!(short_move.tangent, across.tangent);
+                assert!(initial.unwrap().tangent.abs_diff_eq(Vec3::X, 1e-4));
+                assert!(across.unwrap().tangent.abs_diff_eq(Vec3::Z, 1e-4));
+                assert_eq!(short_move, across);
+                assert!(turned.unwrap().tangent.abs_diff_eq(Vec3::NEG_X, 1e-4));
             } else {
-                assert!(initial.is_none() && across.is_none() && short_move.is_none());
+                assert!(initial.is_none() && across.is_none() && short_move.is_none() && turned.is_none());
             }
 
             session.cancel_stroke();
@@ -1601,6 +1606,8 @@ mod tests {
             assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
             session.continue_stroke_uv(Vec2::new(0.4, 0.255), 1.0);
             assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-90.0));
+            session.continue_stroke_uv(Vec2::splat(0.4), 1.0);
+            assert_eq!(session.uv_brush_cursor_angle(), follow_path.then_some(-180.0));
             session.cancel_stroke();
             assert!(session.uv_brush_cursor_angle().is_none());
         }

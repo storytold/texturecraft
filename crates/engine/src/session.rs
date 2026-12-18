@@ -13,10 +13,10 @@ use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stamp, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
 
+use crate::brush_dynamics::BrushDynamics;
 pub use crate::display_padding::DisplayPadding;
 use crate::fill_mode::FillMode;
 pub use crate::stencil_look::StencilLook;
-use crate::tool_settings::BrushDynamics;
 use crate::{EngineError, Result};
 
 /// Padding (texels) applied to composites for display.
