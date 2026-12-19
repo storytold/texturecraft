@@ -52,13 +52,18 @@ fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
         h.run_steps(10);
         assert!(h.query_by_label("The path tracer does not use this viewport setting").is_some(), "{label}");
     }
-    let blur = h.get_by_role_and_label(Role::Slider, "Environment Blur").rect().center();
-    h.hover_at(blur);
+    // A stacked SliderField puts its disabled reason on the number field, its first tab stop.
+    let blur = h.get_by_role_and_label(Role::SpinButton, "Environment Blur");
+    assert!(blur.accesskit_node().is_disabled());
+    let at = blur.rect().center();
+    h.hover_at(at);
     h.run_steps(10);
     assert!(h.query_by_label("The path tracer does not use this viewport setting").is_some());
     let before = h.state().session.doc.project.display.clone();
-    drag_right(&mut h, "Environment Blur");
-    drag_right(&mut h, "Wireframe opacity");
+    for label in ["Environment Blur", "Wireframe opacity"] {
+        assert!(h.get_by_role_and_label(Role::Slider, label).accesskit_node().is_disabled(), "{label}");
+        drag_right(&mut h, label);
+    }
     assert_eq!(h.state().session.doc.project.display, before);
     assert_eq!(h.state().ui.wireframe_opacity, 40.0);
     h.state_mut().ui.mode = Mode::Painting;
@@ -76,7 +81,9 @@ fn rendering_lights_remain_editable_after_showing_a_mesh_map() {
     let map = ViewMode::MeshMap(BakedMap::AmbientOcclusion);
     h.state_mut().session.view = map;
     h.run_steps(3);
-    assert!(!h.get_by_role_and_label(Role::Button, "Studio Soft").accesskit_node().is_disabled());
+    let picker = h.get_by_role_and_label(Role::ComboBox, "Environment Map");
+    assert_eq!(picker.value().as_deref(), Some("Studio Soft"));
+    assert!(!picker.accesskit_node().is_disabled());
     drag_right(&mut h, "Environment Exposure (EV)");
     drag_right(&mut h, "Environment Rotation");
     let display = &h.state().session.doc.project.display;
@@ -120,5 +127,9 @@ fn rendering_has_no_active_view_picker_behind_the_render() {
     assert!(h.query_by_role_and_label(Role::ComboBox, "View mode").is_none());
     h.state_mut().ui.mode = Mode::Painting;
     h.run_steps(3);
-    assert!(!h.get_by_role_and_label(Role::ComboBox, "View mode").accesskit_node().is_disabled());
+    // Each visible painting view has its own header. All of them must be usable again.
+    let pickers = h.get_all_by_role_and_label(Role::ComboBox, "View mode");
+    for picker in pickers {
+        assert!(!picker.accesskit_node().is_disabled());
+    }
 }
