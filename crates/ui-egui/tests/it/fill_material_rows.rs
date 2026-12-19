@@ -360,7 +360,7 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
     let before = base_color(&harness, layer);
     let depth = undo_depth(&harness);
 
-    click_label(&mut harness, "#FF8000");
+    click_node(&mut harness, Role::ColorWell, "#FF8000");
 
     assert_eq!(base_color(&harness, layer), orange, "a click on a swatch applies it");
     assert_eq!(undo_depth(&harness), depth + 1, "in one undo step");
@@ -369,7 +369,7 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
 
     assert_eq!(base_color(&harness, layer), before, "which undo takes back whole");
 
-    let chip = harness.get_by_label("#FF8000").rect();
+    let chip = harness.get_by_role_and_label(Role::ColorWell, "#FF8000").rect();
     right_click(&mut harness, chip.center());
     click_label(&mut harness, REMOVE_SWATCH);
 
@@ -557,7 +557,7 @@ fn linear_sliders_keep_hex_display_input_and_swatch_labels_in_srgb() {
     click_label(&mut harness, "Linear");
     assert!(harness.get_by_role_and_label(Role::TextInput, "Hex color").value().is_some_and(|text| text.to_uppercase().contains("FF8000")));
     click_label(&mut harness, "Add swatch");
-    assert!(harness.query_by_label("#FF8000").is_some());
+    assert!(harness.query_by_role_and_label(Role::ColorWell, "#FF8000").is_some());
     type_hex(&mut harness, "804020");
     let expected = [128.0, 64.0, 32.0].map(|byte| texturecraft_engine::texel::srgb_to_linear(byte / 255.0));
     let typed = base_color(&harness, layer);
@@ -611,7 +611,7 @@ fn the_eyedropper_samples_a_panel_without_activating_the_control_underneath() {
     harness.run_steps(SETTLE_FRAMES);
     click_picker_eyedropper(&mut harness);
     assert!(armed(&harness));
-    let chip = harness.get_by_label("#FF8000").rect();
+    let chip = harness.get_by_role_and_label(Role::ColorWell, "#FF8000").rect();
     click_at(&mut harness, chip.center());
     harness.run_steps(SETTLE_FRAMES);
     assert!(!armed(&harness));
