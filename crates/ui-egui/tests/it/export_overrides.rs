@@ -441,7 +441,7 @@ fn tile_checks_drive_the_export_count_list_and_saved_selection() {
     h.run_steps(4);
     assert!(h.query_by_label(&count).is_some());
     for file in files {
-        assert!(h.query_by_label(file["file"].as_str().unwrap()).is_some());
+        assert!(h.query_by_role_and_label(egui::Role::TreeItem, file["file"].as_str().unwrap()).is_some());
     }
     click(&mut h, "Save settings");
     let bytes = h.state().session.to_project_bytes().unwrap();
@@ -758,7 +758,7 @@ fn a_matching_local_template_can_change_without_replacing_the_project_copy() {
     h.run_steps(4);
 
     let set = &h.state().session.doc.project.texture_sets[0].name;
-    assert!(h.query_by_label(&format!("{set}_project.png")).is_some());
+    assert!(h.query_by_role_and_label(egui::Role::TreeItem, &format!("{set}_project.png")).is_some());
     click(&mut h, "Save settings");
     let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
     assert_eq!(saved["templates"][saved["preset"].as_str().unwrap()], serde_json::json!(preset));
@@ -848,7 +848,7 @@ fn the_project_keeps_custom_export_maps_without_replacing_a_local_template() {
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
     let set = &h.state().session.doc.project.texture_sets[0].name;
-    assert!(h.query_by_label(&format!("{set}_project.png")).is_some());
+    assert!(h.query_by_role_and_label(egui::Role::TreeItem, &format!("{set}_project.png")).is_some());
     assert_eq!(h.state().session.export_preset("Studio").unwrap(), template);
 }
 

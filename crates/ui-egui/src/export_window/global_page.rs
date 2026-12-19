@@ -155,10 +155,13 @@ fn choose_output_directory(app: &mut TextureCraftApp) {
 fn project_folder(app: &mut TextureCraftApp, ui: &mut Ui) {
     let Some(folder) = app.ui.export.proposed_dir.as_deref() else { return };
     let mut approve = false;
-    Field::new(tr("Project folder")).show(ui, |ui, _| {
-        craft::ui::display::Text::new(folder.to_owned()).show(ui);
-        approve = craft::ui::buttons::Button::new(tr("Use project folder")).tooltip(folder.to_owned()).show(ui).clicked();
-    });
+    Field::new(tr("Project folder"))
+        .trailing(|ui, _| {
+            approve = craft::ui::buttons::Button::new(tr("Use project folder")).tooltip(folder.to_owned()).show(ui).clicked();
+        })
+        .show(ui, |ui, _| {
+            craft::ui::display::Text::new(folder.to_owned()).show(ui);
+        });
     if approve {
         if super::available_export_folder(folder, true, std::path::Path::is_dir) {
             app.ui.export.dir = folder.to_owned();
