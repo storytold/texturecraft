@@ -41,8 +41,7 @@ impl Default for WarpToolbarSettings {
 }
 
 impl WarpToolbarSettings {
-    /// How many times its base size the gizmo's arrows and ring are drawn
-    /// These actions use the same modes and size range as the toolbar.
+    /// Runs a `ui.manipulator.*` shortcut on the settings, with the toolbar's modes and size range.
     pub(crate) fn shortcut(&mut self, id: &str) {
         match id {
             "ui.manipulator.grow" | "ui.manipulator.shrink" => {
@@ -64,6 +63,7 @@ impl WarpToolbarSettings {
         }
     }
 
+    /// How many times its base size the gizmo's arrows and ring are drawn
     pub(crate) fn gizmo_scale(&self) -> f32 {
         within(self.manipulator_size, MANIPULATOR_SIZES, DEFAULT_MANIPULATOR_SIZE) / DEFAULT_MANIPULATOR_SIZE
     }
