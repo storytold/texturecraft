@@ -677,7 +677,9 @@ empty one; `agent_folders` names them. In the window:
   `bake_mesh_add`, `resource_import`, `material_save`, `material_load`, `textures_export`) take
   forward-slash paths relative to those folders, as without a window. `project_save` without a path
   saves the project's own file only when it is in the save folder.
-- The window itself refuses host paths in `command_run` (the same rules as above), File › Save and
+- The window itself refuses host paths in `command_run` (the same rules as above), the same command
+  ids through `ui_menu_invoke` (`file.*` except `file.close`, `file.removeUnused` and `file.reimportMesh`, the `resource.*`
+  Resources Updater ids, `project.autosaves`, `project.autosave.discard`), File › Save and
   Save and Reduce File Size through `ui_menu_invoke`, `ui.set` of `prefs` (they name folders), and
   the commands that change files in the person's libraries (`brush.preset.store`, `.rename`,
   `.delete`, `export.preset.save`, `.remove`, `project.template.save`). Nothing in the settings

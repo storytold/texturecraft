@@ -326,6 +326,12 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_agent_request(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Value {
     let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+    // A menu item runs the same engine command as `command.run`, so it is refused the same way
+    let refused = (method == "ui.menu.invoke").then(|| texturecraft_automation::workspace::authorize_command(id, &Value::Null)).and_then(Result::err);
+    if let Some(e) = refused {
+        return err(e);
+    }
+
     match method {
         texturecraft_automation::agents::FOLDERS_METHOD => ok(texturecraft_automation::agents::folders_answer(&scope.workspace)),
         m if AGENT_FILE_METHODS.contains(&m) => agent_files(app, m, params, scope).map_or_else(err, ok),

@@ -69,6 +69,11 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
         let r = agent(app, "command.run", json!({"id": id, "params": params}));
         assert!(r["error"].as_str().is_some_and(|e| e.contains("libraries")), "{id}: {r}");
     }
+    // A menu item is refused what `command.run` refuses: the Resources Updater reads files the project names.
+    for id in ["resource.status", "resource.update", "resource.relink", "project.autosaves", "file.open"] {
+        let r = agent(app, "ui.menu.invoke", json!({"id": id}));
+        assert!(r["error"].as_str().is_some_and(|e| e.contains("disabled for automation")), "{id}: {r}");
+    }
     assert!(agent(app, "ui.menu.invoke", json!({"id": "brush.preset.store"}))["error"].as_str().is_some_and(|e| e.contains("libraries")));
     assert!(app.session.brush_presets.find("Agent ink").is_none());
 
