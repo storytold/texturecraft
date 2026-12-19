@@ -149,9 +149,8 @@ fn stopping_a_bake_to_quit_drops_its_finished_maps_instead_of_asking_to_save_the
 
     // The normal map finishes long before the ambient occlusion map
     let started = std::time::Instant::now();
-    let maps_done = |h: &Harness<'_, TextureCraftApp>| {
-        h.state().bake.as_ref().and_then(|job| job.current.as_ref()).map_or(0, |running| running.maps_done.load(std::sync::atomic::Ordering::Relaxed))
-    };
+    let maps_done =
+        |h: &Harness<'_, TextureCraftApp>| h.state().bake.as_ref().and_then(|job| job.current.as_ref()).map_or(0, |running| running.finished.maps.len());
     while maps_done(&h) == 0 && started.elapsed() < std::time::Duration::from_secs(120) {
         h.step();
         std::thread::sleep(std::time::Duration::from_millis(20));

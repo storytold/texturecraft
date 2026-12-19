@@ -239,7 +239,7 @@ fn bake_prepared(
     scene: &mut dyn RayScene,
     tracer_name: String,
 ) -> Result<BakeOutput, BakeError> {
-    let bake_passes::BakeWindow { excluded_tiles, region, strip_texels } = window;
+    let bake_passes::BakeWindow { excluded_tiles, region, strip_texels, .. } = window;
     if progress.cancel.load(Relaxed) {
         return Err(BakeError::Cancelled);
     }
@@ -249,7 +249,6 @@ fn bake_prepared(
     let tile_size = (tile_width as usize, tile_height as usize);
     let samples_per_axis = settings.common.antialiasing.samples_per_axis() as usize;
     let (width, height) = (tile_size.0 * request.tiles.0 as usize, tile_size.1 * request.tiles.1 as usize);
-    progress.done.store(0, Relaxed);
 
     // Normal-map curvature needs a world normal bake even when that output is disabled
     let from_normal = settings.maps.curvature.parameters.method == CurvatureMethod::NormalMap && settings.maps.is_enabled(BakedMap::Curvature);
@@ -348,7 +347,7 @@ fn bake_prepared(
                     (width, samples_per_axis, sample_start_y * sample_width),
                 )?;
                 rows_done += batch.len() as u64;
-                progress.done.store((rows_done.saturating_mul(u64::from(Progress::DONE)) / total_rows).min(u64::from(Progress::DONE)) as u32, Relaxed);
+                window.report_rows(progress, rows_done, total_rows);
             }
             Ok(())
         };
@@ -417,7 +416,7 @@ fn bake_prepared(
         return Err(BakeError::Cancelled);
     }
 
-    progress.done.store(Progress::DONE, Relaxed);
+    window.report_rows(progress, 1, 1);
 
     Ok(BakeOutput { resolution: width as u32, height: height as u32, maps: output, tracer: tracer_name })
 }
