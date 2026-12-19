@@ -74,4 +74,8 @@ fn every_channels_format_ends_on_one_column() {
     let roughness = gear_columns(&harness, "Roughness");
 
     assert!(base_color.len() == 1 && base_color == roughness, "Base color's format gear stands at {base_color:?}, Roughness's at {roughness:?}");
+
+    harness.get_by_role_and_label(Role::Button, "Base color format").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_all_by_role(Role::MenuItem).next().is_some(), "the aligned format gear still opens its choices");
 }
