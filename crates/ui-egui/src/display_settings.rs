@@ -371,6 +371,19 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// Use the same integral sample count field in Display and Shader Settings
+pub(crate) fn sample_slider(ui: &mut Ui, label: &'static str, current: u32, max: u32, enabled: bool) -> Option<u32> {
+    let mut value = f64::from(current);
+    SliderField::new(tr(label), Bind::bound(&mut value), 1.0..=f64::from(max))
+        .step(1.0)
+        .typed_decimals(0)
+        .field_decimals(FieldDecimals::Fixed(0))
+        .enabled(enabled)
+        .show(ui)
+        .value()
+        .map(|value| (value.round() as u32).clamp(1, max))
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
@@ -476,17 +489,4 @@ mod tests {
         let changed: Vec<usize> = before.iter().zip(&after).enumerate().filter(|(_, (before, after))| before != after).map(|(set, _)| set).collect();
         assert_eq!(changed, [lit], "{before:?} {after:?}");
     }
-}
-
-/// Use the same integral sample count field in Display and Shader Settings
-pub(crate) fn sample_slider(ui: &mut Ui, label: &'static str, current: u32, max: u32, enabled: bool) -> Option<u32> {
-    let mut value = f64::from(current);
-    SliderField::new(tr(label), Bind::bound(&mut value), 1.0..=f64::from(max))
-        .step(1.0)
-        .typed_decimals(0)
-        .field_decimals(FieldDecimals::Fixed(0))
-        .enabled(enabled)
-        .show(ui)
-        .value()
-        .map(|value| (value.round() as u32).clamp(1, max))
 }
