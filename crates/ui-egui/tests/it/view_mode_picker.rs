@@ -78,6 +78,10 @@ fn display_settings_offers_the_unlit_switch_on_by_default() {
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.display");
     h.run_steps(4);
+    // The display page only lays out the controls in view
+    h.get_by_role_and_label(Role::Tab, "Visualization settings").click();
+    h.run_steps(25);
+
     let label = "Display solo view without lighting (unlit)";
     assert!(h.state().session.doc.project.display.solo_unlit);
     assert!(h.get_by_label(label).accesskit_node().is_disabled());
