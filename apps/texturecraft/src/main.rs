@@ -549,8 +549,13 @@ fn main() {
     }));
 
     // Scripted runs use temporary files to protect saved settings
-    let no_prefs_path =
-        std::env::var_os("TEXTURECRAFT_NO_PREFS").map(|_| std::env::temp_dir().join(format!("texturecraft-noprefs-{}.ron", std::process::id())));
+    let no_prefs_path = match std::env::var_os("TEXTURECRAFT_NO_PREFS").map(|_| no_prefs_file(&std::env::temp_dir(), std::process::id())).transpose() {
+        Ok(path) => path,
+        Err(error) => {
+            fatal(&format!("cannot create a private folder for the scripted run's temporary settings: {error}"), false);
+            std::process::exit(2);
+        }
+    };
 
     // An explicit eframe path keeps app.ron beside ui.json despite the app ID
     let persistence_path = no_prefs_path.clone().or_else(|| storage_dir().map(|dir| dir.join("app.ron")));
@@ -713,6 +718,29 @@ fn append_line(file: &std::path::Path, msg: &str) -> bool {
     file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && open().and_then(|mut f| writeln!(f, "[{secs}] {}: {msg}", version())).is_ok()
 }
 
+/// The persistence file of a scripted run, inside a folder made fresh for it under `parent`.
+///
+/// `parent` is a shared temp folder another user can write to, so the folder is only ever created,
+/// never reused: a name that already exists (a planted folder, a symlink, or an earlier run whose
+/// pid was recycled) is skipped for the next one, and on Unix only the owner can enter the folder.
+/// Nothing planted beforehand is ever read or written.
+fn no_prefs_file(parent: &std::path::Path, pid: u32) -> std::io::Result<std::path::PathBuf> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let mut last_error = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+    for attempt in 0..64u32 {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.subsec_nanos());
+        let dir = parent.join(format!("texturecraft-noprefs-{pid}-{stamp:08x}-{attempt}"));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir.join("noprefs.ron")),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => last_error = error,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last_error)
+}
+
 /// An error that ends the app: printed, logged, and (with `dialog`) shown in a message box, since
 /// the Windows desktop app has no console and would otherwise close without a word.
 fn fatal(msg: &str, dialog: bool) {
@@ -733,6 +761,32 @@ fn fatal(msg: &str, dialog: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scripted_run_files_go_in_a_fresh_private_folder() {
+        let parent = std::env::temp_dir().join(format!("texturecraft-noprefs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).unwrap();
+
+        let file = no_prefs_file(&parent, 4242).unwrap();
+        let folder = file.parent().unwrap();
+        assert_eq!(file.file_name().unwrap(), "noprefs.ron");
+        assert_eq!(folder.parent().unwrap(), parent);
+        assert!(folder.file_name().unwrap().to_string_lossy().starts_with("texturecraft-noprefs-4242-"));
+        assert!(folder.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+
+        // Another run with the same (recycled) pid gets a folder of its own, never the existing one
+        let again = no_prefs_file(&parent, 4242).unwrap();
+        assert_ne!(again.parent().unwrap(), folder);
+        assert!(again.parent().unwrap().is_dir());
+
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
 
     #[test]
     fn mac_bundles_keep_their_own_icon_and_standalone_runs_leave_a_margin() {
