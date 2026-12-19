@@ -4,7 +4,8 @@ use craft::ui::dialog::StandardPrompt;
 use craft::ui::shell::chrome_state;
 use egui::{Key, Role, ViewportId};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::{Value, json};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
@@ -48,6 +49,21 @@ fn invoke(h: &mut Harness<'_, TextureCraftApp>, id: &str) {
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, id);
     h.run_steps(2);
+}
+
+/// The result of a control request.
+fn call(h: &mut Harness<'_, TextureCraftApp>, method: &str, params: &Value) -> Value {
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, method, params);
+    h.run_steps(2);
+    assert_eq!(reply["ok"], true, "{method}: {reply}");
+    reply["result"].clone()
+}
+
+/// The control protocol's ids of the open dialogs, the top one last.
+fn dialog_ids(h: &mut Harness<'_, TextureCraftApp>) -> Vec<Value> {
+    let inspected = call(h, "ui.inspect", &json!({}));
+    inspected["dialogs"].as_array().unwrap().iter().map(|dialog| dialog["id"].clone()).collect()
 }
 
 fn prompt_open(h: &Harness<'_, TextureCraftApp>) -> bool {
@@ -128,4 +144,80 @@ fn escape_cancels_the_question_even_when_a_shortcut_binds_it() {
     let chrome = chrome_state(&h.ctx, ViewportId::ROOT);
     assert!(!chrome.chrome_hidden && !chrome.panels_hidden, "and did not run the command bound to it");
     assert!(view_kept(&h) && !h.state().ui.dock.is_open(Panel::Assets));
+}
+
+#[test]
+fn reset_ui_asks_while_another_question_is_open() {
+    let mut h = changed_app();
+    h.state_mut().framework_dialogs.open(StandardPrompt::custom("Another question".to_owned()).instance("other"));
+    h.run_steps(2);
+    let other = dialog_ids(&mut h);
+    assert_eq!(other.len(), 1);
+
+    // Asking twice opens one question
+    call(&mut h, "ui.menu.invoke", &json!({"id": "ui.resetUi"}));
+    call(&mut h, "ui.menu.invoke", &json!({"id": "ui.resetUi"}));
+    let both = dialog_ids(&mut h);
+    assert_eq!(both.len(), 2, "Reset UI asks beside the other question");
+    assert!(view_kept(&h), "nothing is reset before the answer");
+
+    let question = both.into_iter().find(|id| !other.contains(id)).unwrap();
+    call(&mut h, "ui.dialog.confirm", &json!({"dialog": question}));
+    everything_reset(&h);
+    assert_eq!(dialog_ids(&mut h), other, "the other question stays open");
+}
+
+/// Opens the Window menu and moves the keyboard to its Reset UI row.
+fn focus_reset_ui_row(h: &mut Harness<'_, TextureCraftApp>) {
+    const MOST_ROWS: usize = 60;
+
+    h.get_by_role_and_label(Role::MenuItem, "Window").click();
+    h.run_steps(3);
+    for _ in 0..MOST_ROWS {
+        if h.get_by_label_contains("Reset UI").accesskit_node().is_focused() {
+            return;
+        }
+        h.key_press(Key::ArrowDown);
+        h.run_steps(1);
+    }
+    panic!("the keyboard never reached Reset UI");
+}
+
+#[test]
+fn the_enter_that_picks_reset_ui_does_not_answer_it() {
+    let mut h = changed_app();
+    focus_reset_ui_row(&mut h);
+
+    let enter = |pressed, repeat| egui::Event::Key { key: Key::Enter, physical_key: None, pressed, repeat, modifiers: egui::Modifiers::NONE };
+    h.event(enter(true, false));
+    h.run_steps(1);
+    for _ in 0..10 {
+        h.event(enter(true, true));
+        h.run_steps(1);
+    }
+    h.event(enter(false, false));
+    h.run_steps(2);
+
+    assert!(prompt_open(&h), "the question waits for its own answer");
+    assert!(view_kept(&h));
+}
+
+#[test]
+fn a_double_click_on_reset_ui_does_not_answer_it() {
+    let mut h = changed_app();
+    h.get_by_role_and_label(Role::MenuItem, "Window").click();
+    h.run_steps(3);
+    let at = h.get_by_label_contains("Reset UI").rect().center();
+
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerMoved(at));
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            h.run_steps(1);
+        }
+    }
+    h.run_steps(2);
+
+    assert!(prompt_open(&h), "the question waits for its own answer");
+    assert!(view_kept(&h));
 }

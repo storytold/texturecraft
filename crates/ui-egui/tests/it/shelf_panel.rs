@@ -113,6 +113,33 @@ fn the_thumbnail_size_menu_switches_to_the_list() {
 }
 
 #[test]
+fn the_thumbnail_size_tooltip_goes_once_its_menu_closed_and_the_pointer_left() {
+    const LABEL: &str = "Thumbnail size";
+
+    // Frames past the tooltip delay, and past its fade once the pointer left
+    const TOOLTIP_FRAMES: usize = 60;
+
+    let mut harness = shelf(REFERENCE_WINDOW);
+    let at = button(&harness, LABEL).rect().center();
+    let elsewhere = harness.ctx.content_rect().center();
+    let shown_before = harness.query_all_by_label(LABEL).count();
+
+    harness.hover_at(at);
+    harness.run_steps(TOOLTIP_FRAMES);
+    assert!(harness.query_all_by_label(LABEL).count() > shown_before, "the tooltip shows under a resting pointer");
+
+    // The first click opens the menu, the second closes it
+    for _ in 0..2 {
+        button(&harness, LABEL).click();
+        harness.run_steps(3);
+    }
+    harness.hover_at(elsewhere);
+    harness.run_steps(TOOLTIP_FRAMES);
+
+    assert_eq!(harness.query_all_by_label(LABEL).count(), shown_before, "no tooltip stays behind");
+}
+
+#[test]
 fn a_saved_search_restores_its_query() {
     let mut harness = shelf(REFERENCE_WINDOW);
     button(&harness, "Saved searches").click();
