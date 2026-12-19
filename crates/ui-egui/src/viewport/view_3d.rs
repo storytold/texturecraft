@@ -39,6 +39,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
 
     // What the body learns inside the canvas and the code after it reads
     let mut gesture_key_held = false;
+    let mut stencil_held = false;
     let mut context = None;
     let mut row_shown = true;
     let shown = Canvas::new(tr("3D view")).show_at(ui, rect, |ui, body| {
@@ -71,6 +72,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         // The holds down in this pass (stencil, clone source, layer pick), as the tool's press order read them
         let held = |chord: &craft::keymap::Chord, also: Mods| hosted.held_chord(chord, also);
         gesture_key_held = super::paint_tool::gesture_key_held(app, &held);
+        stencil_held = super::paint_tool::stencil_held(app, &held);
         context = hosted.context;
         super::path_overlay::show(app, ui, &PathView::view_3d(rect));
         crate::projection_gizmo::show(app, ui, pass.id, &held);
@@ -118,6 +120,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
 
     // Over the picture: the stencil, the clone source and the Shift-click line
     super::stencil::show(app, ui, &space);
+    if stencil_held {
+        super::stencil::reset_button(app, ui, rect);
+    }
     super::brush_cursor::clone_marker(app, ui, ViewTarget::Scene, &space);
     if let Some(pointer) = response.hover_pos() {
         let mods = Mods::from_egui(&ui.input(|input| input.modifiers), craft::keymap::egui::platform(ui.ctx()));

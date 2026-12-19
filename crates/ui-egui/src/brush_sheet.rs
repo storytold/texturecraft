@@ -487,6 +487,7 @@ struct BrushName(String);
 
 /// What one run of the popover's body asked for; the commands run after the popover is shown
 struct PopoverWork {
+    reset: bool,
     /// The browser's events
     events: Vec<PresetEvent<PresetKey>>,
     /// The user brushes whose row menu asked to be replaced by the current brush
@@ -511,11 +512,15 @@ pub(crate) fn presets_button(app: &mut TextureCraftApp, ui: &mut Ui) {
         let replace = RefCell::new(Vec::<String>::new());
         let typed = cx.keep::<BrushName>();
         let mut save = None;
+        let mut reset = false;
 
         // Keep the list wide enough for the save row even while it is scrolled out of view
         let events = Stack::new()
             .width(LeastWidth::Popover)
             .show(ui, |ui, _| {
+                if Button::new(t("Reset brush")).show(ui).clicked() {
+                    reset = true;
+                }
                 PresetBrowser::new(t("Brush presets"), Bind::<PresetState<PresetKey>>::kept(), LazyCell::force(&source))
                     .view_lock(PresetView::List)
                     .list_style(PresetListStyle::Names)
@@ -542,7 +547,10 @@ pub(crate) fn presets_button(app: &mut TextureCraftApp, ui: &mut Ui) {
             .inner
             .unwrap_or_default();
 
-        PopoverWork { events, replace: replace.take(), save }
+        if reset {
+            cx.request_close();
+        }
+        PopoverWork { reset, events, replace: replace.take(), save }
     });
 
     let saved = match shown.inner.as_ref() {
@@ -557,6 +565,11 @@ pub(crate) fn presets_button(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// Runs what the popover asked for; whether the current brush was stored under the typed name
 fn run_popover_work(app: &mut TextureCraftApp, work: &PopoverWork) -> bool {
+    if work.reset {
+        app.run("brush.reset", json!({}));
+        return false;
+    }
+
     // Select and Activate of one pick ask for the same apply once
     let mut asked: Vec<(&'static str, Value)> = Vec::new();
     let mut ask = |id: &'static str, params: Value| {
