@@ -1,6 +1,6 @@
 //! Project the bake brush onto the low poly and share its map edits with the UV view
 
-use egui::{PointerButton, Pos2, Response, Ui};
+use egui::{Id, Pos2, Rect};
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::{BakePaintTarget, BlockScales};
@@ -28,103 +28,86 @@ pub(super) fn paint(app: &mut TextureCraftApp, paths: &[Vec<[f32; 2]>], merge: b
     app.run(command, params).is_some()
 }
 
-/// A saved pointer position belongs to the picking view that produced it.
-pub(super) fn on_model(app: &mut TextureCraftApp, ui: &Ui, response: &Response, free: bool) {
-    let brush = app.ui.bake_paint_brush;
-    let key = response.id.with("bake_drag");
-    let previous = ui.data_mut(|d| d.remove_temp::<(u64, Pos2, bool)>(key));
-    if app.ui.mode != Mode::Baking || !brush.on || !free || super::bake_visualization(app).is_some_and(|view| !view.low_poly.shown) {
-        return;
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-    }
+pub(super) fn available(app: &TextureCraftApp) -> bool {
+    app.ui.mode == Mode::Baking
+        && app.ui.bake_paint_brush.on
+        && !app.properties_popup.open
+        && super::bake_visualization(app).is_none_or(|view| view.low_poly.shown)
+}
 
-    let primary = PointerButton::Primary;
-    let Some(end) = response.interact_pointer_pos() else { return };
+/// A saved pointer position belongs to the picking view and history entry that produced it
+pub(super) fn owner(app: &TextureCraftApp, rect: Rect) -> Id {
+    let s = &app.session;
+    let viewport = s.viewport;
+    let projection = s.camera.view_proj(viewport.x / viewport.y);
+    let screen = [rect.min.x, rect.min.y, viewport.x, viewport.y].map(f32::to_bits);
+    Id::new((
+        screen,
+        projection.to_cols_array().map(f32::to_bits),
+        s.log_id,
+        s.ts(),
+        app.ui.bake_paint_brush.target as u8,
+        s.steps_added(),
+        s.document_revision(),
+    ))
+}
+
+pub(super) fn segment(app: &mut TextureCraftApp, rect: Rect, start: Pos2, end: Pos2, painted: &mut bool) -> bool {
     let set = app.session.ts();
-    let rect = response.rect;
     let viewport = app.session.viewport;
     let projection = app.session.camera.view_proj(viewport.x / viewport.y);
-    let screen = [rect.min.x, rect.min.y, viewport.x, viewport.y].map(f32::to_bits);
-    let view = key.with((screen, projection.to_cols_array().map(f32::to_bits)));
-    let owner = |s: &Session| view.with((s.log_id, set, brush.target as u8, s.steps_added(), s.document_revision())).value();
-    let (origin, mut painted) = if ui.input(|i| i.pointer.button_pressed(primary)) {
-        (ui.input(|i| i.pointer.press_origin()).unwrap_or(end), false)
-    } else {
-        let Some((id, start, painted)) = previous else { return };
-        if id != owner(&app.session) {
-            return;
-        }
-        (start, painted)
-    };
+    // Pick along the screen segment to detect gaps, but let the brush set its own dab spacing.
+    let steps = start.distance(end).min(rect.size().length()).ceil() as usize;
+    let mut paths = Vec::new();
+    let mut points = Vec::new();
+    let mut last: Option<SurfaceHit> = None;
+    let mut trace = Trace::new(projection);
+    for i in 0..=steps {
+        let at = start.lerp(end, i as f32 / steps.max(1) as f32);
+        let local = at - rect.min;
+        let hit = rect
+            .contains(at)
+            .then(|| app.session.pick(Vec2::new(local.x, local.y), viewport))
+            .flatten()
+            .filter(|hit| app.session.texture_set_of_material(hit.material) == Some(set));
 
-    let clicked = response.clicked_by(primary);
-    if !clicked && !response.dragged_by(primary) && !response.drag_stopped_by(primary) {
-        // The camera can also move before the pointer crosses the drag threshold
-        if response.is_pointer_button_down_on() {
-            ui.data_mut(|d| d.insert_temp(key, (owner(&app.session), origin, painted)));
+        // Inside a triangle the screen line is straight in UV space. Keep just
+        // the ends and the edge crossings, without noisy intermediate picks.
+        match (last, hit) {
+            (Some(a), Some(b)) => trace.between(&app.session, a, b, MAX_SUBDIVISIONS),
+            (None, Some(b)) => trace.crossings.push(Some(b.uv)),
+            (Some(a), None) => trace.crossings.extend([Some(a.uv), None]),
+            (None, None) => {}
         }
-        return;
-    }
-
-    let start = if clicked { end } else { origin };
-    if start != end || clicked || response.drag_started_by(primary) {
-        // Pick along the screen segment to detect gaps, but let the brush set its own dab spacing.
-        let steps = start.distance(end).min(rect.size().length()).ceil() as usize;
-        let mut paths = Vec::new();
-        let mut points = Vec::new();
-        let mut last: Option<SurfaceHit> = None;
-        let mut trace = Trace::new(projection);
-        for i in 0..=steps {
-            let at = start.lerp(end, i as f32 / steps.max(1) as f32);
-            let local = at - rect.min;
-            let hit = rect
-                .contains(at)
-                .then(|| app.session.pick(Vec2::new(local.x, local.y), viewport))
-                .flatten()
-                .filter(|hit| app.session.texture_set_of_material(hit.material) == Some(set));
-
-            // Inside a triangle the screen line is straight in UV space. Keep just
-            // the ends and the edge crossings, without noisy intermediate picks.
-            match (last, hit) {
-                (Some(a), Some(b)) => trace.between(&app.session, a, b, MAX_SUBDIVISIONS),
-                (None, Some(b)) => trace.crossings.push(Some(b.uv)),
-                (Some(a), None) => trace.crossings.extend([Some(a.uv), None]),
-                (None, None) => {}
-            }
-            if i == steps
-                && let Some(b) = hit
-            {
-                trace.crossings.extend([Some(b.uv), None]);
-            }
-            for crossing in trace.crossings.drain(..) {
-                if let Some(uv) = crossing {
-                    push_point(&mut points, uv);
-                } else if !points.is_empty() {
-                    paths.push(std::mem::take(&mut points));
-                }
-            }
-            last = hit;
-        }
-        // A straight line on the packed mesh can jump when expanded for the 2D brush.
-        if let Some(set) = app.session.doc.project.texture_sets.get(set)
-            && set.has_mixed_tile_sizes()
+        if i == steps
+            && let Some(b) = hit
         {
-            paths = split_tiles(paths, &set.block_scales());
+            trace.crossings.extend([Some(b.uv), None]);
         }
-
-        // A single map copy and history edit even when the pointer crosses many islands.
-        if !paths.is_empty() {
-            if !paint(app, &paths, painted) {
-                return;
+        for crossing in trace.crossings.drain(..) {
+            if let Some(uv) = crossing {
+                push_point(&mut points, uv);
+            } else if !points.is_empty() {
+                paths.push(std::mem::take(&mut points));
             }
-            painted = true;
         }
+        last = hit;
     }
-    if response.dragged_by(primary) {
-        ui.data_mut(|d| d.insert_temp(key, (owner(&app.session), end, painted)));
+    // A straight line on the packed mesh can jump when expanded for the 2D brush.
+    if let Some(set) = app.session.doc.project.texture_sets.get(set)
+        && set.has_mixed_tile_sizes()
+    {
+        paths = split_tiles(paths, &set.block_scales());
     }
+
+    // A single map copy and history edit even when the pointer crosses many islands.
+    if !paths.is_empty() {
+        if !paint(app, &paths, *painted) {
+            return false;
+        }
+        *painted = true;
+    }
+    true
 }
 
 /// Cut each packed segment at grid boundaries before the paint command expands
