@@ -17,6 +17,8 @@ set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/linux"
+# shellcheck source=verified-assets.sh
+. "$HERE/verified-assets.sh"
 APP_ID=ai.storyteller.texturecraft
 
 SKIP_BUILD=0
@@ -277,19 +279,43 @@ if has appimage; then
     ln -s "$APP_ID.png" "$APPDIR/.DirIcon"
   fi
 
-  TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
-  if [[ -z "$TOOL" ]]; then
-    TOOL="$CARGO_TARGET_DIR/appimagetool-$ARCH.AppImage"
-    if [[ ! -x "$TOOL" ]]; then
-      curl --proto '=https' -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage"
-      chmod +x "$TOOL"
-    fi
+  # Pin official AppImage releases 1.9.1 and type2-runtime 20251108 by architecture.
+  # riscv64 remains supported for non-AppImage formats, but has no pinned AppImage assets.
+  TOOL_VERSION=1.9.1
+  RUNTIME_VERSION=20251108
+  case "$ARCH" in
+    x86_64)
+      TOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+      RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+      ;;
+    aarch64)
+      TOOL_SHA256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+      RUNTIME_SHA256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+      ;;
+    *) echo "error: no verified AppImage toolchain is available for $ARCH" >&2; exit 2 ;;
+  esac
+  mkdir -p "$CARGO_TARGET_DIR"
+  TOOL="$CARGO_TARGET_DIR/appimagetool-$TOOL_VERSION-$ARCH.AppImage"
+  if [[ -n "${APPIMAGETOOL:-}" ]]; then
+    TOOL="$APPIMAGETOOL"
+    verify_asset "$TOOL" "$TOOL_SHA256" true
+  else
+    download_verified_asset \
+      "https://github.com/AppImage/appimagetool/releases/download/$TOOL_VERSION/appimagetool-$ARCH.AppImage" \
+      "$TOOL" "$TOOL_SHA256" true
   fi
+  RUNTIME="$CARGO_TARGET_DIR/type2-runtime-$RUNTIME_VERSION-$ARCH"
+  download_verified_asset \
+    "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERSION/runtime-$ARCH" \
+    "$RUNTIME" "$RUNTIME_SHA256"
   # Absolute, because appimagetool runs in $DIST below (CARGO_TARGET_DIR or APPIMAGETOOL may be
   # relative, e.g. target/agent-<name>).
   OUT="$(cd "$DIST" && pwd)/$BASENAME.AppImage"
   APPDIR="$(cd "$APPDIR" && pwd)"
   TOOL="$(cd "$(dirname "$TOOL")" && pwd)/$(basename "$TOOL")"
+  RUNTIME="$(cd "$(dirname "$RUNTIME")" && pwd)/$(basename "$RUNTIME")"
+  verify_asset "$TOOL" "$TOOL_SHA256" true
+  verify_asset "$RUNTIME" "$RUNTIME_SHA256"
   # A .zsync left by an earlier run would hide a missing zsyncmake and describe another file.
   rm -f "$OUT.zsync"
   # Update information: AppImageUpdate, AppImageLauncher and the like read it from the
@@ -314,7 +340,8 @@ if has appimage; then
   # Extract-and-run: works without FUSE (containers, CI). The output embeds the static runtime,
   # so users don't need libfuse2 either. With zsyncmake on the host (CI installs the zsync
   # package) appimagetool also writes the .zsync, into its working directory, hence the cd.
-  (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "${UPDATE_ARGS[@]}" "$APPDIR" "$OUT")
+  (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream \
+    --runtime-file "$RUNTIME" "${UPDATE_ARGS[@]}" "$APPDIR" "$OUT")
   echo "wrote $OUT"
   if [[ -s "$OUT.zsync" ]]; then
     echo "wrote $OUT.zsync"

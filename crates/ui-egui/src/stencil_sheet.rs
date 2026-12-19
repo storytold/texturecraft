@@ -279,46 +279,35 @@ fn paint_tiling(cx: &ContentPainterCx, rect: Rect, tile: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::thumbs::Thumbs;
+    use crate::thumbs::stencil_texture_options;
 
     #[test]
     fn a_tiny_offset_tiled_stencil_repeats_across_the_placement_picture() {
         let ctx = egui::Context::default();
         let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
-        let image = std::sync::Arc::new(texturecraft_engine::compose::ImageRes::new(2, 8, vec![[1.0; 4]; 16], false));
         let stencil = StencilState { center: [2.0, 2.0], scale: 0.05, rotation: 90.0, tile: true, ..StencilState::new("offset") };
-        let thumbs = Thumbs::new(&ctx, std::sync::Arc::default());
-        let key = AppThumbKey::stencil(&image);
-
-        // The store makes the texture on a later frame; its upload carries the wrap mode
         let mut texture = None;
-        let mut options = None;
-        for _ in 0..120 {
-            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-                texture = thumbs.texture(ui.ctx(), &key, 200.0, Priority::VISIBLE);
-            });
-            if let Some(id) = texture
-                && let Some(set) = frame.textures_delta.set.get(&id)
-            {
-                options = set.first().map(|delta| delta.options);
-            }
-            // No renderer takes the frame's uploads
-            frame.textures_delta.clear();
-            if options.is_some() {
-                break;
-            }
-        }
-        let texture = texture.expect("the stencil store makes its texture");
-        let options = options.expect("the texture was uploaded");
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            texture = Some(ui.ctx().load_texture("stencil-test", egui::ColorImage::filled([2, 8], Color32::WHITE), stencil_texture_options()));
+        });
+        let texture = texture.expect("the test texture is loaded synchronously");
+        let options = frame
+            .textures_delta
+            .set
+            .get(&texture.id())
+            .and_then(|set| set.first())
+            .map(|delta| delta.options)
+            .expect("the texture upload carries its wrap mode");
+        frame.textures_delta.clear();
 
         let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-            paint_stencil(ui.painter(), view, texture, &stencil, 0.25, Color32::WHITE, true);
+            paint_stencil(ui.painter(), view, texture.id(), &stencil, 0.25, Color32::WHITE, true);
         });
         let mesh = frame
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Mesh(mesh) if mesh.texture_id == texture => Some(mesh),
+                egui::Shape::Mesh(mesh) if mesh.texture_id == texture.id() => Some(mesh),
                 _ => None,
             })
             .expect("the stencil picture");

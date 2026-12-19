@@ -40,6 +40,10 @@ use crate::user_activity::UserActivity;
 const RENDERS_PER_PASS: usize = 2;
 /// Largest stencil overlay side in pixels
 const STENCIL_MAX_SIDE_PX: u32 = 1024;
+/// The stencil picture is sampled outside its first tile when the overlay repeats
+pub(crate) fn stencil_texture_options() -> TextureOptions {
+    TextureOptions::LINEAR_REPEAT
+}
 /// The revision of a picture whose input never changes (a built-in asset)
 const BUILT_IN: Revision = Revision::new(0);
 
@@ -596,7 +600,7 @@ impl Thumbs {
         // One lane: the orb pictures share one baked orb
         let pictures = on_lanes(ThumbnailOptions::new().max_side(orb_side).renders_per_pass(RENDERS_PER_PASS), 1);
         let stencil =
-            on_lanes(ThumbnailOptions::new().max_side(STENCIL_MAX_SIDE_PX).store(TextureStoreOptions::thumbnails().filter(TextureOptions::LINEAR_REPEAT)), 1);
+            on_lanes(ThumbnailOptions::new().max_side(STENCIL_MAX_SIDE_PX).store(TextureStoreOptions::thumbnails().filter(stencil_texture_options())), 1);
         let id_maps = ThumbnailOptions::new().store(TextureStoreOptions::thumbnails().filter(TextureOptions::NEAREST));
         Thumbs {
             pictures: Thumbnails::in_context(ctx, StoreName("thumbs:pictures"), pictures),
