@@ -6,7 +6,7 @@ use craft::behavior::{EditEvent, IconId, Mixed, keyed};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{
-    Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
+    Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger,
 };
 use craft::ui::display::Text;
 use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
@@ -15,11 +15,11 @@ use craft::ui::list::{List, ListRow};
 use craft::ui::menu::Menu;
 use craft::ui::patterns::presets::PickerField;
 use craft::ui::pickers::Select;
-use craft::ui::primitives::{ContentPainterCx, FacePaint, PaintShape};
+use craft::ui::primitives::{ContentPainterCx, FacePaint, PaintShape, StrokeWidth};
 use craft::ui::sections::{DropAction, Panel, Section};
 use craft::ui::style::{DataChannel, DataColor};
 use craft::ui::text::TextField;
-use egui::{CornerRadius, Rect, Ui};
+use egui::{Color32, CornerRadius, Rect, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{
     AoMixing, BakedMap, Channel, ChannelFormat, HeightToNormalMethod, MAX_RESOLUTION, MIN_RESOLUTION, NormalFormat, NormalMixing, TextureSet, UvPaddingMode,
@@ -312,17 +312,15 @@ fn mesh_maps(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) ->
         let label = tr(baked_map_label(map));
         let detail = if present { format!("{}_{}", set.name, map.id()) } else { trf("Select {map} map", &[("map", &label.to_lowercase())]) };
         let clear = trf("Clear {map}", &[("map", &label)]);
-        let channel = mesh_map_color(map);
-        let shown = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(("tss_mesh_map", map.id())).show(ui, |ui, _| {
-            resource_picker::show(ui, label, Bind::given(present.then_some(MapSource::Baked)), &tabs, &app.thumbs, |picker| {
-                let picker = picker.field(PickerField::Card).detail(detail.clone());
-                if !present {
-                    return picker;
-                }
-                let face = FacePaint::new(index as u64, move |cx, rect| paint_map_swatch(cx, rect, channel));
-                picker.clear_part(clear.clone()).value_face(face)
-            })
-        });
+        let shown =
+            DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(("tss_mesh_map", map.id())).sizing(Sizing::FillWidth).show(ui, |ui, _| {
+                resource_picker::show(ui, label, Bind::given(present.then_some(MapSource::Baked)), &tabs, &app.thumbs, |picker| {
+                    let picker = picker.field(PickerField::Card).face_sizing(Sizing::FillWidth).placeholder(label).display_name(label).detail(detail.clone());
+                    let face_id = index as u64 * 2 + u64::from(present);
+                    let face = FacePaint::new(face_id, move |cx, rect| paint_map_swatch(cx, rect, present.then_some(map)));
+                    if present { picker.clear_part(clear.clone()).value_face(face) } else { picker.face_thumb(face) }
+                })
+            });
         let set_image = |name: String| Edit::Run("textureSet.meshMap.set", json!({"ts": ts, "map": map.id(), "image": name}));
         if let Some(picker) = shown.inner.as_ref() {
             if picker.cleared {
@@ -341,10 +339,29 @@ fn mesh_maps(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) ->
     edits
 }
 
-/// A baked map's face on its slot: a swatch of the map's data colour
-fn paint_map_swatch(cx: &ContentPainterCx<'_>, rect: Rect, channel: DataChannel) {
+/// The map's data swatch, or a neutral well when the slot is empty.
+fn paint_map_swatch(cx: &ContentPainterCx<'_>, rect: Rect, map: Option<BakedMap>) {
     let radius = CornerRadius::same(cx.style_cx().tokens.tokens().shape.radius.sm.round().clamp(0.0, 255.0) as u8);
-    cx.with_draw(|draw| draw.data_fill(&PaintShape::Rect(rect, radius), DataColor::from(draw.data_channel(channel))));
+    cx.with_draw(|draw| {
+        let shape = PaintShape::Rect(rect, radius);
+        if let Some(map) = map {
+            let color = match map {
+                BakedMap::Normal => Color32::from_rgb(128, 128, 255),
+                BakedMap::WorldNormal => Color32::from_rgb(120, 200, 140),
+                BakedMap::Id => Color32::from_rgb(220, 60, 60),
+                BakedMap::AmbientOcclusion => Color32::from_gray(200),
+                BakedMap::Curvature | BakedMap::Height => Color32::from_gray(128),
+                BakedMap::Position => Color32::from_rgb(120, 180, 90),
+                BakedMap::Thickness => Color32::from_gray(160),
+                BakedMap::BentNormal => Color32::from_rgb(140, 170, 230),
+                BakedMap::Opacity => Color32::from_gray(230),
+            };
+            draw.data_fill(&shape, DataColor::new(color));
+        } else {
+            draw.fill(&shape, draw.role(|colors| colors.surface.sunken));
+            draw.stroke(&PaintShape::Rect(rect.shrink(1.0), radius), StrokeWidth::Thin, draw.role(|colors| colors.line.control_edge));
+        }
+    });
 }
 
 /// One labelled list of `entries`; returns the entry picked this pass
@@ -431,6 +448,19 @@ mod tests {
         click_at(harness, at);
     }
 
+    fn visible_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        let mut pending: Vec<_> = shapes.iter().map(|clipped| clipped.shape.clone()).collect();
+        let mut text = Vec::new();
+        while let Some(shape) = pending.pop() {
+            match shape {
+                egui::Shape::Text(shape) => text.push(shape.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => pending.extend(shapes),
+                _ => {}
+            }
+        }
+        text
+    }
+
     #[test]
     fn typing_in_the_description_again_after_leaving_it_is_its_own_undo_step() {
         let mut harness = harness("material_ball");
@@ -487,5 +517,16 @@ mod tests {
 
         assert!(marked("Base weight"), "a channel the shader ignores is marked");
         assert!(!marked("User0"), "a user channel is not");
+    }
+
+    #[test]
+    fn every_mesh_map_slot_shows_its_map_name() {
+        let harness = harness("material_ball");
+        let text = visible_text(&harness.output().shapes);
+
+        for map in BakedMap::ALL {
+            let label = tr(baked_map_label(map));
+            assert!(text.iter().any(|shown| shown == label), "mesh map slot title {label:?} is visible");
+        }
     }
 }

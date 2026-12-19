@@ -12,7 +12,7 @@ use texturecraft_ui_egui::TextureCraftApp;
 use crate::fill_support::{click_label, click_node, fill_app, fill_app_in, fill_of};
 use crate::filter_support::{along, click_at, drag, undo, undo_depth};
 // PLAN: `notices(h) -> Vec<(String, bool)>` is hub-state's helper in tests/it/main.rs (chrome-w20 writer note 2), not yet written
-use crate::{SETTLE_FRAMES, TEXTURE_RESOLUTION, notices};
+use crate::{BAKE_RESOLUTION, SETTLE_FRAMES, TEXTURE_RESOLUTION, notices};
 
 /// Tall enough that Properties shows the whole fill and an open source list without scrolling
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 1600.0);
@@ -33,6 +33,53 @@ const REMOVE_SWATCH: &str = "Remove swatch";
 /// The app with a new fill layer (`settings` given to layer.add.fill) selected and its Material jump tab clicked, and the layer's id
 fn app_with_fill(settings: serde_json::Value) -> (Harness<'static, TextureCraftApp>, LayerId) {
     fill_app(settings, None, Some("Material"), WINDOW_SIZE)
+}
+
+#[test]
+fn a_channel_card_fills_the_material_section_width_and_opens_its_picker_at_that_edge() {
+    let (mut harness, _) = app_with_fill(json!({}));
+    let section = harness.get_by_role_and_label(Role::Group, "Material").rect();
+    let card = harness.get_by_role_and_label(Role::ComboBox, "Metallic").rect();
+    let section_width = section.width();
+
+    assert!(section_width > 0.0, "the Material section has a measured width");
+    assert!(
+        ((section.right() - card.right()) / section_width).abs() < 0.04,
+        "the ordinary channel card reaches the Material section's far edge: card {card:?}, section {section:?}"
+    );
+
+    click_at(&mut harness, egui::pos2(card.right() - card.width() * 0.01, card.center().y));
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.query_by_role_and_label(Role::Tab, "Resources").is_some(), "the card opens its real source picker from its far edge");
+    assert!(harness.query_by_role_and_label(Role::Tab, "Anchor points").is_some(), "the opened picker exposes its tabs");
+}
+
+#[test]
+fn a_channel_anchor_keeps_its_name_when_the_picker_shows_another_tab() {
+    const ANCHOR_NAME: &str = "Edge wear";
+    let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
+    let low = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].clone();
+    let anchor =
+        texturecraft_engine::execute(&mut session, "effect.add.anchor", &json!({"layer": low, "target": "content", "name": ANCHOR_NAME})).unwrap()["effect"]
+            .as_u64()
+            .unwrap();
+    let (mut harness, reader) = fill_app_in(session, json!({}), None, Some("Material"), WINDOW_SIZE);
+    harness.state_mut().run("layer.fill.set", json!({"layer": reader.0, "channel": "roughness", "anchor": anchor})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    let original = source(&harness, reader, Channel::Roughness);
+    assert!(matches!(&original, Source::Anchor { anchor: selected, .. } if *selected == LayerId(anchor)), "the fixture starts on its exact content anchor");
+
+    click_node(&mut harness, Role::ComboBox, "Roughness");
+    let anchors = harness.get_by_role_and_label(Role::Tab, "Anchor points");
+    assert_eq!(anchors.accesskit_node().is_selected(), Some(true), "the bound anchor opens its own tab");
+
+    click_node(&mut harness, Role::Tab, "Resources");
+
+    assert_eq!(harness.get_by_role_and_label(Role::Tab, "Resources").accesskit_node().is_selected(), Some(true), "Resources is the selected tab");
+    let card = harness.get_by_role_and_label(Role::ComboBox, "Roughness");
+    assert_eq!(card.accesskit_node().value().as_deref(), Some("Roughness"), "the unmatched anchor paints the channel fallback instead of Custom");
+    assert_eq!(source(&harness, reader, Channel::Roughness), original, "changing tabs does not change the selected anchor");
 }
 
 /// The source `channel` of the fill `layer` reads
