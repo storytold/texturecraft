@@ -243,7 +243,7 @@ fn export_step(app: &mut TextureCraftApp) {
     }
 
     let set = || ConsoleLine::Set(name.clone());
-    app.ui.export.console.extend([set(), set(), ConsoleLine::Step(tr("Rendering the selected maps").into())]);
+    app.ui.export.console.extend([set(), ConsoleLine::Step(tr("Rendering the selected maps").into())]);
 
     // Protect concrete files and UDIM references from earlier texture sets
     if let Some(job) = app.ui.export.job.as_ref().filter(|job| !job.written.is_empty()) {

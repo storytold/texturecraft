@@ -326,7 +326,7 @@ fn a_failed_background_save_keeps_the_project_and_its_path() {
 
     invoke(&mut h, "file.saveAs");
     answer(&mut h, save(&missing_parent));
-    wait_for(&mut h, |h| h.query_by_label_contains("Could not save project").is_some());
+    wait_for(&mut h, |h| super::notices(h).into_iter().any(|(text, error)| error && text.starts_with("Could not save project:")));
 
     assert!(h.state().session.modified);
     assert_eq!(h.state().session.path.as_deref(), file.to_str());

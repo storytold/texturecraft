@@ -158,7 +158,7 @@ fn the_log_tabs_show_one_channel_each() {
     assert!(!log_lists(&harness, "[Library agent] resource stone.png: not an image"), "asset messages wait under ASSETS");
 
     // The Log's own ASSETS tab
-    harness.get_by_role_and_label(Role::Tab, "ASSETS").click();
+    harness.get_by_role_and_label(Role::RadioButton, "ASSETS").click();
     harness.run_steps(SETTLE_FRAMES);
 
     assert!(log_lists(&harness, "[Library agent] resource stone.png: not an image"));
