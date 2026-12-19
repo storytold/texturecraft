@@ -817,6 +817,59 @@ fn directx_normal_images_flip_green() {
     assert_eq!(old, texturecraft_engine::core::Source::image("n"));
 }
 
+#[test]
+fn fill_directions_reject_single_numbers_without_changing_the_layer() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"roughness": 0.7})).unwrap(), "layer");
+    for channel in [Channel::Normal, Channel::CoatNormal, Channel::Tangent, Channel::CoatTangent] {
+        execute(&mut s, "textureSet.channel.add", &json!({"channel": channel.id()})).unwrap();
+        let history = s.history_labels();
+        for key in ["value", "color"] {
+            let params = json!({"layer": layer.0, "channel": channel.id(), (key): 0.25});
+            let error = execute(&mut s, "layer.fill.set", &params).unwrap_err();
+            assert!(error.to_string().contains("three components"), "{error}");
+        }
+        let copy = json!({"layer": layer.0, "from": "roughness", "to": channel.id()});
+        let error = execute(&mut s, "layer.fill.copyChannel", &copy).unwrap_err();
+        assert!(error.to_string().contains("three components"), "{error}");
+        assert_eq!(s.history_labels(), history);
+        let LayerKind::Fill(fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("fill") };
+        assert_eq!(fill.source(channel), Source::Uniform(channel.default_value()));
+    }
+}
+
+#[test]
+fn refused_direction_copies_leave_a_box_fill_open() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &json!({"roughness": 0.7})).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"target": "content", "roughness": 0.7})).unwrap(), "effect");
+    execute(&mut s, "layer.add.paint", &Value::Null).unwrap();
+
+    let depth = s.history_labels().len();
+    let filled = s.drag_polygon_fill_box_uv(Vec2::ZERO, Vec2::ONE).unwrap();
+    assert!(filled > 0);
+    for (target, id) in [("layer", layer), ("effect", effect)] {
+        let copy = json!({(target): id.0, "from": "roughness", "to": "normal"});
+        let error = execute(&mut s, "layer.fill.copyChannel", &copy).unwrap_err();
+        assert!(error.to_string().contains("three components"), "{error}");
+        assert_eq!(s.history_labels().len(), depth, "a refused {target} copy leaves the drag open");
+    }
+    assert_eq!(s.end_polygon_fill_box(), filled);
+    assert_eq!(s.history_labels().len(), depth + 1);
+}
+
+#[test]
+fn copying_a_color_to_a_normal_requires_a_nonzero_direction() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let copy = json!({"layer": layer.0, "from": "baseColor", "to": "normal"});
+    let set = |color| json!({"layer": layer.0, "channel": "baseColor", "color": color});
+    execute(&mut s, "layer.fill.set", &set([0.5; 3])).unwrap();
+    assert!(execute(&mut s, "layer.fill.copyChannel", &copy).is_err());
+    execute(&mut s, "layer.fill.set", &set([0.5, 0.5, 1.0])).unwrap();
+    execute(&mut s, "layer.fill.copyChannel", &copy).unwrap();
+}
+
 /// Copying one fill channel's source onto another reuses its pattern, values or image.
 #[test]
 fn fill_copies_one_channels_source_settings_to_another() {
