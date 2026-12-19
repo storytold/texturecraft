@@ -3,7 +3,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::core::{EffectKind, LayerId, Source};
 use texturecraft_engine::paint::alphas;
@@ -17,16 +17,38 @@ const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 1200.0);
 
 /// The app with a selected fill layer, its content the target
 fn app() -> (Harness<'static, TextureCraftApp>, LayerId) {
+    app_at(WINDOW_SIZE)
+}
+
+fn app_at(size: egui::Vec2) -> (Harness<'static, TextureCraftApp>, LayerId) {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     let layer = LayerId(execute(&mut session, "layer.add.fill", &Value::Null).unwrap()["layer"].as_u64().unwrap());
     execute(&mut session, "layer.select", &json!({"layer": layer.0})).unwrap();
     let mut harness = Harness::builder()
-        .with_size(WINDOW_SIZE)
+        .with_size(size)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(STARTUP_FRAMES);
     (harness, layer)
+}
+
+#[test]
+fn layer_toolbar_add_controls_remain_reachable_when_its_width_is_narrow() {
+    let (mut harness, _) = app_at(egui::vec2(640.0, 1200.0));
+    assert!(harness.query_by_label("Scroll right in Layer toolbar").is_some(), "overflow exposes a right-page control");
+
+    for _ in 0..8 {
+        let Some(right) = harness.query_by_label("Scroll right in Layer toolbar") else { break };
+        let center = right.rect().center();
+        click_at(&mut harness, center);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+
+    for label in ["Add paint layer", "Add fill layer", "Add smart material", "Add folder"] {
+        let button = harness.get_by_label(label);
+        assert!(!button.accesskit_node().is_hidden(), "{label} is exposed after paging through the Layer toolbar");
+    }
 }
 
 /// Opens the toolbar's menu button `menu` and clicks its entry `item`
