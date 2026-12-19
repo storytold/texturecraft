@@ -78,5 +78,5 @@ fn the_render_card_can_stay_hidden_while_the_panel_edits_the_tracer() {
     assert_ne!(h.state().ui.render.denoise, settings.denoise);
     h.get_by_label("Show render card").click();
     h.run_steps(3);
-    h.get_by_label("RENDERING");
+    h.get_by_role_and_label(Role::Group, "RENDERING");
 }
