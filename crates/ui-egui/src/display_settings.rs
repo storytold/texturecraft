@@ -362,6 +362,11 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+pub(crate) fn viewport_hint() -> TooltipSpec {
+    let text = tr("The path tracer does not use this viewport setting");
+    TooltipSpec::new(text).disabled_text(text)
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
@@ -467,11 +472,6 @@ mod tests {
         let changed: Vec<usize> = before.iter().zip(&after).enumerate().filter(|(_, (before, after))| before != after).map(|(set, _)| set).collect();
         assert_eq!(changed, [lit], "{before:?} {after:?}");
     }
-}
-
-pub(crate) fn viewport_hint() -> TooltipSpec {
-    let text = tr("The path tracer does not use this viewport setting");
-    TooltipSpec::new(text).disabled_text(text)
 }
 
 #[cfg(test)]

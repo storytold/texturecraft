@@ -107,7 +107,7 @@ fn rendering_size_uses_the_current_model_in_world_units() {
         h.state_mut().session.mesh = std::sync::Arc::new(primitives::plane(width, 1));
         h.run_steps(2);
         let row = h.get_by_label_contains("Width (X)");
-        let label = row.label().unwrap();
+        let label = row.accesskit_node().label().or_else(|| row.accesskit_node().value()).unwrap();
         let shown = label.strip_prefix("Width (X) ").unwrap().parse::<f32>().unwrap();
         assert!((shown - width).abs() < width * 0.001, "{label} for {width}");
     }
