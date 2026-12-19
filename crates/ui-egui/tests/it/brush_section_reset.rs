@@ -153,12 +153,14 @@ fn size_reset_discards_a_numeric_draft_and_restores_the_pressure_curve() {
 
     for label in ["Size", "Minimum Size (%)", "Spacing"] {
         let mut harness = app_with_brush(brush.clone());
-        harness.query_all_by_role_and_label(egui::Role::SpinButton, label).max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().focus();
+        harness.query_all_by_role_and_label(egui::Role::SpinButton, label).max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
         harness.run_steps(SETTLE_FRAMES);
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
         harness.event(egui::Event::Text("72".into()));
         harness.run_steps(SETTLE_FRAMES);
-        assert!(harness.get_all_by_role(egui::Role::SpinButton).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("72")));
+        // The accessible text of a number field includes its painted unit.
+        let draft = harness.query_all_by_role_and_label(egui::Role::SpinButton, label).find(|field| field.is_focused()).unwrap().value().unwrap();
+        assert_eq!(draft.trim_end_matches('%').trim(), "72", "{label}");
         assert_eq!(harness.state().session.tool.brush, brush);
 
         // A single frame delivers the reset click and the editor's loss of focus

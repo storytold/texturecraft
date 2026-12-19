@@ -15,8 +15,8 @@ const AXIS_PROBE: f32 = 0.05;
 const ON_THE_SHAFT: f32 = 40.0;
 const DRAG_DISTANCE: f32 = 60.0;
 
-/// Window wide enough that the top bar shows every paint control, Symmetry's included, with Properties at its least width
-const WINDOW_SIZE: egui::Vec2 = egui::vec2(1760.0, 960.0);
+/// Keep the Symmetry controls visible after the pressure button and the always-present Distance field.
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(2200.0, 960.0);
 
 fn app_harness() -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(1024, 256).unwrap();
@@ -393,7 +393,7 @@ fn brush_controls_display_reset_leaves_symmetry_in_place() {
     display.show_cursor = !display.show_cursor;
     display.show_axis = !display.show_axis;
     display.color = [0.2, 0.4, 0.6];
-    harness.get_by_label("Symmetry settings").click();
+    settings_button(&harness).click();
     harness.run_steps(2);
     harness.get_by_label("Display: Reset to defaults").click();
     harness.run_steps(2);
