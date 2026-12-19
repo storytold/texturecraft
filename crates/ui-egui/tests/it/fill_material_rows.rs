@@ -29,6 +29,7 @@ const SAMPLE_SCREEN: &str = "Sample color from the screen";
 /// The names of the swatch row's add button and of a swatch's menu row (the framework's swatch words, read in English)
 const ADD_SWATCH: &str = "Add swatch";
 const REMOVE_SWATCH: &str = "Remove swatch";
+const CLEAR_PROJECT_SWATCHES: &str = "Clear project swatches";
 
 /// The app with a new fill layer (`settings` given to layer.add.fill) selected and its Material jump tab clicked, and the layer's id
 fn app_with_fill(settings: serde_json::Value) -> (Harness<'static, TextureCraftApp>, LayerId) {
@@ -79,6 +80,15 @@ fn picker_open(harness: &Harness<'_, TextureCraftApp>) -> bool {
 fn open_picker(harness: &mut Harness<'_, TextureCraftApp>) {
     click(harness, Role::ColorWell, "Base color");
     assert!(picker_open(harness), "a click on the well opens the picker");
+}
+
+#[test]
+fn picker_channel_selectors_are_named_by_their_visible_labels() {
+    let (mut harness, _) = app_with_fill(json!({}));
+    open_picker(&mut harness);
+
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Model").is_some(), "the model selector is associated with its visible label");
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Field shows").is_some(), "the field selector is associated with its visible label");
 }
 
 /// Clicks the open picker's screen-pick button, which arms the bar's pick
@@ -374,6 +384,28 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
     click_label(&mut harness, REMOVE_SWATCH);
 
     assert!(harness.state().session.doc.project.swatches.is_empty(), "its right-click menu removes it");
+}
+
+#[test]
+fn clearing_project_swatches_leaves_the_fill_color_unchanged_and_undo_restores_them() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.3, 0.4]}));
+    let swatches = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    for color in swatches {
+        harness.state_mut().run("swatch.add", json!({"color": color})).unwrap();
+    }
+    let color = base_color(&harness, layer);
+    let steps = undo_depth(&harness);
+    open_picker(&mut harness);
+
+    click_label(&mut harness, CLEAR_PROJECT_SWATCHES);
+
+    assert!(harness.state().session.doc.project.swatches.is_empty());
+    assert_eq!(base_color(&harness, layer), color, "clearing project swatches does not edit the fill");
+    assert_eq!(undo_depth(&harness), steps + 1, "the clear is one undo step");
+    harness.state_mut().run("edit.undo", json!({})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().session.doc.project.swatches, swatches, "undo restores all project swatches");
+    assert_eq!(base_color(&harness, layer), color, "undo still leaves the fill unchanged");
 }
 
 /// The whole material the fill `layer` holds

@@ -1013,7 +1013,9 @@ tangent-space form.
 The project's swatches (`Project.swatches`, linear RGB, stored in the `.tcraft` file; projects without any
 save none) are the Swatches row under the colour picker. `swatch.list` lists them, `swatch.add {color}`
 (`[r, g, b]` linear or `"#rrggbb"`, clamped to 0..1) adds one at the end and
-`swatch.remove {index}` removes one; `project.inspect` shows them as `swatches`. Applying a swatch is an
+`swatch.remove {index}` removes one. `swatch.clear {}` clears the project swatches in one undoable edit
+and returns `{removed}` with their count. It leaves the current colour unchanged. An empty list returns
+zero without an edit. `project.inspect` shows the project swatches as `swatches`. Applying a swatch is an
 ordinary colour edit (`layer.fill.set {color}`).
 
 ## A fill's whole material
