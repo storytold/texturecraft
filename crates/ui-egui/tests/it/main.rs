@@ -10,6 +10,7 @@ mod auto_rebake;
 mod bake_job_mesh;
 mod bake_live_preview;
 mod bake_mode;
+mod bake_paint_3d;
 mod bake_presets;
 mod bake_preview;
 mod bake_reset_menus;

@@ -106,6 +106,8 @@ enum PickClick {
 pub(crate) enum Gesture {
     /// A pick binding's press, which only clicks.
     Click,
+    /// A bake brush press on the model, with the owner of the last projected point
+    BakeModel { owner: egui::Id, painted: bool, moved: bool },
     /// A camera move (3D).
     Navigate(NavMove),
     /// A paint stroke; in the 2D view `end` is where it is now, the next Shift-click line's start once it is released.
@@ -720,6 +722,11 @@ impl CanvasTool for ViewportTool<'_> {
             return action;
         }
 
+        if target == ViewTarget::Scene && plain && super::bake_brush::available(app) {
+            app.viewport_tool.gesture = Some(Gesture::BakeModel { owner: super::bake_brush::owner(app, rect), painted: false, moved: false });
+            return ToolAction::Claimed;
+        }
+
         // The Projection tool paints only in the 3D view
         if !primary || !tool_acts(app) || app.properties_popup.open || (target == ViewTarget::Uv && projection_hint_shown(app)) {
             return ToolAction::Ignored;
@@ -787,6 +794,18 @@ impl CanvasTool for ViewportTool<'_> {
                 handles.drag(app, rect, pointer.pos);
                 app.viewport_tool.symmetry = handles;
             }
+            Gesture::BakeModel { owner, painted, moved } => {
+                if !super::bake_brush::available(app) || *owner != super::bake_brush::owner(app, rect) {
+                    return;
+                }
+                if last != pointer.pos {
+                    if !super::bake_brush::segment(app, rect, last, pointer.pos, painted) {
+                        return;
+                    }
+                    *owner = super::bake_brush::owner(app, rect);
+                    *moved = true;
+                }
+            }
             Gesture::Click => {}
             Gesture::Delegated => {
                 with_delegate(app, target, space.as_ref(), |tool| tool.drag(pointer, cx));
@@ -799,7 +818,7 @@ impl CanvasTool for ViewportTool<'_> {
         let (target, rect, space) = (self.target, view_rect(cx), cx.space());
         let view = space.as_ref().map(|space| &space.view);
         let app: &mut TextureCraftApp = self.app.get_mut();
-        app.viewport_tool.last = None;
+        let last = app.viewport_tool.last.take().unwrap_or(pointer.pos);
         // A press of a pick binding released where it began is a click on the model
         if let Some((click, start)) = app.viewport_tool.pick_click.take()
             && (pointer.pos - start).length() <= cx.slop
@@ -809,6 +828,11 @@ impl CanvasTool for ViewportTool<'_> {
         let Some(gesture) = app.viewport_tool.gesture.take() else { return };
 
         match gesture {
+            Gesture::BakeModel { owner, mut painted, moved } => {
+                if super::bake_brush::available(app) && owner == super::bake_brush::owner(app, rect) && (!moved || last != pointer.pos) {
+                    super::bake_brush::segment(app, rect, last, pointer.pos, &mut painted);
+                }
+            }
             Gesture::Navigate(_) | Gesture::Click => {}
             Gesture::Stroke { end } => {
                 // The 2D stroke's end starts the next Shift-click line once the stroke is recorded
@@ -875,7 +899,7 @@ impl CanvasTool for ViewportTool<'_> {
         let Some(gesture) = app.viewport_tool.gesture.take() else { return };
 
         match gesture {
-            Gesture::Navigate(_) | Gesture::Click => {}
+            Gesture::Navigate(_) | Gesture::Click | Gesture::BakeModel { .. } => {}
             // A cancelled stroke never becomes a line start. Escape takes the stroke back, and a second finger landing
             // is not a stroke, so both drop it unrecorded; blur keeps what it painted.
             Gesture::Stroke { .. } => {
@@ -964,7 +988,7 @@ impl CanvasTool for ViewportTool<'_> {
         }
 
         if target == ViewTarget::Scene {
-            if app.picking_focus_distance || app.generator_point_pick.is_some() {
+            if app.picking_focus_distance || app.generator_point_pick.is_some() || super::bake_brush::available(app) {
                 return Cursor::System(CursorIcon::Crosshair);
             }
             if app.picking_symmetry_plane {
