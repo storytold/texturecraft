@@ -132,6 +132,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::tool_cmds::specs());
         v.extend(crate::brush_preset_cmds::specs());
         v.extend(crate::path_tool::specs());
+        v.extend(crate::lasso_fill_cmds::specs());
         v.extend(crate::view_cmds::specs());
         v.extend(crate::solo::specs());
         v.extend(crate::camera_cmds::specs());
@@ -251,6 +252,11 @@ pub fn execute(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
     check_enabled_for(spec, s, params).map_err(|why| EngineError::Disabled { cmd: id.to_string(), why })?;
     let outer = std::mem::replace(&mut s.merge_edits, boolp(params, "merge").unwrap_or(false));
     let result = (spec.run)(s, params);
+
+    // Commands write the symmetry offset (`tool.brush`, brush presets, `path.edit`)
+    s.sync_symmetry_cuts();
+    // Commands add, edit and delete stored paths (`path.*`, layer and effect edits, undo)
+    s.sync_path_samples();
     s.merge_edits = outer;
     result
 }
