@@ -5,6 +5,7 @@ use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Entry, PopupKind, Props as _, Show as _, Trigger};
 use craft::ui::menu::Menu;
 use craft::ui::patterns::presets::PresetView;
+use craft::ui::primitives::IconSpec;
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -46,12 +47,14 @@ pub(crate) fn state(view: ShelfView) -> (PresetView, f64) {
     }
 }
 
-/// The view menu button: its icon is the current view's, and its menu checks the current view
+/// The view menu button: its icon is the current view's, and its menu shows each view's icon and checks the current one
 pub(crate) fn menu(app: &mut TextureCraftApp, ui: &mut Ui) {
     let current = app.ui.shelf_view;
     let icon = VIEWS.iter().find(|(view, _, _)| *view == current).map_or("grid_small", |(_, icon, _)| icon);
     let button = IconButton::new(IconId::new(icon)).label(tr("Thumbnail size")).tooltip(tr("Thumbnail size")).popup(PopupKind::Menu).show(ui);
-    let entries: Vec<Entry<ShelfView>> = VIEWS.iter().map(|(view, _, label)| Entry::new(*view, tr(label)).checked(*view == current)).collect();
+    // Keep the choices in one radio group so keyboard focus starts on the current size.
+    let entries: Vec<Entry<ShelfView>> =
+        VIEWS.iter().map(|(view, icon, label)| Entry::new(*view, tr(label)).icon(IconSpec::svg(IconId::new(icon))).checked(*view == current)).collect();
     let pick = Menu::new(tr("Thumbnail size")).values().opened_by(&button.response, Trigger::Press).pick(ui, &entries);
     if let Some(view) = pick.picked {
         app.ui.shelf_view = view;
