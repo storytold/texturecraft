@@ -1739,6 +1739,7 @@ impl eframe::App for TextureCraftApp {
             return;
         }
 
+        crate::render_mode::poll_retired_save(self, ctx);
         let logic_start_ms = now_ms();
         let now = ctx.input(|input| input.time);
         let frame_seconds = (now - self.last_time) as f32;

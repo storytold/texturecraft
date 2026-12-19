@@ -802,6 +802,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 "dock": dock_state(app),
                 "widgets": widgets,
                 "render": {"samples": app.render.samples(), "maxSamples": app.ui.render.max_samples, "gpu": app.render.on_gpu()},
+                "renderStatus": app.render.status(app),
                 "agents": agents_state(app),
                 "shaderCompile": crate::shader_compile_notice::current(app),
             }))
@@ -887,12 +888,21 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             ok(Value::Null)
         }
         "ui.set" => {
+            let render_paused = match params.get("renderPaused") {
+                Some(value) => match value.as_bool() {
+                    Some(paused) => Some(paused),
+                    None => return err("renderPaused must be a boolean"),
+                },
+                None => None,
+            };
             let unnamed = serde_json::Map::new();
             let patch = params.as_object().unwrap_or(&unnamed);
             let mut current_state = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
             if let Some(object) = current_state.as_object_mut() {
                 for (key, value) in patch {
-                    object.insert(key.clone(), value.clone());
+                    if key != "renderPaused" {
+                        object.insert(key.clone(), value.clone());
+                    }
                 }
             }
 
@@ -924,6 +934,10 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
 
                     ui.trim_recent();
                     app.ui = ui;
+                    crate::render_mode::refresh_gpu_budget(app);
+                    if let Some(paused) = render_paused {
+                        crate::render_mode::set_paused(app, ctx, paused);
+                    }
                     app.reschedule_autosave_if_changed(previous_autosave_minutes);
                     app.ui.prefs.apply_resource_limits();
                     ok(Value::Null)

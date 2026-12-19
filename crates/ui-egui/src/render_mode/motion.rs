@@ -16,6 +16,12 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn resume_after(&mut self, paused_seconds: f64) {
+        if let Some(last_change) = self.last_change.as_mut() {
+            *last_change += paused_seconds;
+        }
+    }
+
     /// Record `camera` at time `now` (seconds); true while it changed within [`MOTION_SETTLE_S`].
     /// `loading`: textures are still being composited. Each finished tile restarts the render, so
     /// like a moving camera it keeps being redone from no samples, and is traced small for the

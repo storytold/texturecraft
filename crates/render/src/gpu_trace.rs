@@ -712,6 +712,19 @@ impl GpuTracer {
         settings: &TraceSettings,
         spp: u32,
     ) -> bool {
+        self.pass_with_timestamps(device, queue, encoder, cam, settings, (spp, None))
+    }
+
+    /// Add samples and optionally record when this compute pass starts and ends.
+    pub fn pass_with_timestamps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        cam: &OrbitCamera,
+        settings: &TraceSettings,
+        (spp, timestamp_writes): (u32, Option<wgpu::ComputePassTimestampWrites<'_>>),
+    ) -> bool {
         let (Some(acc), Some(geo), Some(env), Some(mat), Some(sc)) = (&self.acc, &self.geometry, &self.env, &self.materials, &self.scene) else { return false };
         let bind = self.bind.get_or_insert_with(|| {
             let mut entries = vec![
@@ -758,7 +771,7 @@ impl GpuTracer {
             self.material_params_dirty = false;
         }
 
-        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tc_trace"), timestamp_writes: None });
+        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tc_trace"), timestamp_writes });
         cpass.set_pipeline(&self.trace_pipe);
         cpass.set_bind_group(0, &*bind, &[]);
         cpass.dispatch_workgroups(w.div_ceil(WORKGROUP), h.div_ceil(WORKGROUP), 1);
@@ -777,6 +790,19 @@ impl GpuTracer {
         encoder: &mut wgpu::CommandEncoder,
         display: &TraceDisplay,
         out: &wgpu::TextureView,
+    ) -> bool {
+        self.resolve_with_timestamps(device, queue, encoder, display, out, None)
+    }
+
+    /// Resolve the display and optionally record when this compute pass starts and ends.
+    pub fn resolve_with_timestamps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        display: &TraceDisplay,
+        out: &wgpu::TextureView,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) -> bool {
         let Some(acc) = &self.acc else { return false };
         let dims = [acc.width, acc.height];
@@ -829,7 +855,7 @@ impl GpuTracer {
         };
         let [i0, i1] = &acc.illum;
         let (a, b) = (group(i0, i1), group(i1, i0));
-        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tc_trace_post"), timestamp_writes: None });
+        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tc_trace_post"), timestamp_writes });
         let mut run = |pipe: &wgpu::ComputePipeline, bg: &wgpu::BindGroup, slot: usize, [w, h]: [u32; 2]| {
             cpass.set_pipeline(pipe);
             cpass.set_bind_group(0, bg, &[slot as u32 * self.post_stride]);

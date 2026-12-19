@@ -77,6 +77,8 @@ pub struct TextUi {
 #[serde(default)]
 pub struct RenderUi {
     pub max_samples: u32,
+    /// Active render time in seconds. Zero leaves time unlimited.
+    pub max_seconds: f64,
     pub bounces: u32,
     pub denoise: bool,
     /// Path trace on the CPU even where the GPU tracer runs.
@@ -86,7 +88,7 @@ pub struct RenderUi {
 impl Default for RenderUi {
     fn default() -> Self {
         // The web traces on one thread: fewer bounces keep it interactive
-        RenderUi { max_samples: 256, bounces: if cfg!(target_arch = "wasm32") { 3 } else { 6 }, denoise: true, cpu: false }
+        RenderUi { max_samples: 256, max_seconds: 0.0, bounces: if cfg!(target_arch = "wasm32") { 3 } else { 6 }, denoise: true, cpu: false }
     }
 }
 

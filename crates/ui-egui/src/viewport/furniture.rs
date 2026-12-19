@@ -302,7 +302,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, canvas
         apply_nav(app, ui, view, drag, canvas);
     }
     if let Some(edit) = render {
-        render_mode::apply_card(app, edit);
+        render_mode::apply_card(app, ui.ctx(), edit);
     }
     if let Some(output) = bake_bar {
         output.apply(app);

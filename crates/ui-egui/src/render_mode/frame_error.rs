@@ -1,7 +1,6 @@
 use texturecraft_render::trace::TraceEffects;
 
 pub(super) enum FrameError {
-    Render(TraceEffects, String),
     Resolve(TraceEffects, String),
 }
 

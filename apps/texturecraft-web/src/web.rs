@@ -64,10 +64,16 @@ async fn run(canvas: web_sys::HtmlCanvasElement) -> Result<(), String> {
     let session = Session::closed().map_err(|e| e.to_string())?;
     step(0.8, "Starting the renderer…").await;
     let mut options = eframe::WebOptions::default();
-    if query().contains("webgl")
-        && let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup
-    {
-        create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
+        if query().contains("webgl") {
+            create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+        }
+        let base_descriptor = create.device_descriptor.clone();
+        create.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = base_descriptor(adapter);
+            descriptor.required_features |= adapter.features() & eframe::wgpu::Features::TIMESTAMP_QUERY;
+            descriptor
+        });
     }
 
     eframe::WebRunner::new()
