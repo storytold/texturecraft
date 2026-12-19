@@ -79,7 +79,7 @@ fn closing_or_escape_is_cancel() {
     for escape in [false, true] {
         let mut h = harness();
         let folder = std::path::PathBuf::from(r"\\studio\projects\textures");
-        click(&mut h, "Choose the output folder");
+        click(&mut h, "Browse output directory");
         // The folder pick is answered through the control channel, as a script does
         let ctx = h.ctx.clone();
         let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &serde_json::json!({"folder": folder}));
@@ -142,6 +142,18 @@ fn the_resets_put_the_parameters_back() {
             assert_eq!(e.skip, vec![0], "{button}: the texture set ticks are not parameters of the page");
         }
     }
+}
+
+#[test]
+fn reset_all_sits_at_the_start_of_the_settings_footer() {
+    let h = harness();
+    let reset = h.get_by_role_and_label(egui::Role::Button, "Reset all").rect();
+    // The window title also has an Export button. Select the one in the footer with Reset all.
+    let mut exports =
+        h.query_all_by_role_and_label(egui::Role::Button, "Export").map(|node| node.rect()).filter(|rect| rect.y_range().intersects(reset.y_range()));
+    let export = exports.next().expect("Export in the settings footer");
+    assert!(exports.next().is_none(), "one Export button in the footer");
+    assert!(reset.left() < export.left(), "Reset all is at the left of the footer: {reset:?} / {export:?}");
 }
 
 #[test]

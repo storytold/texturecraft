@@ -261,7 +261,7 @@ fn cards(
             // Each card's accessible name starts with its file name, as it shows
             let tip = format!("{}\n{}", tr("File name without extension; variables insert names"), planned_text(planned));
             let name_field = TextField::new(trf("File name of output {number}", &[("number", &number)]), Bind::given(file.clone()))
-                .elide(Elide::Start)
+                .elide(Elide::End)
                 .tooltip(TooltipSpec::new(tip));
             let name_edit = move |shown: craft::ui::contract::EditResponse<String>| {
                 // Every typed value reaches the draft, so the count line and a save never wait for Enter or blur

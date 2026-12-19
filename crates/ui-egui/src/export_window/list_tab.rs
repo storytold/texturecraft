@@ -6,12 +6,16 @@ use std::collections::{BTreeSet, HashMap};
 
 use craft::behavior::dock::SplitSize;
 use craft::behavior::{Axis, ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
+use craft::theme::TypeRole;
 use craft::theme::variant::Tone;
-use craft::ui::contract::{CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _};
+use craft::ui::contract::{
+    CollectionEvent, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _,
+};
+use craft::ui::display::Text;
 use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;
-use craft::ui::layout_components::Stack;
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, List, ListRow, LogEvent, RowInk};
 use craft::ui::runtime::env::Env;
 use egui::Ui;
@@ -185,7 +189,15 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                         // A folded console is not shown, so its lines leave the accessibility tree with it
                         Pane::Console if hidden => {}
                         Pane::Console => {
-                            Stack::new().show_at(ui, rect, |ui, _| console(ui, &log));
+                            Stack::new()
+                                .header(|ui, _| {
+                                    use craft::ui::contract::Pad;
+
+                                    Row::new().pad(Pad::Roomy).show(ui, |ui, _| {
+                                        let _ = Text::new(tr("Console")).role(TypeRole::BodyStrong).show(ui);
+                                    });
+                                })
+                                .show_at(ui, rect, |ui, _| console(ui, &log));
                         }
                     }
                 }
