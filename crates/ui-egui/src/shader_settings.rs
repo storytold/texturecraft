@@ -150,6 +150,45 @@ fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
         .show(ui, |ui, _| TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).tooltip(unavailable()).show(ui));
 }
 
+const THRESHOLD_TRACK: &str = "shader.visibility.threshold";
+const SOFTNESS_TRACK: &str = "shader.visibility.softness";
+const VISIBILITY_STEP: f64 = 0.001;
+
+/// The shared slider processes all nudges before its SetValue. For these tracks, fold nudges
+/// following the last absolute request into that request so each limit is applied in order.
+pub(crate) fn order_visibility_actions(ctx: &egui::Context, input: &mut egui::RawInput) {
+    use craft::ui::runtime::windows::WindowHost;
+    use egui::Event::AccessKitActionRequest;
+    use egui::accesskit::{Action, ActionData};
+
+    if !input.events.iter().any(|e| matches!(e, AccessKitActionRequest(r) if r.action == Action::SetValue)) {
+        return;
+    }
+    let Some(tree) = WindowHost::of(ctx).access_tree(input.viewport_id) else { return };
+    for track in [THRESHOLD_TRACK, SOFTNESS_TRACK].into_iter().flat_map(|key| tree.find_key(key)) {
+        let Some((index, target_tree, value)) = input.events.iter().enumerate().rev().find_map(|(index, event)| {
+            let AccessKitActionRequest(request) = event else { return None };
+            let Some(ActionData::NumericValue(value)) = &request.data else { return None };
+            (request.target_node.0 == track.raw() && request.action == Action::SetValue && value.is_finite()).then_some((index, request.target_tree, *value))
+        }) else {
+            continue;
+        };
+        let mut next = value.clamp(0.0, 1.0);
+        let nudges = input.events.extract_if(index + 1.., |event| {
+            matches!(event, AccessKitActionRequest(r) if r.target_node.0 == track.raw() && r.target_tree == target_tree && matches!(r.action, Action::Increment | Action::Decrement))
+        });
+        for event in nudges {
+            if let AccessKitActionRequest(r) = event {
+                let step = if r.action == Action::Increment { VISIBILITY_STEP } else { -VISIBILITY_STEP };
+                next = (next + step).clamp(0.0, 1.0);
+            }
+        }
+        if let AccessKitActionRequest(request) = &mut input.events[index] {
+            request.data = Some(ActionData::NumericValue(next));
+        }
+    }
+}
+
 /// Base Surface, Specular, Transmission and Subsurface
 fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = app.session.doc.project.display.clone();
@@ -171,9 +210,14 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
             app.run("display.set", json!({"visibility": {"cutout": on}}));
         }
         if visibility.cutout {
-            for (key, label, value) in [("threshold", "Opacity threshold", visibility.threshold), ("softness", "Edge softness", visibility.softness)] {
-                let mut field =
-                    SliderField::new(tr(label), Bind::given(f64::from(value)), 0.0..=1.0).step(0.001).typed_decimals(3).field_decimals(FieldDecimals::Fixed(3));
+            for (key, label, value, track) in
+                [("threshold", "Opacity threshold", visibility.threshold, THRESHOLD_TRACK), ("softness", "Edge softness", visibility.softness, SOFTNESS_TRACK)]
+            {
+                let mut field = SliderField::new(tr(label), Bind::given(f64::from(value)), 0.0..=1.0)
+                    .automation_key(track)
+                    .step(VISIBILITY_STEP)
+                    .typed_decimals(3)
+                    .field_decimals(FieldDecimals::Fixed(3));
                 if key == "softness" {
                     field = field.tooltip(tr("Width of the transition around the threshold. Zero gives a hard edge."));
                 }

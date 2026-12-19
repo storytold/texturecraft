@@ -242,7 +242,7 @@ fn surface_visibility_is_keyboard_operable_and_reveals_edge_controls() {
     }
     for label in ["Opacity threshold", "Edge softness"] {
         assert!(harness.query_all_by_label(label).next().is_some(), "{label}");
-        assert!(harness.query_by_role_and_label(Role::TextInput, label).is_some(), "{label}");
+        assert!(harness.query_by_role_and_label(Role::SpinButton, label).is_some(), "{label}");
         assert!(harness.query_by_role_and_label(Role::Slider, label).is_some(), "{label}");
     }
 }
