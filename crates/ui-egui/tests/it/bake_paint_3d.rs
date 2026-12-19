@@ -3,7 +3,10 @@
 use egui::{Event, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use texturecraft_engine::{Session, core::BakePaintTarget, geom::glam::Vec2};
-use texturecraft_ui_egui::{TextureCraftApp, state::Mode};
+use texturecraft_ui_egui::{
+    TextureCraftApp,
+    state::{Mode, ViewLayout},
+};
 
 const LOW: &[u8] = b"v -1 -1 0
 v 0 -1 0
@@ -38,6 +41,8 @@ fn with_mesh(target: BakePaintTarget, mesh: &[u8]) -> Harness<'static, TextureCr
         .build_eframe(|cc| TextureCraftApp::new(cc, s));
     let ui = &mut h.state_mut().ui;
     ui.mode = Mode::Baking;
+    // Keep the centre line clear of the Baking Visualization card on the left.
+    ui.layout = ViewLayout::Only3D;
     ui.bake_visualization.map_preview = false;
     ui.bake_paint_brush.on = true;
     ui.bake_paint_brush.target = target;
