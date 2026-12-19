@@ -581,10 +581,17 @@ fn a_gpu_fallback_reports_a_cancelled_save() {
         app,
     );
     super::drop_gpu(harness.state_mut());
-    harness.run_steps(2);
     let message = super::tr("Saving the render was cancelled. Retry when the new render is ready.");
+    // The status node can carry several announcements from the same frame.
+    let mut heard = false;
+    for _ in 0..2 {
+        harness.step();
+        heard |= harness.root().children_recursive().any(|node| {
+            node.accesskit_node().live() == egui::accesskit::Live::Assertive && node.accesskit_node().label().is_some_and(|text| text.contains(message))
+        });
+    }
+    assert!(heard, "missing assertive announcement: {message}");
     assert!(harness.state().notices.shown().iter().any(|toast| toast.error && toast.text == message));
-    assert!(harness.get_all_by_label(message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Assertive));
     assert!(harness.get_by_label("Back to painting").is_focused());
 }
 
