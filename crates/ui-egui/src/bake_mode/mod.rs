@@ -357,14 +357,17 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let selected = selected_map(app.ui.selected_baked_map, &texture_set.bake);
     let active = app.session.ts();
-    let names: Vec<String> = app.session.doc.project.texture_sets.iter().map(|set| set.name.clone()).collect();
-
-    let crumbs = [
-        Entry::new(Crumb::Set(active), names.get(active).cloned().unwrap_or_default()),
-        Entry::new(Crumb::Map(selected), tr(crate::i18n::baked_map_label(selected))),
-    ];
+    let crumbs = [Entry::new(Crumb::Set(active), texture_set.name.clone()), Entry::new(Crumb::Map(selected), tr(crate::i18n::baked_map_label(selected)))];
     let menus = vec![
-        names.iter().enumerate().map(|(index, name)| Entry::new(Crumb::Set(index), name.clone())).collect::<Vec<_>>(),
+        app.session
+            .doc
+            .project
+            .texture_sets
+            .iter()
+            .enumerate()
+            .filter(|(_, set)| set.unused_material.is_none())
+            .map(|(index, set)| Entry::new(Crumb::Set(index), set.name.clone()))
+            .collect::<Vec<_>>(),
         BakedMap::ALL.into_iter().map(|map| Entry::new(Crumb::Map(map), tr(crate::i18n::baked_map_label(map)))).collect::<Vec<_>>(),
     ];
     let has_parameters = map_settings::has_parameters(selected);
@@ -495,7 +498,7 @@ fn edit_settings(
 /// otherwise names the sets; with neither the command edits the active set
 pub(super) fn run_settings(app: &mut TextureCraftApp, selection: Option<&RangeInclusive<usize>>, sync_group: Option<BakeSyncGroup>, mut params: Value) -> bool {
     if let Some(range) = selection {
-        params["ts"] = Value::Array(range.clone().map(Value::from).collect());
+        params["ts"] = Value::Array(BakeSetSelection::assigned(&app.session, range).map(Value::from).collect());
         params["exactTargets"] = Value::Bool(true);
     } else if let Some(group) = sync_group {
         params["ts"] = json!(app.session.doc.project.bake_synced_sets(app.session.ts(), group));

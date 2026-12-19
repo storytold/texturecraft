@@ -181,3 +181,112 @@ fn a_shader_edit_marks_the_project_modified() {
     assert!(is_on(&harness.get_by_role_and_label(Role::CheckBox, "Parallax occlusion (height channel)")));
     assert!(harness.state().session.modified);
 }
+
+fn expect_warning(harness: &mut Harness<'_, TextureCraftApp>, message: &str) {
+    // The status node can carry several announcements from the same frame.
+    let mut heard = false;
+    for _ in 0..SETTLE_FRAMES {
+        harness.step();
+        heard |= harness.root().children_recursive().any(|node| {
+            node.accesskit_node().live() == egui::accesskit::Live::Assertive && node.accesskit_node().label().is_some_and(|text| text.contains(message))
+        });
+    }
+    assert!(heard, "missing assertive announcement: {message}");
+}
+
+#[test]
+fn changing_materials_announces_save_compatibility_and_skipped_reprojection() {
+    let dir = super::temp_dir::TempDir::new("returning-material");
+    let path = dir.join("part.obj");
+    let triangle = |name| format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl {name}\nf 1 2 3\n");
+    std::fs::write(&path, triangle("Red")).unwrap();
+    let mut harness = app();
+    harness.state_mut().run("file.new", serde_json::json!({"mesh": path, "resolution": 128})).unwrap();
+    let params = serde_json::json!({"path": path, "preserveStrokes": true});
+    std::fs::write(&path, triangle("Blue")).unwrap();
+
+    harness.state_mut().run("file.reimportMesh", params.clone()).unwrap();
+    expect_warning(&mut harness, "Older versions cannot open projects with unused texture sets. Save a separate copy.");
+
+    std::fs::write(&path, triangle("Red")).unwrap();
+    harness.state_mut().run("file.reimportMesh", params).unwrap();
+    expect_warning(&mut harness, "No previous surface to reproject these returning texture sets. Check their UVs: Red");
+}
+
+#[test]
+fn external_reassignment_discards_the_draft_and_restores_keyboard_focus() {
+    let mut harness = app();
+    let opener = "Texture set list settings";
+    harness.get_by_role_and_label(Role::Button, opener).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Reassign Texture Sets").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.query_all_by_label("Set aside").next().unwrap().click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    texturecraft_engine::execute(&mut harness.state_mut().session, "textureSet.reassign", &serde_json::json!({"sets":[1,0]})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.query_by_role_and_label(Role::Button, "Apply").is_none());
+    assert_eq!(harness.state().session.texture_set_of_material(0), Some(1));
+    assert!(harness.get_by_role_and_label(Role::Button, opener).is_focused());
+}
+
+#[test]
+fn setting_aside_a_texture_set_keeps_focus_and_announces_the_change() {
+    let mut harness = app();
+    let material = harness.state().session.mesh.materials[0].clone();
+    harness.get_by_role_and_label(Role::Button, "Texture set list settings").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Reassign Texture Sets").click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    harness.query_all_by_label("Set aside").next().unwrap().focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.get_by_role_and_label(Role::Button, &format!("1  {material}")).is_focused());
+    let message = format!("Material 1 {material}: Unassigned");
+    let announcement = harness.get_by_label(&message);
+    assert_eq!(announcement.accesskit_node().live(), egui::accesskit::Live::Polite);
+}
+
+#[test]
+fn texture_set_assignments_can_be_undone_before_applying() {
+    let mut harness = app();
+    let first = harness.state().session.doc.project.texture_sets[0].name.clone();
+    let second = harness.state().session.doc.project.texture_sets[1].name.clone();
+    harness.get_by_role_and_label(Role::Button, "Texture set list settings").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Reassign Texture Sets").click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    harness.query_all_by_label("Set aside").next().unwrap().click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.get_by_role_and_label(Role::Button, "Apply").accesskit_node().is_disabled());
+    harness.get_by_role_and_label(Role::Button, &format!("{first} (unused)")).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_role_and_label(Role::Button, "Unassigned").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!harness.get_by_role_and_label(Role::Button, "Apply").accesskit_node().is_disabled());
+
+    let from = harness.get_by_role_and_label(Role::Button, &first).rect().center();
+    let to = harness.get_by_role_and_label(Role::Button, &second).rect().center();
+    harness.drag_at(from);
+    harness.run_steps(2);
+    harness.hover_at(to);
+    harness.run_steps(2);
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert_eq!(harness.state().session.texture_set_of_material(0), Some(0));
+    harness.get_by_role_and_label(Role::Button, "Undo").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.get_by_role_and_label(Role::Button, &first).rect().top() < harness.get_by_role_and_label(Role::Button, &second).rect().top());
+    harness.get_by_role_and_label(Role::Button, "Redo").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_role_and_label(Role::Button, "Apply").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().session.texture_set_of_material(0), Some(1));
+}

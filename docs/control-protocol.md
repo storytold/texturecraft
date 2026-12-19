@@ -222,7 +222,8 @@ With a range selected using Shift, the bake panels apply edits to that range. Se
 leaves each set's Include in Bake flag and checked maps as they were.
 
 `bake.sync {group: "common" | <map id>, ts: [indices] | "all"}` makes exactly these sets share the
-group from now on; sets joining take the settings the group shares. `bake.copy {what: "settings" |
+group from now on. Joining sets take the settings the group shares. For sync, copy and settings,
+`"all"` includes unused sets. Only sets assigned to a material can bake. `bake.copy {what: "settings" |
 "checked" | "check", map?, from?, ts}` copies once: every setting with which maps are checked (or
 one map's settings), which maps are checked, or checks one map; settings also reach the sets sharing a group with a target, while
 checkboxes stay per set. Each is one undo step. `bake.settings` with `model` keeps each set's sync
@@ -603,6 +604,26 @@ The desktop control channel accepts `rebuildUvs: true` on `file.new` to generate
 The default keeps a complete authored layout and unwraps meshes that need UVs, including on reopen.
 With `rebuildUvs: true`, the project file saves the generated layout. Reopening or calling
 `file.reimportMesh` without a path reuses it. Reimporting from a mesh file on disk rebuilds its UVs.
+
+On mesh replacement, texture sets follow unique material names even after a set is renamed.
+Blank or duplicate names use position when available. New materials start with empty stacks.
+The reply lists newly unused sets in `unassigned`. They keep their layers in the project.
+Older versions cannot open a saved project containing unused sets. Save a separate copy
+to keep the original file available for those builds. A set put aside by hand stays unused
+on reimport. A set that lost its material automatically follows it when it returns. If
+`preserveStrokes` was requested, `preservationSkipped` lists returning sets by name. Their
+pixels keep the old UV coordinates because the previous mesh had no matching surface.
+
+`textureSet.list` gives each set's index, material index (null when unused), original name
+and the current `layout` token. Supply one distinct set per material in `textureSet.reassign`.
+For example, `{"sets":[1,0]}` puts set 1 on material 0 and set 0 on material 1. Omitted
+sets stay unused. To also remove set 2, send `{"sets":[1,0],"delete":[2],"expectedLayout":"…"}`
+with the `layout` string from any row you inspected. This check is required for deletion
+and optional for reassignment alone. After an edit, undo, redo or reload, read the list
+again and review the intended mapping before retrying. The entire assignment is one undo step.
+Finish a polygon box fill before changing assignments. A pending resize is recomputed
+after mesh reimport if the original stack is still at the requested index. If a deletion
+changed the target, inspect the sets again before requesting another resize.
 
 | Tool | Params | Notes |
 |---|---|---|
