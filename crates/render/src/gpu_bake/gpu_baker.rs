@@ -33,16 +33,21 @@ impl Tracer for GpuBaker {
     }
 
     fn scene<'a>(&'a self, meshes: &[TraceMesh<'a>]) -> Result<Box<dyn RayScene + 'a>, BakeError> {
-        self.upload_scene(meshes, None)
+        self.upload_scene(meshes, None, cfg!(feature = "experimental-projected-bake"))
     }
 
     fn scene_for_bake<'a>(&'a self, meshes: &[TraceMesh<'a>], progress: &'a Progress) -> Result<Box<dyn RayScene + 'a>, BakeError> {
-        self.upload_scene(meshes, Some(&progress.cancel))
+        self.upload_scene(meshes, Some(&progress.cancel), cfg!(feature = "experimental-projected-bake"))
     }
 }
 
 impl GpuBaker {
-    fn upload_scene<'a>(&'a self, meshes: &[TraceMesh<'_>], cancel: Option<&'a AtomicBool>) -> Result<Box<dyn RayScene + 'a>, BakeError> {
+    pub(super) fn upload_scene<'a>(
+        &'a self,
+        meshes: &[TraceMesh<'a>],
+        cancel: Option<&'a AtomicBool>,
+        project_high: bool,
+    ) -> Result<Box<dyn RayScene + 'a>, BakeError> {
         let gpu = self.gpu()?;
         let (mut node_rows, mut triangle_rows) = (0usize, 0usize);
         for mesh in meshes {
@@ -63,11 +68,12 @@ impl GpuBaker {
         let (mut nodes, mut tris, mut roots) = (Vec::new(), Vec::new(), Vec::with_capacity(meshes.len()));
         nodes.try_reserve_exact(node_rows).map_err(err)?;
         tris.try_reserve_exact(triangle_rows).map_err(err)?;
-        for mesh in meshes {
+        for (mesh_index, mesh) in meshes.iter().enumerate() {
             let root = append_bvh_rows(mesh.bvh, &mut nodes, &mut tris, |triangle| {
+                let corners = if project_high && mesh_index == 1 { mesh.mesh.tri(triangle).unwrap_or_default().map(|vertex| vertex as u32) } else { [0; 3] };
                 (
                     [mesh.keys.get(triangle).copied().unwrap_or(ANY), u32::from(mesh.backface_culling.get(triangle).copied().unwrap_or(false)), 0],
-                    [0, 0, 0, triangle as u32],
+                    [corners[0], corners[1], corners[2], triangle as u32],
                 )
             });
             roots.push(root);
@@ -83,7 +89,8 @@ impl GpuBaker {
             })
             .map_err(BakeError::Tracer)?;
 
-        Ok(Box::new(GpuScene { gpu, nodes, tris, roots, buffers: None, cancel }))
+        let high_normals = meshes.get(1).filter(|_| project_high).map(|high| high.mesh.normals.as_slice());
+        Ok(Box::new(GpuScene { gpu, nodes, tris, roots, high_normals, normals_bind: None, buffers: None, cancel }))
     }
 }
 
