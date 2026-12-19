@@ -6,7 +6,7 @@ use craft::behavior::IconId;
 use craft::theme::Srgba;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Segmented, Swatch};
-use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
@@ -185,11 +185,17 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
 
 /// The camera preset and its restore, the lens, the saved cameras and depth of field
 fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
+    Stack::new().fill_width().show(ui, |ui, _| camera_rows(app, ui));
+}
+
+fn camera_rows(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = app.session.doc.project.display.clone();
     let current = camera_cmds::selected(&app.session);
     let mut presets = vec![Entry::new(None, tr(DEFAULT_CAMERA).to_owned())];
     presets.extend(app.session.doc.project.cameras.iter().enumerate().map(|(index, camera)| Entry::new(Some(index), camera.name.clone())));
-    if let Some(picked) = choice(ui, "Preset", current, &presets, true) {
+    // A fitted select elides only the closed face. The list and accessible value keep the full camera name.
+    let preset = Select::new(tr("Preset"), Bind::given(current), &presets).sizing(Sizing::Content).show(ui);
+    if let Some(&picked) = preset.events.committed() {
         app.run("camera.select", picked.map_or_else(|| json!({}), |index| json!({"index": index})));
     }
     if Button::new(tr("Restore")).tooltip(tr("Return to the preset's view")).show(ui).clicked() {
