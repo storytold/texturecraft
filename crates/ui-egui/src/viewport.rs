@@ -1,9 +1,7 @@
 //! The 3D viewport and the 2D UV view: navigation, painting input, brush cursor and the GPU
 //! callbacks that render them.
 
-use egui::Ui;
 use texturecraft_engine::ViewMode;
-use texturecraft_render::SetHighlight;
 
 use crate::TextureCraftApp;
 
@@ -21,8 +19,6 @@ mod sync;
 mod view_2d;
 mod view_3d;
 
-use sync::set_highlight;
-
 pub(crate) use layout::central;
 pub use layout::{VIEW_2D, VIEW_3D};
 pub(crate) use material_priority::MaterialPriority;
@@ -30,13 +26,6 @@ pub(crate) use navigate::{DRAG_ZOOM_PER_POINT, ORBIT_RADIANS_PER_POINT, chord as
 pub(crate) use paint_tool::{Held, ViewportToolState, takes_before_gizmo};
 pub(crate) use stencil::stencil_applies;
 pub(crate) use view_3d::{orbit, project, view_ray};
-
-/// The texture set a shelf material or image dragged over the 3D view `response` would drop on, its edges drawn in the accent color
-fn drop_highlight(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) -> Option<SetHighlight> {
-    let set = crate::shelf_drop::set_under_drag(app, ui, response.rect)?;
-
-    Some(set_highlight(ui, set))
-}
 
 /// Whether the open project's active texture set is a UV tile set
 pub(crate) fn uv_tile_project(app: &TextureCraftApp) -> bool {

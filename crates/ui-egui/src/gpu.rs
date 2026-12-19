@@ -1889,6 +1889,8 @@ const MASK_VIEW_BLANK: [u8; 4] = [38, 38, 38, 255];
 /// Paint callback for one view.
 pub struct ViewCallback {
     pub frame: Frame,
+    /// Only a material dragged with Ctrl needs the original mesh to outline the selected part
+    pub part_mesh: Option<(Arc<Mesh>, u64)>,
     /// Height settings in project texture-set order for a scene frame.
     pub set_heights: Vec<ViewportHeight>,
     /// Scene changes, applied by the first view drawn this frame.
@@ -2070,6 +2072,10 @@ impl CallbackTrait for ViewCallback {
             if let Some((mesh_id, seams)) = &sync.missing_seams {
                 gpu.renderer.set_missing_seams(device, queue, *mesh_id, seams);
             }
+        }
+
+        if let (Some((mesh, id)), Some(part)) = (&self.part_mesh, self.frame.shade.highlight_part) {
+            gpu.renderer.set_highlight_part(device, queue, mesh, *id, part);
         }
 
         if !composite_waiting {
@@ -2767,6 +2773,7 @@ pub(crate) mod tests {
 
         // The next view must apply the discarded pass's update because the link counts it as sent
         let callback = ViewCallback {
+            part_mesh: None,
             frame,
             set_heights: Vec::new(),
             sync: Mutex::new(Some(out)),
@@ -2810,6 +2817,7 @@ pub(crate) mod tests {
             let callback = egui_wgpu::Callback::new_paint_callback(
                 egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(64.0)),
                 ViewCallback {
+                    part_mesh: None,
                     frame: Frame {
                         view_id: 0,
                         size: [64, 64],

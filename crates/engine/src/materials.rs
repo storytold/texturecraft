@@ -804,6 +804,8 @@ pub enum Place {
     Below(LayerId),
     /// At the top of the top-level stack (a shelf drop on the 3D or 2D view).
     Top,
+    /// Top of the stack. Replace the root geometry mask with this part, keeping child masks.
+    TopOnPart(usize),
 }
 
 /// Add material `id` above the selection: a single fill layer, or a folder for multi-layer
@@ -828,6 +830,7 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
             channels.push(channel);
         }
 
+        let (above, inside) = place.insertion(s, ts);
         let top = if layers.len() == 1 {
             let mut layer = layers.into_iter().next().ok_or_else(|| EngineError::Other("empty material".into()))?;
 
@@ -838,27 +841,60 @@ pub fn apply_at(s: &mut Session, id: &str, place: Place) -> Result<LayerId> {
                 fill.material = Some(material.id.to_string());
             }
 
-            crate::layer_cmds::insert_selected(s, layer)?
+            s.doc.project.insert_layer(ts, layer, above, inside)?
         } else {
             let folder_id = s.doc.project.alloc_id();
             let mut folder = Layer::new(folder_id, material.label, LayerKind::folder(), &channels);
             for blend in folder.channels.values_mut() {
                 *blend = ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 };
             }
-            let folder_id = crate::layer_cmds::insert_selected(s, folder)?;
+            let folder_id = s.doc.project.insert_layer(ts, folder, above, inside)?;
             for layer in layers {
                 s.doc.project.insert_layer(ts, layer, Some(folder_id), true)?;
             }
-            s.select_one(ts, folder_id);
             folder_id
         };
 
-        place.apply(s, top)?;
+        place.apply(s, ts, top)?;
         Ok(top)
     })
 }
 
+/// Part-scoped placement has its own command IDs so an older receiver cannot ignore the scope
+pub fn command_part<'a>(cmd: &str, params: &'a serde_json::Value) -> Result<Option<&'a str>> {
+    use crate::commands::{bad, strp};
+
+    match cmd {
+        "material.apply" | "material.load" if params.get("part").is_some() => Err(bad(cmd, format!("use {cmd}ToPart to target one mesh part"))),
+        "material.applyToPart" | "material.loadToPart" => strp(params, "part").map(Some).ok_or_else(|| bad(cmd, "a mesh part name is required")),
+        _ => Ok(None),
+    }
+}
+
 impl Place {
+    /// A part drop always adds to the top of the selected set, even if a folder is selected
+    pub fn for_command(s: &Session, p: &serde_json::Value, cmd: &str) -> Result<Self> {
+        use crate::commands::bad;
+
+        let Some(name) = command_part(cmd, p)? else { return Ok(Self::from_params(p)) };
+
+        if s.stroke_active() {
+            return Err(bad(cmd, "finish the paint stroke before dropping a material on a part"));
+        }
+
+        if ["above", "below", "inside", "index"].iter().any(|key| p.get(key).is_some()) || p.get("top").is_some_and(|top| top != true) {
+            return Err(bad(cmd, "a part drop goes at the top of the stack"));
+        }
+
+        let material = s.doc.project.texture_set(s.ts())?.material;
+        s.mesh
+            .submeshes
+            .iter()
+            .position(|part| part.material == material && part.name == name)
+            .map(Self::TopOnPart)
+            .ok_or_else(|| bad(cmd, format!("mesh part `{name}` is not in the active texture set")))
+    }
+
     /// Parse a drop position from the command parameters, defaulting to the selection.
     pub fn from_params(p: &serde_json::Value) -> Place {
         match (crate::commands::u64p(p, "above"), crate::commands::u64p(p, "below"), crate::commands::u64p(p, "index")) {
@@ -870,8 +906,19 @@ impl Place {
         }
     }
 
-    /// Move `top` (just added above the selection) to this place.
-    pub(crate) fn apply(self, s: &mut Session, top: LayerId) -> Result<()> {
+    /// A part drop must not pass through a selected folder that may already be at the depth limit.
+    pub(crate) fn insertion(self, s: &Session, ts: usize) -> (Option<LayerId>, bool) {
+        if matches!(self, Self::TopOnPart(_)) || ts != s.ts() {
+            return (None, false);
+        }
+
+        let selected = s.selected_layer();
+        let inside = selected.and_then(|id| s.doc.project.layer(id).ok()).is_some_and(Layer::is_group);
+        (selected, inside)
+    }
+
+    /// Finish placing the inserted root and select it only if its set is active.
+    pub(crate) fn apply(self, s: &mut Session, ts: usize, top: LayerId) -> Result<()> {
         match self {
             Place::Selection => {}
             Place::Above(target, inside) => s.doc.project.move_above(top, Some(target), inside)?,
@@ -886,7 +933,24 @@ impl Place {
                 }
             }
             Place::Top => s.doc.project.move_above(top, None, false)?,
+            Place::TopOnPart(index) => {
+                // A linked material may finish cooking after the artist selects a different set
+                let material = s.doc.project.texture_set(ts)?.material;
+                let part = s
+                    .mesh
+                    .submeshes
+                    .get(index)
+                    .filter(|part| part.material == material)
+                    .ok_or_else(|| EngineError::Other("the material drop target changed".into()))?;
+                s.doc.project.layer_mut(top)?.geometry_mask = Some(vec![part.name.clone()]);
+            }
         }
+
+        if ts == s.ts() {
+            s.select_one(ts, top);
+            s.target = crate::session::StackTarget::Content;
+        }
+
         Ok(())
     }
 }

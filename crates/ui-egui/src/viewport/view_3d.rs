@@ -13,7 +13,6 @@ use texturecraft_engine::geom::OrbitCamera;
 use texturecraft_engine::geom::glam::{Mat4, Vec2, Vec3};
 use texturecraft_render::{Frame, Shade, ViewKind};
 
-use super::drop_highlight;
 use super::layout::VIEW_3D;
 use super::navigate::{MIN_CAMERA_VIEWPORT, ORBIT_RADIANS_PER_POINT};
 use super::paint_tool::{ViewTarget, ViewportTool};
@@ -101,12 +100,27 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
             space.paint_picture(ui.ctx(), crate::render_mode::paint(&frame, rect));
         }
         None => {
+            let surface = crate::shelf_drop::surface_under_drag(app, ui, rect);
+            let highlight_part = surface.and_then(|(_, part)| part);
+            if let Some(index) = highlight_part {
+                let part = &app.session.mesh.submeshes[index].name;
+                let label = crate::i18n::trf("Material on {part}", &[("part", part)]);
+                egui::Area::new(ui.scope_id().with("part_drop"))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
+                    .pivot(egui::Align2::CENTER_BOTTOM)
+                    .fixed_pos(rect.center_bottom() - egui::vec2(0.0, ui.spacing().item_spacing.y))
+                    .constrain_to(rect)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(label));
+                    });
+            }
             let set_hover = scene_set_hover(app, row_shown).map(|set| set_highlight(ui, set));
             let frame = Frame {
                 view_id: VIEW_3D,
                 kind: ViewKind::Scene,
                 camera: app.session.camera,
-                shade: Shade { highlight: drop_highlight(app, ui, response), set_hover, ..shade_for_view(app, None) },
+                shade: Shade { highlight: surface.map(|(set, _)| set_highlight(ui, set)), highlight_part, set_hover, ..shade_for_view(app, None) },
                 visible: app.session.doc.project.texture_sets.iter().map(|texture_set| texture_set.visible).collect(),
                 overlay: crate::symmetry::scene_overlay(app, rect),
                 // `sync.add` sizes the frame from the space it paints in

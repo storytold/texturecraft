@@ -24,8 +24,10 @@ use crate::{AutomationError, BridgeClient, Headless, bad};
 mod export_map_params;
 #[cfg(test)]
 mod live_tests;
+mod material_load_params;
 
 pub use export_map_params::ExportMapParams;
+use material_load_params::MaterialLoadParams;
 
 /// Where tools run.
 pub enum Backend {
@@ -585,7 +587,7 @@ impl TexturecraftMcp {
     }
 
     #[tool(description = "Add a smart material from a .tcmat file (relative to the read root) above the selection. Returns its layer.")]
-    async fn material_load(&self, Parameters(p): Parameters<OpenParams>) -> Result<CallToolResult, McpError> {
+    async fn material_load(&self, Parameters(p): Parameters<MaterialLoadParams>) -> Result<CallToolResult, McpError> {
         to_result(self.call("material.load", params(&p)).await)
     }
 
