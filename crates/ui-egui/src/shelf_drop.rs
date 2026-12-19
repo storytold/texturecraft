@@ -54,19 +54,10 @@ pub(crate) fn slot_takes(zone: AssetZone) -> impl Fn(&ShelfDrag) -> bool {
     move |drag| takes(zone, &drag.asset)
 }
 
-fn ctrl_at_drop(ui: &Ui) -> bool {
-    // Ctrl may already be up at the end of the frame containing the release
-    ui.input(|input| {
-        input
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, modifiers, .. } => Some(modifiers.ctrl),
-                _ => None,
-            })
-            .unwrap_or(input.modifiers.ctrl)
-    })
+fn ctrl_at_drop(app: &TextureCraftApp, ui: &Ui) -> bool {
+    // Drop delivery can happen after the frame in which Ctrl was released
+    let mods = drag::drop_modifiers(ui.ctx());
+    if app.bindings.platform().is_mac() { mods.ctrl } else { mods.cmd }
 }
 
 /// The set and optional mesh part to highlight or apply to, using the same hit on hover and release
@@ -120,7 +111,7 @@ impl DropTarget<ShelfDrag> for ViewTarget<'_> {
 
 /// The shelf drop released over the view `rect` on `layer`, once, on the release.
 pub(crate) fn view_target(app: &TextureCraftApp, ui: &mut Ui, layer: UiLayer, rect: Rect, zone: AssetZone) -> Option<ShelfDrop> {
-    let target = ViewTarget { app, rect, zone, ctrl: ctrl_at_drop(ui) };
+    let target = ViewTarget { app, rect, zone, ctrl: ctrl_at_drop(app, ui) };
     drag::zone_target::<ShelfDrag, _>(ui, ui.scope_id(), DropZone::new(layer, rect), &target)
 }
 
@@ -162,7 +153,7 @@ pub(crate) fn surface_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> 
         return None;
     }
 
-    surface_at(app, rect, pointer, payload.asset.is_material() && ctrl_at_drop(ui))
+    surface_at(app, rect, pointer, payload.asset.is_material() && ctrl_at_drop(app, ui))
 }
 
 /// The commands a shelf asset dropped `position` of the row of `layer` runs, in order: a material goes inside a folder
