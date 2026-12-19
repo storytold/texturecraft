@@ -162,7 +162,7 @@ fn export_inspection_shows_the_live_draft_without_changing_preferences() {
 
 #[test]
 fn export_folder_errors_stay_on_the_desktop_when_the_destination_changes() {
-    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    use egui_kittest::kittest::Queryable as _;
 
     let folder = TempDir::new("agent-export-notice");
     let scope = scope(&folder);
