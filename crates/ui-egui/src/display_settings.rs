@@ -331,6 +331,57 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     if let Some(picked) = out.events.committed() {
         app.ui.prefs.viewport_texture = *picked;
     }
+    if app.ui.mode == crate::state::Mode::Rendering {
+        ground_settings(app, ui);
+    }
+}
+
+fn ground_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
+    let ground = app.session.doc.project.display.ground;
+    let _ = Section::fixed(tr("Ground")).show(ui, |ui, _| {
+        if let Some(enabled) = checkbox(ui, "Show ground effects", ground.enabled, true, None) {
+            set(app, json!({"ground": {"enabled": enabled}}));
+        }
+        if ground.enabled {
+            for (key, label, value) in [("x", "Ground X", ground.position[0]), ("y", "Ground Y", ground.position[1]), ("z", "Ground Z", ground.position[2])] {
+                if let Some(value) = slider(ui, label, value, -1000.0..=1000.0, 2, true, None) {
+                    let index = match key {
+                        "x" => 0,
+                        "y" => 1,
+                        _ => 2,
+                    };
+                    let mut position = ground.position;
+                    position[index] = value;
+                    set(app, json!({"ground": {"position": position}}));
+                }
+            }
+            if let Some(shadow_strength) = percent(ui, "Shadow intensity", ground.shadow_strength, true) {
+                set(app, json!({"ground": {"shadowStrength": shadow_strength}}));
+            }
+            for (key, label, value) in [
+                ("r", "Reflectivity red", ground.reflectivity[0]),
+                ("g", "Reflectivity green", ground.reflectivity[1]),
+                ("b", "Reflectivity blue", ground.reflectivity[2]),
+            ] {
+                if let Some(value) = slider(ui, label, value, 0.0..=1.0, 2, true, None) {
+                    let index = match key {
+                        "r" => 0,
+                        "g" => 1,
+                        _ => 2,
+                    };
+                    let mut reflectivity = ground.reflectivity;
+                    reflectivity[index] = value;
+                    set(app, json!({"ground": {"reflectivity": reflectivity}}));
+                }
+            }
+            if let Some(glossiness) = percent(ui, "Ground glossiness", ground.glossiness, true) {
+                set(app, json!({"ground": {"glossiness": glossiness}}));
+            }
+            if let Some(visible) = checkbox(ui, "Show ground effects from below", ground.visible_from_below, true, None) {
+                set(app, json!({"ground": {"visibleFromBelow": visible}}));
+            }
+        }
+    });
 }
 
 /// The mesh wireframe and the single-channel views
