@@ -37,7 +37,7 @@ impl MapThumbnails {
         };
         let thumbnails = self.thumbnails.clone();
 
-        FacePaint::new(egui::Id::new((key, texture)).value(), move |cx, rect| {
+        FacePaint::new(egui::Id::unique((key, texture)).value(), move |cx, rect| {
             thumbnails.paint(cx, rect, &state, &ThumbPaint::default());
         })
     }
