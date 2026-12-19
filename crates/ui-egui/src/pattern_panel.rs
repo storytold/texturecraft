@@ -400,14 +400,13 @@ fn image_inputs(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, 
 fn input_slot(app: &mut TextureCraftApp, ui: &mut Ui, label: impl Into<Label>, current: Option<&str>, salt: &str) -> Option<Option<String>> {
     let label: Label = label.into();
     let session = &app.session;
-    // The project's own images: the document's resources whose pixels are loaded
-    let mut names: Vec<&String> = session.doc.resources.keys().filter(|name| session.images.contains_key(name.as_str())).collect();
-    names.sort();
-    let items = names
+    // The project's own images: imported images and baked mesh maps whose pixels are loaded
+    let items = session
+        .image_resource_names()
         .into_iter()
         .filter_map(|name| {
             let resource = session.images.get(name.as_str())?;
-            Some(ResourcePickerItem { id: name.clone(), label: name.clone(), caption: None, picture: TilePicture::Image(name.clone(), resource.clone()) })
+            Some(ResourcePickerItem { id: name.clone(), label: name.clone(), caption: None, picture: TilePicture::Image(name, resource.clone()) })
         })
         .collect();
     let tabs = [PickerTab { icon: IconId::new("image"), name: tr("Images"), groups: vec![PickerGroup { header: None, items }] }];

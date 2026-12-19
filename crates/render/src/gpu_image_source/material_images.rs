@@ -1,3 +1,5 @@
+use texturecraft_core::TileGrid;
+
 use super::{
     Arc, AtlasMips, DECAL_ALPHA_LIST, Decal, DecalAlpha, DecalSource, FillGrids, FillSymmetry, ImageRes, ImageStore, ImageUse, Mesh, Projection, RawPlane,
     Sampling, TileImageAtlas, Vec3, decal_words, depth_grids, mesh_frame, missing_entry, unplaced_decal_words,
@@ -8,10 +10,15 @@ pub(crate) struct MaterialImages {
     /// Each registered image with what it is read for
     pub(super) names: Vec<(String, ImageUse)>,
     pub(super) images: Vec<Option<Arc<ImageRes>>>,
+    /// The UV tile grid the last [`Self::set_images`] resolved against
+    pub(super) tile_grid: Option<TileGrid>,
     /// The atlas's colour images, each image and chain once (`set_images`), and each registered
     /// image's entry among them
     pub(super) atlas: Vec<(Arc<ImageRes>, AtlasMips)>,
     pub(super) entries: Vec<Option<usize>>,
+    /// Per registered image slot: when `tile_grid` is set and the image carries matching per-tile
+    /// UDIM slices, each atlas block's entry index in `atlas` in row-major order
+    pub(super) tile_entries: Vec<Option<Vec<Option<usize>>>>,
     pub(super) decals: Vec<DecalSource>,
     /// The composited mesh's centre and radius (`set_surface`): P1's band uniform turns positions
     /// in mesh radii back into world positions with them
@@ -62,39 +69,70 @@ impl MaterialImages {
     /// Resolve the registered images and lay out the atlas's colour images: each image once per
     /// chain of halved levels its reads need (`ImageRes::mip_chain`, or `linear_mip_chain` for an
     /// sRGB colour read). An alpha read takes any chain the image already has, and a read of the
-    /// image's own texels any entry at all.
-    pub(crate) fn set_images(&mut self, images: &ImageStore) {
+    /// image's own texels any entry at all. When `grid` is set, also registers per-UDIM tile slices
+    /// of multi-tile images matching `grid` so UV-space operations sample each tile's own image.
+    pub(crate) fn set_images(&mut self, images: &ImageStore, grid: Option<TileGrid>) {
+        self.tile_grid = grid;
         self.images = self.names.iter().map(|(name, _)| images.get(name).cloned()).collect();
         self.atlas.clear();
         self.entries = vec![None; self.names.len()];
+        self.tile_entries = self
+            .images
+            .iter()
+            .map(|image| {
+                let grid = grid?;
+                let image = image.as_ref()?;
+                if image.tiles.is_empty() {
+                    return None;
+                }
+
+                let has_matching_tile = (0..grid.rows).any(|row| (0..grid.cols).any(|column| image.tile(grid.udim(column, row)).is_some()));
+                has_matching_tile.then(|| vec![None; (grid.cols as usize).saturating_mul(grid.rows as usize)])
+            })
+            .collect();
+
+        let mut register_entry = |image: &Arc<ImageRes>, usage: ImageUse, pass: usize| -> Option<usize> {
+            let mips = match (pass, usage) {
+                (0, ImageUse::Mipmapped) => AtlasMips::Stored,
+                (0, ImageUse::MipmappedColor) => AtlasMips::LinearColor,
+                (1, ImageUse::MipmappedAlpha) => AtlasMips::Stored,
+                (2, ImageUse::Material) => AtlasMips::None,
+                _ => return None,
+            };
+
+            // An sRGB colour read needs the linear chain, which a stored image does not differ from
+            let mips = if mips == AtlasMips::LinearColor && !image.srgb { AtlasMips::Stored } else { mips };
+            let serves = |entry: &(Arc<ImageRes>, AtlasMips)| {
+                Arc::ptr_eq(&entry.0, image)
+                    && match usage {
+                        ImageUse::Material => true,
+                        ImageUse::MipmappedAlpha => entry.1 != AtlasMips::None,
+                        ImageUse::Mipmapped | ImageUse::MipmappedColor => entry.1 == mips,
+                    }
+            };
+            let entry = self.atlas.iter().position(serves).unwrap_or_else(|| {
+                self.atlas.push((image.clone(), mips));
+                self.atlas.len() - 1
+            });
+            Some(entry)
+        };
 
         // The chains first, then the reads an existing entry may serve
         for pass in 0..3 {
             for (slot, ((_, usage), image)) in self.names.iter().zip(&self.images).enumerate() {
                 let Some(image) = image else { continue };
-                let mips = match (pass, usage) {
-                    (0, ImageUse::Mipmapped) => AtlasMips::Stored,
-                    (0, ImageUse::MipmappedColor) => AtlasMips::LinearColor,
-                    (1, ImageUse::MipmappedAlpha) => AtlasMips::Stored,
-                    (2, ImageUse::Material) => AtlasMips::None,
-                    _ => continue,
-                };
-
-                // An sRGB colour read needs the linear chain, which a stored image does not differ from
-                let mips = if mips == AtlasMips::LinearColor && !image.srgb { AtlasMips::Stored } else { mips };
-                let serves = |entry: &(Arc<ImageRes>, AtlasMips)| {
-                    Arc::ptr_eq(&entry.0, image)
-                        && match usage {
-                            ImageUse::Material => true,
-                            ImageUse::MipmappedAlpha => entry.1 != AtlasMips::None,
-                            ImageUse::Mipmapped | ImageUse::MipmappedColor => entry.1 == mips,
-                        }
-                };
-                let entry = self.atlas.iter().position(serves).unwrap_or_else(|| {
-                    self.atlas.push((image.clone(), mips));
-                    self.atlas.len() - 1
-                });
+                let Some(entry) = register_entry(image, *usage, pass) else { continue };
                 self.entries[slot] = Some(entry);
+
+                if let (Some(grid), Some(block_entries)) = (grid, self.tile_entries[slot].as_mut()) {
+                    for row in 0..grid.rows {
+                        for column in 0..grid.cols {
+                            let index = (row * grid.cols + column) as usize;
+                            let resolved = image.tile(grid.udim(column, row)).unwrap_or(image);
+                            block_entries[index] = register_entry(resolved, *usage, pass);
+                        }
+                    }
+                }
             }
         }
     }
@@ -143,11 +181,26 @@ impl MaterialImages {
         self.mesh_frame
     }
 
-    pub(crate) fn append_words(&self, words: &mut Vec<u32>, atlas: Option<&TileImageAtlas>, has_surface: bool) -> (Vec<u32>, Vec<u32>) {
+    pub(crate) fn append_words(&self, words: &mut Vec<u32>, atlas: Option<&TileImageAtlas>, has_surface: bool) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
         let entry_offsets: Vec<u32> =
             atlas.map_or_else(Vec::new, |atlas| self.atlas.iter().enumerate().map(|(index, (image, _))| atlas.append_rgba(words, index, image.srgb)).collect());
         let image_offsets: Vec<_> = (0..self.names.len())
             .map(|slot| self.entries.get(slot).copied().flatten().and_then(|entry| entry_offsets.get(entry).copied()).unwrap_or(u32::MAX))
+            .collect();
+        let tile_tables: Vec<u32> = (0..self.names.len())
+            .map(|slot| {
+                let Some(grid) = self.tile_grid else { return 0 };
+                let Some(block_entries) = self.tile_entries.get(slot).and_then(Option::as_ref) else { return 0 };
+                let fallback = image_offsets.get(slot).copied().unwrap_or(u32::MAX);
+                let table = words.len() as u32;
+                words.push(grid.cols);
+                words.push(grid.rows);
+                for entry in block_entries {
+                    let offset = entry.and_then(|entry| entry_offsets.get(entry).copied()).unwrap_or(fallback);
+                    words.push(offset);
+                }
+                table
+            })
             .collect();
         let normalization = self.mesh_frame.filter(|_| has_surface);
         let decal_offsets = self
@@ -174,7 +227,7 @@ impl MaterialImages {
             })
             .collect();
         self.append_depth_directories(words, atlas);
-        (image_offsets, decal_offsets)
+        (image_offsets, decal_offsets, tile_tables)
     }
 
     /// Each depth-culled fill's directory (its copy count, then one entry per copy) after the

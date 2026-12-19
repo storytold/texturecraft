@@ -11,7 +11,7 @@ use egui::Ui;
 use serde_json::json;
 
 use crate::TextureCraftApp;
-use crate::i18n::tr;
+use crate::i18n::{n_, tr};
 use crate::shelf_entry::{LIBRARIES, ShelfEntry, ShelfKey};
 
 /// The category's place in an asset's path: after the library and the type's folder
@@ -54,9 +54,10 @@ fn row(ui: &mut Ui, ran: &RefCell<Vec<MenuAction>>, label: &'static str, action:
 }
 
 /// The name of an asset the user owns, whose Name row is a field.
-fn owned_name(entry: &ShelfEntry) -> Option<&str> {
+fn owned_name<'a>(app: &TextureCraftApp, entry: &'a ShelfEntry) -> Option<&'a str> {
     match entry {
-        ShelfEntry::SavedBrush { name, .. } | ShelfEntry::Image(name) => Some(name),
+        ShelfEntry::SavedBrush { name, .. } => Some(name),
+        ShelfEntry::Image(name) if !app.session.is_baked_map_resource(name) => Some(name),
         _ => None,
     }
 }
@@ -67,7 +68,7 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
 
     let info = info_rows(&entry);
     let mut shown = info.as_slice();
-    if let Some(name) = owned_name(&entry)
+    if let Some(name) = owned_name(app, &entry)
         && let Some((_, rest)) = info.split_first()
     {
         shown = rest;
@@ -88,16 +89,23 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
 
     match &entry {
         ShelfEntry::Image(name) => {
+            let baked = app.session.is_baked_map_resource(name);
+            let reloadable = !baked && app.session.doc.project.resource_sources.contains_key(name);
             let reload = MenuItem::new(tr("Reload"));
-            let reload = if app.session.doc.project.resource_sources.contains_key(name) {
+            let reload = if reloadable {
                 reload
             } else {
-                reload.disabled_reason(tr("Not imported from a file: no file to reload from"))
+                let reason = if baked { n_("Baked mesh maps update when you bake again") } else { n_("Not imported from a file: no file to reload from") };
+                reload.disabled_reason(tr(reason))
             };
             if reload.show(ui).ran {
                 ran.borrow_mut().push(MenuAction::Reload);
             }
-            row(ui, ran, tr("Delete"), MenuAction::Delete);
+            let delete = MenuItem::new(tr("Delete"));
+            let delete = if baked { delete.disabled_reason(tr("Clear baked mesh maps from Texture Set Settings")) } else { delete };
+            if delete.show(ui).ran {
+                ran.borrow_mut().push(MenuAction::Delete);
+            }
             let _ = Divider::horizontal().show(ui);
             row(ui, ran, tr("Export resource..."), MenuAction::Export);
         }
@@ -186,7 +194,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfK
 fn rename(app: &mut TextureCraftApp, entry: &ShelfEntry, to: &str) {
     let (command, name) = match entry {
         ShelfEntry::SavedBrush { name, .. } => ("brush.preset.rename", name),
-        ShelfEntry::Image(name) => ("resource.rename", name),
+        ShelfEntry::Image(name) if !app.session.is_baked_map_resource(name) => ("resource.rename", name),
         _ => return,
     };
     if let Some(result) = app.run(command, json!({"name": name, "to": to}))
@@ -240,7 +248,9 @@ fn favorite_label(app: &TextureCraftApp, entry: &ShelfEntry) -> &'static str {
 fn asset_folder(app: &TextureCraftApp, entry: &ShelfEntry) -> Option<PathBuf> {
     let file = match entry {
         ShelfEntry::SavedBrush { name, .. } => app.session.brush_presets.file_for(name),
-        ShelfEntry::Image(name) => app.session.doc.project.resource_sources.get(name).map(|source| PathBuf::from(&source.path)),
+        ShelfEntry::Image(name) if !app.session.is_baked_map_resource(name) => {
+            app.session.doc.project.resource_sources.get(name).map(|source| PathBuf::from(&source.path))
+        }
         _ => None,
     };
     file.as_deref().and_then(std::path::Path::parent).filter(|folder| folder.is_dir()).map(std::path::Path::to_path_buf)
@@ -294,14 +304,23 @@ fn open_folder(app: &mut TextureCraftApp, _: &egui::Context, _: &std::path::Path
     app.toast(tr("Showing files needs the desktop app"), true);
 }
 
+/// Default save dialog file name for exporting image resource `name`
+#[cfg(not(target_arch = "wasm32"))]
+fn export_image_default_name(name: &str, baked: bool) -> String {
+    if baked { format!("{}.png", texturecraft_engine::formats::export::sanitize_file_stem(name)) } else { name.to_owned() }
+}
+
 /// Asks where to save image resource `name`, then writes it there as imported
 #[cfg(not(target_arch = "wasm32"))]
 fn export_image(app: &mut TextureCraftApp, name: &str) {
     use crate::file_dialogs::Bound;
 
-    let extension = std::path::Path::new(name).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_owned();
+    let baked = app.session.is_baked_map_resource(name);
+    let extension =
+        if baked { "png".to_owned() } else { std::path::Path::new(name).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_owned() };
+    let default_name = export_image_default_name(name, baked);
     let name = name.to_owned();
-    let request = craft::host::PickRequest::save("export").filter(tr("Image"), &[extension.as_str()]).file_name(&name);
+    let request = craft::host::PickRequest::save("export").filter(tr("Image"), &[extension.as_str()]).file_name(&default_name);
     app.ask_file(request, Bound::Project, move |app, paths| {
         if let Some(path) = paths.first() {
             app.run("resource.export", json!({"name": name, "path": path.to_string_lossy()}));
@@ -332,4 +351,30 @@ fn export_brush(app: &mut TextureCraftApp, name: &str) {
 #[cfg(target_arch = "wasm32")]
 fn export_brush(app: &mut TextureCraftApp, _: &str) {
     app.toast(tr("Exporting resources needs the desktop app"), true);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::export_image_default_name;
+
+    #[test]
+    fn baked_export_default_name_sanitizes_separators_and_windows_invalid_chars() {
+        assert_eq!(export_image_default_name("Body_ambientOcclusion", true), "Body_ambientOcclusion.png");
+
+        let nested = export_image_default_name("Set/Sub\\../One_id", true);
+        assert!(nested.ends_with(".png"));
+        assert!(!nested.contains('/') && !nested.contains('\\'), "path separators must be replaced: {nested}");
+        assert_eq!(nested, "Set_Sub_.._One_id.png");
+
+        let windows_invalid = export_image_default_name("a:b*c?d\"e<f>g|h_id", true);
+        assert!(windows_invalid.ends_with(".png"));
+        assert!(
+            !windows_invalid.chars().any(|ch| matches!(ch, ':' | '*' | '?' | '"' | '<' | '>' | '|')),
+            "Windows-invalid chars must be replaced: {windows_invalid}"
+        );
+        assert_eq!(windows_invalid, "a_b_c_d_e_f_g_h_id.png");
+
+        assert_eq!(export_image_default_name("CON.map", true), "_CON.map.png");
+        assert_eq!(export_image_default_name("plate.png", false), "plate.png");
+    }
 }
