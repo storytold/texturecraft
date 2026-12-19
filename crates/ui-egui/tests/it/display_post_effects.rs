@@ -199,13 +199,13 @@ fn reset_puts_back_only_the_post_effects() {
 }
 
 fn begin_effect_edit(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
-    let column = h.get_by_role_and_label(Role::TextInput, "Glow threshold").rect().center().x;
-    h.get_all_by_role_and_label(Role::TextInput, label).find(|node| node.rect().x_range().contains(column)).unwrap().focus();
+    let column = h.get_by_role_and_label(Role::SpinButton, "Glow threshold").rect().center().x;
+    h.get_all_by_role_and_label(Role::SpinButton, label).find(|node| node.rect().x_range().contains(column)).unwrap().focus();
     h.run_steps(SETTLE_FRAMES);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.event(egui::Event::Text("0.75".into()));
     h.run_steps(SETTLE_FRAMES);
-    assert!(h.get_all_by_role(Role::TextInput).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("0.75")), "{label}");
+    assert!(h.get_all_by_role(Role::SpinButton).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("0.75")), "{label}");
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn post_controls_switch_and_reset_independently() {
     h.run_steps(SETTLE_FRAMES);
     for label in ["Glow threshold", "Glow falloff", "Contrast", "Brightness", "Saturation", "Temperature", "Tint", "Gamma"] {
         // The brush settings can have a Contrast slider open alongside the display panel
-        for role in [Role::Slider, Role::TextInput] {
+        for role in [Role::Slider, Role::SpinButton] {
             let column = h.get_by_role_and_label(role, "Glow threshold").rect().center().x;
             assert!(h.get_all_by_role_and_label(role, label).any(|node| node.rect().x_range().contains(column)), "{label} {role:?}");
         }
