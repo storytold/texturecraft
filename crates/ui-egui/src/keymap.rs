@@ -216,6 +216,31 @@ pub fn shortcut<'a>(keymap: &'a Keymap, b: &'a Binding) -> Option<&'a str> {
     shortcut_for(keymap, b, Platform::current())
 }
 
+/// The configurable mouse rows shown beside keyboard bindings in the Settings reference.
+pub(crate) fn mouse_reference(keymap: &Keymap, platform: Platform) -> Vec<(String, String)> {
+    Mouse::reference_rows(&resolved(keymap, platform))
+}
+
+/// The shortcut reference's displayed bindings for one command after defaults and stored overrides resolve.
+pub(crate) fn resolved_shortcuts(map: &craft::keymap::Keymap, id: &str, platform: Platform) -> String {
+    let home = home_scope(id);
+    let bindings = map
+        .bindings(&CommandRef::new(id))
+        .into_iter()
+        .map(|binding| {
+            let trigger = &binding.trigger;
+            let display =
+                if trigger.single_chord().is_some() { display_for(&app_text(&trigger.to_string()), platform).into_owned() } else { trigger.display(platform) };
+            let scope = binding.scope_or(&home);
+            if scope == &home { display } else { format!("{scope}: {display}") }
+        })
+        .collect::<Vec<_>>();
+    if bindings.is_empty() {
+        return tr("Unassigned").to_owned();
+    }
+    bindings.join(", ")
+}
+
 fn shortcut_for<'a>(keymap: &'a Keymap, b: &Binding, platform: Platform) -> Option<&'a str> {
     match keymap.get(b.id) {
         Some(s) => s.lines().find(|line| !is_click(line)),
@@ -392,7 +417,9 @@ pub(crate) fn catalog(stored: &Overrides, platform: Platform) -> Vec<CommandDef>
     bindings()
         .iter()
         .map(|binding| {
-            let mut command = CommandDef::new(binding.id, tr(binding.label), home_scope(binding.id));
+            // Supplying the readable group path keeps the dialog independent of internal panel scope ids.
+            let mut command = CommandDef::new(binding.id, tr(binding.label), home_scope(binding.id))
+                .with_path(vec![tr(binding.group).to_owned(), tr(binding.label).to_owned()]);
             if let Some(chord) = default_for(binding, platform).and_then(parse)
                 && (!yields_to_saved(binding.id)
                     || (unclaimed(stored, platform, chord)
@@ -792,7 +819,7 @@ pub fn shown(text: &str) -> Cow<'_, str> {
     display_for(text, Platform::current())
 }
 
-fn display_for(text: &str, platform: Platform) -> Cow<'_, str> {
+pub(crate) fn display_for(text: &str, platform: Platform) -> Cow<'_, str> {
     match text {
         "Plus" => Cow::Borrowed("+"),
         "Minus" => Cow::Borrowed("-"),
@@ -985,6 +1012,22 @@ mod tests {
         let keymap = Keymap::from([("file.save".into(), physical), ("file.open".into(), command)]);
         assert_eq!(runs_on(&keymap, Platform::Mac, Chord::new(Mods::CTRL, K::K)).as_deref(), Some("file.save"));
         assert_eq!(runs_on(&keymap, Platform::Mac, Chord::new(Mods::CMD, K::K)).as_deref(), Some("file.open"));
+    }
+
+    #[test]
+    fn shortcut_reference_formats_undo_and_save_for_each_platform() {
+        let stored = Keymap::new();
+        let windows = resolved(&stored, Platform::Windows);
+        let mac = resolved(&stored, Platform::Mac);
+
+        assert_eq!(resolved_shortcuts(&windows, "edit.undo", Platform::Windows), "Ctrl+Z");
+        assert_eq!(resolved_shortcuts(&windows, "file.save", Platform::Windows), "Ctrl+S");
+        assert_eq!(resolved_shortcuts(&mac, "edit.undo", Platform::Mac), "⌘Z");
+        assert_eq!(resolved_shortcuts(&mac, "file.save", Platform::Mac), "⌘S");
+
+        let physical_control = Keymap::from([("file.save".into(), "Control+S".into())]);
+        let mac_physical_control = resolved(&physical_control, Platform::Mac);
+        assert_eq!(resolved_shortcuts(&mac_physical_control, "file.save", Platform::Mac), "⌃S");
     }
 
     #[test]

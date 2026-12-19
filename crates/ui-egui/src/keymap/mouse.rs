@@ -129,6 +129,17 @@ impl Mouse {
         if clicks.is_empty() { tr("Unassigned").into() } else { clicks.join(", ") }
     }
 
+    /// Every configurable mouse gesture and its currently resolved clicks, for the read-only shortcut reference.
+    pub(super) fn reference_rows(map: &craft::keymap::Keymap) -> Vec<(String, String)> {
+        Self::ALL
+            .into_iter()
+            .map(|action| {
+                let (_, label, ..) = action.spec(map.platform());
+                (tr(label).to_owned(), action.describe(map))
+            })
+            .collect()
+    }
+
     /// The clicks each gesture has in `map`, for the platform of the map.
     pub(super) fn resolve(map: &craft::keymap::Keymap) -> [Vec<Click>; Self::ALL.len()] {
         let platform = map.platform();

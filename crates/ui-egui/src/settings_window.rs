@@ -563,17 +563,11 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     // The browser does no file work on threads of its own
     #[cfg(not(target_arch = "wasm32"))]
     let machine = {
-        let cores = i64::from(shown.cores.max(1));
-        let threads = i64::from(work_threads_shown(prefs.work_threads, shown.cores));
         vec![
-            RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::int(threads, 1..=cores).unit_text(&shown.cores_note))
+            RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::Custom)
                 .tooltip(tr("Threads that paint, bake and export. Applies on restart.")),
-            RowSpec::new(
-                key::RESERVED_CORES,
-                tr("Cores kept for the UI"),
-                RowKind::int(i64::from(prefs.reserved_cores), 0..=cores).unit_text(&shown.cores_note),
-            )
-            .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
+            RowSpec::new(key::RESERVED_CORES, tr("Cores kept for the UI"), RowKind::Custom)
+                .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
             RowSpec::new(key::SAVE_RAM, tr("Max RAM for file work"), RowKind::int(i64::from(prefs.save_ram_percent), 0..=100).counting(UnitKind::Percent))
                 .help(&shown.save_ram_estimate)
                 .tooltip(&shown.save_ram_help),
@@ -663,6 +657,52 @@ fn set_general(prefs: &mut Prefs, shown: &GeneralShown, key: &str, value: PrefVa
 /// Draws the General page's custom row `key`; returns whether it changed the working copy.
 fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
+        #[cfg(not(target_arch = "wasm32"))]
+        key::WORK_THREADS => {
+            use craft::ui::display::Shade;
+            use craft::ui::display::Text;
+            use craft::ui::value_drag::Slider;
+
+            let cores = host.shown.cores.max(1);
+            let mut threads = f64::from(work_threads_shown(host.draft.prefs.work_threads, cores));
+            let changed = Row::new()
+                .show(ui, |ui, _| {
+                    let response = Slider::new(Bind::bound(&mut threads), 1.0..=f64::from(cores)).step(1.0).label(tr("Max CPU threads for work")).show(ui);
+                    let selected = threads.round() as u32;
+                    Text::new(selected.to_string()).show(ui);
+                    Text::new(host.shown.cores_note.clone()).shade(Shade::Muted).show(ui);
+                    response.events.landed().is_some()
+                })
+                .inner
+                .unwrap_or(false);
+            if changed {
+                host.draft.prefs.work_threads = work_threads_stored(threads.round() as u32, cores);
+            }
+            changed
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        key::RESERVED_CORES => {
+            use craft::ui::display::Shade;
+            use craft::ui::display::Text;
+            use craft::ui::value_drag::Slider;
+
+            let cores = host.shown.cores.max(1);
+            let mut reserved = f64::from(host.draft.prefs.reserved_cores.min(cores));
+            let changed = Row::new()
+                .show(ui, |ui, _| {
+                    let response = Slider::new(Bind::bound(&mut reserved), 0.0..=f64::from(cores)).step(1.0).label(tr("Cores kept for the UI")).show(ui);
+                    let selected = reserved.round() as u32;
+                    Text::new(selected.to_string()).show(ui);
+                    Text::new(host.shown.cores_note.clone()).shade(Shade::Muted).show(ui);
+                    response.events.landed().is_some()
+                })
+                .inner
+                .unwrap_or(false);
+            if changed {
+                host.draft.prefs.reserved_cores = reserved.round() as u32;
+            }
+            changed
+        }
         key::BACKGROUND => background_row(host, ui),
         key::GPU_BUDGET => {
             use craft::ui::choice::Checkbox;

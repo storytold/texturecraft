@@ -213,7 +213,7 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
     );
 
     h.get_by_role_and_label(Role::SpinButton, "Autosave every").set_value_accesskit(25.0);
-    h.get_by_role_and_label(Role::SpinButton, "Max CPU threads for work").set_value_accesskit(1.0);
+    h.get_by_role_and_label(Role::Slider, "Max CPU threads for work").set_value_accesskit(1.0);
     h.get_by_role_and_label(Role::SpinButton, "Max project size on open").set_value_accesskit(12.0);
     h.run_steps(2);
     // Two check boxes say "Inverse direction" (each in a field group of that name); the first is zoom's
@@ -227,7 +227,7 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
     let prefs = h.state().ui.prefs.clone();
     assert!(!h.state().ui.windows.settings, "OK closes the window");
 
-    // The slider's end stores 0, which is the only step on a one-core machine
+    // The slider's end stores 0, which means every available thread.
     let (cores, _) = texturecraft_engine::formats::available_save_resources();
     let expected_work_threads = if cores <= 1 { 0 } else { 1 };
     assert_eq!((prefs.autosave_minutes, prefs.work_threads, prefs.project_open_limit_gib), (25, expected_work_threads, 12));
@@ -241,12 +241,53 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
 }
 
 #[test]
+fn resource_cpu_preferences_are_sliders_with_separate_core_notes() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let cores = texturecraft_engine::formats::available_save_resources().0.max(1);
+    let selected_threads = cores.min(3) as u32;
+    let selected_reserved = cores.min(2) as u32;
+    h.state_mut().ui.prefs.work_threads = selected_threads;
+    h.state_mut().ui.prefs.reserved_cores = selected_reserved;
+    open_settings(&mut h);
+    let cores = cores as f64;
+    let total_note = format!("{cores:.0} cores in total");
+    for (label, value) in [("Max CPU threads for work", selected_threads), ("Cores kept for the UI", selected_reserved)] {
+        h.get_by_role_and_label(Role::Slider, label).scroll_to_me();
+        h.run_steps(3);
+        let slider = h.get_by_role_and_label(Role::Slider, label);
+        assert_eq!(slider.accesskit_node().numeric_value(), Some(f64::from(value)));
+        let row = slider.rect();
+        let value = h
+            .query_all_by_label(&value.to_string())
+            .map(|node| node.rect())
+            .find(|rect| row.y_range().intersects(rect.y_range()) && rect.left() >= row.right())
+            .expect("the bare CPU value is beside its own slider");
+        assert!(
+            h.query_all_by_label(&total_note).any(|node| {
+                let note = node.rect();
+                row.y_range().intersects(note.y_range()) && note.left() >= value.right()
+            }),
+            "{label} has a separate machine-total note after its value"
+        );
+    }
+
+    h.get_by_role_and_label(Role::Slider, "Cores kept for the UI").set_value_accesskit(2.0_f64.min(cores));
+    h.run_steps(2);
+    assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.reserved_cores, 2_u32.min(cores as u32));
+}
+
+#[test]
 fn a_shortcut_edited_on_the_shortcuts_page_applies_on_ok() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     open_settings(&mut h);
     click(&mut h, "Shortcuts");
     let settings_ok = h.get_by_role_and_label(Role::Button, "OK").rect();
     click(&mut h, "Edit Shortcuts...");
+
+    // Narrow the virtualized command table to the row whose shortcut is being edited.
+    h.get_by_label("Search:").click();
+    h.get_by_label("Search:").type_text("Save project");
+    h.run_steps(3);
 
     // The dialog's chip for Save project's shortcut starts recording a replacement; F7 is free
     let save = texturecraft_ui_egui::keymap::bindings().iter().find(|b| b.id == "file.save").unwrap();

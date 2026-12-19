@@ -1,13 +1,15 @@
-//! Settings ▸ Shortcuts: a short explanation and Edit Shortcuts…, which opens the framework's
-//! shortcuts dialog nested over the Settings window. The dialog edits the draft's shortcuts, and the
-//! draft holds the dialog's state, so closing the Settings window ends a recording with it.
+//! Settings ▸ Shortcuts: the complete read-only reference stays on the page, and Edit Shortcuts…
+//! opens the framework's editor over the Settings window. The draft holds that dialog's state, so
+//! closing the Settings window ends a recording with it.
 
 // PLAN: `mod shortcuts_page;` in settings_window.rs and the `PreferencesModel` calls (`custom_page` → `show`, `nested`, `nested_open`) are chrome-w10's, as is the draft's `shortcuts: Option<DialogState>` field; `craft-menu` joins ui-egui's Cargo.toml dependencies with them.
 
+#[cfg(test)]
+use craft::keymap::Platform;
 use craft::keymap::{CommandDef, Trigger};
-use craft::menu::shortcuts::{ClickCells, ConflictMode, DialogState, FixedRow, Options, Outcome, ShortcutsDialog};
+use craft::menu::shortcuts::{Area, ClickCells, ConflictMode, DialogState, FixedRow, Options, Outcome, ShortcutsDialog};
 use craft::ui::buttons::Button;
-use craft::ui::contract::Show as _;
+use craft::ui::contract::{Props as _, Show as _};
 
 use egui::Ui;
 
@@ -21,7 +23,74 @@ pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft) -> bool {
     if opened {
         open_on(draft);
     }
+    ui.add_space(8.0);
+    show_list(ui, &draft.keymap);
     opened
+}
+
+/// The reference list stays on the Settings page; editing remains in the framework dialog.
+fn show_list(ui: &mut Ui, stored: &keymap::Keymap) {
+    use craft::ui::display::{Shade, Text};
+    use craft::ui::primitives::Span;
+    use craft::ui::style::TypeRole;
+
+    let platform = craft::keymap::egui::platform(ui.ctx());
+    let resolved = keymap::resolved(stored, platform);
+    let unassigned = tr("Unassigned");
+    let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for binding in keymap::bindings() {
+        let group = tr(binding.group).to_owned();
+        let shortcut = keymap::resolved_shortcuts(&resolved, binding.id, platform);
+        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
+            entries.push((tr(binding.label).to_owned(), shortcut));
+        } else {
+            groups.push((group, vec![(tr(binding.label).to_owned(), shortcut)]));
+        }
+    }
+    for (gesture, action) in keymap::fixed_gestures(stored, platform) {
+        let group = tr("Viewport and brush (fixed)").to_owned();
+        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
+            entries.push((action, gesture));
+        } else {
+            groups.push((group, vec![(action, gesture)]));
+        }
+    }
+    for (label, shortcut) in keymap::mouse_reference(stored, platform) {
+        let group = tr("Mouse").to_owned();
+        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
+            entries.push((label, shortcut));
+        } else {
+            groups.push((group, vec![(label, shortcut)]));
+        }
+    }
+    for binding in keymap::REFERENCE_ACTIONS.iter().chain(keymap::NOT_AVAILABLE_ACTIONS.iter().map(|(_, binding)| binding)) {
+        let group = tr(binding.group).to_owned();
+        let shortcut = binding.default.map(|key| keymap::display_for(key, platform).into_owned()).unwrap_or_else(|| tr("Unassigned").to_owned());
+        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
+            entries.push((tr(binding.label).to_owned(), shortcut));
+        } else {
+            groups.push((group, vec![(tr(binding.label).to_owned(), shortcut)]));
+        }
+    }
+
+    egui::ScrollArea::vertical().id_salt("settings_shortcuts_list").show(ui, |ui| {
+        let action_width = ui.available_width() * 0.6;
+        egui::Grid::new("settings_shortcut_columns").num_columns(2).max_col_width(action_width).spacing([12.0, 4.0]).show(ui, |ui| {
+            for (group, entries) in groups {
+                Text::new(group).role(TypeRole::Heading).show(ui);
+                ui.end_row();
+                for (label, shortcut) in entries {
+                    Text::new(label).show(ui);
+                    if shortcut == unassigned {
+                        Text::styled(vec![Span::new("—")]).label(unassigned).shade(Shade::Muted).show(ui).on_hover_text(unassigned);
+                    } else {
+                        Text::new(shortcut).show(ui);
+                    }
+                    ui.end_row();
+                }
+            }
+        });
+    });
 }
 
 /// Shows the shortcuts dialog while it is open, and writes what it changed into the draft's shortcuts.
@@ -67,8 +136,12 @@ pub(crate) fn open_on(draft: &mut SettingsDraft) {
 fn options(keymap: &keymap::Keymap, platform: craft::keymap::Platform) -> Options {
     Options::default().with(|o| {
         o.title = Some(tr("Keyboard Shortcuts").to_owned());
+        o.size = Some(egui::vec2(1120.0, 760.0));
+        o.own_areas = true;
+        o.areas = vec![Area::new("all", "All Commands", |_| true)];
         o.conflicts = ConflictMode::Steal;
         o.clicks = ClickCells::Column;
+        o.cap_names = craft::menu::shortcuts::CapNames::Wrapped;
         o.fixed = fixed_rows(keymap, platform);
         o.accept = Some(Box::new(|_: &CommandDef, binding: &craft::keymap::Binding| match binding.trigger.chord().and_then(keymap::reserved_by) {
             Some(row) => Err(trf("Reserved for {action}", &[("action", &tr(row.label))])),
@@ -94,4 +167,26 @@ fn fixed_rows(keymap: &keymap::Keymap, platform: craft::keymap::Platform) -> Vec
     let unavailable = unavailable.map(|row| keyed(row.group, row.label, row.default.unwrap_or("")));
 
     gestures.chain(unavailable).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reference_shows_every_effective_binding_and_marks_empty_rows_unassigned() {
+        let mut stored = keymap::Keymap::new();
+        stored.insert("file.save".to_owned(), "F7\nF8".to_owned());
+        let resolved = keymap::resolved(&stored, Platform::Windows);
+        assert_eq!(keymap::resolved_shortcuts(&resolved, "file.save", Platform::Windows), "F7, F8");
+
+        stored.insert("file.save".to_owned(), "F7\nF8\nShift+MMB".to_owned());
+        let resolved = keymap::resolved(&stored, Platform::Windows);
+        let click = resolved.bindings(&craft::keymap::CommandRef::new("file.save")).into_iter().find_map(|binding| binding.trigger.as_click()).unwrap();
+        assert_eq!(keymap::resolved_shortcuts(&resolved, "file.save", Platform::Windows), format!("F7, F8, {}", click.display(Platform::Windows)));
+
+        stored.insert("file.save".to_owned(), String::new());
+        let resolved = keymap::resolved(&stored, Platform::Windows);
+        assert_eq!(keymap::resolved_shortcuts(&resolved, "file.save", Platform::Windows), tr("Unassigned"));
+    }
 }

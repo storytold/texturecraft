@@ -40,8 +40,12 @@ fn resource_settings_follow_hardware_persist_and_apply_before_control_requests()
     let edited = |harness: &Harness<'_, TextureCraftApp>| harness.state().ui.windows.settings_draft.as_ref().unwrap().prefs.clone();
     assert_eq!(edited(&harness).reserved_cores, available_cores, "preferences from a larger machine are clamped");
 
-    // The Settings window's whole-number rows are number fields
-    harness.get_by_role_and_label(egui::Role::SpinButton, "Cores kept for the UI").set_value_accesskit(f64::from(u32::MAX));
+    // Exercise the named slider before checking its upper bound.
+    harness.get_by_role_and_label(egui::Role::Slider, "Cores kept for the UI").set_value_accesskit(0.0);
+    harness.run_steps(3);
+    assert_eq!(edited(&harness).reserved_cores, 0, "the slider applies the edit to the settings draft");
+
+    harness.get_by_role_and_label(egui::Role::Slider, "Cores kept for the UI").set_value_accesskit(f64::from(u32::MAX));
     harness.run_steps(3);
     assert_eq!(edited(&harness).reserved_cores, available_cores, "editing cannot exceed this machine's CPU count");
     assert!(harness.query_by_label("≈ 8.00 GiB").is_some(), "50% of 16 GiB is shown beside the percentage");
