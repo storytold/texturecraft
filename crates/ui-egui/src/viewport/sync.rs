@@ -46,7 +46,7 @@ const MAX_NAMED_SETS: usize = 5;
 const MAX_NAME_CHARS: usize = 32;
 
 /// What the views' aux texture shows: the quick mask being edited, a mesh map, the image a pending ID pick reads
-/// instead of the ID mesh map, or a mask
+/// instead of the ID mesh map, a mask, an image, or an unshaded channel
 fn aux_view(app: &TextureCraftApp) -> Option<AuxView> {
     match (app.session.view, app.picking_id_color) {
         _ if super::furniture::quick_mask_shown(app) => Some(AuxView::QuickMask),
@@ -54,6 +54,7 @@ fn aux_view(app: &TextureCraftApp) -> Option<AuxView> {
         (ViewMode::MeshMap(map), _) => Some(AuxView::MeshMap(map)),
         (ViewMode::Mask(id), _) => Some(AuxView::Mask(id)),
         (ViewMode::Image, _) => Some(AuxView::Image),
+        (ViewMode::Channel(channel), _) if !channel.is_shaded() => Some(AuxView::Channel(channel)),
         _ if app.ui.mode == crate::state::Mode::Baking && app.ui.bake_visualization.bent_normal_shown() => Some(AuxView::MeshMap(BakedMap::BentNormal)),
         _ => None,
     }
@@ -87,8 +88,8 @@ pub(super) fn shade_for_view(app: &TextureCraftApp, texture_set_index: Option<us
     let (view_mode, channel) = match app.session.view {
         _ if super::furniture::quick_mask_shown(app) => (VIEW_MODE_AUX_TEXTURE, 0),
         ViewMode::Material => (VIEW_MODE_MATERIAL, 0),
-        ViewMode::Channel(selected_channel) => (VIEW_MODE_CHANNEL, selected_channel.index() as u32),
-        ViewMode::MeshMap(_) | ViewMode::Mask(_) | ViewMode::Image => (VIEW_MODE_AUX_TEXTURE, 0),
+        ViewMode::Channel(selected_channel) if selected_channel.is_shaded() => (VIEW_MODE_CHANNEL, selected_channel.index() as u32),
+        ViewMode::Channel(_) | ViewMode::MeshMap(_) | ViewMode::Mask(_) | ViewMode::Image => (VIEW_MODE_AUX_TEXTURE, 0),
         ViewMode::UvChecker => (VIEW_MODE_UV_CHECKER, 0),
         ViewMode::NormalHeightMesh => (VIEW_MODE_NORMAL_HEIGHT_MESH, 0),
     };
