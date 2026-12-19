@@ -202,6 +202,10 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context) {
             closed = true;
             return;
         }
+        let measure_active = craft::ui::runtime::measure::active(ui.ctx());
+        if !measure_active {
+            crate::move_on_model::begin_viewport_pass(app, window);
+        }
         app.active_viewport = window;
         let viewport = ui.input(|input| {
             let state = input.viewport();
@@ -229,6 +233,9 @@ fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context) {
         if app.session.stroke_active() || accumulating || !ui.input(|input| input.events.is_empty()) {
             ui.ctx().request_repaint();
             ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+        if !measure_active && !ui.ctx().will_discard() {
+            crate::move_on_model::end_viewport_pass(app, window);
         }
     });
 

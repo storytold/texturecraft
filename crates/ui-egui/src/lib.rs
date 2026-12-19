@@ -1932,6 +1932,10 @@ impl eframe::App for TextureCraftApp {
         }
 
         let ctx = ui.ctx().clone();
+        let viewport = ctx.viewport_id();
+        if !craft::ui::runtime::measure::active(&ctx) {
+            move_on_model::begin_viewport_pass(self, viewport);
+        }
         self.histograms.shown = false;
         let ui_start_ms = now_ms();
 
@@ -2018,6 +2022,10 @@ impl eframe::App for TextureCraftApp {
             self.histograms.hide();
         }
         self.profiler.end_frame(end_ms, ui_frame_ms);
+
+        if !craft::ui::runtime::measure::active(&ctx) && !ctx.will_discard() {
+            move_on_model::end_viewport_pass(self, viewport);
+        }
 
         // Once widgets have consumed this input, a busy replay queue can yield to project requests
         if self.paint_release.replay_has_more_input() && !ctx.will_discard() {
