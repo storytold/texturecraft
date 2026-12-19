@@ -251,6 +251,12 @@ are built, signed and published. Every bundled asset is listed with its licence 
 
 **Want a specific build or format?** On GitHub, the [latest release](https://github.com/storytold/texturecraft/releases/latest) has every build listed below, and [all releases](https://github.com/storytold/texturecraft/releases) has earlier versions and their notes. `<ver>` in the file names is the version number, and `SHA256SUMS.txt` lists a checksum for every file.
 
+**With [Homebrew](https://brew.sh)** on macOS or Linux, which keeps it current with `brew upgrade`:
+
+```sh
+brew install --cask texturecraft
+```
+
 ### Windows
 
 | Build | Installer | Portable |
