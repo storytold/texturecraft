@@ -103,17 +103,22 @@ fn tile_details_edit_and_cancel_on_the_selected_tile() {
 
 #[test]
 fn tile_details_mark_and_clear_an_override_matching_the_set_size() {
+    const REMOVE: &str = "Remove resolution override";
     let mut h = tiled_app();
+    h.set_size(egui::vec2(1600.0, 1500.0));
     h.state_mut().session.doc.project.texture_sets[0].tile_resolutions.insert(1002, 128);
     h.run_steps(3);
     let before = h.state().session.history_labels().len();
     h.get_by_label("UV tile 1002 resolution").click();
     h.run_steps(3);
-    let option = h.get_by_label("Remove resolution override").rect();
+    // The select reveals the current size on opening. Bring the reset row into view before measuring its right edge.
+    h.get_by_role_and_label(Role::ListBoxOption, REMOVE).scroll_to_me();
+    h.run_steps(SETTLE_FRAMES);
+    let option = h.get_by_role_and_label(Role::ListBoxOption, REMOVE).rect();
     assert!(option.width() > 128.0, "the entire label needs a click target: {option:?}");
     crate::filter_support::click_at(&mut h, egui::pos2(option.right() - 6.0, option.center().y));
     h.run_steps(3);
-    assert!(h.state().session.doc.project.texture_sets[0].tile_resolutions.is_empty());
+    assert!(h.state().session.doc.project.texture_sets[0].tile_resolutions.is_empty(), "right-edge click on {option:?} should clear the override");
     assert_eq!(h.state().session.history_labels().len(), before + 1);
     h.state_mut().session.undo().unwrap();
     assert_eq!(h.state().session.doc.project.texture_sets[0].tile_resolutions[&1002], 128);
