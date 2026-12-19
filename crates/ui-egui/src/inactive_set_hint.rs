@@ -32,6 +32,5 @@ pub fn hint_on_stroke_start(app: &mut TextureCraftApp, screen: Vec2) -> bool {
         None => trf("Texture set '{name}' is not active for painting. Select it in the Texture Sets list.", &[("name", &name)]),
     };
     app.toast(message, false);
-    app.announce_latest_toast();
     true
 }

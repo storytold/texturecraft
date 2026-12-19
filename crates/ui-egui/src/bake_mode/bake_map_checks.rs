@@ -44,14 +44,14 @@ impl BakeMapChecks {
     }
 
     /// Encode even a checked value equal to the active set's, since another selected set may differ
-    pub(super) fn patch(self) -> Option<Value> {
+    pub(super) fn patch(&self) -> Option<Value> {
         if self.updates.is_empty() {
             return None;
         }
 
         let mut before = BakeSettings::default();
         let mut after = before.clone();
-        for (map, enabled) in self.updates {
+        for (&map, &enabled) in &self.updates {
             before.maps.set_enabled(map, !enabled);
             after.maps.set_enabled(map, enabled);
         }

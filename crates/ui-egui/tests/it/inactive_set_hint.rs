@@ -6,14 +6,19 @@ use texturecraft_engine::Tool;
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_ui_egui::TextureCraftApp;
 
+use super::notices;
+
 /// Distance between the view points searched for a set
 const SEARCH_STEP: f32 = 8.0;
 
-/// The sample project (the ball is set 0, the base set 1) with the Ball active and the paint tool, at 1600 x 960
+/// The sample project (the ball is set 0, the base set 1) with the Ball active and the paint tool, at 1600 x 960.
+/// Frames are a display's 1/60 s apart, so two drags take well under a notice's life, as a user's would; the
+/// harness's default quarter second per frame would let the first notice expire mid-drag.
 fn sample_app() -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 960.0))
+        .with_step_dt(crate::FRAME_SECONDS)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.prefs.language = "en".into();
@@ -59,15 +64,18 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, from: Pos2, by: egui::Vec2) 
 /// The text of the toast that says the sample project's second set is not active
 fn hint_text(harness: &Harness<'_, TextureCraftApp>) -> String {
     let name = &harness.state().session.doc.project.texture_sets[1].name;
-    let (shortcut, _) =
-        texturecraft_ui_egui::keymap::fixed_gestures().into_iter().find(|(_, action)| action == "Select the texture set under the cursor").unwrap();
-    format!("Texture set '{name}' is not active for painting. Use {shortcut} over the model or select it in the Texture Sets list.")
+    let prefix = format!("Texture set '{name}' is not active for painting. Use ");
+    notices(harness)
+        .into_iter()
+        .map(|(text, _)| text)
+        .find(|text| text.starts_with(&prefix) && text.ends_with("over the model or select it in the Texture Sets list."))
+        .unwrap_or_default()
 }
 
 /// How many toasts say that the sample project's second set is not active
 fn hint_count(harness: &Harness<'_, TextureCraftApp>) -> usize {
     let hint = hint_text(harness);
-    harness.state().toasts.iter().filter(|toast| toast.text == hint).count()
+    notices(harness).iter().filter(|(text, _)| *text == hint).count()
 }
 
 #[test]
@@ -82,14 +90,9 @@ fn a_stroke_starting_on_another_set_shows_the_hint_once_and_paints_nothing() {
     assert_eq!(harness.state().session.history_labels().len(), history, "nothing was painted");
     assert_eq!(harness.state().session.ts(), 0, "the stroke does not switch the active set");
 
-    // A second stroke on that set says it again (the first toast may have expired by then)
-    let hint = hint_text(&harness);
-    let first_until = harness.state().toasts.iter().filter(|toast| toast.text == hint).map(|toast| toast.until).fold(f64::MIN, f64::max);
+    // A second stroke on that set says it again, even while the first notice is still up
     drag(&mut harness, base + vec2(0.0, 12.0), vec2(24.0, 0.0));
-    assert!(
-        harness.state().toasts.iter().any(|toast| toast.text == hint && toast.until > first_until),
-        "the second stroke shows a new inactive-set hint, not just any toast"
-    );
+    assert_eq!(hint_count(&harness), 2, "the second stroke shows a new inactive-set hint");
 }
 
 #[test]
@@ -100,7 +103,7 @@ fn a_stroke_on_the_active_set_shows_no_hint_and_paints() {
     let ball = point_over(&harness, 0);
     drag(&mut harness, ball, vec2(24.0, 0.0));
 
-    assert!(harness.state().toasts.iter().all(|toast| !toast.text.contains("is not active for painting")));
+    assert!(notices(&harness).iter().all(|(text, _)| !text.contains("is not active for painting")));
     assert_eq!(harness.state().session.history_labels().len(), history + 1, "the stroke painted");
 }
 
@@ -126,7 +129,7 @@ fn the_inactive_set_hint_tracks_the_configured_gesture_and_an_unbound_action() {
         h.run_steps(2);
         drag(&mut h, base, vec2(16.0, 0.0));
         let expected = format!("Texture set '{name}' is not active for painting. {instruction} it in the Texture Sets list.");
-        assert_eq!(h.state().toasts.last().unwrap().text, expected);
+        assert_eq!(notices(&h).last().unwrap().0, expected);
     }
 }
 
@@ -139,7 +142,6 @@ fn label_in(h: &Harness<'_, TextureCraftApp>, rect: egui::Rect, label: &str) -> 
 fn inherited_mask_labels_name_the_source_but_geometry_stays_on_the_instance() {
     use serde_json::json;
     use texturecraft_engine::execute;
-    use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
 
     let mut h = sample_app();
     h.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Split;
@@ -155,8 +157,8 @@ fn inherited_mask_labels_name_the_source_but_geometry_stays_on_the_instance() {
         for (tool, label) in [(Tool::Paint, "Mask: Source"), (Tool::GeometryMask, "Geometry mask: Copy")] {
             h.state_mut().session.tool.tool = tool;
             h.run_steps(3);
-            for view in [view_2d_id(), view_3d_id()] {
-                assert!(label_in(&h, h.ctx.read_response(view).unwrap().rect, label).is_some(), "{target}: {label}");
+            for rect in [super::uv_view_on_screen(&h).rect, h.state().viewport_rect] {
+                assert!(label_in(&h, rect, label).is_some(), "{target}: {label}");
             }
         }
     }
@@ -166,7 +168,6 @@ fn inherited_mask_labels_name_the_source_but_geometry_stays_on_the_instance() {
 fn quick_mask_redirects_the_brush_but_geometry_stays_on_the_layer_in_both_views() {
     use serde_json::json;
     use texturecraft_engine::execute;
-    use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
 
     let mut h = sample_app();
     h.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Split;
@@ -181,8 +182,7 @@ fn quick_mask_redirects_the_brush_but_geometry_stays_on_the_layer_in_both_views(
         h.run_steps(3);
 
         assert!(h.state().session.quick_mask.editing);
-        for view in [view_2d_id(), view_3d_id()] {
-            let rect = h.ctx.read_response(view).unwrap().rect;
+        for rect in [super::uv_view_on_screen(&h).rect, h.state().viewport_rect] {
             assert_eq!(label_in(&h, rect, "Geometry mask: Trim").is_some(), geometry);
             assert!(label_in(&h, rect, "Mask: Trim").is_none());
         }
@@ -192,7 +192,6 @@ fn quick_mask_redirects_the_brush_but_geometry_stays_on_the_layer_in_both_views(
 #[test]
 fn both_views_identify_the_mask_target_without_covering_the_axes() {
     use texturecraft_engine::{StackTarget, execute};
-    use texturecraft_ui_egui::viewport::{view_2d_id, view_3d_id};
     let mut h = sample_app();
     h.state_mut().ui.layout = texturecraft_ui_egui::state::ViewLayout::Split;
     h.state_mut().ui.prefs.show_world_axes = true;
@@ -203,8 +202,8 @@ fn both_views_identify_the_mask_target_without_covering_the_axes() {
     session.target = StackTarget::Mask;
     h.run_steps(3);
 
-    let scene = h.ctx.read_response(view_3d_id()).unwrap().rect;
-    let uv = h.ctx.read_response(view_2d_id()).unwrap().rect;
+    let scene = h.state().viewport_rect;
+    let uv = super::uv_view_on_screen(&h).rect;
     for (tool, target) in [(Tool::Paint, "Mask"), (Tool::GeometryMask, "Geometry mask")] {
         h.state_mut().session.tool.tool = tool;
         h.run_steps(1);
