@@ -1,6 +1,7 @@
 //! Keep the guide eyedropper scoped to its originating Properties view.
 
 use crate::TextureCraftApp;
+use crate::docking::{Panel, kept_by_toolbars};
 use craft::color_ui::ui::ScreenPick;
 
 /// A pending pick belongs to the bar that started it, even when both Properties views show the same fill
@@ -19,8 +20,8 @@ impl GuidePick {
             app.properties_popup.open
         } else {
             !craft::ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden
-                && app.ui.toolbar_docks
-                && app.ui.dock.is_visible(crate::docking::Panel::Properties)
+                && app.ui.dock.is_visible(Panel::Properties)
+                && kept_by_toolbars(app.ui.dock.workspace().layout(), &Panel::Properties, app.ui.toolbar_docks, app.ui.toolbar_tools)
         };
 
         visible && app.session.selected_layer() == Some(self.layer) && app.session.target == self.target && crate::symmetry::guide_symmetry(app).is_some()

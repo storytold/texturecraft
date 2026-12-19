@@ -588,16 +588,16 @@ impl LiveDock {
 /// is off, those docked at the start edge while `tools` is off. A panel's edge is where it sits now, so a rail panel
 /// the user floated or docked between the edges stays.
 fn kept_panels(layout: &Layout<Panel>, docks: bool, tools: bool) -> BTreeSet<PanelKey> {
-    layout
-        .panels()
-        .into_iter()
-        .filter(|panel| match dock_edge(layout, panel) {
-            Some(DockEdge::End) => docks,
-            Some(DockEdge::Start) => tools,
-            _ => true,
-        })
-        .map(PanelKey::of)
-        .collect()
+    layout.panels().into_iter().filter(|panel| kept_by_toolbars(layout, panel, docks, tools)).map(PanelKey::of).collect()
+}
+
+/// Whether the toolbar switches leave a panel shown at its current placement.
+pub(crate) fn kept_by_toolbars(layout: &Layout<Panel>, panel: &Panel, docks: bool, tools: bool) -> bool {
+    match dock_edge(layout, panel) {
+        Some(DockEdge::End) => docks,
+        Some(DockEdge::Start) => tools,
+        _ => true,
+    }
 }
 
 /// What the dock reads of the panels: their tab names, in [`Panel::ALL`] order.

@@ -106,6 +106,16 @@ fn arm_guide_pick(h: &mut Harness<'_, TextureCraftApp>) {
 }
 
 #[test]
+fn guide_pick_stays_armed_when_properties_is_outside_the_hidden_dock() {
+    let (mut h, _) = app_with_radial();
+    h.state_mut().ui.toolbar_docks = false;
+    h.run_steps(SETTLE_FRAMES);
+
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+}
+
+#[test]
 fn fill_guide_hiding_the_color_bar_cancels_its_pick() {
     let (mut h, _) = app_with_radial();
     click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");

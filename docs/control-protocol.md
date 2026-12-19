@@ -405,9 +405,12 @@ The empty-project menus keep Recent Projects openable with Clear disabled when t
 `ui.recent.clear` clears that list. More Save Options is disabled until a project is open.
 The selected fill's symmetry guide is a view preference. Set it with
 `ui.set {"show_fill_symmetry":true,"fill_symmetry_color":[1.0,0.4,0.0]}` (linear RGB).
-It starts hidden and is independent of brush symmetry. For a selected fill, use
+It starts hidden and is independent of brush symmetry. For a selected fill layer, use
 `layer.fill.projection {"axisPosition":[0,0,0]}` to center its axis, or
 `layer.fill.projection {"symmetryCount":6,"angleSpan":360}` to reset radial copies.
+For a fill effect, pass its effect ID even when it is selected. For effect 42, use
+`layer.fill.projection {"effect":42,"axisPosition":[0,0,0]}` to center its axis, or
+`layer.fill.projection {"effect":42,"symmetryCount":6,"angleSpan":360}` to reset radial copies.
 Each reset changes only those projection settings in one undo step.
 
 Help > Shortcuts list opens Settings on its Shortcuts page. Window > Reset UI restores the
