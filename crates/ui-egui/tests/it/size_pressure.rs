@@ -22,7 +22,7 @@ fn paint_harness() -> Harness<'static, TextureCraftApp> {
 }
 
 fn pen_toggled(harness: &Harness<'_, TextureCraftApp>) -> Option<Toggled> {
-    harness.get_by_role_and_label(Role::CheckBox, "Size pen pressure").accesskit_node().toggled()
+    harness.get_by_role_and_label(Role::Button, "Pen pressure").accesskit_node().toggled()
 }
 
 /// Whether every Minimum Size slider node is greyed
@@ -38,7 +38,7 @@ fn the_pen_button_turns_size_pressure_off_and_greys_minimum_size() {
     assert_eq!(pen_toggled(&harness), Some(Toggled::True), "a new brush follows the pen");
     assert!(!minimum_size_greyed(&harness));
 
-    harness.get_by_role_and_label(Role::CheckBox, "Size pen pressure").click();
+    harness.get_by_role_and_label(Role::Button, "Pen pressure").click();
     harness.run_steps(SETTLE_FRAMES);
 
     assert!(!harness.state().session.tool.brush.size_pressure, "the click reached the brush");
@@ -50,14 +50,14 @@ fn the_pen_button_turns_size_pressure_off_and_greys_minimum_size() {
 fn brush_controls_pen_buttons_and_curve_share_the_brush() {
     let mut harness = paint_harness();
     let label = "Use pen pressure for size";
-    harness.get_by_role_and_label(Role::CheckBox, label).click();
+    harness.get_by_role_and_label(Role::Button, label).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(pen_toggled(&harness), Some(Toggled::False));
-    assert!(harness.get_by_role_and_label(Role::ComboBox, "Linear").accesskit_node().is_disabled());
-    harness.get_by_role_and_label(Role::CheckBox, "Size pen pressure").click();
+    assert!(harness.get_by_role_and_label(Role::ComboBox, "Pressure curve").accesskit_node().is_disabled());
+    harness.get_by_role_and_label(Role::Button, "Pen pressure").click();
     harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(harness.get_by_role_and_label(Role::CheckBox, label).accesskit_node().toggled(), Some(Toggled::True));
-    harness.get_by_role_and_label(Role::ComboBox, "Linear").click();
+    assert_eq!(harness.get_by_role_and_label(Role::Button, label).accesskit_node().toggled(), Some(Toggled::True));
+    harness.get_by_role_and_label(Role::ComboBox, "Pressure curve").click();
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label("Soft start").click();
     harness.run_steps(SETTLE_FRAMES);
@@ -68,7 +68,7 @@ fn brush_controls_pen_buttons_and_curve_share_the_brush() {
 #[test]
 fn brush_controls_distance_stays_visible_when_lazy_mouse_is_off() {
     let mut harness = paint_harness();
-    let label = "Distance (Lazy mouse)";
+    let label = "Distance";
     assert!(harness.get_by_role_and_label(Role::Slider, label).accesskit_node().is_disabled());
     assert_eq!(harness.state().session.tool.brush.lazy, 0.0);
     harness.get_by_label("Lazy mouse").click();
