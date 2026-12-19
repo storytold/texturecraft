@@ -670,6 +670,8 @@ fn compile_mask(
                 operation
             }
 
+            // A scalar mask has neither a colour to replace or desaturate nor a normal to invert.
+            EffectKind::Filter(Filter::NormalInvert | Filter::Grayscale | Filter::ReplaceColor { .. }) => continue,
             // Mask operations have no base color for lighting or PBR validation
             EffectKind::Filter(Filter::BakedLighting { .. } | Filter::EnvironmentLighting { .. } | Filter::PbrValidate(_)) => continue,
             _ => {
@@ -2162,7 +2164,9 @@ mod procedural_tests {
         }
         let gradients = [Filter::even_gradient(Vec::new()), blurred, Filter::even_gradient(vec![[0.41; 3]])]
             .map(|gradient| (EffectKind::Filter(gradient), BlendMode::Multiply, BlendMode::Multiply));
-        for (filter, content_mode, mask_mode) in cases.chain(invert).chain(gradients) {
+        let typed = [Filter::NormalInvert, Filter::Grayscale, Filter::ReplaceColor { from: [0.2; 3], to: [0.3; 3], tolerance: 0.0, softness: 0.0 }]
+            .map(|filter| (EffectKind::Filter(filter), BlendMode::Multiply, BlendMode::Multiply));
+        for (filter, content_mode, mask_mode) in cases.chain(invert).chain(gradients).chain(typed) {
             let mut project = Project::new("Point filters", "builtin:plane");
             project.texture_sets.push(TextureSet::new("Plane", 0, SIZE));
             let owner = project.alloc_id();

@@ -350,8 +350,15 @@ struct EffectPlan<'a> {
 
 impl EffectPlan<'_> {
     fn point(&self, filter: &Filter, kind: ChannelKind, value: [f32; 3]) -> Option<[f32; 3]> {
-        // The scalar sampler falls back to its input, which must not be blended with itself
-        if matches!(filter, Filter::GradientMap { colors, .. } if colors.is_empty()) {
+        // A typed fallback passes through without blending. An applicable filter can still
+        // produce the original value and must blend it, even for Multiply.
+        let applies = match filter {
+            Filter::NormalInvert => kind == ChannelKind::NormalMap,
+            Filter::Grayscale | Filter::ReplaceColor { .. } => kind == ChannelKind::Color,
+            Filter::GradientMap { colors, .. } if colors.is_empty() => false,
+            _ => kind != ChannelKind::NormalMap,
+        };
+        if !applies {
             return None;
         }
 
@@ -4714,9 +4721,10 @@ impl<'a, 'b> Texel<'a, 'b> {
             // Posterize with Apply to Alpha steps the content's coverage too
             EffectKind::Filter(filter @ Filter::Posterize { levels, alpha: true }) => {
                 let stepped = coverage + (posterize(coverage, *levels) - coverage) * opacity;
-                (filter.point(chan_plan.kind, value).map_or(value, filtered), stepped)
+                (effect.point(filter, chan_plan.kind, value).map_or(value, filtered), stepped)
             }
 
+            EffectKind::Filter(Filter::GrayscaleConversion(_)) if chan_plan.kind == ChannelKind::NormalMap => (value, coverage),
             // Grayscale Conversion weighs the coverage as Alpha, or reads its Custom Input
             EffectKind::Filter(Filter::GrayscaleConversion(conversion)) => {
                 let (custom_input, alpha) = match &effect.input {
@@ -7240,6 +7248,45 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn point_filter_blends_only_apply_to_supported_channels() {
+        let replace = Filter::ReplaceColor { from: [1.0; 3], to: [0.9; 3], tolerance: 0.0, softness: 0.0 };
+        for (filter, color) in [(Filter::NormalInvert, 0.25), (Filter::Grayscale, 0.0625), (replace, 0.0625)] {
+            let mut f = fixture();
+            let id = fill_layer(&mut f.project, [0.25; 3], 0.25);
+            let mut effect = Effect::new(f.project.alloc_id(), EffectKind::Filter(filter.clone()));
+            effect.blend = BlendMode::Multiply;
+            f.project.layer_mut(id).unwrap().content_effects.push(effect);
+            let out = run(&f, None);
+            assert!(close(out.value(Channel::BaseColor, 32, 32), [color; 3]), "{filter:?}");
+            assert!((out.value(Channel::Roughness, 32, 32)[0] - 0.25).abs() < 2e-4, "{filter:?}");
+
+            let mut mask = Mask::new(MaskBackground::Black);
+            let fill = EffectKind::Fill { source: Source::Uniform([0.25; 3]), projection: Projection::default(), sampling: Default::default() };
+            mask.effects.push(Effect::new(f.project.alloc_id(), fill));
+            mask.effects.append(&mut f.project.layer_mut(id).unwrap().content_effects);
+            f.project.layer_mut(id).unwrap().mask = Some(mask);
+            // Base Color starts at 0.5. The 0.25 mask blends in the 0.25 fill.
+            assert!(close(run(&f, None).value(Channel::BaseColor, 32, 32), [0.4375; 3]), "mask {filter:?}");
+        }
+
+        for filter in
+            [Filter::Invert, Filter::Posterize { levels: 4.0, alpha: true }, Filter::GrayscaleConversion(texturecraft_core::GrayscaleConversion::LIBRARY)]
+        {
+            let mut f = fixture();
+            let id = f.project.alloc_id();
+            let normal = [0.5, 0.25, 1.0];
+            let mut fill = Fill::default();
+            fill.sources.insert(Channel::Normal, Source::Uniform(normal));
+            let mut layer = Layer::new(id, "Normal", LayerKind::Fill(fill), &[Channel::Normal]);
+            let mut effect = Effect::new(f.project.alloc_id(), EffectKind::Filter(filter.clone()));
+            effect.blend = BlendMode::Multiply;
+            layer.content_effects.push(effect);
+            f.project.insert_layer(0, layer, None, false).unwrap();
+            assert!(close(run(&f, None).value(Channel::Normal, 32, 32), normal), "{filter:?}");
         }
     }
 
