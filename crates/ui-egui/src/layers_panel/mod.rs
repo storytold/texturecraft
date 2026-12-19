@@ -11,9 +11,7 @@ mod tree;
 
 use std::cell::RefCell;
 
-use craft::layers::ui::blend_pair::BlendPairOutput;
 use craft::layers::ui::panel::{EyeAlt, Groups, LayersFooter, LayersPanel, RenameOn, TrailingFit};
-use craft::layers::ui::rows::LayerPropertyEdit;
 use craft::layers::ui::tree::{LayerRowKey, SubRowGroup};
 use craft::ui::contract::{ShowContainer as _, Tracked};
 use craft::ui::layout_components::Stack;
@@ -129,7 +127,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             let view = &app.layers_view;
             let model: &LayersModel = &view.model;
             let pictures = thumbs::LayerPictures::new(app);
-            let edits: RefCell<Vec<(LayerRowKey<LayerKey>, LayerPropertyEdit)>> = RefCell::new(Vec::new());
+            let trailing_outputs: RefCell<Vec<(LayerRowKey<LayerKey>, blend::GeometryBlendOutput)>> = RefCell::new(Vec::new());
             let modes = blend::modes();
             let mut panel = LayersPanel::new(&view.model)
                 .blend_rows(false)
@@ -145,8 +143,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 .thumbnails(&app.layer_thumbs, &pictures)
                 .takes_drop::<ShelfDrag>(move |drag, layer, position| events::accepts_shelf(model, drag, layer, position))
                 .row_menu(move |target| menus::rows(app, target))
-                .trailing(blend::cell(app, &modes), |row, out: BlendPairOutput| {
-                    edits.borrow_mut().extend(out.events.into_iter().map(|edit| (row.clone(), edit)));
+                .trailing(blend::cell(app, &modes), |row, out| {
+                    trailing_outputs.borrow_mut().push((row.clone(), out));
                 });
             if let Some(layer) = view.reveal {
                 panel = panel.reveal(layer, Groups::Open);
@@ -158,11 +156,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 panel = panel.start_rename(row);
             }
             let out = panel.show(ui);
-            Some((out, edits.into_inner()))
+            Some((out, trailing_outputs.into_inner()))
         });
 
     // Only the pass's real run reports, so a measuring run applies nothing
-    let Some((out, edits)) = shown.settle(|_, inner| inner.take()).flatten() else { return };
+    let Some((out, trailing_outputs)) = shown.settle(|_, inner| inner.take()).flatten() else { return };
     let app = app.into_inner();
     if out.requests_taken {
         app.layers_view.reveal = None;
@@ -170,7 +168,13 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.layers_view.rename_target = None;
         app.layers_view.commit_rename = false;
     }
-    // The blend pairs' edits were collected while the rows borrowed the app
+    let mut edits = Vec::new();
+    for (row, output) in trailing_outputs {
+        edits.extend(output.events.into_iter().map(|edit| (row.clone(), edit)));
+        if let (LayerRowKey::Layer(_), Some((layer, set, parts, response, _))) = (&row, output.badge) {
+            blend::show_geometry_popup(app, ui, layer, set, &parts, &response);
+        }
+    }
     blend::apply(app, &ctx, edits);
     events::apply(app, &ctx, out.events, out.menu_anchor);
 }
