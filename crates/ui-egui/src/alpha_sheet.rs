@@ -4,7 +4,6 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::cursor::IconId;
 use craft::ui::buttons::{Button, IconButton};
-use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
 use craft::ui::display::PictureSize;
 use craft::ui::form::{FieldDecimals, SliderField};
@@ -242,8 +241,8 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
         }
     }
 
-    let invert = Checkbox::new(Bind::given(params.invert)).label(tr("Invert").to_owned()).show(ui).events.landed().copied();
-    if let Some(invert) = invert.filter(|invert| *invert != params.invert) {
+    // An on/off switch, as Invert always was
+    if let Some(invert) = crate::filter_rows::toggle_row(ui, tr("Invert"), params.invert) {
         edits.insert("alphaInvert".into(), json!(invert));
     }
 

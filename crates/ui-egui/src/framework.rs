@@ -143,7 +143,8 @@ impl TextureCraftApp {
         let mut root = RootEnv::new().theme(theme).mode(mode).scale(Scale::new(scale)).accents(Some(self.ui.prefs.accent.seeds()));
         // As the shortcuts always did, a held key runs its command again on each repeat
         root.shortcuts_repeat = true;
-
+        // A slider's track fills in the accent up to its thumb, as TextureCraft's sliders always did
+        root.values.set(craft::ui::style::TrackFill::Accent);
         // Show or Hide Panels on another key leaves Tab to focus traversal and the shortcuts
         let tab = craft::keymap::Chord::parse("Tab").ok();
         root.tab_toggles_chrome = tab.is_some() && self.bindings.map().shown_chord(&craft::keymap::CommandRef::new("window.toggle_panels")) == tab;

@@ -45,6 +45,7 @@ mod color_selection_editor;
 mod compare_properties;
 mod compare_settings;
 pub mod control;
+mod control_look;
 mod decal_drop;
 mod display_settings;
 pub mod dock;
