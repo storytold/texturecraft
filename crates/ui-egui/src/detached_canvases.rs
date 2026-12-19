@@ -126,24 +126,22 @@ impl DetachedCanvases {
         if !reported_bounds.valid() {
             return;
         }
-        if self.detached(canvas) {
-            if let Some(mut pending) = self.pending_window_bounds {
-                if pending.canvas == canvas {
-                    if !readback_matches(pending.requested, reported_bounds) && pending.ignored_readbacks < STALE_WINDOW_READBACKS_AFTER_BOUNDS_PATCH {
-                        pending.ignored_readbacks += 1;
-                        self.pending_window_bounds = Some(pending);
-                        return;
-                    }
-                    self.pending_window_bounds = None;
-                } else {
-                    self.pending_window_bounds = None;
-                }
+        let detached = self.detached(canvas);
+        if detached && let Some(mut pending) = self.pending_window_bounds {
+            if pending.canvas == canvas
+                && !readback_matches(pending.requested, reported_bounds)
+                && pending.ignored_readbacks < STALE_WINDOW_READBACKS_AFTER_BOUNDS_PATCH
+            {
+                pending.ignored_readbacks += 1;
+                self.pending_window_bounds = Some(pending);
+                return;
             }
+            self.pending_window_bounds = None;
         }
         let known_position =
-            if self.detached(canvas) { self.window_bounds.and_then(|bounds| bounds.position) } else { self.bounds(canvas).and_then(|bounds| bounds.position) };
+            if detached { self.window_bounds.and_then(|bounds| bounds.position) } else { self.bounds(canvas).and_then(|bounds| bounds.position) };
         let bounds = CanvasBounds { position: reported_bounds.position.or(known_position), ..reported_bounds };
-        if self.detached(canvas) {
+        if detached {
             self.window_bounds = Some(bounds);
         }
         match canvas {
