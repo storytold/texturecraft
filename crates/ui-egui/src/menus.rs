@@ -393,6 +393,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.navButtons" => app.ui.nav_buttons = !app.ui.nav_buttons,
         "ui.resetPanelLayout" => app.ui.reset_panel_layout(),
         "ui.resetUi" => crate::windows::ask_reset_ui(app, ctx),
+        "file.removeUnused" => crate::windows::ask_remove_unused(app, ctx),
         "ui.layout.save" => {
             let mode = app.ui.mode;
             crate::windows::save_layout(app, mode);
