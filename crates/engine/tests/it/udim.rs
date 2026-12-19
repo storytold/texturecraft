@@ -47,6 +47,227 @@ fn paint_red_at(s: &mut Session, p: Vec3) {
 }
 
 #[test]
+fn tile_details_end_the_pending_stroke_before_their_undo_step() {
+    let mut s = session();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    execute(&mut s, "tool.brush", &json!({"size": 10, "hardness": 90})).unwrap();
+    for (field, hit) in [("name", false), ("description", true)] {
+        let before = s.history_labels().len();
+        let start = if hit { screen(&s, Vec3::X) } else { -s.viewport };
+        assert_eq!(s.begin_stroke(start, s.viewport, 1.0).unwrap(), hit);
+        assert!(s.stroke_active());
+
+        execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, (field): "Sleeve"})).unwrap();
+        assert!(!s.stroke_active());
+        s.end_stroke().unwrap();
+
+        assert_eq!(s.history_labels().len(), before + 1 + usize::from(hit));
+        let tile = &execute(&mut s, "textureSet.inspect", &Value::Null).unwrap()["tiles"][0];
+        assert_eq!(tile[field], "Sleeve");
+        s.undo().unwrap();
+        assert!(execute(&mut s, "textureSet.inspect", &Value::Null).unwrap()["tiles"][0].get(field).is_none());
+        if hit {
+            s.update();
+            assert!(red_per_tile(&s)[1] > 0);
+            s.undo().unwrap();
+            s.update();
+            assert_eq!(red_per_tile(&s)[1], 0);
+        }
+    }
+}
+
+fn check_materialx_folder(folder: &str, reserved: &[&str]) {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "custom"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    let dir = tempfile::tempdir().unwrap();
+    preset.maps[0].file = format!("{folder}/$uvTileName");
+    let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": reserved});
+
+    let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+
+    assert!(dir.path().join(folder).join("custom.1001.png").is_file());
+    let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
+    let pattern = result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str).find(|pattern| pattern.contains("base_color")).unwrap();
+    assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
+    for tile in ["1001", "1002"] {
+        assert!(dir.path().join(pattern.replace("<UDIM>", tile)).is_file());
+    }
+}
+
+#[test]
+fn a_named_tile_folder_does_not_abort_the_materialx_export() {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    let folder = "udim_plane_Body.mtlx";
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": folder})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName/custom".into();
+    let dir = tempfile::tempdir().unwrap();
+    let mut export = |reserved: &[&str]| {
+        let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": reserved});
+        let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+        assert!(dir.path().join(folder).join("custom.1001.png").is_file());
+        let files = result["files"].as_array().unwrap().iter().filter_map(Value::as_str);
+        let documents: Vec<_> = files.filter(|file| file.ends_with(".mtlx")).map(std::path::Path::new).collect();
+        assert_eq!(documents.len(), 1, "{result}");
+        let path = documents[0];
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(!name.eq_ignore_ascii_case(folder));
+        assert_eq!(path.parent(), Some(dir.path()));
+        let material = std::fs::read_to_string(path).unwrap();
+        assert!(material.contains("nodename=\"image_base_color\""));
+        let mut warnings = result["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+        assert!(warnings.any(|text| text.contains(folder) && text.contains(name)));
+        path.to_owned()
+    };
+
+    let occupied = export(&[]);
+    std::fs::write(&occupied, "existing").unwrap();
+    let next = export(&[]);
+    assert_eq!(std::fs::read_to_string(&occupied).unwrap(), "existing");
+
+    std::fs::remove_file(&next).unwrap();
+    let reserved = next.file_name().unwrap().to_str().unwrap().to_uppercase();
+    let last = export(&[&reserved]);
+    assert!(!last.file_name().unwrap().to_str().unwrap().eq_ignore_ascii_case(&reserved));
+}
+
+#[test]
+fn materialx_companions_leave_named_tile_folders_intact() {
+    check_materialx_folder("udim_plane_Body_base_color.1001.png", &[]);
+}
+
+#[test]
+fn renamed_materialx_companions_leave_named_tile_folders_intact() {
+    check_materialx_folder("mtlx_0_1_base_color.1001.png", &["udim_plane_Body_base_color.1001.png"]);
+}
+
+#[test]
+fn materialx_companions_avoid_named_tiles_from_earlier_export_commands() {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$mesh_$textureSet_custom".into();
+    for tile in ["1001", "1003"] {
+        let dir = tempfile::tempdir().unwrap();
+        let earlier = format!("udim_plane_Body_base_color.{tile}.png");
+        let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": [earlier]});
+
+        let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+
+        let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
+        assert!(material.contains("nodename=\"image_base_color\""), "{result}");
+        let pattern =
+            result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str).find(|pattern| pattern.contains("base_color")).unwrap();
+        assert_ne!(pattern.replace("<UDIM>", tile), earlier);
+        assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
+        for written in ["1001", "1002"] {
+            assert!(dir.path().join(pattern.replace("<UDIM>", written)).is_file());
+        }
+    }
+}
+
+#[test]
+fn a_tile_label_cannot_displace_one_tile_of_a_materialx_companion() {
+    let mut s = session();
+    execute(&mut s, "textureSet.rename", &json!({"ts": 0, "name": "Body"})).unwrap();
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "udim_plane_Body_base_color"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName".into();
+    let mut reserved = Vec::new();
+    for _ in 0..2 {
+        let dir = tempfile::tempdir().unwrap();
+        let params = json!({"ts": 0, "dir": dir.path(), "preset": preset, "materialX": true, "reservedNames": reserved});
+
+        let result = execute(&mut s, "file.exportTextures", &params).unwrap();
+
+        assert!(dir.path().join("udim_plane_Body_base_color.1001.png").is_file());
+        assert!(dir.path().join("1002.1002.png").is_file());
+        let material = std::fs::read_to_string(dir.path().join("udim_plane_Body.mtlx")).unwrap();
+        assert!(material.contains("nodename=\"image_base_color\""), "{result}");
+        let pattern =
+            result["materialUdimPatterns"].as_array().unwrap().iter().filter_map(Value::as_str).find(|pattern| pattern.contains("base_color")).unwrap();
+        assert!(!reserved.iter().any(|prior| prior == pattern));
+        assert!(material.contains(&pattern.replace("<UDIM>", "&lt;UDIM&gt;")));
+        for tile in ["1001", "1002"] {
+            let file = pattern.replace("<UDIM>", tile);
+            assert_ne!(file, "udim_plane_Body_base_color.1001.png");
+            assert!(dir.path().join(file).is_file());
+        }
+        reserved.push(pattern.to_owned());
+    }
+}
+
+#[test]
+fn named_tiles_warn_about_unbound_usd_maps_and_keep_materialx_companions() {
+    let mut s = session();
+    execute(&mut s, "textureSet.tile.details", &json!({"tile": 1001, "name": "Sleeve"})).unwrap();
+    let mut preset = texturecraft_engine::formats::builtin_preset("OpenPBR (separate maps)").unwrap();
+    preset.maps.truncate(1);
+    preset.maps[0].file = "$uvTileName_base_color".into();
+    let dir = tempfile::tempdir().unwrap();
+    let export = json!({"ts": 0, "dir": dir.path(), "preset": preset, "usdAsset": true, "materialX": true});
+
+    let result = execute(&mut s, "file.exportTextures", &export).unwrap();
+
+    let files = result["files"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>();
+    assert!(files.iter().any(|file| file.ends_with(".usd")), "{result}");
+    assert!(dir.path().join("Sleeve_base_color.1001.png").is_file());
+    let material = std::fs::read_to_string(files.iter().find(|file| file.ends_with(".mtlx")).unwrap()).unwrap();
+    assert!(material.contains("_base_color.&lt;UDIM&gt;.png"), "{material}");
+    let warnings = result["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+    assert_eq!(warnings.filter(|text| text.contains("USD asset") && text.contains("Sleeve_base_color") && text.contains("<UDIM>")).count(), 1, "{result}");
+}
+
+#[test]
+fn tile_details_survive_save_undo_and_template_export() {
+    let mut s = session();
+    let cmd = "textureSet.tile.details";
+    let params = json!({"tile": 1002, "name": " Arm/Left ", "description": "Outer sleeve"});
+    let before = s.history_labels().len();
+    for bad in [
+        json!({"tile": 1001.8, "name": "X"}),
+        json!({"tile": 1003, "name": "X"}),
+        json!({"tile": 1001, "name": 42}),
+        json!({"tile": 1002, "name": "x".repeat(129)}),
+    ] {
+        assert!(execute(&mut s, cmd, &bad).is_err());
+    }
+    execute(&mut s, cmd, &params).unwrap();
+    execute(&mut s, cmd, &params).unwrap();
+    assert_eq!(s.history_labels().len(), before + 1);
+    let mut reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    let tiles = &execute(&mut reopened, "textureSet.inspect", &Value::Null).unwrap()["tiles"];
+    assert_eq!(tiles[1]["name"], "Arm/Left");
+    assert_eq!(tiles[1]["description"], "Outer sleeve");
+    assert!(tiles[0].get("name").is_none());
+    s.undo().unwrap();
+    assert!(execute(&mut s, "textureSet.inspect", &Value::Null).unwrap()["tiles"][1].get("name").is_none());
+
+    let dir = tempfile::tempdir().unwrap();
+    let export = json!({"ts": 0, "dir": dir.path(), "preset": {"name": "Tiles", "maps": [
+        {"file": "Part_$uvTileName.$udim", "format": "Png", "bit_depth": 8, "channels": [["L", {"Channel": {"channel": "Roughness"}}]]}
+    ]}});
+    let plan = execute(&mut reopened, "export.plan", &export).unwrap();
+    assert_eq!(plan[0]["file"], "Part_1001.1001.png");
+    assert_eq!(plan[1]["file"], "Part_Arm_Left.1002.png");
+    assert!(plan.as_array().unwrap().iter().all(|entry| entry["udimPattern"].is_null()));
+    execute(&mut reopened, "file.exportTextures", &export).unwrap();
+    assert!(dir.path().join("Part_Arm_Left.1002.png").is_file());
+    let cleared = execute(&mut reopened, cmd, &json!({"tile": 1002, "name": ""})).unwrap();
+    assert_eq!(cleared["description"], "Outer sleeve");
+    execute(&mut reopened, "textureSet.uvTiles", &json!({"enabled": false})).unwrap();
+    execute(&mut reopened, "textureSet.uvTiles", &json!({"enabled": true})).unwrap();
+    assert!(execute(&mut reopened, "textureSet.inspect", &Value::Null).unwrap()["tiles"][1].get("description").is_none());
+}
+
+#[test]
 fn uv_tiles_are_detected_and_inspected() {
     let mut session = session();
     let set = execute(&mut session, "textureSet.inspect", &Value::Null).unwrap();

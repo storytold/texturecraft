@@ -93,6 +93,14 @@ material's inputs read the texture files the export planned for that set with it
 (`usdAsset: true`: the sets, options and `reservedNames` of this command; a list of export params such as
 `[{"ts": 0, "preset": "..."}, {"ts": 1}]`, not empty, every entry an object: each entry's sets, options and `reservedNames`, the way the export window,
 which runs one command per texture set, passes the params of all its commands with the last one).
+For templates using `$uvTileName`, a successful export returns an opaque `usdTilePlan` string.
+Copy that string into the corresponding earlier entry in the final `usdAsset` list, alongside
+its original parameters. The window does this automatically. If that entry's plan is missing
+or differs from the current plan, the final command still writes its textures and reports a
+warning without writing a USD asset. This check compares planned paths and reservations.
+It cannot detect edits to the files after publication. The command's own textures, including
+`usdAsset: true`, need no earlier plan.
+
 Bound inputs: `diffuseColor`, `roughness`, `metallic`, `normal`, `emissiveColor`, `opacity`,
 `clearcoat` and `clearcoatRoughness`, each reading the `rgb`, `r`, `g`, `b` or `a` output of the
 file that holds it; other maps (ambient occlusion, height, specular...) are not bound, a UDIM map that lost a tile to an earlier
@@ -105,7 +113,8 @@ set's maps. It reuses compatible maps with OpenPBR names and writes dedicated ma
 inputs with data. A named OpenPBR map explicitly disabled in `maps` stays disabled. Dedicated maps
 use the effective size, padding and color space. A dedicated replacement for a named map keeps
 its file settings where supported. PSD, JNG, PGM and WebP fall back to the OpenPBR template's PNG
-format and bit depth. MaterialX uses OpenGL normals.
+format and bit depth. MaterialX uses OpenGL normals. If an export folder takes the document's
+name, the document gets an unused sibling name. Both `warnings` and `files` report the new name.
 
 `reservedNames: [file names]` takes the basenames and `materialUdimPatterns` returned by earlier
 `file.exportTextures` calls in the same export. The desktop window passes both when exporting
@@ -283,6 +292,20 @@ of Common Settings' bake Output Size. Overridden tiles display a resolution mark
 inherited tile resolutions appear only on hover or while their menu is open. Remove resolution
 override hides the number and restores inheritance from the set, including when their current
 sizes happen to match.
+
+`textureSet.tile.details {ts?, tile, name?, description?}` edits the selected fields of one
+UV tile in a single undo step. Give a UDIM number and at least one string. Names allow 128
+characters and descriptions 4096. Empty strings clear a field. `textureSet.inspect` lists these
+fields on labeled tiles and `resolutionOverride: true` on tiles with their own size. Setting
+`textureSet.tile.resolution` to the set size removes an override even when the sizes match.
+Removing a tile from a set removes its labels. Older builds can discard labels on save.
+
+The export template token `$uvTileName` expands to the tile name or its number if unnamed
+(1001 for an atlas or untiled set). Slashes in names stay inside a single path component.
+The usual UDIM suffix still applies. Templates using different names per tile have no common
+`<UDIM>` file pattern. The USD asset omits those maps and reports a warning. MaterialX uses
+separate maps with a shared pattern. In the browser, templates with `$uvTileName` are stored
+separately so an older build can update its library without deleting them.
 
 `textureSet.resolution` returns `{ts, resolution, height}`. Paint with a complete stroke history
 is redrawn at the new size on texture sets without a UV tile layout. Other paint is resampled.

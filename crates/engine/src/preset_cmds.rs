@@ -20,6 +20,8 @@ pub struct UserPresets {
     pub list: Vec<ExportPreset>,
     /// Folder mirroring `list` as `<name>.json` files (desktop); None keeps them in memory.
     pub dir: Option<std::path::PathBuf>,
+    /// Current name to last saved preset fingerprint while a browser library awaits its next storage write
+    browser_sources: std::collections::HashMap<String, u64>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -70,6 +72,31 @@ fn file_key(name: &str) -> String {
 }
 
 impl UserPresets {
+    /// Remember the tile presets whose storage key can change before the next browser save
+    pub fn remember_browser_sources(&mut self, pending: bool) {
+        if !pending {
+            self.browser_sources.clear();
+        }
+
+        for preset in &self.list {
+            if let Some(id) = Self::browser_tile_id(preset) {
+                self.browser_sources.insert(preset.name.clone(), id);
+            }
+        }
+    }
+
+    fn browser_tile_id(preset: &ExportPreset) -> Option<u64> {
+        if preset.maps.iter().any(|map| map.file.contains("$uvTileName")) { Self::browser_id(preset) } else { None }
+    }
+
+    pub fn browser_id(preset: &ExportPreset) -> Option<u64> {
+        serde_json::to_vec(preset).ok().map(|bytes| texturecraft_core::fingerprint(&bytes))
+    }
+
+    pub fn browser_source(&self, name: &str) -> Option<u64> {
+        self.browser_sources.get(name).copied()
+    }
+
     fn find(&self, name: &str) -> Option<usize> {
         self.list.iter().position(|p| same_name(&p.name, name))
     }
@@ -102,11 +129,40 @@ impl UserPresets {
         Ok(())
     }
 
-    /// Restore saved presets in order under the names existing settings use; returns why each
-    /// one left out was refused (a reserved or repeated name)
+    /// Restore the browser library. A build that sees only the older key can reuse a
+    /// name, so assign those conflicts free names after reserving every other preset
     pub fn restore_all(&mut self, presets: impl IntoIterator<Item = ExportPreset>) -> Vec<String> {
         let mut taken = TakenNames::default();
-        presets.into_iter().filter_map(|preset| self.restore(preset, &mut taken).err()).collect()
+        let mut conflicts = Vec::new();
+        let mut skipped = Vec::new();
+        for preset in presets {
+            if taken.keys.contains(&file_key(&preset.name)) {
+                conflicts.push(preset);
+            } else if let Err(error) = self.restore(preset, &mut taken) {
+                skipped.push(error);
+            }
+        }
+
+        self.remember_browser_sources(false);
+        for mut preset in conflicts {
+            if let Err(error) = preset.validate() {
+                skipped.push(error.to_string());
+                continue;
+            }
+
+            // The transfer record still identifies this copy by its name in storage
+            let source = Self::browser_tile_id(&preset);
+            if let Some(name) = self.unique_name(&preset.name, None) {
+                preset.name = name;
+            }
+            if let Err(error) = self.restore(preset, &mut taken) {
+                skipped.push(error);
+            } else if let (Some(restored), Some(id)) = (self.list.last(), source) {
+                self.browser_sources.insert(restored.name.clone(), id);
+            }
+        }
+
+        skipped
     }
 
     /// The first available name, adding a numbered suffix and shortening the base to fit.
@@ -188,7 +244,7 @@ impl Session {
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).collect())
             .unwrap_or_default();
         files.sort();
-        let mut lib = UserPresets { list: Vec::new(), dir: Some(dir) };
+        let mut lib = UserPresets { dir: Some(dir), ..Default::default() };
         let mut taken = TakenNames::default();
         for path in files {
             if let Err(error) = texturecraft_formats::load_preset(&path).map_err(|error| error.to_string()).and_then(|preset| lib.restore(preset, &mut taken)) {
@@ -257,6 +313,11 @@ fn save(session: &mut Session, params: &Value) -> Result<Value> {
 
     let previous_name = target_index.and_then(|index| library.list.get(index)).map(|previous| previous.name.as_str());
     library.write(&preset, previous_name).map_err(|error| bad(CMD, error))?;
+    if let Some(previous) = previous_name.filter(|old| *old != preset.name)
+        && let Some(source) = library.browser_sources.remove(previous)
+    {
+        library.browser_sources.insert(preset.name.clone(), source);
+    }
 
     let response = json!({ "name": preset.name });
     match target_index.and_then(|index| library.list.get_mut(index)) {
@@ -280,6 +341,7 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     let removed = s.export_presets.list.remove(index);
+    s.export_presets.browser_sources.remove(&removed.name);
     s.export_presets.delete(&removed.name);
     Ok(Value::Null)
 }
