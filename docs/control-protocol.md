@@ -1016,6 +1016,18 @@ save none) are the Swatches row under the colour picker. `swatch.list` lists the
 `swatch.remove {index}` removes one; `project.inspect` shows them as `swatches`. Applying a swatch is an
 ordinary colour edit (`layer.fill.set {color}`).
 
+## Convert a single color on desktop
+
+`color.convert {"from":"Linear Rec.709 (sRGB)","to":"ACEScg","rgb":[0.18,0.18,0.18]}` returns
+`{from, to, rgb, config}`. Use three finite numbers and the exact names `Linear Rec.709 (sRGB)`,
+`sRGB Encoded Rec.709 (sRGB)`, `ACEScg`, `ACES2065-1` or `ACEScct`. The built-in OpenColorIO
+configuration is `cg-config-v4.0.0_aces-v2.0_ocio-v2.5`. Both ends use floating-point values.
+
+The desktop Properties color picker offers the three ACES conversions under More. Copy reads the
+working linear RGB directly, regardless of which picker model is shown. Neither operation changes
+project settings, stored colors or viewport rendering. Custom configurations and browser conversion
+are unavailable.
+
 ## A fill's whole material
 
 A fill layer or content fill effect can hold one built-in plain material whole (the Material side of
