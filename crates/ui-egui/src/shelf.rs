@@ -17,7 +17,6 @@ use craft::ui::sections::Panel;
 use craft::ui::text::TextField;
 use craft::ui::tile_grid::{CaptionPlace, TileZoom};
 use egui::Ui;
-use egui_phosphor::regular as ic;
 use serde_json::json;
 
 use crate::TextureCraftApp;
@@ -45,14 +44,14 @@ pub(crate) enum Tab {
 
 /// The shelf tabs: icon and (English, translated where shown) name
 pub(crate) const TABS: [(Tab, &str, &str); 8] = [
-    (Tab::Materials, ic::SPHERE, "Materials"),
-    (Tab::Smart, ic::STACK, "Smart materials"),
-    (Tab::Masks, ic::CIRCLE_HALF, "Smart masks"),
-    (Tab::Filters, ic::FUNNEL, "Filters"),
-    (Tab::Brushes, ic::PAINT_BRUSH_BROAD, "Brushes"),
-    (Tab::Alphas, ic::SHAPES, "Alphas"),
-    (Tab::Textures, ic::IMAGE, "Textures"),
-    (Tab::Environments, ic::SUN_HORIZON, "Environments"),
+    (Tab::Materials, "palette", "Materials"),
+    (Tab::Smart, "layers", "Smart materials"),
+    (Tab::Masks, "layer_mask", "Smart masks"),
+    (Tab::Filters, "funnel", "Filters"),
+    (Tab::Brushes, "brush", "Brushes"),
+    (Tab::Alphas, "contrast", "Alphas"),
+    (Tab::Textures, "image", "Textures"),
+    (Tab::Environments, "sun", "Environments"),
 ];
 
 /// A shelf asset: built in (by id), a saved smart material (file path) or an image resource.
@@ -310,11 +309,9 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
             let (app, query) = &mut *guard;
             crate::shelf_folders::breadcrumb(ui, &paths, &mut query.path);
             let _ = TextField::search(tr("Search"), Bind::bound(&mut query.filter)).show(ui);
-            // The type row at the start, the thumbnail size menu at its end
-            Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
-                crate::shelf_tabs::row(ui, &mut query.tab, &counts);
-                crate::shelf_view::menu(app, ui);
-            });
+            // Let type filters wrap as a column; inside a row the Segmented component keeps one line and clips.
+            crate::shelf_tabs::row(ui, &mut query.tab, &counts);
+            Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| crate::shelf_view::menu(app, ui));
             crate::shelf_panes::show(app, ui, query, pane_folders, |app, ui, _| grid(app, ui, &input));
         });
 }
@@ -348,7 +345,7 @@ impl MemoProps for ShelfRows {
 /// The tip of a tile: the big preview over the name
 fn tip(ui: &mut Ui, app: &TextureCraftApp, entries: &[(ShelfEntry, Option<usize>)], key: &ShelfKey) {
     let Some((entry, _)) = entries.iter().find(|(entry, _)| entry.key() == *key) else { return };
-    Stack::new().width(LeastWidth::Popover).show(ui, |ui, _| {
+    Stack::new().width(LeastWidth::Points(256)).show(ui, |ui, _| {
         if let Some(preview) = entry.preview(&app.session) {
             // The name below it says what the picture is
             app.thumbs.picture("", AppThumbKey::hover(preview)).extent(PictureSize::Fill).show(ui);

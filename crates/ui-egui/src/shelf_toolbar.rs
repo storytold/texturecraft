@@ -4,7 +4,6 @@ use craft::behavior::cursor::IconId;
 use craft::ui::contract::PopupKind;
 use craft::ui::sections::{FooterAction, FooterBar};
 use egui::Ui;
-use egui_phosphor::regular as ic;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -23,14 +22,14 @@ pub(crate) fn footer(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQu
     let panes = &app.ui.shelf_panes;
     let icon = |glyph: &'static str| IconId::new(glyph);
     let actions = [
-        FooterAction::new(icon(ic::BOOKMARKS_SIMPLE), tr("Saved searches")).pressed(panes.saved_searches),
-        FooterAction::new(icon(ic::TREE_STRUCTURE), tr("Filter by path")).pressed(panes.filter_by_path),
-        FooterAction::new(icon(ic::PLUS), tr("Import resources...")),
-        FooterAction::new(icon(ic::FOLDER), tr("New Assets panel")),
-        FooterAction::new(icon(ic::X_CIRCLE), tr("Reset query")),
-        FooterAction::new(icon(ic::ARROWS_CLOCKWISE), tr("Refresh")).popup(PopupKind::Dialog).expanded(open),
+        FooterAction::new(icon("bookmark"), tr("Saved searches")).pressed(panes.saved_searches),
+        FooterAction::new(icon("folder"), tr("Filter by path")).pressed(panes.filter_by_path),
+        FooterAction::new(icon("import"), tr("Import resources...")),
+        FooterAction::new(icon("new_folder"), tr("New Assets panel")),
+        FooterAction::new(icon("x_circle"), tr("Reset query")),
+        FooterAction::new(icon("refresh"), tr("Refresh")).popup(PopupKind::Dialog).expanded(open),
     ];
-    let out = FooterBar::actions(actions).at_start(2).show_footer(ui);
+    let out = FooterBar::actions(actions).at_start(6).show_footer(ui);
     let responses = &out.responses;
 
     if responses[0].clicked() {

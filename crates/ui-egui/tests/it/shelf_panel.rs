@@ -72,6 +72,40 @@ fn unavailable_project_images_do_not_make_textures_match() {
 }
 
 #[test]
+fn narrow_assets_panel_keeps_type_filters_and_footer_actions_visible() {
+    let mut harness = shelf(egui::vec2(1000.0, 700.0));
+    let panel = harness.get_by_role_and_label(egui::Role::TabPanel, "Assets").rect();
+
+    for kind in ["Materials", "Smart materials", "Smart masks", "Filters", "Brushes", "Alphas", "Textures", "Environments"] {
+        let filter = button(&harness, kind);
+        assert!(!filter.accesskit_node().is_disabled(), "the {kind} filter is individually reachable");
+        assert!(panel.contains_rect(filter.rect()), "the {kind} filter remains within the Assets panel");
+    }
+    let fonts = button(&harness, "Fonts");
+    assert!(fonts.rect().width() > 0.0, "the unavailable Fonts filter remains visible beside the type filters");
+    assert!(fonts.accesskit_node().is_disabled(), "the Fonts filter cannot be selected yet");
+    assert_eq!(
+        fonts.accesskit_node().description().as_deref(),
+        Some("The Fonts filter is not available yet"),
+        "the disabled filter announces both its name and why it is unavailable"
+    );
+    assert!(panel.contains_rect(fonts.rect()), "the disabled Fonts filter remains within the Assets panel");
+    fonts.click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.shelf_tab, MATERIALS_TYPE, "the disabled Fonts filter cannot change the selection");
+
+    button(&harness, "Smart masks").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.shelf_tab, SMART_MASKS_TYPE, "an enabled filter remains selectable");
+
+    for action in ["Saved searches", "Filter by path", "Import resources...", "New Assets panel", "Reset query", "Refresh"] {
+        let footer_action = button(&harness, action);
+        assert!(footer_action.rect().width() > 0.0, "the {action} footer action is visible");
+        assert!(panel.contains_rect(footer_action.rect()), "the {action} footer action remains within the Assets panel");
+    }
+}
+
+#[test]
 fn the_breadcrumb_level_menus_pick_a_library_then_a_folder() {
     let mut harness = shelf(REFERENCE_WINDOW);
     let material = plain_materials()[0].label;

@@ -95,4 +95,10 @@ fn a_tiles_hover_tip_names_the_tile_under_its_preview() {
     harness.get_by_role_and_label(egui::Role::ListItem, label).hover();
     harness.run_steps((DELAY / f64::from(STEP_SECONDS)).ceil() as usize + 1);
     assert!(harness.query_all_by_label(label).count() > 1, "the tip shows the name beside the tile's own");
+    let started = Instant::now();
+    while largest_drawn_texture(&harness, BIG_PREVIEW_SIZE).is_none() && started.elapsed() < WORKER_TIMEOUT {
+        harness.run_steps(1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(largest_drawn_texture(&harness, BIG_PREVIEW_SIZE).is_some(), "the tip shows a large square preview, not a thin strip");
 }

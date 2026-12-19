@@ -1,25 +1,20 @@
 //! The shelf's type row: one icon per type, none picked shows every type; a type without matches is greyed and the row folds into one menu button when narrow
 
 use craft::behavior::cursor::IconId;
+use craft::ui::buttons::IconButton;
 use craft::ui::choice::{Segmented, SegmentedLayout};
-use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, TooltipSpec};
 use egui::Ui;
 
 use crate::i18n::{n_, tr};
-use crate::project_form::NOT_AVAILABLE;
 use crate::shelf::{TABS, Tab};
 
-// PLAN: assumed `IconId::new(glyph)` names the phosphor glyphs `TABS` carries (the app's icon set registers them by glyph), and the module paths `craft::ui::choice` / `craft::ui::contract` as `automation/src/ui/agents/mod.rs` imports them.
-
-/// The icon of the button the row folds into
-const FILTER_ICON: &str = egui_phosphor::regular::FUNNEL_SIMPLE;
-/// The icon of the Fonts entry
-const FONTS_ICON: &str = egui_phosphor::regular::TEXT_AA;
-/// The entry after the types, greyed until fonts are assets
+/// The icon of the disabled Fonts filter
+const FONTS_ICON: &str = "font_variable";
+/// The filter label, disabled until fonts are assets
 const FONTS: &str = n_("Fonts");
-/// The value of the Fonts entry: past every type and past [`NO_TYPE`], so no pick can write it
-const FONTS_VALUE: usize = TABS.len() + 1;
-
+/// The reason the Fonts filter is disabled
+const FONTS_UNAVAILABLE: &str = n_("The Fonts filter is not available yet");
 /// `app.ui.shelf_tab` while no type is picked: every type shows
 pub(crate) const NO_TYPE: usize = TABS.len();
 
@@ -36,7 +31,7 @@ pub(crate) fn index_of(picked: Option<usize>) -> usize {
 /// The row; `counts[i]` is how many assets of `TABS[i]` match the search. A type without matches is disabled unless it is the picked one, so it can still be cleared
 pub(crate) fn row(ui: &mut Ui, tab: &mut usize, counts: &[usize]) {
     let mut picked = tab_at(*tab);
-    let mut entries: Vec<Entry<Option<usize>>> = TABS
+    let entries: Vec<Entry<Option<usize>>> = TABS
         .iter()
         .enumerate()
         .map(|(index, (_, icon, label))| {
@@ -44,9 +39,13 @@ pub(crate) fn row(ui: &mut Ui, tab: &mut usize, counts: &[usize]) {
             Entry::new(Some(index), tr(label)).icon(IconId::new(icon)).enabled(enabled)
         })
         .collect();
-    entries.push(Entry::new(Some(FONTS_VALUE), tr(FONTS)).icon(IconId::new(FONTS_ICON)).disabled_reason(tr(NOT_AVAILABLE)).menu_only(true));
-
-    Segmented::optional(tr("Filter by type"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::fold(IconId::new(FILTER_ICON))).show(ui);
+    Segmented::optional(tr("Filter by type"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Wrap).show(ui);
+    let reason = tr(FONTS_UNAVAILABLE).to_owned();
+    IconButton::new(IconId::new(FONTS_ICON))
+        .label(tr(FONTS).to_owned())
+        .enabled(false)
+        .tooltip(TooltipSpec::new(reason.clone()).disabled_text(reason))
+        .show(ui);
     *tab = index_of(picked);
 }
 
