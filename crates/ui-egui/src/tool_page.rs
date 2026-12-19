@@ -8,6 +8,7 @@ use craft::ui::display::{Picture, PictureSize};
 use craft::ui::layout_components::Stack;
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::Env;
 use craft::ui::sections::{HeaderStrength, JumpSection, JumpTabs, Section};
 use craft::ui::style::SurfaceKind;
 use egui::{Rect, Ui, pos2, vec2};
@@ -150,6 +151,9 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         .extent(PictureSize::Band)
         .show(ui);
     });
+
+    // Keeps the rows that scroll under the band clear of its pictures
+    ui.add_space(Env::of(ui).tokens.space.gap.section);
 }
 
 #[cfg(test)]
