@@ -143,6 +143,26 @@ fn effect_selection_drag_menu_copy_paste_and_delete_keep_stack_order() {
 }
 
 #[test]
+fn a_drop_on_a_selected_effect_lifts_the_destination_too() {
+    use super::layer_multi_select::click;
+    for (target, to_top) in [("Effect C", true), ("Effect A", false)] {
+        let (mut h, layer, [a, b, c]) = effect_rows();
+        click(&mut h, "Effect C", egui::Modifiers::NONE);
+        click(&mut h, "Effect A", egui::Modifiers::COMMAND);
+
+        let depth = h.state().session.history_labels().len();
+        drag(&mut h, "Effect C", target, false);
+        let order = h.state().session.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
+        assert_eq!(order, if to_top { [b, a, c] } else { [a, c, b] });
+        assert_eq!(h.state().session.history_labels().len(), depth + 1);
+
+        // Both sides of the target now leave the contiguous block in place
+        drag(&mut h, "Effect C", target, true);
+        assert_eq!(h.state().session.history_labels().len(), depth + 1);
+    }
+}
+
+#[test]
 fn dragging_an_effect_row_reorders_its_stack() {
     let (mut harness, layer, [a, b, c]) = effect_rows();
     let order =

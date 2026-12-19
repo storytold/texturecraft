@@ -1063,21 +1063,37 @@ fn effect_row(
     if row.drag_started() {
         row.dnd_set_drag_payload(EffectDrag(effect_id.0));
     }
-    let dragging_selection = |id| app.session.selected_layer() == Some(layer.id) && app.session.is_effect_selected(LayerId(id));
-    let can_drop = |id| stack.iter().any(|e| e.id.0 == id) && id != effect_id.0 && !(selected && dragging_selection(id));
     let below = ui.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| pointer.y > rect.center().y);
-    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|dragged| can_drop(dragged.0)) {
+    let drop_at = |id| {
+        if !stack.iter().any(|e| e.id.0 == id) {
+            return None;
+        }
+
+        let group = app.session.selected_layer() == Some(layer.id) && app.session.is_effect_selected(LayerId(id));
+        let lifted = |effect: &Effect| if group { app.session.is_effect_selected(effect.id) } else { effect.id.0 == id };
+
+        // Both halves of a lifted destination collapse to the same insertion boundary
+        let boundary = stack.iter().position(|e| e.id == effect_id)? + usize::from(!below);
+        let index = stack[..boundary].iter().filter(|e| !lifted(e)).count();
+
+        // A drop changes nothing if every lifted row already has this many remaining rows below it
+        let mut remaining = 0;
+        for effect in stack {
+            if !lifted(effect) {
+                remaining += 1;
+            } else if remaining != index {
+                return Some((group, index));
+            }
+        }
+        None
+    };
+    if row.dnd_hover_payload::<EffectDrag>().is_some_and(|dragged| drop_at(dragged.0).is_some()) {
         let y = if below { rect.bottom() } else { rect.top() };
         painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(DROP_LINE_WIDTH, tokens.accent));
     }
     if let Some(dragged) = dnd_release::<EffectDrag>(&row)
-        && can_drop(dragged.0)
+        && let Some((group, index)) = drop_at(dragged.0)
     {
-        // Count only rows remaining below the destination after lifting the dragged block.
-        let group = dragging_selection(dragged.0);
-        let remaining =
-            stack.iter().take_while(|e| e.id != effect_id).filter(|e| if group { !app.session.is_effect_selected(e.id) } else { e.id.0 != dragged.0 }).count();
-        let index = remaining + usize::from(!below);
         app.run("effect.move", if group { json!({"index":index}) } else { json!({"effect":dragged.0,"index":index}) });
     }
 
