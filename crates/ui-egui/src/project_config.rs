@@ -12,7 +12,8 @@ use craft::host::PickRequest;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, Entry, LabelScheme, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::dialog::DialogTitleAlign;
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, StackDialog, dialog_id};
 use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::form::{Field, Help};
@@ -20,8 +21,9 @@ use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::form_dialogs::{FormCx, FormDialog};
 use craft::ui::pickers::Select;
+use craft::ui::runtime::env::with_env;
 use craft::ui::runtime::requests::{PathKind, PathRequest};
-use craft::ui::sections::{HeaderStrength, Section, TitleRow};
+use craft::ui::sections::{DialogFooterLook, HeaderStrength, Section, TitleRow};
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -34,7 +36,7 @@ use crate::TextureCraftApp;
 use crate::file_dialogs::Bound;
 use crate::i18n::{tr, trf};
 use crate::project_form::{
-    ColorManagement, NOT_AVAILABLE, auto_unwrap_field, color_management_section, physical_size_section, tangent_space_field, uv_layout_radios,
+    ColorManagement, NOT_AVAILABLE, auto_unwrap_field, color_management_section, info_field, physical_size_section, tangent_space_field, uv_layout_radios,
 };
 use crate::state::ProjectConfig;
 
@@ -296,9 +298,20 @@ impl StackDialog for ProjectConfigDialog {
 
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<()>> {
         let facts = &self.facts;
-        let mut shown = FormDialog::new(tr("Project Configuration"), Bind::bound(&mut self.value))
-            .held(&mut self.held)
-            .show(ui, |ui, form, config| body(ui, form, config, facts));
+        let mut shown = with_env(
+            ui,
+            |overrides| {
+                overrides.values.set(LabelScheme::Inspector);
+                overrides.values.set(DialogTitleAlign::Centre);
+                overrides.values.set(DialogFooterLook::End);
+            },
+            |ui| {
+                FormDialog::new(tr("Project Configuration"), Bind::bound(&mut self.value))
+                    .held(&mut self.held)
+                    .button_places(1, 0)
+                    .show(ui, |ui, form, config| body(ui, form, config, facts))
+            },
+        );
         if let Some(request) = shown.requests.take_path() {
             self.path_request = Some(request);
         }
@@ -390,7 +403,7 @@ impl StackDialog for ProjectConfigDialog {
 fn body(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig, facts: &ProjectFacts) -> bool {
     Section::fixed(tr("3D MESH")).show(ui, |ui, _| mesh_rows(ui, form, config, facts));
     Section::fixed(tr("PROJECT SETTINGS")).show(ui, |ui, _| settings_rows(ui, config, facts));
-    physical_size_section(ui, "project_config_physical_size", false);
+    physical_size_section(ui, "project_config_physical_size", true);
     color_management_section(ui, "project_config_color_management", &mut config.color_management);
     Notice::new(Tone::Warn, tr("Changing the mesh or normal format can recalculate texture channels.")).layout(NoticeLayout::Inline).show(ui);
     true
@@ -401,13 +414,13 @@ fn mesh_rows(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig,
     let chosen = facts.chosen(config).map(str::to_owned);
     let shown = chosen.as_deref().unwrap_or(facts.mesh_label()).to_owned();
     let missing = chosen.is_none() && !facts.mesh_path.is_empty() && !facts.source_available;
-    let help = if missing {
-        Help::Status(Tone::Bad, tr("File not found").into())
+    let field = if missing {
+        Field::new(tr("3D mesh")).help(Help::Status(Tone::Bad, tr("File not found").into()))
     } else {
-        Help::Text(tr("The mesh file the project is built on. Select... chooses another one, read when you press OK.").into())
+        info_field(tr("3D mesh").to_owned(), tr("The mesh file the project is built on. Select... chooses another one, read when you press OK.").to_owned())
     };
 
-    Field::new(tr("3D mesh")).help(help).show(ui, |ui, _| {
+    field.show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
             let path = if shown.is_empty() { Text::new(tr("Built-in mesh")).shade(Shade::Muted) } else { Text::new(shown.clone()).elide(Elide::Path) };
             path.show(ui);
@@ -432,8 +445,8 @@ fn mesh_rows(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig,
 /// PROJECT SETTINGS: the name, the normal map format, tangent space, the UV tiles and the import settings.
 fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) {
     let name = config.draft_name.clone().unwrap_or_else(|| facts.name.clone());
-    let name_help = tr("The name $project stands for in export file names. The project file keeps its own name.");
-    Field::new(tr("Project name")).help(Help::Text(name_help.into())).show(ui, |ui, _| {
+    let name_help = tr("The name $project stands for in export file names. The project file keeps its own name.").to_owned();
+    info_field(tr("Project name").to_owned(), name_help).show(ui, |ui, _| {
         if let Some(typed) = TextField::new(tr("Project name"), Bind::given(name.clone())).show(ui).value() {
             config.draft_name = Some(typed.clone());
         }
@@ -441,8 +454,8 @@ fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) 
 
     let shown_format = config.normal_format.unwrap_or(facts.normal_format);
     let formats = FORMAT_KEYS.map(|(format, _)| Entry::new(format, format_name(format)));
-    let format_help = tr("Green channel convention of normal maps: OpenGL (Y+) or DirectX (Y-). Imported and exported normal maps follow it.");
-    Field::new(tr("Normal map format")).help(Help::Text(format_help.into())).show(ui, |ui, _| {
+    let format_help = tr("Green channel convention of normal maps: OpenGL (Y+) or DirectX (Y-). Imported and exported normal maps follow it.").to_owned();
+    info_field(tr("Normal map format").to_owned(), format_help).show(ui, |ui, _| {
         let picked = Select::new(tr("Normal map format"), Bind::given(shown_format), &formats).tooltip(tr(FORMAT_TOOLTIP)).show(ui);
         if let Some(format) = picked.value().copied() {
             config.normal_format = (format != facts.normal_format).then_some(format);

@@ -1,10 +1,12 @@
 //! Sections and fields that New Project and Edit > Project Configuration share: the settings the engine does not
 //! have yet (shown disabled, with a hint that says so), the UV tile layout, physical size and colour management.
 
+use craft::behavior::IconId;
+use craft::ui::buttons::IconButton;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Props, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, FieldLayout, Props, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::display::{Shade, Text};
-use craft::ui::form::{Field, Help};
+use craft::ui::form::Field;
 use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Label;
@@ -13,7 +15,7 @@ use craft::ui::text::TextField;
 use egui::Ui;
 
 pub use crate::color_management::ColorManagement;
-use crate::i18n::{n_, tr};
+use crate::i18n::{n_, tr, trf};
 
 /// Hint of a control whose function TextureCraft does not have yet.
 pub(crate) const NOT_AVAILABLE: &str = n_("Not available yet");
@@ -23,6 +25,17 @@ pub const OCIO_NOT_AVAILABLE: &str = n_("OpenColorIO is not available yet. The p
 
 /// Each colour management mode with the id automation reads and sets it by.
 pub(crate) const COLOR_MANAGEMENT_IDS: [(ColorManagement, &str); 2] = [(ColorManagement::Legacy, "legacy"), (ColorManagement::OpenColorIo, "openColorIo")];
+
+/// Shows a focusable, named explanation of a form field or section.
+pub(crate) fn show_info_icon(ui: &mut Ui, label: String, info: String) {
+    let accessible_name = trf("{field} information", &[("field", &label)]);
+    IconButton::new(IconId::new("info")).label(accessible_name).tooltip(TooltipSpec::new(info)).show(ui);
+}
+
+/// A form field whose explanation is available from an information icon rather than taking space below its control.
+pub(crate) fn info_field(label: String, info: String) -> Field<'static> {
+    Field::new(label.clone()).trailing(move |ui, _| show_info_icon(ui, label.clone(), info.clone()))
+}
 
 /// `control` disabled, with the not-available hint as its tooltip.
 pub(crate) fn unavailable<C: Props>(control: C) -> C {
@@ -42,14 +55,17 @@ pub(crate) fn tangent_space_field(ui: &mut Ui) {
 /// it cannot while it is not.
 pub(crate) fn uv_layout_radios(ui: &mut Ui, enabled: bool, reason: Label) {
     let together_info = tr("Each material keeps its UV tiles in one texture set, and strokes paint across tiles");
+    let separate_info = tr("Each UV tile becomes a texture set of its own");
     let layout: Bind<'_, bool> = Bind::given(true);
     RadioGroup::new(tr("UV tile layout"), layout).show(ui, |ui, _| {
-        let together = Radio::new(true).label(tr("Keep UV tiles together per material")).enabled(enabled);
-        let together = if enabled { together.tooltip(together_info) } else { together.tooltip(reason.clone()).description(together_info) };
-        together.show(ui);
-        unavailable(Radio::new(false).label(tr("Use a separate texture set for each tile")))
-            .description(tr("Each UV tile becomes a texture set of its own"))
-            .show(ui);
+        info_field(tr("Keep UV tiles together per material").to_owned(), together_info.to_owned()).layout(FieldLayout::After).show(ui, |ui, _| {
+            let together = Radio::new(true).enabled(enabled);
+            let together = if enabled { together.tooltip(together_info) } else { together.tooltip(reason.clone()).description(together_info) };
+            together.show(ui);
+        });
+        info_field(tr("Use a separate texture set for each tile").to_owned(), separate_info.to_owned()).layout(FieldLayout::After).show(ui, |ui, _| {
+            unavailable(Radio::new(false)).description(separate_info).show(ui);
+        });
     });
 }
 
@@ -67,22 +83,45 @@ pub(crate) fn auto_unwrap_field(ui: &mut Ui) {
 /// physical-size fill layers are not available yet. `id` keeps the section's open state apart per window; `open` is
 /// whether it starts open.
 pub(crate) fn physical_size_section(ui: &mut Ui, id: &str, open: bool) {
-    Section::new(tr("Physical size")).id_salt(id).initially_open(open).description(tr("The real-world size of one unit of the mesh")).show(ui, |ui, _| {
-        let scale: Bind<'_, bool> = Bind::given(true);
-        RadioGroup::new(tr("Unit scale"), scale).show(ui, |ui, _| {
-            Radio::new(true).label(tr("Use the mesh file’s unit scale")).tooltip(tr("Use the unit scale stored in the mesh file")).show(ui);
-            unavailable(Radio::new(false).label(tr("Custom unit scale"))).description(tr("Set the size of one unit yourself")).show(ui);
-        });
-        Field::new(tr("1 unit =")).show(ui, |ui, _| {
-            Row::new().show(ui, |ui, _| {
-                unavailable(TextField::new(tr("1 unit ="), Bind::given(String::new()))).show(ui);
-                Text::new(tr("cm")).show(ui);
+    Section::new(tr("Physical size"))
+        .id_salt(id)
+        .initially_open(open)
+        .description(tr("The real-world size of one unit of the mesh"))
+        .controls(|ui, _| {
+            show_info_icon(ui, tr("Physical size").to_owned(), tr("The real-world size of one unit of the mesh").to_owned());
+        })
+        .show(ui, |ui, _| {
+            let scale: Bind<'_, bool> = Bind::given(true);
+            RadioGroup::new(tr("Unit scale"), scale).show(ui, |ui, _| {
+                info_field(tr("Use the mesh file’s unit scale").to_owned(), tr("Use the unit scale stored in the mesh file").to_owned())
+                    .layout(FieldLayout::After)
+                    .show(ui, |ui, _| {
+                        Radio::new(true).tooltip(tr("Use the unit scale stored in the mesh file")).show(ui);
+                    });
+                info_field(tr("Custom unit scale").to_owned(), tr("Set the size of one unit yourself").to_owned()).layout(FieldLayout::After).show(
+                    ui,
+                    |ui, _| {
+                        unavailable(Radio::new(false)).description(tr("Set the size of one unit yourself")).show(ui);
+                    },
+                );
+            });
+            Field::new(tr("1 unit =")).show(ui, |ui, _| {
+                Row::new().show(ui, |ui, _| {
+                    unavailable(TextField::new(tr("1 unit ="), Bind::given(String::new()))).show(ui);
+                    Text::new(tr("cm")).show(ui);
+                });
+            });
+            info_field(
+                tr("Scale material fills in real-world units").to_owned(),
+                tr("Fill layers of applied materials are scaled in physical size instead of UV space").to_owned(),
+            )
+            .layout(FieldLayout::After)
+            .show(ui, |ui, _| {
+                unavailable(Checkbox::new(Bind::given(false)))
+                    .description(tr("Fill layers of applied materials are scaled in physical size instead of UV space"))
+                    .show(ui);
             });
         });
-        unavailable(Checkbox::new(Bind::given(false)).label(tr("Scale material fills in real-world units")))
-            .description(tr("Fill layers of applied materials are scaled in physical size instead of UV space"))
-            .show(ui);
-    });
 }
 
 /// Rows of the OpenColorIO settings: (label, shown value, info). They are not available yet.
@@ -105,7 +144,7 @@ fn disabled_select(ui: &mut Ui, id: &str, label: &'static str, value: &'static s
     let entries = [Entry::new((), value)];
     let field = Field::new(label);
     let field = match info {
-        Some(info) => field.help(Help::Text(info.into())),
+        Some(info) => info_field(label.to_owned(), info.to_owned()),
         None => field,
     };
     field.show(ui, |ui, _| {
@@ -129,8 +168,7 @@ pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorM
     let modes: Vec<Entry<ColorManagement>> = COLOR_MANAGEMENT_IDS.iter().map(|(mode, _)| Entry::new(*mode, tr(mode.label()))).collect();
     Section::new(tr("Color management")).id_salt(id).show(ui, |ui, _| {
         Section::fixed(tr("Configuration")).strength(HeaderStrength::Caption).show(ui, |ui, _| {
-            Field::new(tr("Color management"))
-                .help(Help::Text(tr("Legacy works in linear sRGB. OpenColorIO manages color through a configuration").into()))
+            info_field(tr("Color management").to_owned(), tr("Legacy works in linear sRGB. OpenColorIO manages color through a configuration").to_owned())
                 .show(ui, |ui, _| {
                     let open_color_io = *value == ColorManagement::OpenColorIo;
                     let select = Select::new(tr("Color management"), Bind::bound(&mut *value), &modes);
@@ -141,7 +179,7 @@ pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorM
                 for (label, shown, info) in OCIO_CONFIGURATION {
                     disabled_select(ui, id, tr(label), tr(shown), info.map(tr));
                 }
-                Field::new(tr("Configuration file")).help(Help::Text(tr("A custom OpenColorIO configuration file").into())).show(ui, |ui, _| {
+                info_field(tr("Configuration file").to_owned(), tr("A custom OpenColorIO configuration file").to_owned()).show(ui, |ui, _| {
                     unavailable(TextField::new(tr("Configuration file"), Bind::given(String::new()))).show(ui);
                 });
             }
@@ -150,12 +188,9 @@ pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorM
         let open_color_io = *value == ColorManagement::OpenColorIo;
         Section::fixed(tr("Color settings")).strength(HeaderStrength::Caption).show(ui, |ui, _| {
             let working_space = if open_color_io { "ACEScg" } else { "Linear - sRGB Chrominance (ITU-R BT.709)" };
-            Field::new(tr("Working color space")).help(Help::Text(tr("The color space layers are blended in").into())).value(working_space).show(
-                ui,
-                |ui, _| {
-                    Text::new(working_space).shade(Shade::Normal).show(ui);
-                },
-            );
+            info_field(tr("Working color space").to_owned(), tr("The color space layers are blended in").to_owned()).value(working_space).show(ui, |ui, _| {
+                Text::new(working_space).shade(Shade::Normal).show(ui);
+            });
             if open_color_io {
                 disabled_select(ui, id, tr("Standard sRGB color space"), "sRGB Encoded Rec.709 (sRGB)", Some(tr("The color space of sRGB images and colors")));
             }

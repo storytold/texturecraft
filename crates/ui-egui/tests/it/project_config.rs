@@ -732,3 +732,15 @@ fn a_reopened_name_field_cannot_undo_to_a_discarded_draft() {
     let field = in_window(&h, Role::TextInput, "Project name");
     assert_eq!(field.accesskit_node().value().as_deref(), Some(original.as_str()));
 }
+
+#[test]
+fn physical_size_starts_open_and_cancel_precedes_ok() {
+    let dir = temp_dir("project-config-layout");
+    let mut h = app_on_a_quad(&dir);
+    open_window(&mut h);
+
+    assert!(in_window(&h, Role::RadioButton, "Custom unit scale").rect().is_positive(), "the initially open section shows its contents");
+    let cancel = in_window(&h, Role::Button, "Cancel");
+    let ok = in_window(&h, Role::Button, "OK");
+    assert!(cancel.rect().left() < ok.rect().left(), "Cancel precedes the primary action");
+}

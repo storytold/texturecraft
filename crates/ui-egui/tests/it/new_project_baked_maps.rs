@@ -125,12 +125,16 @@ fn creation_imports_submitted_maps_even_if_the_draft_is_reset() {
     let paths = bake_files(&dir, &["Ball_normal.png"]);
     set(&mut h, json!([{"field": "bakedMaps", "value": paths}]));
 
+    // Stop at the submitting pass. A rerun can poll the ready worker before a harness step returns.
+    let max_passes = h.ctx.options(|options| options.max_passes);
+    h.ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
     h.get_by_role_and_label(egui::Role::Button, "Create").click();
     super::project_loading::step_until_submitted(&mut h);
     assert!(h.state().loading());
 
     // Reset UI while the mesh is read: the app's own form state goes back to its defaults
     h.state_mut().ui.adopt_layout(texturecraft_ui_egui::UiState::default());
+    h.ctx.options_mut(|options| options.max_passes = max_passes);
     super::project_loading::settle(&mut h);
 
     let session = &h.state().session;

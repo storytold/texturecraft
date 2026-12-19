@@ -222,8 +222,13 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let (busy, saved_by_dialog) = (false, false);
 
     if !app.framework_dialogs.is_open::<HostedUnsavedChangesDialog>() {
-        let scope = if pending == Unsaved::Quit { CloseScope::Quit } else { CloseScope::Close };
-        let question = UnsavedChangesDialog::new(scope, app.session.doc.project.name.clone());
+        let name = app.session.doc.project.name.clone();
+        let (scope, message) = if pending == Unsaved::Quit {
+            (CloseScope::Quit, trf("Save the changes to {name} before closing?", &[("name", &name)]))
+        } else {
+            (CloseScope::Close, trf("Save the changes to {name} first?", &[("name", &name)]))
+        };
+        let question = UnsavedChangesDialog::new(scope, name).title(tr("Unsaved Changes")).message(message);
         app.framework_dialogs.open(HostedUnsavedChangesDialog::new(question).held_ok());
         ctx.request_repaint();
     }
@@ -751,6 +756,21 @@ mod tests {
         let ctx = h.ctx.clone();
         let reply = crate::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"cancel": true}));
         assert!(reply.get("error").is_none(), "{reply}");
+    }
+
+    #[test]
+    fn the_unsaved_prompt_distinguishes_quitting_from_other_actions() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (pending, ending) in [(Unsaved::Quit, "before closing?"), (Unsaved::Command("file.close".into()), "first?")] {
+            let mut h = harness();
+            let expected = format!("Save the changes to {} {ending}", h.state().session.doc.project.name);
+            h.state_mut().session.modified = true;
+            assert!(ask_to_save(h.state_mut(), pending));
+            h.run_steps(2);
+
+            let dialog = h.get_by_role_and_label(egui::Role::AlertDialog, "Unsaved Changes");
+            assert_eq!(dialog.accesskit_node().description().as_deref(), Some(expected.as_str()));
+        }
     }
 
     #[test]
