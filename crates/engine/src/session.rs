@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::tile_length::MeshSize;
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
-use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
+use texturecraft_core::{Channel, ChannelFormat, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
 use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
