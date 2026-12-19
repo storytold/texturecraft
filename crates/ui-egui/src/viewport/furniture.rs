@@ -411,7 +411,10 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
     }
     // The path hint sits right of the gizmo on the bottom-start line
     members.add(super::path_overlay::hint(app), Slot::new(Bottom, Start, 0));
-    members.add(set_label.map(|text| Placed::new("set label", Text::new(text).elide(craft::ui::display::Elide::Start))), Slot::new(Bottom, Start, 0));
+    // Give the UV label a line to itself. Beside the gizmo a long label exceeds its
+    // half of the line and is dropped before the text can elide the set name.
+    let set_line = if scene { 0 } else { 5 };
+    members.add(set_label.map(|text| Placed::new("set label", Text::new(text).elide(craft::ui::display::Elide::Start))), Slot::new(Bottom, Start, set_line));
     members.add(edit_label(app).map(|text| Placed::new("paint target", Text::new(text).tone(Tone::Accent))), Slot::new(Bottom, Start, 0));
     members.add(mask_badge(app), Slot::new(Bottom, Start, 1));
 

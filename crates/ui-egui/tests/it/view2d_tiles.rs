@@ -53,9 +53,9 @@ fn the_tile_label_includes_only_an_explicit_resolution_and_hides_with_tile_info(
     let session = &mut h.state_mut().session;
     texturecraft_engine::execute(session, "textureSet.tile.resolution", &serde_json::json!({"tile": 1002, "resolution": 256})).unwrap();
     let name = session.doc.project.texture_sets[0].name.clone();
-    let rect = super::uv_view_on_screen(&h).rect;
+    h.run_steps(SETTLE_FRAMES);
     let label = format!("{name} - 1002 (256 × 256)");
-    h.hover_at(rect.center() + egui::vec2(rect.height() * 0.1, 0.0));
+    hover_second_tile(&mut h);
     h.run_steps(2);
     assert!(h.query_by_label(&label).is_some());
     assert!(h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "1002 (256 × 256)")));
@@ -67,6 +67,15 @@ fn the_tile_label_includes_only_an_explicit_resolution_and_hides_with_tile_info(
     h.state_mut().ui.uv_tile_info = false;
     h.run_steps(2);
     assert!(h.query_by_label(&format!("{name} - 1001")).is_none());
+}
+
+/// Changing a tile's size doubles the atlas but leaves the view centered at the old texel.
+fn hover_second_tile(h: &mut Harness<'_, TextureCraftApp>) {
+    let view = super::uv_view_on_screen(h);
+    let (width, height) = h.state().session.doc.project.texture_sets[0].size();
+    let at = view.to_screen(craft::behavior::kurbo::Point::new(f64::from(width) * 0.625, f64::from(height) * 0.25));
+    assert!(view.rect.contains(at));
+    h.hover_at(at);
 }
 
 fn compact_tiles() -> Harness<'static, TextureCraftApp> {
@@ -113,7 +122,7 @@ fn compact_tile_hover_keeps_the_resolution_visible_after_a_long_name() {
     let rect = super::uv_view_on_screen(&h).rect;
     for name in ["Material ".repeat((rect.width() / 35.0) as usize), "X".repeat(1024)] {
         h.state_mut().session.doc.project.texture_sets[0].name = name.clone();
-        h.hover_at(rect.center() + egui::vec2(30.0, 0.0));
+        hover_second_tile(&mut h);
         h.run_steps(SETTLE_FRAMES);
 
         let full = format!("{name} - 1002 (256 × 256)");
