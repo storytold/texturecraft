@@ -339,14 +339,15 @@ mod tests {
         let target = MoveOnModel::layer(layer);
         let owner = ViewportId::from_hash_of("detached-canvas");
         let other = ViewportId::ROOT;
-        let pad = egui::Id::new("owner-pad");
+        let pad = egui::Id::unique("owner-pad");
+        let other_pad = egui::Id::unique("other-pad");
         let before = projection(&harness, layer);
         begin_hold(harness.state_mut(), owner, target, pad);
         let started = harness.state().moving_on_model;
 
-        begin_hold(harness.state_mut(), other, target, egui::Id::new("other-pad"));
-        hold(harness.state_mut(), other, egui::Id::new("other-pad"), target, (Pos2::ZERO, Pos2::new(80.0, 40.0)), false, 120.0);
-        end_owned_hold(harness.state_mut(), other, egui::Id::new("other-pad"), target);
+        begin_hold(harness.state_mut(), other, target, other_pad);
+        hold(harness.state_mut(), other, other_pad, target, (Pos2::ZERO, Pos2::new(80.0, 40.0)), false, 120.0);
+        end_owned_hold(harness.state_mut(), other, other_pad, target);
         harness.state_mut().clear_canvas_popups(other);
 
         assert_eq!(harness.state().moving_on_model, started, "another viewport cannot replace or end the owner hold");
@@ -366,7 +367,7 @@ mod tests {
         let target = MoveOnModel::layer(layer);
         let owner = ViewportId::from_hash_of("detached-canvas");
         let other = ViewportId::ROOT;
-        let pad = egui::Id::new("move-pad");
+        let pad = egui::Id::unique("move-pad");
         begin_hold(harness.state_mut(), owner, target, pad);
 
         begin_viewport_pass(harness.state_mut(), owner);
@@ -381,7 +382,7 @@ mod tests {
 
         let before = projection(&harness, layer);
         begin_viewport_pass(harness.state_mut(), owner);
-        let other_pad = egui::Id::new("same-window-other-pad");
+        let other_pad = egui::Id::unique("same-window-other-pad");
         hold(harness.state_mut(), owner, other_pad, target, (Pos2::ZERO, Pos2::new(80.0, 40.0)), false, 120.0);
         end_owned_hold(harness.state_mut(), owner, other_pad, target);
         note_pad_rendered(harness.state_mut(), owner, target, other_pad);
