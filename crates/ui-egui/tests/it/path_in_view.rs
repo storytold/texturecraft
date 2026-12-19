@@ -9,6 +9,8 @@ use texturecraft_engine::execute;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::state::ViewLayout;
 
+use crate::notices;
+
 type AppHarness<'a> = Harness<'a, TextureCraftApp>;
 
 // Three points left to right across the middle of the 2D view's texture
@@ -82,10 +84,7 @@ fn erase_path_from_the_shelf_activates_the_path_tool() {
     let mut h = harness();
     h.state_mut().run("tool.select", json!({"tool": "paint"}));
     h.run_steps(3);
-    h.get_all_by_role(egui::Role::Button)
-        .find(|b| b.rect().left() < 40.0 && b.accesskit_node().label().is_some_and(|label| label.starts_with("Path")))
-        .expect("Path shelf button")
-        .click_secondary();
+    h.get_by_label("Tool shelf").get_by_label("Path").click_secondary();
     h.run_steps(3);
     h.get_by_label("Erase path").click();
     h.run_steps(3);
@@ -127,7 +126,7 @@ fn open_path_menu(h: &mut AppHarness<'_>, pos: Pos2) {
         h.step();
     }
     h.run_steps(3);
-    assert!(egui::Popup::is_any_open(&h.ctx));
+    assert!(h.state().properties_popup.open);
 }
 
 fn dismiss_path_menu(h: &mut AppHarness<'_>, center: Pos2) {
@@ -139,7 +138,7 @@ fn dismiss_path_menu(h: &mut AppHarness<'_>, center: Pos2) {
     let outside = center - egui::vec2(0.0, 55.0);
     click(h, outside);
 
-    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert!(!h.state().properties_popup.open);
     assert_eq!(h.state().session.tool.path.points, points);
     click(h, outside);
     assert_eq!(h.state().session.tool.path.points.len(), points.len() + 1);
@@ -188,7 +187,7 @@ fn apply_button_commits_the_path_in_the_current_texture_set() {
     let paths = path_sublayers(&h);
     let preview = h.state().session.doc.pixels.layers.clone();
 
-    // Path controls share the horizontally scrolling brush toolbar
+    // The control may sit out of view in the tool bar
     h.get_all_by_label("Apply").next().unwrap().scroll_to_me();
     h.run_steps(30);
     assert!(!h.get_all_by_label("Apply").next().unwrap().accesskit_node().is_disabled());
@@ -252,7 +251,7 @@ fn clicking_the_2d_view_preserves_a_stored_3d_path_being_edited() {
     click(&mut harness, view_2d_center);
 
     assert_eq!(harness.state().session.tool.path, path);
-    assert!(harness.state().toasts.iter().any(|t| t.text == "Finish or cancel the path first; it is in the 3D view"), "the click says why it was ignored");
+    assert!(notices(&harness).iter().any(|(text, _)| text == "Finish or cancel the path first; it is in the 3D view"), "the click says why it was ignored");
     assert_eq!(harness.state().session.doc.project, before.project);
     assert_eq!(harness.state().session.doc.pixels.layers, before.pixels.layers);
     assert_eq!(harness.state().session.history_labels(), history);
@@ -319,12 +318,12 @@ fn clicking_the_2d_view_keeps_points_placed_in_3d_and_says_why() {
     click(&mut h, center_3d + egui::vec2(40.0, 0.0));
     let path = h.state().session.tool.path.clone();
     assert_eq!((path.points.len(), path.uv), (2, false));
-    assert!(h.state().toasts.is_empty());
+    assert!(notices(&h).is_empty());
 
     click(&mut h, center_2d);
 
     assert_eq!(h.state().session.tool.path, path, "the placed points stay");
-    assert!(h.state().toasts.iter().any(|t| t.text == "Finish or cancel the path first; it is in the 3D view"));
+    assert!(notices(&h).iter().any(|(text, _)| text == "Finish or cancel the path first; it is in the 3D view"));
 
     // Placing in the same view still works afterwards
     click(&mut h, center_3d + egui::vec2(0.0, 40.0));
@@ -342,7 +341,7 @@ fn clicking_the_3d_view_keeps_points_placed_in_2d_and_says_why() {
     click(&mut h, center_3d);
 
     assert_eq!(h.state().session.tool.path, path, "the placed points stay");
-    assert!(h.state().toasts.iter().any(|t| t.text == "Finish or cancel the path first; it is in the 2D view"));
+    assert!(notices(&h).iter().any(|(text, _)| text == "Finish or cancel the path first; it is in the 2D view"));
 }
 
 #[test]
@@ -353,7 +352,7 @@ fn an_empty_path_can_start_in_either_view() {
     h.state_mut().session.cancel_path();
     click(&mut h, center_2d);
     assert_eq!((h.state().session.tool.path.points.len(), h.state().session.tool.path.uv), (1, true));
-    assert!(h.state().toasts.is_empty());
+    assert!(notices(&h).is_empty());
 }
 
 /// A primary click with Shift held, in two frames like `click`
