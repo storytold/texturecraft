@@ -12,6 +12,7 @@ struct Params {
     inv_vp: mat4x4<f32>,
     forward: vec4<f32>, // xyz camera forward, w ray offset (eps)
     size: vec4<u32>,    // width, height, first sample index, samples this dispatch
+    tile: vec4<u32>,    // origin x, origin y, width, height
     cfg: vec4<u32>,     // bounces, specular/glossiness, environment light sampling, texture sets
     env: vec4<f32>,     // sin and cos of the environment rotation
     sigma: vec4<f32>,   // subsurface extinction per color channel
@@ -847,20 +848,22 @@ fn camera_ray(near: vec3<f32>, far: vec3<f32>) -> array<vec3<f32>, 2> {
 fn trace_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let w = P.size.x;
     let h = P.size.y;
-    if (id.x >= w || id.y >= h) {
+    if (id.x >= P.tile.z || id.y >= P.tile.w) {
         return;
     }
-    let i = id.y * w + id.x;
+    let x = P.tile.x + id.x;
+    let y = P.tile.y + id.y;
+    let i = y * w + x;
     var hit = acc_hit[i];
     var alb = acc_alb[i];
     var nrm = acc_nrm[i];
     var bg = acc_env[i];
     for (var k = 0u; k < P.size.w; k++) {
         let pass_index = P.size.z + k;
-        rng = pcg3d(vec3<u32>(id.x, id.y, pass_index * 7919u + 17u)).x | 1u;
+        rng = pcg3d(vec3<u32>(x, y, pass_index * 7919u + 17u)).x | 1u;
         let jx = rnd();
         let jy = rnd();
-        let ndc = vec2<f32>((f32(id.x) + jx) / f32(w) * 2.0 - 1.0, 1.0 - (f32(id.y) + jy) / f32(h) * 2.0);
+        let ndc = vec2<f32>((f32(x) + jx) / f32(w) * 2.0 - 1.0, 1.0 - (f32(y) + jy) / f32(h) * 2.0);
         let a = P.inv_vp * vec4<f32>(ndc, 0.0, 1.0);
         let b = P.inv_vp * vec4<f32>(ndc, 1.0, 1.0);
         let ray = camera_ray(a.xyz / a.w, b.xyz / b.w);

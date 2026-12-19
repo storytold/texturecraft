@@ -3,6 +3,7 @@
 
 struct Post {
     size: vec4<u32>,    // width, height, samples, à-trous step
+    tile_progress: vec4<u32>, // tile width, height, completed tiles, pending samples per pixel
     display: vec4<f32>, // exposure multiplier, ACES (1) or linear (0), environment opacity, denoise (1)
     back_top: vec4<f32>, // rgb background color at the top (linear), a bloom threshold
     back_bottom: vec4<f32>, // rgb background color at the bottom (linear), a unused
@@ -43,6 +44,17 @@ fn guide(i: u32) -> Guide {
     let n = max(a.w, 1.0);
     let nd = acc_nrm[i];
     return Guide(max(a.rgb / n, vec3<f32>(0.02)), normalize_or(nd.xyz, vec3<f32>(0.0, 0.0, 1.0)), nd.w / n, a.w > 0.0);
+}
+
+fn sample_count(i: u32) -> u32 {
+    let x = i % Q.size.x;
+    let y = i / Q.size.x;
+    let tile_width = Q.tile_progress.x;
+    let tile_height = Q.tile_progress.y;
+    let columns = Q.size.x / tile_width + select(0u, 1u, Q.size.x % tile_width != 0u);
+    let pixel_tile = (y / tile_height) * columns + x / tile_width;
+    let pending = select(0u, Q.tile_progress.w, pixel_tile < Q.tile_progress.z);
+    return Q.size.z + min(pending, 0xffffffffu - Q.size.z);
 }
 
 @compute @workgroup_size(8, 8)
@@ -135,7 +147,7 @@ fn to_srgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn trace_scene(i: u32) -> vec4<f32> {
-    let n = f32(max(Q.size.z, 1u));
+    let n = f32(max(sample_count(i), 1u));
     let hits = acc_alb[i].w;
     var mean = acc_hit[i].rgb / max(hits, 1.0);
     if (Q.display.w > 0.5) {
@@ -147,7 +159,7 @@ fn trace_scene(i: u32) -> vec4<f32> {
 fn shade_background(xy: vec2<u32>, glow: vec3<f32>) -> vec3<f32> {
     let uv = (vec2<f32>(xy) + 0.5) / vec2<f32>(Q.size.xy);
     let i = xy.y * Q.size.x + xy.x;
-    let misses = f32(max(Q.size.z, 1u)) - acc_alb[i].w;
+    let misses = max(f32(sample_count(i)) - acc_alb[i].w, 0.0);
     let back = backdrop(uv) + tonemap(glow);
     if (misses > 0.0) {
         return mix(back, tonemap(acc_env[i].rgb / misses + glow), clamp(Q.display.z, 0.0, 1.0));
@@ -168,7 +180,7 @@ fn bloom_texel(p: vec2<u32>) -> vec3<f32> {
         let scene = trace_scene(i);
 
         // The environment accumulator contains only misses, making this contribution premultiplied
-        let environment = acc_env[i].rgb * (clamp(Q.display.z, 0.0, 1.0) / f32(max(Q.size.z, 1u)));
+        let environment = acc_env[i].rgb * (clamp(Q.display.z, 0.0, 1.0) / f32(max(sample_count(i), 1u)));
         return scene.rgb * scene.a + environment;
     }
 
