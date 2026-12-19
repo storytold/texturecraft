@@ -4,6 +4,43 @@ use texturecraft_core::{BakedMap, Channel, Effect, EffectKind, Fill, Layer, Laye
 
 use super::*;
 
+#[test]
+fn pixel_tile_table_budget_is_rejected_before_decode() {
+    let mut project = Project::new("Atlas", "mesh.glb");
+    let set = TextureSet::new("Paint", 0, 128);
+    project.texture_sets.push(set);
+    let layer = Layer::new(project.alloc_id(), "Paint", LayerKind::Paint, &Channel::DEFAULT_SET);
+    let layer_id = project.insert_layer(0, layer, None, false).unwrap();
+    let bytes = pixel_table_bytes(&project, &format!("pixels/layer_{}_{}.bin", layer_id.0, Channel::BaseColor.id())).unwrap().unwrap();
+    assert!(bytes > 0);
+
+    let mut budget = LoadBudget::new(bytes - 1);
+    assert!(budget.take(bytes).is_err());
+    assert_eq!(budget.remaining(), bytes - 1);
+}
+
+#[test]
+fn non_pixel_entries_do_not_force_single_entry_windows() {
+    use std::io::{Cursor, Write};
+
+    use zip::write::SimpleFileOptions;
+    use zip::{ZipArchive, ZipWriter};
+
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["resources/first.bin", "mesh.obj"] {
+        writer.start_file(name, SimpleFileOptions::default()).unwrap();
+        writer.write_all(&[0]).unwrap();
+    }
+    let bytes = writer.finish().unwrap().into_inner();
+    let archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let project = sample().pf.project;
+    let end = load_threads::window_end(&archive, 0, 2, 4, |index| {
+        archive.by_index_data(index).ok().and_then(|entry| entry.name().ok().map(|name| retained_pixel_table_bytes(&project, &name))).unwrap_or(u64::MAX)
+    });
+
+    assert_eq!(end, 2, "two one-byte non-pixel entries and their probes fit the window");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod worker_read_probe;
 
@@ -776,6 +813,16 @@ fn recovery_does_not_accept_unrelated_json_errors() {
     assert!(error.to_string().contains("duplicate field"), "{error}");
 }
 
+fn archive_load_bytes(bytes: &[u8], project: &Project) -> u64 {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    (0..archive.len())
+        .map(|index| {
+            let entry = archive.by_index(index).unwrap();
+            entry.size() + pixel_table_bytes(project, &entry.name().unwrap()).unwrap().unwrap_or(0)
+        })
+        .sum()
+}
+
 #[test]
 fn project_open_limit_counts_every_loaded_entry_kind() {
     let paint = sample().paint;
@@ -794,8 +841,7 @@ fn project_open_limit_counts_every_loaded_entry_kind() {
 
     for (name, data) in entries {
         let bytes = zip_with(&[(&name, data)]);
-        let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        let total_bytes: u64 = (0..archive.len()).map(|index| archive.by_index(index).unwrap().size()).sum();
+        let total_bytes = archive_load_bytes(&bytes, &sample().pf.project);
 
         let accepted = load_capped(&bytes, total_bytes).unwrap();
         let error = load_capped(&bytes, total_bytes - 1).unwrap_err();
@@ -811,8 +857,7 @@ fn project_open_limit_counts_every_loaded_entry_kind() {
 fn project_open_limit_is_shared_across_the_whole_archive() {
     let project = sample().pf;
     let bytes = serial_bytes(&project);
-    let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
-    let total_bytes: u64 = (0..archive.len()).map(|index| archive.by_index(index).unwrap().size()).sum();
+    let total_bytes = archive_load_bytes(&bytes, &project.project);
 
     let accepted = load_capped(&bytes, total_bytes).unwrap();
     let error = load_capped(&bytes, total_bytes - 1).unwrap_err();
@@ -1034,6 +1079,97 @@ fn actual_decompression_is_bounded_even_when_the_declared_size_is_small() {
         matches!(error, FormatError::TooLarge(_)) || error.to_string().contains("larger than its declared uncompressed size"),
         "actual bytes must be bounded independently of ZIP sizes: {error}"
     );
+}
+
+#[test]
+fn decoded_resource_stops_at_its_declared_size_plus_one_probe() {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    writer.start_file("resources/oversized.bin", SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)).unwrap();
+    writer.write_all(&vec![0; 1 << 20]).unwrap();
+    let mut bytes = writer.finish().unwrap().into_inner();
+    let directory = ZipArchive::new(Cursor::new(&bytes)).unwrap().central_directory_start() as usize;
+    bytes.get_mut(directory + 24..directory + 28).unwrap().copy_from_slice(&1u32.to_le_bytes());
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let project = sample().pf.project;
+
+    let (charged_bytes, result) = decode_entry(archive.by_index(0), &project, FORMAT_VERSION, &LoadBudget::new(1024));
+
+    assert!(charged_bytes <= 2, "only the declared byte and overrun probe may be charged: {charged_bytes}");
+    let result_message = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
+    assert!(
+        matches!(&result, Err(FormatError::Malformed { msg, .. }) if msg.contains("larger than its declared uncompressed size")),
+        "the zip reader rejects the overrun as malformed: {result_message}"
+    );
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn parallel_decoders_charge_and_bound_underdeclared_pixel_entries() {
+    fn archive(underdeclare: bool) -> Vec<u8> {
+        let paint = sample().paint;
+        let names = [format!("pixels/layer_{}_{}.bin", paint.0, Channel::BaseColor.id()), format!("pixels/layer_{}_{}.bin", paint.0, Channel::Height.id())];
+        let payloads = [tile_bin(128, 4, &[(0, 0)]), tile_bin(128, 2, &[(0, 0)])];
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, payload) in names.iter().zip(payloads) {
+            writer.start_file(name.as_str(), SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)).unwrap();
+            writer.write_all(&payload).unwrap();
+        }
+        let mut bytes = writer.finish().unwrap().into_inner();
+
+        if underdeclare {
+            let archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            let mut offset = archive.central_directory_start() as usize;
+            drop(archive);
+            for name in names {
+                assert_eq!(bytes.get(offset..offset + 4), Some(b"PK\x01\x02".as_slice()));
+                let name_bytes = usize::from(u16::from_le_bytes(bytes[offset + 28..offset + 30].try_into().unwrap()));
+                let extra_bytes = usize::from(u16::from_le_bytes(bytes[offset + 30..offset + 32].try_into().unwrap()));
+                let comment_bytes = usize::from(u16::from_le_bytes(bytes[offset + 32..offset + 34].try_into().unwrap()));
+                assert_eq!(&bytes[offset + 46..offset + 46 + name_bytes], name.as_bytes());
+                bytes[offset + 24..offset + 28].copy_from_slice(&1_u32.to_le_bytes());
+                offset += 46 + name_bytes + extra_bytes + comment_bytes;
+            }
+        }
+
+        bytes
+    }
+
+    let project = sample().pf;
+    let names = [
+        format!("pixels/layer_{}_{}.bin", sample().paint.0, Channel::BaseColor.id()),
+        format!("pixels/layer_{}_{}.bin", sample().paint.0, Channel::Height.id()),
+    ];
+    let tables = names.map(|name| pixel_table_bytes(&project.project, &name).unwrap().unwrap_or_default());
+    let pending = tables.iter().sum::<u64>() + 4;
+
+    let decode = |bytes: &[u8], pending: u64| {
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let end = load_threads::window_end(&archive, 0, 2, pending, |index| tables[index]);
+        assert_eq!(end, 2, "both entries fit in the declared-byte window");
+        let mut decoded = load_threads::decode_window(&archive, 0..end, &|| Ok(Cursor::new(bytes)), 2, |entry| {
+            decode_entry(entry, &project.project, FORMAT_VERSION, &LoadBudget::new(pending))
+        });
+        for (index, slot) in decoded.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some(decode_entry(archive.by_index(index), &project.project, FORMAT_VERSION, &LoadBudget::new(pending)));
+            }
+        }
+        decoded
+    };
+
+    let valid = decode(&archive(false), u64::MAX);
+    assert!(valid.iter().all(|entry| entry.as_ref().is_some_and(|(_, result)| result.is_ok())));
+
+    let underdeclared = decode(&archive(true), pending);
+    let charged = underdeclared
+        .iter()
+        .map(|entry| {
+            let (bytes, result) = entry.as_ref().expect("both scheduled entries are decoded");
+            assert!(result.is_err(), "an entry that exceeds its declaration must be rejected");
+            *bytes
+        })
+        .sum::<u64>();
+    assert!(charged <= 4, "parallel workers must charge no more than the two declarations plus probes: {charged}");
 }
 
 #[test]

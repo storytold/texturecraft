@@ -458,12 +458,25 @@ fn read_tiles(reader: &mut impl Read, (width, height): (u32, u32), components: u
     let mut shared = craft::zip::Budget::new("project", budget.remaining());
     let mut image = None;
     let result = craft::tcraft::read_tiles(reader, layout, u64::MAX, &mut shared, |x, y, values| {
-        image.get_or_insert_with(|| TileImage::new(width, height, components)).set_tile(x, y, Some(Arc::new(values)));
+        if image.is_none() {
+            image = Some(TileImage::try_new(width, height, components).map_err(|_| craft::tcraft::Error::Limit("tile table allocation failed".into()))?);
+        }
+        if let Some(image) = image.as_mut() {
+            image.set_tile(x, y, Some(Arc::new(values)));
+        }
         Ok(())
     });
     let (bytes, result) = codec_result(result, &shared, budget, entry_name);
 
-    (bytes, result.map(|()| image.unwrap_or_else(|| TileImage::new(width, height, components))))
+    (
+        bytes,
+        result.and_then(|()| {
+            image.map_or_else(
+                || TileImage::try_new(width, height, components).map_err(|_| FormatError::TooLarge(format!("{entry_name}: tile table allocation failed"))),
+                Ok,
+            )
+        }),
+    )
 }
 
 fn read_baked(reader: &mut impl Read, declared_bytes: u64, components: usize, budget: &LoadBudget, entry_name: &str) -> Charged<(u32, u32, Vec<f32>)> {
@@ -523,7 +536,10 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
 ) -> Result<ProjectFile> {
     check_archive(&mut zip, budget.remaining())?;
 
-    let json = read_all(&mut zip.by_name("project.json").map_err(zip_err)?, u64::MAX, &budget, "project.json");
+    let mut project_entry = zip.by_name("project.json").map_err(zip_err)?;
+    let project_entry_bytes = project_entry.size();
+    let json = read_all(&mut project_entry, project_entry_bytes, &budget, "project.json");
+    drop(project_entry);
     let json = charge(&mut budget, json)?;
     let version = craft::tcraft::project_version(&json).map_err(|e| malformed(KIND, format!("project.json: {e}")))?;
     if version > FORMAT_VERSION {
@@ -555,7 +571,27 @@ fn load_archive_on<R: Read + Seek, O: Read + Seek>(
 
     let mut start = 0;
     while start < zip.len() {
-        let end = load_threads::window_end(&zip, start, workers, pending_bytes);
+        let available_bytes = pending_bytes.min(budget.remaining());
+        let metadata = zip.metadata();
+        let end = load_threads::window_end(&zip, start, workers, available_bytes, |index| {
+            metadata
+                .entry(index)
+                .ok()
+                .and_then(|entry| entry.name().ok().map(|name| name.into_owned()))
+                .map(|name| retained_pixel_table_bytes(&project_file.project, &name))
+                .unwrap_or(u64::MAX)
+        });
+        // Reserve every pixel table in the window before workers allocate any of them.
+        // The remaining budget is then shared with the existing parallel payload decoder.
+        for index in start..end {
+            if let Ok(entry) = zip.by_index(index)
+                && let Ok(name) = entry.name()
+                && let Some(bytes) = pixel_table_bytes(&project_file.project, &name)?
+            {
+                budget.take(bytes).map_err(FormatError::TooLarge)?;
+            }
+        }
+
         let mut decoded =
             load_threads::decode_window(&zip, start..end, open, workers, |entry| decode_entry(entry, &project_file.project, version, &budget)).into_iter();
 
@@ -602,6 +638,37 @@ fn drop_world_space_bent_normals(pf: &mut ProjectFile) {
             "Warning: This project was saved with bent normal maps in world space. TextureCraft now bakes them in tangent space and removed the old ones from texture set {}. Bake the Bent Normals map again, or set its image again if it came from a file.",
             names.join(", ")
         ));
+    }
+}
+
+fn pixel_table_bytes(project: &Project, name: &str) -> Result<Option<u64>> {
+    let (set_index, slot_size) = if let Some(rest) = name.strip_prefix("pixels/layer_").and_then(|name| name.strip_suffix(".bin")) {
+        let Some((id, channel_id)) = rest.split_once('_') else { return Ok(None) };
+        let Ok(id) = id.parse::<u64>().map(LayerId) else { return Ok(None) };
+        let Some(_channel) = texturecraft_core::Channel::ALL.into_iter().find(|channel| channel.id() == channel_id) else { return Ok(None) };
+        let Some(set_index) = texture_set_of(project, id) else { return Ok(None) };
+        (set_index, std::mem::size_of::<Option<Arc<Vec<u16>>>>())
+    } else if let Some(rest) = name.strip_prefix("pixels/mask_").and_then(|name| name.strip_suffix(".bin")) {
+        let Ok(id) = rest.parse::<u64>().map(LayerId) else { return Ok(None) };
+        let Some(set_index) = texture_set_of(project, id) else { return Ok(None) };
+        (set_index, std::mem::size_of::<Option<Arc<Vec<u16>>>>())
+    } else {
+        return Ok(None);
+    };
+    let Some(set) = project.texture_sets.get(set_index) else { return Ok(None) };
+    let (width, height) = set.size();
+    let slots = u64::from(width.div_ceil(texturecraft_texel::TILE))
+        .checked_mul(u64::from(height.div_ceil(texturecraft_texel::TILE)))
+        .and_then(|slots| slots.checked_mul(slot_size as u64))
+        .ok_or_else(|| FormatError::TooLarge("pixel tile table size overflows".into()))?;
+    Ok(Some(slots))
+}
+
+fn retained_pixel_table_bytes(project: &Project, name: &str) -> u64 {
+    match pixel_table_bytes(project, name) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => 0,
+        Err(_) => u64::MAX,
     }
 }
 
