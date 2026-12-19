@@ -990,6 +990,13 @@ free camera level. `camera.snapRotate {yaw?, pitch?}`
 camera, the first or the last). The commands have no default keys and are bindable in Settings ▸ Shortcuts.
 None is an undo step.
 
+For the visible background in Rendering mode, set `dome` to `infinite` (default), `sphere` or `flat` with
+`display.set`. Set `opacity` above zero to see it. The finite sphere is centered on the mesh bounds.
+Its `domeRadius` is in multiples of half the bounds diagonal (1 to 100, default 5). The flat dome puts
+the equator at the lowest point of the mesh and projects the lower half of the image onto that disk.
+`domeScale` magnifies the image there (0.1 to 10, default 1). The lighting stays distant. Finish any active stroke before changing the dome. Older builds
+ignore these settings and can drop them when saving.
+
 `display.set` also takes `alignment` (`world` or `camera`: the environment, and the key light with it,
 turns with the camera about the vertical axis), `shadowMode` (`intensive`, `average` or `lightweight`, the
 default: the shadow map's resolution) and `shadowOpacity` (0 to 1, default 1: how dark the shadows are).
