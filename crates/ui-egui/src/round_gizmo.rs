@@ -1028,7 +1028,7 @@ pub(crate) mod tests {
         let app = harness.state_mut();
         let view = app.viewport_rect;
         app.decal_drop = Some(crate::decal_drop::DecalDrop {
-            image: "decal.png".to_owned(),
+            asset: crate::shelf::Asset::Texture("decal.png".to_owned()),
             texture_set: app.session.ts(),
             view_position: vec2(20.0, 20.0),
             view_size: view.size(),

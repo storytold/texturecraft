@@ -23,7 +23,7 @@ pub(crate) enum AssetZone {
     ImageSlot,
     /// The 2D view: alphas and materials.
     View2d,
-    /// The 3D view: alphas, materials (on the texture set they drop on) and textures (decals on that set).
+    /// The 3D view: alphas, materials (on the texture set they drop on) and textures or patterns (decals on that set).
     View3d,
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn takes(zone: AssetZone, asset: &Asset) -> bool {
     match asset {
         Asset::Alpha(_) => true,
         Asset::Material(_) | Asset::Library(_) => zone != AssetZone::Brush,
-        Asset::Texture(_) => zone == AssetZone::View3d,
+        Asset::Texture(_) | Asset::Procedural(_) => zone == AssetZone::View3d,
         Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
     }
 }
@@ -93,10 +93,10 @@ pub(crate) fn view_target(app: &TextureCraftApp, ui: &mut Ui, layer: UiLayer, re
 /// What a drop on `view` does: a texture on a set opens the decal drop, a material goes to the set under the point, the rest applies as a click.
 pub(crate) fn drop(app: &mut TextureCraftApp, drop: ShelfDrop, view: AssetZone) {
     match (&drop.asset, drop.set) {
-        (Asset::Texture(name), Some(texture_set)) if view == AssetZone::View3d => {
+        (Asset::Texture(_) | Asset::Procedural(_), Some(texture_set)) if view == AssetZone::View3d => {
             let rect = app.viewport_rect;
             app.decal_drop = Some(DecalDrop {
-                image: name.clone(),
+                asset: drop.asset.clone(),
                 texture_set,
                 view_position: drop.at - rect.min,
                 view_size: rect.size(),
@@ -131,6 +131,15 @@ pub(crate) fn set_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Opti
     set_at(app, rect, pointer)
 }
 
+/// Show the projected decal frame while an image or procedural pattern is dragged over the 3D view.
+pub(crate) fn show_decal_preview(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) {
+    let Some((payload, pointer)) = drag::dragging::<ShelfDrag>(ui.ctx()) else { return };
+    if !response.rect.contains(pointer) || !matches!(&payload.asset, Asset::Texture(_) | Asset::Procedural(_)) {
+        return;
+    }
+    crate::decal_drop::show_decal_footprint(app, ui, response, &payload.asset);
+}
+
 /// The commands a shelf asset dropped `position` of the row of `layer` runs, in order: a material goes inside a folder
 /// dropped on its middle, above the row on its top edge, else directly below the row; a smart mask replaces the row's
 /// mask; a filter selects the layer and adds itself to its content. Nothing for an alpha or a texture.
@@ -156,6 +165,6 @@ pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition)
         Asset::Filter(filter) => {
             vec![("layer.select", json!({"layer": layer.0})), ("effect.add.filter", json!({"layer": layer.0, "filter": filter, "target": "content"}))]
         }
-        Asset::Alpha(_) | Asset::Texture(_) => Vec::new(),
+        Asset::Alpha(_) | Asset::Texture(_) | Asset::Procedural(_) => Vec::new(),
     }
 }

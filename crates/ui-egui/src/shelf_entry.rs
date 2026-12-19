@@ -63,6 +63,7 @@ impl ShelfKey {
             "mask" => SMART_MASKS.iter().find(|mask| mask.id == self.id).map(ShelfEntry::SmartMask),
             "filter" => FILTERS.iter().find(|filter| filter.id == self.id).map(ShelfEntry::Filter),
             "alpha" => alphas::library().iter().find(|alpha| alpha.id == self.id).map(ShelfEntry::Alpha),
+            "procedural" => ProceduralKind::ALL.into_iter().find(|kind| kind.label() == self.id).map(ShelfEntry::Procedural),
             "image" => Some(ShelfEntry::Image(self.id.clone())),
             _ => None,
         }
@@ -257,7 +258,7 @@ impl ShelfEntry {
         })
     }
 
-    /// The drag payload's asset; brushes and procedurals don't drag
+    /// The drag payload's asset; brushes and environments do not drag
     pub(crate) fn asset(&self) -> Option<Asset> {
         match self {
             ShelfEntry::Material(material) => Some(Asset::Material(material.id)),
@@ -265,7 +266,8 @@ impl ShelfEntry {
             ShelfEntry::Filter(filter) => Some(Asset::Filter(filter.id)),
             ShelfEntry::Alpha(alpha) => Some(Asset::Alpha(&alpha.id)),
             ShelfEntry::Image(name) => Some(Asset::Texture(name.clone())),
-            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) | ShelfEntry::Environment(_) => None,
+            ShelfEntry::Procedural(kind) => Some(Asset::Procedural(*kind)),
+            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Environment(_) => None,
         }
     }
 
@@ -334,6 +336,13 @@ fn seed_changes(kind: ProceduralKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn procedural_keys_resolve_to_drag_payloads() {
+        let kind = ProceduralKind::Checker;
+        let key = ShelfKey { kind: "procedural", id: kind.label().to_owned() };
+        assert!(matches!(key.dragged().and_then(|entry| entry.asset()), Some(Asset::Procedural(found)) if found == kind));
+    }
 
     #[test]
     fn only_seeded_procedurals_include_randomness() {

@@ -4,7 +4,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Tool;
-use texturecraft_engine::core::Channel;
+use texturecraft_engine::core::{Channel, LayerKind, ProceduralKind, Projection, Source};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::materials::MATERIALS;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -63,6 +63,7 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
             (if material.smart { SMART_MATERIALS_TYPE } else { MATERIALS_TYPE }, material.label.to_string())
         }
         Asset::Texture(name) => (TEXTURES_TYPE, name.clone()),
+        Asset::Procedural(kind) => (TEXTURES_TYPE, kind.label().to_owned()),
         _ => panic!("the helper knows the tiles of materials and images only"),
     };
     // Only this tile shows, so it is in view whatever the grid holds
@@ -152,6 +153,37 @@ fn an_image_dropped_on_another_set_asks_for_a_channel_then_goes_to_that_set() {
     assert_eq!(stack_sizes(&harness), vec![before[0], before[1] + 1]);
     let layer = app.session.selected_layer().and_then(|id| app.session.doc.project.layer(id).ok()).unwrap();
     assert_eq!(layer.channels.keys().copied().collect::<Vec<_>>(), [Channel::Roughness], "the image fills the picked channel");
+}
+
+#[test]
+fn a_procedural_drop_asks_for_a_channel_and_keeps_the_pattern_on_that_set() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.prefs.language = "en".into();
+    let asset = Asset::Procedural(ProceduralKind::Checker);
+    let before = stack_sizes(&harness);
+
+    let background = point_over(&harness, None);
+    drop_asset(&mut harness, asset.clone(), background);
+    assert!(!menu_open(&harness, background));
+    assert_eq!(stack_sizes(&harness), before);
+
+    let position = point_over(&harness, Some(1));
+    drop_asset(&mut harness, asset, position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+    assert_eq!(stack_sizes(&harness), before, "opening the menu does not place the decal");
+
+    let distance = |node: &egui_kittest::Node<'_>| node.rect().center().distance(position);
+    harness.get_all_by_label("Roughness").min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap().click();
+    harness.run_steps(2);
+
+    let app = harness.state();
+    assert_eq!(app.session.ts(), 1);
+    assert_eq!(stack_sizes(&harness), vec![before[0], before[1] + 1]);
+    let layer = app.session.selected_layer().and_then(|id| app.session.doc.project.layer(id).ok()).unwrap();
+    let LayerKind::Fill(fill) = &layer.kind else { panic!("expected a fill layer") };
+    assert!(matches!(fill.sources.get(&Channel::Roughness), Some(Source::Procedural { pattern, .. }) if pattern.kind == ProceduralKind::Checker));
+    assert!(matches!(&fill.projection, Projection::Planar { placed: Some(frame), .. } if frame.size[0] == frame.size[1]));
 }
 
 /// Whether the drop menu is open at `position` (its Mask item near there; the item spans the menu's width, so its
