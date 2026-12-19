@@ -138,19 +138,15 @@ pub(crate) fn drop(app: &mut TextureCraftApp, drop: ShelfDrop, view: AssetZone) 
                 screen_position: drop.at,
             });
         }
-        (asset, Some(set)) => {
-            if app.run("textureSet.select", json!({"ts": set})).is_some() {
-                crate::shelf::apply_to_surface(app, asset, drop.part);
-            }
-        }
+        (asset, Some(set)) => onto_set(app, set, asset, drop.part),
         (asset, None) => crate::shelf::apply_dropped(app, asset),
     }
 }
 
 /// Selects texture set `set`, then applies `asset` on it as a drop does.
-pub(crate) fn onto_set(app: &mut TextureCraftApp, set: usize, asset: &Asset) {
+fn onto_set(app: &mut TextureCraftApp, set: usize, asset: &Asset, part: Option<String>) {
     if app.run("textureSet.select", json!({"ts": set})).is_some() {
-        crate::shelf::apply_dropped(app, asset);
+        crate::shelf::apply_to_surface(app, asset, part);
     }
 }
 
