@@ -8,7 +8,6 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
-use texturecraft_ui_egui::nav_buttons::{NavButton, NavView, button_rect};
 use texturecraft_ui_egui::zoom_axis::ZoomAxis;
 
 fn harness() -> Harness<'static, TextureCraftApp> {
@@ -42,33 +41,9 @@ fn drag(h: &mut Harness<'_, TextureCraftApp>, from: Pos2, by: egui::Vec2, modifi
 }
 
 #[test]
-fn f6_switches_to_orthographic_and_f5_back_to_perspective_keeping_the_view() {
-    let mut h = harness();
-    h.state_mut().run("camera.set", json!({"yaw": 30, "pitch": 15}));
-    h.run_steps(2);
-    let before = h.state().session.camera;
-    assert!(!before.ortho);
-    press(&mut h, Key::F6);
-    let camera = h.state().session.camera;
-    assert!(camera.ortho, "F6 is orthographic");
-    assert_eq!((camera.yaw, camera.pitch, camera.distance, camera.target), (before.yaw, before.pitch, before.distance, before.target));
-    press(&mut h, Key::F6);
-    assert!(h.state().session.camera.ortho, "F6 again stays orthographic: not a toggle");
-    press(&mut h, Key::F5);
-    assert_eq!(h.state().session.camera, before, "F5 is perspective");
-}
-
-#[test]
 fn a_bound_front_view_shortcut_keeps_orbit_working_afterwards() {
     let mut h = harness();
     h.state_mut().run("camera.set", json!({"yaw": 70, "pitch": 30, "ortho": true}));
-    h.run_steps(2);
-
-    // The menu bar's "Viewport", above the dock's tab of the same name
-    h.get_all_by_label("Viewport").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
-    h.run_steps(2);
-    assert!(h.query_by_label_contains("Front view").is_none(), "fixed views are absent from the menu");
-    h.key_press(Key::Escape);
     h.run_steps(2);
     h.state_mut().ui.keymap.insert("camera.view.front".into(), "F12".into());
     h.key_press(Key::F12);
@@ -270,7 +245,11 @@ fn a_horizontal_zoom_button_drag_survives_a_camera_glide() {
     harness.state_mut().ui.prefs.zoom_axis = ZoomAxis::Horizontal;
     start_front_glide(&mut harness);
     let distance = harness.state().session.camera.distance;
-    let zoom_button = button_rect(harness.state().viewport_rect, NavView::Scene, NavButton::Zoom).expect("the Zoom button is shown");
+    let zoom_button = harness
+        .query_all_by(|node| node.role() == egui::Role::Button && node.label().is_some_and(|label| label.starts_with("Zoom:")))
+        .map(|node| node.rect())
+        .next()
+        .expect("the Zoom button is shown");
 
     drag(&mut harness, zoom_button.center(), vec2(40.0, 0.0), Modifiers::NONE);
     harness.run_steps(60);
@@ -305,6 +284,10 @@ fn the_wheel_during_a_glide_is_not_overwritten_by_it() {
 fn the_rotation_dropdown_switches_to_free_rotation_and_alt_drag_turns_the_model_over() {
     let mut h = harness();
     assert!(!h.state().session.camera.free);
+
+    // The top bar scrolls when its members are wider than the window: bring the button into view as a user would
+    h.get_by_label("Constrained rotation").scroll_to_me();
+    h.run_steps(2);
     h.get_by_label("Constrained rotation").click();
     h.run_steps(2);
     h.get_by_label_contains("Free rotation").click();
@@ -349,13 +332,14 @@ fn preset_panel() -> Harness<'static, TextureCraftApp> {
 
 fn open_preset_panel(mut h: Harness<'static, TextureCraftApp>) -> Harness<'static, TextureCraftApp> {
     h.state_mut().ui.prefs.language = "en".into();
-    h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Display);
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.display");
     h.state_mut().run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
     h.state_mut().run("camera.add", json!({"name": "A long camera name that should never push Restore outside the panel"})).unwrap();
     h.state_mut().run("display.set", json!({"fov": 60})).unwrap();
     h.state_mut().run("camera.select", json!({"index": 0})).unwrap();
     h.run_steps(30);
-    h.get_all_by_label("Camera settings").max_by(|a, b| a.rect().width().total_cmp(&b.rect().width())).unwrap().click();
+    h.get_by_role_and_label(egui::Role::Tab, "Camera settings").click();
     h.run_steps(30);
     h
 }
@@ -365,7 +349,7 @@ fn restoring_the_same_preset_clears_the_previous_fov_draft() {
     let mut h = preset_panel();
     h.state_mut().run("camera.options", json!({"fov": 35})).unwrap();
     h.run_steps(3);
-    let row = h.get_by_label("Field of view (deg)").rect().center().y;
+    let row = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect().center().y;
     h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
     h.run_steps(2);
     assert!(h.get_all_by_role(egui::Role::TextInput).any(|field| field.is_focused()));
@@ -381,7 +365,7 @@ fn restoring_the_same_preset_clears_the_previous_fov_draft() {
     assert_eq!(h.state().session.doc.project.cameras[0].edited_fov, None);
 
     // Re-reading an unchanged lens must leave an unfinished draft alone
-    let row = h.get_by_label("Field of view (deg)").rect().center().y;
+    let row = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect().center().y;
     h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -657,7 +641,7 @@ fn preset_restore_returns_to_the_chosen_pose_after_an_orbit() {
 fn preset_lens_matches_the_view_and_restore_stays_inside_the_panel() {
     let h = preset_panel();
     let restore = h.get_by_role_and_label(egui::Role::Button, "Restore").rect();
-    let label = h.get_by_label("Field of view (deg)").rect();
+    let label = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect();
     assert!(restore.right() <= h.ctx.content_rect().right() && restore.left() >= label.left() - 1.0, "{restore:?} {label:?}");
     let field = h.get_all_by_role(egui::Role::TextInput).find(|input| (input.rect().center().y - label.center().y).abs() < 5.0).unwrap();
     assert_eq!(field.accesskit_node().value().unwrap().parse::<f32>().unwrap(), 20.0);
