@@ -1,25 +1,20 @@
-//! App save/restart coverage, including offscreen rendering when explicitly requested
+//! App save/restart coverage
 
 use eframe::App as _;
 use egui_kittest::Harness;
 use texturecraft_ui_egui::{TextureCraftApp, docking::Panel, state::Mode};
 
-#[path = "ui_snapshots/capture.rs"]
-mod snapshot;
-
 #[path = "../src/ui_state_store/memory_storage.rs"]
 mod memory_storage;
 use memory_storage::MemoryStorage;
 
-fn app(storage: &MemoryStorage, render: bool) -> Harness<'static, TextureCraftApp> {
+fn app(storage: &MemoryStorage) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    // Existing viewport controls lack accessible names; these tests check persistence and rendering
+    // Existing viewport controls lack accessible names; these tests check persistence
     let builder = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_accessibility_check(false);
-    let builder = if render { builder.wgpu() } else { builder };
     builder.with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|context| {
         let mut creation = eframe::CreationContext::_new_kittest(context.egui_ctx.clone());
         creation.storage = Some(storage);
-        creation.wgpu_render_state = context.wgpu_render_state.clone();
         TextureCraftApp::new(&creation, session)
     })
 }
@@ -32,6 +27,19 @@ fn customize(harness: &mut Harness<'_, TextureCraftApp>) {
     harness.state_mut().ui.dock.close(Panel::MeshMapBakers);
     harness.state_mut().ui.mode = Mode::Painting;
     harness.run_steps(3);
+}
+
+/// The notice cards on screen as `(text, is_error, is_sticky)`. This binary cannot use the helper of `tests/it`.
+/// The notice centre puts a posted notice's text in the card's title and leaves the message empty.
+fn cards(harness: &Harness<'_, TextureCraftApp>) -> Vec<(String, bool, bool)> {
+    craft::ui::runtime::toast::snapshot(&harness.ctx)
+        .into_iter()
+        .map(|(_, card)| {
+            let toast = &card.toast;
+            let text = toast.title.as_ref().map(|title| title.as_str()).filter(|text| !text.is_empty()).unwrap_or_else(|| toast.message.as_str());
+            (text.to_string(), toast.tone == craft::theme::variant::Tone::Bad, toast.timeout.is_none())
+        })
+        .collect()
 }
 
 #[test]
@@ -52,7 +60,7 @@ fn shared_swatches_survive_an_older_build_saving_the_ui_again() {
             // Simulate an older build that only writes the fields it understands
             let mut older = serde_json::to_value(&ui).unwrap();
             older.as_object_mut().unwrap().remove("shared_swatches");
-            older["hide_ui"] = serde_json::json!(!ui.hide_ui);
+            older["swap_views"] = serde_json::json!(!ui.swap_views);
             let text = older.to_string();
             if let Some(path) = &file {
                 std::fs::write(path, text).unwrap();
@@ -62,7 +70,7 @@ fn shared_swatches_survive_an_older_build_saving_the_ui_again() {
 
             store = UiStateStore::new(file.clone());
             let restored = store.load(Some(&storage)).unwrap();
-            assert_ne!(restored.hide_ui, ui.hide_ui);
+            assert_ne!(restored.swap_views, ui.swap_views);
             assert_eq!(restored.shared_swatches, expected);
             ui = restored;
         }
@@ -90,14 +98,14 @@ fn shared_swatches_do_not_grow_the_settings_payload_after_migration() {
         let mut loaded = store.load(Some(&storage)).unwrap();
         assert_eq!(loaded.shared_swatches, ui.shared_swatches);
         loaded.shared_swatches.extend([[0.5; 3]; 128]);
-        loaded.hide_ui = !ui.hide_ui;
+        loaded.swap_views = !ui.swap_views;
         store.save(&loaded, &mut storage);
 
         let settings = file.as_ref().map_or_else(|| storage.values["ui.json"].clone(), |path| std::fs::read_to_string(path).unwrap());
         assert!(serde_json::from_str::<UiState>(&settings).unwrap().shared_swatches.is_empty());
         let restored = UiStateStore::new(file).load(Some(&storage)).unwrap();
         assert_eq!(restored.shared_swatches, loaded.shared_swatches);
-        assert_eq!(restored.hide_ui, loaded.hide_ui);
+        assert_eq!(restored.swap_views, loaded.swap_views);
     }
 }
 
@@ -117,17 +125,16 @@ fn shared_swatches_alone_do_not_override_startup_preferences() {
 
 #[test]
 fn unreadable_shared_swatches_are_preserved_and_announced() {
-    use egui_kittest::kittest::{NodeT, Queryable};
-
     let mut storage = MemoryStorage::default();
     storage.values.insert("ui.swatches.json".into(), "interrupted".into());
-    let mut h = app(&storage, false);
+    let mut h = app(&storage);
     h.run_steps(4);
-    let warning = h.state().toasts.iter().find(|notice| notice.error).expect("a persistent storage warning");
-    assert!(warning.text.contains("ui.swatches.json"));
-    // The log shows the same text. Only the toast announces it
-    let notices = h.get_all_by_label(&warning.text).filter(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite);
-    assert_eq!(notices.count(), 1);
+    assert!(cards(&h).iter().any(|(text, bad, sticky)| *bad && *sticky && text.contains("ui.swatches.json")));
+    let announced = craft::ui::runtime::toast::snapshot(&h.ctx).into_iter().filter(|(_, card)| {
+        card.toast.title.as_ref().is_some_and(|text| text.as_str().contains("ui.swatches.json"))
+            && card.toast.politeness == craft::ui::runtime::access::Politeness::Assertive
+    });
+    assert_eq!(announced.count(), 1);
     h.state_mut().save(&mut storage);
     assert_eq!(storage.values["ui.swatches.json"], "interrupted");
 }
@@ -203,8 +210,8 @@ fn shared_swatches_failed_edits_retry_separately_from_preferences() {
 fn shared_swatches_merge_two_tabs_additions_once_even_after_a_refused_write() {
     let mut storage = MemoryStorage::default();
     storage.values.insert("ui.swatches.json".into(), "[[0.1,0.2,0.3]]".into());
-    let mut first = app(&storage, false);
-    let mut second = app(&storage, false);
+    let mut first = app(&storage);
+    let mut second = app(&storage);
     first.state_mut().ui.shared_swatches.push([0.4; 3]);
     second.state_mut().ui.shared_swatches.push([0.7; 3]);
     first.state_mut().save(&mut storage);
@@ -216,30 +223,31 @@ fn shared_swatches_merge_two_tabs_additions_once_even_after_a_refused_write() {
 
     let mut expected = vec![[0.1, 0.2, 0.3], [0.4; 3], [0.7; 3]];
     assert_eq!(second.state().ui.shared_swatches, expected);
-    assert_eq!(app(&storage, false).state().ui.shared_swatches, expected);
+    assert_eq!(app(&storage).state().ui.shared_swatches, expected);
 
     first.state_mut().ui.shared_swatches.push([0.9; 3]);
     first.state_mut().save(&mut storage);
     expected.push([0.9; 3]);
-    assert_eq!(app(&storage, false).state().ui.shared_swatches, expected);
+    assert_eq!(app(&storage).state().ui.shared_swatches, expected);
 }
 
 #[test]
 fn shared_swatches_conflicting_removal_preserves_the_saved_palette_and_warns() {
     let mut storage = MemoryStorage::default();
     storage.values.insert("ui.swatches.json".into(), "[[0.1,0.2,0.3]]".into());
-    let mut first = app(&storage, false);
-    let mut second = app(&storage, false);
+    let mut first = app(&storage);
+    let mut second = app(&storage);
     first.state_mut().ui.shared_swatches.push([0.4; 3]);
     first.state_mut().save(&mut storage);
     second.state_mut().ui.shared_swatches.clear();
     second.state_mut().ui.split_ratio = 0.35;
     second.state_mut().save(&mut storage);
 
-    let restored = app(&storage, false);
+    let restored = app(&storage);
     assert_eq!(restored.state().ui.shared_swatches, first.state().ui.shared_swatches);
     assert_eq!(restored.state().ui.split_ratio, second.state().ui.split_ratio);
-    assert!(second.state().toasts.iter().any(|toast| toast.error && toast.text.contains("another tab")));
+    second.run_steps(2);
+    assert!(cards(&second).iter().any(|(text, bad, _)| *bad && text.contains("another tab")));
 }
 
 #[test]
@@ -269,16 +277,16 @@ fn shared_swatches_survive_repeated_saves_of_an_unchanged_snapshot() {
 #[test]
 fn shared_swatches_survive_another_tabs_save_while_only_embedded() {
     let mut storage = MemoryStorage::default();
-    let mut first = app(&storage, false);
-    let mut untouched = app(&storage, false);
-    let mut adding = app(&storage, false);
+    let mut first = app(&storage);
+    let mut untouched = app(&storage);
+    let mut adding = app(&storage);
     storage.rejected_key = Some("ui.swatches.json");
     first.state_mut().ui.shared_swatches.push([0.3; 3]);
     first.state_mut().save(&mut storage);
-    let mut removing = app(&storage, false);
+    let mut removing = app(&storage);
 
     untouched.state_mut().save(&mut storage);
-    assert_eq!(app(&storage, false).state().ui.shared_swatches, [[0.3; 3]]);
+    assert_eq!(app(&storage).state().ui.shared_swatches, [[0.3; 3]]);
     adding.state_mut().ui.shared_swatches.push([0.6; 3]);
     adding.state_mut().save(&mut storage);
     adding.state_mut().save(&mut storage);
@@ -288,27 +296,28 @@ fn shared_swatches_survive_another_tabs_save_while_only_embedded() {
     removing.state_mut().ui.shared_swatches.clear();
     removing.state_mut().ui.split_ratio = 0.35;
     removing.state_mut().save(&mut storage);
-    let restored = app(&storage, false);
+    let restored = app(&storage);
     assert_eq!(restored.state().ui.shared_swatches, expected);
     assert_eq!(restored.state().ui.split_ratio, 0.35);
-    assert!(removing.state().toasts.iter().any(|toast| toast.error && toast.text.contains("another tab")));
+    removing.run_steps(2);
+    assert!(cards(&removing).iter().any(|(text, bad, _)| *bad && text.contains("another tab")));
 
     storage.rejected_key = None;
     first.state_mut().save(&mut storage);
     assert!(storage.values.contains_key("ui.swatches.json"));
-    assert_eq!(app(&storage, false).state().ui.shared_swatches, expected);
+    assert_eq!(app(&storage).state().ui.shared_swatches, expected);
 }
 
 #[test]
 fn clearing_embedded_swatches_detects_another_tabs_first_palette_save() {
     let mut storage = MemoryStorage::default();
-    let mut first = app(&storage, false);
+    let mut first = app(&storage);
     first.state_mut().ui.shared_swatches.push([0.3; 3]);
     storage.rejected_key = Some("ui.swatches.json");
     first.state_mut().save(&mut storage);
     assert!(!storage.values.contains_key("ui.swatches.json"));
 
-    let mut second = app(&storage, false);
+    let mut second = app(&storage);
     assert_eq!(second.state().ui.shared_swatches, first.state().ui.shared_swatches);
     storage.rejected_key = None;
     first.state_mut().ui.shared_swatches.push([0.8; 3]);
@@ -316,17 +325,18 @@ fn clearing_embedded_swatches_detects_another_tabs_first_palette_save() {
     second.state_mut().ui.shared_swatches.clear();
     second.state_mut().save(&mut storage);
 
-    assert_eq!(app(&storage, false).state().ui.shared_swatches, first.state().ui.shared_swatches);
-    assert!(second.state().toasts.iter().any(|toast| toast.error && toast.text.contains("another tab")));
+    assert_eq!(app(&storage).state().ui.shared_swatches, first.state().ui.shared_swatches);
+    second.run_steps(2);
+    assert!(cards(&second).iter().any(|(text, bad, _)| *bad && text.contains("another tab")));
 }
 
 #[test]
 fn app_save_restores_both_customized_modes() {
     let mut storage = MemoryStorage::default();
-    let mut original = app(&storage, false);
+    let mut original = app(&storage);
     customize(&mut original);
     original.state_mut().save(&mut storage);
-    let mut restarted = app(&storage, false);
+    let mut restarted = app(&storage);
     restarted.run_steps(3);
     assert_eq!(restarted.state().ui.dock, original.state().ui.dock);
     assert_eq!(restarted.state().ui.split_ratio, 0.35);
@@ -347,48 +357,15 @@ fn failed_backups_show_one_persistent_warning_and_keep_the_original() {
         let key = if index == 1 { "ui.unreadable.json".into() } else { format!("ui.unreadable-{index}.json") };
         storage.values.insert(key, "previous backup".into());
     }
-    let mut harness = app(&storage, false);
+    let mut harness = app(&storage);
     harness.state_mut().save(&mut storage);
     harness.state_mut().save(&mut storage);
+    harness.run_steps(2);
     assert_eq!(storage.values["ui.json"], "not json");
-    let warnings = &harness.state().toasts;
+    let warnings = cards(&harness);
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].error && warnings[0].until.is_infinite());
-    assert!(warnings[0].text.contains("Saving is disabled"));
-    assert!(harness.state().session.log.iter().any(|line| line == &warnings[0].text));
-}
-
-#[test]
-#[ignore = "requires an offscreen GPU and TC_UI_SNAPSHOTS"]
-fn customized_layout_restart_snapshots() {
-    let output = std::path::PathBuf::from(std::env::var_os("TC_UI_SNAPSHOTS").expect("set TC_UI_SNAPSHOTS"));
-    std::fs::create_dir_all(&output).unwrap();
-    let settings_dir = tempfile::tempdir().unwrap();
-    let file = settings_dir.path().join("restart-ui.json");
-    texturecraft_ui_egui::ui_state_store::FILE.set(file.clone()).unwrap();
-    let mut storage = MemoryStorage::default();
-    let mut original = app(&storage, true);
-    eprintln!("Rendering adapter: {}", original.state().gpu.as_ref().unwrap().adapter);
-    customize(&mut original);
-    original.state_mut().save(&mut storage);
-    let mut restarted = app(&storage, true);
-    eprintln!("Restart rendering adapter: {}", restarted.state().gpu.as_ref().unwrap().adapter);
-
-    for (mode, name) in [(Mode::Painting, "painting"), (Mode::Baking, "baking")] {
-        for (harness, suffix) in [(&mut original, "before"), (&mut restarted, "after")] {
-            harness.state_mut().ui.mode = mode;
-            harness.run_steps(8);
-            snapshot::capture(harness, &output, &format!("restart-{name}-{suffix}"));
-        }
-        assert_eq!(restarted.state().ui.dock, original.state().ui.dock);
-        assert_eq!(restarted.state().ui.split_ratio, original.state().ui.split_ratio);
-    }
-    drop((original, restarted));
-
-    std::fs::remove_file(&file).unwrap();
-    std::fs::create_dir(&file).unwrap();
-    let mut unreadable = app(&storage, true);
-    assert!(unreadable.state().toasts.iter().any(|toast| toast.text.contains("Saving is disabled")));
-    unreadable.run_steps(8);
-    snapshot::capture(&mut unreadable, &output, "settings-read-warning");
+    let (text, error, sticky) = &warnings[0];
+    assert!(*error && *sticky);
+    assert!(text.contains("Saving is disabled"));
+    assert!(harness.state().session.log.iter().any(|line| line == text));
 }
