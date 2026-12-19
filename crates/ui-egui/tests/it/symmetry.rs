@@ -2,7 +2,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable, by};
+use egui_kittest::kittest::{NodeT, Queryable, by};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
 use texturecraft_engine::geom::glam::Vec3;
@@ -26,6 +26,8 @@ fn app_harness() -> Harness<'static, TextureCraftApp> {
         .wgpu()
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    // Literal accessibility labels below need stable English across host locales.
+    harness.state_mut().ui.prefs.language = "en".into();
     harness.state_mut().session.tool.tool = Tool::Paint;
     harness.run_steps(4);
     harness
@@ -165,6 +167,51 @@ fn radial_axis_edits_preserve_combined_symmetry() {
     assert_eq!(settings["symmetryAngleSpan"], json!(215.0));
     assert!(harness.state().session.revision > revision, "the edit runs the brush command");
     assert_eq!(harness.state().session.history_labels(), history);
+}
+
+#[test]
+fn the_symmetry_popup_keeps_its_visible_labels_and_large_radial_preview() {
+    use egui::accesskit::Role;
+
+    let mut harness = app_harness();
+    harness.state_mut().run("tool.brush", json!({"symmetryX": true, "symmetryRadial": 6})).unwrap();
+    harness.run_steps(2);
+    let adjacent_pickers = |harness: &Harness<'_, TextureCraftApp>| harness.query_all_by_role_and_label(Role::Button, "Pick color").count();
+    let before = adjacent_pickers(&harness);
+    settings_button(&harness).click();
+    harness.run_steps(2);
+
+    let axis = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Axis").rect();
+    let first_radio = harness.get_by_role_and_label(egui::accesskit::Role::RadioButton, "X").rect();
+    assert!(axis.right() <= first_radio.left() && first_radio.y_range().contains(axis.center().y), "Axis shares the radio buttons' row");
+
+    let label = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Symmetry color display");
+    assert!(label.rect().is_positive(), "the color name is visible beside its swatch");
+    let swatch = harness.get_by_role_and_label(egui::accesskit::Role::ColorWell, "Symmetry color display");
+    assert!(swatch.rect().width() <= 48.0, "the color swatch keeps its compact 48-point size: {:?}", swatch.rect());
+    assert_eq!(adjacent_pickers(&harness), before, "the compact swatch has no adjacent screen-pick button");
+    let preview = harness.get_by_label("Radial copies");
+    assert!(preview.rect().width() >= 90.0, "the radial preview retains its 96-point target size: {:?}", preview.rect());
+
+    swatch.click();
+    harness.run_steps(3);
+    assert!(harness.query_by_role_and_label(Role::Button, "Sample color from the screen").is_some(), "the opened picker retains its screen-pick button");
+}
+
+#[test]
+fn symmetry_center_buttons_are_disabled_for_inactive_axes() {
+    let mut harness = app_harness();
+    harness.state_mut().run("tool.brush", json!({"symmetryX": true})).unwrap();
+    settings_button(&harness).click();
+    harness.run_steps(2);
+
+    assert!(!harness.get_by_role_and_label(egui::accesskit::Role::Button, "Center X").accesskit_node().is_disabled());
+    for axis in ["Y", "Z"] {
+        assert!(
+            harness.get_by_role_and_label(egui::accesskit::Role::Button, &format!("Center {axis}")).accesskit_node().is_disabled(),
+            "an inactive axis cannot be centered",
+        );
+    }
 }
 
 #[test]

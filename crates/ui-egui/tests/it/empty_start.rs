@@ -1,7 +1,7 @@
 //! The app starts with no project and no popup; File > Close goes back to that empty state.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::{TextureCraftApp, menus};
@@ -62,6 +62,10 @@ fn the_empty_views_keep_the_view_picker_and_drop_the_camera_picker() {
     let empty = empty();
 
     assert!(!has_camera_picker(&empty), "no camera picker");
+    assert!(
+        empty.get_by_label("Screenshot of the viewport").accesskit_node().is_disabled(),
+        "the empty window keeps the viewport action visible but unavailable",
+    );
 
     // Only count the Material pickers between the side panels
     let pickers = painted(&empty).iter().filter(|(text, x)| text == "Material" && (300.0..1200.0).contains(x)).count();
@@ -72,6 +76,7 @@ fn the_empty_views_keep_the_view_picker_and_drop_the_camera_picker() {
     let open = open_project();
 
     assert!(has_camera_picker(&open), "with a project the camera picker is there");
+    assert!(!open.get_by_label("Screenshot of the viewport").accesskit_node().is_disabled(), "the viewport action is available with a project");
 }
 
 #[test]
