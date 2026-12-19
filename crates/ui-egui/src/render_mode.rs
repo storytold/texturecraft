@@ -1495,6 +1495,16 @@ pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
     Field::new(tr("Samples")).value(samples.clone()).show(ui, |ui, _| {
         Text::new(samples.clone()).shade(Shade::Muted).show(ui);
     });
+    if app.session.project_open {
+        let (low, high) = app.viewport_mesh_bounds.get(&app.session.mesh);
+        let size = high - low;
+        Text::new(tr("Model size (world units)")).show(ui);
+        for (label, value) in [(n_("Width (X) {size}"), size.x), (n_("Height (Y) {size}"), size.y), (n_("Depth (Z) {size}"), size.z)] {
+            // Below a tenth, three decimal places can leave fewer than three significant digits
+            let shown = if value != 0.0 && !(0.1..1e6).contains(&value) { format!("{value:.3e}") } else { format!("{value:.3}") };
+            Text::new(trf(label, &[("size", &shown)])).shade(Shade::Muted).show(ui);
+        }
+    }
     Text::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings.")).shade(Shade::Muted).show(ui);
 }
 

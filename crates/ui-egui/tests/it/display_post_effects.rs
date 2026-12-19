@@ -63,12 +63,15 @@ fn set_switch(harness: &mut Harness<'_, TextureCraftApp>, on: bool) {
     assert_eq!(display(harness).post_effects, on);
 }
 
-/// Raises the slider labelled `label` to its end with the keyboard; a locked slider takes no focus, so the key does nothing
+/// Raise an enabled slider with End. Press a disabled track away from its starting value.
 fn drag(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
     harness.get_by_role_and_label(Role::Slider, label).scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);
     let slider = harness.get_by_role_and_label(Role::Slider, label);
-    if !slider.accesskit_node().is_disabled() {
+    if slider.accesskit_node().is_disabled() {
+        let target = slider.rect().lerp_inside(egui::vec2(0.75, 0.5));
+        crate::filter_support::click_at(harness, target);
+    } else {
         slider.focus();
         harness.run_steps(2);
         harness.key_press(egui::Key::End);

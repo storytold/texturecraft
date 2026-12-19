@@ -68,7 +68,7 @@ pub(crate) enum ViewChoice {
 
 /// The picker's open image list: kept in the member's own memory, as a binding the host gives would close it on the next pass
 #[derive(Clone, Default)]
-struct OtherPickerOpen(bool);
+struct OtherPickerOpen(Option<u64>);
 
 /// The pick that stands for the view now
 fn current(app: &TextureCraftApp) -> ViewChoice {
@@ -175,6 +175,10 @@ fn image_picker(app: &TextureCraftApp, ui: &mut Ui, at: Pos2, open: &mut bool) -
 fn member(app: &TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>) -> Option<ViewChoice> {
     let entries = entries(app);
     let mut select = Select::new(tr("View mode").to_owned(), Bind::given(current(app)), &entries).enabled(app.session.project_open);
+    let rendering = app.ui.mode == crate::state::Mode::Rendering;
+    if rendering {
+        select = select.enabled(false).tooltip(crate::display_settings::viewport_hint());
+    }
     if app.session.view == ViewMode::Image {
         select = select.unlisted_label(app.session.view_image.clone().unwrap_or_else(|| tr(OTHER).to_owned()));
     }
@@ -182,11 +186,16 @@ fn member(app: &TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>) -> Option<Vie
     // Only a pick counts: a proposal while the list is open, and the cancel that restores the value, change nothing
     let picked = out.events.committed().cloned();
 
-    let open = &mut cx.memory::<OtherPickerOpen>().0;
-    if picked == Some(ViewChoice::Other) {
-        *open = true;
+    // A hidden member retains shown memory for a grace period. A brief trip to Rendering
+    // must close its old image list even when the header was never drawn in that mode.
+    let opened = &mut cx.memory::<OtherPickerOpen>().0;
+    if rendering {
+        *opened = None;
+        return None;
     }
-    let image = if *open { image_picker(app, ui, out.response.rect.left_bottom(), open) } else { None };
+    let mut open = picked == Some(ViewChoice::Other) || *opened == Some(app.view_picker_epoch);
+    let image = if open { image_picker(app, ui, out.response.rect.left_bottom(), &mut open) } else { None };
+    *opened = open.then_some(app.view_picker_epoch);
     match (image, picked) {
         (Some(name), _) => Some(ViewChoice::Image(name)),
         (None, Some(ViewChoice::Other)) => None,
@@ -205,5 +214,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The picker as a member of the view header (the `Placed` of `furniture::show`): its pick lands in `out` and the
 /// caller applies it after `arrange`, since the body runs once for the sizing and once for the show.
 pub(crate) fn placed<'c>(app: &'c TextureCraftApp, out: &'c mut Option<ViewChoice>) -> Option<Placed<'c>> {
+    if app.ui.mode == crate::state::Mode::Rendering && app.session.project_open {
+        return None;
+    }
     Some(Placed::container_with_output("view_mode", Stack::new(), move |ui, cx| member(app, ui, cx), out))
 }
