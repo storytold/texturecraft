@@ -68,7 +68,7 @@ pub(crate) enum ViewChoice {
 
 /// The picker's open image list: kept in the member's own memory, as a binding the host gives would close it on the next pass
 #[derive(Clone, Default)]
-struct OtherPickerOpen(bool);
+struct OtherPickerOpen(Option<u64>);
 
 /// The pick that stands for the view now
 fn current(app: &TextureCraftApp) -> ViewChoice {
@@ -186,15 +186,16 @@ fn member(app: &TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>) -> Option<Vie
     // Only a pick counts: a proposal while the list is open, and the cancel that restores the value, change nothing
     let picked = out.events.committed().cloned();
 
-    let open = &mut cx.memory::<OtherPickerOpen>().0;
+    // A hidden member retains shown memory for a grace period. A brief trip to Rendering
+    // must close its old image list even when the header was never drawn in that mode.
+    let opened = &mut cx.memory::<OtherPickerOpen>().0;
     if rendering {
-        *open = false;
+        *opened = None;
         return None;
     }
-    if picked == Some(ViewChoice::Other) {
-        *open = true;
-    }
-    let image = if *open { image_picker(app, ui, out.response.rect.left_bottom(), open) } else { None };
+    let mut open = picked == Some(ViewChoice::Other) || *opened == Some(app.view_picker_epoch);
+    let image = if open { image_picker(app, ui, out.response.rect.left_bottom(), &mut open) } else { None };
+    *opened = open.then_some(app.view_picker_epoch);
     match (image, picked) {
         (Some(name), _) => Some(ViewChoice::Image(name)),
         (None, Some(ViewChoice::Other)) => None,

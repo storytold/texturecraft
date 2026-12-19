@@ -496,6 +496,8 @@ pub struct TextureCraftApp {
     pub last_paint_uv: Option<uv_paint_point::UvPaintPoint>,
     /// The fill whose Move on model pad is held down: dragging slides its projection, Shift or the right button turns it, the wheel scales it
     pub moving_on_model: Option<move_hold::MoveHold>,
+    /// Invalidates open view-mode image lists while Rendering hides their headers.
+    view_picker_epoch: u64,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: properties_popup::PropertiesPopup,
     /// A view press answered or ended a waiting pick: the Properties popup stays open until that press's button is up.
@@ -762,6 +764,7 @@ impl TextureCraftApp {
             last_paint_point: None,
             last_paint_uv: None,
             moving_on_model: None,
+            view_picker_epoch: 0,
             properties_popup: properties_popup::PropertiesPopup { open: false, at: egui::Pos2::ZERO, bounds: egui::Rect::NOTHING },
             pick_press_held: false,
             generator_point_pick: None,
@@ -1918,6 +1921,9 @@ impl eframe::App for TextureCraftApp {
             self.ui.mode = state::Mode::Painting;
         }
 
+        if self.ui.mode == state::Mode::Rendering {
+            self.view_picker_epoch = self.view_picker_epoch.wrapping_add(1);
+        }
         self.ui.sync_mode_dock();
         let banner_shown = self.banner.is_some();
         // The window takes dropped files; Project Configuration holds it, and only images reach through

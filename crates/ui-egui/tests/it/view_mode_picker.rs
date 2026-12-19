@@ -71,3 +71,20 @@ fn removing_the_shown_image_brings_the_material_back() {
     assert_eq!(h.state().session.view, ViewMode::Material);
     picker(&h, "Material");
 }
+
+#[test]
+fn returning_from_rendering_keeps_the_header_image_list_closed() {
+    use texturecraft_ui_egui::state::Mode;
+    let mut h = harness();
+    let name = h.state_mut().session.import_resource_bytes("stone.png", png()).unwrap();
+    h.run_steps(3);
+    open(&mut h, "Material");
+    pick_last(&mut h);
+    h.get_by_label(&name);
+    h.state_mut().ui.mode = Mode::Rendering;
+    h.run_steps(1);
+    h.state_mut().ui.mode = Mode::Painting;
+    h.run_steps(3);
+    picker(&h, "Material");
+    assert!(h.query_by_label(&name).is_none());
+}
