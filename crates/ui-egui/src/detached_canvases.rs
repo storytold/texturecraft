@@ -122,14 +122,14 @@ impl DetachedCanvases {
         bounds.filter(|bounds| bounds.valid())
     }
 
-    pub fn remember_bounds(&mut self, canvas: Canvas, bounds: CanvasBounds) {
-        if !bounds.valid() {
+    pub fn remember_bounds(&mut self, canvas: Canvas, reported_bounds: CanvasBounds) {
+        if !reported_bounds.valid() {
             return;
         }
         if self.detached(canvas) {
             if let Some(mut pending) = self.pending_window_bounds {
                 if pending.canvas == canvas {
-                    if !readback_matches(pending.requested, bounds) && pending.ignored_readbacks < STALE_WINDOW_READBACKS_AFTER_BOUNDS_PATCH {
+                    if !readback_matches(pending.requested, reported_bounds) && pending.ignored_readbacks < STALE_WINDOW_READBACKS_AFTER_BOUNDS_PATCH {
                         pending.ignored_readbacks += 1;
                         self.pending_window_bounds = Some(pending);
                         return;
@@ -139,6 +139,11 @@ impl DetachedCanvases {
                     self.pending_window_bounds = None;
                 }
             }
+        }
+        let known_position =
+            if self.detached(canvas) { self.window_bounds.and_then(|bounds| bounds.position) } else { self.bounds(canvas).and_then(|bounds| bounds.position) };
+        let bounds = CanvasBounds { position: reported_bounds.position.or(known_position), ..reported_bounds };
+        if self.detached(canvas) {
             self.window_bounds = Some(bounds);
         }
         match canvas {
@@ -221,6 +226,58 @@ mod tests {
     }
 
     #[test]
+    fn positionless_reports_preserve_known_positions_without_inventing_one() {
+        for position in [[-800.0, 20.0], [640.0, -240.0]] {
+            let known = CanvasBounds { position: Some(position), size: [640.0, 480.0] };
+            let mut canvases = DetachedCanvases::default();
+            canvases.remember_bounds(Canvas::TwoD, known);
+
+            canvases.remember_bounds(Canvas::TwoD, CanvasBounds { position: None, size: [800.0, 600.0] });
+
+            assert_eq!(canvases.bounds(Canvas::TwoD), Some(CanvasBounds { position: Some(position), size: [800.0, 600.0] }));
+        }
+
+        let mut unknown = DetachedCanvases::default();
+        unknown.remember_bounds(Canvas::TwoD, CanvasBounds { position: None, size: [800.0, 600.0] });
+        assert_eq!(unknown.bounds(Canvas::TwoD), Some(CanvasBounds { position: None, size: [800.0, 600.0] }));
+    }
+
+    #[test]
+    fn active_positionless_report_uses_current_window_after_canvas_swap() {
+        let window = CanvasBounds { position: Some([-800.0, 20.0]), size: [640.0, 480.0] };
+        let two_d_saved = CanvasBounds { position: Some([120.0, -60.0]), size: [800.0, 600.0] };
+        let mut canvases = DetachedCanvases::default();
+        canvases.remember_bounds(Canvas::TwoD, two_d_saved);
+        canvases.set_detached(Canvas::ThreeD, true);
+        canvases.remember_bounds(Canvas::ThreeD, window);
+
+        canvases.swap();
+        canvases.remember_bounds(Canvas::TwoD, CanvasBounds { position: None, size: [800.0, 600.0] });
+
+        let expected = CanvasBounds { position: window.position, size: [800.0, 600.0] };
+        assert_eq!(canvases.window_bounds(), Some(expected));
+        assert_eq!(canvases.bounds(Canvas::TwoD), Some(expected));
+    }
+
+    #[test]
+    fn inherited_position_does_not_acknowledge_positioned_bounds_patch() {
+        let old = CanvasBounds { position: Some([-800.0, 20.0]), size: [400.0, 300.0] };
+        let requested = CanvasBounds { position: Some([30.0, -40.0]), size: [640.0, 480.0] };
+        let mut previous = DetachedCanvases::default();
+        previous.set_detached(Canvas::TwoD, true);
+        previous.remember_bounds(Canvas::TwoD, old);
+
+        let mut updated = DetachedCanvases::default();
+        updated.remember_bounds(Canvas::TwoD, requested);
+        updated.restore_runtime_from(&previous);
+        updated.remember_bounds(Canvas::TwoD, CanvasBounds { position: None, size: [640.0, 480.0] });
+
+        assert_eq!(updated.pending_window_bounds.unwrap().ignored_readbacks, 1);
+        assert_eq!(updated.bounds(Canvas::TwoD), Some(requested));
+        assert_eq!(updated.window_bounds(), Some(requested));
+    }
+
+    #[test]
     fn active_bounds_patch_waits_for_native_readback_before_accepting_geometry() {
         let mut previous = DetachedCanvases::default();
         let old = CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
@@ -273,7 +330,11 @@ mod tests {
         assert_eq!(updated.bounds(Canvas::TwoD), Some(requested), "a stale readback on the next child frame is still ignored");
 
         updated.remember_bounds(Canvas::TwoD, constrained);
-        assert_eq!(updated.bounds(Canvas::TwoD), Some(constrained), "a constrained or position-less report is accepted after the bounded grace");
+        assert_eq!(
+            updated.bounds(Canvas::TwoD),
+            Some(CanvasBounds { position: requested.position, size: constrained.size }),
+            "a constrained position-less report is accepted after the bounded grace without losing the requested position"
+        );
         assert!(updated.pending_window_bounds.is_none());
     }
 
